@@ -635,6 +635,7 @@ test("the generated enrollment TypeScript face exports the exact public contract
     "RequestedScope",
     "SponsorBootstrapRequest",
     "SponsorBootstrapResponse",
+    "SponsorIdentityContinuityResponse",
     "SponsorCredentialSummary",
     "SponsorEnrollmentDecision",
     "SponsorEnrollmentDecisionCommand",

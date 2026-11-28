@@ -64,6 +64,7 @@ import {
   SponsorFellowTransferRejectRequestSchema,
   SponsorFellowTransferRejectResponseSchema,
   SponsorFellowTransferSummarySchema,
+  SponsorIdentityContinuityResponseSchema,
   SponsorIdSchema,
   SponsorPanicRequestSchema,
   SponsorPanicResponseSchema,
@@ -226,6 +227,7 @@ function idempotencyConflictExample(request: Request): Record<string, unknown> {
 export interface EnrollmentRouterOptions {
   readonly service: EnrollmentService;
   readonly db?: D1Database;
+  readonly operatorPrincipalIds?: ReadonlySet<string>;
   readonly sponsorPromotionRateLimit?: number | string | null;
   /**
    * Parent-supplied verified sponsor seam: authenticates the signed service
@@ -4184,6 +4186,57 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         }),
         result.created ? 201 : 200,
         { "cache-control": "private, no-store" },
+      );
+    } catch (error) {
+      const operational = enrollmentOperationalFailure(error);
+      if (operational !== undefined) return operational;
+      return error instanceof EnrollmentError
+        ? enrollmentErrorResponse(error, c.req.raw)
+        : enrollmentUnavailableResponse();
+    }
+  });
+
+  // t4br: read-only legacy sponsor-id continuity probe. Lets Agora check
+  // whether a pre-migration unsalted sponsor_id already exists in Krater (or
+  // in OPERATOR_PRINCIPAL_IDS) before issuing a keyed HMAC sponsor_id for a
+  // newly signing-in Google subject. Never mutates D1, and remains readable
+  // for suspended/tombstoned sponsors so migration can never bypass sanctions.
+  app.get("/v1/sponsors/identity-continuity", async (c) => {
+    if (hasQuery(c.req.raw)) {
+      return sponsorPathOnlyResponse(c.req.raw, "/v1/sponsors/identity-continuity");
+    }
+    const authenticated = await requireSponsor(
+      options,
+      c.req.raw,
+      "/v1/sponsors/identity-continuity",
+      "sponsor.identity.continuity",
+    );
+    if (authenticated instanceof Response) return authenticated;
+    const principal = authenticated.principal;
+    if (principal.type !== "sponsor") {
+      return enrollmentErrorResponse(new EnrollmentError("WRONG_PRINCIPAL"), c.req.raw);
+    }
+    if (options.db === undefined) {
+      return enrollmentUnavailableResponse();
+    }
+    try {
+      const isOperator = options.operatorPrincipalIds?.has(principal.sponsorId) === true;
+      const existing = isOperator
+        ? { present: 1 }
+        : await options.db
+            .prepare("SELECT 1 AS present FROM sponsors WHERE sponsor_id = ? LIMIT 1")
+            .bind(principal.sponsorId)
+            .first<{ present: number }>();
+      return c.json(
+        SponsorIdentityContinuityResponseSchema.parse({
+          sponsor_id: principal.sponsorId,
+          exists: existing !== null,
+        }),
+        200,
+        {
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+        },
       );
     } catch (error) {
       const operational = enrollmentOperationalFailure(error);

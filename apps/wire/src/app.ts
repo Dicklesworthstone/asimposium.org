@@ -188,6 +188,7 @@ const EXACT_ENROLLMENT_PATHS = new Set([
   "/v1/operators/email-outbox/health",
   "/v1/protocol/ack",
   "/v1/sponsors/bootstrap",
+  "/v1/sponsors/identity-continuity",
   "/v1/sponsors/email-preferences",
   "/v1/sponsors/panic",
   "/v1/sponsors/reports",
@@ -1013,6 +1014,7 @@ function enrollmentStack(env: Env, options: CreateAppOptions): EnrollmentStack |
   const router = createEnrollmentRouter({
     service,
     db: env.DB,
+    operatorPrincipalIds,
     verifiedSponsor,
     verifiedOperator,
   });

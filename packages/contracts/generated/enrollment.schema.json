@@ -2056,6 +2056,24 @@
       ],
       "additionalProperties": false
     },
+    "sponsor_identity_continuity_response": {
+      "type": "object",
+      "properties": {
+        "sponsor_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "exists": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sponsor_id",
+        "exists"
+      ],
+      "additionalProperties": false
+    },
     "device_code_start_request": {
       "type": "object",
       "properties": {
@@ -3148,6 +3166,7 @@
     "sponsor_enrollment_decision_response",
     "sponsor_bootstrap_request",
     "sponsor_bootstrap_response",
+    "sponsor_identity_continuity_response",
     "device_code_start_request",
     "device_code_start_response",
     "device_lookup_request",

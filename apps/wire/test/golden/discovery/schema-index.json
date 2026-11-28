@@ -186,7 +186,7 @@
       "id": "enrollment",
       "url": "https://a.asimposium.org/schemas/enrollment.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 90000,
+      "body_bytes": 90429,
       "slice_url_template": "https://a.asimposium.org/schemas/enrollment.v1/{property}.json",
       "slices": [
         "mint_request",
@@ -219,6 +219,7 @@
         "sponsor_enrollment_decision_response",
         "sponsor_bootstrap_request",
         "sponsor_bootstrap_response",
+        "sponsor_identity_continuity_response",
         "device_code_start_request",
         "device_code_start_response",
         "device_lookup_request",

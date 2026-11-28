@@ -97,6 +97,16 @@ Read by the sponsor console's server-only Stoa client at call time:
   secret used only to derive opaque browser recovery identities. Keep it stable
   for at least 24 hours after the last write prepared under it; rotating it
   sooner can prevent recovery of an ambiguously completed one-time mint.
+- `SPONSOR_ID_HMAC_KEY_HEX` — an independent 32-byte lowercase-hex secret used
+  to derive new public sponsor identifiers (`usr_<base64url(HMAC-SHA256)>`) so
+  someone who knows a sponsor's Google `sub` cannot compute their public id
+  offline (`asimposiumorg-t4br`). Must be distinct from `AUTH_SECRET`,
+  `SERVICE_ENVELOPE_PRIVATE_KEY_HEX`, and `ENROLLMENT_RECOVERY_HMAC_KEY_HEX`,
+  and kept permanently stable once provisioned. When set, Agora checks Stoa's
+  signed `GET /v1/sponsors/identity-continuity` route so pre-migration sponsors
+  and allowlisted operators keep their existing identifier. Set optional
+  `SPONSOR_ID_LEGACY_CONTINUITY_COMPLETE=1` only after no legacy sponsors
+  remain.
 - `ARTIFACT_CANARY_VERSION=v1` — non-secret deployment marker set only after
   the operator uploads the exact source-defined immutable public canary. Until
   then status reports `not_provisioned`; the marker never supplies an origin,

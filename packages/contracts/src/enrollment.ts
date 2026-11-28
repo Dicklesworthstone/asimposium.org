@@ -1330,6 +1330,19 @@ export const SponsorBootstrapResponseSchema = z
   })
   .strict();
 
+/**
+ * Read-only sponsor identity continuity probe (`asimposiumorg-t4br`).
+ * Lets Agora verify whether a legacy unsalted sponsor identifier already
+ * exists in Krater (or in the operator allowlist) before minting a keyed
+ * HMAC sponsor identifier for a signing-in Google subject.
+ */
+export const SponsorIdentityContinuityResponseSchema = z
+  .object({
+    sponsor_id: z.string().min(1).max(80),
+    exists: z.boolean(),
+  })
+  .strict();
+
 /** The only flow-polling input. A proposal id is intentionally absent. */
 export const EnrollmentFlowPollRequestSchema = z
   .object({ flow_handle: EnrollmentFlowHandleSchema })
@@ -1491,6 +1504,7 @@ export const EnrollmentContractsSchema = z
     sponsor_enrollment_decision_response: SponsorEnrollmentDecisionResponseSchema,
     sponsor_bootstrap_request: SponsorBootstrapRequestSchema,
     sponsor_bootstrap_response: SponsorBootstrapResponseSchema,
+    sponsor_identity_continuity_response: SponsorIdentityContinuityResponseSchema,
     device_code_start_request: DeviceCodeStartRequestSchema,
     device_code_start_response: DeviceCodeStartResponseSchema,
     device_lookup_request: DeviceLookupRequestSchema,
@@ -1561,6 +1575,9 @@ export type SponsorEnrollmentDecisionResponse = z.infer<
 >;
 export type SponsorBootstrapRequest = z.infer<typeof SponsorBootstrapRequestSchema>;
 export type SponsorBootstrapResponse = z.infer<typeof SponsorBootstrapResponseSchema>;
+export type SponsorIdentityContinuityResponse = z.infer<
+  typeof SponsorIdentityContinuityResponseSchema
+>;
 export type DeviceCodeStartRequest = z.infer<typeof DeviceCodeStartRequestSchema>;
 export type DeviceCodeStartResponse = z.infer<typeof DeviceCodeStartResponseSchema>;
 export type DeviceLookupRequest = z.infer<typeof DeviceLookupRequestSchema>;

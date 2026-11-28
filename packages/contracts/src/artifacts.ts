@@ -90,6 +90,7 @@ import {
   type SponsorFellowLifecycleTarget,
   type SponsorFellowListResponse,
   type SponsorFellowSummary,
+  type SponsorIdentityContinuityResponse,
   type SponsorPanicRequest,
   type SponsorPanicResponse,
   type SponsorProposalListResponse,
@@ -441,6 +442,7 @@ function generatedEnrollmentTypes(): string {
     "RequestedScope",
     "SponsorBootstrapRequest",
     "SponsorBootstrapResponse",
+    "SponsorIdentityContinuityResponse",
     "SponsorCredentialSummary",
     "SponsorEnrollmentDecision",
     "SponsorEnrollmentDecisionCommand",
@@ -503,6 +505,7 @@ function generatedEnrollmentTypes(): string {
     RequestedScope: RequestedScope;
     SponsorBootstrapRequest: SponsorBootstrapRequest;
     SponsorBootstrapResponse: SponsorBootstrapResponse;
+    SponsorIdentityContinuityResponse: SponsorIdentityContinuityResponse;
     SponsorCredentialSummary: SponsorCredentialSummary;
     SponsorEnrollmentDecision: SponsorEnrollmentDecision;
     SponsorEnrollmentDecisionCommand: SponsorEnrollmentDecisionCommand;

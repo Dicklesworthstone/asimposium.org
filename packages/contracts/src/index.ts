@@ -454,6 +454,8 @@ export {
   SponsorFellowListResponseSchema,
   type SponsorFellowSummary,
   SponsorFellowSummarySchema,
+  type SponsorIdentityContinuityResponse,
+  SponsorIdentityContinuityResponseSchema,
   SponsorIdSchema,
   type SponsorPanicRequest,
   SponsorPanicRequestSchema,

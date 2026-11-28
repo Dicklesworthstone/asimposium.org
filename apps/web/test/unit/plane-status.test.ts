@@ -530,6 +530,7 @@ describe("environment-bound plane status", () => {
       SERVICE_ENVELOPE_PRIVATE_KEY_HEX: "a".repeat(64),
       SERVICE_ENVELOPE_KID: "status-disclosure-kid",
       ENROLLMENT_RECOVERY_HMAC_KEY_HEX: "b".repeat(64),
+      SPONSOR_ID_HMAC_KEY_HEX: "c".repeat(64),
       ARTIFACT_CANARY_VERSION: "v1",
     } as const;
     const status = await resolvePlaneStatus({
@@ -574,6 +575,7 @@ describe("environment-bound plane status", () => {
       capabilities_reachability: "reachable",
       sponsor_dispatch_configuration: "missing",
       enrollment_recovery_hmac_configuration: "missing",
+      sponsor_id_hmac_configuration: "missing",
       sponsor_enrollment_write_configuration: "not_configured",
     });
     expect(status.ledger).toMatchObject({

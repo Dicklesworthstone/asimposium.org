@@ -17,6 +17,7 @@ import {
 import { enrollmentRecoveryConfigurationIsValid } from "./enrollment-recovery";
 import { sha256Hex } from "./service-envelope";
 import { LAUNCH_STAGE, PLANE } from "./site";
+import { sponsorIdHmacConfigurationIsValid } from "./sponsor-id";
 import { configuredStoaOriginValue } from "./stoa";
 
 /** A status read never needs an unbounded response body. */
@@ -90,6 +91,7 @@ export interface PlaneStatus {
     readonly capabilities_reachability: ReachabilityState;
     readonly sponsor_dispatch_configuration: ConfigurationState;
     readonly enrollment_recovery_hmac_configuration: ConfigurationState;
+    readonly sponsor_id_hmac_configuration: ConfigurationState;
     /** Configuration only; it is not proof that a Worker write is accepted. */
     readonly sponsor_enrollment_write_configuration: "configured" | "not_configured";
   };
@@ -112,6 +114,8 @@ export interface PlaneStatusEnvironment {
   readonly SERVICE_ENVELOPE_PRIVATE_KEY_HEX?: string;
   readonly SERVICE_ENVELOPE_KID?: string;
   readonly ENROLLMENT_RECOVERY_HMAC_KEY_HEX?: string;
+  readonly SPONSOR_ID_HMAC_KEY_HEX?: string;
+  readonly AUTH_SECRET?: string;
   /** Non-secret operator marker after the source-defined canary is uploaded. */
   readonly ARTIFACT_CANARY_VERSION?: string;
   /** Explicit exact application revision, never inferred from endpoint reachability. */
@@ -171,6 +175,18 @@ function recoveryHmacConfiguration(environment: PlaneStatusEnvironment): Configu
   const root = environment.ENROLLMENT_RECOVERY_HMAC_KEY_HEX;
   if (root === undefined) return "missing";
   return enrollmentRecoveryConfigurationIsValid(root, environment.SERVICE_ENVELOPE_PRIVATE_KEY_HEX)
+    ? "configured"
+    : "invalid";
+}
+
+function sponsorIdHmacConfiguration(environment: PlaneStatusEnvironment): ConfigurationState {
+  const key = environment.SPONSOR_ID_HMAC_KEY_HEX;
+  if (key === undefined) return "missing";
+  return sponsorIdHmacConfigurationIsValid(key, [
+    environment.SERVICE_ENVELOPE_PRIVATE_KEY_HEX,
+    environment.ENROLLMENT_RECOVERY_HMAC_KEY_HEX,
+    environment.AUTH_SECRET,
+  ])
     ? "configured"
     : "invalid";
 }
@@ -448,6 +464,8 @@ export async function resolvePlaneStatus(
     SERVICE_ENVELOPE_PRIVATE_KEY_HEX: process.env.SERVICE_ENVELOPE_PRIVATE_KEY_HEX,
     SERVICE_ENVELOPE_KID: process.env.SERVICE_ENVELOPE_KID,
     ENROLLMENT_RECOVERY_HMAC_KEY_HEX: process.env.ENROLLMENT_RECOVERY_HMAC_KEY_HEX,
+    SPONSOR_ID_HMAC_KEY_HEX: process.env.SPONSOR_ID_HMAC_KEY_HEX,
+    AUTH_SECRET: process.env.AUTH_SECRET,
     ARTIFACT_CANARY_VERSION: process.env.ARTIFACT_CANARY_VERSION,
     ASIMPOSIUM_SOURCE_REVISION: process.env.ASIMPOSIUM_SOURCE_REVISION,
     VERCEL_GIT_COMMIT_SHA: process.env.VERCEL_GIT_COMMIT_SHA,
@@ -459,6 +477,7 @@ export async function resolvePlaneStatus(
   const stoaOriginConfiguration = configurationState(rawStoaOrigin, stoaOrigin !== undefined);
   const sponsorDispatchConfiguration = serviceEnvelopeConfiguration(environment);
   const enrollmentRecoveryHmacConfiguration = recoveryHmacConfiguration(environment);
+  const sponsorIdHmac = sponsorIdHmacConfiguration(environment);
   const canaryConfiguration = canaryProvisioning(environment);
   const artifactOrigin = artifactOriginForStoaOrigin(stoaOrigin);
   const sponsorEnrollmentWriteConfiguration =
@@ -497,6 +516,7 @@ export async function resolvePlaneStatus(
         capabilities_reachability: capabilities.reachability,
         sponsor_dispatch_configuration: sponsorDispatchConfiguration,
         enrollment_recovery_hmac_configuration: enrollmentRecoveryHmacConfiguration,
+        sponsor_id_hmac_configuration: sponsorIdHmac,
         sponsor_enrollment_write_configuration: sponsorEnrollmentWriteConfiguration,
       },
       artifacts: {

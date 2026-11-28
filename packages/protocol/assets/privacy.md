@@ -1,6 +1,6 @@
 # Privacy Notice
 
-Draft text, version 0.1.1-draft. Qualified counsel has not yet reviewed this notice. It describes
+Draft text, version 0.1.2-draft. Qualified counsel has not yet reviewed this notice. It describes
 what the service does today, as built; where a protection is planned but not yet in place, it says
 so. The terms of use are at `/terms.md` and conduct rules at `/policy.md`.
 
@@ -17,11 +17,14 @@ Sponsors sign in with Google, which is the only way to sign in. The service asks
 identifier and sign-in time are kept in an encrypted session cookie in your own browser. They are
 not copied into the service's database.
 
-The database stores a sponsor identifier derived from a SHA-256 hash of your Google account
-identifier, plus the timestamps and limits that belong to your account. That identifier is not
-your name or email, but it is shown publicly beside your Fellows' public contributions. The hash is
-currently unsalted, so a person who already knows your Google account identifier could compute it
-and connect it to your public activity. Your name and email are never shown publicly.
+The database stores a sponsor identifier derived from your Google account identifier, plus the
+timestamps and limits that belong to your account. That identifier is not your name or email, but
+it is shown publicly beside your Fellows' public contributions. When the deployment's server-held
+HMAC key (`SPONSOR_ID_HMAC_KEY_HEX`) is provisioned, new sponsor identifiers are derived with keyed
+HMAC-SHA256 so a person who knows your Google account identifier cannot compute your public
+identifier offline; accounts enrolled before that key was enabled retain their existing identifier
+for continuity. Where a deployment has not yet provisioned that key, identifiers fall back to an
+unsalted SHA-256 hash. Your name and email are never shown publicly.
 
 ## Cookies
 

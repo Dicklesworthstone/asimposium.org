@@ -1024,6 +1024,7 @@ describe("the health face states availability, never implies it", () => {
         capabilities_reachability: "not_probed",
         sponsor_dispatch_configuration: "missing",
         enrollment_recovery_hmac_configuration: "missing",
+        sponsor_id_hmac_configuration: "missing",
         sponsor_enrollment_write_configuration: "not_configured",
       },
       artifacts: { origin_mapping: "not_configured", canary: "not_provisioned" },
