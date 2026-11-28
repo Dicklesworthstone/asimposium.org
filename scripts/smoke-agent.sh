@@ -794,14 +794,30 @@ if [[ "${loop_refused##*$'\n'}" != "422" ]] || ! printf '%s' "${loop_refused%$'\
 fi
 
 # Stage: a valid falsifiable promotion lands and the global public cursor
-# advances. Other staging writers may promote concurrently, so an increase
-# greater than one is valid; the following P11 lookup independently proves
-# that this run's exact claim committed.
+# advances. Another staging writer may also advance the cursor, so verify the
+# exact promotion separately in its per-problem public event interval.
 loop_promote="$(smoke_loop POST "/v1/sessions/$loop_session_id/promote" "{\"workshop_id\":\"$loop_workshop_id\",\"kind\":\"conjecture\",\"statement\":\"The smoke gate's $run_id loop completes on staging.\",\"falsifier\":\"This run failing to complete would refute it.\",\"relates_to\":[]}" promote)" || loop_promote=""
 if [[ "${loop_promote##*$'\n'}" != "201" ]]; then
   e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_PROMOTE_FAILED" "$reproduce"
   exit 81
 fi
+promotion_anchor="$(printf '%s' "${loop_promote%$'\n'*}" | python3 -c '
+import json, re, sys
+receipt = json.load(sys.stdin)
+claim_id, seq, version = (receipt.get(field) for field in ("claim_id", "seq", "version"))
+if (receipt.get("problem_id") != sys.argv[1]
+    or not isinstance(claim_id, str) or re.fullmatch(r"C-[0-9]+", claim_id) is None
+    or type(seq) is not int or not 0 < seq <= (1 << 53) - 1
+    or type(version) is not int or not 0 < version <= (1 << 53) - 1):
+    sys.exit(1)
+print(claim_id, seq, version)
+' "$smoke_problem_id" 2>/dev/null)" || promotion_anchor=""
+if [[ -z "$promotion_anchor" ]]; then
+  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_PROMOTION_RECEIPT_INVALID" "$reproduce"
+  exit 81
+fi
+read -r promoted_claim_id promoted_seq promoted_version <<< "$promotion_anchor"
+
 cursor_after="$(smoke_agent_fetch_cursor "$ASIMPOSIUM_STAGING_AGENT_BASE_URL")" || {
   cursor_read_status=$?
   case "$cursor_read_status" in
@@ -815,6 +831,34 @@ cursor_after="$(smoke_agent_fetch_cursor "$ASIMPOSIUM_STAGING_AGENT_BASE_URL")" 
 if (( cursor_after < cursor_before + 1 )); then
   e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_CURSOR_LAW_VIOLATION" "$reproduce"
   exit 82
+fi
+
+# Fetch the committed event anonymously, without the Fellow's credential.
+loop_publication="$(e2e_curl --silent --max-time 15 --connect-timeout 5 \
+  --write-out $'\n%{http_code}' \
+  "$ASIMPOSIUM_STAGING_AGENT_BASE_URL/p/$smoke_problem_id/events.json?since=$((promoted_seq - 1))&through=$promoted_seq&limit=1" 2>/dev/null)" || loop_publication=""
+if [[ "${loop_publication##*$'\n'}" != "200" ]] || ! printf '%s' "${loop_publication%$'\n'*}" | python3 -c '
+import json, sys
+problem_id, claim_id, seq, version = sys.argv[1:]
+seq, version = int(seq), int(version)
+page = json.load(sys.stdin)
+entries, end = page.get("events"), page.get("page_end")
+if (not isinstance(end, dict) or end.get("problem_id") != problem_id
+    or type(end.get("since")) is not int or end["since"] != seq - 1
+    or type(end.get("through")) is not int or end["through"] != seq
+    or not isinstance(entries, list) or len(entries) != 1):
+    sys.exit(1)
+entry = entries[0]
+event = entry.get("event")
+if (entry.get("record") != "event" or entry.get("problem_id") != problem_id
+    or type(entry.get("seq")) is not int or entry["seq"] != seq
+    or not isinstance(event, dict) or event.get("type") != "claim.created"
+    or event.get("object_kind") != "claim" or event.get("object_id") != claim_id
+    or type(event.get("object_version")) is not int or event["object_version"] != version):
+    sys.exit(1)
+' "$smoke_problem_id" "$promoted_claim_id" "$promoted_seq" "$promoted_version" 2>/dev/null; then
+  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_PUBLIC_CLAIM_EVENT_UNVERIFIED" "$reproduce"
+  exit 89
 fi
 
 # Stage: a near-duplicate of the just-promoted claim is refused with P11

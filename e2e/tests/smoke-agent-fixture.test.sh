@@ -174,7 +174,11 @@ expect_run DEF_INTENT 84 "AGENT_INTENT_CLASSIFIER_MISSING" "intent-classifier-mi
 expect_run DEF_SELFCERT 86 "AGENT_VALIDATOR_SELF_CERT_MISSING" "self-cert-missing"
 expect_run DEF_P3 80 "AGENT_VALIDATOR_P3_MISSING" "p3-missing"
 expect_run DEF_PROMOTE 81 "AGENT_PROMOTE_FAILED" "promote-failed"
+expect_run DEF_PROMOTION_RECEIPT 81 "AGENT_PROMOTION_RECEIPT_INVALID" "promote-wrong-problem"
 expect_run DEF_CURSOR_LAW 82 "AGENT_CURSOR_LAW_VIOLATION" "cursor-law"
+expect_run DEF_PUBLICATION_MISSING 89 "AGENT_PUBLIC_CLAIM_EVENT_UNVERIFIED" "publication-missing"
+expect_run DEF_PUBLICATION_CLAIM 89 "AGENT_PUBLIC_CLAIM_EVENT_UNVERIFIED" "publication-wrong-claim"
+expect_run DEF_PUBLICATION_VERSION 89 "AGENT_PUBLIC_CLAIM_EVENT_UNVERIFIED" "publication-wrong-version"
 expect_run DEF_P11 85 "AGENT_VALIDATOR_P11_MISSING" "p11-missing"
 expect_run DEF_CLOSE 83 "AGENT_CLOSE_FAILED" "close-failed"
 

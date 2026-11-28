@@ -31,7 +31,8 @@ PROBLEM_CT = "application/problem+json; charset=utf-8"
 ALPHABET_26 = "0123456789ABCDEFGHJKMNPQRTVWX"[:26]
 SESSION_ID = "S-" + ALPHABET_26
 WORKSHOP_ID = "W-" + ALPHABET_26
-CLAIM_ID = "C-" + ALPHABET_26
+CLAIM_ID = "C-42"
+CLAIM_SEQ = 7
 
 # Mirrors the exact handle/user_code grammar smoke_agent_check_device_flow_shape
 # accepts (same strings as the script's own self-test fixtures).
@@ -203,6 +204,30 @@ class Handler(BaseHTTPRequestHandler):
                 send_json(self, 200, str(LEDGER.cursor).encode(), "text/plain; charset=utf-8")
                 return
 
+            if path == "/p/P-4DSP/events.json":
+                expected_path = f"{path}?since={CLAIM_SEQ - 1}&through={CLAIM_SEQ}&limit=1"
+                if self.headers.get("Authorization") is not None or self.path != expected_path:
+                    send_json(self, 400, b"{}")
+                    return
+                events = []
+                if LEDGER.promoted_norms and DEFECT != "publication-missing":
+                    events.append({
+                        "record": "event",
+                        "problem_id": "P-4DSP",
+                        "seq": CLAIM_SEQ,
+                        "event": {
+                            "type": "claim.created",
+                            "object_kind": "claim",
+                            "object_id": "C-43" if DEFECT == "publication-wrong-claim" else CLAIM_ID,
+                            "object_version": 2 if DEFECT == "publication-wrong-version" else 1,
+                        },
+                    })
+                send_json(self, 200, json.dumps({
+                    "events": events,
+                    "page_end": {"problem_id": "P-4DSP", "since": CLAIM_SEQ - 1, "through": CLAIM_SEQ},
+                }).encode())
+                return
+
             # Credentialed read: the working pack (GET /v1/sessions/:id/pack).
             if re.fullmatch(r"/v1/sessions/([^/]+)/pack", path):
                 if not self.bearer_ok:
@@ -351,7 +376,13 @@ class Handler(BaseHTTPRequestHandler):
                 if DEFECT != "cursor-law":
                     LEDGER.cursor += 1
                 LEDGER.promoted_norms.add(norm)
-                send_json(self, 201, json.dumps({"claim_id": CLAIM_ID}).encode())
+                send_json(self, 201, json.dumps({
+                    "claim_id": CLAIM_ID,
+                    "problem_id": "P-WRONG" if DEFECT == "promote-wrong-problem" else "P-4DSP",
+                    "seq": CLAIM_SEQ,
+                    "version": 1,
+                    "queue_position": 0,
+                }).encode())
                 return
 
             match = re.fullmatch(r"/v1/sessions/([^/]+)/close", path)

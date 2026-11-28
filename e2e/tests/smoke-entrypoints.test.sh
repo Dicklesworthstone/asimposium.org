@@ -1020,8 +1020,8 @@ done
 
 # /cursor is global, so another staging Fellow may advance it between this
 # smoke's reads. Requiring exactly +1 turns correct concurrent runs red; the
-# smoke may require at least +1 because its following P11 lookup proves its own
-# claim committed.
+# smoke may require at least +1 because the bounded public event read proves
+# that its own promotion is present.
 if ! awk '
   /^[[:space:]]*if \(\( cursor_after < cursor_before \+ 1 \)\); then[[:space:]]*$/ { found = 1 }
   END { exit(found ? 0 : 1) }
