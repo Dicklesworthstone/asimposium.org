@@ -47,6 +47,8 @@ interface DataProcessorRegistry {
     readonly id: string;
     readonly status: string;
     readonly notes: string;
+    readonly legal_retention_posture?: string;
+    readonly deletion_route?: string;
   }[];
   readonly forbidden_by_architecture: readonly string[];
 }
@@ -198,6 +200,150 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
 
     // Verify processor change-management runbook exists
     expect(existsSync(join(REPO_ROOT, "docs/runbooks/processor-change-management.md"))).toBe(true);
+  });
+
+  test("W12.4d registry-to-code honesty: notification_email plaintext storage, delivered outbox 30-day purge, and cookie-only Google OIDC claims match source (5m24, ohui)", () => {
+    const registry = JSON.parse(
+      readFileSync(join(REPO_ROOT, "docs/legal/data-processor-registry.json"), "utf8"),
+    ) as DataProcessorRegistry;
+    const registryMd = readFileSync(
+      join(REPO_ROOT, "docs/legal/data-processor-registry.md"),
+      "utf8",
+    );
+    const migration0160 = readFileSync(
+      join(REPO_ROOT, "db/migrations/0160_transactional_email_outbox.sql"),
+      "utf8",
+    );
+    const authTs = readFileSync(join(REPO_ROOT, "apps/web/auth.ts"), "utf8");
+    const retentionTs = readFileSync(join(REPO_ROOT, "apps/wire/src/krater/retention.ts"), "utf8");
+    const privacyMd = readFileSync(join(REPO_ROOT, "packages/protocol/assets/privacy.md"), "utf8");
+
+    const auditRegistryHonesty = (reg: DataProcessorRegistry, privacyText: string): string[] => {
+      const issues: string[] = [];
+      const resend = reg.not_active_planned_or_evaluated_processors.find(
+        (p) => p.id === "resend-transactional-email",
+      );
+      const google = reg.active_processors.find((p) => p.id === "google-oauth");
+      const cfD1 = reg.active_processors.find((p) => p.id === "cloudflare-workers-d1-r2-do");
+
+      if (!resend || !google || !cfD1) {
+        issues.push("missing required processor entries");
+        return issues;
+      }
+
+      const storesPlaintextNotificationEmail =
+        /CREATE TABLE IF NOT EXISTS email_preferences[\s\S]*?\bnotification_email\s+TEXT\b/.test(
+          migration0160,
+        );
+      const storesOutboxBodies =
+        /CREATE TABLE IF NOT EXISTS transactional_email_outbox[\s\S]*?\bsubject\s+TEXT\b[\s\S]*?\btext_body\s+TEXT\b[\s\S]*?\bhtml_body\s+TEXT\b/.test(
+          migration0160,
+        );
+      if (storesPlaintextNotificationEmail) {
+        const resendPosture = resend.legal_retention_posture ?? "";
+        if (/stores only sha-256 recipient hash|recipient hash only/i.test(resendPosture)) {
+          issues.push("resend posture falsely claims D1 stores only a SHA-256 recipient hash");
+        }
+        if (
+          !/notification_email/.test(resendPosture) ||
+          !/stored as written|plaintext/i.test(resendPosture)
+        ) {
+          issues.push("resend posture omits plaintext/stored-as-written notification_email in D1");
+        }
+        if (!cfD1.input_classes.some((c) => /notification-email/i.test(c))) {
+          issues.push("cloudflare D1 input_classes omits optional notification email");
+        }
+      }
+
+      if (storesOutboxBodies) {
+        const resendPosture = resend.legal_retention_posture ?? "";
+        if (!/subject/i.test(resendPosture) || !/30\s*days?/i.test(resendPosture)) {
+          issues.push("resend posture omits subject/body storage or 30-day post-delivery purge");
+        }
+        if (!/30\s*days?/i.test(resend.deletion_route ?? "")) {
+          issues.push("resend deletion_route omits 30-day delivered outbox purge");
+        }
+        if (!/DELETE FROM transactional_email_outbox[\s\S]*state = 'delivered'/.test(retentionTs)) {
+          issues.push("retention.ts missing scheduled purge for delivered email outbox rows");
+        }
+        if (!/30\s*days?\s+after\s+delivery/i.test(privacyText)) {
+          issues.push("privacy.md omits 30-day post-delivery purge disclosure");
+        }
+        if (/kept\s+until\s+you\s+delete\s+your\s+account/i.test(privacyText)) {
+          issues.push("privacy.md still claims sent notifications are kept until account deletion");
+        }
+      }
+
+      const authIsJwtCookieOnly =
+        /session:\s*\{\s*strategy:\s*"jwt"\s*\}/.test(authTs) && !/\badapter\s*:/.test(authTs);
+      if (authIsJwtCookieOnly) {
+        if (google.input_classes.includes("sponsor-email-name-and-google-subject-id")) {
+          issues.push("google-oauth lists email/name/sub as raw inputs without cookie-only scope");
+        }
+        if (
+          !/encrypted/i.test(google.legal_retention_posture) ||
+          !/cookie/i.test(google.legal_retention_posture) ||
+          !/never persisted in D1|not persisted in D1|not stored in D1/i.test(
+            google.legal_retention_posture,
+          )
+        ) {
+          issues.push("google-oauth posture omits encrypted browser cookie-only disclosure");
+        }
+      }
+      return issues;
+    };
+
+    // Real committed files must pass with zero discrepancies.
+    expect(auditRegistryHonesty(registry, privacyMd)).toEqual([]);
+    expect(registryMd).toContain(registry.version);
+    expect(registryMd).toContain("30 days after delivery");
+    expect(registryMd).toContain("encrypted host-only Auth.js browser session cookie");
+
+    // Planted negative controls proving each 5m24/ohui defect fails closed:
+    const plantedFalseHashOnly: DataProcessorRegistry = {
+      ...registry,
+      not_active_planned_or_evaluated_processors:
+        registry.not_active_planned_or_evaluated_processors.map((p) =>
+          p.id === "resend-transactional-email"
+            ? {
+                ...p,
+                legal_retention_posture:
+                  "D1 outbox stores only SHA-256 recipient hash and minimal metadata.",
+              }
+            : p,
+        ),
+    };
+    expect(auditRegistryHonesty(plantedFalseHashOnly, privacyMd)).toContain(
+      "resend posture falsely claims D1 stores only a SHA-256 recipient hash",
+    );
+
+    const plantedRawGoogleInputs: DataProcessorRegistry = {
+      ...registry,
+      active_processors: registry.active_processors.map((p) =>
+        p.id === "google-oauth"
+          ? {
+              ...p,
+              input_classes: [
+                "oauth-redirect-and-authorization-code",
+                "sponsor-email-name-and-google-subject-id",
+              ],
+              legal_retention_posture:
+                "Google Cloud / Identity terms; minimal OIDC profile scopes only.",
+            }
+          : p,
+      ),
+    };
+    expect(auditRegistryHonesty(plantedRawGoogleInputs, privacyMd)).toContain(
+      "google-oauth lists email/name/sub as raw inputs without cookie-only scope",
+    );
+
+    const plantedStalePrivacy = privacyMd.replace(
+      "copies of delivered notifications (including subject and rendered body) are purged automatically\n30 days after delivery, or sooner if you delete your account.",
+      "copies of sent notifications are kept\nuntil you delete your account.",
+    );
+    expect(auditRegistryHonesty(registry, plantedStalePrivacy)).toContain(
+      "privacy.md omits 30-day post-delivery purge disclosure",
+    );
   });
 
   test("W12.4d static runtime egress & third-party asset audit: zero remote <script>/<link> CDN loads and closed external egress host allowlist", () => {

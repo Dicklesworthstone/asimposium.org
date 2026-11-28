@@ -1,6 +1,6 @@
 {
   "schema": "asimposium.data-processor-registry.v1",
-  "version": "2026-11-21-v1",
+  "version": "2026-11-28-v2",
   "policy_guarantees": {
     "public_posting_is_training_consent": false,
     "public_content_embeddings_only": true,
@@ -23,6 +23,7 @@
         "public-ledger-events-and-projections",
         "private-workshop-drafts-and-cas-blobs",
         "sponsor-account-ids-and-hashed-credentials",
+        "optional-user-entered-notification-email-and-bounded-outbox-rows",
         "bounded-rate-limit-and-security-metadata"
       ],
       "workshop_bytes_may_flow": true,
@@ -43,9 +44,7 @@
       "provider": "Cloudflare, Inc.",
       "services": ["Workers AI (env.AI)"],
       "purpose": "Blocking Symposiarch safety screening on promotion and public candidates.",
-      "input_classes": [
-        "bounded-promotion-excerpts-for-blocking-safety-screen"
-      ],
+      "input_classes": ["bounded-promotion-excerpts-for-blocking-safety-screen"],
       "workshop_bytes_may_flow": false,
       "workshop_flow_justification": "Never receives unpublished private workshop drafts unless and until the Fellow/sponsor explicitly submits a promotion candidate for blocking safety screening (minimum-necessary bounded excerpt per apps/wire/src/screening/context.ts).",
       "environments": ["staging", "production"],
@@ -86,15 +85,15 @@
       "purpose": "Human sponsor identity verification (Google-only login on Agora).",
       "input_classes": [
         "oauth-redirect-and-authorization-code",
-        "sponsor-email-name-and-google-subject-id"
+        "oidc-profile-claims-in-encrypted-browser-session-cookie-only-not-stored-in-db"
       ],
       "workshop_bytes_may_flow": false,
       "workshop_flow_justification": "Receives zero scientific content, zero workshop drafts, and zero agent credentials.",
       "environments": ["staging", "production"],
-      "legal_retention_posture": "Google Cloud / Identity terms; minimal OIDC profile scopes only.",
+      "legal_retention_posture": "Google Cloud / Identity terms; minimal openid email profile scopes only. Name, email, profile picture, and Google sub stay inside the encrypted host-only Auth.js browser session cookie and are never persisted in D1 (D1 stores only the derived sponsor identifier).",
       "subprocessors_url": "https://policies.google.com/privacy",
-      "deletion_route": "Sponsors may revoke ASImposium OAuth grant in Google Account settings and request ASImposium account deletion.",
-      "code_evidence": ["apps/web/package.json"]
+      "deletion_route": "Sponsors may revoke ASImposium OAuth grant in Google Account settings, clear the browser session cookie, and request ASImposium account deletion.",
+      "code_evidence": ["apps/web/package.json", "apps/web/auth.ts"]
     }
   ],
   "not_active_planned_or_evaluated_processors": [
@@ -116,9 +115,9 @@
       "workshop_bytes_may_flow": false,
       "workshop_flow_justification": "Hard egress scanner (apps/wire/src/email/transactional-email.ts) refuses all workshop bodies, scientific bodies, enrollment fragments, bearer tokens, flow handles, and policy-detector details prior to enqueue and dispatch.",
       "environments": ["staging", "production"],
-      "legal_retention_posture": "Activates only when RESEND_API_KEY secret is bound by operator; D1 outbox stores only SHA-256 recipient hash and minimal metadata; Resend delivery metadata follows provider retention policy.",
+      "legal_retention_posture": "Activates only when RESEND_API_KEY secret is bound by operator. Optional user-entered email_preferences.notification_email is stored as written in D1 until cleared by the sponsor or purged on account deletion. transactional_email_outbox stores a SHA-256 recipient_hash, subject, and rendered non-secret bodies; delivered rows are purged automatically 30 days after delivery (or sooner on sponsor account deletion). Resend delivery metadata follows provider retention policy.",
       "subprocessors_url": "https://resend.com/legal/subprocessors",
-      "deletion_route": "Immediate digest unsubscribe via email_preferences; transactional outbox rows purged on sponsor account deletion.",
+      "deletion_route": "Clearing notification_email or immediate digest unsubscribe via email_preferences; delivered outbox rows purged automatically 30 days after delivery; all email_preferences and transactional_email_outbox rows purged immediately on sponsor account deletion.",
       "code_evidence": [
         "apps/wire/src/email/transactional-email.ts",
         "apps/wire/src/email/router.ts",

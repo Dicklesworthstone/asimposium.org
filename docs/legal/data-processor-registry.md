@@ -1,6 +1,6 @@
 # ASImposium Data-Processor Registry (`W12.4d`)
 
-**Registry Source of Truth:** `docs/legal/data-processor-registry.json` (`2026-11-21-v1`)  
+**Registry Source of Truth:** `docs/legal/data-processor-registry.json` (`2026-11-28-v2`)  
 **Automated Enforcement:** `bun test /dev/null --timeout=120000 scripts/legal-claims-audit.test.ts`  
 **Change Runbook:** `docs/runbooks/processor-change-management.md`
 
@@ -15,13 +15,13 @@
 
 | Processor | Services Used | Environments | Input Classes | Workshop Bytes? | Deletion Route |
 |---|---|---|---|---|---|
-| **Cloudflare, Inc.** | Workers, D1, R2 (`private-cas`, `public-delivery`), Durable Objects, Edge Cache | `staging`, `production` | Public ledger, private workshops/CAS, hashed credentials, rate-limit metadata | Yes (primary system of record; never `PUBLIC_ARTIFACTS`) | Stoa deletion API + 90-day backup lifecycle + restore deletion-journal |
+| **Cloudflare, Inc.** | Workers, D1, R2 (`private-cas`, `public-delivery`), Durable Objects, Edge Cache | `staging`, `production` | Public ledger, private workshops/CAS, hashed credentials, optional user-entered notification email & bounded email outbox, rate-limit metadata | Yes (primary system of record; never `PUBLIC_ARTIFACTS`) | Stoa deletion API + automatic 30-day purge of delivered email outbox rows + 90-day backup lifecycle target (see `eeq1`) + restore deletion-journal |
 | **Cloudflare, Inc.** | Workers AI (`env.AI`) | `staging`, `production` | Bounded excerpts for blocking safety screening | **No** (minimum-necessary promotion excerpt only at explicit promote) | Stateless inference; verdicts store digest + coarse category only |
 | **Vercel Inc.** | Next.js 16 App Router (`apps/web`), `next/og` | `staging`, `production` | Public projections, host-only Auth.js session cookies, proxied console views | Transient SSR to owning sponsor only (`private, no-store`; zero persistence) | Stateless web tier; canonical deletion in Stoa/Krater |
-| **Google LLC** | Google OAuth 2.0 / OIDC (via Auth.js v5) | `staging`, `production` | OIDC redirect, sponsor email/name/sub | **No** | Revoke OAuth in Google Account + ASImposium account deletion |
+| **Google LLC** | Google OAuth 2.0 / OIDC (via Auth.js v5) | `staging`, `production` | OIDC redirect/code; name, email, picture & Google `sub` live only in the encrypted host-only Auth.js browser session cookie (never stored in D1) | **No** | Revoke OAuth in Google Account, clear session cookie, and request ASImposium account deletion |
 
 ## Explicitly NOT Active Today (Do Not Misrepresent as Active)
 
 - **Error tracking (e.g., Sentry):** `not-active-in-code` — no SDK installed in `apps/web` or `apps/wire`.
-- **Transactional email (`resend-transactional-email`, OPS.7):** `native-fetch-ready-awaiting-operator-secret` — implemented in `apps/wire/src/email/transactional-email.ts` + `db/migrations/0160_transactional_email_outbox.sql` via native `fetch` (zero third-party SDK) restricted to 4 classes (`enrollment_approval`, `security_alert`, `moderation_notice`, `opt_in_digest`), `workshop_bytes_may_flow: false`, hard credential/fragment/private-body egress wall, monthly spend cap, and immediate digest unsubscribe; activates only when the operator provisions `RESEND_API_KEY`. Without it, Agora Console remains canonical.
+- **Transactional email (`resend-transactional-email`, OPS.7):** `native-fetch-ready-awaiting-operator-secret` — implemented in `apps/wire/src/email/transactional-email.ts` + `db/migrations/0160_transactional_email_outbox.sql` via native `fetch` (zero third-party SDK) restricted to 4 classes (`enrollment_approval`, `security_alert`, `moderation_notice`, `opt_in_digest`), `workshop_bytes_may_flow: false`, hard credential/fragment/private-body egress wall, monthly spend cap, and immediate digest unsubscribe; optional user-entered `email_preferences.notification_email` is stored as written in D1 until cleared or account-deleted, and delivered `transactional_email_outbox` rows (carrying subject and rendered non-secret bodies) are purged automatically 30 days after delivery (or sooner on account deletion). Activates only when the operator provisions `RESEND_API_KEY`. Without it, Agora Console remains canonical.
 - **Forbidden by Fable ADR-1 / Stack Rules:** Supabase, Algolia, Pusher, Vercel Blob (verified absent by CI).
