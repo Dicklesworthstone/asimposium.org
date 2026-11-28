@@ -232,6 +232,80 @@ export async function outboxFairness({ call, enroll, fixtures, env, userAgent })
     indexed,
     "A duplicate drain must retain exactly one document per claim",
   );
+
+  // Restore deterministic derived vectors on the two genuine publications,
+  // then replay their real outbox jobs. This exercises the production consumer
+  // and recommendation readers, not an external model's semantic accuracy.
+  await env.DB.prepare(
+    "UPDATE public_claim_embeddings SET dimensions = 2, vector_json = '[1,0]' WHERE problem_id = ?",
+  )
+    .bind(problem)
+    .run();
+  await env.DB.prepare(
+    "UPDATE outbox SET state = 'pending', delivered_at = NULL WHERE problem_id = ? AND kind = 'embedding.compute'",
+  )
+    .bind(problem)
+    .run();
+  for (let page = 0; page < 4; page++) {
+    assert.equal((await drain()).status, 200);
+    const pending = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM outbox WHERE problem_id = ? AND kind = 'embedding.compute' AND state <> 'delivered'",
+    )
+      .bind(problem)
+      .first();
+    if (pending.n === 0) break;
+  }
+  const livePair = await env.DB.prepare(
+    "SELECT source_claim_id, matched_claim_id, similarity FROM public_duplicate_advisories WHERE problem_id = ?",
+  )
+    .bind(problem)
+    .first();
+  assert.ok(livePair, "the real DO consumer derives the live pair from retained vectors");
+  assert.deepEqual(
+    [livePair.source_claim_id, livePair.matched_claim_id].sort(),
+    [first.claim_id, later.claim_id].sort(),
+  );
+
+  // Deliberately restore obsolete/corrupt derived hints ahead of the valid
+  // pair. These are advisory-only negative fixtures, never scientific events;
+  // their missing current claim pins must exclude them before the read limit.
+  // Lower the live advisory to make all 70 obsolete rows sort ahead of it.
+  await env.DB.prepare(
+    "UPDATE public_duplicate_advisories SET similarity = 0.91 WHERE problem_id = ?",
+  )
+    .bind(problem)
+    .run();
+  const sourceEvent = embedded[0].event_id;
+  const advisoryTime = new Date().toISOString();
+  await env.DB.batch(
+    Array.from({ length: 70 }, (_, index) =>
+      env.DB.prepare(
+        `INSERT INTO public_duplicate_advisories
+          (problem_id, source_claim_id, source_version, matched_claim_id, matched_version,
+           similarity, model_id, model_version, source_event_id, created_at)
+         VALUES (?, ?, 1, ?, 1, 0.99, 'restored-negative-fixture', 'v1', ?, ?)`,
+      ).bind(problem, `C-${9000 + index}`, `C-${9100 + index}`, sourceEvent, advisoryTime),
+    ),
+  );
+  const findDuplicate = (response) =>
+    [response.primary_move, ...(response.alternatives ?? [])].find(
+      (move) => move?.move === "collapse-duplicate",
+    );
+  const next = await call(`/v1/p/${problem}/next`, undefined, token);
+  const duplicate = findDuplicate(next);
+  assert.ok(duplicate, "live semantic discovery survives a full obsolete-advisory page");
+  assert.deepEqual(duplicate.refs, [
+    problem,
+    ...[first.claim_id, later.claim_id].sort().map((id) => `${id}@1`),
+  ]);
+  const publicNeeds = await call(`/p/${problem}/moves.json`);
+  assert.deepEqual(findDuplicate(publicNeeds)?.refs, duplicate.refs);
+  const pack = await call(`${path}/pack?profile=working&max_tokens=8000`, undefined, token);
+  const moveItem = pack.items.find((item) => item.id === "SYS-working-moves");
+  assert.ok(moveItem, "working pack includes the canonical complete move contract");
+  assert.deepEqual(findDuplicate(JSON.parse(moveItem.body))?.refs, duplicate.refs);
+  assert.ok(!JSON.stringify([next, publicNeeds, pack]).includes("restored-negative-fixture"));
+
   console.log(
     JSON.stringify({
       kind: "outbox-fairness-real-bindings",
@@ -240,8 +314,10 @@ export async function outboxFairness({ call, enroll, fixtures, env, userAgent })
       fresh_unsupported_jobs: freshJobs,
       indexed_claims: indexed.length,
       embedded_claims: embedded.length,
+      obsolete_advisories_excluded: 70,
+      live_semantic_pair_surfaces: ["next", "public-moves", "working-pack"],
       fixtures:
-        "sponsor enrollment, empty problem, classifier decisions, deterministic embedding provider, restored legacy outbox handoffs",
+        "sponsor enrollment, empty problem, classifier decisions, deterministic embedding provider, retained-vector replay, restored legacy outbox handoffs and obsolete advisory metadata",
     }),
   );
 }

@@ -312,4 +312,79 @@ describe("duplicate recommendations from current immutable statements", () => {
       f.sql.close();
     }
   });
+
+  test.each(["superseded", "hidden", "already-linked"] as const)(
+    "more than 64 %s advisories cannot starve an actionable current pair",
+    async (state) => {
+      const f = await fixture();
+      try {
+        await f.claim("C-2", "Every odd square leaves remainder one modulo four.", 2);
+        await f.claim("C-3", "Squares of odd integers are congruent to 1 mod 4.");
+        const advisory = f.sql.query(
+          "INSERT INTO public_duplicate_advisories VALUES('P-DEMO',?,?,?,?,?,'m','v1')",
+        );
+        if (state === "superseded") {
+          // These were real publications, not invented missing identifiers.
+          // The current statement stays readable while 70 older pins retire.
+          for (let version = 1; version <= 70; version++) {
+            advisory.run("C-1", version, "C-2", 2, 0.99);
+            await f.claim(
+              "C-1",
+              `A distinct bounded claim at version ${version + 1}.`,
+              version + 1,
+            );
+          }
+        } else {
+          // Fourteen current claims create 91 higher-ranked pairs while the
+          // claim-source scan remains well below its 64-head admission bound.
+          const ids = Array.from({ length: 14 }, (_, index) => `C-${100 + index}`);
+          for (const id of ids) await f.claim(id, `A separate statement for ${id}.`);
+          for (const [index, left] of ids.entries()) {
+            for (const right of ids.slice(index + 1)) {
+              advisory.run(left, 1, right, 1, 0.99);
+              if (state === "already-linked") {
+                // Include reverse assertions; a disputed equivalence is still
+                // an existing assertion, never an invitation to duplicate it.
+                const relation = await f.relation(`${right}@1`, `${left}@1`);
+                await f.event("relation.disputed", "relation", relation.id, 1, {
+                  reason: "The definitions differ.",
+                });
+              }
+            }
+            if (state === "hidden")
+              f.sql.query("INSERT INTO content_controls VALUES('P-DEMO',?,1,'hidden')").run(left);
+          }
+        }
+        advisory.run("C-2", 2, "C-3", 1, 0.91);
+
+        const result = await f.read();
+        expect(result.move?.refs).toEqual(["P-DEMO", "C-2@2", "C-3@1"]);
+        expect(result.move?.why).toContain("semantic near-duplicates");
+        expect(result.degraded).toBe(state === "hidden");
+        const admittedAdvisories = f.reads[1] as {
+          source_claim_id: string;
+          matched_claim_id: string;
+        }[];
+        expect(admittedAdvisories).toHaveLength(1);
+        expect(admittedAdvisories[0]).toMatchObject({
+          source_claim_id: "C-2",
+          matched_claim_id: "C-3",
+        });
+      } finally {
+        f.sql.close();
+      }
+    },
+  );
+
+  test("semantic storage failure is disclosed while a safe lexical recommendation remains available", async () => {
+    const f = await fixture();
+    try {
+      f.sql.exec("DROP TABLE public_duplicate_advisories");
+      const result = await f.read();
+      expect(result.move?.refs).toEqual(["P-DEMO", "C-1@1", "C-2@1"]);
+      expect(result.degraded).toBe(true);
+    } finally {
+      f.sql.close();
+    }
+  });
 });

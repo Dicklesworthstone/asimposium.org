@@ -350,20 +350,29 @@ async function applyEmbeddingCompute(
     throw new OutboxConsumerSourceError("PRIVATE_CONTENT_FORBIDDEN");
   }
 
-  // Compare against latest embeddings of other non-retracted, non-hidden public claims in the same problem.
+  // Admit current public claim publications before applying the comparison
+  // budget. The newest retained vector can still belong to a superseded claim
+  // while its replacement's embedding is pending; historical vectors must not
+  // crowd live matches out of this bounded window or revive a hidden head.
   const peers = await env.DB.prepare(
     `SELECT e.claim_id, e.version, e.vector_json
      FROM public_claim_embeddings e
      JOIN claims c ON c.problem_id = e.problem_id AND c.id = e.claim_id
      JOIN events ev ON ev.id = e.event_id AND ev.problem_id = e.problem_id
+       AND ev.object_kind = 'claim' AND ev.type IN ('claim.created', 'claim.revised')
+       AND ev.object_id = e.claim_id AND ev.object_version = e.version
+       AND ev.payload_sha256 = e.payload_sha256
+     JOIN problems p ON p.id = ev.problem_id AND ev.seq <= p.public_seq
      JOIN event_content ec ON ec.event_id = ev.id AND ec.payload_sha256 = ev.payload_sha256
        AND ec.redacted_at IS NULL
      WHERE e.problem_id = ? AND e.claim_id <> ?
        AND e.model_id = ? AND e.model_version = ? AND e.dimensions = ?
        AND NOT ${eventContentHiddenSql("ev")}
-       AND e.version = (
-         SELECT MAX(v.version) FROM public_claim_embeddings v
-         WHERE v.problem_id = e.problem_id AND v.claim_id = e.claim_id
+       AND NOT EXISTS (
+         SELECT 1 FROM events newer
+         WHERE newer.problem_id = e.problem_id AND newer.object_id = e.claim_id
+           AND newer.object_kind = 'claim' AND newer.type IN ('claim.created', 'claim.revised')
+           AND newer.seq > ev.seq AND newer.seq <= p.public_seq
        )
        AND NOT EXISTS (
          SELECT 1 FROM retractions r
@@ -418,10 +427,20 @@ async function applyEmbeddingCompute(
        ) AND EXISTS (
          SELECT 1 FROM public_claim_embeddings pe
          JOIN events pev ON pev.id = pe.event_id AND pev.problem_id = pe.problem_id
+           AND pev.object_kind = 'claim' AND pev.type IN ('claim.created', 'claim.revised')
+           AND pev.object_id = pe.claim_id AND pev.object_version = pe.version
+           AND pev.payload_sha256 = pe.payload_sha256
+         JOIN problems pp ON pp.id = pev.problem_id AND pev.seq <= pp.public_seq
          JOIN event_content pec ON pec.event_id = pev.id AND pec.payload_sha256 = pev.payload_sha256
          WHERE pe.problem_id = ? AND pe.claim_id = ? AND pe.version = ?
            AND pec.redacted_at IS NULL
            AND NOT ${eventContentHiddenSql("pev")}
+           AND NOT EXISTS (
+             SELECT 1 FROM events newer
+             WHERE newer.problem_id = pe.problem_id AND newer.object_id = pe.claim_id
+               AND newer.object_kind = 'claim' AND newer.type IN ('claim.created', 'claim.revised')
+               AND newer.seq > pev.seq AND newer.seq <= pp.public_seq
+           )
        )
        ON CONFLICT(problem_id, source_claim_id, source_version, matched_claim_id, matched_version)
        DO UPDATE SET
