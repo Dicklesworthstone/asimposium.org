@@ -801,6 +801,43 @@ if [[ "${loop_promote##*$'\n'}" != "201" ]]; then
   e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_PROMOTE_FAILED" "$reproduce"
   exit 81
 fi
+cursor_after="$(smoke_agent_fetch_cursor "$ASIMPOSIUM_STAGING_AGENT_BASE_URL")" || {
+  cursor_read_status=$?
+  case "$cursor_read_status" in
+    1) cursor_code="AGENT_CURSOR_UNAVAILABLE" ;;
+    2) cursor_code="AGENT_CURSOR_HTTP_FAILURE" ;;
+    *) cursor_code="AGENT_CURSOR_NOT_BARE_INTEGER" ;;
+  esac
+  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "$cursor_code" "$reproduce"
+  exit 88
+}
+if (( cursor_after < cursor_before + 1 )); then
+  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_CURSOR_LAW_VIOLATION" "$reproduce"
+  exit 82
+fi
+
+# Stage: a near-duplicate of the just-promoted claim is refused with P11
+# (DUPLICATE_CLAIM). The norm-hash gate normalizes case and whitespace, so the
+# same statement with different casing and spacing must collide.
+loop_neardup="$(smoke_loop POST "/v1/sessions/$loop_session_id/promote" "{\"workshop_id\":\"$loop_workshop_id\",\"kind\":\"conjecture\",\"statement\":\"  THE SMOKE GATE'S $run_id LOOP COMPLETES ON STAGING.  \",\"falsifier\":\"This run failing to complete would refute it.\",\"relates_to\":[]}" refuse-p11)" || loop_neardup=""
+if [[ "${loop_neardup##*$'\n'}" != "409" && "${loop_neardup##*$'\n'}" != "422" ]]; then
+  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_VALIDATOR_P11_MISSING" "$reproduce"
+  exit 85
+fi
+if ! printf '%s' "${loop_neardup%$'\n'*}" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if (d.get("code")=="DUPLICATE_CLAIM" and d.get("rule")=="P11") else 1)' 2>/dev/null; then
+  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_VALIDATOR_P11_MISSING" "$reproduce"
+  exit 85
+fi
+
+# Stage: close with a handback.
+loop_close="$(smoke_loop POST "/v1/sessions/$loop_session_id/close" "{\"handback\":\"smoke gate run $run_id promoted one claim and closed.\",\"promote\":[]}" close)" || loop_close=""
+if [[ "${loop_close##*$'\n'}" != "201" && "${loop_close##*$'\n'}" != "200" ]]; then
+  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_CLOSE_FAILED" "$reproduce"
+  exit 83
+fi
+
+# Verify the publication after closing, so a missing or mismatched event
+# does not leave the test session open.
 promotion_anchor="$(printf '%s' "${loop_promote%$'\n'*}" | python3 -c '
 import json, re, sys
 receipt = json.load(sys.stdin)
@@ -817,21 +854,6 @@ if [[ -z "$promotion_anchor" ]]; then
   exit 81
 fi
 read -r promoted_claim_id promoted_seq promoted_version <<< "$promotion_anchor"
-
-cursor_after="$(smoke_agent_fetch_cursor "$ASIMPOSIUM_STAGING_AGENT_BASE_URL")" || {
-  cursor_read_status=$?
-  case "$cursor_read_status" in
-    1) cursor_code="AGENT_CURSOR_UNAVAILABLE" ;;
-    2) cursor_code="AGENT_CURSOR_HTTP_FAILURE" ;;
-    *) cursor_code="AGENT_CURSOR_NOT_BARE_INTEGER" ;;
-  esac
-  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "$cursor_code" "$reproduce"
-  exit 88
-}
-if (( cursor_after < cursor_before + 1 )); then
-  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_CURSOR_LAW_VIOLATION" "$reproduce"
-  exit 82
-fi
 
 # Fetch the committed event anonymously, without the Fellow's credential.
 loop_publication="$(e2e_curl --silent --max-time 15 --connect-timeout 5 \
@@ -859,26 +881,6 @@ if (entry.get("record") != "event" or entry.get("problem_id") != problem_id
 ' "$smoke_problem_id" "$promoted_claim_id" "$promoted_seq" "$promoted_version" 2>/dev/null; then
   e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_PUBLIC_CLAIM_EVENT_UNVERIFIED" "$reproduce"
   exit 89
-fi
-
-# Stage: a near-duplicate of the just-promoted claim is refused with P11
-# (DUPLICATE_CLAIM). The norm-hash gate normalizes case and whitespace, so the
-# same statement with different casing and spacing must collide.
-loop_neardup="$(smoke_loop POST "/v1/sessions/$loop_session_id/promote" "{\"workshop_id\":\"$loop_workshop_id\",\"kind\":\"conjecture\",\"statement\":\"  THE SMOKE GATE'S $run_id LOOP COMPLETES ON STAGING.  \",\"falsifier\":\"This run failing to complete would refute it.\",\"relates_to\":[]}" refuse-p11)" || loop_neardup=""
-if [[ "${loop_neardup##*$'\n'}" != "409" && "${loop_neardup##*$'\n'}" != "422" ]]; then
-  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_VALIDATOR_P11_MISSING" "$reproduce"
-  exit 85
-fi
-if ! printf '%s' "${loop_neardup%$'\n'*}" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if (d.get("code")=="DUPLICATE_CLAIM" and d.get("rule")=="P11") else 1)' 2>/dev/null; then
-  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_VALIDATOR_P11_MISSING" "$reproduce"
-  exit 85
-fi
-
-# Stage: close with a handback.
-loop_close="$(smoke_loop POST "/v1/sessions/$loop_session_id/close" "{\"handback\":\"smoke gate run $run_id promoted one claim and closed.\",\"promote\":[]}" close)" || loop_close=""
-if [[ "${loop_close##*$'\n'}" != "201" && "${loop_close##*$'\n'}" != "200" ]]; then
-  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "AGENT_CLOSE_FAILED" "$reproduce"
-  exit 83
 fi
 
 e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "pass" "$(smoke_agent_lane_code AGENT_LOOP_COMPLETE)" "$reproduce"

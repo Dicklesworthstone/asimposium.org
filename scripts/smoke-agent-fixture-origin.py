@@ -95,6 +95,7 @@ class Ledger:
         self.cursor = 41
         self.device_keys: dict[str, str] = {}
         self.promoted_norms: set[str] = set()
+        self.session_closed = False
         self.rate_limit_arm = DEFECT in RATE_LIMIT_VALUES
 
     @staticmethod
@@ -208,6 +209,9 @@ class Handler(BaseHTTPRequestHandler):
                 expected_path = f"{path}?since={CLAIM_SEQ - 1}&through={CLAIM_SEQ}&limit=1"
                 if self.headers.get("Authorization") is not None or self.path != expected_path:
                     send_json(self, 400, b"{}")
+                    return
+                if not LEDGER.session_closed:
+                    send_json(self, 409, b"{}")
                     return
                 events = []
                 if LEDGER.promoted_norms and DEFECT != "publication-missing":
@@ -390,6 +394,7 @@ class Handler(BaseHTTPRequestHandler):
                 if DEFECT == "close-failed":
                     send_json(self, 500, b"boom")
                     return
+                LEDGER.session_closed = True
                 send_json(self, 201, json.dumps({"handback": "ok"}).encode())
                 return
 
