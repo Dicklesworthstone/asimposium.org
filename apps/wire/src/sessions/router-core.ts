@@ -450,7 +450,7 @@ const DEFAULT_PACK_TOKENS: Readonly<Record<PackProfile, number>> = {
   orient: 1500,
   working: 4000,
   claim: 2500,
-  review: 2500,
+  review: 4000,
   digest: 800,
   graveyard: 2000,
   literature: 2000,
@@ -5418,14 +5418,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               {
                 method: "GET" as const,
                 url: workshopDirectoryPath(session.session_id),
-                why: "Find all your retained workshop drafts on this problem, including earlier sessions and archived work. Follow each exact revision read_url to resume it; refresh the first page for new drafts or changed states.",
+                why: "List all your retained workshop drafts on this problem (including prior sessions and archived work); follow each read_url to resume.",
                 public_read: false,
                 requires: ["workshop:read"],
               },
               {
                 method: "GET" as const,
                 url: sessionSynthesisDraftsPath(session.session_id),
-                why: "Recover your saved synthesis drafts. Published entries provide an exact public read URL and pins for an explicit shared handoff.",
+                why: "List your saved synthesis drafts and published handoff pins.",
                 public_read: false,
                 requires: ["workshop:read"],
               },
@@ -5492,7 +5492,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 why:
                   reviewQueue.acceptedTarget !== undefined
                     ? "Resume the exact claim version you accepted for review in an isolated pack."
-                    : "Read the selected claim's exact version in an isolated review pack; submission rechecks authorization and the review validator.",
+                    : "Read this exact claim version in an isolated review pack; submission rechecks authorization and validator.",
                 public_read: false,
               },
             ]
@@ -21600,12 +21600,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           tempId: member.tempId,
         }),
       );
-      // Separate event and object namespaces share one opaque stable digest.
-      stableEventIds.set(member.tempId, `E-${identity.toUpperCase()}`);
-      if (member.action === "hypothesis")
-        hypothesisIds.set(member.tempId, `H-${identity.toUpperCase()}`);
-      if (member.action === "dead-end")
-        deadEndIds.set(member.tempId, `DE-${identity.slice(0, 40).toUpperCase()}`);
+      // Separate event and object namespaces share one opaque 160-bit stable
+      // digest prefix so derived IDs (E-/R-/H-/DE-) stay within the 64-char
+      // public item-ID contract across all rendered faces.
+      const identitySuffix = identity.slice(0, 40).toUpperCase();
+      stableEventIds.set(member.tempId, `E-${identitySuffix}`);
+      if (member.action === "hypothesis") hypothesisIds.set(member.tempId, `H-${identitySuffix}`);
+      if (member.action === "dead-end") deadEndIds.set(member.tempId, `DE-${identitySuffix}`);
       const parents = new Set(member.caused_by ?? member.causedBy ?? []);
       // Typed reference fields imply a causal edge, even when the client
       // omitted causedBy. Scientific prose is never rewritten as an ID.

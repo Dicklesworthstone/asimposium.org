@@ -55,7 +55,7 @@ async function readFormulation(
     section.actions.push({
       method: "GET",
       url: source,
-      why: "Read this exact published statement, falsifier and research boundaries. Use a fresh pack before writing against a later formulation.",
+      why: "Read this exact published statement, falsifier and boundaries; refresh before writing against a later version.",
       public_read: true,
     });
     const reference = {
@@ -219,7 +219,7 @@ async function readEventDelta(
       {
         method: "GET",
         url: source,
-        why: "Read every public sequence in this selected event window, including omitted items; follow page_end.next before advancing your cursor.",
+        why: "Read all public events in this window; follow page_end.next before advancing your cursor.",
         public_read: true,
       },
     ],

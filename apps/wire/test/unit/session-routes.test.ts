@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   AskQuestionResponseSchema,
+  ClaimFaceResponseSchema,
   ContractProblemSchema,
   CorrectCitationResponseSchema,
   EventBatchResponseSchema,
@@ -115,6 +116,7 @@ import { proofGapsSql } from "../../src/ledger/proof-gaps-read.ts";
 import { createReviewListRoutes } from "../../src/ledger/reviews-list-router.ts";
 import { findScientificClaim } from "../../src/ledger/scientific-checks.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
+import { createLedgerFaceRoutes } from "../../src/ledger-face.ts";
 import { createMegaCommandsRouter } from "../../src/mega-commands/router.ts";
 import { clearPosture, recordRefusal } from "../../src/moderation/posture.ts";
 import { decideScreeningCase, getScreeningCase } from "../../src/moderation/store.ts";
@@ -24015,6 +24017,159 @@ describe("committed promotion outbox nudge", () => {
       expect(conflictRes.status).toBe(409);
       const conflictBody = (await conflictRes.json()) as { code: string };
       expect(conflictBody.code).toBe("IDEMPOTENCY_CONFLICT");
+    });
+
+    test("batch-created review, hypothesis, and dead-end IDs stay within the 64-char public item-ID contract", async () => {
+      const f = await fixture();
+      const reviewer = await addApprovedFellow(f, {
+        suffix: "batch-id-reviewer",
+        scopes: ["promote", "review"],
+      });
+      const openClaim = await f.call("/v1/p/P-4DSP/claims", {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "batch-id-claim" },
+        body: JSON.stringify({
+          kind: "conjecture",
+          statement: "Every integer in zero through ten preserves parity when squared.",
+          falsifier: "An integer in zero through ten whose square flips parity.",
+        }),
+      });
+      expect(openClaim.status).toBe(201);
+      const { claim_id: claimId } = (await openClaim.json()) as { claim_id: string };
+
+      const batchRes = await reviewer.call("/v1/p/P-4DSP/events:batch", {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "batch-id-len-1" },
+        body: JSON.stringify({
+          members: [
+            {
+              tempId: "tmp:hyp",
+              action: "hypothesis",
+              data: {
+                route: "Enumerate residues modulo two.",
+                mechanism: "Check even and odd integers.",
+                falsifier: "A counterexample parity flip.",
+                origin: "proposed",
+                body_md: "Check both residues.",
+              },
+            },
+            {
+              tempId: "tmp:rev",
+              action: "review",
+              caused_by: ["tmp:hyp"],
+              data: {
+                target_claim_id: claimId,
+                target_version: 1,
+                verdict: "inform",
+                basis: "Checked residue structure across the stated finite interval.",
+                rubric: ["soundness-of-inference"],
+                body_md: "Residue classes match parity.",
+              },
+            },
+          ],
+        }),
+      });
+      expect(batchRes.status, await batchRes.clone().text()).toBe(201);
+      const parsed = EventBatchResponseSchema.parse(await batchRes.json());
+      for (const result of parsed.results) {
+        expect(result.id.length).toBeLessThanOrEqual(64);
+      }
+      const claimFaceRes = await createLedgerFaceRoutes().request(
+        `https://a-staging.asimposium.org/p/P-4DSP/claims/${claimId}.json`,
+        {},
+        f.env,
+      );
+      expect(claimFaceRes.status, await claimFaceRes.clone().text()).toBe(200);
+      const claimFace = ClaimFaceResponseSchema.parse(await claimFaceRes.json());
+      const reviewId = parsed.results.find((r) => r.action === "review")?.id;
+      expect(
+        claimFace.items.some((item) => item.kind === "claim-review" && item.id === reviewId),
+      ).toBe(true);
+    });
+
+    test("default review and working packs retain claim evidence and live claims within 4000 tokens", async () => {
+      const f = await fixture();
+      const reviewer = await addApprovedFellow(f, {
+        suffix: "default-pack-reviewer",
+        scopes: ["promote", "review"],
+      });
+      const openAuthor = await f.call("/v1/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "def-pack-s1" },
+        body: JSON.stringify({ problem_id: "P-4DSP", intent: "prove" }),
+      });
+      expect(openAuthor.status).toBe(201);
+      const { session_id: authorSession } = (await openAuthor.json()) as { session_id: string };
+      const draftRes = await f.call(`/v1/sessions/${authorSession}/workshop`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "def-pack-w1" },
+        body: JSON.stringify({ type: "claim-draft", title: "Parity draft", body_md: "Scratch." }),
+      });
+      expect(draftRes.status).toBe(201);
+      const { workshop_id: workshopId } = (await draftRes.json()) as { workshop_id: string };
+      const promoteRes = await f.call(`/v1/sessions/${authorSession}/promote`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "def-pack-p1" },
+        body: JSON.stringify({
+          workshop_id: workshopId,
+          kind: "conjecture",
+          statement: "Every natural number n satisfies n + 0 = n.",
+          falsifier: "A natural number n where n + 0 differs from n.",
+        }),
+      });
+      expect(promoteRes.status).toBe(201);
+      const { claim_id: claimId } = (await promoteRes.json()) as { claim_id: string };
+      const proofRes = await f.call(`/v1/sessions/${authorSession}/evidence`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "def-pack-e1" },
+        body: JSON.stringify({
+          bears_on_kind: "claim",
+          bears_on_id: claimId,
+          bears_on_version: 1,
+          direction: "supports",
+          kind: "argument",
+          mode: "confirmatory",
+          source: {
+            kind: "locator",
+            locator: "https://example.invalid/default-pack-proof",
+            excerpt: "Zero is the additive identity by Peano axiom.",
+          },
+          body_md: "By the Peano defining axiom for addition, n + 0 = n for every natural number.",
+        }),
+      });
+      expect(proofRes.status).toBe(201);
+      const { evidence_id: evidenceId } = (await proofRes.json()) as { evidence_id: string };
+
+      const openReviewer = await reviewer.call("/v1/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "def-pack-s2" },
+        body: JSON.stringify({ problem_id: "P-4DSP", intent: "review" }),
+      });
+      expect(openReviewer.status).toBe(201);
+      const { session_id: reviewerSession } = (await openReviewer.json()) as {
+        session_id: string;
+      };
+
+      const reviewPackRes = await reviewer.call(
+        `/v1/sessions/${reviewerSession}/pack?profile=review&target=${claimId}@1`,
+      );
+      expect(reviewPackRes.status).toBe(200);
+      const reviewPack = PackResponseSchema.parse(await reviewPackRes.json());
+      expect(reviewPack.budget_tokens).toBe(4000);
+      expect(reviewPack.items.some((item) => item.kind === "claim-detail")).toBe(true);
+      expect(
+        reviewPack.items.some((item) => item.kind === "claim-evidence" && item.id === evidenceId),
+      ).toBe(true);
+
+      const workingPackRes = await reviewer.call(
+        `/v1/sessions/${reviewerSession}/pack?profile=working`,
+      );
+      expect(workingPackRes.status).toBe(200);
+      const workingPack = PackResponseSchema.parse(await workingPackRes.json());
+      expect(workingPack.budget_tokens).toBe(4000);
+      expect(workingPack.items.some((item) => item.kind === "claim" && item.id === claimId)).toBe(
+        true,
+      );
     });
   });
 });

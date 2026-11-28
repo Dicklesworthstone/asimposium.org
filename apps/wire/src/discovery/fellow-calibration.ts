@@ -186,6 +186,16 @@ async function correctionOutcomes(db: D1Database, rows: readonly Source[]) {
   };
 }
 
+const CANONICAL_DEPENDENCY_TARGET = /^C-[0-9]+@[1-9][0-9]*$/;
+
+function isCanonicalDependencyTarget(target: string, cursor: number): boolean {
+  if (!CANONICAL_DEPENDENCY_TARGET.test(target) || target.length > 64) return false;
+  const version = Number(target.split("@")[1]);
+  return (
+    Number.isSafeInteger(version) && version >= 1 && Number.isSafeInteger(cursor) && cursor >= 0
+  );
+}
+
 interface TargetSnapshot {
   readonly publications: DependencyClosureRow[];
   readonly science: DependencyScientificRow[];
@@ -261,7 +271,10 @@ async function evaluateReviewSurvival(
       if (version === null) throw new ScientificInputError("Review version is unavailable.");
       const target = `${source.target_claim_id}@${version}`;
       const snap = snapshots.get(key);
-      if (!snap) throw new Error("Calibration scientific snapshot failed.");
+      if (!snap)
+        throw new ScientificInputError(
+          "Review target is not a canonical scientific claim version.",
+        );
       const { publications, science } = snap;
       const inputStatuses = await claimInputStatuses(
         science,
@@ -556,7 +569,7 @@ async function evaluateClaimDispositionsByKind(
     const key = `${row.problem_id}/${target}`;
     const snap = snapshots.get(key);
     if (!snap) {
-      throw new Error("Calibration claim disposition snapshot failed.");
+      throw new ScientificInputError("Claim target is not a canonical scientific claim version.");
     }
     const { publications, science } = snap;
     const closure = await composeDependencyClosure(publications, row.problem_id, target);
@@ -693,22 +706,28 @@ export async function loadFellowCalibration(
     }
   }
 
-  // Batch 2: fetch every unique review and authored-claim dependency snapshot in ONE round-trip.
+  // Batch 2: fetch every unique canonical review and authored-claim dependency
+  // snapshot in ONE round-trip. Legacy non-canonical claim identifiers stay out
+  // of the dependency batch and degrade honestly to unavailable outcomes rather
+  // than failing the Fellow card with 500.
   const targetRequests = new Map<string, { problemId: string; cursor: number; target: string }>();
   if (reviewGroups) {
     for (const { key, source } of reviewGroups.values()) {
       if (source.target_version !== null && source.target_claim_id !== null) {
-        targetRequests.set(key, {
-          problemId: source.problem_id,
-          cursor: source.cursor,
-          target: `${source.target_claim_id}@${source.target_version}`,
-        });
+        const target = `${source.target_claim_id}@${source.target_version}`;
+        if (isCanonicalDependencyTarget(target, source.cursor)) {
+          targetRequests.set(key, {
+            problemId: source.problem_id,
+            cursor: source.cursor,
+            target,
+          });
+        }
       }
     }
   }
   if (!claimsBudgetFailed) {
     for (const item of validAuthoredTargets) {
-      if (!targetRequests.has(item.key)) {
+      if (!targetRequests.has(item.key) && isCanonicalDependencyTarget(item.target, item.cursor)) {
         targetRequests.set(item.key, {
           problemId: item.problemId,
           cursor: item.cursor,

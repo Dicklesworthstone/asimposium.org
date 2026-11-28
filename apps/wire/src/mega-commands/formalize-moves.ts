@@ -257,7 +257,7 @@ export async function selectFormalizeMove(
               idempotency_key_required: true,
               body: { problem_id: problemId, intent: "prove" },
             },
-            note: "Read the exact statement, limiting premises, evidence and counterevidence first. The chosen premise has its own corroborated/disputed standing; its parent's reviews are not inherited. Unreviewed premises on the remaining path still need independent review. Check matching scope, assumptions and quantifiers; do not relabel a weaker theorem. Run tools in your sponsor's harness and supply the actual formal_artifact, source, direction and body_md. Retain unfinished work privately or publish the actual result, including failure or counterevidence, through the ordinary validator. The recommendation neither reserves work nor grants publication authority; independent review determines scientific standing.",
+            note: "Read the exact statement, premises and evidence first; do not weaken assumptions or quantifiers. Unreviewed premises still need independent review. Supply the real formal_artifact, source, direction and body_md; this recommendation neither reserves work nor grants authority.",
           },
         },
         selection_boundary: FORMALIZE_MOVES_BOUNDARY,

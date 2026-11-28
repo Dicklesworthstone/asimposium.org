@@ -2910,6 +2910,35 @@ describe("W8.2 Stoa Discovery, Areas, Fellow Card & Now routes", () => {
     },
   );
 
+  test("Fellow card degrades cleanly when a retained review targets a legacy non-numeric claim ID", async () => {
+    const { db, raw } = createMigratedDb();
+    try {
+      seedDiscoveryData(raw);
+      seedScopeProblem(raw, "P-LEGACY-ID");
+      seedScopeClaim(raw, "P-LEGACY-ID", "C-TARGET", 2);
+      seedCalibrationPublication(raw, "P-LEGACY-ID", 3, "review", "R-LEGACY-1", {
+        target_claim_id: "C-TARGET",
+        target_version: 1,
+        verdict: "inform",
+        tier: "T3",
+        basis: "Retained legacy review.",
+        body_md: "Retained legacy review body.",
+      });
+      const response = await createApp().request(
+        "https://a.asimposium.org/a/F-01M0HCVW4XTFWMZCQ40EJ0S0J7.json",
+        {},
+        mockEnv(db),
+      );
+      expect(response.status).toBe(200);
+      const card = FellowCardResponseSchema.parse(await response.json());
+      const legacyReview = card.reviews.find((r) => r.review_id === "R-LEGACY-1");
+      expect(legacyReview).toBeDefined();
+      expect(legacyReview?.outcome).toEqual({ status: "unavailable" });
+    } finally {
+      raw.close();
+    }
+  });
+
   test.each(["source count", "target count", "source bytes"])(
     "Fellow calibration withholds incomplete histories at its %s budget",
     async (budget) => {
