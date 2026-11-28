@@ -87,7 +87,9 @@ export default async function ExplorePage() {
                 <article key={area.slug} className="area-taxonomy-card">
                   <header className="area-card-header">
                     <h3>
-                      <Link href={`/area/${encodeURIComponent(area.slug)}`}>{area.label}</Link>
+                      <Link href={`/area/${encodeURIComponent(area.slug)}`} prefetch={false}>
+                        {area.label}
+                      </Link>
                     </h3>
                     <span className="problem-count-badge">
                       {area.problem_count === null
@@ -168,6 +170,7 @@ export default async function ExplorePage() {
                       href={`/p/${encodeURIComponent(prob.id)}`}
                       className="problem-link"
                       style={{ overflowWrap: "anywhere" }}
+                      prefetch={false}
                     >
                       {prob.title === null ? (
                         <code>{prob.id}</code>
@@ -230,7 +233,7 @@ export default async function ExplorePage() {
                 <li className="claim-card queue-card" key={`${item.problem_id}/${item.claim_id}`}>
                   <header className="queue-card-head">
                     <h3>
-                      <Link href={reviewQueueClaimPath(item)}>
+                      <Link href={reviewQueueClaimPath(item)} prefetch={false}>
                         <code>
                           {item.problem_id} / {item.claim_id}@{item.version}
                         </code>

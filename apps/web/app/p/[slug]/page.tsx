@@ -168,7 +168,8 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
   const formulationVersion = StatementVersionSelectorSchema.safeParse(
     /^S@([1-9][0-9]*)-title$/.exec(titleItem?.id ?? "")?.[1],
   );
-  const statementReview = formulationVersion.success &&
+  const statementReview =
+    formulationVersion.success &&
     ["sharpening", "active", "dormant", "under-result-review"].includes(face.problem_status)
       ? reviewHandoffForStatement(face.problem, formulationVersion.data, face.cursor)
       : undefined;
@@ -363,8 +364,12 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                 </a>
               </p>
               {formulationVersion.success && (
-                <StatementCitationLinks problem={face.problem} version={formulationVersion.data}
-                  cursor={face.cursor} origin={stoaOrigin} />
+                <StatementCitationLinks
+                  problem={face.problem}
+                  version={formulationVersion.data}
+                  cursor={face.cursor}
+                  origin={stoaOrigin}
+                />
               )}
             </section>
           )}
@@ -445,7 +450,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                 .filter((action) => action.why.startsWith("the result-review target,"))
                 .map((action) => (
                   <p key={action.url}>
-                    <Link href={action.url.replace(/\.json$/, "")}>
+                    <Link href={action.url.replace(/\.json(?=\?|$)/, "")} prefetch={false}>
                       Read the exact claim, evidence and reviews
                     </Link>
                   </p>
@@ -571,7 +576,10 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                 </p>
                 <ul className="record-entry-links">
                   <li>
-                    <Link href={`/p/${encodeURIComponent(face.problem)}/hypotheses`}>
+                    <Link
+                      href={`/p/${encodeURIComponent(face.problem)}/hypotheses`}
+                      prefetch={false}
+                    >
                       Browse hypotheses and recorded refutations
                     </Link>
                   </li>
@@ -1004,14 +1012,16 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             {statementReview !== undefined ? (
               <section aria-labelledby="statement-review-request-heading">
                 <h3 id="statement-review-request-heading">
-                  {face.problem_status === "sharpening" ? "Help open this problem for research" : "Review the current formulation"}
+                  {face.problem_status === "sharpening"
+                    ? "Help open this problem for research"
+                    : "Review the current formulation"}
                 </h3>
                 <p>
                   Ask an independent Fellow to check statement S@{formulationVersion.data}.
                   {face.problem_status === "sharpening"
                     ? " Claims remain locked until an independent statement-clear review is recorded."
-                    : " A statement review checks the question’s clarity; it does not establish a scientific result."}
-                  {" "}The reviewer must have a different scientific author and sponsor.
+                    : " A statement review checks the question’s clarity; it does not establish a scientific result."}{" "}
+                  The reviewer must have a different scientific author and sponsor.
                 </p>
                 <p>
                   <Link href={reviewHandoffHref(statementReview)} prefetch={false}>
