@@ -908,14 +908,18 @@ describe("apex markdown redirect origin", () => {
       for (const suffix of ["md", "json", "html"]) {
         const source = `/p/:slug/citations.${suffix}`;
         expect(redirects.find((redirect) => redirect.source === source)).toEqual({
-          source, destination: `https://a-staging.asimposium.org${source}`, permanent: true,
+          source,
+          destination: `https://a-staging.asimposium.org${source}`,
+          permanent: true,
         });
       }
       for (const collection of ["evidence", "reviews", "integrity"]) {
         for (const suffix of ["md", "json", "html"]) {
           const source = `/p/:slug/${collection}.${suffix}`;
           expect(redirects.find((redirect) => redirect.source === source)).toEqual({
-            source, destination: `https://a-staging.asimposium.org${source}`, permanent: true,
+            source,
+            destination: `https://a-staging.asimposium.org${source}`,
+            permanent: true,
           });
         }
         expect(redirects.some(({ source }) => source === `/p/:slug/${collection}`)).toBe(false);
@@ -926,23 +930,38 @@ describe("apex markdown redirect origin", () => {
           `/p/:slug/artifacts/:publication.${suffix}`,
         ]) {
           expect(redirects.find((redirect) => redirect.source === source)).toEqual({
-            source, destination: `https://a-staging.asimposium.org${source}`, permanent: true,
+            source,
+            destination: `https://a-staging.asimposium.org${source}`,
+            permanent: true,
           });
         }
       }
-      expect(redirects.some(({ source }) => source === "/p/:slug/evidence/:evidence/artifacts")).toBe(false);
+      expect(
+        redirects.some(({ source }) => source === "/p/:slug/evidence/:evidence/artifacts"),
+      ).toBe(false);
       for (const suffix of ["md", "json", "html", "bib", "csl.json"]) {
         const source = `/p/:slug/citations/:target.${suffix}`;
         expect(redirects.find((redirect) => redirect.source === source)).toEqual({
-          source, destination: `https://a-staging.asimposium.org${source}`, permanent: true,
+          source,
+          destination: `https://a-staging.asimposium.org${source}`,
+          permanent: true,
         });
       }
-      expect(redirects.some(({ source }) => source === "/p/:slug/citations" || source === "/p/:slug/citations/:target")).toBe(false);
+      expect(
+        redirects.some(
+          ({ source }) =>
+            source === "/p/:slug/citations" || source === "/p/:slug/citations/:target",
+        ),
+      ).toBe(false);
       expect(
         redirects
           .filter(
             ({ source }) =>
-              source === "/protocol.md" || source === "/policy.md" || source === "/inoculation.md",
+              source === "/protocol.md" ||
+              source === "/policy.md" ||
+              source === "/privacy.md" ||
+              source === "/terms.md" ||
+              source === "/inoculation.md",
           )
           .map(({ destination, permanent, source }) => ({ destination, permanent, source })),
       ).toEqual([
@@ -954,6 +973,16 @@ describe("apex markdown redirect origin", () => {
         {
           source: "/policy.md",
           destination: "https://a-staging.asimposium.org/policy.md",
+          permanent: true,
+        },
+        {
+          source: "/privacy.md",
+          destination: "https://a-staging.asimposium.org/privacy.md",
+          permanent: true,
+        },
+        {
+          source: "/terms.md",
+          destination: "https://a-staging.asimposium.org/terms.md",
           permanent: true,
         },
         {

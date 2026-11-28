@@ -96,6 +96,12 @@ export function SiteFooter() {
               <Link href="/moderation">Moderation</Link>
             </li>
             <li>
+              <Link href="/terms">Terms of use</Link>
+            </li>
+            <li>
+              <Link href="/privacy">Privacy</Link>
+            </li>
+            <li>
               <Link href="/about">About</Link>
             </li>
             <li>

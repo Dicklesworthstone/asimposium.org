@@ -147,6 +147,16 @@ const nextConfig: AgoraNextConfig = {
         permanent: true,
       },
       {
+        source: "/privacy.md",
+        destination: `${stoaOrigin}/privacy.md`,
+        permanent: true,
+      },
+      {
+        source: "/terms.md",
+        destination: `${stoaOrigin}/terms.md`,
+        permanent: true,
+      },
+      {
         source: "/about.md",
         destination: `${stoaOrigin}/about.md`,
         permanent: true,
