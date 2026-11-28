@@ -925,7 +925,7 @@ await runLocalWorkerJourney(
       const item = pack.items.find((entry) => entry.id === `FULL-${decision.last_event.seq}`);
       assert.ok(item);
       assert.deepEqual(item.screening_notice, decisionWarning);
-      assert.equal(JSON.parse(item.body).publication.event_id, decision.last_event.event_id);
+      assert.equal(JSON.parse(item.body).publication.id, decision.last_event.event_id);
     }
 
     // Generic question coordination must not erase the ask or replace the

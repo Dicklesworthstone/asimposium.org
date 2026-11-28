@@ -1921,16 +1921,44 @@ export async function scientificJourney({
   // Digest profiles share the fold. Full is an immutable, paginated event
   // archive: its historical publications are not current-standing summaries.
   for (const profile of ["working", "claim"]) {
-    const readback = await pack(second, profile);
-    const item = readback.items.find(
-      (candidate) => candidate.id === claim.claim_id && candidate.kind === "claim",
-    );
-    assert.ok(
-      item?.body.includes(", open · stale · review: "),
-      `Profile ${profile} disagrees about stale support`,
-    );
-    assert.ok(!JSON.stringify(readback).includes(privateCanary));
-    assert.ok(!JSON.stringify(readback).includes(privateHandback));
+    if (profile === "claim") {
+      // 78ab53e4 + fbdfd38e: untargeted claim packs compose an exact scientific
+      // dossier for the earliest head by source_seq (falseClaim@1 here);
+      // targeted claim packs compose C-n@2. Both have redacted/stale inputs, so
+      // dependency_assessment fails closed (complete: false, disposition: null,
+      // stale: true) and emits premise_assessment_unavailable rather than
+      // overclaiming non-stale support.
+      for (const [target, expectedId] of [
+        [undefined, `${falseClaim.claim_id}@1`],
+        [`${claim.claim_id}@${revision.version}`, `${claim.claim_id}@${revision.version}`],
+      ]) {
+        const dossier = await pack(second, "claim", target);
+        const detail = dossier.items.find(
+          (candidate) => candidate.id === expectedId && candidate.kind === "claim-detail",
+        );
+        const standing = detail ? JSON.parse(detail.body)?.dependency_assessment?.standing : null;
+        assert.equal(standing?.complete, false, `Profile claim ${expectedId}: complete`);
+        assert.equal(standing?.disposition, null, `Profile claim ${expectedId}: disposition`);
+        assert.equal(standing?.stale, true, `Profile claim ${expectedId}: stale`);
+        assert.ok(
+          dossier.omitted.some((entry) => entry.reason === "premise_assessment_unavailable"),
+          `Profile claim ${expectedId}: discloses premise_assessment_unavailable`,
+        );
+        assert.ok(!JSON.stringify(dossier).includes(privateCanary));
+        assert.ok(!JSON.stringify(dossier).includes(privateHandback));
+      }
+    } else {
+      const readback = await pack(second, profile);
+      const item = readback.items.find(
+        (candidate) => candidate.id === claim.claim_id && candidate.kind === "claim",
+      );
+      assert.ok(
+        item?.body.includes(", open · stale · review: "),
+        `Profile ${profile} disagrees about stale support`,
+      );
+      assert.ok(!JSON.stringify(readback).includes(privateCanary));
+      assert.ok(!JSON.stringify(readback).includes(privateHandback));
+    }
   }
   let full = await pack(second, "full");
   const through = full.cursor;
@@ -1979,8 +2007,7 @@ export async function scientificJourney({
   const digestClaimRead = publicDigest.next_actions.find(
     (action) =>
       action.method === "GET" &&
-      action.url ===
-        `/p/${problem}/claims/${claim.claim_id}@${revision.version}.json?through=${publicDigest.cursor}`,
+      action.url === `/p/${problem}/claims/${claim.claim_id}.json?through=${publicDigest.cursor}`,
   );
   assert.ok(
     digestClaimRead,

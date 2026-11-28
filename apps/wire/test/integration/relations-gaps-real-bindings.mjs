@@ -1208,37 +1208,44 @@ await runLocalWorkerJourney(async (context) => {
       assert.deepEqual(receipt.public_action, warningNotice);
     }
 
-    const disputePrefix = "Recorded dispute (untrusted work product): ";
     const disputeWarning = `Recorded dispute (#${dispute.seq}): Published with a screening context notice:`;
-    const assertRelationContext = (item, visible) => {
+    const assertRelationContext = (items, visible) => {
+      const item = items.find((entry) => entry.id === assertionReceipt.id);
+      const disputeItem = items.find((entry) => entry.id === disputeReceipt.id);
       assert.ok(item);
+      assert.equal(item.kind, "claim-relation");
       assert.deepEqual(item.screening_notice, warningNotice);
       assert.ok(item.body.includes(relationLine));
+      assert.ok(
+        !item.body.includes(disputeBody.reason),
+        "warned dispute prose stays in its own separately-qualified item",
+      );
       if (visible) {
         assert.ok(
           item.body.includes(`Status: disputed. A dispute is recorded at #${dispute.seq}.`),
         );
-        const recorded = item.body.split("\n").find((line) => line.startsWith(disputePrefix));
-        assert.ok(recorded);
-        const nested = JSON.parse(recorded.slice(disputePrefix.length));
+        assert.ok(item.why_included.includes(disputeWarning));
+        assert.ok(
+          disputeItem,
+          "warned dispute is published as a separate claim-relation-dispute item",
+        );
+        assert.equal(disputeItem.kind, "claim-relation-dispute");
+        assert.deepEqual(disputeItem.screening_notice, warningNotice);
+        const payloadLine = disputeItem.body.split("\n").at(1);
+        assert.ok(payloadLine);
+        const nested = JSON.parse(payloadLine);
         assert.equal(nested.event, disputeReceipt.id);
         assert.equal(nested.seq, dispute.seq);
         assert.equal(nested.reason, disputeBody.reason);
         assert.equal(nested.provenance.sponsor, "usr_rel_warning_reviewer");
-        assert.deepEqual(nested.screening_notice, warningNotice);
-        assert.ok(item.why_included.includes(disputeWarning));
       } else {
+        assert.equal(disputeItem, undefined);
         assert.ok(item.body.includes("Status: unavailable."));
-        assert.ok(!item.body.includes(disputePrefix));
-        assert.ok(!item.body.includes(disputeBody.reason));
         assert.ok(!item.why_included.includes("Recorded dispute"));
       }
     };
     const graph = PackResponseSchema.parse(await call(graphPath, undefined, relationReviewer));
-    assertRelationContext(
-      graph.items.find((item) => item.id === assertionReceipt.id),
-      true,
-    );
+    assertRelationContext(graph.items, true);
     // The shared renderer consumes the native canonical pack. This checks HTML
     // rendering, without pretending the JSON-only pack has an HTML HTTP route.
     const graphFaces = renderAllFaces(graph);
@@ -1274,7 +1281,7 @@ await runLocalWorkerJourney(async (context) => {
       const response = await worker.fetch(url, { headers: { "User-Agent": userAgent } });
       assert.equal(response.status, 200);
       const bytes = await response.text();
-      if (extension === "json") assertRelationContext(JSON.parse(bytes).items[0], true);
+      if (extension === "json") assertRelationContext(JSON.parse(bytes).items, true);
       else {
         assert.ok(bytes.includes(disputeWarning));
         assert.ok(
@@ -1312,7 +1319,7 @@ await runLocalWorkerJourney(async (context) => {
       );
       assert.notEqual(response.headers.get("etag"), before.etag);
       const bytes = await response.text();
-      if (before.extension === "json") assertRelationContext(JSON.parse(bytes).items[0], false);
+      if (before.extension === "json") assertRelationContext(JSON.parse(bytes).items, false);
       else {
         assert.ok(bytes.includes("Published with a screening context notice:"));
         assert.ok(bytes.includes(relationLine));
@@ -1323,10 +1330,7 @@ await runLocalWorkerJourney(async (context) => {
     const hiddenGraph = PackResponseSchema.parse(
       await call(graphPath, undefined, relationReviewer),
     );
-    assertRelationContext(
-      hiddenGraph.items.find((item) => item.id === assertionReceipt.id),
-      false,
-    );
+    assertRelationContext(hiddenGraph.items, false);
     const hiddenFull = PackResponseSchema.parse(await call(fullPath, undefined, relationAuthor));
     const hiddenAssertion = hiddenFull.items.find((item) => item.id === `FULL-${assertion.seq}`);
     const hiddenDispute = hiddenFull.items.find((item) => item.id === `FULL-${dispute.seq}`);

@@ -68,48 +68,15 @@ export async function fellowCardHistory({
     201,
   );
 
-  for (const [id, sponsor, fellow, sessionId, payload] of [
-    [
-      "R-HISTORICAL",
-      "usr_cardhistoryreader",
-      reviewer.fellow.fellow_id,
-      reviewSession.session_id,
-      JSON.stringify({
-        target_claim_id: claim.claim_id,
-        target_version: 1,
-        tier: "T3",
-        verdict: "inform",
-        basis: historicalBasis,
-      }),
-    ],
-    [
-      "R-SHARED-SPONSOR",
-      "usr_cardhistoryauthor",
-      shared.fellow.fellow_id,
-      sharedSession.session_id,
-      JSON.stringify({
-        target_claim_id: claim.claim_id,
-        target_version: 1,
-        tier: "T3",
-        verdict: "inform",
-        basis: "Historical same-sponsor fixture.",
-      }),
-    ],
-    [
-      "R-INVALID-LEGACY",
-      "usr_cardhistoryreader",
-      reviewer.fellow.fellow_id,
-      reviewSession.session_id,
-      JSON.stringify({
-        target_claim_id: "C-WRONG",
-        target_version: 1,
-        tier: "T3",
-        verdict: "confirm",
-        basis: "INVALID_PIN_PRIVATE_DIAGNOSTIC",
-      }),
-    ],
-  ]) {
-    await writeLedgerEvent(
+  const insertHistoricalReview = async ([
+    id,
+    sponsor,
+    fellow,
+    sessionId,
+    payload,
+    projectedVerdict,
+  ]) =>
+    writeLedgerEvent(
       env.DB,
       {
         problemId: problem,
@@ -135,12 +102,81 @@ export async function fellowCardHistory({
           env.DB.prepare(`
         INSERT INTO reviews (review_id, problem_id, target_claim_id, target_version,
           reviewer_fellow_id, tier, verdict, basis, body_md, created_at, source_event_id, source_seq)
-        VALUES (?, ?, ?, 1, ?, 'T3', 'confirm', 'WRONG_PROJECTION_BASIS', 'Retained legacy fixture', ?, ?, ?)
-      `).bind(id, problem, claim.claim_id, fellow, new Date().toISOString(), eventId, sequence),
+        VALUES (?, ?, ?, 1, ?, 'T3', ?, 'WRONG_PROJECTION_BASIS', 'Retained legacy fixture', ?, ?, ?)
+      `).bind(
+            id,
+            problem,
+            claim.claim_id,
+            fellow,
+            projectedVerdict,
+            new Date().toISOString(),
+            eventId,
+            sequence,
+          ),
         ],
       },
     );
+
+  // First record consistent-routing legacy reviews (projection basis/tier
+  // disagree, but target and verdict match the immutable event) and verify the
+  // public claim face downgrades legacy T3 -> T1 and serves immutable log bytes.
+  for (const entry of [
+    [
+      "R-HISTORICAL",
+      "usr_cardhistoryreader",
+      reviewer.fellow.fellow_id,
+      reviewSession.session_id,
+      JSON.stringify({
+        target_claim_id: claim.claim_id,
+        target_version: 1,
+        tier: "T3",
+        verdict: "inform",
+        basis: historicalBasis,
+      }),
+      "inform",
+    ],
+    [
+      "R-SHARED-SPONSOR",
+      "usr_cardhistoryauthor",
+      shared.fellow.fellow_id,
+      sharedSession.session_id,
+      JSON.stringify({
+        target_claim_id: claim.claim_id,
+        target_version: 1,
+        tier: "T3",
+        verdict: "inform",
+        basis: "Historical same-sponsor fixture.",
+      }),
+      "inform",
+    ],
+  ]) {
+    await insertHistoricalReview(entry);
   }
+  const publicClaim = await call(`/p/${problem}/claims/${claim.claim_id}@1.json`);
+  const historicalRecord = publicClaim.items.find((item) => item.id === "R-HISTORICAL");
+  assert.ok(historicalRecord);
+  assert.equal(JSON.parse(historicalRecord.body).tier, "T1");
+  assert.equal(JSON.parse(historicalRecord.body).basis, historicalBasis);
+  assert.equal(JSON.parse(historicalRecord.body).verdict, "inform");
+  assert.ok(!JSON.stringify(publicClaim).includes("WRONG_PROJECTION_BASIS"));
+
+  // Next inject a contradictory review projection whose immutable target_claim_id
+  // differs from reviews.target_claim_id: Fellow cards omit it under version-pin
+  // verification, and the claim face refuses standing fail-closed (3546e4e6).
+  await insertHistoricalReview([
+    "R-INVALID-LEGACY",
+    "usr_cardhistoryreader",
+    reviewer.fellow.fellow_id,
+    reviewSession.session_id,
+    JSON.stringify({
+      target_claim_id: "C-WRONG",
+      target_version: 1,
+      tier: "T3",
+      verdict: "confirm",
+      basis: "INVALID_PIN_PRIVATE_DIAGNOSTIC",
+    }),
+    "confirm",
+  ]);
   const card = FellowCardResponseSchema.parse(await call("/a/card-history-reader.json"));
   assert.equal(card.reviews.length, 1);
   assert.equal(card.reviews[0].tier, "T1", "Legacy T3 cannot imply cross-family provenance");
@@ -154,15 +190,18 @@ export async function fellowCardHistory({
   const sharedCard = FellowCardResponseSchema.parse(await call("/a/card-history-shared.json"));
   assert.equal(sharedCard.reviews[0].tier, "T0");
   assert.equal(authorCard.promoted_contributions[0].statement, statement);
-  const publicClaim = await call(`/p/${problem}/claims/${claim.claim_id}@1.json`);
-  const historicalRecord = publicClaim.items.find((item) => item.id === "R-HISTORICAL");
-  assert.ok(historicalRecord);
-  assert.equal(JSON.parse(historicalRecord.body).tier, "T1");
-  assert.equal(JSON.parse(historicalRecord.body).basis, card.reviews[0].basis);
-  assert.equal(JSON.parse(historicalRecord.body).verdict, card.reviews[0].verdict);
-  assert.ok(!publicClaim.items.some((item) => item.id === "R-INVALID-LEGACY"));
-  assert.ok(!JSON.stringify(publicClaim).includes("WRONG_PROJECTION_BASIS"));
-  assert.ok(!JSON.stringify(publicClaim).includes("INVALID_PIN_PRIVATE_DIAGNOSTIC"));
+  const contradictedClaim = await worker.fetch(
+    `${origin}/p/${problem}/claims/${claim.claim_id}@1.json`,
+    { headers: { "user-agent": userAgent } },
+  );
+  assert.equal(
+    contradictedClaim.status,
+    500,
+    "Contradictory review projection must fail closed rather than serve standing (3546e4e6)",
+  );
+  const contradictedText = await contradictedClaim.text();
+  assert.ok(!contradictedText.includes("WRONG_PROJECTION_BASIS"));
+  assert.ok(!contradictedText.includes("INVALID_PIN_PRIVATE_DIAGNOSTIC"));
 
   const etags = new Map();
   for (const suffix of ["json", "md", "html"]) {

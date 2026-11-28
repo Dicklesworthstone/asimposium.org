@@ -435,7 +435,7 @@ export async function claimDependencies({
   // Explicit derived-queue replay fixture: simulate a lost acknowledgement for
   // an already indexed version that is now withdrawn. Scientific rows are untouched.
   const queuedAgain = await env.DB.prepare(
-    "UPDATE outbox SET state = 'pending', delivered_at = NULL WHERE event_id = ? AND state = 'delivered'",
+    "UPDATE outbox SET state = 'pending', delivered_at = NULL WHERE event_id = ? AND kind = 'search.index' AND state = 'delivered'",
   )
     .bind(premise2Detail.event)
     .run();
@@ -449,7 +449,7 @@ export async function claimDependencies({
   assert.equal(drain.status, 200);
   assert.equal(
     (
-      await env.DB.prepare("SELECT state FROM outbox WHERE event_id = ?")
+      await env.DB.prepare("SELECT state FROM outbox WHERE event_id = ? AND kind = 'search.index'")
         .bind(premise2Detail.event)
         .first()
     ).state,

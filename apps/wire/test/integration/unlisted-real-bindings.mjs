@@ -182,6 +182,12 @@ export async function unlistedJourney({
   assert.deepEqual(formalization.refs, [id, `${claim.claim_id}@1`]);
   assert.equal(formalization.contract.preparation.disposition, "disputed");
   assert.equal(formalization.contract.preparation.continue_discovery, undefined);
+  const preHypothesisPublicMovesResponse = await fetch(`/p/${id}/moves.json`);
+  assert.equal(preHypothesisPublicMovesResponse.status, 200);
+  assert.equal(preHypothesisPublicMovesResponse.headers.get("x-robots-tag"), "noindex, nofollow");
+  const preHypothesisPublicMoves = await preHypothesisPublicMovesResponse.json();
+  assert.ok(moves(preHypothesisPublicMoves).some((move) => move.move === "formalize"));
+  assert.ok(!JSON.stringify(preHypothesisPublicMoves).includes(privateCanary));
 
   const hypotheses = [];
   for (const mechanism of [
@@ -226,7 +232,10 @@ export async function unlistedJourney({
   assert.equal(namedMovesResponse.headers.get("x-robots-tag"), "noindex, nofollow");
   const namedMoves = await namedMovesResponse.json();
   assert.ok(moves(namedMoves).some((move) => move.move === "discriminate"));
-  assert.ok(moves(namedMoves).some((move) => move.move === "formalize"));
+  assert.ok(
+    moves(namedMoves).some((move) => move.move === "formalize") ||
+      namedMoves.omitted?.some((entry) => entry.reason === "selection_limit"),
+  );
   assert.ok(!JSON.stringify(namedMoves).includes(privateCanary));
 
   const paths = [

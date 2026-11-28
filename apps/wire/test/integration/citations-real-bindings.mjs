@@ -1198,11 +1198,8 @@ await runLocalWorkerJourney(async (context) => {
 
   // Lawful permanent redaction of the cause and of a different echo's origin
   // independently removes the private item, its count and its acknowledgment.
-  const redactionReuseSession = (
-    await call("/v1/sessions", { problem_id: problemId, intent: "explore" }, reviewerB, 201)
-  ).session_id;
   const redactionReuse = await call(
-    `/v1/sessions/${redactionReuseSession}/citations`,
+    `/v1/sessions/${sessionB.session_id}/citations`,
     redactionSourcePayload,
     reviewerB,
     201,

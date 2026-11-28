@@ -404,7 +404,9 @@ await runLocalWorkerJourney(
           const historical = await worker.fetch(`${origin}${historicalSource}`, {
             headers: { "User-Agent": userAgent },
           });
-          assert.ok([200, 403].includes(historical.status));
+          // Exact hypothesis item reads return 404 when hidden (086ef3a7);
+          // proof-gap collection reads remain 200 with the body withheld.
+          assert.equal(historical.status, targetKind === "hypothesis" ? 404 : 200);
           assert.ok(!(await historical.text()).includes(text));
         } finally {
           await control("restore");

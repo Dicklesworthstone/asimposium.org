@@ -473,8 +473,12 @@ await runLocalWorkerJourney(
         const budgetBlocks = [
           ...text.matchAll(/^## Read and write budgets\n\n```json\n([\s\S]*?)\n```\n/gm),
         ];
+        const inboxBlocks = [
+          ...text.matchAll(/^## Inbox feedback\n\n```json\n([\s\S]*?)\n```\n/gm),
+        ];
         const actionBlocks = [...text.matchAll(/^## Next actions\n\n```json\n([\s\S]*?)\n```\n/gm)];
         assert.ok(budgetBlocks.length <= 1, "at most one hello budget block");
+        assert.ok(inboxBlocks.length <= 1, "at most one hello inbox block");
         assert.ok(actionBlocks.length <= 1, "at most one hello continuation block");
         let moveText = text;
         if (budgetBlocks.length === 1) {
@@ -490,6 +494,14 @@ await runLocalWorkerJourney(
             .parse(JSON.parse(budgetBlocks[0][1]));
           assert.ok(Object.keys(budgets).length > 0);
           moveText = moveText.replace(budgetBlocks[0][0], "");
+        }
+        if (inboxBlocks.length === 1) {
+          assert.ok(path.includes("/triage"), "only triage carries the hello inbox summary");
+          TriageResponseSchema.shape.hello
+            .pick({ inbox: true, unread_reviews: true })
+            .strict()
+            .parse(JSON.parse(inboxBlocks[0][1]));
+          moveText = moveText.replace(inboxBlocks[0][0], "");
         }
         if (actionBlocks.length === 1) {
           assert.ok(path.includes("/triage"), "only triage carries the hello continuation");

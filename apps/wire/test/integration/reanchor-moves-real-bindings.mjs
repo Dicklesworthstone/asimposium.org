@@ -90,6 +90,7 @@ await runLocalWorkerJourney(async (context) => {
   assert.deepEqual(firstClaimRead, {
     method: "GET",
     path: `/p/${problem}/statements/1.md?through=${firstClaimCursor}`,
+    working_pack_item: "S@1",
   });
   assert.equal(firstClaim.contract.prefilled_hints.client_context_cursor, firstClaimCursor);
   const firstClaimPack = PackResponseSchema.parse(
@@ -200,7 +201,16 @@ await runLocalWorkerJourney(async (context) => {
   assert.equal(await readMarkdown(firstClaimRead), firstClaimFormulation);
   const oldDraft = await call(
     `${path}/workshop`,
-    { type: "claim-draft", title: "An old cut", body_md: "The square of two is even." },
+    {
+      type: "claim-draft",
+      title: "An old cut",
+      body_md: "The square of two is even.",
+      publication: {
+        kind: "conjecture",
+        statement: "The square of two is even.",
+        falsifier: "Two squared is odd.",
+      },
+    },
     author,
     201,
   );
@@ -210,8 +220,7 @@ await runLocalWorkerJourney(async (context) => {
     {
       ...firstClaim.contract.prefilled_hints,
       workshop_id: oldDraft.workshop_id,
-      statement: "The square of two is even.",
-      falsifier: "Two squared is odd.",
+      expected_workshop_version: 1,
     },
     author,
     409,

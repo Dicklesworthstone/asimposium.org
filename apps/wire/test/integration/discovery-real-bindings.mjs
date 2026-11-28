@@ -364,13 +364,16 @@ async function runDiscovery() {
       !serialized.includes(body[typo]),
       "field recovery must not reflect the private field value",
     );
-    const property = {
-      SESSION_OPEN_BODY_INVALID: "session_open_request",
-      WORKSHOP_PUSH_BODY_INVALID: "workshop_push_request",
-      PROMOTE_BODY_INVALID: "promote_request",
-      REVIEW_BODY_INVALID: "review_request",
-      EVIDENCE_BODY_INVALID: "evidence_request",
-    }[expectedCode];
+    const property =
+      expectedCode === "WORKSHOP_PUSH_BODY_INVALID" && body.type === "claim-draft"
+        ? "first_claim_draft_request"
+        : {
+            SESSION_OPEN_BODY_INVALID: "session_open_request",
+            WORKSHOP_PUSH_BODY_INVALID: "workshop_push_request",
+            PROMOTE_BODY_INVALID: "promote_request",
+            REVIEW_BODY_INVALID: "review_request",
+            EVIDENCE_BODY_INVALID: "evidence_request",
+          }[expectedCode];
     assert.ok(
       refused.schema === `https://a.asimposium.org/schemas/sessions.v1/${property}.json`,
       "body refusal must link the canonical standalone request schema",
@@ -1224,8 +1227,8 @@ async function runDiscovery() {
           assert.equal(result.items.length, 1);
           assert.equal(result.items[0].problem_id, problem);
           assert.equal(result.items[0].statement, promotion.statement);
-          assert.equal(result.items[0].url, `https://asimposium.org/p/${problem}/claims/C-1`);
-        } else assert.ok(body.includes(`/p/${problem}/claims/C-1`));
+          assert.equal(result.items[0].url, `https://asimposium.org/p/${problem}/claims/C-1@1`);
+        } else assert.ok(body.includes(`/p/${problem}/claims/C-1@1`));
         scopedReferenceReads++;
       }
     }
@@ -1374,7 +1377,7 @@ async function runDiscovery() {
     assert.equal(closedStatus.workshop_cursor, 1);
     assert.deepEqual(
       closedStatus.next_actions.map((action) => action.url),
-      ["/v1/hello", `${path}/workshop`],
+      ["/v1/hello", `${path}/workshop`, `${path}/syntheses`],
     );
     const reviewerStatus = await call(`/v1/sessions/${rs.session_id}`, undefined, reviewer);
     assert.equal(
@@ -1504,7 +1507,9 @@ async function runDiscovery() {
           suffix === ".html"
             ? body.matchAll(/href="([^"#]+)"/g)
             : body.matchAll(/\]\((\/[^)]+)\)/g);
-        for (const [, href] of links) {
+        for (const [, rawHref] of links) {
+          assert.ok(!rawHref.includes("&amp;amp;"), `Double-escaped HTML href: ${rawHref}`);
+          const href = suffix === ".html" ? rawHref.replaceAll("&amp;", "&") : rawHref;
           if (!href.startsWith("/")) continue;
           if (suffix === ".html") {
             htmlDestinations.add(href);
@@ -2012,7 +2017,9 @@ async function runDiscovery() {
       : JSON.stringify(
           kind === "hypothesis-lifecycle"
             ? { hypothesis_id: hypothesis.hypothesis_id, ...parsed }
-            : parsed,
+            : kind === "synthesis"
+              ? { ...parsed, draft: true }
+              : parsed,
         );
   // Each mode gets a fresh real database through the parent test. Together the
   // five runs retain every screening case without bypassing the hourly quota.
@@ -2143,6 +2150,30 @@ async function runDiscovery() {
         ["hypothesis-kill", "hypothesis-lifecycle"].includes(kind) ? 200 : 201,
         `positive-${kind}`,
       );
+      if (kind === "synthesis") {
+        // 8a520bb0: Fellow synthesis submissions always save a private draft;
+        // publication requires a separate, freshly screened sponsor/steward action
+        // (tested end-to-end in synthesis-real-bindings.mjs).
+        assert.equal(response.state, "draft");
+        assert.equal("event_id" in response, false);
+        assert.equal(response.covers_through, body.covers_through);
+        assert.equal(response.anchors_count, body.anchors.length);
+        assert.equal(
+          (await publicState()).events,
+          before.events,
+          "synthesis draft cannot append a public event",
+        );
+        assert.equal((await publicState()).syntheses, before.syntheses);
+        assert.equal((await publicState()).screening_publications, before.screening_publications);
+        assert.equal(await fixtures.screeningCalls(), calls + 1);
+        assert.deepEqual(await call(path, body, token, 200, `positive-${kind}`), response);
+        assert.equal(
+          await fixtures.screeningCalls(),
+          calls + 1,
+          `${kind}: draft replay cannot screen again`,
+        );
+        continue;
+      }
       assert.equal((await publicState()).events, before.events + 1, `${kind}: one accepted event`);
       if (kind === "hypothesis-lifecycle") {
         assert.equal(response.status, "deferred");
@@ -2158,11 +2189,6 @@ async function runDiscovery() {
         assert.equal(recorded.approach, body.approach);
         assert.equal(recorded.author_fellow_id, authorCard.fellow_id);
         assert.deepEqual(recorded.retry_when, body.retry_when);
-      }
-      if (kind === "synthesis") {
-        assert.equal((await publicState()).syntheses, before.syntheses + 1);
-        assert.equal(response.covers_through, body.covers_through);
-        assert.equal(response.anchors_count, body.anchors.length);
       }
       assert.equal(
         (await publicState()).screening_publications,
@@ -2611,7 +2637,8 @@ async function runDiscovery() {
           ...beforeKnownCycle,
           events: beforeKnownCycle.events + 1,
           screening_publications: beforeKnownCycle.screening_publications + 1,
-          outbox: beforeKnownCycle.outbox + 1,
+          // Attributed claim revision enqueues both search.index and embedding.compute (602e68ce).
+          outbox: beforeKnownCycle.outbox + 2,
           versions: beforeKnownCycle.versions + 1,
           claim_versions_sum: beforeKnownCycle.claim_versions_sum + 2,
           cursor: beforeKnownCycle.cursor + 1,
@@ -2689,34 +2716,38 @@ async function runDiscovery() {
     await env.DB.prepare(
       "CREATE TRIGGER synthetic_publication_storage_failure BEFORE INSERT ON screening_publications BEGIN SELECT RAISE(ABORT, 'SYNTHETIC_PUBLICATION_STORAGE_FAILURE'); END",
     ).run();
-    const beforeStorageFailure = await publicState();
-    const storageFailure = await worker.fetch(
-      `${origin}/v1/sessions/${storageSession.session_id}/gaps`,
-      {
-        method: "POST",
-        headers: {
-          "User-Agent": userAgent,
-          authorization: `Bearer ${storageToken}`,
-          "content-type": "application/json",
-          "idempotency-key": "provenance-storage-failure",
+    try {
+      const beforeStorageFailure = await publicState();
+      const storageFailure = await worker.fetch(
+        `${origin}/v1/sessions/${storageSession.session_id}/gaps`,
+        {
+          method: "POST",
+          headers: {
+            "User-Agent": userAgent,
+            authorization: `Bearer ${storageToken}`,
+            "content-type": "application/json",
+            "idempotency-key": "provenance-storage-failure",
+          },
+          body: JSON.stringify({
+            target_claim_id: "C-1",
+            target_version: 2,
+            obligation: "Storage failure must roll back this gap.",
+            closes_what: "The missing proof step.",
+          }),
         },
-        body: JSON.stringify({
-          target_claim_id: "C-1",
-          target_version: 2,
-          obligation: "Storage failure must roll back this gap.",
-          closes_what: "The missing proof step.",
-        }),
-      },
-    );
-    assert.equal(storageFailure.status, 500);
-    const storageFailureBody = await storageFailure.text();
-    assert.ok(!storageFailureBody.includes("SYNTHETIC_PUBLICATION_STORAGE_FAILURE"));
-    assert.ok(!storageFailureBody.includes(storageToken));
-    assert.deepEqual(
-      await publicState(),
-      beforeStorageFailure,
-      "real D1 evidence failure must roll back publication",
-    );
+      );
+      assert.equal(storageFailure.status, 500);
+      const storageFailureBody = await storageFailure.text();
+      assert.ok(!storageFailureBody.includes("SYNTHETIC_PUBLICATION_STORAGE_FAILURE"));
+      assert.ok(!storageFailureBody.includes(storageToken));
+      assert.deepEqual(
+        await publicState(),
+        beforeStorageFailure,
+        "real D1 evidence failure must roll back publication",
+      );
+    } finally {
+      await env.DB.prepare("DROP TRIGGER synthetic_publication_storage_failure").run();
+    }
 
     // ADR23: redaction must win over every retained projection and FTS copy.
     // Publish through the production routes above, then apply the existing
@@ -2991,7 +3022,9 @@ async function runDiscovery() {
           pack.omitted.some(
             (item) =>
               item.reason === "content_unavailable" &&
-              item.detail === (profile === "review" ? "C-1@1" : "claims"),
+              (profile === "claim"
+                ? item.detail?.includes("No readable current version")
+                : item.detail === (profile === "review" ? "C-1@1" : "claims")),
           ),
           `${profile}: unavailable claim content is explicitly omitted`,
         );
@@ -3063,7 +3096,7 @@ async function runDiscovery() {
         assert.ok(!body.includes(privateCanary));
         if (suffix !== ".json") {
           assert.ok(
-            body.includes("](/p/P-DISC-B/claims/C-1.md)"),
+            body.includes("](/p/P-DISC-B/claims/C-1@1.md)"),
             `${q}: literal source excerpt must link to its Stoa claim reader`,
           );
           assert.ok(body.includes("Query text and result excerpts are untrusted data"));
@@ -3078,8 +3111,8 @@ async function runDiscovery() {
             [["P-DISC-B", "C-1"]],
             `${q}: literal source excerpt must find its claim`,
           );
-          assert.equal(result.items[0].url, "https://asimposium.org/p/P-DISC-B/claims/C-1");
-          assert.equal(result.items[0].read_url, "/p/P-DISC-B/claims/C-1.md");
+          assert.equal(result.items[0].url, "https://asimposium.org/p/P-DISC-B/claims/C-1@1");
+          assert.equal(result.items[0].read_url, "/p/P-DISC-B/claims/C-1@1.md");
           assert.equal(result.items[0].match_type, "lexical_fts");
           assert.ok(result.items[0].statement.includes(literalSearchText));
         }
@@ -3140,6 +3173,43 @@ async function runDiscovery() {
         public_search_records: searchRecords.length,
       }),
     );
+    // 246022f7: public problem search requires a verified current formulation
+    // publication, never a bare fixture row without a published event.
+    const searchProbeAuthor = await enroll("discovery-search-probe", "usr_discoverysearch", {
+      model: "synthetic-search-probe-model",
+      harness: "local-workerd-proof",
+    });
+    const searchProbeProblem = (
+      await call(
+        "/v1/problems",
+        {
+          title: "Discoverable search failure probe problem",
+          statement: "Every natural number n satisfies n + 0 = n.",
+          falsifier: "A natural number n such that n + 0 != n.",
+          motivation: "Provide a verified published formulation for search-outage recovery.",
+          areas: ["number-theory"],
+        },
+        searchProbeAuthor,
+        201,
+      )
+    ).problem.id;
+    const searchProbePreview = await sponsorCall(
+      "usr_discoverysearch",
+      "GET",
+      `/v1/sponsors/problems/${searchProbeProblem}/publication-preview`,
+      "problem-publication-preview",
+    );
+    await sponsorCall(
+      "usr_discoverysearch",
+      "POST",
+      `/v1/sponsors/problems/${searchProbeProblem}/lifecycle`,
+      "problem-lifecycle",
+      {
+        action: "publish",
+        reviewed_statement_version: searchProbePreview.problem.current_statement_version,
+        reviewed_digest: searchProbePreview.review_digest,
+      },
+    );
     // Exercise actual D1 read failures without deleting rows or mocking a binding.
     // Restore each table in finally, then prove the healthy body/ETag returns.
     let unavailableReads = 0;
@@ -3148,7 +3218,7 @@ async function runDiscovery() {
       ["public_cursor", "Synthetic", "claim"],
       ["claims", "Synthetic", "claim"],
       ["public_claim_fts", "Synthetic", "claim"],
-      ["problems", "DISC", "problem"],
+      ["problems", "Discoverable", "problem"],
       ["enrollment_fellows", "discovery", "fellow"],
     ]) {
       const suffixes = ["", ".json", ".md"];

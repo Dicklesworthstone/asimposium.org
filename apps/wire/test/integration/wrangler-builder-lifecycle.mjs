@@ -11,8 +11,9 @@ const builderClosures = new Map();
 let activeOwners = 0;
 let observing = false;
 const observeBuilder = ({ process: child }) => {
-  child.once("spawn", () => {
-    if (activeOwners === 0) return;
+  if (activeOwners === 0) return;
+  const track = () => {
+    if (activeOwners === 0 || builderClosures.has(child)) return;
     if (!/^esbuild(?:\.exe)?$/.test(basename(child.spawnfile ?? ""))) return;
     if (!child.spawnargs.includes(`--service=${esbuild.version}`)) return;
     const closed = new Promise((resolveClose) => {
@@ -22,7 +23,12 @@ const observeBuilder = ({ process: child }) => {
       });
     });
     builderClosures.set(child, closed);
-  });
+  };
+  // The child_process channel fires synchronously inside spawn() after
+  // spawnfile/spawnargs are populated; track immediately so fast startup
+  // failures cannot snapshot builderClosures before the async "spawn" event.
+  if (child.spawnfile) track();
+  else child.once("spawn", track);
 };
 
 export function retainWranglerBuilder() {
@@ -36,14 +42,17 @@ export function retainWranglerBuilder() {
     if (released) return;
     released = true;
     if (--activeOwners !== 0) return;
-    const closing = [...builderClosures.entries()];
-    // A pending Promise does not keep Node alive for an unref'ed child's close.
-    for (const [child] of closing) child.ref();
     try {
-      // stop initiates shutdown synchronously. Await this actual generation's
+      // A pending Promise does not keep Node alive for an unref'ed child's close.
+      for (const [child] of builderClosures) child.ref();
+      // stop initiates shutdown synchronously. Await every tracked generation's
       // close events as well: stop's own promise does not prove child reaping.
       await esbuild.stop();
-      await Promise.all(closing.map(([, closed]) => closed));
+      while (builderClosures.size > 0) {
+        const closing = [...builderClosures.entries()];
+        for (const [child] of closing) child.ref();
+        await Promise.all(closing.map(([, closed]) => closed));
+      }
     } finally {
       if (activeOwners === 0 && builderClosures.size === 0) {
         childProcesses.unsubscribe(observeBuilder);

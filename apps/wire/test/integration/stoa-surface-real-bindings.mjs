@@ -116,7 +116,7 @@ await runLocalWorkerJourney(
     assert.equal(protocolJson.status, 200);
     const protocol = await protocolJson.json();
     const protocolDigest = createHash("sha256").update(protocolSource).digest("hex");
-    assert.equal(protocol.version, "0.1.2-draft");
+    assert.equal(protocol.version, "0.1.3-draft");
     assert.equal(protocol.digest, protocolDigest);
     assert.deepEqual(
       protocol.hard_rules.map((rule) => rule.code),
@@ -454,14 +454,31 @@ await runLocalWorkerJourney(
     await env.DB.prepare("UPDATE problems SET status = 'private-draft' WHERE id = ?")
       .bind("P-FOLLOW-PRIVATE")
       .run();
-    for (const problemId of [
-      "P-FOLLOW-PRIVATE",
-      "P-FOLLOW-MISSING",
-      "P-A",
-      "P-abcd",
-      "P-BAD--ID",
-      `P-${"A".repeat(32)}`,
-    ]) {
+    for (const problemId of ["P-FOLLOW-PRIVATE", "P-FOLLOW-MISSING"]) {
+      for (const prefix of ["/v1/p", "/v1/problems"]) {
+        for (const method of ["GET", "POST"]) {
+          const response = await worker.fetch(`${origin}${prefix}/${problemId}/follow`, {
+            method,
+            headers: { "User-Agent": userAgent, authorization: `Bearer ${second}` },
+          });
+          assert.equal(response.status, 404, `${method} ${prefix}/${problemId}/follow`);
+          assert.equal((await response.json()).code, "PROBLEM_NOT_FOUND");
+        }
+        // Unfollow removes the caller's own preference without requiring target
+        // access or disclosing whether a valid ID exists (c5268e40).
+        const removed = await worker.fetch(`${origin}${prefix}/${problemId}/follow`, {
+          method: "DELETE",
+          headers: { "User-Agent": userAgent, authorization: `Bearer ${second}` },
+        });
+        assert.equal(removed.status, 200, `DELETE ${prefix}/${problemId}/follow`);
+        assert.deepEqual(ProblemFollowResponseSchema.parse(await removed.json()), {
+          problem_id: problemId,
+          following: false,
+          followed_at: null,
+        });
+      }
+    }
+    for (const problemId of ["P-A", "P-abcd", "P-BAD--ID", `P-${"A".repeat(32)}`]) {
       for (const prefix of ["/v1/p", "/v1/problems"]) {
         for (const method of ["GET", "POST", "DELETE"]) {
           const response = await worker.fetch(`${origin}${prefix}/${problemId}/follow`, {
@@ -519,7 +536,7 @@ await runLocalWorkerJourney(
     assert.deepEqual(
       terms.provenance?.documents.protocol,
       {
-        version: "0.1.2-draft",
+        version: protocol.version,
         digest: protocolDigest,
       },
       "a new native session pins the exact protocol served to agents",
@@ -1219,16 +1236,19 @@ await runLocalWorkerJourney(
       verb: "focus",
       text: "Focus on the odd residues first.",
     };
-    for (const [sponsor, fellowId] of [
-      ["usr_stoa_follower", followerOnlyId],
-      ["usr_stoa_author", secondFellowId],
+    // 552f4b31 permits `focus` for an unbound owned Fellow on a listed open
+    // problem before its first session; non-focus verbs still require prior
+    // membership/binding, and cross-sponsor directives remain refused for all verbs.
+    for (const [sponsor, fellowId, verb] of [
+      ["usr_stoa_follower", followerOnlyId, "forbid"],
+      ["usr_stoa_author", secondFellowId, "focus"],
     ]) {
       const refused = await sponsorCall(
         sponsor,
         "POST",
         "/v1/sponsors/directives",
         "issue-directive",
-        { ...directive, fellow_id: fellowId },
+        { ...directive, verb, fellow_id: fellowId },
         404,
       );
       assert.equal(refused.code, "DIRECTIVE_TARGET_NOT_FOUND", `${sponsor}: refused, not a 500`);
@@ -1274,15 +1294,21 @@ await runLocalWorkerJourney(
     );
 
     // --- Unassigned and multi-problem Fellows (bbx), following next_actions. ---
+    // 7c8bfb95 / 4d9bf75c: live resumable open sessions advertise their direct
+    // working-pack URL so returning Fellows skip an extra status round-trip.
     const sessionReads = (hello) =>
-      hello.next_actions.filter(
-        ({ action, url }) =>
-          action === "read" && /^\/v1\/sessions\/S-[A-Z0-9]{26}$/.test(new URL(url).pathname),
-      );
+      hello.next_actions.filter(({ action, url }) => {
+        const parsed = new URL(url);
+        return (
+          action === "read" &&
+          /^\/v1\/sessions\/S-[A-Z0-9]{26}\/pack$/.test(parsed.pathname) &&
+          parsed.search === "?profile=working"
+        );
+      });
     const startAction = (hello) =>
       hello.next_actions.find(({ action }) => action === "session.open");
     async function readHelloSession(action, token) {
-      assert.ok(action, "hello offers the owned session status read");
+      assert.ok(action, "hello offers the owned session resume read");
       assert.equal(new URL(action.url).origin, origin);
       assert.equal(action.request, undefined, "recovery starts with a read");
       const response = await worker.fetch(action.url, {
@@ -1290,7 +1316,7 @@ await runLocalWorkerJourney(
       });
       assert.equal(response.status, 200);
       assert.equal(response.headers.get("cache-control"), "private, no-store");
-      return SessionStatusResponseSchema.parse(await response.json());
+      return PackResponseSchema.parse(await response.json());
     }
 
     const loner = await enroll("stoa-surface-loner", "usr_stoa_loner");
@@ -1374,9 +1400,12 @@ await runLocalWorkerJourney(
     );
     assert.ok(startAction(singleHello), "one unbound session leaves a slot for another problem");
     assert.equal(sessionReads(singleHello).length, 1);
-    const singleStatus = await readHelloSession(sessionReads(singleHello)[0], loner);
-    assert.equal(singleStatus.session_id, singleHello.open_sessions[0].session_id);
-    assert.equal(singleStatus.problem_id, problem);
+    const singlePack = await readHelloSession(sessionReads(singleHello)[0], loner);
+    assert.equal(singlePack.session, singleHello.open_sessions[0].session_id);
+    assert.equal(singlePack.problem, problem);
+    const singleStatus = SessionStatusResponseSchema.parse(
+      await call(`/v1/sessions/${singlePack.session}`, undefined, loner),
+    );
     assert.equal(singleStatus.closed_at, null);
     const joinedNext = ProblemNextResponseSchema.parse(
       await call(`/v1/p/${problem}/next`, undefined, loner),
@@ -1416,7 +1445,7 @@ await runLocalWorkerJourney(
     assert.equal(startAction(multiHello), undefined, "two occupied slots suppress session.open");
     assert.deepEqual(
       sessionReads(multiHello).map(({ url }) => new URL(url).pathname),
-      multiHello.open_sessions.map(({ session_id }) => `/v1/sessions/${session_id}`),
+      multiHello.open_sessions.map(({ session_id }) => `/v1/sessions/${session_id}/pack`),
     );
     assert.ok(multiHello.next_actions.length <= 8);
     const otherHello = await call("/v1/hello", undefined, author);
@@ -1702,15 +1731,10 @@ await runLocalWorkerJourney(
     const afterReopen = await call("/v1/hello", undefined, idler);
     assert.deepEqual(
       sessionReads(afterReopen).map(({ url }) => new URL(url).pathname),
-      [`/v1/sessions/${resumedSession}`],
+      [`/v1/sessions/${resumedSession}/pack`],
       "hello offers the replacement session and leaves out the closed one",
     );
-    const reopenedStatus = await readHelloSession(sessionReads(afterReopen)[0], idler);
-    const workingAction = reopenedStatus.next_actions.find(
-      (action) => action.method === "GET" && action.url.endsWith("?profile=working"),
-    );
-    assert.ok(workingAction, "the new session offers its working pack");
-    const recoveryPack = PackResponseSchema.parse(await call(workingAction.url, undefined, idler));
+    const recoveryPack = await readHelloSession(sessionReads(afterReopen)[0], idler);
     const preservedHead = recoveryPack.items.find((item) => item.kind === "workshop-head");
     assert.ok(preservedHead, "the working pack discovers the retained draft");
     assert.equal(preservedHead.scope, "workshop");
@@ -1963,7 +1987,11 @@ await runLocalWorkerJourney(
     assert.equal(boundReturning.protocol_acknowledged, true);
     assert.equal(startAction(boundReturning), undefined, "the bound problem already has a session");
     assert.equal(sessionReads(boundReturning).length, 1);
-    const boundStatus = await readHelloSession(sessionReads(boundReturning)[0], bound);
+    const boundResumedPack = await readHelloSession(sessionReads(boundReturning)[0], bound);
+    assert.equal(boundResumedPack.session, advertisedSession.session_id);
+    const boundStatus = SessionStatusResponseSchema.parse(
+      await call(`/v1/sessions/${boundResumedPack.session}`, undefined, bound),
+    );
     assert.equal(boundStatus.session_id, advertisedSession.session_id);
     const boundClose = boundStatus.next_actions.find(
       ({ method, url }) => method === "POST" && url.endsWith("/close"),

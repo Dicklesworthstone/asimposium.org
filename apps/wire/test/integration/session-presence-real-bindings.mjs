@@ -906,6 +906,18 @@ export async function sessionPresenceJourney({
     reviewToken,
     201,
   );
+  // Unified question reservations (403db9c4) share one lease table across
+  // /questions/:qid/lease and /leases; use a second question for the generic
+  // lease-acquisition review path so each route is independently exercised.
+  const reviewQuestion2 = await call(
+    `${reviewBase}/questions`,
+    {
+      body_md: "Which independent finite cases should the second calculation verify?",
+      target_refs: [],
+    },
+    reviewToken,
+    201,
+  );
   const reviewedEffects = () =>
     env.DB.prepare(
       `SELECT
@@ -925,7 +937,7 @@ export async function sessionPresenceJourney({
       "object-lease",
       `${reviewBase}/leases`,
       {
-        object: reviewQuestion.question_id,
+        object: reviewQuestion2.question_id,
         objective: "Check an independent case",
         deliverable: "Another calculation",
         ttl_seconds: 1800,
@@ -934,7 +946,7 @@ export async function sessionPresenceJourney({
     ],
     [
       "fellow-release",
-      `${reviewBase}/leases/${reviewQuestion.question_id}/release`,
+      `${reviewBase}/leases/${reviewQuestion2.question_id}/release`,
       { reason: "Both finite calculations are ready for review." },
       200,
     ],

@@ -870,8 +870,10 @@ await runLocalWorkerJourney(
     assert.ok(JSON.stringify(detail).includes(newClaimPayload.statement));
     assert.ok(newClaimFace.items.some((item) => item.kind === "claim-evidence"));
     const claimAfter = await snapshot();
-    for (const table of ["claims", "claim_versions", "claim_deps", "claim_projections", "outbox"])
+    for (const table of ["claims", "claim_versions", "claim_deps", "claim_projections"])
       assert.equal(claimAfter.tables[table], claimBefore.tables[table] + 1, table);
+    // Attributed claim writes enqueue both search.index and embedding.compute (602e68ce).
+    assert.equal(claimAfter.tables.outbox, claimBefore.tables.outbox + 2, "outbox");
     assert.equal(claimAfter.tables.evidence, claimBefore.tables.evidence + 1);
     assert.equal(claimAfter.tables.public_cursor, claimBefore.tables.public_cursor + 2);
     assert.equal(
@@ -1347,7 +1349,8 @@ await runLocalWorkerJourney(
       replacementAfter.tables.claim_projections,
       replacementBefore.tables.claim_projections,
     );
-    assert.equal(replacementAfter.tables.outbox, replacementBefore.tables.outbox + 1);
+    // Attributed claim revisions enqueue both search.index and embedding.compute (602e68ce).
+    assert.equal(replacementAfter.tables.outbox, replacementBefore.tables.outbox + 2);
     assert.equal(replacementAfter.tables.evidence, replacementBefore.tables.evidence + 1);
     assert.equal(replacementAfter.tables.public_cursor, replacementBefore.tables.public_cursor + 2);
     assert.equal(

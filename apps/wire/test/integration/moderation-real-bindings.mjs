@@ -27,6 +27,8 @@ import {
 // - the public moderation log says category and action, never content.
 // The screen is the harness fixture switched to "quarantine"; no live model.
 
+const APPELLATE = "usr_local_appeal_operator";
+
 await runLocalWorkerJourney(
   async ({
     call,
@@ -321,12 +323,21 @@ await runLocalWorkerJourney(
       `/v1/sessions/${session}/promote`,
       promoteBody(RACED),
       author,
-      202,
+      403,
     );
-    assert.equal(replayOnReject.code, "SCREENING_HOLD");
+    assert.equal(replayOnReject.code, "POLICY_DENIED");
     assert.equal(replayOnReject.case_id, racedHold.case_id);
     assert.equal(await caseState(racedHold.case_id), "pending");
-    assert.equal(await events(), before, "re-screening cannot turn a pending case into a denial");
+    assert.equal(
+      (
+        await env.DB.prepare("SELECT decided_by FROM screening_cases WHERE case_id = ?")
+          .bind(racedHold.case_id)
+          .first()
+      ).decided_by,
+      null,
+      "re-screening cannot fabricate a human decision on a pending case",
+    );
+    assert.equal(await events(), before, "re-screening publishes no event");
     // Three refusals put the author in quarantine-first; its sponsor clears it
     // so the clean screen can publish (the posture itself is step 8).
     assert.equal(await clearScreeningPosture(OWNER), 1, "the author was quarantine-first");
@@ -541,43 +552,43 @@ await runLocalWorkerJourney(
         reason,
       });
     const fileMixedReports = async (targetRef) => {
-      const integrity = await report(reporterC, 201, {
+      const spam = await report(reporterC, 201, {
         target: targetRef,
-        reason: "integrity",
-        note: "Check the stated attribution independently.",
+        reason: "spam",
+        note: "Check whether this publication is repetitive spam independently.",
       });
       const privacy = await report(reporterD, 201, {
         target: targetRef,
         reason: "privacy",
-        note: "Review the disclosure separately from attribution.",
+        note: "Review the disclosure separately from spam.",
       });
       const safety = await report(reviewer, 201, {
         target: targetRef,
         reason: "safety",
         note: "Review the operational interpretation independently.",
       });
-      assert.equal(integrity.target_hidden, false);
+      assert.equal(spam.target_hidden, false);
       assert.equal(privacy.target_hidden, false);
       assert.equal(
         safety.target_hidden,
         true,
-        "three independent sponsors still share one pending hold",
+        "three independent sponsors across non-integrity conduct categories share one pending hold",
       );
-      return { integrity, privacy, safety };
+      return { spam, privacy, safety };
     };
     const mixedTarget = racedPublication.claim_id;
     const eventsBeforeMixedReports = await events();
     const mixed = await fileMixedReports(mixedTarget);
     const restoresBeforeMixed = await restoredCount();
     await resolve(
-      mixed.integrity.report_id,
+      mixed.spam.report_id,
       "dismiss",
-      "Attribution reviewed; this integrity concern is unfounded.",
+      "Spam concern reviewed; this publication is not spam.",
     );
     assert.deepEqual(await reportStates(mixedTarget), [
-      { reason: "integrity", status: "dismissed" },
       { reason: "privacy", status: "pending" },
       { reason: "safety", status: "pending" },
+      { reason: "spam", status: "dismissed" },
     ]);
     const remainingQueue = await operatorCall(
       "GET",
@@ -651,9 +662,9 @@ await runLocalWorkerJourney(
       source: "operator",
     });
     await resolve(
-      upheld.integrity.report_id,
+      upheld.spam.report_id,
       "dismiss",
-      "Attribution was independently checked; dismiss only this concern.",
+      "Spam concern was independently checked; dismiss only this concern.",
     );
     await resolve(
       upheld.safety.report_id,
@@ -661,9 +672,9 @@ await runLocalWorkerJourney(
       "Safety was independently checked; dismiss only this concern.",
     );
     assert.deepEqual(await reportStates(upheldTarget), [
-      { reason: "integrity", status: "dismissed" },
       { reason: "privacy", status: "upheld" },
       { reason: "safety", status: "dismissed" },
+      { reason: "spam", status: "dismissed" },
     ]);
     assert.deepEqual(await latestControl(upheldTarget), {
       visibility: "hidden",
@@ -1138,17 +1149,46 @@ await runLocalWorkerJourney(
       "/v1/sponsors/screening-cases/:caseId",
     );
     assert.equal(ownCase.cases[0]?.case_id, directDenial.case_id);
-    assert.equal(ownCase.cases[0]?.state, "rejected");
+    assert.equal(ownCase.cases[0]?.state, "pending");
+    const appealPath = "/v1/sponsors/screening-appeals";
+    const prematureAppeal = await sponsorCall(
+      POSTURE_OWNER,
+      "POST",
+      appealPath,
+      "sponsor.screening-appeals.submit",
+      {
+        case_id: directDenial.case_id,
+        statement: "An unconfirmed pending case is not appealable before operator review.",
+      },
+      404,
+      appealPath,
+      "premature-direct-rejection-appeal",
+    );
+    assert.equal(prematureAppeal.code, "MODERATION_TARGET_NOT_FOUND");
+    await operatorCall("POST", "/v1/operators/quarantine/decision", "operator.quarantine.decide", {
+      case_id: directDenial.case_id,
+      decision: "confirm_rejection",
+      reason: "Operator reviewed the directly denied candidate and confirmed rejection.",
+    });
+    const confirmedCase = await sponsorCall(
+      POSTURE_OWNER,
+      "GET",
+      exactCasePath,
+      "sponsor.screening-cases.read",
+      undefined,
+      200,
+      "/v1/sponsors/screening-cases/:caseId",
+    );
+    assert.equal(confirmedCase.cases[0]?.state, "rejected");
     const foreignAppeal = await sponsorCall(
       OWNER,
       "POST",
-      "/v1/sponsors/screening-appeals",
+      appealPath,
       "sponsor.screening-appeals.submit",
       { case_id: directDenial.case_id, statement: "Reconsider the finite mathematical candidate." },
       404,
     );
     assert.equal(foreignAppeal.code, "MODERATION_TARGET_NOT_FOUND");
-    const appealPath = "/v1/sponsors/screening-appeals";
     const appeal = () =>
       sponsorCall(
         POSTURE_OWNER,
@@ -1165,8 +1205,23 @@ await runLocalWorkerJourney(
       );
     const filed = await appeal();
     assert.deepEqual(await appeal(), filed);
+    await operatorCall(
+      "POST",
+      "/v1/operators/screening-appeals/decision",
+      "operator.screening-appeals.decide",
+      {
+        appeal_id: filed.appeal_id,
+        decision: "release",
+        reason: "The confirming operator cannot decide an appeal of their own rejection.",
+        step_up_authenticated_at: Math.floor(Date.now() / 1000),
+      },
+      403,
+      "/v1/operators/screening-appeals/decision",
+      "same-operator-appeal-refused",
+    );
     const decideAppeal = () =>
-      operatorCall(
+      sponsorCall(
+        APPELLATE,
         "POST",
         "/v1/operators/screening-appeals/decision",
         "operator.screening-appeals.decide",
@@ -1179,6 +1234,7 @@ await runLocalWorkerJourney(
         200,
         "/v1/operators/screening-appeals/decision",
         "automated-rejection-appeal-release",
+        "operator",
       );
     const resolved = await decideAppeal();
     assert.deepEqual(await decideAppeal(), resolved);
@@ -1189,12 +1245,11 @@ await runLocalWorkerJourney(
       stage: "screening-case-outcome",
       case_id: directDenial.case_id,
       coarse_category: directDenial.coarse_category,
-      decision_source: "automated-model-reject",
+      decision_source: "operator-reject",
     };
     assert.deepEqual(
       screeningRecords().filter((record) => record.case_id === directDenial.case_id),
       [
-        { ...coarseFields, appeal_id: null, status: "rejected" },
         { ...coarseFields, appeal_id: filed.appeal_id, status: "pending" },
         { ...coarseFields, appeal_id: filed.appeal_id, status: "released" },
       ],
@@ -1216,29 +1271,34 @@ await runLocalWorkerJourney(
     );
     assert.equal(preemptive.code, "SCREENING_POSTURE_NOT_ACTIVE");
     assert.equal(await refusalCount(two[0].fellow_id), 2, "nothing was reset");
-    const automatedCases = async () =>
+    const retainedDenialCases = async () =>
       (
         await env.DB.prepare(
-          "SELECT COUNT(*) AS n FROM screening_cases WHERE fellow_id = ? AND state = 'rejected'",
+          "SELECT COUNT(*) AS n FROM screening_cases WHERE fellow_id = ? AND outcome = 'quarantine'",
         )
           .bind(two[0].fellow_id)
           .first()
       ).n;
-    assert.equal(await automatedCases(), 2, "two distinct denials each have one durable case");
+    assert.equal(
+      await retainedDenialCases(),
+      2,
+      "two distinct denials each have one retained case",
+    );
     await env.DB.prepare(
       `CREATE TRIGGER lane_fail_posture_notice BEFORE INSERT ON fellow_inbox_notices
        WHEN NEW.title = 'Your public writes now wait for review'
        BEGIN SELECT RAISE(ABORT, 'planted posture notice failure'); END`,
     ).run();
     const logsBeforeFailure = screeningRecords().length;
+    let thirdDenialCaseId;
     try {
-      // There can be no rejection receipt when the entire D1 batch failed.
-      // The same bytes can retry without publishing or silently engaging posture.
-      const unavailableDenial = await flaggedPromote("Refused statement number 3.", 202);
-      assert.equal(unavailableDenial.code, "SCREENING_HOLD");
-      assert.equal(unavailableDenial.coarse_category, "provider-unavailable");
-      assert.equal(unavailableDenial.case_id, undefined);
-      assert.equal(await automatedCases(), 2, "the rejected case rolled back with the refusal");
+      // The policy refusal still stands and retains its pending case, but the
+      // failed posture notice rolls back the refusal count so posture cannot
+      // silently engage. Retrying the same bytes completes the transition.
+      const refusalOnNoticeFailure = await flaggedPromote("Refused statement number 3.", 403);
+      assert.equal(refusalOnNoticeFailure.code, "POLICY_DENIED");
+      assert.match(refusalOnNoticeFailure.case_id, /^QC-/);
+      thirdDenialCaseId = refusalOnNoticeFailure.case_id;
       assert.equal(await refusalCount(two[0].fellow_id), 2, "triggering refusal rolled back");
       assert.equal(screeningRecords().length, logsBeforeFailure, "no uncommitted denial log");
       assert.equal((await postureOf(POSTURE_OWNER))[0]?.quarantine_first, false);
@@ -1246,8 +1306,8 @@ await runLocalWorkerJourney(
       await env.DB.prepare("DROP TRIGGER lane_fail_posture_notice").run();
     }
     const durableDenial = await flaggedPromote("Refused statement number 3.", 403);
-    assert.match(durableDenial.case_id, /^QC-/);
-    assert.equal(await automatedCases(), 3);
+    assert.equal(durableDenial.case_id, thirdDenialCaseId);
+    assert.equal(await retainedDenialCases(), 3);
     const three = await postureOf(POSTURE_OWNER);
     assert.equal(three[0]?.quarantine_first, true, "the third refusal flips the posture");
 
@@ -1818,6 +1878,7 @@ await runLocalWorkerJourney(
       );
     }
   },
+  { operatorPrincipalIds: [LOCAL_OPERATOR_ID, APPELLATE] },
 );
 
 console.log(

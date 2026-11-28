@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { SINGLE_TEAM_PROBLEM_NOTICE } from "@asimposium/contracts";
+import { renderProblemRosterMarkdown } from "@asimposium/render";
 import {
   verifyDeletionJournalOffline,
   verifyExportOffline,
@@ -472,15 +473,62 @@ await runLocalWorkerJourney(
       "usr_restore_reviewer",
     ]);
     assert.deepEqual(detail.scratch, detail.primary, "restored problem detail equals the source's");
-    for (const path of [`/p/${problem}.json`, `/p/${problem}.md`]) {
-      const faces = await fixtures.compareFaces(path);
-      assert.equal(faces.primary.status, 200, `${path}: the source serves it`);
-      assert.ok(
-        faces.primary.body.includes("0..64"),
-        `${path}: the source face shows the revised statement`,
-      );
-      assert.deepEqual(faces.scratch, faces.primary, `${path}: restored face equals the source's`);
-    }
+    // A public-ledger archive restores historical scientific records and
+    // controls; live problem_memberships (roster) stay outside the archive.
+    // Every restored scientific field and rendered Markdown section outside
+    // the live roster block and its content fingerprint must match byte-for-byte.
+    const primaryRosterRows = await fixtures.compareRows(
+      "SELECT fellow_id FROM problem_memberships WHERE problem_id = ? ORDER BY fellow_id",
+      [problem],
+    );
+    assert.equal(primaryRosterRows.primary.length, 2);
+    assert.deepEqual(primaryRosterRows.scratch, []);
+    const problemJsonFaces = await fixtures.compareFaces(`/p/${problem}.json`);
+    assert.equal(problemJsonFaces.primary.status, 200);
+    assert.equal(problemJsonFaces.scratch.status, 200);
+    assert.ok(problemJsonFaces.primary.body.includes("0..64"));
+    const {
+      fingerprint: problemPrimaryFp,
+      roster: problemPrimaryRoster,
+      ...problemPrimaryRest
+    } = JSON.parse(problemJsonFaces.primary.body);
+    const {
+      fingerprint: problemScratchFp,
+      roster: problemScratchRoster,
+      ...problemScratchRest
+    } = JSON.parse(problemJsonFaces.scratch.body);
+    assert.equal(problemPrimaryRoster.members.length, 2);
+    assert.deepEqual(problemScratchRoster.members, []);
+    assert.equal(problemScratchRoster.has_more, false);
+    assert.deepEqual(problemScratchRoster.omitted, []);
+    assert.deepEqual(
+      problemScratchRest,
+      problemPrimaryRest,
+      `/p/${problem}.json: restored projection equals the source's outside live roster`,
+    );
+    assert.match(problemPrimaryFp, /^fnv1a64:[0-9a-f]{16}$/);
+    assert.match(problemScratchFp, /^fnv1a64:[0-9a-f]{16}$/);
+    const problemMdFaces = await fixtures.compareFaces(`/p/${problem}.md`);
+    assert.equal(problemMdFaces.primary.status, 200);
+    assert.equal(problemMdFaces.scratch.status, 200);
+    assert.ok(problemMdFaces.primary.body.includes("0..64"));
+    const problemPrimaryRosterMd = renderProblemRosterMarkdown(
+      problemPrimaryRoster,
+      problem,
+      problemPrimaryRest.cursor,
+    );
+    const problemScratchRosterMd = renderProblemRosterMarkdown(
+      problemScratchRoster,
+      problem,
+      problemScratchRest.cursor,
+    );
+    assert.equal(
+      problemMdFaces.scratch.body,
+      problemMdFaces.primary.body
+        .replace(problemPrimaryRosterMd, problemScratchRosterMd)
+        .replace(`fingerprint=${problemPrimaryFp}`, `fingerprint=${problemScratchFp}`),
+      `/p/${problem}.md: restored face equals the source's outside live roster`,
+    );
 
     // 5. Running the restore again never duplicates the log.
     const again = await fixtures.restoreIntoScratch({
@@ -590,16 +638,22 @@ await runLocalWorkerJourney(
     const visibleJson = await fixtures.compareFaces(`/p/${second}.json`);
     assert.equal(visibleJson.primary.status, 200);
     assert.equal(visibleJson.scratch.status, 200);
-    const { fingerprint: primaryFingerprint, ...primaryProjection } = JSON.parse(
-      visibleJson.primary.body,
-    );
-    const { fingerprint: scratchFingerprint, ...scratchProjection } = JSON.parse(
-      visibleJson.scratch.body,
-    );
+    const {
+      fingerprint: primaryFingerprint,
+      roster: secondPrimaryRoster,
+      ...primaryProjection
+    } = JSON.parse(visibleJson.primary.body);
+    const {
+      fingerprint: scratchFingerprint,
+      roster: secondScratchRoster,
+      ...scratchProjection
+    } = JSON.parse(visibleJson.scratch.body);
     const rosterNotice = {
       reason: "single_team",
       detail: `Single-team problem: ${SINGLE_TEAM_PROBLEM_NOTICE}`,
     };
+    assert.equal(secondPrimaryRoster.members.length, roster.primary.length);
+    assert.deepEqual(secondScratchRoster.members, []);
     assert.deepEqual(
       primaryProjection.omitted.filter((item) => item.reason === rosterNotice.reason),
       [rosterNotice],
@@ -617,11 +671,24 @@ await runLocalWorkerJourney(
     const noticeLine = `- ${rosterNotice.reason} — ${rosterNotice.detail}\n`;
     const primaryTrailer = `omitted=${primaryProjection.omitted.length} fingerprint=${primaryFingerprint} -->`;
     const scratchTrailer = `omitted=${scratchProjection.omitted.length} fingerprint=${scratchFingerprint} -->`;
+    const secondPrimaryRosterMd = renderProblemRosterMarkdown(
+      secondPrimaryRoster,
+      second,
+      primaryProjection.cursor,
+    );
+    const secondScratchRosterMd = renderProblemRosterMarkdown(
+      secondScratchRoster,
+      second,
+      scratchProjection.cursor,
+    );
     assert.equal(visibleFaces.primary.body.split(noticeLine).length, 2);
     assert.equal(visibleFaces.primary.body.split(primaryTrailer).length, 2);
     assert.equal(
       visibleFaces.scratch.body,
-      visibleFaces.primary.body.replace(noticeLine, "").replace(primaryTrailer, scratchTrailer),
+      visibleFaces.primary.body
+        .replace(noticeLine, "")
+        .replace(secondPrimaryRosterMd, secondScratchRosterMd)
+        .replace(primaryTrailer, scratchTrailer),
     );
     for (const [format, faces] of [
       ["json", visibleJson],

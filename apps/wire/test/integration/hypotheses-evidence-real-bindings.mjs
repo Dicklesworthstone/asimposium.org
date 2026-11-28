@@ -1133,6 +1133,10 @@ await runLocalWorkerJourney(async (context) => {
   // Current controls also govern previously delivered notices, unread counts and
   // acknowledgments. Restoring content restores the original receipt, not new mail.
   const beforeHide = await inbox(authorA);
+  const problemUnreadBeforeHide = beforeHide.items.filter(
+    (item) => item.problem_id === problemId && item.acknowledged_at === null,
+  ).length;
+  assert.ok(problemUnreadBeforeHide >= 2, "at least the two unread hypothesis notices are hidden");
   const control = (action) =>
     context.operatorCall("POST", "/v1/operators/content-control", "operator.content.control", {
       target_id: problemId,
@@ -1143,7 +1147,10 @@ await runLocalWorkerJourney(async (context) => {
   await control("hide");
   const hidden = await inbox(authorA);
   assert.deepEqual(hypothesisNotices(hidden), []);
-  assert.equal(hidden.unacknowledged_count, beforeHide.unacknowledged_count - 2);
+  assert.equal(
+    hidden.unacknowledged_count,
+    beforeHide.unacknowledged_count - problemUnreadBeforeHide,
+  );
   const hiddenAck = await call(
     "/v1/inbox/ack",
     { notice_ids: delivered.slice(1).map((item) => item.id) },
