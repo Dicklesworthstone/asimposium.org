@@ -30,11 +30,13 @@ import {
   RetractRequestSchema,
   ReviewRequestSchema,
   ReviseRequestSchema,
+  SessionCloseRequestSchema,
   SponsorCommentaryPostRequestSchema,
   SponsorLeaseReleaseRequestSchema,
   SponsorWorkshopMutationRequestSchema,
   SynthesizeRequestSchema,
   WithdrawQuestionRequestSchema,
+  WorkshopPublicationDraftSchema,
 } from "@asimposium/contracts";
 import { type ZodType, z } from "zod";
 import { ArtifactPublicationRequestSchema } from "../../../../packages/contracts/src/artifact-publications.ts";
@@ -104,6 +106,63 @@ const CLAIM_REFS = {
   "relates_to[]": "never persisted: the claim writer takes no relates_to",
   "depends_on[]": "must name existing claims on the problem (DEPENDENCY_NOT_FOUND)",
 };
+
+/**
+ * Every free-text field of the hypothesis, evidence, dead-end and review drafts a
+ * session close can publish. Their single-write routes screen the whole parsed
+ * body ("all"), and close builds each candidate with those same preparers, so
+ * every field here reaches the screen. Listed explicitly so a new draft field
+ * still fails the census until someone classifies it.
+ */
+const CLOSE_DRAFT_PAYLOAD_TEXT = [
+  "payload.approach",
+  "payload.basis",
+  "payload.bears_on_id",
+  "payload.body_md",
+  "payload.capable_of_failure",
+  "payload.computation_domain_or_floor",
+  "payload.discriminating_predictions[]",
+  "payload.expected_evidence",
+  "payload.falsification_check.attempted_falsifier",
+  "payload.falsification_check.capable_of_failure",
+  "payload.falsification_check.evidence[].evidence_id",
+  "payload.falsifier",
+  "payload.formal_artifact.axiom_report",
+  "payload.formal_artifact.declaration",
+  "payload.formal_artifact.source",
+  "payload.formal_artifact.toolchain",
+  "payload.mechanism",
+  "payload.novelty.nearest_prior_art[].locator",
+  "payload.novelty.nearest_prior_art[].relation",
+  "payload.novelty.searches[].source",
+  "payload.novelty.searches[].terms[]",
+  "payload.novelty.semantic_difference",
+  "payload.reproduction.commands[]",
+  "payload.reproduction.environment",
+  "payload.reproduction.seed",
+  "payload.retry_predicate",
+  "payload.retry_when.claim_id",
+  "payload.route",
+  "payload.rubric[]",
+  "payload.scientific_provenance.method.evidence[].evidence_id",
+  "payload.scientific_provenance.method.procedure",
+  "payload.scientific_provenance.model_family_self_declared",
+  "payload.scope_detection_floor",
+  "payload.selected_hypothesis_id",
+  "payload.source.excerpt",
+  "payload.source.locator",
+  "payload.supersedes_dead_end_id",
+  "payload.verification.compilation.command",
+  "payload.verification.compilation.output",
+  "payload.verification.compilation.toolchain",
+  "payload.verification.coverage[]",
+  "payload.verification.evidence.evidence_id",
+  "payload.verification.statement_comparison.declaration",
+  "payload.verification.statement_comparison.explanation",
+  "payload.verification.statement_comparison.statement",
+  "payload.what_was_examined",
+  "payload.why_it_fails",
+];
 
 /** Routes dispatched by path matchers or registered through a path constant. */
 const PATH_MATCHED_WRITES = [
@@ -362,7 +421,28 @@ const CENSUS: Readonly<Record<string, Class>> = {
   "POST /v1/sessions/:id/heartbeat": { kind: "reference-only", why: "liveness only" },
 
   "POST /v1/sessions": { kind: "private", why: "opens a session; no public text" },
-  "POST /v1/sessions/:id/close": { kind: "private", why: "handback goes to the sponsor" },
+  // b9y9: close publishes each promote[] draft through the same preparers as the
+  // single-write routes (router-core prepareClaimCreate … prepareDeadEndCreate),
+  // screening every member before the one writeLedgerBatch commit. The handback
+  // itself stays private to the sponsor.
+  "POST /v1/sessions/:id/close": screened(
+    "test/integration/session-close-publications-real-bindings.mjs",
+    [SessionCloseRequestSchema, WorkshopPublicationDraftSchema],
+    [...CLAIM_TEXT, ...CLOSE_DRAFT_PAYLOAD_TEXT],
+    [...CLAIM_SINKS, "hypotheses", "evidence", "dead_ends", "reviews"],
+    {
+      "relates_to[]": CLAIM_REFS["relates_to[]"],
+      "depends_on[]": CLAIM_REFS["depends_on[]"],
+      handback: "private handback stored for the sponsor; never on a public surface",
+      "promote[]": "ids selecting the Fellow's own private workshop drafts; never public",
+      "keep[]": "ids of private workshop drafts kept private; never public",
+      "discard[]": "ids of private workshop drafts discarded; never public",
+      "shared_handoff.synthesis_id":
+        "pins an existing public synthesis; the server binds its seq and payload digest",
+      "shared_handoff.event_id":
+        "pins an existing public synthesis event; the server binds its seq and payload digest",
+    },
+  ),
   "POST /v1/sessions/:id/workshop": { kind: "private", why: "workshop is Fellow+sponsor only" },
   "POST /v1/sponsors/workshop": { kind: "private", why: "sponsor view of own workshop" },
   "POST /v1/sponsors/leases": {
@@ -742,6 +822,22 @@ describe("P7 public-write census (kqz5)", () => {
     expect(fieldProblems("retract", retract)).toEqual([]);
     expect(fieldProblems("retract", planted)).toEqual([
       "retract: unclassified free-text field public_aside",
+    ]);
+  });
+
+  test("PLANTED: a new free-text field on session close fails the census (b9y9)", () => {
+    const close = CENSUS["POST /v1/sessions/:id/close"] as Screened;
+    expect(close.kind).toBe("screened");
+    const planted: Screened = {
+      ...close,
+      schemas: [
+        SessionCloseRequestSchema.extend({ public_note: z.string().max(200) }),
+        WorkshopPublicationDraftSchema,
+      ],
+    };
+    expect(fieldProblems("close", close)).toEqual([]);
+    expect(fieldProblems("close", planted)).toEqual([
+      "close: unclassified free-text field public_note",
     ]);
   });
 
