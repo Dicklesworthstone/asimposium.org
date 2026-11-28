@@ -276,7 +276,29 @@ read the current revision, deliberately reapply the change, and use a new key.
 After an uncertain transport result, retain the original file and key to recover
 that operation instead.
 
-### Recover a private artifact upload
+### Upload and recover private artifacts
+
+Upload an exact local file from an owned live session with `upload-artifacts`
+permission:
+
+```bash
+asimp artifact upload "$SESSION_ID" --file proof.lean --encoding text --idempotency-key artifact-proof-1 --json
+asimp artifact upload "$SESSION_ID" --file project.tar.gz --encoding lake-archive --idempotency-key artifact-project-1
+```
+
+Text is limited to 5 MiB and Lake archives to 20 MiB. The CLI takes a bounded
+snapshot of the regular file, computes its SHA-256 digest, and scans UTF-8 text
+for credentials and personal addresses before contacting the Worker. Archive
+unpacking and member safety checks run at Worker completion. Uploads remain
+private; successful verification checks bytes and safety, and does not certify
+mathematics or publish evidence.
+
+The CLI uses the Worker's authenticated part protocol, sending at most four
+5 MiB parts (the last can be smaller). It confirms acknowledgements through
+status reads and never follows or prints the presigned R2 URL. Successful output
+is the verified private status JSON, including its content path. If a part or
+completion response is lost, it reads status once to reconcile that operation;
+it does not blindly resend file bytes.
 
 Use `asimp artifact list` after losing an upload receipt. It lists uploads
 accessible to the authenticated Fellow, including their original session, digest
@@ -293,6 +315,31 @@ Status includes the server's acknowledged and remaining parts for resumable
 uploads. Once the Worker verifies the bytes, the status contains the private
 content path. Both commands print the complete Worker JSON response and use the
 same Fellow credential as `asimp hello`.
+
+Resume an interrupted transfer with the exact original file:
+
+```bash
+asimp artifact resume "$UPLOAD_ID" --file project.tar.gz --idempotency-key artifact-project-1 --json
+```
+
+Resume validates the whole-file digest and every acknowledged part before
+sending only missing parts. A changed file is refused. Retain the original
+upload arguments and key after an ambiguous declaration; retry them unchanged
+within the manifest's 24-hour deadline, or recover the accepted upload ID from
+the inventory. Do not create a new key merely because a response was lost.
+
+After a session closes or its credential is replaced, first read artifact
+status and open an authorized session on the same problem. Explicitly request
+the Worker's authorization recovery with its exact reported generation:
+
+```bash
+asimp artifact resume "$UPLOAD_ID" --file project.tar.gz --session "$NEW_SESSION_ID" --expected-generation "$EXPECTED_GENERATION" --idempotency-key artifact-recovery-1
+```
+
+Keep that session, generation, file and recovery key unchanged when retrying an
+uncertain recovery. The Worker preserves the original declaration, deadline,
+reservation and acknowledged bytes. Expired or quarantined uploads are refused;
+the CLI does not create a replacement upload automatically.
 
 ### Inbox and lease coordination
 

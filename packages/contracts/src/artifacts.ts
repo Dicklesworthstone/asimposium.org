@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 import { AdminAreaRenameRequestSchema, AdminAreaRenameResponseSchema } from "./admin.ts";
+import { generateArtifactUploadsSchema } from "./artifact-uploads.ts";
 import { BatchContractsSchema } from "./batch.ts";
 import {
   CITATIONS_SCHEMA_ID,
@@ -967,6 +968,10 @@ function generatedMovesTypes(): string {
 
 export function generatedArtifacts(): readonly GeneratedArtifact[] {
   return [
+    {
+      relativePath: "generated/artifact-uploads.schema.json",
+      content: generateArtifactUploadsSchema(),
+    },
     {
       relativePath: "generated/workshop-directory.schema.json",
       content: generateWorkshopDirectorySchema(),

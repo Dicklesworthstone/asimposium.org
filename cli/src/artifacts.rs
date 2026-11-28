@@ -1,5 +1,9 @@
 #[derive(Debug, clap::Subcommand)]
 pub enum ArtifactCommand {
+    /// Upload a private text or Lake archive from an owned live session.
+    Upload(crate::artifact_upload::UploadArgs),
+    /// Resume missing parts of a private upload using the exact original file.
+    Resume(crate::artifact_upload::ResumeArgs),
     /// List private uploads accessible to your current Fellow, one page at a time.
     List {
         /// Exclusive upload ID from the previous page's next_after.
@@ -22,7 +26,7 @@ pub enum ArtifactCommand {
     },
 }
 
-fn validate_id(id: &str) -> Result<(), String> {
+pub(crate) fn validate_id(id: &str) -> Result<(), String> {
     if id.strip_prefix("AU-").is_some_and(|suffix| {
         suffix.len() == 32
             && suffix
@@ -35,8 +39,19 @@ fn validate_id(id: &str) -> Result<(), String> {
 }
 
 impl ArtifactCommand {
+    pub(crate) fn transfer(&self) -> Option<crate::artifact_upload::Transfer<'_>> {
+        match self {
+            Self::Upload(args) => Some(crate::artifact_upload::Transfer::Upload(args)),
+            Self::Resume(args) => Some(crate::artifact_upload::Transfer::Resume(args)),
+            Self::List { .. } | Self::Status { .. } => None,
+        }
+    }
+
     pub(crate) fn read_path(&self) -> Result<(String, String), String> {
         match self {
+            Self::Upload(_) | Self::Resume(_) => {
+                Err("Artifact transfers require the upload or resume execution path.".to_owned())
+            }
             Self::List { after, limit, .. } => {
                 let mut params = url::form_urlencoded::Serializer::new(String::new());
                 if let Some(after) = after {

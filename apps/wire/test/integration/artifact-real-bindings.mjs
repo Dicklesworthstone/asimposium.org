@@ -27,6 +27,7 @@ import {
 } from "@asimposium/contracts/artifact-uploads";
 import { createTestHarness } from "wrangler";
 import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/service-envelope.ts";
+import { runCliArtifactTransfers } from "./cli-artifact-transfer.mjs";
 import { assertLedgerTriggersRefuse } from "./trigger-probes.mjs";
 
 assert.equal(process.versions.bun, undefined, "This lane requires genuine Node");
@@ -2596,9 +2597,21 @@ try {
     );
   }
 
+  let closingSessionId = sessionIdA;
+  if (process.env.ASIMP_ARTIFACT_TEST_BINARY) {
+    closingSessionId = await runCliArtifactTransfers({
+      worker,
+      origin,
+      token: authorTokenA,
+      sessionId: sessionIdA,
+      problemId,
+      archiveBytes: resumableBytes,
+    });
+  }
+
   // 16. Clean Session Close
   await call(
-    `/v1/sessions/${sessionIdA}/close`,
+    `/v1/sessions/${closingSessionId}/close`,
     {
       handback: "Artifact upload and evidence publication verified.",
       promote: [],

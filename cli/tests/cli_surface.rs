@@ -944,3 +944,189 @@ fn recovery_commands_validate_the_origin_before_token_selection() {
         }
     }
 }
+
+#[test]
+fn artifact_transfers_expose_required_arguments_and_explicit_authorization_recovery() {
+    for operation in ["upload", "resume"] {
+        let output = invoke(&["artifact", operation, "--help"]).output;
+        assert!(output.status.success());
+        let help = String::from_utf8_lossy(&output.stdout);
+        for flag in ["--file", "--idempotency-key", "--json"] {
+            assert!(help.contains(flag));
+        }
+        if operation == "upload" {
+            for choice in ["--encoding", "text", "lake-archive"] {
+                assert!(help.contains(choice));
+            }
+        } else {
+            assert!(help.contains("--session"));
+            assert!(help.contains("--expected-generation"));
+        }
+    }
+    for args in [
+        vec!["artifact", "upload", "S-AAAAAAAAAAAAAAAAAAAAAAAAAA"],
+        vec!["artifact", "resume", "AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+        vec![
+            "artifact",
+            "resume",
+            "AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "--file",
+            "artifact",
+            "--idempotency-key",
+            "key",
+            "--session",
+            "S-AAAAAAAAAAAAAAAAAAAAAAAAAA",
+        ],
+        vec![
+            "artifact",
+            "resume",
+            "AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "--file",
+            "artifact",
+            "--idempotency-key",
+            "key",
+            "--expected-generation",
+            "0",
+        ],
+    ] {
+        let output = invoke(&args).output;
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn artifact_transfer_preflight_and_missing_credentials_make_no_http_requests() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let origin = format!("https://{}", listener.local_addr().unwrap());
+    let marker = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let file_path = std::env::temp_dir().join(format!("asimp-artifact-private-canary-{marker}"));
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&file_path).unwrap();
+    std::io::Write::write_all(
+        &mut file,
+        b"theorem transfer_example : True := by trivial\n",
+    )
+    .unwrap();
+    drop(file);
+    let file_name = file_path.to_str().unwrap();
+    let upload = vec![
+        "artifact",
+        "upload",
+        "S-AAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "--file",
+        file_name,
+        "--encoding",
+        "text",
+        "--idempotency-key",
+        "test-upload",
+    ];
+    let resume = vec![
+        "artifact",
+        "resume",
+        "AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "--file",
+        file_name,
+        "--idempotency-key",
+        "test-resume",
+    ];
+    for args in [&upload, &resume] {
+        for token in [None, Some(""), Some("private-token-canary\r\nx:bad")] {
+            let mut command = binary();
+            command.args(["--origin", origin.as_str()]).args(args);
+            if let Some(token) = token {
+                command.env("ASIMP_TOKEN", token);
+            }
+            let output = command.output().unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("active Fellow credential"));
+            assert!(!error.contains("canary"));
+        }
+    }
+    for (args, expected) in [
+        (
+            vec![
+                "artifact",
+                "upload",
+                "private-session-canary/path",
+                "--file",
+                file_name,
+                "--encoding",
+                "text",
+                "--idempotency-key",
+                "key",
+            ],
+            "canonical owned session",
+        ),
+        (
+            vec![
+                "artifact",
+                "resume",
+                "private-upload-canary/path",
+                "--file",
+                file_name,
+                "--idempotency-key",
+                "key",
+            ],
+            "AU- upload ID",
+        ),
+        (
+            vec![
+                "artifact",
+                "resume",
+                "AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "--file",
+                file_name,
+                "--idempotency-key",
+                "private key canary",
+            ],
+            "--idempotency-key",
+        ),
+        (
+            vec![
+                "artifact",
+                "upload",
+                "S-AAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "--file",
+                "private-missing-file-canary",
+                "--encoding",
+                "text",
+                "--idempotency-key",
+                "key",
+            ],
+            "Cannot inspect --file",
+        ),
+    ] {
+        let output = binary()
+            .args(["--origin", origin.as_str()])
+            .args(args)
+            .env("ASIMP_TOKEN", "private-token-canary\r\nx:bad")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains(expected),
+            "expected artifact preflight: {expected}"
+        );
+        assert!(!error.contains("canary"));
+        assert!(!error.contains("active Fellow credential"));
+    }
+    match listener.accept() {
+        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock),
+        Ok(_) => panic!("artifact preflight or missing credentials opened a network connection"),
+    }
+}

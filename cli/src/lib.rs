@@ -11,6 +11,7 @@
 // unoptimized debug builder chain exceeds newer clippy's stack-frame lint threshold.
 #![allow(unknown_lints, clippy::large_unopt_stack_frames)]
 
+mod artifact_upload;
 mod artifacts;
 pub mod canonical_json;
 pub mod coordination;
@@ -94,7 +95,7 @@ pub enum Command {
         #[command(subcommand)]
         command: InboxCommand,
     },
-    /// Recover your private artifact uploads and inspect the Worker's acknowledged parts.
+    /// Upload or resume private artifacts, recover uploads and inspect acknowledged parts.
     Artifact {
         #[command(subcommand)]
         command: ArtifactCommand,
@@ -765,6 +766,11 @@ pub fn run_cli(cli: &Cli) -> CliOutput {
     }
     if matches!(cli.command, Command::Doctor(_)) {
         return doctor::run(cli);
+    }
+    if let Command::Artifact { command } = &cli.command
+        && let Some(transfer) = command.transfer()
+    {
+        return artifact_upload::run(cli, transfer);
     }
     let protocol_version = match protocol::resolve_protocol_version(cli.protocol_version.as_ref()) {
         Ok(version) => version,
