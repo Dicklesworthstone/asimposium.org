@@ -692,7 +692,7 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     token: string,
     sessionId: string,
     key: string,
-    mutation: "close" | "revoke" | "pause" | "release",
+    mutation: "close" | "revoke" | "pause" | "release" | "archive" | "remove-member",
   ) {
     const service = this.service();
     const binding = await service.credentialBinding(token);
@@ -733,6 +733,27 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
                 requestId,
                 effectiveAt: Date.now(),
               });
+            } else if (mutation === "archive" || mutation === "remove-member") {
+              const problem = await this.env.DB.prepare(
+                "SELECT p.* FROM problems p JOIN sessions s ON s.problem_id = p.id WHERE s.session_id = ?",
+              )
+                .bind(sessionId)
+                .first<Parameters<typeof applyPublicProblemGovernance>[1]>();
+              if (problem === null) throw new Error("Heartbeat fixture problem unavailable");
+              const governance = await this.governanceFromSnapshot(
+                problem,
+                binding.sponsorId,
+                mutation === "archive"
+                  ? { action: "set-admission-mode", mode: "archived-read-only" }
+                  : {
+                      action: "manage-member",
+                      operation: "remove",
+                      target_fellow_id: binding.fellowId,
+                    },
+                `${key}-governance`,
+              );
+              if (governance.status !== 200)
+                throw new Error("Heartbeat fixture governance was refused");
             } else {
               await this.env.DB.prepare(
                 "UPDATE leases SET status = 'released' WHERE session_id = ?",

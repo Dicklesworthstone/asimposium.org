@@ -591,7 +591,82 @@ export async function sessionPresenceJourney({
     201,
   );
 
-  for (const mutation of ["close", "revoke", "pause", "release"]) {
+  // A completed private pulse remains recoverable after governance changes.
+  // Fresh pulses must honor those changes and leave no retained success behind.
+  const fellowA = (await call("/v1/hello", undefined, fellowAToken)).fellow.fellow_id;
+  for (const mode of ["archived-read-only", "open", "approval-required", "invite-only"]) {
+    const problem = `P-HB-GOV-${mode.toUpperCase()}`;
+    await fixtures.seedProblem(problem, sponsorA);
+    const session = await call(
+      "/v1/sessions",
+      { problem_id: problem, intent: "explore" },
+      fellowAToken,
+      201,
+    );
+    const id = session.session_id;
+    const question = await call(
+      `/v1/sessions/${id}/questions`,
+      { body_md: "Which finite boundary remains to be checked?", target_refs: [] },
+      fellowAToken,
+      201,
+    );
+    await call(
+      `/v1/sessions/${id}/questions/${question.question_id}/lease`,
+      { ttl_seconds: 1800 },
+      fellowAToken,
+      200,
+    );
+    const lease = (await call(`/v1/sessions/${id}/leases`, undefined, fellowAToken)).leases[0];
+    const heartbeatPath = `/v1/sessions/${id}/heartbeat`;
+    const key = `presence-before-${mode}`;
+    const accepted = await call(heartbeatPath, {}, fellowAToken, 200, key);
+    assert.deepEqual(accepted.renewed_leases, [lease.object]);
+    const governancePath = `/v1/sponsors/problems/${problem}/lifecycle`;
+    const govern = (body) =>
+      sponsorCall(sponsorA, "POST", governancePath, "problem-lifecycle", body, 200);
+    await govern({ action: "set-admission-mode", mode });
+    if (mode !== "archived-read-only")
+      await govern({ action: "manage-member", operation: "remove", target_fellow_id: fellowA });
+    const afterGovernance = await snapshot(id, problem);
+    assert.deepEqual(await call(heartbeatPath, {}, fellowAToken, 200, key), accepted);
+    const refusedKey = `presence-after-${mode}`;
+    const refused = await call(heartbeatPath, {}, fellowAToken, 403, refusedKey);
+    assert.equal(refused.code, "WRITE_REFUSED");
+    assert.ok(refused.fix_hint.includes("same Idempotency-Key"));
+    assert.deepEqual(await snapshot(id, problem), afterGovernance);
+    assert.equal(
+      (
+        await env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM session_write_replays WHERE scope = 'session_heartbeat' AND idempotency_key = ?",
+        )
+          .bind(refusedKey)
+          .first()
+      ).n,
+      0,
+    );
+    await govern({ action: "set-admission-mode", mode: "open" });
+    if (mode !== "archived-read-only")
+      await govern({
+        action: "manage-member",
+        operation: "add",
+        target_fellow_id: fellowA,
+        role: "contributor",
+      });
+    await call(heartbeatPath, {}, fellowAToken, 200, refusedKey);
+    await call(
+      `/v1/sessions/${id}/close`,
+      {
+        handback: "Recovered the committed heartbeat receipt after workspace governance changed.",
+        promote: [],
+        keep: [],
+        discard: [],
+      },
+      fellowAToken,
+      201,
+    );
+  }
+
+  for (const mutation of ["close", "revoke", "pause", "release", "archive", "remove-member"]) {
     const sponsor = `usr_heartbeat_race_${mutation}`;
     const token = await enroll(`heartbeat-race-${mutation}`, sponsor);
     const problem = `P-HB-${mutation.toUpperCase()}`;
@@ -627,7 +702,12 @@ export async function sessionPresenceJourney({
       mutation === "close" ? 409 : 403,
       JSON.stringify({ mutation, diagnosis: result.body }),
     );
-    assert.deepEqual(await snapshot(id, problem), before, "losing pulse must renew nothing");
+    const after = await snapshot(id, problem);
+    if (mutation === "archive" || mutation === "remove-member") {
+      assert.deepEqual(after.slice(0, 3), before.slice(0, 3), "losing pulse must renew nothing");
+      assert.deepEqual(after[3], [{ public_seq: before[3][0].public_seq + 1 }]);
+      assert.ok(result.body.fix_hint.includes("same Idempotency-Key"));
+    } else assert.deepEqual(after, before, "losing pulse must renew nothing");
     const replay = await env.DB.prepare(
       "SELECT COUNT(*) AS n FROM session_write_replays WHERE scope = 'session_heartbeat' AND idempotency_key = ?",
     )

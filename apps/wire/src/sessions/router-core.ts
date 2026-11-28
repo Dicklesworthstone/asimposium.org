@@ -3393,7 +3393,25 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         if (missing instanceof Response) return missing;
         return writeRefusedProblem();
       }
+      // A retained pulse describes an already committed renewal. Later
+      // workspace governance must not make that receipt unrecoverable, but
+      // current credential authority is still required to release it.
+      const replay = await replayResponseBeforeMutablePreconditions(
+        db,
+        "session_heartbeat",
+        auth.binding.fellowId,
+        key,
+        digest,
+        c.req.path,
+        (raw) => SessionHeartbeatResponseSchema.parse(JSON.parse(raw)),
+      );
+      if (replay !== undefined)
+        return (await credentialIsLiveAtCommit(db, auth.binding.credentialId))
+          ? replay
+          : writeRefusedProblem();
       await requireSessionProblemAccess(db, owned.problem_id, auth.binding);
+      if ((await membershipRoleOf(db, owned.problem_id, auth.binding.fellowId)) === undefined)
+        return problemMembershipAdmissionProblem();
       let logRenewals = async () => {};
       const result = await replayOrCommit(
         db,
@@ -3483,6 +3501,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             WHERE s.session_id = ? AND s.fellow_id = t.fellow_id AND t.sponsor_id = ?
               AND s.last_heartbeat_at <= ?
               AND s.closed_at IS NULL AND s.idle_close_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+              AND p.admission_mode <> 'archived-read-only'
+              AND EXISTS (SELECT 1 FROM problem_memberships membership
+                WHERE membership.problem_id = p.id AND membership.fellow_id = s.fellow_id)
               AND (json_extract(t.granted_resources_json, '$.problemBinding') IS NULL
                 OR json_extract(t.granted_resources_json, '$.problemBinding') = p.id)
               AND (p.status <> 'private-draft' OR (p.sponsor_id = t.sponsor_id
@@ -3548,14 +3569,27 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         },
       );
       if (!result.replayed) void logRenewals();
+      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
+        return writeRefusedProblem();
       return privateNoStore(c.json(result.value, 200));
     } catch (error) {
       if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
       if (error instanceof SessionRouteRefusalError) return error.response;
       if (error instanceof SessionProblemMissingError) return writeRefusedProblem();
+      if (error instanceof ProblemArchivedError || isArchivedProblemWriteError(error))
+        return archivedProblemWriteProblem();
+      if (error instanceof AdmissionRequiredError || isProblemMembershipAdmissionError(error))
+        return problemMembershipAdmissionProblem();
       if (error instanceof ReplayClaimNotCommittedError) {
         const current = await openSessionOf(db, sessionId, auth.binding.fellowId);
         if (current instanceof Response) return current;
+        const problem = await db
+          .prepare("SELECT admission_mode FROM problems WHERE id = ?")
+          .bind(current.problem_id)
+          .first<{ admission_mode: string }>();
+        if (problem?.admission_mode === "archived-read-only") return archivedProblemWriteProblem();
+        if ((await membershipRoleOf(db, current.problem_id, auth.binding.fellowId)) === undefined)
+          return problemMembershipAdmissionProblem();
         return writeRefusedProblem();
       }
       throw error;
