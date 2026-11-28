@@ -726,13 +726,8 @@ export async function publishSynthesisDraftForSponsor(
               problemId,
               sequence,
             ),
-          db
-            .prepare(
-              `UPDATE problems SET status = 'active'
-               WHERE id = ? AND status = 'dormant'
-                 AND EXISTS (SELECT 1 FROM events WHERE id = ? AND problem_id = ? AND seq = ?)`,
-            )
-            .bind(problemId, eventId, problemId, sequence),
+          // Fable §9.6: synthesis publication is process activity. Dormancy
+          // reactivation belongs to the ledger's material-content trigger.
           db
             .prepare(
               `UPDATE public_cursor SET cursor = cursor + 1

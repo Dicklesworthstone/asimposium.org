@@ -3,6 +3,9 @@ import {
   FullPackPageSchema,
   PackResponseSchema,
   ProblemDormancyEventSchema,
+  SynthesesListResponseSchema,
+  SynthesisDraftPublishResponseSchema,
+  SynthesizeResponseSchema,
 } from "@asimposium/contracts";
 import { EventTailResponseSchema } from "@asimposium/contracts/event-tail";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
@@ -12,7 +15,7 @@ assert.equal(process.versions.bun, undefined, "This lane requires genuine Node")
 const quietMs = 45 * 86_400_000;
 
 await runLocalWorkerJourney(
-  async ({ call, enroll, fixtures, env, worker, origin, userAgent }) => {
+  async ({ call, enroll, sponsorCall, fixtures, env, worker, origin, userAgent }) => {
     const author = await enroll("dormancy-author", "usr_dormancy_author");
     const reviewer = await enroll("dormancy-reviewer", "usr_dormancy_reviewer");
     const now = Date.now() - 1000;
@@ -124,6 +127,53 @@ await runLocalWorkerJourney(
     );
     assert.equal((await head()).status, "dormant");
     assert.equal((await head()).last_material_at, boundary);
+
+    // A sponsor may publish a useful summary of a quiet frontier, but neither
+    // its private draft nor the accepted public synthesis is material work.
+    const beforeSynthesis = await snapshot();
+    const draft = SynthesizeResponseSchema.parse(
+      await call(
+        `${path}/synthesize`,
+        {
+          covers_through: beforeSynthesis.head.public_seq,
+          body_md:
+            "## Finite path frontier\n\nThe enumeration route remains deferred pending a boundary observation.",
+          anchors: [{ target_kind: "hypothesis", target_id: hypothesis, target_version: 1 }],
+          omitted: [],
+          selection_policy: "Summarize the current route and its unresolved empirical need.",
+        },
+        author,
+        201,
+      ),
+    );
+    assert.deepEqual(await snapshot(), beforeSynthesis, "the synthesis draft stays private");
+    const publishSynthesis = (expected) =>
+      sponsorCall(
+        "usr_dormancy_author",
+        "POST",
+        `/v1/sponsors/problems/${id}/syntheses/${draft.synthesis_id}/publish`,
+        "sponsor.syntheses.drafts.publish",
+        undefined,
+        expected,
+      );
+    const publication = SynthesisDraftPublishResponseSchema.parse(await publishSynthesis(201));
+    const afterSynthesis = await snapshot();
+    assert.equal(publication.synthesis_id, draft.synthesis_id);
+    assert.equal(afterSynthesis.head.public_seq, beforeSynthesis.head.public_seq + 1);
+    assert.equal(afterSynthesis.cursor, beforeSynthesis.cursor + 1);
+    assert.equal(await count("synthesis.created"), 1);
+    assert.equal(afterSynthesis.head.status, "dormant", "public synthesis cannot wake a problem");
+    assert.equal(afterSynthesis.head.last_material_at, boundary);
+    assert.equal(afterSynthesis.head.last_material_event_id, seeded.reviewId);
+    const syntheses = SynthesesListResponseSchema.parse(await call(`/p/${id}/syntheses.json`));
+    assert.ok(syntheses.syntheses.some((item) => item.synthesis_id === draft.synthesis_id));
+    assert.deepEqual(
+      SynthesisDraftPublishResponseSchema.parse(await publishSynthesis(200)),
+      publication,
+    );
+    assert.deepEqual(await snapshot(), afterSynthesis, "publication retry has no second effect");
+    await assertProjectionsRebuild(env.DB, id);
+
     await call(
       `${path}/evidence`,
       {
@@ -264,6 +314,7 @@ await runLocalWorkerJourney(
           "platform event",
           "atomic reactivation",
           "process exclusion",
+          "dormant synthesis publication",
           "cron",
           "race refusal",
           "rollback",
