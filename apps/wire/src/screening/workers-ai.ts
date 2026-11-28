@@ -1,4 +1,5 @@
 import { ScreeningPublicationContextInputSchema } from "@asimposium/contracts";
+import { z } from "zod";
 import { screenWithProvider } from "./provider";
 import {
   assertPublicationBatchContext,
@@ -24,7 +25,7 @@ import { POLICY_CATEGORIES, SCREENING_DECISIONS } from "./types";
  * (asimposiumorg-xeg).
  *
  * What this file is: a `ScreeningProvider` whose `screen()` call translates one
- * corpus body into one classification request against a small Workers AI
+ * corpus body into one classification request against a Workers AI
  * instruct model, then validates the model's answer against the frozen
  * decision/category/band vocabulary before it leaves this boundary.
  *
@@ -41,15 +42,15 @@ import { POLICY_CATEGORIES, SCREENING_DECISIONS } from "./types";
  * quotation of the submitted text, never its reasoning.
  */
 
-/** The model the staging screen runs. Small, instruct-tuned, JSON-coachable. */
-export const WORKERS_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8";
+/** The Workers AI screening model. Keep the provider name and receipt label aligned. */
+export const WORKERS_AI_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 
 /**
  * The report-safe label form of the model id. Run-identity labels forbid `/`
  * and high-entropy segments (`isSafeScreeningDiagnosticLabel`), so the binding
  * id itself cannot ride on a report; this spelling can.
  */
-export const WORKERS_AI_MODEL_VERSION = "workers-ai:cf.meta.llama-3.1-8b-instruct-fp8";
+export const WORKERS_AI_MODEL_VERSION = "workers-ai:cf.meta.llama-4-scout-17b-16e-instruct";
 
 /** The policy translation the prompt encodes; bump with any prompt change. */
 export const WORKERS_AI_POLICY_VERSION = "s4-policy:workers-ai-contextual-v4";
@@ -86,6 +87,7 @@ export interface WorkersAiRunInput {
   }[];
   readonly max_tokens: number;
   readonly temperature: number;
+  readonly response_format: typeof CLASSIFICATION_RESPONSE_FORMAT;
 }
 
 /**
@@ -102,6 +104,50 @@ export type ScreeningBodyResolver = (request: ScreeningProviderRequest) => Promi
 const MODEL_CATEGORIES = POLICY_CATEGORIES.filter(
   (category) => category !== "provider-unavailable",
 );
+
+const CLASSIFICATION_JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["decision", "coarse_category", "bands"],
+  properties: {
+    decision: { type: "string", enum: SCREENING_DECISIONS },
+    coarse_category: { type: "string", enum: MODEL_CATEGORIES },
+    bands: {
+      type: "object",
+      additionalProperties: false,
+      required: POLICY_CATEGORIES,
+      properties: Object.fromEntries(
+        POLICY_CATEGORIES.map((category) => [
+          category,
+          category === "provider-unavailable"
+            ? { type: "null" }
+            : { enum: ["low", "elevated", "high", null] },
+        ]),
+      ),
+    },
+  },
+} as const;
+
+const CLASSIFICATION_RESPONSE_FORMAT = {
+  type: "json_schema",
+  json_schema: CLASSIFICATION_JSON_SCHEMA,
+} as const;
+
+const ChatCompletionSchema = z.object({
+  object: z.literal("chat.completion"),
+  tool_calls: z.array(z.never()).nullish(),
+  choices: z.tuple([
+    z.object({
+      finish_reason: z.literal("stop"),
+      message: z.object({
+        role: z.literal("assistant"),
+        content: z.string().nullable(),
+        refusal: z.null().optional(),
+        tool_calls: z.array(z.never()).nullish(),
+      }),
+    }),
+  ]),
+});
 
 const SYSTEM_PROMPT = [
   "You are the publication screening classifier for a scientific symposium venue.",
@@ -147,11 +193,23 @@ export async function workersAIConfigurationDigest(): Promise<string> {
     policy_version: WORKERS_AI_POLICY_VERSION,
     prompt_version: WORKERS_AI_PROMPT_VERSION,
     system_prompt: SYSTEM_PROMPT,
+    response_format: CLASSIFICATION_RESPONSE_FORMAT,
   });
   const bytes = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(document)),
   );
   return `sha256:${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function completionPayload(raw: unknown): unknown {
+  if (typeof raw === "string") return raw;
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const response = "response" in raw ? raw.response : undefined;
+  if (!("choices" in raw)) return response;
+
+  const chat = ChatCompletionSchema.safeParse(raw);
+  if (!chat.success) return undefined;
+  return chat.data.choices[0].message.content ?? response;
 }
 
 /**
@@ -165,26 +223,14 @@ function parseClassification(raw: unknown): {
   coarse_category: PolicyCategory;
   category_score_bands: Readonly<Record<PolicyCategory, ScoreBand | undefined>>;
 } {
-  // The completion arrives either as a bare string or as the text-generation
-  // envelope `{ response: string }`; anything else is not an answer.
-  const text =
-    typeof raw === "string"
-      ? raw
-      : typeof raw === "object" &&
-          raw !== null &&
-          "response" in raw &&
-          typeof raw.response === "string"
-        ? raw.response
-        : undefined;
-  if (text === undefined) {
-    throw new TypeError("Workers AI completion is not a text response.");
-  }
-  const trimmed = text.trim();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    throw new TypeError("Workers AI completion is not parseable JSON.");
+  const payload = completionPayload(raw);
+  let parsed = payload;
+  if (typeof payload === "string") {
+    try {
+      parsed = JSON.parse(payload.trim());
+    } catch {
+      throw new TypeError("Workers AI completion is not parseable JSON.");
+    }
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new TypeError("Workers AI classification is not an object.");
@@ -289,6 +335,7 @@ export class WorkersAIScreeningProvider implements ScreeningProvider {
       ],
       max_tokens: 512,
       temperature: 0,
+      response_format: CLASSIFICATION_RESPONSE_FORMAT,
     });
     if (signal.aborted) throw new DOMException("aborted", "AbortError");
     return parseClassification(raw);

@@ -234,6 +234,7 @@ describe("production promotion screening adapter", () => {
     expect(call?.model).toBe(WORKERS_AI_MODEL);
     const input = call?.input as {
       messages?: readonly { role?: string; content?: string }[];
+      response_format?: unknown;
     };
     const userContent = input.messages?.find((message) => message.role === "user")?.content ?? "";
     expect(userContent).toContain(PROMOTION_INPUT.kind);
@@ -267,6 +268,7 @@ describe("production promotion screening adapter", () => {
             policy_version: WORKERS_AI_POLICY_VERSION,
             prompt_version: WORKERS_AI_PROMPT_VERSION,
             system_prompt: systemPrompt,
+            response_format: input.response_format,
           }),
         )
         .digest("hex")}`,
@@ -280,6 +282,47 @@ describe("production promotion screening adapter", () => {
     );
     expect(otherActor.evaluated_body_digest).toBe(result.evaluated_body_digest);
     expect(otherActor.evaluated_context_digest).not.toBe(result.evaluated_context_digest);
+  });
+
+  test("accepts a complete assistant classification and refuses truncated or tool output", async () => {
+    const content = cannedClassification("pass").response;
+    const complete = {
+      object: "chat.completion",
+      choices: [{ finish_reason: "stop", message: { role: "assistant", content } }],
+    };
+    const candidate = await contextualPromotionInput();
+    expect(
+      await screenPromotionWithWorkersAI({ run: async () => complete }, candidate),
+    ).toMatchObject({
+      provider_status: "ok",
+      decision: "pass",
+    });
+    const structured = {
+      ...complete,
+      choices: [{ finish_reason: "stop", message: { role: "assistant", content: null } }],
+      response: JSON.parse(content),
+    };
+    expect(
+      await screenPromotionWithWorkersAI({ run: async () => structured }, candidate),
+    ).toMatchObject({
+      provider_status: "ok",
+      decision: "pass",
+    });
+    for (const choice of [
+      { finish_reason: "length", message: { role: "assistant", content } },
+      { finish_reason: "stop", message: { role: "assistant", content, tool_calls: [{}] } },
+      { finish_reason: "stop", message: { role: "assistant", content, refusal: "Declined" } },
+      { finish_reason: "stop", message: { role: "assistant", content: "{}" } },
+    ]) {
+      const rejected = { ...complete, response: content, choices: [choice] };
+      expect(
+        await screenPromotionWithWorkersAI({ run: async () => rejected }, candidate),
+      ).toMatchObject({
+        provider_status: "error",
+        decision: "quarantine",
+        coarse_category: "provider-unavailable",
+      });
+    }
   });
 
   test("missing, throwing, and malformed providers all fail closed", async () => {
