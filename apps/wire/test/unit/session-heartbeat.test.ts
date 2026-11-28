@@ -384,6 +384,15 @@ async function createTestFixture(options: FixtureOptions = {}) {
     )
     .bind(now, now, genesis)
     .run();
+  // The session constructor joins the workspace atomically. Tests that insert
+  // session rows directly must retain that same current membership authority.
+  for (const binding of [binding1, binding2])
+    await db
+      .prepare(
+        "INSERT INTO problem_memberships (problem_id, fellow_id, role, joined_at) VALUES ('P-4DSP', ?, 'contributor', ?)",
+      )
+      .bind(binding.fellowId, now)
+      .run();
 
   const env = { DB: db } as unknown as Env;
   const call = (token: string, path: string, init: RequestInit = {}) =>
@@ -1133,6 +1142,232 @@ describe("W4.7 Session heartbeat and presence", () => {
       .first<{ count: number }>();
     expect(replay?.count).toBe(0);
   });
+
+  async function openHeartbeatLease(f: Awaited<ReturnType<typeof createTestFixture>>) {
+    await seedPublishedPackProblem(f);
+    const post = async (path: string, body: unknown, status = 201) => {
+      const response = await f.call(f.token1, path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(response.status, await response.clone().text()).toBe(status);
+      return response.json();
+    };
+    const session = SessionOpenResponseSchema.parse(
+      await post("/v1/sessions", { problem_id: "P-4DSP" }),
+    );
+    const question = AskQuestionResponseSchema.parse(
+      await post(`/v1/sessions/${session.session_id}/questions`, {
+        body_md: "Which residue class determines the boundary of the parity calculation?",
+      }),
+    );
+    const lease = LeaseAcquireResponseSchema.parse(
+      await post(`/v1/sessions/${session.session_id}/leases`, {
+        object: question.question_id,
+        objective: "Check the two residue classes.",
+        deliverable: "An exhaustive scoped calculation.",
+        ttl_seconds: 600,
+      }),
+    ).lease;
+    return { session, lease };
+  }
+
+  async function heartbeatState(
+    f: Awaited<ReturnType<typeof createTestFixture>>,
+    sessionId: string,
+  ) {
+    return {
+      session: await f.db
+        .prepare(
+          "SELECT last_heartbeat_at, idle_close_at, closed_at FROM sessions WHERE session_id = ?",
+        )
+        .bind(sessionId)
+        .first(),
+      leases: (
+        await f.db
+          .prepare(
+            "SELECT lease_id, status, leased_until, updated_at FROM leases WHERE session_id = ? ORDER BY lease_id",
+          )
+          .bind(sessionId)
+          .all()
+      ).results,
+      cursor: await f.db.prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'").first(),
+      replays: (
+        await f.db
+          .prepare(
+            "SELECT idempotency_key, response_ciphertext FROM session_write_replays WHERE scope = 'session_heartbeat' ORDER BY idempotency_key",
+          )
+          .all()
+      ).results,
+    };
+  }
+
+  for (const mode of ["archived-read-only", "open", "approval-required", "invite-only"] as const) {
+    test(`heartbeat replays accepted receipts after ${mode} governance changes and refuses new renewals`, async () => {
+      const f = await createTestFixture({
+        screenPromotion: async (input) =>
+          syntheticScreeningObservation(input, {
+            decision: "pass",
+            coarse_category: "benign-context",
+            provider_status: "ok",
+          }),
+      });
+      const { session, lease } = await openHeartbeatLease(f);
+      const path = `/v1/sessions/${session.session_id}/heartbeat`;
+      const pulse = (key: string) =>
+        f.call(f.token1, path, {
+          method: "POST",
+          headers: { "content-type": "application/json", "idempotency-key": key },
+          body: "{}",
+        });
+      const accepted = await pulse("heartbeat-before-governance");
+      expect(accepted.status, await accepted.clone().text()).toBe(200);
+      const acceptedBytes = await accepted.text();
+      expect(
+        SessionHeartbeatResponseSchema.parse(JSON.parse(acceptedBytes)).renewed_leases,
+      ).toContain(lease.object);
+      await f.db
+        .prepare("UPDATE problems SET admission_mode = ? WHERE id = 'P-4DSP'")
+        .bind(mode)
+        .run();
+      if (mode !== "archived-read-only")
+        await f.db
+          .prepare("DELETE FROM problem_memberships WHERE problem_id = 'P-4DSP' AND fellow_id = ?")
+          .bind(f.binding1.fellowId)
+          .run();
+      const before = await heartbeatState(f, session.session_id);
+      const replay = await pulse("heartbeat-before-governance");
+      expect(replay.status, await replay.clone().text()).toBe(200);
+      expect(replay.headers.get("cache-control")).toBe("private, no-store");
+      expect(await replay.text()).toBe(acceptedBytes);
+      const refused = await pulse("heartbeat-after-governance");
+      expect(refused.status, await refused.clone().text()).toBe(403);
+      const problem = ProblemDocumentSchema.parse(await refused.json());
+      expect(problem.code).toBe("WRITE_REFUSED");
+      expect(problem.fix_hint).toContain("same Idempotency-Key");
+      expect(await heartbeatState(f, session.session_id)).toEqual(before);
+      // Governance is reversible; a refusal never burns a successful replay.
+      await f.db.prepare("UPDATE problems SET admission_mode = 'open' WHERE id = 'P-4DSP'").run();
+      await f.db
+        .prepare(
+          "INSERT INTO problem_memberships (problem_id, fellow_id, role, joined_at) VALUES ('P-4DSP', ?, 'contributor', ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(f.binding1.fellowId, new Date().toISOString())
+        .run();
+      const recovered = await pulse("heartbeat-after-governance");
+      expect(recovered.status, await recovered.clone().text()).toBe(200);
+    });
+  }
+
+  test("heartbeat replay still requires its owning Fellow and a durably live credential", async () => {
+    const f = await createTestFixture({
+      screenPromotion: async (input) =>
+        syntheticScreeningObservation(input, {
+          decision: "pass",
+          coarse_category: "benign-context",
+          provider_status: "ok",
+        }),
+    });
+    const { session } = await openHeartbeatLease(f);
+    const pulse = (token: string) =>
+      f.call(token, `/v1/sessions/${session.session_id}/heartbeat`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": "heartbeat-owner-receipt",
+        },
+        body: "{}",
+      });
+    const accepted = await pulse(f.token1);
+    expect(accepted.status, await accepted.clone().text()).toBe(200);
+    const foreign = await pulse(f.token2);
+    expect(foreign.status, await foreign.clone().text()).toBe(404);
+    expect(ProblemDocumentSchema.parse(await foreign.json()).code).toBe("SESSION_NOT_FOUND");
+
+    // This fixture's authentication service retains its earlier binding; the
+    // durable lifecycle event must independently gate the retained response.
+    const now = Date.now();
+    const eventId = "LEV-" + "0".repeat(26);
+    await f.db.batch([
+      f.db
+        .prepare(
+          "UPDATE sponsors SET lifecycle_lease_token=?, lifecycle_lease_expires_at=? WHERE sponsor_id=?",
+        )
+        .bind(eventId, now + 30_000, f.binding1.sponsorId),
+      f.db
+        .prepare(
+          "INSERT INTO fellow_lifecycle_events " +
+            "(event_id,sponsor_id,sponsor_seq,action,fellow_id,credential_id,effective_at,request_id,created_at) " +
+            "SELECT ?,sponsor_id,lifecycle_seq+1,'credential-revoked',?,?,?,?,? FROM sponsors WHERE sponsor_id=?",
+        )
+        .bind(
+          eventId,
+          f.binding1.fellowId,
+          f.binding1.credentialId,
+          now,
+          "b".repeat(64),
+          now,
+          f.binding1.sponsorId,
+        ),
+    ]);
+    const before = await heartbeatState(f, session.session_id);
+    const revoked = await pulse(f.token1);
+    expect(revoked.status, await revoked.clone().text()).toBe(403);
+    expect(ProblemDocumentSchema.parse(await revoked.json()).code).toBe("WRITE_REFUSED");
+    expect(await heartbeatState(f, session.session_id)).toEqual(before);
+  });
+
+  for (const mutation of ["archive", "remove-member"] as const) {
+    test(`heartbeat ${mutation} race cannot renew presence or leases or retain a false receipt`, async () => {
+      let beforeHeartbeatCommit: (() => Promise<void>) | undefined;
+      const f = await createTestFixture({
+        screenPromotion: async (input) =>
+          syntheticScreeningObservation(input, {
+            decision: "pass",
+            coarse_category: "benign-context",
+            provider_status: "ok",
+          }),
+        beforeBatch: async (queries) => {
+          if (!queries.some((query) => query.includes("SELECT 'session_heartbeat'"))) return;
+          const change = beforeHeartbeatCommit;
+          beforeHeartbeatCommit = undefined;
+          await change?.();
+        },
+      });
+      const { session } = await openHeartbeatLease(f);
+      const before = await heartbeatState(f, session.session_id);
+      let changed = false;
+      beforeHeartbeatCommit = async () => {
+        changed = true;
+        if (mutation === "archive")
+          await f.db
+            .prepare(
+              "UPDATE problems SET admission_mode = 'archived-read-only' WHERE id = 'P-4DSP'",
+            )
+            .run();
+        else
+          await f.db
+            .prepare(
+              "DELETE FROM problem_memberships WHERE problem_id = 'P-4DSP' AND fellow_id = ?",
+            )
+            .bind(f.binding1.fellowId)
+            .run();
+      };
+      const response = await f.call(f.token1, `/v1/sessions/${session.session_id}/heartbeat`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": "heartbeat-governance-race",
+        },
+        body: "{}",
+      });
+      expect(changed).toBe(true);
+      expect(response.status, await response.clone().text()).toBe(403);
+      expect(ProblemDocumentSchema.parse(await response.json()).code).toBe("WRITE_REFUSED");
+      expect(await heartbeatState(f, session.session_id)).toEqual(before);
+    });
+  }
 
   test("heartbeat renews only the session's canonical leases and preserves recorded question history", async () => {
     const f = await createTestFixture();

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import {
+  WORKSHOP_WATCH_INTERVAL_MS,
+  WORKSHOP_WATCH_MAX_REFRESHES,
   WORKSHOP_WATCH_TIMEOUT_MS,
   WorkshopWatch,
   type WorkshopWatchRuntime,
@@ -68,6 +70,7 @@ function fixture(websocket = true) {
   const socket = new Socket();
   const states: WorkshopWatchState["status"][] = [];
   const refreshes: string[] = [];
+  const refresh = { allowed: true };
   const tickets: string[] = [];
   const streams: { url: string; init: RequestInit }[] = [];
   let output: ReadableStreamDefaultController<Uint8Array>;
@@ -145,6 +148,7 @@ function fixture(websocket = true) {
     runtime,
     onState: ({ status }) => states.push(status),
     onRefresh: (reason) => {
+      if (reason === "change" && !refresh.allowed) return false;
       refreshes.push(reason);
     },
   });
@@ -154,6 +158,7 @@ function fixture(websocket = true) {
     socket,
     states,
     refreshes,
+    refresh,
     tickets,
     streams,
     polls: () => polls,
@@ -201,6 +206,45 @@ function fixture(websocket = true) {
     },
   };
 }
+
+test("a quiet SSE stream retries deferred rendering without reminting tickets or polling", async () => {
+  const f = fixture(false);
+  await f.start();
+  await f.notice(7);
+  f.refresh.allowed = false;
+  await f.notice(8);
+  await f.clock.advance(WORKSHOP_WATCH_INTERVAL_MS * 2);
+  expect(f.refreshes).toEqual([]);
+  f.refresh.allowed = true;
+  await f.clock.advance(WORKSHOP_WATCH_INTERVAL_MS * WORKSHOP_WATCH_MAX_REFRESHES);
+  expect(f.refreshes).toEqual(Array(WORKSHOP_WATCH_MAX_REFRESHES).fill("change"));
+  await f.clock.advance(WORKSHOP_WATCH_INTERVAL_MS);
+  expect(f.states.at(-1)).toBe("update-available");
+  expect(f.watch.transport).toBe("sse");
+  expect(f.tickets.length).toBe(1);
+  expect(f.streams.length).toBe(1);
+  expect(f.polls()).toBe(0);
+  f.watch.stop();
+  await settle();
+  expect(f.clock.timers.size).toBe(0);
+  expect(f.cancelled()).toBe(1);
+});
+
+test("SSE access refusal cancels a deferred render instead of replaying it after fallback", async () => {
+  const f = fixture(false);
+  await f.start();
+  f.refresh.allowed = false;
+  await f.notice(8);
+  f.revoke();
+  await f.push('event: closed\ndata: {"reason":"access-ended"}\n\n');
+  f.refresh.allowed = true;
+  await f.clock.advance(WORKSHOP_WATCH_INTERVAL_MS * 2);
+  expect(f.refreshes).toEqual(["access"]);
+  expect(f.states.at(-1)).toBe("access-ended");
+  expect(f.polls()).toBe(1);
+  expect(f.clock.timers.size).toBe(0);
+  f.watch.stop();
+});
 
 test("WS failure uses a fresh POST-only SSE ticket, then recovers through authoritative polling", async () => {
   const f = fixture();

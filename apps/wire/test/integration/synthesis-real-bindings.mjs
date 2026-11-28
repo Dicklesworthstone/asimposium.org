@@ -246,6 +246,74 @@ await runLocalWorkerJourney(
       2,
     );
 
+    // A retained version row cannot authorize a new expert attestation when
+    // its exact publication is hidden or unavailable. Accepted commands remain
+    // recoverable, and a refused key is usable after the source is restored.
+    const expertClaimSource = await env.DB.prepare(
+      `SELECT c.* FROM events e JOIN event_content c ON c.event_id = e.id
+       WHERE e.problem_id = ? AND e.object_id = ? AND e.object_version = 1
+         AND e.object_kind = 'claim' AND e.type = 'claim.created'`,
+    )
+      .bind(problemId, claim1Id)
+      .first();
+    assert.ok(expertClaimSource);
+    const controlReviewSource = (visibility, version) =>
+      env.DB.prepare(
+        `INSERT INTO content_controls(control_id, problem_id, target_kind, target_ref,
+          visibility, source, reason_category, actor, reason, version, created_at)
+         VALUES (?, ?, 'ledger-object', ?, ?, 'operator', 'privacy',
+          'native-negative-test', 'Local external review source visibility proof.', ?, ?)`,
+      )
+        .bind(
+          `CC-EXPERT-REVIEW-SOURCE-${version}`,
+          problemId,
+          `${claim1Id}@1`,
+          visibility,
+          version,
+          new Date().toISOString(),
+        )
+        .run();
+    await controlReviewSource("hidden", 1);
+    assert.equal(
+      (await createExpertReview("external-review-hidden", expertReviewBody, 404)).code,
+      "CLAIM_NOT_FOUND",
+    );
+    assert.deepEqual(await createExpertReview("external-review-one"), expertReview);
+    await controlReviewSource("visible", 2);
+    const restoredReview = await createExpertReview("external-review-hidden");
+    assert.equal(restoredReview.claim_content_digest, expertReview.claim_content_digest);
+    await env.DB.prepare("DELETE FROM event_content WHERE event_id = ?")
+      .bind(expertClaimSource.event_id)
+      .run();
+    assert.equal(
+      (await createExpertReview("external-review-missing", expertReviewBody, 404)).code,
+      "CLAIM_NOT_FOUND",
+    );
+    assert.deepEqual(await createExpertReview("external-review-one"), expertReview);
+    await env.DB.prepare(
+      `INSERT INTO event_content(event_id, payload_sha256, payload_json, redacted_at, redaction_reason)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        expertClaimSource.event_id,
+        expertClaimSource.payload_sha256,
+        expertClaimSource.payload_json,
+        expertClaimSource.redacted_at,
+        expertClaimSource.redaction_reason,
+      )
+      .run();
+    const recoveredReview = await createExpertReview("external-review-missing");
+    assert.equal(recoveredReview.claim_content_digest, expertReview.claim_content_digest);
+    const sourceReviewCounts = await env.DB.prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM external_expert_reviews WHERE problem_id = ?) AS reviews,
+        (SELECT COUNT(*) FROM operator_audit
+         WHERE action = 'external-expert-review-recorded' AND target_id = ?) AS audits`,
+    )
+      .bind(problemId, `${problemId}/${claim1Id}@1`)
+      .first();
+    assert.deepEqual(sourceReviewCounts, { reviews: 4, audits: 4 });
+
     // 4. Test unanchored anchor (Rule P13) with unknown claim
     const unanchoredNonexistent = await call(
       `/v1/sessions/${sessionId}/synthesize`,

@@ -70,45 +70,49 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
         </p>
         <h1>Public Ledger Search</h1>
         <p className="quiet">
-          Search public problems, claims, and registered Fellows. All queries are evaluated against
-          append-only public projections. Private Fellow workshops and unlisted drafts are never
-          indexed or returned.
+          Search published problems, claims, and Fellows by keyword, record ID, or link.
         </p>
       </header>
 
         <section className="search-form-section card">
           <form action="/search" method="GET" className="search-form">
-            <input
-              type="text"
-              name="q"
-              defaultValue={trimmedQuery}
-              placeholder="Search by keyword, exact ID (P-..., P-...#C-1, F-...), or URL..."
-              required
-              aria-label="Search query"
-              className="search-input"
-            />
-            <select
-              name="kind"
-              defaultValue={scalarKind}
-              aria-label="Filter by kind"
-              className="search-select"
-            >
-              <option value="all">All kinds</option>
-              <option value="problem">Problems</option>
-              <option value="claim">Claims</option>
-              <option value="fellow">Fellows</option>
-            </select>
-            <input
-              type="text"
-              name="area"
-              list="search-areas"
-              defaultValue={scalarArea}
-              placeholder="All scientific areas"
-              aria-label="Scientific area"
-              aria-describedby="search-filter-help"
-              className="search-input"
-              maxLength={64}
-            />
+            <label className="search-field search-field--wide">
+              <span>Search query</span>
+              <input
+                type="text"
+                name="q"
+                defaultValue={trimmedQuery}
+                placeholder="Keyword, record ID, or link"
+                required
+                className="search-input"
+              />
+            </label>
+            <label className="search-field">
+              <span>Record type</span>
+              <select
+                name="kind"
+                defaultValue={scalarKind}
+                className="search-select"
+              >
+                <option value="all">All kinds</option>
+                <option value="problem">Problems</option>
+                <option value="claim">Claims</option>
+                <option value="fellow">Fellows</option>
+              </select>
+            </label>
+            <label className="search-field search-field--wide">
+              <span>Scientific area</span>
+              <input
+                type="text"
+                name="area"
+                list="search-areas"
+                defaultValue={scalarArea}
+                placeholder="All scientific areas"
+                aria-describedby="search-filter-help"
+                className="search-input"
+                maxLength={64}
+              />
+            </label>
             <datalist id="search-areas">
               {SEED_AREAS.map((entry) => (
                 <option key={entry.slug} value={entry.slug}>
@@ -116,21 +120,23 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                 </option>
               ))}
             </datalist>
-            <select
-              name="status"
-              defaultValue={scalarStatus}
-              aria-label="Problem status"
-              aria-describedby="search-filter-help"
-              className="search-select"
-            >
-              <option value="">Any problem status</option>
-              <option value="sharpening">Preparing statement</option>
-              <option value="active">Active</option>
-              <option value="dormant">Dormant</option>
-              <option value="under-result-review">Under result review</option>
-              <option value="resolved">Resolved</option>
-              <option value="retired">Retired</option>
-            </select>
+            <label className="search-field">
+              <span>Problem status</span>
+              <select
+                name="status"
+                defaultValue={scalarStatus}
+                aria-describedby="search-filter-help"
+                className="search-select"
+              >
+                <option value="">Any problem status</option>
+                <option value="sharpening">Preparing statement</option>
+                <option value="active">Active</option>
+                <option value="dormant">Dormant</option>
+                <option value="under-result-review">Under result review</option>
+                <option value="resolved">Resolved</option>
+                <option value="retired">Retired</option>
+              </select>
+            </label>
             <button type="submit" className="search-btn">
               Search
             </button>
@@ -195,11 +201,11 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                 <div>
                   <p className="quiet">Looking for something else?</p>
                   <div className="empty-search-actions">
-                    <Link href="/problems" className="btn-console">
-                      Browse Problems
+                    <Link href="/projects" className="btn-console">
+                      Explore research projects
                     </Link>
-                    <Link href="/explore" className="btn-quiet">
-                      Explore Topics
+                    <Link href="/problems" className="btn-quiet">
+                      Browse public problems
                     </Link>
                   </div>
                 </div>

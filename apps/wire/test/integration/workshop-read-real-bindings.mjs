@@ -1319,9 +1319,12 @@ async function cliCoordinationJourney({
     const outputFile = join(artifacts, `${number}.result.json`);
     const arguments_ = [...args];
     if (body !== undefined) {
-      const inputFile = join(artifacts, `${number}.request.json`);
-      writeFileSync(inputFile, JSON.stringify(body), { mode: 0o600, flag: "wx" });
-      arguments_.push("--file", inputFile, "--idempotency-key", key);
+      if (!options.directArgs) {
+        const inputFile = join(artifacts, `${number}.request.json`);
+        writeFileSync(inputFile, JSON.stringify(body), { mode: 0o600, flag: "wx" });
+        arguments_.push("--file", inputFile);
+      }
+      arguments_.push("--idempotency-key", key);
     }
     expected = { method: body === undefined ? "GET" : "POST", path, body, key, token };
     observed = undefined;
@@ -1576,24 +1579,79 @@ async function cliCoordinationJourney({
       [notices[1].id],
     );
 
-    // Publish a target through the ordinary validator, then coordinate it.
+    // The saved typed draft is the primary first-claim path. Exercise it
+    // through actual parsed CLI arguments, retaining an explicit cursor and
+    // workshop version instead of copying private notes into a public body.
+    const publication = {
+      kind: "conjecture",
+      statement: "Every finite path with n edges has exactly n + 1 vertices.",
+      falsifier: "A finite path whose vertex count is not one greater than its edge count.",
+    };
     const draft = await cli(["workshop", "push", session], `${base}/workshop`, {
       body: {
         type: "claim-draft",
         title: "Finite path count",
         body_md: "Private count calculation.",
+        publication,
       },
       status: 201,
     });
-    const claim = await cli(["promote", session], `${base}/promote`, {
+    const currentDraft = await cli(["workshop", "revise", session], `${base}/workshop`, {
       body: {
         workshop_id: draft.workshop_id,
-        kind: "conjecture",
-        statement: "Every finite path with n edges has exactly n + 1 vertices.",
-        falsifier: "A finite path whose vertex count is not one greater than its edge count.",
+        base_version: draft.version,
+        action: "edit",
+        body_md: "Private count calculation with the boundary case checked.",
+        publication,
       },
       status: 201,
     });
+    const oriented = PackResponseSchema.parse(
+      await cli(["pack", session, "--profile", "working"], `${base}/pack?profile=working`),
+    );
+    const savedArgs = (version) => [
+      "promote",
+      session,
+      draft.workshop_id,
+      "--expected-workshop-version",
+      String(version),
+      "--client-context-cursor",
+      String(oriented.cursor),
+    ];
+    const savedBody = (version) => ({
+      workshop_id: draft.workshop_id,
+      expected_workshop_version: version,
+      client_context_cursor: oriented.cursor,
+    });
+    const beforePublication = await call("/cursor");
+    const staleDraft = await cli(savedArgs(draft.version), `${base}/promote`, {
+      body: savedBody(draft.version),
+      directArgs: true,
+      status: 409,
+    });
+    assert.equal(staleDraft.code, "WORKSHOP_VERSION_CONFLICT");
+    assert.deepEqual(await call("/cursor"), beforePublication, "a stale draft publishes nothing");
+    const savedOptions = {
+      body: savedBody(currentDraft.version),
+      directArgs: true,
+      key: "cli-loop-saved-promotion",
+    };
+    const claim = await cli(savedArgs(currentDraft.version), `${base}/promote`, {
+      ...savedOptions,
+      status: 201,
+    });
+    const afterPublication = await call("/cursor");
+    assert.deepEqual(
+      await cli(savedArgs(currentDraft.version), `${base}/promote`, savedOptions),
+      claim,
+      "the saved selection replays the original publication receipt",
+    );
+    assert.deepEqual(await call("/cursor"), afterPublication, "a replay does not publish again");
+    const published = await call(`/p/${problem}/claims/${claim.claim_id}@1.json`);
+    const detail = JSON.parse(published.items.find((item) => item.kind === "claim-detail").body);
+    assert.equal(detail.statement, publication.statement);
+    assert.equal(detail.falsifier, publication.falsifier);
+    assert.ok(!JSON.stringify(published).includes("Private count calculation"));
     const acquire = {
       object: claim.claim_id,
       objective: "Check the endpoint count.",
@@ -1781,6 +1839,9 @@ async function cliCoordinationJourney({
         http_requests: requestCount,
         full_pack_pages: pages,
         private_revision_history: true,
+        saved_draft_publication: true,
+        stale_draft_refused: true,
+        saved_publication_replays_once: true,
         inbox_reads_do_not_ack: true,
         explicit_ack_state_idempotent: true,
         lease_transitions: ["active", "challenged", "released"],

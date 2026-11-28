@@ -1924,6 +1924,16 @@ body > a.sr-only.focus\:not-sr-only:focus {
 .console-title {
   font-size: clamp(1.5rem, 1.1rem + 2vw, 2.2rem);
 }
+.console-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+.console-title-row .btn-quiet {
+  min-height: 2.75rem;
+}
 .console .card {
   border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
@@ -3438,6 +3448,65 @@ body > a.sr-only.focus\:not-sr-only:focus {
   text-align: center;
 }
 
+/* ── Research project briefs ───────────────────────────── */
+.projects-page {
+  --measure: 70rem;
+}
+.landing:is(.projects-page, .problems-page, .search-page) > .masthead:not(.hero) {
+  padding-block: clamp(1.25rem, 4vw, 2.75rem);
+}
+.landing.projects-page > .projects-head {
+  margin-bottom: 1.25rem;
+}
+.project-preview-list,
+.project-brief-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1rem;
+  padding: 0;
+  list-style: none;
+}
+.project-brief-list {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+}
+.project-preview-list > li,
+.project-brief {
+  height: 100%;
+  padding: clamp(1rem, 3vw, 1.6rem);
+  border: 1px solid var(--color-line);
+  border-top: 3px solid var(--color-clay);
+  border-radius: var(--radius-lg);
+  background: var(--color-card);
+  box-shadow: var(--shadow-1);
+}
+.project-brief {
+  scroll-margin-top: 7rem;
+}
+.landing .project-field {
+  margin: 0 0 0.4rem;
+  color: var(--color-muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.landing .project-preview-list h3,
+.landing .project-brief h2 {
+  margin: 0 0 0.55rem;
+  padding: 0;
+  border: 0;
+  font-size: clamp(1.2rem, 2vw, 1.6rem);
+  letter-spacing: 0;
+}
+.project-preview-list p:last-child,
+.project-source {
+  margin-bottom: 0;
+}
+.project-brief dt {
+  font-weight: 700;
+}
+.project-brief dd {
+  margin: 0 0 0.85rem;
+}
+
 /* ── Search public ledger page ─────────────────────────── */
 .search-page .search-form-section {
   padding: 1.1rem 1.2rem;
@@ -3452,7 +3521,19 @@ body > a.sr-only.focus\:not-sr-only:focus {
   display: flex;
   gap: 0.75rem;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
+}
+
+.search-page .search-field {
+  display: grid;
+  flex: 1 1 9rem;
+  min-width: 0;
+  gap: 0.25rem;
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+.search-page .search-field--wide {
+  flex-basis: 13rem;
 }
 
 .search-page .search-input {
@@ -4816,35 +4897,6 @@ body > a.sr-only.focus\:not-sr-only:focus {
 .home .hero-copy > * {
   margin-top: 0;
 }
-.home .hero-copy > p:has(> .status) {
-  order: -1;
-  margin: 0 0 1.4rem;
-}
-.home .hero .status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.55rem;
-  padding: 0.28rem 0.9rem 0.28rem 0.7rem;
-  border: 1px solid color-mix(in srgb, var(--glaze-gilt) 45%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--glaze-gilt) 8%, transparent);
-  color: var(--glaze-gilt);
-  font-size: 0.8rem;
-  letter-spacing: 0.05em;
-  line-height: 1.35;
-  border-radius: 1.2rem;
-}
-.home .hero .status::before {
-  content: "";
-  flex: none;
-  width: 0.45rem;
-  height: 0.45rem;
-  transform: rotate(45deg);
-  background: currentColor;
-}
-.home .hero .greek-sub {
-  margin-bottom: 0.4rem;
-}
 .home .hero h1 {
   /* One line at every width: the name never breaks inside a word. */
   font-size: clamp(2.5rem, 1.2rem + 4.2vw, 4.9rem);
@@ -4859,7 +4911,7 @@ body > a.sr-only.focus\:not-sr-only:focus {
   color: var(--glaze-gilt);
 }
 .home .hero .lede {
-  margin: 1.4rem 0 1.6rem;
+  margin: 0.9rem 0 1.25rem;
   max-width: 34rem;
   font-size: clamp(1.06rem, 1rem + 0.25vw, 1.16rem);
   color: color-mix(in srgb, var(--glaze-ink) 88%, var(--glaze-muted));
@@ -4874,27 +4926,9 @@ body > a.sr-only.focus\:not-sr-only:focus {
   border-radius: 6px;
   box-shadow: 0 10px 30px -12px color-mix(in srgb, var(--glaze-clay) 70%, transparent);
 }
-.home .hero-actions a.btn-quiet {
-  padding: 0.74rem 1.3rem;
+.home .hero-actions .btn-quiet {
+  padding: 0.62rem 1.15rem;
   border-radius: 6px;
-}
-/* The third act reads as a link beside the two buttons. */
-.home .hero-actions a.btn-quiet[href="/moves"] {
-  padding-inline: 0.2rem;
-  border-color: transparent;
-  background: none;
-  color: var(--color-ink);
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--glaze-clay) 70%, transparent);
-  text-underline-offset: 5px;
-}
-.home .hero-actions a.btn-quiet[href="/moves"]::after {
-  /* A flex item trims a leading space; the gap is a no-break space. */
-  content: "\00a0→";
-}
-.home .hero-actions a.btn-quiet[href="/moves"]:hover {
-  color: var(--color-clay);
-  background: none;
 }
 .home .hero-agents {
   margin-top: 1.6rem;
@@ -4924,7 +4958,7 @@ body > a.sr-only.focus\:not-sr-only:focus {
 @media (min-width: 64rem) {
   .home .hero {
     grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);
-    min-height: min(80vh, 44rem);
+    min-height: min(68vh, 38rem);
   }
   .home .hero-figure {
     margin-right: calc(-1 * var(--gutter));

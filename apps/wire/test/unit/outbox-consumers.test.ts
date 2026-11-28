@@ -22,11 +22,16 @@ import { KraterOutboxDrainer, validateOutboxRow } from "../../src/krater/outbox-
 import { selectCollapseDuplicateMove } from "../../src/mega-commands/duplicate-moves.ts";
 import { migratedSqlite, migratedSqliteD1 } from "../support/migrated-sqlite.ts";
 
-function localD1(sqlite: ReturnType<typeof migratedSqlite>): D1Database {
+function localD1(
+  sqlite: ReturnType<typeof migratedSqlite>,
+  afterRead?: (query: string) => void,
+): D1Database {
   const prepare = (query: string) => {
     const bound = (...values: (string | number | null)[]) => ({
       async all<T>() {
-        return { success: true as const, results: sqlite.prepare(query).all(...values) as T[] };
+        const results = sqlite.prepare(query).all(...values) as T[];
+        afterRead?.(query);
+        return { success: true as const, results };
       },
       async first<T>() {
         const row = sqlite.prepare(query).get(...values);
@@ -99,14 +104,17 @@ function seedPublicClaim(
     claimId: string;
     eventId: string;
     seq: number;
+    version?: number;
     statement: string;
     falsifier?: string;
     problemStatus?: string;
   },
 ) {
-  const ts = `2026-09-10T00:00:${String(opts.seq).padStart(2, "0")}.000Z`;
+  const version = opts.version ?? 1;
+  const ts = new Date(Date.UTC(2026, 8, 10, 0, 0, opts.seq)).toISOString();
   const payload = JSON.stringify({
     claim_id: opts.claimId,
+    ...(version > 1 ? { base_version: version - 1 } : {}),
     kind: "conjecture",
     statement: opts.statement,
     falsifier: opts.falsifier ?? "A finite counterexample.",
@@ -142,22 +150,35 @@ function seedPublicClaim(
   );
   sqlite.run(
     `INSERT INTO events (id, problem_id, seq, type, object_kind, object_id, object_version, payload_sha256, row_digest, chain_digest, created_at, actor_fellow_id, actor_sponsor_id, actor_session_id, model_string_self_declared, harness)
-     VALUES (?, ?, ?, 'claim.created', 'claim', ?, 1, ?, 'sha256:row', 'sha256:chain', ?, 'F-CN2N', 'usr_cn2n', 'S-CN2N', 'm', 'h')`,
-    [opts.eventId, opts.problemId, opts.seq, opts.claimId, sha, ts],
+     VALUES (?, ?, ?, ?, 'claim', ?, ?, ?, 'sha256:row', 'sha256:chain', ?, 'F-CN2N', 'usr_cn2n', 'S-CN2N', 'm', 'h')`,
+    [
+      opts.eventId,
+      opts.problemId,
+      opts.seq,
+      version === 1 ? "claim.created" : "claim.revised",
+      opts.claimId,
+      version,
+      sha,
+      ts,
+    ],
   );
   sqlite.run(
     "INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES (?, ?, ?)",
     [opts.eventId, sha, payload],
   );
   sqlite.run(
-    "INSERT INTO claims (id, problem_id, statement, payload_sha256, source_seq, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    `INSERT INTO claims (id, problem_id, statement, payload_sha256, source_seq, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(problem_id, id) DO UPDATE SET statement = excluded.statement,
+       payload_sha256 = excluded.payload_sha256, source_seq = excluded.source_seq`,
     [opts.claimId, opts.problemId, opts.statement, sha, opts.seq, ts],
   );
   sqlite.run(
-    "INSERT INTO claim_versions (problem_id, claim_id, version, kind, statement, falsifier, editor_fellow_id, created_at, content_digest) VALUES (?, ?, 1, 'conjecture', ?, ?, 'F-CN2N', ?, ?)",
+    "INSERT INTO claim_versions (problem_id, claim_id, version, kind, statement, falsifier, editor_fellow_id, created_at, content_digest) VALUES (?, ?, ?, 'conjecture', ?, ?, 'F-CN2N', ?, ?)",
     [
       opts.problemId,
       opts.claimId,
+      version,
       opts.statement,
       opts.falsifier ?? "A finite counterexample.",
       ts,
@@ -508,6 +529,161 @@ describe("KraterOutboxDrainer extended consumers, privacy fence, and semantic du
       .get(problemId) as { n: number };
     expect(advAfterReplay.n).toBe(1);
     sqlite.close();
+  });
+
+  test("superseded peer embeddings cannot exhaust the candidate budget before a current semantic match", async () => {
+    const sqlite = migratedSqlite({ strict: true });
+    const db = localD1(sqlite);
+    const problemId = "P-CURRENTPEERS";
+    try {
+      let seq = 0;
+      // Retained vectors from an earlier public version can outlive the next
+      // publication while its asynchronous embedding is pending. They must not
+      // consume the bounded comparison window or stand in for the new claim.
+      for (let ordinal = 1; ordinal <= 200; ordinal++) {
+        const claimId = `C-${ordinal}`;
+        const eventId = `E-PEER-${ordinal}`;
+        const original = seedPublicClaim(sqlite, {
+          problemId,
+          claimId,
+          eventId,
+          seq: ++seq,
+          statement: `The former conjecture for finite graph family ${ordinal}.`,
+        });
+        sqlite.run(
+          `INSERT INTO public_claim_embeddings
+            (problem_id, claim_id, version, event_id, payload_sha256,
+             model_id, model_version, dimensions, vector_json, created_at)
+           VALUES (?, ?, 1, ?, ?, 'm-current', 'v1', 2, '[1,0]', ?)`,
+          [problemId, claimId, eventId, original.sha, original.ts],
+        );
+        seedPublicClaim(sqlite, {
+          problemId,
+          claimId,
+          eventId: `${eventId}-V2`,
+          seq: ++seq,
+          version: 2,
+          statement: `A materially different current statement for family ${ordinal}.`,
+        });
+      }
+      const live = seedPublicClaim(sqlite, {
+        problemId,
+        claimId: "C-999",
+        eventId: "E-LIVE-PEER",
+        seq: ++seq,
+        statement: "Every finite tree with n vertices has n minus one edges.",
+      });
+      sqlite.run(
+        `INSERT INTO public_claim_embeddings
+          (problem_id, claim_id, version, event_id, payload_sha256,
+           model_id, model_version, dimensions, vector_json, created_at)
+         VALUES (?, 'C-999', 1, 'E-LIVE-PEER', ?, 'm-current', 'v1', 2, '[1,0]', ?)`,
+        [problemId, live.sha, live.ts],
+      );
+      const source = seedPublicClaim(sqlite, {
+        problemId,
+        claimId: "C-998",
+        eventId: "E-NEW-CURRENT",
+        seq: ++seq,
+        statement: "A finite connected acyclic graph has one fewer edges than vertices.",
+      });
+      await enqueueOutboxJob(db, {
+        eventId: "E-NEW-CURRENT",
+        problemId,
+        kind: "embedding.compute",
+        payloadSha256: source.sha,
+        createdAt: source.ts,
+      });
+      const drainer = new KraterOutboxDrainer(fakeDoState(), {
+        DB: db,
+        embedText: async () => ({ vector: [1, 0], modelId: "m-current", modelVersion: "v1" }),
+      });
+      const response = await drainer.fetch(
+        new Request("https://krater-outbox.internal/drain-now", { method: "POST", body: "{}" }),
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ delivered: 1, quarantined: 0 });
+      expect(
+        sqlite
+          .query(
+            `SELECT source_claim_id, source_version, matched_claim_id, matched_version
+             FROM public_duplicate_advisories WHERE problem_id = ?`,
+          )
+          .all(problemId),
+      ).toEqual([
+        {
+          source_claim_id: "C-998",
+          source_version: 1,
+          matched_claim_id: "C-999",
+          matched_version: 1,
+        },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("a peer revision racing the comparison cannot publish an obsolete semantic advisory", async () => {
+    const sqlite = migratedSqlite({ strict: true });
+    const problemId = "P-PEERRACE";
+    let raced = false;
+    const db = localD1(sqlite, (query) => {
+      if (!query.includes("SELECT e.claim_id, e.version, e.vector_json")) return;
+      raced = true;
+      seedPublicClaim(sqlite, {
+        problemId,
+        claimId: "C-1",
+        eventId: "E-PEERRACE-REVISION",
+        seq: 3,
+        version: 2,
+        statement: "A changed conjecture that has not yet received an embedding.",
+      });
+    });
+    try {
+      const peer = seedPublicClaim(sqlite, {
+        problemId,
+        claimId: "C-1",
+        eventId: "E-PEERRACE-1",
+        seq: 1,
+        statement: "Every finite tree with n vertices has n minus one edges.",
+      });
+      sqlite.run(
+        `INSERT INTO public_claim_embeddings
+          (problem_id, claim_id, version, event_id, payload_sha256,
+           model_id, model_version, dimensions, vector_json, created_at)
+         VALUES (?, 'C-1', 1, 'E-PEERRACE-1', ?, 'm-current', 'v1', 2, '[1,0]', ?)`,
+        [problemId, peer.sha, peer.ts],
+      );
+      const source = seedPublicClaim(sqlite, {
+        problemId,
+        claimId: "C-2",
+        eventId: "E-PEERRACE-2",
+        seq: 2,
+        statement: "A finite connected acyclic graph has one fewer edges than vertices.",
+      });
+      await enqueueOutboxJob(db, {
+        eventId: "E-PEERRACE-2",
+        problemId,
+        kind: "embedding.compute",
+        payloadSha256: source.sha,
+        createdAt: source.ts,
+      });
+      const drainer = new KraterOutboxDrainer(fakeDoState(), {
+        DB: db,
+        embedText: async () => ({ vector: [1, 0], modelId: "m-current", modelVersion: "v1" }),
+      });
+      const response = await drainer.fetch(
+        new Request("https://krater-outbox.internal/drain-now", { method: "POST", body: "{}" }),
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ delivered: 1, quarantined: 0 });
+      expect(raced).toBe(true);
+      expect(sqlite.query("SELECT COUNT(*) AS n FROM public_duplicate_advisories").get()).toEqual({
+        n: 0,
+      });
+    } finally {
+      sqlite.close();
+    }
   });
 
   test("SHOULD-FAIL CONTROL 1: embedding.compute enforces PRIVATE_CONTENT_FORBIDDEN on workshop IDs and private-draft problems with ZERO embedder calls", async () => {

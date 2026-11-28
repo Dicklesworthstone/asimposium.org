@@ -6,6 +6,7 @@ import { synthesesListPath } from "@asimposium/contracts/syntheses";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { CitationOmissions, CitationSummary } from "@/components/citations-view";
 import { StatementCitationLinks } from "@/components/statement-citation-links";
 import { ProblemClaimsBoard } from "@/components/problem-claims-board";
@@ -97,9 +98,12 @@ function problemScholarlyInput(
   };
 }
 
+// Metadata and the body share the validated face only within this request.
+const readProblemFace = cache(stoaFetchProblemFace);
+
 export async function generateMetadata({ params }: ProblemPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const result = await stoaFetchProblemFace(slug);
+  const result = await readProblemFace(slug);
   if (result.state !== "ok") {
     return {
       title: `Problem ${slug} — ${SITE.name}`,
@@ -147,7 +151,7 @@ export async function generateMetadata({ params }: ProblemPageProps): Promise<Me
 
 export default async function ProblemPage({ params, searchParams }: ProblemPageProps) {
   const { slug } = await params;
-  const result = await stoaFetchProblemFace(slug);
+  const result = await readProblemFace(slug);
   if (result.state === "not_found") notFound();
   if (result.state === "unavailable") {
     return (

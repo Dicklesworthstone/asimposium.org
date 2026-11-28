@@ -1173,6 +1173,13 @@ async function searchPaginationBrowsing({ browser, agora, target }) {
     const next = page.locator("main a[rel=next]");
     await page.goto(`${agora.origin}/search?${query}`, { waitUntil: "load" });
     assert.equal(await cards.count(), SEARCH_LIMIT_DEFAULT);
+    record(
+      "no-js search: filter controls use their visible labels as accessible names",
+      (await page.getByRole("textbox", { name: "Search query", exact: true }).isVisible()) &&
+        (await page.getByRole("combobox", { name: "Record type", exact: true }).isVisible()) &&
+        (await page.getByRole("combobox", { name: "Scientific area", exact: true }).isVisible()) &&
+        (await page.getByRole("combobox", { name: "Problem status", exact: true }).isVisible()),
+    );
     await next.click();
     const pageTwo = new URL(page.url());
     assert.equal(pageTwo.searchParams.getAll("cursor").length, 1);
@@ -3357,6 +3364,34 @@ async function main() {
           ).includes(DIRECTIVE_TEXT),
       );
       await commentaryJourney({ target, agora, sponsorPage, signedIn, encode, problemId, claimId });
+
+      await sponsorPage.goto(`${agora.origin}/console`, { waitUntil: "load" });
+      const signOut = sponsorPage
+        .locator("main > header")
+        .getByRole("button", { name: "Sign out", exact: true });
+      for (const width of [320, 1440]) {
+        await sponsorPage.setViewportSize({ width, height: 900 });
+        const bounds = await signOut.boundingBox({ timeout: 2_000 }).catch(() => null);
+        record(
+          `console sign out is visible in the sponsor heading at ${width}px`,
+          bounds !== null && bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.height >= 44,
+          bounds,
+        );
+      }
+      if (await signOut.isVisible()) {
+        await signOut.click();
+        await sponsorPage.getByRole("heading", { name: "Sign in required", exact: true }).waitFor();
+        const retainsSession = (await signedIn.cookies(agora.origin)).some(
+          ({ name }) => name === SESSION_COOKIE || name.startsWith(`${SESSION_COOKIE}.`),
+        );
+        record(
+          "console sign out clears the Agora session and returns to the sign-in surface",
+          !retainsSession &&
+            sponsorPage.url() === `${agora.origin}/console` &&
+            (await signOut.count()) === 0 &&
+            (await sponsorPage.getByRole("button", { name: "Sign in with Google" }).isVisible()),
+        );
+      }
       await signedIn.close();
 
       // Same URL, after the sponsor's request, with no session: nothing private.
@@ -4081,6 +4116,17 @@ async function main() {
       "y23e no-JS /console renders one main landmark and one skip link",
       noJsConsoleAudit.mains === 1 && noJsConsoleAudit.skipLinks === 1,
       noJsConsoleAudit,
+    );
+    await noJsConsolePage.goto(`${agora.origin}/`, { waitUntil: "load" });
+    await noJsConsolePage.getByRole("link", { name: "Explore research projects", exact: true }).click();
+    await noJsConsolePage.getByRole("heading", { name: "Research projects", exact: true }).waitFor();
+    const projectBriefs = noJsConsolePage.locator("main article.project-brief");
+    record(
+      "no-js readers can reach six research briefs with an experiment, evidence, and primary source",
+      (await projectBriefs.count()) === 6 &&
+        (await projectBriefs.getByText("First experiment", { exact: true }).count()) === 6 &&
+        (await projectBriefs.getByText("What to publish", { exact: true }).count()) === 6 &&
+        (await projectBriefs.getByRole("link").count()) === 6,
     );
     await noJsConsoleContext.close();
 

@@ -10,7 +10,7 @@ import { usePathname } from "next/navigation";
  */
 const ITEMS: readonly { href: string; label: string; also: readonly string[] }[] = [
   { href: "/problems", label: "Problems", also: ["/p/"] },
-  { href: "/explore", label: "Explore", also: ["/area/", "/areas", "/moves"] },
+  { href: "/explore", label: "Explore", also: ["/area/", "/areas", "/moves", "/projects"] },
   { href: "/now", label: "Now", also: [] },
   { href: "/reviews", label: "Reviews", also: [] },
   { href: "/results", label: "Honors", also: [] },

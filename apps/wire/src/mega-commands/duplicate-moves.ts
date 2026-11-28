@@ -102,6 +102,40 @@ SELECT EXISTS(SELECT 1 FROM scope) AS scope_available,
   (SELECT ordinal FROM eligible WHERE recorded = 0 AND live_sources = 2
     ORDER BY ordinal LIMIT 1) AS ordinal`;
 
+/** Admit only the bounded, digest-checked current heads before applying the
+ * advisory limit. Historical, hidden and already-linked pairs must not consume
+ * the candidate window: otherwise an old high-similarity backlog can suppress
+ * every actionable recommendation indefinitely. Pins and lexical groups fit
+ * in one binding; scientific bodies stay in the existing bounded source read.
+ * The final pair read still rechecks the cursor, source bytes and controls. */
+const SEMANTIC_PAIRS_SQL = `
+WITH input(j) AS (VALUES (?)),
+admitted AS MATERIALIZED (
+  SELECT json_extract(value, '$.claim_id') AS claim_id,
+    json_extract(value, '$.version') AS version,
+    json_extract(value, '$.lexical_group') AS lexical_group
+  FROM input, json_each(j, '$.claims')
+)
+SELECT a.source_claim_id, a.source_version, a.matched_claim_id, a.matched_version,
+  a.similarity, a.model_id, a.model_version
+FROM public_duplicate_advisories a
+JOIN admitted source ON source.claim_id = a.source_claim_id AND source.version = a.source_version
+JOIN admitted target ON target.claim_id = a.matched_claim_id AND target.version = a.matched_version
+JOIN input ON a.problem_id = json_extract(j, '$.problem')
+WHERE source.claim_id <> target.claim_id AND source.lexical_group <> target.lexical_group
+  AND NOT EXISTS (
+    SELECT 1 FROM events r WHERE r.problem_id = a.problem_id
+      AND r.seq <= json_extract(j, '$.cursor')
+      AND r.object_kind = 'relation' AND r.type = 'relation.asserted'
+      AND r.object_id IN (
+        a.source_claim_id || '@' || a.source_version || '-equivalent-to-' || a.matched_claim_id || '@' || a.matched_version,
+        a.matched_claim_id || '@' || a.matched_version || '-equivalent-to-' || a.source_claim_id || '@' || a.source_version
+      )
+  )
+ORDER BY a.similarity DESC, a.source_claim_id ASC, a.matched_claim_id ASC,
+  a.source_version ASC, a.matched_version ASC
+LIMIT ${CLAIM_LIMIT}`;
+
 export interface DuplicateMoveResult {
   readonly move: NextMoveCandidate | null;
   readonly degraded: boolean;
@@ -219,20 +253,24 @@ export async function selectCollapseDuplicateMove(
     // KraterOutboxDrainer's public-only `embedding.compute` consumer. Advisory
     // rows are discovery hints only: both endpoints still pass DUPLICATE_PAIRS_SQL
     // exact-source + visibility verification below before any move is emitted.
-    // Scan up to CLAIM_LIMIT advisories so stale/superseded/already-lexical pairs
-    // cannot starve live semantic pairs before filling PAIR_LIMIT.
+    // Filter to admitted heads and unrecorded pairs before limiting the read.
     if (pairs.length < PAIR_LIMIT && byPin.size >= 2) {
       try {
         const advisories = await db
-          .prepare(
-            `SELECT source_claim_id, source_version, matched_claim_id, matched_version,
-                    similarity, model_id, model_version
-             FROM public_duplicate_advisories
-             WHERE problem_id = ?
-             ORDER BY similarity DESC, source_claim_id ASC, matched_claim_id ASC
-             LIMIT ?`,
+          .prepare(SEMANTIC_PAIRS_SQL)
+          .bind(
+            JSON.stringify({
+              problem: problemId,
+              cursor,
+              claims: [...groups.values()].flatMap((group, index) =>
+                group.map((source) => ({
+                  claim_id: source.claim_id,
+                  version: source.version,
+                  lexical_group: index,
+                })),
+              ),
+            }),
           )
-          .bind(problemId, CLAIM_LIMIT)
           .all<{
             source_claim_id: string;
             source_version: number;
@@ -276,7 +314,9 @@ export async function selectCollapseDuplicateMove(
           });
         }
       } catch {
-        // Older minimal unit schemas without migration 0149 fall back cleanly to P11 lexical pairs.
+        // Lexical advice can still be useful, but unavailable semantic storage
+        // must not be reported as a healthy absence of additional needs.
+        degraded = true;
       }
     }
 
