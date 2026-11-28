@@ -1053,6 +1053,12 @@ test("Fable §6.1: draft synthesis stays private until steward/sponsor publishes
     expect(SynthesisDraftListResponseSchema.parse(await unrelated.json()).drafts).toEqual([]);
     expect((await draftPage({ after: { synthesis_id: draftJson.synthesis_id } })).status).toBe(422);
 
+    f.sql.query("UPDATE problems SET status = 'dormant' WHERE id = ?").run(PROBLEM);
+    const materialActivity = () =>
+      f.sql
+        .query("SELECT status, last_material_at, last_material_event_id FROM problems WHERE id = ?")
+        .get(PROBLEM);
+    const dormantActivity = materialActivity();
     const cursorBeforePub = (
       f.sql.query("SELECT cursor FROM public_cursor WHERE singleton = 1").get() as {
         cursor: number;
@@ -1083,6 +1089,7 @@ test("Fable §6.1: draft synthesis stays private until steward/sponsor publishes
     expect(f.sql.query("SELECT cursor FROM public_cursor WHERE singleton = 1").get()).toEqual({
       cursor: cursorBeforePub,
     });
+    expect(materialActivity()).toEqual(dormantActivity);
 
     providerAvailable = true;
     const pubRes = await publishDraft();
@@ -1093,6 +1100,9 @@ test("Fable §6.1: draft synthesis stays private until steward/sponsor publishes
     expect(published.synthesis_id).toBe(draftJson.synthesis_id);
     expect(published.author_fellow_id).toBe(fellowId);
     expect(published.published_by_principal_id).toBe(SPONSOR);
+    // Fable §9.6: a useful public synthesis is process activity, so it cannot
+    // wake the problem or overwrite the last accepted scientific increment.
+    expect(materialActivity()).toEqual(dormantActivity);
     expect(
       f.sql
         .query(
@@ -1124,6 +1134,7 @@ test("Fable §6.1: draft synthesis stays private until steward/sponsor publishes
       }
     ).cursor;
     expect(cursorAfterReplay).toBe(cursorAfterPub);
+    expect(materialActivity()).toEqual(dormantActivity);
 
     // Public reader now serves BOTH the prior closing synthesis AND the newly published synthesis
     // with Fellow scientific authorship + published_by_principal_id preserved!
