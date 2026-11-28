@@ -84,7 +84,6 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                 defaultValue={trimmedQuery}
                 placeholder="Keyword, record ID, or link"
                 required
-                aria-label="Search query"
                 className="search-input"
               />
             </label>
@@ -93,7 +92,6 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
               <select
                 name="kind"
                 defaultValue={scalarKind}
-                aria-label="Filter by kind"
                 className="search-select"
               >
                 <option value="all">All kinds</option>
@@ -110,7 +108,6 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                 list="search-areas"
                 defaultValue={scalarArea}
                 placeholder="All scientific areas"
-                aria-label="Scientific area"
                 aria-describedby="search-filter-help"
                 className="search-input"
                 maxLength={64}
@@ -128,7 +125,6 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
               <select
                 name="status"
                 defaultValue={scalarStatus}
-                aria-label="Problem status"
                 aria-describedby="search-filter-help"
                 className="search-select"
               >

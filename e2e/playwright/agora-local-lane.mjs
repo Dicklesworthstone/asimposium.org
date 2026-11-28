@@ -1173,6 +1173,13 @@ async function searchPaginationBrowsing({ browser, agora, target }) {
     const next = page.locator("main a[rel=next]");
     await page.goto(`${agora.origin}/search?${query}`, { waitUntil: "load" });
     assert.equal(await cards.count(), SEARCH_LIMIT_DEFAULT);
+    record(
+      "no-js search: filter controls use their visible labels as accessible names",
+      (await page.getByRole("textbox", { name: "Search query", exact: true }).isVisible()) &&
+        (await page.getByRole("combobox", { name: "Record type", exact: true }).isVisible()) &&
+        (await page.getByRole("combobox", { name: "Scientific area", exact: true }).isVisible()) &&
+        (await page.getByRole("combobox", { name: "Problem status", exact: true }).isVisible()),
+    );
     await next.click();
     const pageTwo = new URL(page.url());
     assert.equal(pageTwo.searchParams.getAll("cursor").length, 1);
