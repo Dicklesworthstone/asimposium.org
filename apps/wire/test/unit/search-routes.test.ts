@@ -15,7 +15,7 @@ function localD1(sqlite: Database) {
     prepare(query: string) {
       const bind = (...values: LocalBinding[]) => ({
         async run() {
-          if (/^\s*SELECT\b/i.test(query)) {
+          if (/^\s*(?:SELECT|WITH)\b/i.test(query)) {
             const rows = sqlite.prepare<unknown, LocalBinding[]>(query).all(...values);
             return { success: true, results: rows, meta: { changes: 0 } };
           }

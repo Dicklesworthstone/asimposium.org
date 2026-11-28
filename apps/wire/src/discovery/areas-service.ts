@@ -212,7 +212,9 @@ export async function loadAreasIndex(db: D1Database): Promise<AreasIndexResponse
   const queue = await areaReviewQueue(db);
   // Seed rows sort first so a custom-area cap cannot erase a seed's real count.
   // Window totals retain the exact taxonomy size even when the list is bounded.
-  const [countResult, areaResult, reviewResult] = await db.batch([
+  // Latest renames for the same public taxonomy run in the same D1 batch
+  // (asimposiumorg-0fs.2), eliminating a serial round-trip without exposing private slugs.
+  const [countResult, areaResult, reviewResult, renameResult] = await db.batch([
     visibleCounts(db),
     db.prepare(`SELECT a.value AS slug, COUNT(DISTINCT p.id) AS count,
       SUM(CASE WHEN a.value IN (${SEEDS_SQL}) THEN 0 ELSE 1 END) OVER () AS custom_total
@@ -222,19 +224,25 @@ export async function loadAreasIndex(db: D1Database): Promise<AreasIndexResponse
       ORDER BY CASE WHEN a.value IN (${SEEDS_SQL}) THEN 0 ELSE 1 END, a.value
       LIMIT ${SEED_AREA_SLUGS.length + AREA_LIMIT}`),
     reviewMemberships(db, queue),
+    db.prepare(`WITH visible_slugs AS (
+      SELECT a.value AS slug FROM problems p, json_each(p.areas) a
+      WHERE ${VISIBLE}
+      GROUP BY a.value
+      ORDER BY CASE WHEN a.value IN (${SEEDS_SQL}) THEN 0 ELSE 1 END, a.value
+      LIMIT ${SEED_AREA_SLUGS.length + AREA_LIMIT}
+    )
+    SELECT area_slug, new_title, event_id, created_at
+    FROM area_rename_events e
+    WHERE (area_slug IN (${SEEDS_SQL}) OR area_slug IN (SELECT slug FROM visible_slugs))
+      AND seq = (SELECT MAX(seq) FROM area_rename_events latest WHERE latest.area_slug = e.area_slug)`),
   ]);
-  // Read only the bounded, already-public taxonomy, never every private slug.
-  const slugs = [
-    ...SEED_AREA_SLUGS,
-    ...((areaResult?.results ?? []) as { slug: string }[]).map((row) => row.slug),
-  ];
-  const renames = await db
-    .prepare(`SELECT area_slug, new_title, event_id, created_at
-    FROM area_rename_events e WHERE area_slug IN (SELECT value FROM json_each(?))
-    AND seq = (SELECT MAX(seq) FROM area_rename_events latest WHERE latest.area_slug = e.area_slug)`)
-    .bind(JSON.stringify(slugs))
-    .all<{ area_slug: string; new_title: string; event_id: string; created_at: string }>();
-  const latest = new Map(renames.results.map((row) => [row.area_slug, row]));
+  const renames = (renameResult?.results ?? []) as unknown as {
+    area_slug: string;
+    new_title: string;
+    event_id: string;
+    created_at: string;
+  }[];
+  const latest = new Map(renames.map((row) => [row.area_slug, row]));
   const needs = areaReviewNeeds(queue, reviewResult?.results as unknown as ReviewMembership[]);
   const counts = countResult?.results[0] as unknown as VisibleCounts | undefined;
   if (!counts) throw new Error("Problem count unavailable");
@@ -288,9 +296,9 @@ export async function loadAreaDetail(
   const queue = await areaReviewQueue(db);
   const membership = `${VISIBLE} AND EXISTS (SELECT 1 FROM json_each(p.areas) a WHERE a.value = ?)`;
   const metadata = "length(trim(p.title)) > 0 AND v.problem_id IS NOT NULL";
-  // Capture membership and current version/cursor together; then hydrate only
-  // their verified public formulations, including the exact source notice.
-  const [visibleResult, countResult, problemResult, reviewResult] = await db.batch([
+  // Capture membership, current version/cursor, and latest rename together in
+  // one D1 batch; then hydrate only their verified public formulations.
+  const [visibleResult, countResult, problemResult, reviewResult, renameResult] = await db.batch([
     visibleCounts(db),
     db
       .prepare(`SELECT COUNT(*) AS total,
@@ -307,6 +315,10 @@ export async function loadAreaDetail(
       ORDER BY p.id LIMIT ${PROBLEM_LIMIT}`)
       .bind(slug),
     reviewMemberships(db, queue),
+    db
+      .prepare(`SELECT new_title, event_id, created_at
+      FROM area_rename_events WHERE area_slug = ? ORDER BY seq DESC LIMIT 1`)
+      .bind(slug),
   ]);
   const needs = areaReviewNeeds(queue, reviewResult?.results as unknown as ReviewMembership[]);
   const visible = visibleResult?.results[0] as unknown as VisibleCounts | undefined;
@@ -316,11 +328,10 @@ export async function loadAreaDetail(
   if (!visible || !count) throw new Error("Area count unavailable");
   // A private-only or arbitrary other-* URL must not reveal a taxonomy entry.
   if (count.total === 0 && !SEED_AREA_SLUGS.some((known) => known === slug)) return null;
-  const rename = await db
-    .prepare(`SELECT new_title, event_id, created_at
-    FROM area_rename_events WHERE area_slug = ? ORDER BY seq DESC LIMIT 1`)
-    .bind(slug)
-    .first<{ new_title: string; event_id: string; created_at: string }>();
+  const rename =
+    (renameResult?.results[0] as unknown as
+      | { new_title: string; event_id: string; created_at: string }
+      | undefined) ?? null;
   const rows = problemResult?.results as unknown as {
     id: string;
     public_seq: number;

@@ -1,0 +1,371 @@
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import {
+  AreasIndexResponseSchema,
+  ClaimFaceResponseSchema,
+  ProblemFaceResponseSchema,
+  ProblemGovernanceEventSchema,
+  SearchResponseSchema,
+} from "@asimposium/contracts";
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
+import { createApp } from "../../src/app.ts";
+import { loadAreaDetail, loadAreasIndex } from "../../src/discovery/areas-service.ts";
+import type { Env } from "../../src/env.ts";
+import { claimContentDigest } from "../../src/krater/claim-version.ts";
+import { executeSearch } from "../../src/search/service.ts";
+import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
+
+/**
+ * Deterministic sequential D1 round-trip wave tracker (asimposiumorg-0fs.2).
+ *
+ * Every real D1 RPC (`first`, `all`, `run`, `batch`) yields for one timer turn
+ * so concurrent calls launched in the same `Promise.all` share a single wave,
+ * while chained `await` calls strictly increment `waves`. This prevents silent
+ * regressions back to serial D1 waterfalls on hot public ledger faces.
+ */
+function instrumentD1Waves(inner: D1Database) {
+  let waves = 0;
+  let activeBarrier: Promise<void> | null = null;
+  const waveLog: string[][] = [];
+  const standaloneSqls: string[] = [];
+  const batchedSqls: string[] = [];
+
+  async function runRpc<T>(label: string, exec: () => Promise<T>): Promise<T> {
+    if (activeBarrier === null) {
+      waves += 1;
+      const bucket: string[] = [];
+      waveLog.push(bucket);
+      activeBarrier = new Promise((resolve) => {
+        setTimeout(() => {
+          activeBarrier = null;
+          resolve();
+        }, 0);
+      });
+    }
+    waveLog[waveLog.length - 1]?.push(label);
+    await activeBarrier;
+    return exec();
+  }
+
+  const stmtMap = new WeakMap<object, { stmt: D1PreparedStatement; sql: string }>();
+
+  const wrapStmt = (stmt: D1PreparedStatement, sql: string): D1PreparedStatement => {
+    const snippet = sql.trim().replace(/\s+/g, " ").slice(0, 72);
+    const proxy = {
+      bind(...values: unknown[]) {
+        return wrapStmt(stmt.bind(...values), sql);
+      },
+      first<T = unknown>(colName?: string) {
+        standaloneSqls.push(sql);
+        return runRpc(`first:${snippet}`, () =>
+          colName === undefined ? stmt.first<T>() : stmt.first<T>(colName),
+        );
+      },
+      run<T = Record<string, unknown>>() {
+        standaloneSqls.push(sql);
+        return runRpc(`run:${snippet}`, () => stmt.run<T>());
+      },
+      all<T = Record<string, unknown>>() {
+        standaloneSqls.push(sql);
+        return runRpc(`all:${snippet}`, () => stmt.all<T>());
+      },
+      raw(options?: { columnNames?: boolean }): Promise<unknown> {
+        standaloneSqls.push(sql);
+        return runRpc(`raw:${snippet}`, () =>
+          options === undefined ? stmt.raw() : stmt.raw(options as never),
+        );
+      },
+    } as unknown as D1PreparedStatement;
+    stmtMap.set(proxy as object, { stmt, sql });
+    return proxy;
+  };
+
+  const db = {
+    prepare(sql: string) {
+      return wrapStmt(inner.prepare(sql), sql);
+    },
+    batch<T = unknown>(statements: D1PreparedStatement[]) {
+      const unwrapped = statements.map((s) => {
+        const entry = stmtMap.get(s as object);
+        if (!entry) throw new Error("Unwrapped statement passed to instrumented D1 batch");
+        batchedSqls.push(entry.sql);
+        return entry.stmt;
+      });
+      return runRpc(`batch(${statements.length})`, () => inner.batch<T>(unwrapped));
+    },
+    dump: () => inner.dump(),
+    exec: (sql: string) => inner.exec(sql),
+  } as unknown as D1Database;
+
+  return {
+    db,
+    reset() {
+      waves = 0;
+      activeBarrier = null;
+      waveLog.length = 0;
+      standaloneSqls.length = 0;
+      batchedSqls.length = 0;
+    },
+    stats() {
+      return {
+        waves,
+        waveLog: waveLog.map((w) => [...w]),
+        standaloneSqls: [...standaloneSqls],
+        batchedSqls: [...batchedSqls],
+      };
+    },
+  };
+}
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+async function seedPopulatedProblem(
+  sqlite: ReturnType<typeof migratedSqliteD1>["sqlite"],
+  problemId: string,
+  title: string,
+  statement: string,
+  claimStatements: readonly string[],
+) {
+  const createdAt = "2026-11-28T12:00:00.000Z";
+  const publicSeq = 1 + claimStatements.length;
+  sqlite
+    .prepare(
+      `INSERT INTO problems (id, public_seq, status, unlisted, sponsor_id, created_by_fellow_id,
+        title, current_statement_version, areas, chain_version, chain_digest, created_at, updated_at)
+       VALUES (?, 1, 'active', 0, 'usr_rtt_sponsor', 'F-rtt-author', ?, 1, '["algebra"]', 2, 'sha256:chain', ?, ?)`,
+    )
+    .run(problemId, title, createdAt, createdAt);
+  sqlite
+    .prepare(
+      `INSERT OR IGNORE INTO krater_integrity_backfill (problem_id, state, legacy_event_count, completed_at, chain_version)
+       VALUES (?, 'complete', 0, ?, 2)`,
+    )
+    .run(problemId, createdAt);
+  sqlite
+    .prepare(
+      `INSERT OR IGNORE INTO sponsors (sponsor_id, created_at, last_seen_at)
+       VALUES ('usr_rtt_sponsor', 1000, 1000)`,
+    )
+    .run();
+  sqlite
+    .prepare(
+      `INSERT OR IGNORE INTO enrollment_fellows (fellow_id, sponsor_id, name, model, harness, status, created_at)
+       VALUES ('F-rtt-author', 'usr_rtt_sponsor', 'rtt-author', 'model-v1', 'harness-v1', 'active', 1000)`,
+    )
+    .run();
+  sqlite
+    .prepare(
+      `INSERT OR IGNORE INTO problem_memberships (problem_id, fellow_id, role, joined_at)
+       VALUES (?, 'F-rtt-author', 'contributor', ?)`,
+    )
+    .run(problemId, createdAt);
+  sqlite
+    .prepare(
+      `INSERT INTO problem_statement_versions (problem_id, version, statement, norm_hash, falsifier, motivation, created_at)
+       VALUES (?, 1, ?, ?, 'A counterexample refutes this bound.', 'Resolve the finite case.', ?)`,
+    )
+    .run(problemId, statement, sha256(statement), createdAt);
+
+  const admitPayload = JSON.stringify(
+    ProblemGovernanceEventSchema.parse({
+      action: "publish",
+      acting_principal: { type: "sponsor", id: "usr_rtt_sponsor" },
+      source_fellow_id: "F-rtt-author",
+      previous_status: "private-draft",
+      previous_statement_version: 1,
+      problem: {
+        id: problemId,
+        title,
+        status: "sharpening",
+        current_statement_version: 1,
+        statement,
+        falsifier: "A counterexample refutes this bound.",
+        motivation: "Resolve the finite case.",
+        updated_at: createdAt,
+      },
+    }),
+  );
+  const admitDigest = sha256(admitPayload);
+  const admitEventId = `EV-ADMIT-${problemId}`;
+  sqlite
+    .prepare(
+      `INSERT INTO events (id, problem_id, seq, type, object_kind, object_id, object_version,
+        payload_sha256, actor_fellow_id, actor_sponsor_id, actor_session_id,
+        model_string_self_declared, harness, created_at, row_digest, chain_digest)
+       VALUES (?, ?, 1, 'problem.admitted', 'problem', ?, 1, ?, NULL, 'usr_rtt_sponsor', NULL, NULL, NULL, ?, 'sha256:row', 'sha256:chain')`,
+    )
+    .run(admitEventId, problemId, problemId, admitDigest, createdAt);
+  sqlite
+    .prepare("INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES (?, ?, ?)")
+    .run(admitEventId, admitDigest, admitPayload);
+
+  for (const [index, claimText] of claimStatements.entries()) {
+    const seq = index + 2;
+    const claimId = `C-${index + 1}`;
+    const eventId = `EV-${problemId}-${claimId}`;
+    const falsifier = `An explicit finite witness falsifies ${claimId}.`;
+    const payload = JSON.stringify({
+      claim_id: claimId,
+      kind: "lemma",
+      statement: claimText,
+      falsifier,
+      dependency_pins: [],
+    });
+    const payloadDigest = sha256(payload);
+    const contentDigest = await claimContentDigest(
+      { kind: "lemma", statement: claimText, falsifier },
+      async (text) => sha256(text),
+    );
+    sqlite.prepare("UPDATE problems SET public_seq = ? WHERE id = ?").run(seq, problemId);
+    sqlite
+      .prepare(
+        `INSERT INTO events (id, problem_id, seq, type, object_kind, object_id, object_version,
+          payload_sha256, actor_fellow_id, actor_sponsor_id, actor_session_id,
+          model_string_self_declared, harness, created_at, row_digest, chain_digest)
+         VALUES (?, ?, ?, 'claim.created', 'claim', ?, 1, ?, 'F-rtt-author', 'usr_rtt_sponsor', 'S-rtt', 'model-v1', 'harness-v1', ?, 'sha256:row', 'sha256:chain')`,
+      )
+      .run(eventId, problemId, seq, claimId, payloadDigest, createdAt);
+    sqlite
+      .prepare(
+        "INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES (?, ?, ?)",
+      )
+      .run(eventId, payloadDigest, payload);
+    sqlite
+      .prepare(
+        `INSERT INTO claims (problem_id, id, statement, source_seq, payload_sha256, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(problemId, claimId, claimText, seq, payloadDigest, createdAt);
+    sqlite
+      .prepare(
+        `INSERT INTO claim_versions (problem_id, claim_id, version, kind, statement, falsifier, content_digest, editor_fellow_id, created_at)
+         VALUES (?, ?, 1, 'lemma', ?, ?, ?, 'F-rtt-author', ?)`,
+      )
+      .run(problemId, claimId, claimText, falsifier, contentDigest, createdAt);
+    sqlite
+      .prepare("INSERT INTO public_claim_fts (claim_id, problem_id, statement) VALUES (?, ?, ?)")
+      .run(claimId, problemId, claimText);
+  }
+  sqlite.prepare("UPDATE public_cursor SET cursor = cursor + ? WHERE singleton = 1").run(publicSeq);
+}
+
+describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () => {
+  test("PLANTED: wave tracker distinguishes sequential awaits from Promise.all and db.batch", async () => {
+    const { db: rawDb, sqlite } = migratedSqliteD1();
+    try {
+      const tracker = instrumentD1Waves(rawDb);
+      await tracker.db.prepare("SELECT 1").first();
+      await tracker.db.prepare("SELECT 2").first();
+      await tracker.db.prepare("SELECT 3").first();
+      expect(tracker.stats().waves).toBe(3);
+
+      tracker.reset();
+      await Promise.all([
+        tracker.db.prepare("SELECT 1").first(),
+        tracker.db.prepare("SELECT 2").first(),
+        tracker.db.prepare("SELECT 3").first(),
+      ]);
+      expect(tracker.stats().waves).toBe(1);
+
+      tracker.reset();
+      await tracker.db.batch([tracker.db.prepare("SELECT 1"), tracker.db.prepare("SELECT 2")]);
+      expect(tracker.stats().waves).toBe(1);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("GET /p/:id.json, GET /p/:id/claims/:cid.json, /search, and /areas stay within collapsed D1 RTT budgets", async () => {
+    const { db: rawDb, sqlite } = migratedSqliteD1();
+    try {
+      await seedPopulatedProblem(
+        sqlite,
+        "P-RTT-GRAPH",
+        "Graph coloring threshold on finite Cayley graphs",
+        "Determine the exact finite graph threshold for three-regular Cayley expanders.",
+        [
+          "Every finite three-regular graph of girth at least six admits a bounded partition.",
+          "Graph spectral gap stays strictly above one quarter across the tested family.",
+        ],
+      );
+      const tracker = instrumentD1Waves(rawDb);
+      const app = createApp();
+      const env = {
+        DB: tracker.db,
+        ARTIFACTS: {} as Env["ARTIFACTS"],
+        PUBLIC_ARTIFACTS: {} as Env["PUBLIC_ARTIFACTS"],
+        KRATER_OUTBOX: {} as Env["KRATER_OUTBOX"],
+        STOA_ORIGIN: "https://a.asimposium.org",
+        AGORA_ORIGIN: "https://asimposium.org",
+      } as unknown as Env;
+
+      // 1. Problem digest face: 3 D1 RTT waves total (2 inside loadProblemFace +
+      //    1 post-read content_controls security recheck in app.ts), down from 5-6
+      //    serial RTTs before parallelizing notices, formulation, resolution & roster.
+      tracker.reset();
+      const problemRes = await app.request("https://a.asimposium.org/p/P-RTT-GRAPH.json", {}, env);
+      expect(problemRes.status).toBe(200);
+      const problemFace = ProblemFaceResponseSchema.parse(await problemRes.json());
+      expect(problemFace.problem).toBe("P-RTT-GRAPH");
+      expect(
+        tracker.stats().waveLog.length,
+        JSON.stringify(tracker.stats().waveLog),
+      ).toBeLessThanOrEqual(3);
+
+      // 2. Leaf claim face: 3 D1 RTT waves total (head + snapshot batch + post-read
+      //    content_controls recheck), down from 4 serial RTTs; zero standalone
+      //    screening_publications lookup because receipts are joined in the batch.
+      tracker.reset();
+      const claimRes = await app.request(
+        `https://a.asimposium.org/p/P-RTT-GRAPH/claims/C-1.json?through=${problemFace.cursor}`,
+        {},
+        env,
+      );
+      expect(claimRes.status).toBe(200);
+      const claimFace = ClaimFaceResponseSchema.parse(await claimRes.json());
+      expect(claimFace.claim_state.claim_id).toBe("C-1");
+      expect(
+        tracker.stats().waveLog.length,
+        JSON.stringify(tracker.stats().waveLog),
+      ).toBeLessThanOrEqual(3);
+      expect(
+        tracker.stats().standaloneSqls.some((sql) => sql.includes("screening_publications")),
+      ).toBe(false);
+
+      // 3. Public search: <= 5 D1 RTT waves (down from 14 sequential RTTs).
+      tracker.reset();
+      const searchRes = await executeSearch(tracker.db, { q: "graph", kind: "all", limit: 20 });
+      expect(SearchResponseSchema.parse(searchRes).items.length).toBeGreaterThanOrEqual(2);
+      expect(
+        tracker.stats().waveLog.length,
+        JSON.stringify(tracker.stats().waveLog),
+      ).toBeLessThanOrEqual(5);
+
+      // 4. Areas index & area detail: area_rename_events runs inside the main
+      //    db.batch (zero standalone serial rename RTT).
+      tracker.reset();
+      const areasIndex = AreasIndexResponseSchema.parse(await loadAreasIndex(tracker.db));
+      expect(areasIndex.total_problems).toBe(1);
+      expect(tracker.stats().standaloneSqls.some((sql) => sql.includes("area_rename_events"))).toBe(
+        false,
+      );
+      expect(tracker.stats().batchedSqls.some((sql) => sql.includes("area_rename_events"))).toBe(
+        true,
+      );
+
+      tracker.reset();
+      const areaDetail = await loadAreaDetail(tracker.db, "algebra");
+      expect(areaDetail?.problems).toHaveLength(1);
+      expect(tracker.stats().standaloneSqls.some((sql) => sql.includes("area_rename_events"))).toBe(
+        false,
+      );
+      expect(tracker.stats().batchedSqls.some((sql) => sql.includes("area_rename_events"))).toBe(
+        true,
+      );
+    } finally {
+      sqlite.close();
+    }
+  });
+});

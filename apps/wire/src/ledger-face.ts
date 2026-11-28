@@ -947,20 +947,27 @@ async function loadProblemFace(
     claims.push({ id: claimId, statement, seq: sourceSeq });
   }
 
-  const screeningNotices = await readPublicationNotices(
-    db,
-    first.problem_id,
-    claims.map((claim) => claim.seq),
-  );
-  // Bind formulation bytes to the captured public head and its statement version.
-  // Current controls and digest verification still apply to that exact publication.
-  const formulation = await currentPublishedFormulation(db, first);
+  // Run independent D1 reads and SHA-256 verification concurrently against the
+  // captured public head (asimposiumorg-0fs.2) instead of chaining 4-5 serial RTTs.
+  // readPublicProblemRoster still reads current members and the bounded
+  // sponsorship proof together in one SQL snapshot.
+  const [screeningNotices, formulation, resultReview, resolution, rosterSnapshot] =
+    await Promise.all([
+      readPublicationNotices(
+        db,
+        first.problem_id,
+        claims.map((claim) => claim.seq),
+      ),
+      currentPublishedFormulation(db, first),
+      resultReviewCandidates(first),
+      resolutionCandidates(db, first),
+      readPublicProblemRoster(db, first.problem_id, first.public_seq),
+    ]);
+  if (rosterSnapshot === null) return null;
   const reviews = await statementReviewCandidates(
     first,
     formulation?.current_statement_version ?? null,
   );
-  const resultReview = await resultReviewCandidates(first);
-  const resolution = await resolutionCandidates(db, first);
   const headerCandidates = [
     ...resolution.candidates,
     ...resultReview.candidates.map((candidate) => ({
@@ -971,11 +978,6 @@ async function loadProblemFace(
   const driftNotice = projectionDriftNotice(first.projection_drift_cursor);
   const formulationItems = formulationCandidates(formulation, headerCandidates.length);
   const candidateTruncated = rows.length > PROBLEM_DIGEST_CANDIDATE_LIMIT;
-  // Current members and the complete bounded sponsorship proof must share a
-  // snapshot. A join or transfer during the earlier scientific reads cannot
-  // leave a stale single-team annotation beside the new participant cards.
-  const rosterSnapshot = await readPublicProblemRoster(db, first.problem_id, first.public_seq);
-  if (rosterSnapshot === null) return null;
   const composed = composePack({
     schema: "asimposium.problem-face.v1",
     session: "PUBLIC-FACE",

@@ -329,52 +329,63 @@ export async function readSearchWindow(
     }
   };
   const kind = query.kind ?? "all";
-  if (ftsQuery && capacity() > 0 && (kind === "all" || kind === "claim")) {
-    const exact = exactItems.find((item) => item.kind === "claim");
-    const maximum = capacity();
-    const rows = await db
-      .prepare(SEARCH_CLAIM_KEYS_SQL)
-      .bind(
-        ftsQuery,
-        ...searchProblemFilterBindings(query),
-        exact?.problem_id ?? "",
-        exact?.id ?? "",
-        maximum,
-      )
-      .all<ClaimKey>();
-    append(rows.results, maximum);
-  }
+  const windowLimit = SEARCH_WINDOW_MAX + 1;
   const pattern = `%${query.q.replace(/[%_\\]/g, "\\$&")}%`;
-  if (capacity() > 0 && (kind === "all" || kind === "problem")) {
-    const maximum = capacity();
-    const rows = await db
-      .prepare(SEARCH_PROBLEM_KEYS_SQL)
-      .bind(
-        ...searchProblemFilterBindings(query),
-        pattern,
-        pattern,
-        exactItems.find((item) => item.kind === "problem")?.id ?? "",
-        maximum,
-      )
-      .all<ProblemKey>();
-    append(rows.results, maximum);
+  const exactClaim = exactItems.find((item) => item.kind === "claim");
+  const exactProblem = exactItems.find((item) => item.kind === "problem");
+  const exactFellow = exactItems.find((item) => item.kind === "fellow");
+  const exactProblemIds = exactProblem ? [exactProblem.id] : [];
+
+  // Batch the independent key-discovery queries into a single D1 round-trip
+  // (falling back to Promise.all on minimal unit mocks without db.batch).
+  // Ordering, deduplication, and the 500-entry window bound remain identical
+  // because every bucket is capped at SEARCH_WINDOW_MAX + 1 and sliced to
+  // remaining capacity in exact bucket order (asimposiumorg-0fs.2).
+  type WindowQuery = {
+    readonly bucket: "claim" | "problem" | "problem-statement" | "fellow";
+    readonly statement: ReturnType<D1Database["prepare"]>;
+  };
+  const queries: WindowQuery[] = [];
+  if (ftsQuery && capacity() > 0 && (kind === "all" || kind === "claim")) {
+    queries.push({
+      bucket: "claim",
+      statement: db
+        .prepare(SEARCH_CLAIM_KEYS_SQL)
+        .bind(
+          ftsQuery,
+          ...searchProblemFilterBindings(query),
+          exactClaim?.problem_id ?? "",
+          exactClaim?.id ?? "",
+          windowLimit,
+        ),
+    });
   }
   if (capacity() > 0 && (kind === "all" || kind === "problem")) {
-    const maximum = capacity();
-    const selectedProblems = entries.flatMap((entry) => {
-      const item = entry.kind === "exact" ? entry.item : entry;
-      return item.kind === "problem" ? [item.id] : [];
-    });
-    const rows = await db
-      .prepare(SEARCH_PROBLEM_STATEMENT_KEYS_SQL)
-      .bind(
-        ...searchProblemFilterBindings(query),
-        JSON.stringify(selectedProblems),
-        pattern,
-        maximum,
-      )
-      .all<ProblemStatementKey>();
-    append(rows.results, maximum);
+    queries.push(
+      {
+        bucket: "problem",
+        statement: db
+          .prepare(SEARCH_PROBLEM_KEYS_SQL)
+          .bind(
+            ...searchProblemFilterBindings(query),
+            pattern,
+            pattern,
+            exactProblem?.id ?? "",
+            windowLimit,
+          ),
+      },
+      {
+        bucket: "problem-statement",
+        statement: db
+          .prepare(SEARCH_PROBLEM_STATEMENT_KEYS_SQL)
+          .bind(
+            ...searchProblemFilterBindings(query),
+            JSON.stringify(exactProblemIds),
+            pattern,
+            windowLimit,
+          ),
+      },
+    );
   }
   if (
     capacity() > 0 &&
@@ -382,13 +393,45 @@ export async function readSearchWindow(
     query.status === undefined &&
     (kind === "all" || kind === "fellow")
   ) {
-    const maximum = capacity();
-    const rows = await db
-      .prepare(`SELECT 'fellow' AS kind, fellow_id AS id, name, model, harness FROM enrollment_fellows
-      WHERE name LIKE ? ESCAPE '\\' AND fellow_id <> ? ORDER BY fellow_id COLLATE BINARY ASC LIMIT ?`)
-      .bind(pattern, exactItems.find((item) => item.kind === "fellow")?.id ?? "", maximum)
-      .all<FellowKey>();
-    append(rows.results, maximum);
+    queries.push({
+      bucket: "fellow",
+      statement: db
+        .prepare(
+          `SELECT 'fellow' AS kind, fellow_id AS id, name, model, harness FROM enrollment_fellows
+      WHERE name LIKE ? ESCAPE '\\' AND fellow_id <> ? ORDER BY fellow_id COLLATE BINARY ASC LIMIT ?`,
+        )
+        .bind(pattern, exactFellow?.id ?? "", windowLimit),
+    });
+  }
+
+  const batchResults =
+    queries.length === 0
+      ? []
+      : typeof db.batch === "function"
+        ? await db.batch(queries.map((q) => q.statement))
+        : await Promise.all(queries.map((q) => q.statement.all()));
+
+  const selectedProblemIds = new Set(exactProblemIds);
+  for (const [index, queryEntry] of queries.entries()) {
+    const remaining = capacity();
+    if (remaining <= 0) break;
+    const rawRows = batchResults[index]?.results as SearchWindowEntry[] | undefined;
+    if (!Array.isArray(rawRows) || rawRows.length > windowLimit) {
+      throw new Error("Invalid public search window.");
+    }
+    const filtered =
+      queryEntry.bucket === "problem-statement"
+        ? rawRows.filter(
+            (row) => row.kind !== "problem-statement" || !selectedProblemIds.has(row.id),
+          )
+        : rawRows;
+    const slice = filtered.slice(0, remaining);
+    append(slice, remaining);
+    if (queryEntry.bucket === "problem") {
+      for (const row of slice) {
+        if (row.kind === "problem") selectedProblemIds.add(row.id);
+      }
+    }
   }
   return {
     entries: entries.slice(0, SEARCH_WINDOW_MAX),
@@ -404,18 +447,39 @@ export async function hydrateSearchPage(
 ): Promise<SearchResultItem[]> {
   if (entries.length > 50) throw new Error("Public search page exceeds the contract.");
   const claims = entries.filter((entry): entry is ClaimKey => entry.kind === "claim");
+  const statements = entries.filter(
+    (entry): entry is ProblemStatementKey | ProblemKey =>
+      entry.kind === "problem-statement" || entry.kind === "problem",
+  );
   const hydrated = new Map<string, SearchResultItem>();
+  const [claimRows, formulations] = await Promise.all([
+    claims.length > 0
+      ? db
+          .prepare(SEARCH_CLAIM_PAGE_SQL)
+          .bind(JSON.stringify(claims), ftsQuery)
+          .all<
+            SearchClaimPublication & {
+              problem_id: string;
+              snippet: string | null;
+              rank: number;
+              screening_provenance?: string | null;
+            }
+          >()
+          .then((res) => res.results)
+      : Promise.resolve(null),
+    statements.length > 0
+      ? readPublishedProblemFormulations(db, [
+          ...new Map(
+            statements.map((entry) => [
+              entry.id,
+              { problem_id: entry.id, through: entry.public_seq },
+            ]),
+          ).values(),
+        ])
+      : Promise.resolve(null),
+  ]);
   if (claims.length > 0) {
-    const rows = (
-      await db.prepare(SEARCH_CLAIM_PAGE_SQL).bind(JSON.stringify(claims), ftsQuery).all<
-        SearchClaimPublication & {
-          problem_id: string;
-          snippet: string | null;
-          rank: number;
-          screening_provenance?: string | null;
-        }
-      >()
-    ).results;
+    const rows = claimRows;
     if (!Array.isArray(rows) || rows.length !== claims.length)
       throw new SearchContinuationError("changed");
     for (let i = 0; i < claims.length; i += 1) {
@@ -447,16 +511,7 @@ export async function hydrateSearchPage(
       });
     }
   }
-  const statements = entries.filter(
-    (entry): entry is ProblemStatementKey | ProblemKey =>
-      entry.kind === "problem-statement" || entry.kind === "problem",
-  );
-  if (statements.length > 0) {
-    const formulations = await readPublishedProblemFormulations(db, [
-      ...new Map(
-        statements.map((entry) => [entry.id, { problem_id: entry.id, through: entry.public_seq }]),
-      ).values(),
-    ]);
+  if (statements.length > 0 && formulations !== null) {
     for (const pin of statements) {
       const formulation = verifiedSearchProblem(pin, formulations.get(pin.id));
       if (pin.kind === "problem") {

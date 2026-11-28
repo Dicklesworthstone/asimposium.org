@@ -54,7 +54,10 @@ import {
   type ScientificDisposition,
   type ScientificRow,
 } from "../ledger/scientific-disposition";
-import { readPublicationNotices } from "../screening/publication-notice.ts";
+import {
+  publicationScreeningNotice,
+  readPublicationNotices,
+} from "../screening/publication-notice.ts";
 import { claimInputStatuses } from "./claim-input-status.ts";
 import { composeClaimProofObligations } from "./claim-proof-obligations";
 import { readFormalGapSection, readGraveyardFrictionSection } from "./formal-pack";
@@ -401,6 +404,7 @@ function targetClaimStatements(
     db
       .prepare(`
       SELECT v.claim_id || '@' || v.version AS id, e.payload_sha256, c.payload_json,
+        sp.provenance_json AS screening_provenance,
         CASE WHEN c.event_id IS NOT NULL THEN json_object(
           'problem', v.problem_id, 'claim_id', v.claim_id, 'version', v.version,
           'kind', v.kind, 'statement', v.statement, 'falsifier', v.falsifier,
@@ -415,6 +419,7 @@ function targetClaimStatements(
        AND e.type IN ('claim.created', 'claim.revised')
       LEFT JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
         AND c.redacted_at IS NULL AND NOT ${eventContentHiddenSql("e")}
+      LEFT JOIN screening_publications sp ON sp.event_id = e.id
       WHERE v.problem_id = ? AND v.claim_id = ? AND v.version = ? AND e.seq <= ?
       ORDER BY e.seq ASC LIMIT 1
     `)
@@ -422,6 +427,7 @@ function targetClaimStatements(
     db
       .prepare(`
       SELECT x.evidence_id AS id, e.payload_sha256, c.payload_json,
+        sp.provenance_json AS screening_provenance,
         CASE WHEN c.event_id IS NOT NULL THEN json_object(
           'problem', x.problem_id, 'target', x.bears_on_id || '@' || x.bears_on_version,
           'kind', x.kind, 'direction', x.direction, 'computed_class', x.computed_class,
@@ -442,6 +448,7 @@ function targetClaimStatements(
         AND e.object_kind = 'evidence' AND e.type = 'evidence.created' AND e.seq = x.source_seq
       LEFT JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
         AND c.redacted_at IS NULL AND NOT ${eventContentHiddenSql("e")}
+      LEFT JOIN screening_publications sp ON sp.event_id = e.id
       WHERE x.problem_id = ? AND x.bears_on_kind = 'claim' AND x.bears_on_id = ?
         AND x.bears_on_version = ? AND e.seq <= ?
         AND (? IS NULL OR x.evidence_id = ?)
@@ -459,6 +466,7 @@ function targetClaimStatements(
     db
       .prepare(`
       SELECT x.review_id AS id, e.payload_sha256, c.payload_json,
+        sp.provenance_json AS screening_provenance,
         CASE WHEN c.event_id IS NOT NULL THEN json_object(
           'problem', x.problem_id, 'target', x.target_claim_id || '@' || x.target_version,
           'tier', x.tier, 'verdict', x.verdict, 'basis', x.basis,
@@ -477,6 +485,7 @@ function targetClaimStatements(
         AND e.object_kind = 'review' AND e.type = 'review.created' AND e.seq = x.source_seq
       LEFT JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
         AND c.redacted_at IS NULL AND NOT ${eventContentHiddenSql("e")}
+      LEFT JOIN screening_publications sp ON sp.event_id = e.id
       WHERE x.problem_id = ? AND x.target_claim_id = ? AND x.target_version = ? AND e.seq <= ?
         AND (? IS NULL OR x.review_id = ?)
       ORDER BY e.seq ASC, e.id ASC LIMIT ?
@@ -567,6 +576,7 @@ async function composeTargetClaimPack(
     body: string | null;
     payload_sha256: string;
     payload_json: string | null;
+    screening_provenance?: string | null;
   };
   const section: LedgerPackSection = {
     candidates: [],
@@ -599,35 +609,46 @@ async function composeTargetClaimPack(
   const closureRows = results[3]?.results as DependencyClosureRow[] | undefined;
   if (closureRows === undefined) throw new Error("Claim dependency snapshot unavailable");
   const closure = await composeDependencyClosure(closureRows, problemId, target);
-  const screeningNotices = await readPublicationNotices(db, problemId, [
-    Number(claimBody.seq),
-    ...closure.nodes.map((node) => node.row.seq),
-    // Evidence and review notices belong to their own immutable publications,
-    // never to the claim they discuss. All selected records share this cut.
+  // Claim, evidence, and review screening receipts are already joined into the
+  // main snapshot batch; only dependency nodes (or synthetic rows lacking the
+  // joined column) need a follow-up lookup, overlapped with SHA-256 verification.
+  const screeningNotices = new Map<
+    number,
+    NonNullable<ReturnType<typeof publicationScreeningNotice>>
+  >();
+  const noticeSeqsToRead: number[] = closure.nodes.map((node) => node.row.seq);
+  const inlineNoticeRows: TargetRow[] = [
+    claim,
     ...[1, 2].flatMap((index) =>
-      ((results[index]?.results ?? []) as TargetRow[])
-        .slice(0, LEDGER_PACK_CANDIDATE_LIMIT)
-        .flatMap((row) => (row.body === null ? [] : [Number(JSON.parse(row.body).seq)])),
+      ((results[index]?.results ?? []) as TargetRow[]).slice(0, LEDGER_PACK_CANDIDATE_LIMIT),
     ),
-  ]);
+  ];
+  for (const row of inlineNoticeRows) {
+    if (row.body === null) continue;
+    const seq = Number(JSON.parse(row.body).seq);
+    if (row.screening_provenance === undefined) {
+      noticeSeqsToRead.push(seq);
+    } else {
+      const notice = publicationScreeningNotice(row.screening_provenance);
+      if (notice !== undefined) screeningNotices.set(seq, notice);
+    }
+  }
   const scienceRows = results[4]?.results as DependencyScientificRow[] | undefined;
   if (scienceRows === undefined) throw new Error("Premise scientific snapshot unavailable");
-  const inputStatuses = await claimInputStatuses(scienceRows, problemId, target, through);
-  const assessments = await composeDependencyAssessment(
-    closureRows,
-    closure,
-    scienceRows,
-    problemId,
-    target,
-    through,
-  );
+  const [extraNotices, inputStatuses, assessments, decodedGaps] = await Promise.all([
+    readPublicationNotices(db, problemId, noticeSeqsToRead),
+    claimInputStatuses(scienceRows, problemId, target, through),
+    composeDependencyAssessment(closureRows, closure, scienceRows, problemId, target, through),
+    decodeProofGapSnapshot(results.slice(5, 7), problemId, { through }),
+  ]);
+  for (const [seq, notice] of extraNotices) screeningNotices.set(seq, notice);
   assessStanding?.(dependencyPins, assessments, closure.complete);
   // Proof obligations are part of the same database snapshot as the statement,
   // its verified premises and scientific inputs, including on isolated reviews.
   // The bounded problem-wide scan states what it did not examine; an unreadable
   // or out-of-page filing can never certify that a proof has no missing steps.
   const obligations = composeClaimProofObligations(
-    await decodeProofGapSnapshot(results.slice(5, 7), problemId, { through }),
+    decodedGaps,
     closure,
     problemId,
     target,
