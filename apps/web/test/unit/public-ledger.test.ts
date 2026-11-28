@@ -2565,7 +2565,8 @@ describe("SearchPage Server Component & stoaFetchSearch", () => {
     expect(element).toBeDefined();
     const html = renderToStaticMarkup(element);
     expect(html).toContain("Public Ledger Search");
-    expect(html).toContain("Search by keyword, exact ID");
+    expect(html).toContain("Keyword, record ID, or link");
+    expect(html).toContain("Search query");
   });
 
   test("SearchPage teaches missing claim scope without a fetch or an outage claim", async () => {
