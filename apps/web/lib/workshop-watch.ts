@@ -308,6 +308,7 @@ export class WorkshopWatch {
   private polling = false;
   private generation = 0;
   private timer: Timer | undefined;
+  private refreshTimer: Timer | undefined;
   private heartbeatTimer: Timer | undefined;
   private socketDeadlineTimer: Timer | undefined;
   private controller: AbortController | undefined;
@@ -371,6 +372,7 @@ export class WorkshopWatch {
   }
 
   private closeSocket(): void {
+    this.clearPendingRefresh();
     this.clearSocketDeadline();
     if (this.heartbeatTimer !== undefined) {
       this.runtime.clearTimer(this.heartbeatTimer);
@@ -589,6 +591,7 @@ export class WorkshopWatch {
       reader?.releaseLock();
       if (this.controller === controller) this.controller = undefined;
       if (this.running && this.active && !this.accessEnded && this.generation === generation) {
+        this.clearPendingRefresh();
         this.liveTransport = "poll";
         void this.poll();
       }
@@ -666,6 +669,38 @@ export class WorkshopWatch {
     this.options.onState({ status });
   }
 
+  private clearPendingRefresh(): void {
+    if (this.refreshTimer !== undefined) this.runtime.clearTimer(this.refreshTimer);
+    this.refreshTimer = undefined;
+  }
+
+  /** Rooms announce a cursor once. Keep a deferred or unacknowledged render
+   * pending even when the room stays quiet afterward. This retries only the
+   * existing refresh callback; it performs no extra cursor or ticket reads. */
+  private schedulePendingRefresh(): void {
+    if (
+      this.refreshTimer !== undefined ||
+      !this.running ||
+      !this.active ||
+      this.accessEnded ||
+      this.liveTransport === "poll"
+    ) return;
+    const generation = this.generation;
+    const timer = this.runtime.setTimer(() => {
+      if (this.refreshTimer !== timer) return;
+      this.refreshTimer = undefined;
+      if (
+        !this.running ||
+        !this.active ||
+        this.accessEnded ||
+        this.generation !== generation ||
+        this.liveTransport === "poll"
+      ) return;
+      if (this.pendingCursor !== undefined) this.changed(this.pendingCursor);
+    }, WORKSHOP_WATCH_INTERVAL_MS);
+    this.refreshTimer = timer;
+  }
+
   private changed(cursor: number): void {
     if (this.options.renderedCursor === undefined) {
       this.historyCursor ??= cursor;
@@ -673,6 +708,7 @@ export class WorkshopWatch {
       return;
     }
     if (cursor === this.options.renderedCursor) {
+      this.clearPendingRefresh();
       this.pendingCursor = undefined;
       this.refreshes = 0;
       this.emit("current");
@@ -683,12 +719,15 @@ export class WorkshopWatch {
       this.refreshes = 0;
     }
     if (this.refreshes >= WORKSHOP_WATCH_MAX_REFRESHES) {
+      this.clearPendingRefresh();
       this.emit("update-available");
     } else if (this.options.onRefresh("change") === false) {
       this.emit("update-available");
+      this.schedulePendingRefresh();
     } else {
       this.refreshes++;
       this.emit("refreshing");
+      this.schedulePendingRefresh();
     }
   }
 

@@ -20,6 +20,8 @@ import {
 } from "../../lib/workshop-page.ts";
 import {
   WORKSHOP_WATCH_HEARTBEAT_MS,
+  WORKSHOP_WATCH_INTERVAL_MS,
+  WORKSHOP_WATCH_MAX_REFRESHES,
   WORKSHOP_WATCH_TIMEOUT_MS,
   WorkshopWatch,
   type WorkshopWatchRuntime,
@@ -119,6 +121,7 @@ async function liveWorkshopFixture() {
   const calls: { url: string; init: RequestInit }[] = [];
   const states: WorkshopWatchState[] = [];
   const refreshes: ("access" | "change")[] = [];
+  const refresh = { allowed: true };
   const authority = { cursor: 7, status: 200 };
   const scope = {
     schema: "https://a.asimposium.org/schemas/sessions.v1.json",
@@ -164,6 +167,7 @@ async function liveWorkshopFixture() {
     runtime,
     onState: (state) => states.push(state),
     onRefresh: (reason) => {
+      if (reason === "change" && !refresh.allowed) return false;
       refreshes.push(reason);
       return true;
     },
@@ -181,12 +185,98 @@ async function liveWorkshopFixture() {
     calls,
     states,
     refreshes,
+    refresh,
     authority,
     cursorReads: () => calls.filter(({ url }) => url.endsWith("/cursor")),
   };
 }
 
 describe("private workshop socket liveness", () => {
+  test("a deferred live update resumes after selection ends without another push", async () => {
+    const f = await liveWorkshopFixture();
+    f.socket.emit("open");
+    workshopNotice(f.socket);
+    f.refresh.allowed = false;
+    workshopNotice(f.socket, { workshop_cursor: 8 });
+    await f.clock.advance(WORKSHOP_WATCH_INTERVAL_MS * 2);
+    assert.deepEqual(f.refreshes, []);
+    assert.equal(f.states.at(-1)?.status, "update-available");
+
+    f.refresh.allowed = true;
+    await f.clock.advance(WORKSHOP_WATCH_INTERVAL_MS);
+    assert.deepEqual(f.refreshes, ["change"]);
+    assert.equal(f.watch.transport, "ws");
+    assert.equal(f.cursorReads().length, 0, "a pending render needs no extra cursor read");
+    assert.equal(f.calls.length, 1, "the authorized room ticket is not minted again");
+    f.watch.stop();
+    assert.equal(f.clock.timers.size, 0);
+  });
+
+  test("an unacknowledged live refresh retries only to the existing ceiling", async () => {
+    const f = await liveWorkshopFixture();
+    f.socket.emit("open");
+    workshopNotice(f.socket, { workshop_cursor: 8 });
+    assert.equal(f.refreshes.length, 1);
+    await f.clock.advance(WORKSHOP_WATCH_INTERVAL_MS * WORKSHOP_WATCH_MAX_REFRESHES);
+    assert.equal(f.refreshes.length, WORKSHOP_WATCH_MAX_REFRESHES);
+    assert.equal(f.states.at(-1)?.status, "update-available");
+    await f.clock.advance(WORKSHOP_WATCH_INTERVAL_MS);
+    assert.equal(f.refreshes.length, WORKSHOP_WATCH_MAX_REFRESHES);
+    assert.equal(f.cursorReads().length, 0);
+    workshopNotice(f.socket, { workshop_cursor: 9 });
+    assert.equal(f.refreshes.length, WORKSHOP_WATCH_MAX_REFRESHES + 1);
+    f.watch.stop();
+  });
+
+  test("a quiet current live workshop does not create refresh work", async () => {
+    const f = await liveWorkshopFixture();
+    f.socket.emit("open");
+    workshopNotice(f.socket);
+    await f.clock.advance(WORKSHOP_WATCH_HEARTBEAT_MS);
+    f.socket.emit("message", { data: "pong" });
+    await f.clock.advance(WORKSHOP_WATCH_INTERVAL_MS);
+    assert.deepEqual(f.refreshes, []);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.states.at(-1)?.status, "current");
+    f.watch.stop();
+  });
+
+  for (const ending of ["pause", "stop"] as const) {
+    test(`${ending} cancels a pending live refresh and its late timer`, async () => {
+      const f = await liveWorkshopFixture();
+      f.socket.emit("open");
+      f.refresh.allowed = false;
+      workshopNotice(f.socket, { workshop_cursor: 8 });
+      const pending = [...f.clock.timers.values()];
+      if (ending === "pause") f.watch.setActive(false);
+      else f.watch.stop();
+      f.refresh.allowed = true;
+      for (const timer of pending) timer.cb();
+      await f.clock.advance(WORKSHOP_WATCH_INTERVAL_MS * 2);
+      assert.deepEqual(f.refreshes, []);
+      assert.equal(f.clock.timers.size, 0);
+      assert.equal(f.calls.length, 1);
+      f.watch.stop();
+    });
+  }
+
+  test("access loss during a pending live update cancels its retry", async () => {
+    const f = await liveWorkshopFixture();
+    f.socket.emit("open");
+    f.refresh.allowed = false;
+    workshopNotice(f.socket, { workshop_cursor: 8 });
+    f.authority.status = 403;
+    f.socket.emit("close");
+    await settle();
+    f.refresh.allowed = true;
+    await f.clock.advance(WORKSHOP_WATCH_INTERVAL_MS * 2);
+    assert.deepEqual(f.refreshes, ["access"]);
+    assert.equal(f.states.at(-1)?.status, "access-ended");
+    assert.equal(f.cursorReads().length, 1);
+    assert.equal(f.clock.timers.size, 0);
+    f.watch.stop();
+  });
+
   test("a connection that never opens recovers through authoritative polling and ignores late frames", async () => {
     const f = await liveWorkshopFixture();
     const socket = f.socket;
