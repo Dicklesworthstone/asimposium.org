@@ -240,7 +240,7 @@ impl ArtifactCommand {
                     );
                 }
             }
-            Self::PublicationStatus { .. } => {
+            Self::PublicationStatus { .. }
                 if (value["recovery"].is_object()
                     && value["recovery"]["retry_path"]
                         != format!("/v1/artifact-publications/{id}/retry"))
@@ -256,12 +256,11 @@ impl ArtifactCommand {
                                 "/sha256/{}",
                                 value["sha256"].as_str().unwrap_or("")
                             ))
-                        }))
-                {
-                    return Err(
-                        "Artifact publication status contains inconsistent recovery or download metadata; its body was not printed.",
-                    );
-                }
+                        })) =>
+            {
+                return Err(
+                    "Artifact publication status contains inconsistent recovery or download metadata; its body was not printed.",
+                );
             }
             _ => {}
         }
