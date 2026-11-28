@@ -3,13 +3,17 @@ import { createHash } from "node:crypto";
 import {
   AreasIndexResponseSchema,
   ClaimFaceResponseSchema,
+  CommentaryListResponseSchema,
   ProblemFaceResponseSchema,
   ProblemGovernanceEventSchema,
   SearchResponseSchema,
 } from "@asimposium/contracts";
+import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { createApp } from "../../src/app.ts";
+import { CommentaryService } from "../../src/commentary/service.ts";
 import { loadAreaDetail, loadAreasIndex } from "../../src/discovery/areas-service.ts";
+import { loadReviewQueue } from "../../src/discovery/review-queue-service.ts";
 import type { Env } from "../../src/env.ts";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { executeSearch } from "../../src/search/service.ts";
@@ -364,6 +368,96 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
       expect(tracker.stats().batchedSqls.some((sql) => sql.includes("area_rename_events"))).toBe(
         true,
       );
+
+      // 5. Sponsor commentary list: 1 D1 RTT wave inside listCommentariesWithScope
+      //    (atomic db.batch of scope + commentary rows), down from 3 serial RTTs
+      //    (scopeBefore -> rows -> scopeAfter).
+      tracker.reset();
+      const commentary = await new CommentaryService({ db: tracker.db }).listCommentariesWithScope(
+        "P-RTT-GRAPH",
+        { cursor: 0, limit: 20 },
+      );
+      expect(commentary).not.toBeNull();
+      expect(CommentaryListResponseSchema.parse(commentary?.list).problem_id).toBe("P-RTT-GRAPH");
+      expect(
+        tracker.stats().waveLog.length,
+        JSON.stringify(tracker.stats().waveLog),
+      ).toBeLessThanOrEqual(1);
+      expect(tracker.stats().batchedSqls.some((sql) => sql.includes("problem_commentaries"))).toBe(
+        true,
+      );
+
+      // 6. Review queue with 3 dependency-pinned candidates: <= 3 D1 RTT waves
+      //    total (admissions + snapshot batch + 1 parallel dependency wave),
+      //    down from 2 + N serial waves (5 waves for 3 candidates; 22 for 20).
+      const baseEventRow = sqlite
+        .prepare("SELECT id, payload_sha256 FROM events WHERE problem_id = ? AND object_id = 'C-1'")
+        .get("P-RTT-GRAPH") as { id: string; payload_sha256: string };
+      const baseVersionRow = sqlite
+        .prepare(
+          "SELECT content_digest FROM claim_versions WHERE problem_id = ? AND claim_id = 'C-1' AND version = 1",
+        )
+        .get("P-RTT-GRAPH") as { content_digest: string };
+      const pin = {
+        claim_id: "C-1",
+        version: 1,
+        event_id: baseEventRow.id,
+        payload_digest: baseEventRow.payload_sha256,
+        content_digest: baseVersionRow.content_digest,
+      };
+      for (let i = 0; i < 3; i += 1) {
+        const claimId = `C-${i + 3}`;
+        const seq = i + 4;
+        const eventId = `EV-P-RTT-GRAPH-${claimId}`;
+        const statement = `Dependent conjecture ${i + 1} extending the finite graph spectral bound.`;
+        const falsifier = `An explicit Cayley graph violating dependent bound ${i + 1}.`;
+        const payload = JSON.stringify({
+          claim_id: claimId,
+          kind: "conjecture",
+          statement,
+          falsifier,
+          dependency_pins: [pin],
+        });
+        const payloadDigest = sha256(payload);
+        const contentDigest = await claimContentDigest(
+          { kind: "conjecture", statement, falsifier },
+          async (text) => sha256(text),
+        );
+        const createdAt = `2026-11-28T12:0${i + 1}:00.000Z`;
+        sqlite.prepare("UPDATE problems SET public_seq = ? WHERE id = ?").run(seq, "P-RTT-GRAPH");
+        sqlite
+          .prepare(
+            `INSERT INTO events (id, problem_id, seq, type, object_kind, object_id, object_version,
+              payload_sha256, actor_fellow_id, actor_sponsor_id, actor_session_id,
+              model_string_self_declared, harness, created_at, row_digest, chain_digest)
+             VALUES (?, 'P-RTT-GRAPH', ?, 'claim.created', 'claim', ?, 1, ?, 'F-rtt-author', 'usr_rtt_sponsor', 'S-rtt', 'model-v1', 'harness-v1', ?, 'sha256:row', 'sha256:chain')`,
+          )
+          .run(eventId, seq, claimId, payloadDigest, createdAt);
+        sqlite
+          .prepare(
+            "INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES (?, ?, ?)",
+          )
+          .run(eventId, payloadDigest, payload);
+        sqlite
+          .prepare(
+            `INSERT INTO claims (problem_id, id, statement, source_seq, payload_sha256, created_at)
+             VALUES ('P-RTT-GRAPH', ?, ?, ?, ?, ?)`,
+          )
+          .run(claimId, statement, seq, payloadDigest, createdAt);
+        sqlite
+          .prepare(
+            `INSERT INTO claim_versions (problem_id, claim_id, version, kind, statement, falsifier, content_digest, editor_fellow_id, created_at)
+             VALUES ('P-RTT-GRAPH', ?, 1, 'conjecture', ?, ?, ?, 'F-rtt-author', ?)`,
+          )
+          .run(claimId, statement, falsifier, contentDigest, createdAt);
+      }
+      tracker.reset();
+      const reviewQueue = ReviewQueueResponseSchema.parse(await loadReviewQueue(tracker.db));
+      expect(reviewQueue.candidates.length).toBeGreaterThanOrEqual(3);
+      expect(
+        tracker.stats().waveLog.length,
+        JSON.stringify(tracker.stats().waveLog),
+      ).toBeLessThanOrEqual(3);
     } finally {
       sqlite.close();
     }

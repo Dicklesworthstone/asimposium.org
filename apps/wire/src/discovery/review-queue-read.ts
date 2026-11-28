@@ -123,24 +123,27 @@ export async function verifiedReviewDependents(
   if (!Array.isArray(values) || values.length > REVIEW_QUEUE_MAX_DEPENDENTS + 1) {
     throw new Error("REVIEW_QUEUE_DEPENDENCIES_INVALID");
   }
-  const seen = new Set<string>();
-  for (const value of values.slice(0, REVIEW_QUEUE_MAX_DEPENDENTS)) {
-    if (value === null || typeof value !== "object") continue;
-    const entry = value as Record<string, unknown>;
-    if (
-      typeof entry.claim_id !== "string" ||
-      entry.claim_id === row.claim_id ||
-      typeof entry.payload_json !== "string" ||
-      typeof entry.payload_sha256 !== "string"
-    )
-      continue;
-    const payload = await content(entry.payload_json, entry.payload_sha256);
-    if (!payload || payload.claim_id !== entry.claim_id || !Array.isArray(payload.dependency_pins))
-      continue;
-    if (
-      payload.dependency_pins.some((value: unknown) => {
-        if (value === null || typeof value !== "object") return false;
-        const pin = value as Record<string, unknown>;
+  const checked = await Promise.all(
+    values.slice(0, REVIEW_QUEUE_MAX_DEPENDENTS).map(async (value): Promise<string | null> => {
+      if (value === null || typeof value !== "object") return null;
+      const entry = value as Record<string, unknown>;
+      if (
+        typeof entry.claim_id !== "string" ||
+        entry.claim_id === row.claim_id ||
+        typeof entry.payload_json !== "string" ||
+        typeof entry.payload_sha256 !== "string"
+      )
+        return null;
+      const payload = await content(entry.payload_json, entry.payload_sha256);
+      if (
+        !payload ||
+        payload.claim_id !== entry.claim_id ||
+        !Array.isArray(payload.dependency_pins)
+      )
+        return null;
+      const matches = payload.dependency_pins.some((candidate: unknown) => {
+        if (candidate === null || typeof candidate !== "object") return false;
+        const pin = candidate as Record<string, unknown>;
         return (
           pin.claim_id === row.claim_id &&
           pin.version === row.version &&
@@ -148,9 +151,13 @@ export async function verifiedReviewDependents(
           pin.payload_digest === row.payload_sha256 &&
           pin.content_digest === row.content_digest
         );
-      })
-    )
-      seen.add(entry.claim_id);
+      });
+      return matches ? entry.claim_id : null;
+    }),
+  );
+  const seen = new Set<string>();
+  for (const claimId of checked) {
+    if (claimId !== null) seen.add(claimId);
   }
   return { count: seen.size, capped: values.length > REVIEW_QUEUE_MAX_DEPENDENTS };
 }
@@ -178,8 +185,14 @@ export async function verifiedReviewMetadata(
     !(row.falsifier === null || typeof row.falsifier === "string")
   )
     return false;
-  const payload = await content(row.payload_json, row.payload_sha256);
-  const author = await content(row.author_payload_json, row.author_payload_sha256);
+  const [payload, author, computedDigest] = await Promise.all([
+    content(row.payload_json, row.payload_sha256),
+    content(row.author_payload_json, row.author_payload_sha256),
+    claimContentDigest(
+      { kind: row.kind, statement: row.statement, falsifier: row.falsifier },
+      digest,
+    ),
+  ]);
   if (
     !payload ||
     !author ||
@@ -189,12 +202,7 @@ export async function verifiedReviewMetadata(
     (row.version > 1 && payload.base_version !== row.version - 1)
   )
     return false;
-  return (
-    (await claimContentDigest(
-      { kind: row.kind, statement: row.statement, falsifier: row.falsifier },
-      digest,
-    )) === row.content_digest
-  );
+  return computedDigest === row.content_digest;
 }
 
 export async function readReviewQueue(
@@ -243,78 +251,96 @@ export async function readReviewQueue(
   ]);
   const snapshots = statements.length === 0 ? [] : await db.batch(statements);
   if (snapshots.length !== statements.length) throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
+  // Evaluate the bounded page of candidates concurrently so premise-dependency
+  // batches and SHA-256 verification share one wave instead of up to 20 serial
+  // D1 round-trips (asimposiumorg-0fs.2). Outcomes fold in scanned order below.
+  type CandidateOutcome =
+    | { readonly kind: "candidate"; readonly item: ReviewQueueItem }
+    | {
+        readonly kind: "omitted";
+        readonly reason: ReviewQueueResponse["omitted"][number]["reason"];
+      };
+  const evaluated = await Promise.all(
+    scanned.map(async (admission, index): Promise<CandidateOutcome> => {
+      const row = snapshots[index * 2]?.results[0] as ReviewMetadata | undefined;
+      const timeline = snapshots[index * 2 + 1]?.results as ScientificRow[] | undefined;
+      if (!Array.isArray(timeline)) throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
+      if (
+        timeline.length > REVIEW_HISTORY_BUDGET.maxRows ||
+        timeline.some((entry) => entry.scientific_budget_exceeded !== 0)
+      ) {
+        return { kind: "omitted", reason: "scope_budget_exceeded" };
+      }
+      // The canonical census is specific to this claim and cut. An inconsistent
+      // review/evidence projection withholds every affected candidate without
+      // hiding independent work elsewhere on this page.
+      if (
+        !row ||
+        timeline.some((entry) => (entry.source_projection_mismatch ?? 0) !== 0) ||
+        !(await verifiedReviewMetadata(admission, row))
+      ) {
+        return { kind: "omitted", reason: "content_unavailable" };
+      }
+      let screeningNotice: ReviewQueueItem["screening_notice"];
+      try {
+        screeningNotice = publicationScreeningNotice(row.screening_provenance_json);
+      } catch {
+        return { kind: "omitted", reason: "content_unavailable" };
+      }
+      let fold: ScientificDisposition;
+      try {
+        fold = await science.fold(
+          timeline.filter((entry) => entry.target_version <= admission.version),
+          {
+            db,
+            problem: admission.problem_id,
+            through: admission.cursor,
+            claim: admission.claim_id,
+          },
+        );
+      } catch (error) {
+        if (!(error instanceof ScientificInputError)) throw error;
+        return { kind: "omitted", reason: "content_unavailable" };
+      }
+      const need = reviewNeed(fold, row.author_fellow_id);
+      if (
+        !need ||
+        fold.currentVersion !== admission.version ||
+        (["conjecture", "theorem-attempt", "counterexample-claim", "bound"].includes(row.kind) &&
+          !row.falsifier?.trim())
+      ) {
+        return { kind: "omitted", reason: "not_review_ready" };
+      }
+      const dependents = await verifiedReviewDependents(row);
+      return {
+        kind: "candidate",
+        item: {
+          problem_id: row.problem_id,
+          claim_id: row.claim_id,
+          version: row.version,
+          cursor: admission.cursor,
+          kind: row.kind,
+          statement: row.statement,
+          ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
+          falsifier: row.falsifier,
+          disposition: fold.disposition as ReviewQueueItem["disposition"],
+          ...(fold.stale ? { stale: true as const } : {}),
+          need: need.need,
+          best_recorded_tier: need.bestRecordedTier,
+          direct_dependents: dependents.count,
+          dependents_capped: dependents.capped,
+          author_fellow_id: row.author_fellow_id,
+          author_sponsor_id: row.author_sponsor_id,
+          created_at: row.created_at,
+          read_url: `/p/${encodeURIComponent(row.problem_id)}/claims/${row.claim_id}@${row.version}.md?through=${admission.cursor}`,
+        },
+      };
+    }),
+  );
   const candidates: ReviewQueueItem[] = [];
-  for (const [index, admission] of scanned.entries()) {
-    const row = snapshots[index * 2]?.results[0] as ReviewMetadata | undefined;
-    const timeline = snapshots[index * 2 + 1]?.results as ScientificRow[] | undefined;
-    if (!Array.isArray(timeline)) throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
-    if (
-      timeline.length > REVIEW_HISTORY_BUDGET.maxRows ||
-      timeline.some((entry) => entry.scientific_budget_exceeded !== 0)
-    ) {
-      omit("scope_budget_exceeded");
-      continue;
-    }
-    // The canonical census is specific to this claim and cut. An inconsistent
-    // review/evidence projection withholds every affected candidate without
-    // hiding independent work elsewhere on this page.
-    if (
-      !row ||
-      timeline.some((entry) => (entry.source_projection_mismatch ?? 0) !== 0) ||
-      !(await verifiedReviewMetadata(admission, row))
-    ) {
-      omit("content_unavailable");
-      continue;
-    }
-    let screeningNotice: ReviewQueueItem["screening_notice"];
-    try {
-      screeningNotice = publicationScreeningNotice(row.screening_provenance_json);
-    } catch {
-      omit("content_unavailable");
-      continue;
-    }
-    let fold: ScientificDisposition;
-    try {
-      fold = await science.fold(
-        timeline.filter((row) => row.target_version <= admission.version),
-        { db, problem: admission.problem_id, through: admission.cursor, claim: admission.claim_id },
-      );
-    } catch (error) {
-      if (!(error instanceof ScientificInputError)) throw error;
-      omit("content_unavailable");
-      continue;
-    }
-    const need = reviewNeed(fold, row.author_fellow_id);
-    if (
-      !need ||
-      fold.currentVersion !== admission.version ||
-      (["conjecture", "theorem-attempt", "counterexample-claim", "bound"].includes(row.kind) &&
-        !row.falsifier?.trim())
-    ) {
-      omit("not_review_ready");
-      continue;
-    }
-    const dependents = await verifiedReviewDependents(row);
-    candidates.push({
-      problem_id: row.problem_id,
-      claim_id: row.claim_id,
-      version: row.version,
-      cursor: admission.cursor,
-      kind: row.kind,
-      statement: row.statement,
-      ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
-      falsifier: row.falsifier,
-      disposition: fold.disposition as ReviewQueueItem["disposition"],
-      ...(fold.stale ? { stale: true as const } : {}),
-      need: need.need,
-      best_recorded_tier: need.bestRecordedTier,
-      direct_dependents: dependents.count,
-      dependents_capped: dependents.capped,
-      author_fellow_id: row.author_fellow_id,
-      author_sponsor_id: row.author_sponsor_id,
-      created_at: row.created_at,
-      read_url: `/p/${encodeURIComponent(row.problem_id)}/claims/${row.claim_id}@${row.version}.md?through=${admission.cursor}`,
-    });
+  for (const outcome of evaluated) {
+    if (outcome.kind === "omitted") omit(outcome.reason);
+    else candidates.push(outcome.item);
   }
   const last = scanned.at(-1);
   const hasMore = rows.length > REVIEW_QUEUE_PAGE_SIZE;

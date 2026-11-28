@@ -376,18 +376,36 @@ export async function readPublicClaimSnapshot(
   ]);
   const rows = results[targetStatements.length]?.results as ScientificRow[] | undefined;
   if (rows === undefined) throw new Error("Claim scientific timeline unavailable");
-  let fold = await foldScientificRows(rows.filter((row) => row.target_version <= version));
-  const section = await composeTargetClaimPack(
-    db,
-    results.slice(0, targetStatements.length),
-    problemId,
-    target,
-    cursor,
-    (pins, assessments, complete) => {
-      fold = withPremiseStaleness(fold, pins, assessments, complete);
-    },
-    focus,
-  );
+  let standingAssessment:
+    | {
+        readonly pins: readonly ClaimDependencyPin[] | null;
+        readonly assessments: ReadonlyMap<string, PremiseAssessment>;
+        readonly complete: boolean;
+      }
+    | undefined;
+  const [baseFold, section] = await Promise.all([
+    foldScientificRows(rows.filter((row) => row.target_version <= version)),
+    composeTargetClaimPack(
+      db,
+      results.slice(0, targetStatements.length),
+      problemId,
+      target,
+      cursor,
+      (pins, assessments, complete) => {
+        standingAssessment = { pins, assessments, complete };
+      },
+      focus,
+    ),
+  ]);
+  const fold =
+    standingAssessment === undefined
+      ? baseFold
+      : withPremiseStaleness(
+          baseFold,
+          standingAssessment.pins,
+          standingAssessment.assessments,
+          standingAssessment.complete,
+        );
   return { section, fold };
 }
 

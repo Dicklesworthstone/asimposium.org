@@ -839,25 +839,50 @@ export class CommentaryService {
     query: CommentaryListQuery,
   ): Promise<{ readonly list: CommentaryListResponse; readonly unlisted: boolean } | null> {
     const db = this.options.db;
-    const scopeBefore = await this.publicProblemScope(problemId);
-    if (!scopeBefore) return null;
-
     const cursor = query.cursor ?? 0;
     const limit = Math.min(Math.max(query.limit ?? 50, 1), 100);
-
-    const rows = await db
+    const scopeStmt = db
+      .prepare(`SELECT p.id, p.unlisted FROM problems p WHERE p.id = ? AND ${PUBLIC_PROBLEM_SQL}`)
+      .bind(problemId);
+    const rowsStmt = db
       .prepare(
         `SELECT ${COMMENTARY_COLUMNS} ${COMMENTARY_SOURCE_SQL}
          AND pc.problem_id = ? AND pc.seq > ?
          ORDER BY pc.seq ASC
          LIMIT ?`,
       )
-      .bind(problemId, cursor, limit + 1)
-      .all<CommentaryRow>();
+      .bind(problemId, cursor, limit + 1);
 
-    const items = rows.results ?? [];
-    const scopeAfter = await this.publicProblemScope(problemId);
-    if (!scopeAfter) return null;
+    let items: CommentaryRow[];
+    let unlisted: boolean;
+    if (typeof db.batch === "function") {
+      // Read public visibility/unlisted scope and commentary rows together in
+      // one atomic D1 batch snapshot (asimposiumorg-0fs.2), replacing 3 serial
+      // RTTs (scopeBefore -> rows -> scopeAfter) while eliminating any TOCTOU
+      // gap between them. Post-read faceIsHidden() in app.ts still applies.
+      const [scopeRes, rowsRes] = await db.batch([scopeStmt, rowsStmt]);
+      if (
+        !Array.isArray(scopeRes?.results) ||
+        !Array.isArray(rowsRes?.results) ||
+        (scopeRes.success as boolean | undefined) === false ||
+        (rowsRes.success as boolean | undefined) === false
+      ) {
+        throw new Error("Commentary read failed");
+      }
+      const scopeRow = (scopeRes?.results?.[0] ?? null) as { id: string; unlisted: number } | null;
+      if (!scopeRow) return null;
+      items = (rowsRes?.results ?? []) as unknown as CommentaryRow[];
+      unlisted = scopeRow.unlisted === 1;
+    } else {
+      const scopeBefore = await this.publicProblemScope(problemId);
+      if (!scopeBefore) return null;
+      const rows = await rowsStmt.all<CommentaryRow>();
+      items = rows.results ?? [];
+      const scopeAfter = await this.publicProblemScope(problemId);
+      if (!scopeAfter) return null;
+      unlisted = scopeBefore.unlisted || scopeAfter.unlisted;
+    }
+
     const hasMore = items.length > limit;
     const paged = hasMore ? items.slice(0, limit) : items;
     const lastItem = paged.at(-1);
@@ -873,7 +898,7 @@ export class CommentaryService {
         "Sponsor commentary is human discussion; it is excluded from scientific claims, proof trees, and disposition calculation (Rule A2)",
       ],
     });
-    return { list, unlisted: scopeBefore.unlisted || scopeAfter.unlisted };
+    return { list, unlisted };
   }
 
   async listCommentaries(

@@ -357,16 +357,23 @@ export async function loadCommittedCitations(
     );
   }
   let consumedThrough = after;
+  let budgetReached = false;
+  const eligible: CitationEventRow[] = [];
   for (const row of selected) {
     if (row.content_limited === 1) {
       if (consumedThrough === after) throw new CitationReadError("CONTENT_UNAVAILABLE");
       page.scanned_through = consumedThrough;
       page.next_after = consumedThrough;
-      omitted.push("Citation source-byte budget reached; continue at the same snapshot.");
+      budgetReached = true;
       break;
     }
     consumedThrough = row.seq;
-    const item = await citationFromEvent(problemId, row, decode);
+    eligible.push(row);
+  }
+  const decoded = await Promise.all(
+    eligible.map((row) => citationFromEvent(problemId, row, decode)),
+  );
+  for (const item of decoded) {
     if (item === undefined) {
       omit(omitted, CITATIONS_UNAVAILABLE);
       continue;
@@ -376,6 +383,9 @@ export async function loadCommittedCitations(
       continue;
     }
     citations.push(item);
+  }
+  if (budgetReached) {
+    omitted.push("Citation source-byte budget reached; continue at the same snapshot.");
   }
   return page;
 }

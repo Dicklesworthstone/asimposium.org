@@ -141,13 +141,23 @@ export async function readPublishedProblemFormulations(
   if (result.results.length > targets.length)
     throw new Error("Problem formulation page returned too many sources.");
   const seen = new Set<string>();
+  const rowsToVerify: { readonly row: FormulationRow; readonly through: number }[] = [];
   for (const row of result.results) {
     const through = throughByProblem.get(row.problem_id);
     if (through === undefined || seen.has(row.problem_id))
       throw new Error("Problem formulation page returned a foreign or duplicate source.");
     seen.add(row.problem_id);
-    const formulation = await verifyPublishedProblemFormulation(row.problem_id, through, row);
-    if (formulation !== undefined) formulations.set(row.problem_id, formulation);
+    rowsToVerify.push({ row, through });
+  }
+  const verified = await Promise.all(
+    rowsToVerify.map(({ row, through }) =>
+      verifyPublishedProblemFormulation(row.problem_id, through, row),
+    ),
+  );
+  for (const [index, formulation] of verified.entries()) {
+    const problemId = rowsToVerify[index]?.row.problem_id;
+    if (formulation !== undefined && problemId !== undefined)
+      formulations.set(problemId, formulation);
   }
   return formulations;
 }
