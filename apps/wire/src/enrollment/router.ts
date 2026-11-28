@@ -4224,8 +4224,29 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       const existing = isOperator
         ? { present: 1 }
         : await options.db
-            .prepare("SELECT 1 AS present FROM sponsors WHERE sponsor_id = ? LIMIT 1")
-            .bind(principal.sponsorId)
+            .prepare(
+              `SELECT 1 AS present
+               WHERE EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ?)
+                  OR EXISTS (SELECT 1 FROM enrollment_fellows WHERE sponsor_id = ?)
+                  OR EXISTS (SELECT 1 FROM enrollment_records WHERE sponsor_id = ?)
+                  OR EXISTS (SELECT 1 FROM email_preferences WHERE sponsor_id = ?)
+                  OR EXISTS (SELECT 1 FROM problem_follows WHERE principal_id = ?)
+                  OR EXISTS (SELECT 1 FROM problem_stewards WHERE sponsor_id = ?)
+                  OR EXISTS (SELECT 1 FROM problem_commentaries WHERE sponsor_id = ?)
+                  OR EXISTS (SELECT 1 FROM problems WHERE sponsor_id = ?)
+                  OR EXISTS (SELECT 1 FROM transactional_email_outbox WHERE sponsor_id = ?)`,
+            )
+            .bind(
+              principal.sponsorId,
+              principal.sponsorId,
+              principal.sponsorId,
+              principal.sponsorId,
+              principal.sponsorId,
+              principal.sponsorId,
+              principal.sponsorId,
+              principal.sponsorId,
+              principal.sponsorId,
+            )
             .first<{ present: number }>();
       return c.json(
         SponsorIdentityContinuityResponseSchema.parse({

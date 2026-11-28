@@ -655,5 +655,36 @@ describe("environment-bound plane status", () => {
     expect(rows.find((row) => row.key === "artifact-canary")?.value).toBe(
       "Not provisioned: no immutable public canary is configured for this environment.",
     );
+    expect(rows.find((row) => row.key === "sponsor-id-hmac")).toMatchObject({
+      healthy: false,
+      value:
+        "Missing: SPONSOR_ID_HMAC_KEY_HEX is unset; sponsor identifiers fall back to unsalted SHA-256.",
+    });
+
+    const configured = await resolvePlaneStatus({
+      environment: { SPONSOR_ID_HMAC_KEY_HEX: "c".repeat(64) },
+    });
+    expect(
+      consolePlaneStatusRows(configured).find((row) => row.key === "sponsor-id-hmac"),
+    ).toMatchObject({
+      healthy: true,
+      value:
+        "Configured: new sponsor identifiers use keyed HMAC-SHA256 with Stoa legacy-continuity checks.",
+    });
+
+    const reused = await resolvePlaneStatus({
+      environment: {
+        SPONSOR_ID_HMAC_KEY_HEX: "d".repeat(64),
+        AUTH_SECRET: "d".repeat(64),
+      },
+    });
+    expect(reused.stoa.sponsor_id_hmac_configuration).toBe("invalid");
+    expect(
+      consolePlaneStatusRows(reused).find((row) => row.key === "sponsor-id-hmac"),
+    ).toMatchObject({
+      healthy: false,
+      value:
+        "Invalid: SPONSOR_ID_HMAC_KEY_HEX is malformed or reuses another secret; Google sign-in fails closed.",
+    });
   });
 });

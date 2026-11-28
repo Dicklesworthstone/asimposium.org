@@ -645,6 +645,12 @@ export function consolePlaneStatusRows(status: PlaneStatus): readonly ConsolePla
     status.stoa.enrollment_recovery_hmac_configuration === "missing"
       ? "ENROLLMENT_RECOVERY_HMAC_KEY_HEX is missing; recoverable sponsor writes are unavailable."
       : `Sponsor dispatch is ${configurationCopy(status.stoa.sponsor_dispatch_configuration)} and ENROLLMENT_RECOVERY_HMAC_KEY_HEX is ${configurationCopy(status.stoa.enrollment_recovery_hmac_configuration)}; sponsor enrollment write configuration is ${status.stoa.sponsor_enrollment_write_configuration}.`;
+  const sponsorIdHmac =
+    status.stoa.sponsor_id_hmac_configuration === "configured"
+      ? "Configured: new sponsor identifiers use keyed HMAC-SHA256 with Stoa legacy-continuity checks."
+      : status.stoa.sponsor_id_hmac_configuration === "invalid"
+        ? "Invalid: SPONSOR_ID_HMAC_KEY_HEX is malformed or reuses another secret; Google sign-in fails closed."
+        : "Missing: SPONSOR_ID_HMAC_KEY_HEX is unset; sponsor identifiers fall back to unsalted SHA-256.";
   const artifactCanary =
     status.artifacts.canary === "not_provisioned"
       ? "Not provisioned: no immutable public canary is configured for this environment."
@@ -679,6 +685,12 @@ export function consolePlaneStatusRows(status: PlaneStatus): readonly ConsolePla
       label: "Agora-to-Stoa sponsor wiring",
       value: recoveryWiring,
       healthy: false,
+    },
+    {
+      key: "sponsor-id-hmac",
+      label: "Sponsor ID HMAC key",
+      value: sponsorIdHmac,
+      healthy: status.stoa.sponsor_id_hmac_configuration === "configured",
     },
     {
       key: "artifact-canary",

@@ -274,16 +274,15 @@ export async function sponsorIdFromGoogleSubject(value: unknown): Promise<string
     env?.ENROLLMENT_RECOVERY_HMAC_KEY_HEX,
     env?.AUTH_SECRET,
   ];
-  const stoaConfigured =
-    env?.STOA_ORIGIN !== undefined && env.STOA_ORIGIN.trim().length > 0;
   const skipLegacyCheck = env?.SPONSOR_ID_LEGACY_CONTINUITY_COMPLETE === "1";
 
   return resolveSponsorIdFromGoogleSubject(value, {
     hmacKeyHex,
     forbiddenKeys,
-    ...(hmacKeyHex !== undefined && !skipLegacyCheck && stoaConfigured && env !== undefined
+    ...(hmacKeyHex !== undefined && !skipLegacyCheck
       ? {
-          legacyContinuityCheck: (legacyId: string) => probeStoaLegacyIdentityExists(legacyId, env),
+          legacyContinuityCheck: (legacyId: string) =>
+            probeStoaLegacyIdentityExists(legacyId, env ?? {}),
         }
       : {}),
   });

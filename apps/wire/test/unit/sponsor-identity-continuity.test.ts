@@ -85,6 +85,8 @@ describe("GET /v1/sponsors/identity-continuity (asimposiumorg-t4br)", () => {
     const legacyTombstoned = "usr_legacy_tombstoned_sponsor";
     const legacySuspended = "usr_legacy_suspended_sponsor";
     const legacyOperator = "usr_legacy_allowlisted_operator";
+    const legacyEmailOnly = "usr_legacy_email_prefs_only";
+    const legacyFollowOnly = "usr_legacy_follow_only";
     const brandNew = "usr_brand_new_sponsor";
 
     const fixture = await buildAppFixture({ operatorPrincipalIds: legacyOperator });
@@ -112,6 +114,18 @@ describe("GET /v1/sponsors/identity-continuity (asimposiumorg-t4br)", () => {
       fixture.sqlite
         .prepare("INSERT INTO problems (id, created_at, updated_at) VALUES ('P-T4BR-SUSP', ?, ?)")
         .run(iso, iso);
+      fixture.sqlite
+        .prepare(
+          `INSERT INTO email_preferences (sponsor_id, notification_email, digest_opt_in, updated_at)
+           VALUES (?, 'legacy-prefs@example.org', 0, ?)`,
+        )
+        .run(legacyEmailOnly, iso);
+      fixture.sqlite
+        .prepare(
+          `INSERT INTO problem_follows (principal_id, problem_id, created_at)
+           VALUES (?, 'P-T4BR-SUSP', ?)`,
+        )
+        .run(legacyFollowOnly, now - 4_000);
       fixture.sqlite
         .prepare(
           `INSERT INTO screening_cases
@@ -167,9 +181,17 @@ describe("GET /v1/sponsors/identity-continuity (asimposiumorg-t4br)", () => {
           .get(brandNew),
       ).toEqual({ n: 0 });
 
-      // Active, tombstoned, suspended, and allowlisted operator all return exists: true
+      // Active, tombstoned, suspended, allowlisted operator, and non-bootstrapped
+      // sponsors holding email_preferences or problem_follows all return exists: true
       // so neither continuity nor deletion/suspension enforcement can be bypassed.
-      for (const id of [legacyActive, legacyTombstoned, legacySuspended, legacyOperator]) {
+      for (const id of [
+        legacyActive,
+        legacyTombstoned,
+        legacySuspended,
+        legacyOperator,
+        legacyEmailOnly,
+        legacyFollowOnly,
+      ]) {
         const res = await fixture.probe(id);
         expect(res.status).toBe(200);
         expect(SponsorIdentityContinuityResponseSchema.parse(await res.json())).toEqual({
@@ -177,6 +199,12 @@ describe("GET /v1/sponsors/identity-continuity (asimposiumorg-t4br)", () => {
           exists: true,
         });
       }
+      // Probing email/follow-only legacy sponsors never backfills sponsors rows.
+      expect(
+        fixture.sqlite
+          .prepare("SELECT COUNT(*) AS n FROM sponsors WHERE sponsor_id IN (?, ?)")
+          .get(legacyEmailOnly, legacyFollowOnly),
+      ).toEqual({ n: 0 });
     } finally {
       fixture.sqlite.close();
     }

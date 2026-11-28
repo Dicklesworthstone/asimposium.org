@@ -200,9 +200,13 @@ describe("keyed HMAC sponsor identifier derivation (asimposiumorg-t4br)", () => 
     expect(await sponsorIdFromGoogleSubject(SUBJECT_1)).toBeUndefined();
     expect(observedCount).toBe(5);
 
-    // Untrusted STOA_ORIGIN fails closed with zero outbound fetch.
-    process.env.STOA_ORIGIN = "https://untrusted.example.com";
-    expect(await sponsorIdFromGoogleSubject(SUBJECT_1)).toBeUndefined();
+    // Untrusted, whitespace-only, empty, or unset STOA_ORIGIN all fail closed
+    // with zero outbound fetch while legacy continuity is active.
+    for (const badOrigin of ["https://untrusted.example.com", "   ", "", undefined]) {
+      if (badOrigin === undefined) delete process.env.STOA_ORIGIN;
+      else process.env.STOA_ORIGIN = badOrigin;
+      expect(await sponsorIdFromGoogleSubject(SUBJECT_1)).toBeUndefined();
+    }
     expect(observedCount).toBe(5);
 
     // Once legacy migration is explicitly marked complete, Stoa is not probed.

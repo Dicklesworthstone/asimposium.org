@@ -104,8 +104,6 @@ import {
   SPONSOR_WORKSHOP_ROOM_TICKET_MAX_RESPONSE_BYTES,
   type SponsorBootstrapResponse,
   SponsorBootstrapResponseSchema,
-  type SponsorIdentityContinuityResponse,
-  SponsorIdentityContinuityResponseSchema,
   type SponsorCommentaryPostRequest,
   SponsorCommentaryPostRequestSchema,
   type SponsorCommentaryTombstoneRequest,
@@ -254,7 +252,6 @@ const ROUTE_SPONSOR_WORKSHOP_ROOM_TICKET = "/v1/sponsors/workshop/room-ticket";
 const ROUTE_SPONSOR_WORKSHOP_INDEX = "/v1/sponsors/workshops";
 const ROUTE_SPONSOR_WORKSHOP_ACTION = "/v1/sponsors/workshop/action";
 const ROUTE_BOOTSTRAP = "/v1/sponsors/bootstrap";
-const ROUTE_SPONSOR_IDENTITY_CONTINUITY = "/v1/sponsors/identity-continuity";
 const ROUTE_DEVICE_LOOKUP = "/v1/device-lookup";
 const ROUTE_SPONSOR_DIRECTIVES = "/v1/sponsors/directives";
 const ROUTE_OPERATOR_FELLOW_CAP = "/v1/operators/fellow-cap";
@@ -288,7 +285,6 @@ const ACTION_WORKSHOP_READ = "workshop.read";
 const ACTION_WORKSHOP_LIST = "workshop.list";
 const ACTION_WORKSHOP_ACTION = "workshop.action";
 const ACTION_BOOTSTRAP = "sponsor.bootstrap";
-const ACTION_SPONSOR_IDENTITY_CONTINUITY = "sponsor.identity.continuity";
 const ACTION_DEVICE_LOOKUP = "enrollment.device.lookup";
 const ACTION_DIRECTIVE_ISSUE = "issue-directive";
 const ACTION_DIRECTIVE_LIST = "list-directives";
@@ -1830,31 +1826,6 @@ export function stoaBootstrapSponsor(
     principalId,
     body: "{}",
     parse: (value) => SponsorBootstrapResponseSchema.parse(value),
-  });
-}
-
-/**
- * t4br: read-only continuity probe verifying whether a pre-migration legacy
- * unsalted sponsor identifier already exists in Krater (or operator allowlist)
- * before issuing a keyed HMAC sponsor identifier.
- */
-export function stoaSponsorLegacyIdentityExists(
-  legacySponsorId: string,
-): Promise<StoaCall<SponsorIdentityContinuityResponse>> {
-  return callStoa({
-    method: "GET",
-    route: ROUTE_SPONSOR_IDENTITY_CONTINUITY,
-    path: ROUTE_SPONSOR_IDENTITY_CONTINUITY,
-    action: ACTION_SPONSOR_IDENTITY_CONTINUITY,
-    principalId: legacySponsorId,
-    body: "",
-    parse: (value) => {
-      const parsed = SponsorIdentityContinuityResponseSchema.parse(value);
-      if (parsed.sponsor_id !== legacySponsorId) {
-        throw new TypeError("continuity response sponsor_id mismatch");
-      }
-      return parsed;
-    },
   });
 }
 
