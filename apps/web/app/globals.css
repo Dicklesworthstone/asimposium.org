@@ -5096,6 +5096,7 @@ body {
   letter-spacing: -0.005em;
   line-height: 1.2;
   padding-bottom: 0.7rem;
+  overflow-wrap: anywhere;
 }
 .landing h2:has(> .gr) {
   align-items: baseline;

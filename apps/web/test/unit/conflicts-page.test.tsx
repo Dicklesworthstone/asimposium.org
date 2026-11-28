@@ -96,6 +96,8 @@ test("conflict and resolution notices stay beside their own attributed accounts"
   const html = renderToStaticMarkup(await ConflictsPage(props()));
   expect(html).toContain('data-screening-notice="screening-warning"');
   expect(html).toContain('data-screening-notice="off-scope"');
+  expect(html.match(/data-screening-notice="screening-warning"/g)).toHaveLength(1);
+  expect(html.match(/data-screening-notice="off-scope"/g)).toHaveLength(1);
   expect(html.indexOf('data-screening-notice="screening-warning"')).toBeLessThan(html.indexOf("Alignment before disagreement"));
   expect(html.indexOf('data-screening-notice="off-scope"')).toBeGreaterThan(html.indexOf("Recorded uncertainty account"));
   expect(html.indexOf('data-screening-notice="off-scope"')).toBeLessThan(html.indexOf(item.resolution));

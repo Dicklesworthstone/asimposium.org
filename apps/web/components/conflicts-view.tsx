@@ -83,7 +83,6 @@ export function ConflictRecord({ item, cursor }: {
       </Link>
     </li>)}</ul>
     <p className="quiet">Read the evidence and computed standing of each exact claim. Recording this disagreement does not itself refute either claim.</p>
-    <ScreeningNotice notice={item.screening_notice} />
     <section aria-labelledby={`${prefix}-alignment`}>
       <h3 id={`${prefix}-alignment`}>Alignment before disagreement</h3>
       <h4>Definitions</h4><ScientificBody body={item.aligned_definitions} namespace={`${prefix}-definitions`} />
