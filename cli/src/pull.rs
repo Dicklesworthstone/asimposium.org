@@ -15,8 +15,10 @@
 //! requires independently pinned keys (`--trusted-keys`); unsigned or unpinned
 //! archives stay `export-self-consistency-only`.
 
+#[cfg(test)]
+use crate::FetchError;
 use crate::{
-    Cli, CliOutput, Command, FetchError, OUTBOUND_USER_AGENT, READ_TIMEOUT, build_url,
+    Cli, CliOutput, Command, OUTBOUND_USER_AGENT, READ_TIMEOUT, build_url,
     canonical_json::canonical_json,
     input_error,
     protocol::{
@@ -1648,7 +1650,9 @@ pub fn run_with_fetch(
                 ),
             };
         }
-        Err(PullFetchError::Status { status }) if matches!(status, 429 | 500..=599) => {
+        Err(PullFetchError::Status {
+            status: 429 | 500..=599,
+        }) => {
             return failed(
                 args,
                 1,
@@ -1834,11 +1838,13 @@ fn verify_failure_output(json_mode: bool, err: &ExportVerifyError) -> CliOutput 
     }
 }
 
+#[cfg(test)]
 struct Archive {
     bytes: Vec<u8>,
     format: String,
 }
 
+#[cfg(test)]
 fn download(url: &str) -> Result<Archive, FetchError> {
     let agent = crate::agent();
     let url = url.to_owned();
@@ -1856,6 +1862,7 @@ fn download(url: &str) -> Result<Archive, FetchError> {
     })
 }
 
+#[cfg(test)]
 fn read_response(response: ureq::Response) -> Result<Archive, FetchError> {
     if response.status() != 200 {
         return Err(FetchError::Status(response.status()));
@@ -1889,6 +1896,7 @@ fn read_response(response: ureq::Response) -> Result<Archive, FetchError> {
     Ok(Archive { bytes, format })
 }
 
+#[cfg(test)]
 fn unpack(bytes: &[u8]) -> Result<String, &'static str> {
     if bytes.len() as u64 > MAX_GZIP_BYTES {
         return Err(INVALID);
@@ -1957,7 +1965,7 @@ fn hex(value: &Value, length: usize) -> bool {
 
 fn safe_integer(value: &Value) -> Option<u64> {
     let number = value.as_f64()?;
-    (number >= 0.0 && number <= 9_007_199_254_740_991.0 && number.fract() == 0.0)
+    ((0.0..=9_007_199_254_740_991.0).contains(&number) && number.fract() == 0.0)
         .then_some(number as u64)
 }
 
@@ -2222,7 +2230,7 @@ fn verify(
             ],
         ) || safe_integer(&event["seq"]) != Some(seq)
             || safe_integer(&event["chain_version"]) != Some(2)
-            || !safe_integer(&event["object_version"]).is_some_and(|version| version > 0)
+            || safe_integer(&event["object_version"]).is_none_or(|version| version == 0)
             || !["event_id", "type", "object_kind", "object_id"]
                 .iter()
                 .all(|key| text(&event[*key], 160))
@@ -2265,16 +2273,15 @@ fn verify(
         if chain != event["chain_digest"] {
             return Err(INVALID);
         }
-        if let Some(checkpoint) = checkpoint_by_seq.get(&seq) {
-            if checkpoint["root_chain_digest"] != chain
+        if let Some(checkpoint) = checkpoint_by_seq.get(&seq)
+            && (checkpoint["root_chain_digest"] != chain
                 || checkpoint["checkpoint_digest"]
                     != json_digest(&json!({
                         "chain_version": 2, "checkpoint_version": 1, "problem_id": problem,
                         "seq": seq, "root_chain_digest": chain,
-                    }))?
-            {
-                return Err(INVALID);
-            }
+                    }))?)
+        {
+            return Err(INVALID);
         }
         events.push((event["event_id"].clone(), event["payload_sha256"].clone()));
     }
@@ -2451,6 +2458,7 @@ fn authenticate_archive(
     None
 }
 
+#[cfg(test)]
 fn run_with_download(
     cli: &Cli,
     args: &PullArgs,

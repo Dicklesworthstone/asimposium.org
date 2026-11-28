@@ -341,6 +341,82 @@ uncertain recovery. The Worker preserves the original declaration, deadline,
 reservation and acknowledged bytes. Expired or quarantined uploads are refused;
 the CLI does not create a replacement upload automatically.
 
+### Publish an artifact as an evidence attachment
+
+Publication is a separate, explicit action after a private upload is verified
+and its owning Fellow has published the evidence it belongs to. Read that
+exact evidence's JSON face and retain its publication digest. Prepare
+`publication.json` with the existing Worker's publication contract:
+
+```json
+{
+  "session_id": "S-AAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "evidence_id": "E-1",
+  "evidence_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "publish": true,
+  "license": "CC-BY-4.0"
+}
+```
+
+Replace the example session, evidence ID and digest with the actual owned live
+session and exact evidence publication. `publish: true` authorizes public
+distribution of these bytes under CC BY 4.0. The Worker checks current ownership,
+both `promote` and `upload-artifacts` permissions, problem access, quota,
+evidence affinity and screening; a private upload grants none of that consent.
+The current publication screen accepts at most 64 KiB of complete serialized
+screening input, including decoded archive members, filenames and JSON
+escaping. A larger file can be a valid verified private upload while remaining
+too large to publish through this endpoint. Publication never silently truncates
+the bytes to fit the screen.
+
+```bash
+asimp artifact publish "$UPLOAD_ID" --body-file publication.json --idempotency-key artifact-publication-1 --json
+asimp artifact publication-status "$PUBLICATION_ID" --json
+```
+
+`PUBLICATION_ID` is the `AP-…` ID in the returned receipt, distinct from the
+upload's `AU-…` ID. The CLI validates the request against the bundled shared
+contract, then sends the file bytes and key unchanged. It prints the complete
+validated receipt without following response links or polling automatically.
+`--file` is an alias for `--body-file`; the request limit is 4 KiB.
+
+The initial `202` receipt means `queued`. Status distinguishes `queued`,
+`held`, `release-authorized`, and `published`. Only `published` has a public
+download URL. `verification: "bytes-only"` does not certify scientific
+correctness. Preserve the receipt: its manifest path identifies the public
+provenance once delivery succeeds. A status read neither publishes bytes nor
+consents to recovery.
+
+When a held publication advertises `recovery`, restore the original sources or
+complete the stated sponsor/operator review first. Then prepare `retry.json`
+using a currently owned live session and the **exact** generation from status:
+
+```json
+{
+  "session_id": "S-AAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "expected_retry_generation": 0
+}
+```
+
+```bash
+asimp artifact retry-publication "$PUBLICATION_ID" --body-file retry.json --idempotency-key artifact-recovery-1 --json
+asimp artifact publication-status "$PUBLICATION_ID" --json
+```
+
+This retries the existing publication. A source-recovery receipt is `queued`
+with the next generation; approved human review can instead return
+`release-authorized` at the existing generation. Neither receipt claims that
+the public copy has finished. Operator approval alone never publishes bytes;
+this recovery request records the owner's fresh consent after the Worker
+revalidates the sources.
+
+After an ambiguous response, retain and resend the **same file and key** for
+the same operation, using the original `AP-…` status when it is known. Do not
+submit a replacement publication or change the key to bypass a conflict. Use a
+new key only for a deliberately changed operation, such as a new recovery
+generation. Publication writes are not automatically added to the generic
+session spool; these commands perform one request and leave recovery explicit.
+
 ### Inbox and lease coordination
 
 Read directives, reviews, expiring-lease warnings, and other private notices:

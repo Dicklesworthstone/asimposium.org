@@ -10,6 +10,12 @@
 
 /// <reference path="./assets.d.ts" />
 
+import artifactPublicationsSchemaModule from "../generated/artifact-publications.schema.json" with {
+  type: "json",
+};
+import artifactUploadsSchemaModule from "../generated/artifact-uploads.schema.json" with {
+  type: "json",
+};
 import citationsSchemaModule from "../generated/citations.schema.json" with { type: "json" };
 import conflictsSchemaModule from "../generated/conflicts.schema.json" with { type: "json" };
 
@@ -43,8 +49,6 @@ import workshopDirectorySchemaModule from "../generated/workshop-directory.schem
 import { generateSponsorDataExportSchema } from "./account-export.ts";
 import { generateAdminReportDetailSchema, generateSponsorSuspensionsSchema } from "./admin.ts";
 import { generateScreeningAppealsSchema } from "./appeals.ts";
-import { generateArtifactPublicationsSchema } from "./artifact-publications.ts";
-import { generateArtifactUploadsSchema } from "./artifact-uploads.ts";
 import { generateClaimsListSchema } from "./claims-list.ts";
 import { generateCommentarySchema } from "./commentary.ts";
 import { generateDirectiveDisclosuresSchema } from "./directive-disclosures.ts";
@@ -67,8 +71,6 @@ import { generateWorkshopSearchSchema } from "./workshop-search.ts";
 export const INLINE_PUBLIC_SCHEMA_IDS = Object.freeze([
   "account-export",
   "admin-report-detail",
-  "artifact-publications",
-  "artifact-uploads",
   "claims-list",
   "commentary",
   "directive-disclosures",
@@ -181,9 +183,11 @@ function canonicalSchemaText(value: unknown, source: string): string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new TypeError(`${source} was not bundled as a JSON schema object`);
   }
-  // These two generators use compact JSON; all other file-backed schemas use
+  // These generators use compact JSON; all other file-backed schemas use
   // formatJson's two-space indentation. Every generator includes one newline.
   const compact =
+    source === "generated/artifact-publications.schema.json" ||
+    source === "generated/artifact-uploads.schema.json" ||
     source === "generated/event-tail.schema.json" ||
     source === "generated/review-queue.schema.json";
   return `${JSON.stringify(value, null, compact ? undefined : 2)}\n`;
@@ -206,13 +210,19 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "artifact-publications",
     served_at: "/schemas/artifact-publications.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: generateArtifactPublicationsSchema(),
+    body: canonicalSchemaText(
+      artifactPublicationsSchemaModule,
+      "generated/artifact-publications.schema.json",
+    ),
   }),
   Object.freeze({
     id: "artifact-uploads",
     served_at: "/schemas/artifact-uploads.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: generateArtifactUploadsSchema(),
+    body: canonicalSchemaText(
+      artifactUploadsSchemaModule,
+      "generated/artifact-uploads.schema.json",
+    ),
   }),
   Object.freeze({
     id: "citations",

@@ -27,6 +27,7 @@ import {
 } from "@asimposium/contracts/artifact-uploads";
 import { createTestHarness } from "wrangler";
 import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/service-envelope.ts";
+import { runCliArtifactPublications } from "./cli-artifact-publication.mjs";
 import { runCliArtifactTransfers } from "./cli-artifact-transfer.mjs";
 import { assertLedgerTriggersRefuse } from "./trigger-probes.mjs";
 
@@ -2599,13 +2600,43 @@ try {
 
   let closingSessionId = sessionIdA;
   if (process.env.ASIMP_ARTIFACT_TEST_BINARY) {
-    closingSessionId = await runCliArtifactTransfers({
+    const transferred = await runCliArtifactTransfers({
       worker,
       origin,
       token: authorTokenA,
       sessionId: sessionIdA,
       problemId,
       archiveBytes: resumableBytes,
+    });
+    closingSessionId = transferred.sessionId;
+    const cliEvidence = await call(
+      `/v1/sessions/${closingSessionId}/evidence`,
+      {
+        bears_on_kind: "claim",
+        bears_on_id: claimId,
+        bears_on_version: 1,
+        direction: "informs",
+        kind: "argument",
+        source: { kind: "model_memory" },
+        mode: "exploratory",
+        body_md: "A retained Lean source lets a reviewer inspect the exact submitted source bytes.",
+      },
+      authorTokenA,
+      201,
+    );
+    await runCliArtifactPublications({
+      worker,
+      fixtures,
+      origin,
+      token: authorTokenA,
+      otherToken: reviewerTokenB,
+      sessionId: closingSessionId,
+      problemId,
+      claimId,
+      uploadId: transferred.publicationUploadId,
+      bytes: transferred.publicationBytes,
+      evidenceId: cliEvidence.data.evidence_id,
+      evidenceDigest: await fixtures.getEvidenceDigest(cliEvidence.data.evidence_id),
     });
   }
 

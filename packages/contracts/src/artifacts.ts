@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 import { AdminAreaRenameRequestSchema, AdminAreaRenameResponseSchema } from "./admin.ts";
+import { generateArtifactPublicationsSchema } from "./artifact-publications.ts";
 import { generateArtifactUploadsSchema } from "./artifact-uploads.ts";
 import { BatchContractsSchema } from "./batch.ts";
 import {
@@ -968,6 +969,10 @@ function generatedMovesTypes(): string {
 
 export function generatedArtifacts(): readonly GeneratedArtifact[] {
   return [
+    {
+      relativePath: "generated/artifact-publications.schema.json",
+      content: generateArtifactPublicationsSchema(),
+    },
     {
       relativePath: "generated/artifact-uploads.schema.json",
       content: generateArtifactUploadsSchema(),
