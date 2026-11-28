@@ -324,6 +324,8 @@ describe("capabilities disclosure census over every mounted router (asimposiumor
       "signed bounded sponsor membership and stewardship continuations; summarized by sponsor_surface",
     "GET /v1/sponsors/identity-continuity":
       "signed Agora service lookup for legacy sponsor continuity; not an agent-facing operation",
+    "GET /internal/oauth-dry-check":
+      "bearer-gated staging attestation of production OAuth configuration for the S-4 operator runner",
     "POST /internal/screen":
       "operator screening runs as the platform principal and is disclosed to operators, never in the public capability document",
     "GET /p/<id>":

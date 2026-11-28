@@ -492,6 +492,74 @@ async function postScreening(
   return { status: response.status, headers: response.headers, text, json };
 }
 
+describe("GET /internal/oauth-dry-check", () => {
+  const origin = "https://a-staging.asimposium.org";
+  const metadata = {
+    environment: "production",
+    provider: "google",
+    scopes: ["openid", "email", "profile"],
+    redirect_uris: ["https://asimposium.org/api/auth/callback/google"],
+  };
+
+  const fetchMetadata = (
+    env: Parameters<typeof boundEnv>[0],
+    bearer = BEARER,
+    requestOrigin = origin,
+  ) =>
+    worker.fetch(
+      new Request(`${requestOrigin}/internal/oauth-dry-check`, {
+        headers: { authorization: `Bearer ${bearer}` },
+      }),
+      boundEnv({ STOA_ORIGIN: origin, S4_SCREENING_BEARER: BEARER, ...env }),
+      executionContext(),
+    );
+
+  test("serves verified metadata behind the staging bearer without an AI dependency", async () => {
+    const response = await fetchMetadata({
+      AI: undefined,
+      S4_PRODUCTION_OAUTH_METADATA: JSON.stringify(metadata),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual(metadata);
+  });
+
+  test("an incorrect bearer cannot read configured production metadata", async () => {
+    const response = await fetchMetadata(
+      { S4_PRODUCTION_OAUTH_METADATA: JSON.stringify(metadata) },
+      "different-test-bearer-0123456789",
+    );
+    expect(response.status).toBe(401);
+    expect(refusalCode(await response.json())).toBe("SCREENING_UNAUTHORIZED");
+  });
+
+  test("absent or mismatched metadata fails closed without echoing extra fields", async () => {
+    for (const payload of [
+      undefined,
+      "not-json",
+      JSON.stringify({ ...metadata, client_secret: "test-only-canary" }),
+      JSON.stringify({ ...metadata, scopes: ["openid", "openid", "email"] }),
+      JSON.stringify({ ...metadata, redirect_uris: [`${origin}/api/auth/callback/google`] }),
+    ]) {
+      const response = await fetchMetadata({ S4_PRODUCTION_OAUTH_METADATA: payload });
+      expect(response.status).toBe(503);
+      const body = await response.text();
+      expect(refusalCode(JSON.parse(body))).toBe("OAUTH_DRY_CHECK_UNAVAILABLE");
+      expect(body).not.toContain("test-only-canary");
+    }
+  });
+
+  test("the production deployment cannot serve the report even if configured", async () => {
+    const productionOrigin = "https://a.asimposium.org";
+    const response = await fetchMetadata(
+      { STOA_ORIGIN: productionOrigin, S4_PRODUCTION_OAUTH_METADATA: JSON.stringify(metadata) },
+      BEARER,
+      productionOrigin,
+    );
+    expect(response.status).toBe(503);
+  });
+});
+
 describe("POST /internal/screen", () => {
   function firstExample(corpus: {
     examples: { body?: unknown; body_digest?: unknown; source?: unknown }[];

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   cancelUnconsumedRequestBody,
   parseExactJsonBytes,
@@ -49,6 +50,18 @@ import {
  */
 
 export const SCREENING_ROUTE_PATH = "/internal/screen";
+export const SCREENING_OAUTH_DRY_CHECK_PATH = "/internal/oauth-dry-check";
+
+const STAGING_STOA_ORIGIN = "https://a-staging.asimposium.org";
+const productionOAuthMetadata = z.strictObject({
+  environment: z.literal("production"),
+  provider: z.literal("google"),
+  scopes: z
+    .array(z.enum(["email", "openid", "profile"]))
+    .length(3)
+    .refine((scopes) => new Set(scopes).size === 3),
+  redirect_uris: z.tuple([z.literal("https://asimposium.org/api/auth/callback/google")]),
+});
 
 /** Matches the runner's own response ceiling (MAX_LIVE_JSON_BYTES). */
 export const SCREENING_MAX_REQUEST_BYTES = 1_048_576;
@@ -203,6 +216,46 @@ function screeningUnavailable(): Response {
 
 function screeningProblem(status: number, code: string, detail: string, fixHint: string): Response {
   return problem({ status, code, title: "Screening request refused", detail, fixHint });
+}
+
+function oauthDryCheckUnavailable(): Response {
+  return problem({
+    status: 503,
+    code: "OAUTH_DRY_CHECK_UNAVAILABLE",
+    title: "Production OAuth metadata unavailable",
+    detail: "Verified production OAuth metadata is required for the staging dry check.",
+    fixHint: "Apply the S-4 operator runbook to the staging deployment.",
+    headers: { "cache-control": "private, no-store" },
+  });
+}
+
+/** The staging operator supplies verified Google client metadata out of band. */
+export async function handleScreeningOAuthDryCheck(request: Request, env: Env): Promise<Response> {
+  const bearer = env.S4_SCREENING_BEARER;
+  if (env.STOA_ORIGIN !== STAGING_STOA_ORIGIN || !bearer || bearer.trim().length < 16) {
+    return oauthDryCheckUnavailable();
+  }
+  if (!(await bearerMatches(request.headers.get("authorization"), bearer))) {
+    return problem({
+      status: 401,
+      code: "SCREENING_UNAUTHORIZED",
+      title: "OAuth dry check requires authorization",
+      detail: "The request did not carry a valid staging screening bearer.",
+      fixHint: "Use the staging screening bearer from the operator runner.",
+      headers: { "cache-control": "private, no-store", "www-authenticate": "Bearer" },
+    });
+  }
+
+  let value: unknown;
+  try {
+    value = JSON.parse(env.S4_PRODUCTION_OAUTH_METADATA ?? "");
+  } catch {
+    return oauthDryCheckUnavailable();
+  }
+  const metadata = productionOAuthMetadata.safeParse(value);
+  if (!metadata.success) return oauthDryCheckUnavailable();
+
+  return Response.json(metadata.data, { headers: { "cache-control": "private, no-store" } });
 }
 
 async function mapWithConcurrency<T, R>(
