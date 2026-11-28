@@ -591,12 +591,64 @@ export async function sessionPresenceJourney({
     201,
   );
 
+  // Helper: create a genuinely published, active problem through the real
+  // product path (propose -> sponsor publish -> independent statement-clear)
+  // so governance writes verify a real problem.admitted formulation event.
+  const publishActiveProblem = async (ownerSponsor, ownerToken, label) => {
+    const proposed = await call(
+      "/v1/problems",
+      {
+        title: `Heartbeat Governance Test Problem (${label})`,
+        statement: `Verify heartbeat recovery and lease boundaries under ${label} governance transitions.`,
+        falsifier: `A recorded counterexample violating ${label} heartbeat admission invariants.`,
+        motivation: `Exercise real published governance for ${label}.`,
+        areas: ["number-theory"],
+      },
+      ownerToken,
+      201,
+    );
+    const createdId = proposed.problem.id;
+    await sponsorCall(
+      ownerSponsor,
+      "POST",
+      `/v1/sponsors/problems/${createdId}/lifecycle`,
+      "problem-lifecycle",
+      { action: "publish" },
+      200,
+    );
+    const revSession = await call(
+      "/v1/sessions",
+      { problem_id: createdId, intent: "review" },
+      fellowBToken,
+      201,
+    );
+    await call(
+      `/v1/problems/${createdId}/statement-review`,
+      {
+        session_id: revSession.session_id,
+        statement_version: 1,
+        verdict: "statement-clear",
+        basis: `Verified formulation for ${label} governance test.`,
+      },
+      fellowBToken,
+      200,
+    );
+    await call(
+      `/v1/sessions/${revSession.session_id}/close`,
+      { handback: `Statement review complete for ${label}.` },
+      fellowBToken,
+      201,
+    );
+    return createdId;
+  };
+
   // A completed private pulse remains recoverable after governance changes.
   // Fresh pulses must honor those changes and leave no retained success behind.
   const fellowA = (await call("/v1/hello", undefined, fellowAToken)).fellow.fellow_id;
   for (const mode of ["archived-read-only", "open", "approval-required", "invite-only"]) {
-    const problem = `P-HB-GOV-${mode.toUpperCase()}`;
-    await fixtures.seedProblem(problem, sponsorA);
+    const modeSponsor = `usr_hb_gov_${mode.replaceAll("-", "_")}`;
+    const modeOwnerToken = await enroll(`hb-gov-owner-${mode}`, modeSponsor);
+    const problem = await publishActiveProblem(modeSponsor, modeOwnerToken, `mode-${mode}`);
     const session = await call(
       "/v1/sessions",
       { problem_id: problem, intent: "explore" },
@@ -623,7 +675,7 @@ export async function sessionPresenceJourney({
     assert.deepEqual(accepted.renewed_leases, [lease.object]);
     const governancePath = `/v1/sponsors/problems/${problem}/lifecycle`;
     const govern = (body) =>
-      sponsorCall(sponsorA, "POST", governancePath, "problem-lifecycle", body, 200);
+      sponsorCall(modeSponsor, "POST", governancePath, "problem-lifecycle", body, 200);
     await govern({ action: "set-admission-mode", mode });
     if (mode !== "archived-read-only")
       await govern({ action: "manage-member", operation: "remove", target_fellow_id: fellowA });
@@ -648,7 +700,7 @@ export async function sessionPresenceJourney({
     if (mode !== "archived-read-only")
       await govern({
         action: "manage-member",
-        operation: "add",
+        operation: "set-role",
         target_fellow_id: fellowA,
         role: "contributor",
       });
@@ -669,8 +721,7 @@ export async function sessionPresenceJourney({
   for (const mutation of ["close", "revoke", "pause", "release", "archive", "remove-member"]) {
     const sponsor = `usr_heartbeat_race_${mutation}`;
     const token = await enroll(`heartbeat-race-${mutation}`, sponsor);
-    const problem = `P-HB-${mutation.toUpperCase()}`;
-    await fixtures.seedProblem(problem, sponsor);
+    const problem = await publishActiveProblem(sponsor, token, `race-${mutation}`);
     const session = await call(
       "/v1/sessions",
       { problem_id: problem, intent: "explore" },
