@@ -6,6 +6,86 @@ use std::{
 const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[test]
+fn artifact_publication_commands_require_explicit_files_keys_and_credentials() {
+    let upload = "AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let publication = "AP-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    for (operation, id) in [("publish", upload), ("retry-publication", publication)] {
+        let help = invoke(&["artifact", operation, "--help"]).output;
+        assert!(help.status.success());
+        let text = String::from_utf8_lossy(&help.stdout);
+        for flag in [
+            "--body-file",
+            "--file",
+            "--idempotency-key",
+            "--json",
+            "ASIMP_TOKEN",
+        ] {
+            assert!(text.contains(flag), "missing {flag} for {operation}");
+        }
+        for extra in [
+            vec![],
+            vec!["--body-file", "private-request.json"],
+            vec!["--idempotency-key", "retained-key"],
+        ] {
+            let output = invoke(&[vec!["artifact", operation, id], extra].concat()).output;
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+        }
+        for token in [None, Some("private-token-canary\r\nx-header: forged")] {
+            let mut command = binary();
+            command.args([
+                "artifact",
+                operation,
+                id,
+                "--body-file",
+                "private-input-canary.json",
+                "--idempotency-key",
+                "retained-key",
+            ]);
+            if let Some(token) = token {
+                command.env("ASIMP_TOKEN", token);
+            }
+            let output = command.output().unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("ASIMP_TOKEN"));
+            assert!(!error.contains("canary"));
+        }
+    }
+    let help = invoke(&["artifact", "publication-status", "--help"]).output;
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--json"));
+    let output = invoke(&["artifact", "publication-status", publication, "--json"]).output;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ASIMP_TOKEN"));
+}
+
+#[test]
+fn artifact_publication_invalid_paths_fail_before_credentials_or_file_access() {
+    for operation in ["publish", "retry-publication", "publication-status"] {
+        let mut args = vec!["artifact", operation, "https://private-id-canary.test/x"];
+        if operation != "publication-status" {
+            args.extend([
+                "--body-file",
+                "private-file-canary.json",
+                "--idempotency-key",
+                "op-1",
+            ]);
+        }
+        let output = binary()
+            .args(args)
+            .env("ASIMP_TOKEN", "token-canary\r\n")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!error.contains("canary") && !error.contains("ASIMP_TOKEN"));
+    }
+}
+
+#[test]
 fn pull_help_and_invalid_navigation_never_consult_credentials() {
     let help = invoke(&["pull", "--help"]).output;
     assert!(help.status.success());

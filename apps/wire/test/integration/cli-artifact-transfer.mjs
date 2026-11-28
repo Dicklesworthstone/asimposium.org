@@ -391,7 +391,11 @@ export async function runCliArtifactTransfers({
           "Rust CLI transport to local Workerd/D1/R2; no deployed or provider-presigned-PUT claim",
       }),
     );
-    return replacement.session_id;
+    return {
+      sessionId: replacement.session_id,
+      publicationUploadId: text.receipt.upload_id,
+      publicationBytes: textBytes,
+    };
   } finally {
     await new Promise((resolve, reject) =>
       bridge.close((error) => (error ? reject(error) : resolve())),

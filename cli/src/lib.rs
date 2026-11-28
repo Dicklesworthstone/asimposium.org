@@ -95,7 +95,7 @@ pub enum Command {
         #[command(subcommand)]
         command: InboxCommand,
     },
-    /// Upload or resume private artifacts, recover uploads and inspect acknowledged parts.
+    /// Upload private artifacts, explicitly publish evidence attachments, and recover delivery.
     Artifact {
         #[command(subcommand)]
         command: ArtifactCommand,
@@ -537,6 +537,7 @@ impl Command {
 
     fn write_request(&self) -> Option<WriteRequest<'_>> {
         match self {
+            Self::Artifact { command } => command.write_request(),
             Self::Inbox {
                 command: InboxCommand::Ack { request },
             }
@@ -797,7 +798,11 @@ pub fn run_cli(cli: &Cli) -> CliOutput {
     // Invalid local navigation must not prompt for a keychain credential.
     // These builders are pure and use the same checks as the dispatch below.
     let recovery_path = match &cli.command {
-        Command::Artifact { command } => command.read_path().map(|(path, _)| Some(path)),
+        Command::Artifact { command } => match command.write_path() {
+            Ok(Some(path)) => Ok(Some(path)),
+            Ok(None) => command.read_path().map(|(path, _)| Some(path)),
+            Err(error) => Err(error),
+        },
         Command::Inbox { .. } | Command::Lease { .. } | Command::ReviewRequest { .. } => {
             match coordination::read_path(&cli.command) {
                 Ok(Some((path, _))) => Ok(Some(path)),
@@ -1103,7 +1108,11 @@ fn run_cli_write(
             "--idempotency-key must be a non-empty header value without spaces or control characters; retain the original key for unchanged retries.",
         );
     }
-    let path = match coordination::write_path(&cli.command) {
+    let explicit_path = match &cli.command {
+        Command::Artifact { command } => command.write_path(),
+        _ => coordination::write_path(&cli.command),
+    };
+    let path = match explicit_path {
         Ok(Some(path)) => path,
         Err(message) => return input_error(&message),
         Ok(None) => session.map_or_else(
@@ -1126,6 +1135,14 @@ fn run_cli_write(
     if body.len() as u64 > MAX_REQUEST_BYTES {
         return input_error("Encoded request exceeds 512 KiB; shorten the inputs before retrying.");
     }
+    let artifact_request = if let Command::Artifact { command } = &cli.command {
+        match command.validate_write(&options.idempotency_key, &body) {
+            Ok(value) => Some(value),
+            Err(message) => return input_error(message),
+        }
+    } else {
+        None
+    };
     if matches!(
         cli.command,
         Command::Workshop {
@@ -1145,7 +1162,9 @@ fn run_cli_write(
     );
     let lease_write = matches!(cli.command, Command::Lease { .. });
     let review_request = matches!(cli.command, Command::ReviewRequest { .. });
-    let write_label = if acknowledgment {
+    let write_label = if artifact_request.is_some() {
+        "artifact publication"
+    } else if acknowledgment {
         "inbox acknowledgment"
     } else if lease_write {
         "lease write"
@@ -1154,7 +1173,9 @@ fn run_cli_write(
     } else {
         "session write"
     };
-    let recovery = if review_request {
+    let recovery = if artifact_request.is_some() {
+        artifacts::PUBLICATION_RECOVERY
+    } else if review_request {
         coordination::INVITATION_RECOVERY
     } else if acknowledgment {
         "Acknowledgment may already have succeeded. Read asimp inbox list --json before retrying the same notice IDs or until_seq. Re-acknowledgment is safe, but its counts are not a replay of the original receipt.\n"
@@ -1162,13 +1183,22 @@ fn run_cli_write(
         WRITE_RECOVERY
     };
     match send(&url, &options.idempotency_key, body) {
-        Ok(fetched) => CliOutput {
-            exit_code: 0,
-            stdout: fetched.body,
-            stderr: String::new(),
-        },
+        Ok(fetched) => {
+            if let Command::Artifact { command } = &cli.command
+                && let Err(message) = command.validate_response(&fetched, artifact_request.as_ref())
+            {
+                return input_error(&format!("{message}\n{recovery}"));
+            }
+            CliOutput {
+                exit_code: 0,
+                stdout: fetched.body,
+                stderr: String::new(),
+            }
+        }
         Err(FetchError::Status(status)) => {
-            let hint = if review_request {
+            let hint = if let Command::Artifact { command } = &cli.command {
+                command.publication_error_hint(status)
+            } else if review_request {
                 coordination::invitation_error_hint(status, true)
             } else if acknowledgment {
                 match status {
@@ -1891,6 +1921,11 @@ pub fn run_cli_with_fetch(
     };
     match fetch(&url) {
         Ok(fetched) => {
+            if let Command::Artifact { command } = &cli.command
+                && let Err(message) = command.validate_response(&fetched, None)
+            {
+                return input_error(message);
+            }
             if matches!(&cli.command, Command::Capabilities { .. })
                 && let Err(mismatch) = protocol::check_capabilities_compatibility(&fetched.body)
             {
@@ -1951,6 +1986,11 @@ pub fn run_cli_with_fetch(
                         "Check asimp capabilities on the same --origin; retry this read later if the service is unavailable.\n"
                     }
                 }
+            } else if let Command::Artifact {
+                command: command @ ArtifactCommand::PublicationStatus { .. },
+            } = &cli.command
+            {
+                command.publication_error_hint(status)
             } else if matches!(&cli.command, Command::Artifact { .. }) {
                 match status {
                     401 | 403 => {

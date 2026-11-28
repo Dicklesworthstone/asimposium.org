@@ -146,7 +146,8 @@ fn v4_and_empty_exports_retain_context_and_cannot_imply_authentication() {
 
 #[test]
 fn refuses_tampering_across_every_integrity_domain() {
-    let mutations: Vec<Box<dyn Fn(&mut Vec<Value>)>> = vec![
+    type Mutation = Box<dyn Fn(&mut Vec<Value>)>;
+    let mutations: Vec<Mutation> = vec![
         Box::new(|r| r[0]["problem"] = json!("P-OTHER")),
         Box::new(|r| r[0]["format"] = json!("asimposium.problem-export.v3")),
         Box::new(|r| r[0]["unrecognized"] = json!(true)),
