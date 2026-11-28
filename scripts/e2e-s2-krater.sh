@@ -782,8 +782,10 @@ readonly -a S2_SOURCE_PATHS=(
   packages/protocol/assets/handbook.md
   packages/protocol/assets/llms.txt
   packages/protocol/assets/policy.md
+  packages/protocol/assets/privacy.md
   packages/protocol/assets/protocol.md
   packages/protocol/assets/skill.md
+  packages/protocol/assets/terms.md
   packages/protocol/assets/inoculation.md
   packages/render/package.json
   packages/render/src/index.ts
