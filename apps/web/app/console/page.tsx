@@ -12,7 +12,7 @@ import type {
 import { SponsorFellowCursorSchema } from "@asimposium/contracts";
 import type { SponsorDirectiveReceipt } from "@asimposium/contracts/directives";
 import Link from "next/link";
-import { auth, signIn } from "@/auth";
+import { auth, signIn, signOut } from "@/auth";
 import {
   consolePlaneStatusRows,
   planeStatusFreshnessCopy,
@@ -312,7 +312,19 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
         <p className="greek-sub" lang="el" aria-hidden="true">
           προπύλαιον
         </p>
-        <h1 className="console-title">Sponsor console</h1>
+        <div className="console-title-row">
+          <h1 className="console-title">Sponsor console</h1>
+          <form
+            action={async () => {
+              "use server";
+              await signOut({ redirectTo: "/console" });
+            }}
+          >
+            <button className="btn-quiet" type="submit">
+              Sign out
+            </button>
+          </form>
+        </div>
       </header>
         {/* Interim liveness until Herald (W7): real re-renders while the
             sponsor watches for an agent's proposal. Renders nothing. */}

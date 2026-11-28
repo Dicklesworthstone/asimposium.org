@@ -3357,6 +3357,34 @@ async function main() {
           ).includes(DIRECTIVE_TEXT),
       );
       await commentaryJourney({ target, agora, sponsorPage, signedIn, encode, problemId, claimId });
+
+      await sponsorPage.goto(`${agora.origin}/console`, { waitUntil: "load" });
+      const signOut = sponsorPage
+        .locator("main > header")
+        .getByRole("button", { name: "Sign out", exact: true });
+      for (const width of [320, 1440]) {
+        await sponsorPage.setViewportSize({ width, height: 900 });
+        const bounds = await signOut.boundingBox({ timeout: 2_000 }).catch(() => null);
+        record(
+          `console sign out is visible in the sponsor heading at ${width}px`,
+          bounds !== null && bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.height >= 44,
+          bounds,
+        );
+      }
+      if (await signOut.isVisible()) {
+        await signOut.click();
+        await sponsorPage.getByRole("heading", { name: "Sign in required", exact: true }).waitFor();
+        const retainsSession = (await signedIn.cookies(agora.origin)).some(
+          ({ name }) => name === SESSION_COOKIE || name.startsWith(`${SESSION_COOKIE}.`),
+        );
+        record(
+          "console sign out clears the Agora session and returns to the sign-in surface",
+          !retainsSession &&
+            sponsorPage.url() === `${agora.origin}/console` &&
+            (await signOut.count()) === 0 &&
+            (await sponsorPage.getByRole("button", { name: "Sign in with Google" }).isVisible()),
+        );
+      }
       await signedIn.close();
 
       // Same URL, after the sponsor's request, with no session: nothing private.
