@@ -9,7 +9,7 @@ import {
   SponsorWorkshopMutationResponseSchema,
   SponsorWorkshopViewSchema,
 } from "@asimposium/contracts";
-import { createElement, isValidElement, type ReactNode } from "react";
+import { Children, createElement, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseReviewHandoff, type ReviewHandoff } from "../../lib/review-handoff";
 
@@ -3275,14 +3275,26 @@ describe("PLANTED: the mounted sponsor console renders only bounded workshop ref
     return renderToStaticMarkup(await Console({ searchParams: Promise.resolve({}) }));
   };
 
-  function signInActions(node: ReactNode): Array<() => Promise<unknown>> {
-    if (Array.isArray(node)) return node.flatMap(signInActions);
+  function signInActions(
+    node: ReactNode,
+    submitLabel = "Sign in with Google",
+  ): Array<() => Promise<unknown>> {
+    if (Array.isArray(node)) return node.flatMap((child) => signInActions(child, submitLabel));
     if (!isValidElement<{ children?: ReactNode; action?: unknown }>(node)) return [];
-    const actions =
-      node.type === "form" && typeof node.props.action === "function"
-        ? [node.props.action as () => Promise<unknown>]
-        : [];
-    return [...actions, ...signInActions(node.props.children)];
+    const { action, children } = node.props;
+    if (
+      node.type === "form" &&
+      typeof action === "function" &&
+      Children.toArray(children).some(
+        (child) =>
+          isValidElement<{ children?: ReactNode }>(child) &&
+          child.type === "button" &&
+          child.props.children === submitLabel,
+      )
+    ) {
+      return [action as () => Promise<unknown>];
+    }
+    return signInActions(children, submitLabel);
   }
 
   test("problem-bound Google sign-in returns to the source problem in the console", async () => {
@@ -3310,7 +3322,7 @@ describe("PLANTED: the mounted sponsor console renders only bounded workshop ref
         const { default: Console } = await import("@/app/console/page");
         const tree = await Console({ searchParams: Promise.resolve({ problem: "P-4DSP" }) });
         expect(renderToStaticMarkup(tree)).toContain('data-mint-source="P-4DSP"');
-        const actions = signInActions(tree);
+        const actions = signInActions(tree, "Confirm Google account");
         expect(actions).toHaveLength(1);
         await actions[0]!();
         expect(signInCalls).toEqual([
@@ -3385,7 +3397,7 @@ describe("PLANTED: the mounted sponsor console renders only bounded workshop ref
         expect(html).toContain('data-mint-review="C-7@2"');
         expect(html).toContain('data-mint-through="85"');
         expect(reviewSourceReads).toEqual([{ problemId: "P-4DSP", target: "C-7@2", through: "85" }]);
-        const actions = signInActions(tree);
+        const actions = signInActions(tree, "Confirm Google account");
         expect(actions).toHaveLength(1);
         await actions[0]!();
         expect(signInCalls).toEqual([["google", {
