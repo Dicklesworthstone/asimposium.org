@@ -4,7 +4,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
-import { retentionCredentialRevoker } from "../../src/enrollment/service.ts";
+import {
+  DEVICE_START_RATE_LIMIT_WINDOW_MS,
+  retentionCredentialRevoker,
+} from "../../src/enrollment/service.ts";
 import { type BackupBucket, backupProblem } from "../../src/krater/backup.ts";
 import {
   type CheckpointVerifyKey,
@@ -27,6 +30,7 @@ import {
   applyDeletionJournal,
   computeRetentionControlDigest,
   createRetentionControlRecord,
+  DEVICE_START_SWEEP_WINDOW_MS,
   deletionJournalObjectKey,
   deletionSafeRestore,
   expireSecurityRecords,
@@ -624,6 +628,32 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
         .prepare("SELECT COUNT(*) AS n FROM device_lookup_attempts")
         .get() as { n: number };
       expect(remainingLookups.n).toBe(1);
+    });
+
+    test("sweeps device-start attempts older than the rate-limit window without a new start (u2ik)", async () => {
+      const { sqlite, db } = freshDb();
+      const nowMs = 1724112000000;
+      const windowStart = nowMs - DEVICE_START_SWEEP_WINDOW_MS;
+      const bucket = "e".repeat(64);
+      for (const attemptedAt of [windowStart - 1, windowStart, nowMs - 1000]) {
+        sqlite.run(
+          "INSERT INTO device_start_attempts (client_bucket, attempted_at) VALUES (?, ?)",
+          [bucket, attemptedAt],
+        );
+      }
+
+      const result = await expireSecurityRecords(db, { nowMs });
+      expect(result.expiredDeviceStartAttempts).toBe(1);
+      // Strictly before the window start, as the inline prune: the boundary row still counts.
+      expect(
+        sqlite
+          .prepare("SELECT attempted_at FROM device_start_attempts ORDER BY attempted_at")
+          .all(),
+      ).toEqual([{ attempted_at: windowStart }, { attempted_at: nowMs - 1000 }]);
+    });
+
+    test("the sweep window is the device-start rate-limit window", () => {
+      expect(DEVICE_START_SWEEP_WINDOW_MS).toBe(DEVICE_START_RATE_LIMIT_WINDOW_MS);
     });
   });
 

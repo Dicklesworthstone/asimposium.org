@@ -13,8 +13,10 @@ export type DocumentId =
   | "inoculation"
   | "llms"
   | "policy"
+  | "privacy"
   | "protocol"
-  | "skill";
+  | "skill"
+  | "terms";
 
 export type DocumentStatus = "draft" | "published";
 

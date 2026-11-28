@@ -133,7 +133,17 @@ export interface ExpireSecurityRecordsResult {
   readonly expiredDeviceCodes: number;
   readonly expiredSponsorBriefReceipts: number;
   readonly expiredProblemProposalReceipts: number;
+  readonly expiredDeviceStartAttempts: number;
 }
+
+/**
+ * The device-start rate-limit window (enrollment/service.ts
+ * DEVICE_START_RATE_LIMIT_WINDOW_MS; a unit test pins the two equal). Rows
+ * older than it can no longer affect a rate-limit decision, and they hold a
+ * keyed hash of the requester's address, so the sweep removes them even when
+ * no new device start arrives to trigger the inline prune.
+ */
+export const DEVICE_START_SWEEP_WINDOW_MS = 15 * 60 * 1_000;
 
 /**
  * Computes the canonical SHA-256 digest of a retention-control record.
@@ -943,6 +953,11 @@ export async function expireSecurityRecords(
     db
       .prepare("DELETE FROM private_statement_acceptance_receipts WHERE expires_at <= ?")
       .bind(nowMs),
+    // Same predicate as the inline prune in enrollment/d1-store.ts (strictly
+    // before the window start), so the sweep never changes a rate-limit decision.
+    db
+      .prepare("DELETE FROM device_start_attempts WHERE attempted_at < ?")
+      .bind(nowMs - DEVICE_START_SWEEP_WINDOW_MS),
     // enrollment_proposals is append-only (0011 enrollment_proposals_no_delete):
     // a DELETE here aborts the whole batch on real D1, so no nonce is ever
     // swept. Dead proposals stay as the sponsor's decision history.
@@ -956,6 +971,7 @@ export async function expireSecurityRecords(
     expiredDeviceCodes: (results[2]?.meta?.changes as number) ?? 0,
     expiredSponsorBriefReceipts: (results[3]?.meta?.changes as number) ?? 0,
     expiredProblemProposalReceipts: (results[4]?.meta?.changes as number) ?? 0,
+    expiredDeviceStartAttempts: (results[7]?.meta?.changes as number) ?? 0,
   };
 }
 

@@ -8,7 +8,7 @@
  *    App Router `page.tsx` file, and no human HTML page is shadowed by a redirect).
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { PUBLIC_RESOURCE_REGISTRY } from "@asimposium/contracts";
 import nextConfig from "../../next.config";
@@ -24,6 +24,66 @@ function normalizeRouteShape(route: string): string {
     .replace(/:\w+(?=\.|\/|$)/g, ":param")
     .replace(/\[\.\.\.[A-Za-z0-9_]+\]/g, ":catchall")
     .replace(/\[[A-Za-z0-9_]+\]/g, ":param");
+}
+
+/**
+ * Stoa's disclosed GET surface, from the OpenAPI golden the Worker's discovery
+ * test regenerates from its real route manifest (apps/wire discovery-generation).
+ */
+const STOA_OPENAPI_GOLDEN = join(
+  PACKAGE_DIR,
+  "..",
+  "wire",
+  "test",
+  "golden",
+  "discovery",
+  "openapi.json",
+);
+
+function stoaGetShapes(openapi: {
+  readonly paths: Record<string, Record<string, unknown>>;
+}): Set<string> {
+  return new Set(
+    Object.entries(openapi.paths)
+      .filter(([, operations]) => "get" in operations)
+      .map(([path]) => normalizeRouteShape(path.replace(/\{([A-Za-z0-9_]+)\}/g, ":$1"))),
+  );
+}
+
+/**
+ * Faces Stoa serves but deliberately leaves out of OpenAPI: TOON is an opt-in
+ * representation (ADR-5), rostered in DISCOVERY_UNDISCLOSED_ROUTES
+ * (apps/wire/src/discovery/discovery.ts) and served at ledger-face.ts
+ * (`/problems.toon`) and app.ts (`events.toon`). Exact paths, never patterns.
+ */
+const STOA_SERVED_UNDISCLOSED: ReadonlySet<string> = new Set([
+  "/problems.toon",
+  "/p/:id/events.toon",
+]);
+
+/** Every registered face Agora 308-redirects to Stoa that Stoa does not serve. */
+function missingStoaFaces(
+  registry: typeof PUBLIC_RESOURCE_REGISTRY,
+  stoaShapes: ReadonlySet<string>,
+): string[] {
+  const missing: string[] = [];
+  for (const entry of registry) {
+    const basePath = entry.agent_markdown_url.split("?")[0]!.replace(/\.md$/, "");
+    for (const suffix of entry.allowed_suffixes) {
+      // A bare human route is Agora's own page, not a redirected Stoa face.
+      if (suffix === ".html" && entry.html_url && !entry.html_url.endsWith(".html")) continue;
+      const path = `${basePath}${suffix}`;
+      if (STOA_SERVED_UNDISCLOSED.has(path)) continue;
+      const shape = normalizeRouteShape(path);
+      // Object faces are mounted as one parameter that carries its own
+      // extension (`/p/{id}/claims/{target}` serves `C-1@1.json`), so a final
+      // `:param<suffix>` segment matches a whole-segment `:param` route.
+      const segmentParam = shape.replace(/\/:param\.[a-z.]+$/, "/:param");
+      if (!stoaShapes.has(shape) && !(segmentParam !== shape && stoaShapes.has(segmentParam)))
+        missing.push(`${entry.kind} ${path}`);
+    }
+  }
+  return missing;
 }
 
 function collectAppRoutes(dir: string, prefix = ""): string[] {
@@ -69,9 +129,7 @@ describe("Diptych Surface-Parity Matrix (PUBLIC_RESOURCE_REGISTRY x Agora x 308 
       );
 
       for (const entry of PUBLIC_RESOURCE_REGISTRY) {
-        const basePath = entry.agent_markdown_url
-          .split("?")[0]!
-          .replace(/\.md$/, "");
+        const basePath = entry.agent_markdown_url.split("?")[0]!.replace(/\.md$/, "");
         for (const suffix of entry.allowed_suffixes) {
           // Bare human HTML routes without `.html` are served by Agora, not redirected.
           if (suffix === ".html" && entry.html_url && !entry.html_url.endsWith(".html")) {
@@ -80,7 +138,10 @@ describe("Diptych Surface-Parity Matrix (PUBLIC_RESOURCE_REGISTRY x Agora x 308 
           const candidatePath = `${basePath}${suffix}`;
           const normalized = normalizeRouteShape(candidatePath);
           const matched = redirectMap.get(normalized);
-          expect(matched, `Missing apex 308 redirect for ${entry.kind} (${candidatePath})`).toBeDefined();
+          expect(
+            matched,
+            `Missing apex 308 redirect for ${entry.kind} (${candidatePath})`,
+          ).toBeDefined();
           expect(matched?.permanent).toBe(true);
           expect(matched?.destination.startsWith("https://a-staging.asimposium.org/")).toBe(true);
         }
@@ -103,6 +164,32 @@ describe("Diptych Surface-Parity Matrix (PUBLIC_RESOURCE_REGISTRY x Agora x 308 
         `Missing Agora page.tsx for ${entry.kind} (${entry.human_route_key})`,
       ).toBe(true);
     }
+  });
+
+  test("every face Agora redirects to Stoa is served by Stoa's disclosed GET surface", () => {
+    const openapi = JSON.parse(readFileSync(STOA_OPENAPI_GOLDEN, "utf8"));
+    expect(missingStoaFaces(PUBLIC_RESOURCE_REGISTRY, stoaGetShapes(openapi))).toEqual([]);
+  });
+
+  test("every served-but-undisclosed exception is still a registered face", () => {
+    const registered = new Set(
+      PUBLIC_RESOURCE_REGISTRY.flatMap((entry) => {
+        const basePath = entry.agent_markdown_url.split("?")[0]!.replace(/\.md$/, "");
+        return entry.allowed_suffixes.map((suffix) => `${basePath}${suffix}`);
+      }),
+    );
+    expect([...STOA_SERVED_UNDISCLOSED].filter((path) => !registered.has(path))).toEqual([]);
+  });
+
+  test("PLANTED: a registry face Stoa stopped serving fails the Stoa parity check", () => {
+    const openapi = JSON.parse(readFileSync(STOA_OPENAPI_GOLDEN, "utf8"));
+    const shapes = stoaGetShapes(openapi);
+    const problem = PUBLIC_RESOURCE_REGISTRY.find((entry) => entry.kind === "problem");
+    expect(problem).toBeDefined();
+    const removed = normalizeRouteShape("/p/:id.json");
+    expect(shapes.has(removed)).toBe(true);
+    const planted = new Set([...shapes].filter((shape) => shape !== removed));
+    expect(missingStoaFaces(PUBLIC_RESOURCE_REGISTRY, planted)).toContain("problem /p/:id.json");
   });
 
   test("no bare human HTML App Router page is shadowed by a Stoa redirect", async () => {

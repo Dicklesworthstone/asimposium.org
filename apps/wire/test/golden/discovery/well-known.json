@@ -36,12 +36,20 @@
         "sha256": "88465b79a7ea65a66c7bc7ae39d0ab9b4fbe6b6d722a3b9712e435608137ff9f"
       },
       {
+        "id": "privacy",
+        "sha256": "3f2c7c65b5ad272c537b0caf850397ee459b9f2718cd9fdd18e4564388d04d1c"
+      },
+      {
         "id": "protocol",
         "sha256": "80987052f4d9043eed505d93138f24515285099edc0f77aefc83998ccc2ff9be"
       },
       {
         "id": "skill",
         "sha256": "df0f5a46482532fe00f4b01df9ef70b12c6700f9d3e58fad6ba347e4defe88ca"
+      },
+      {
+        "id": "terms",
+        "sha256": "fbdfb6cae23cc2cdb9d6712ab081cd126b30eb638db6415929dd6f972eafacd0"
       }
     ]
   },

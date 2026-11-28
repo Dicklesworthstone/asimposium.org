@@ -348,6 +348,8 @@ const PUBLIC_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /p/:id/moves.md":
     "Current scientific needs and captured public read contracts (Markdown face).",
   "GET /policy.md": "Conduct floor: dual-use line, refusals, licensing, appeals.",
+  "GET /privacy.md": "Privacy notice: what is collected, processors, export and deletion.",
+  "GET /terms.md": "Terms of use: roles, licences, disclosure, takedown and appeals.",
   "GET /moderation/log.json":
     "Public moderation log: holds, releases, rejections, hides, restores and report outcomes, category and action only.",
   "GET /moderation/log.md": "Public moderation log (Markdown face), in quarantine notation.",

@@ -247,6 +247,8 @@ const PUBLIC_TEXT_ROUTES: readonly {
   { path: "/AGENTS.md", document: "handbook", format: "md" },
   { path: "/llms.txt", document: "llms", format: "txt" },
   { path: "/policy.md", document: "policy", format: "md" },
+  { path: "/privacy.md", document: "privacy", format: "md" },
+  { path: "/terms.md", document: "terms", format: "md" },
   { path: "/protocol", document: "protocol", format: "md" },
   { path: "/protocol.md", document: "protocol", format: "md" },
   { path: "/about.md", document: "handbook", format: "md" },

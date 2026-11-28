@@ -28,15 +28,17 @@ const APEX_ABOUT = resolve(import.meta.dir, "../../../apps/web/public/about.md")
 const APEX_MODERATION = resolve(import.meta.dir, "../../../apps/web/public/moderation.md");
 
 describe("the registry", () => {
-  test("serves the seven documents written so far, ordered by id", () => {
+  test("serves the nine documents written so far, ordered by id", () => {
     expect(DOCUMENT_IDS).toEqual([
       "capsule",
       "handbook",
       "inoculation",
       "llms",
       "policy",
+      "privacy",
       "protocol",
       "skill",
+      "terms",
     ]);
     expect(listDocuments().map((document) => document.id)).toEqual([...DOCUMENT_IDS]);
   });
@@ -337,6 +339,6 @@ describe("getDocument refuses anything outside the registry", () => {
 
   test("the registry type still admits exactly the ids the tests enumerate", () => {
     const ids: readonly DocumentId[] = DOCUMENT_IDS;
-    expect(ids).toHaveLength(7);
+    expect(ids).toHaveLength(9);
   });
 });
