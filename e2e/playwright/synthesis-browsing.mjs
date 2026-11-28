@@ -119,7 +119,7 @@ export async function synthesisBrowsing({ page, agora, target, fixture, mode, re
   record(`${mode} syntheses: older-page navigation reaches the first publication`,
     await page.getByRole("link", { name: fixture.firstId, exact: true }).count() === 1 &&
       await page.getByRole("link", { name: closingId, exact: true }).count() === 0);
-  await page.goto(`${agora.origin}${synthesesListPath(problemId, "human", query)}`, { waitUntil: "load" });
+  await page.goto(`${agora.origin}${synthesesListPath(problemId, "human", query)}`, { waitUntil: "networkidle" });
   await page.getByRole("link", { name: closingId, exact: true }).click();
   const exactPath = `/p/${problemId}/syntheses/${encodeURIComponent(`${closingId}@1`)}`;
   await page.waitForURL(`${agora.origin}${exactPath}`);
@@ -130,7 +130,7 @@ export async function synthesisBrowsing({ page, agora, target, fixture, mode, re
     text.includes(END) && text.includes(fixture.authorId) && text.includes(fixture.sponsorId) &&
       text.includes(exact.synthesis.selection_policy) && text.includes(exact.synthesis.omitted[0]) &&
       text.includes(`${exact.staleness.material_events_since} later material event`) &&
-      text.includes("This publication does not establish that the problem has been resolved.") &&
+      text.includes("Publication does not establish that the problem has been resolved.") &&
       Object.values(BOUNDARY).flat().every((value) => text.includes(value)));
   record(`${mode} syntheses: untrusted markup stays inert and equations render`,
     await page.locator("main img[onerror], main a[href^='javascript:']").count() === 0 &&
@@ -189,15 +189,24 @@ export async function synthesisClosingReview({ browser, agora, target, fixture, 
     }]);
     const page = await context.newPage();
     const consolePath = `/console/problems/${problemId}`;
-    await page.goto(`${agora.origin}${consolePath}`, { waitUntil: "load" });
+    await page.goto(`${agora.origin}${consolePath}`, { waitUntil: "networkidle" });
     await page.getByLabel("Claim identifier", { exact: true }).fill(claimId);
     await page.getByLabel("Claim version", { exact: true }).fill("1");
-    await page.getByRole("checkbox", { name: /I confirm entering result review/ }).check();
+    await page.getByRole("button", { name: "Load the exact result claim", exact: true }).click();
+    const confirmResult = page.getByRole("checkbox", { name: /I confirm selecting this result for review:/ });
+    await confirmResult.waitFor({ state: "visible" });
+    await page.waitForFunction(
+      () => {
+        const input = document.querySelector('input[name="confirm_result_selection"]');
+        return input instanceof HTMLInputElement && !input.disabled;
+      },
+    );
+    await confirmResult.check();
     await page.getByRole("button", { name: "Enter result review for this claim", exact: true }).click();
     await page.getByRole("status").filter({ hasText: "Confirmed receipt:" }).waitFor();
     record("synthesis closing: sponsor browser enters review of the exact real claim",
       (await target.env.DB.prepare("SELECT status FROM problems WHERE id=?").bind(problemId).first()).status === "under-result-review");
-    await page.reload({ waitUntil: "load" });
+    await page.reload({ waitUntil: "networkidle" });
     await page.getByRole("button", { name: `Load exact preview of ${closingId}`, exact: true }).click();
     await page.getByRole("heading", { name: "Exact published closing synthesis", exact: true }).waitFor();
     const preview = page.locator("section[aria-labelledby='closing-synthesis-review']");

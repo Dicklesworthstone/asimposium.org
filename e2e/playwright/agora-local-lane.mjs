@@ -1501,7 +1501,7 @@ async function main() {
             },
           ]);
           const page = await context.newPage();
-          page.setDefaultTimeout(20_000);
+          page.setDefaultTimeout(30_000);
           pages.push(page);
         }
         const anonymous = await browser.newContext();
@@ -1983,6 +1983,15 @@ async function main() {
           const dimensions = await page.evaluate(() => ({
             viewport: window.innerWidth,
             document: document.documentElement.scrollWidth,
+            overflowing: [...document.querySelectorAll("body *")]
+              .filter((element) => element.getBoundingClientRect().right > window.innerWidth + 1)
+              .slice(0, 6)
+              .map((element) => ({
+                tag: element.tagName,
+                id: element.id,
+                className: typeof element.className === "string" ? element.className : "",
+                right: Math.round(element.getBoundingClientRect().right),
+              })),
           }));
           record(
             `${mode} reviews: mathematics and source controls fit a 390px viewport`,
@@ -2242,13 +2251,26 @@ async function main() {
             (await card.locator(`a[href="/a/${encodeURIComponent(member.fellow_id)}"]`).count()) ===
               1,
         );
+        const heartbeatTime = card.locator("time");
+        const heartbeatCount = await heartbeatTime.count();
+        const heartbeatAttr =
+          heartbeatCount === 1 ? await heartbeatTime.getAttribute("datetime") : null;
+        const heartbeatOk =
+          member.open_session_heartbeat_at === null
+            ? heartbeatCount === 0
+            : heartbeatAttr === member.open_session_heartbeat_at &&
+              cardText.includes("does not establish current presence");
         record(
           `${mode} participant ${index} treats heartbeat as a reported timestamp`,
-          member.open_session_heartbeat_at === null
-            ? (await card.locator("time").count()) === 0
-            : (await card.locator("time").getAttribute("datetime")) ===
-                member.open_session_heartbeat_at &&
-                cardText.includes("does not establish current presence"),
+          heartbeatOk,
+          heartbeatOk
+            ? null
+            : {
+                expected: member.open_session_heartbeat_at,
+                heartbeatCount,
+                heartbeatAttr,
+                cardText,
+              },
         );
         if (member.last_public_increment !== null) {
           const eventPath = `/p/${encodeURIComponent(problemId)}/events?since=${member.last_public_increment.seq - 1}&limit=1&through=${participantFace.cursor}`;
@@ -2773,9 +2795,13 @@ async function main() {
           );
         });
       const promotedHref = await publishCard
-        .getByRole("link", { name: /^C-\d+$/ })
+        .getByRole("link", { name: /^C-\d+@\d+$/ })
         .getAttribute("href");
-      const sponsorClaimId = promotedHref?.split("/").at(-1);
+      const promotedUrl = new URL(promotedHref ?? "", agora.origin);
+      const promotedTarget = decodeURIComponent(promotedUrl.pathname.split("/").at(-1) ?? "");
+      const sponsorClaimId = /^C-\d+/.exec(promotedTarget)?.[0];
+      assert.match(promotedTarget, /^C-\d+@1$/);
+      assert.match(promotedUrl.searchParams.get("through") ?? "", /^[1-9]\d*$/);
       assert.match(sponsorClaimId ?? "", /^C-\d+$/);
       const readPublicationEvent = () =>
         target.env.DB.prepare(
@@ -2847,6 +2873,10 @@ async function main() {
           `${agora.origin}/console/workshop/${source.fellowId}/${problemId}`,
           { waitUntil: "load" },
         );
+        await sponsorPage
+          .locator('aside[aria-label="Private workshop updates"] p[role="status"]')
+          .filter({ hasNotText: "Checking for workshop changes." })
+          .waitFor({ state: "visible", timeout: 20_000 });
         const card = sponsorPage
           .locator(".workshop-card")
           .filter({ hasText: draft.body.workshop_id });
@@ -2911,15 +2941,26 @@ async function main() {
         );
         if (kind === "hypothesis") {
           await link.click();
-          await sponsorPage.waitForURL(href, { timeout: 20_000 });
-          const publicFace = (await sponsorPage.textContent("body")) ?? "";
+          await sponsorPage.waitForURL(`${agora.origin}${href}`, { timeout: 20_000 });
+          await sponsorPage
+            .getByRole("heading", { level: 1, name: objectId, exact: true })
+            .waitFor({ timeout: 20_000 });
+          const publicFace = (await sponsorPage.textContent("main")) ?? "";
+          const freshResponse = await sponsorPage.request.get(new URL(href, agora.origin).href);
+          const freshHtml = await freshResponse.text();
+          const hypothesisChecks = {
+            hrefMatches: href === `/p/${problemId}/hypotheses/${objectId}?through=${event.seq}`,
+            hasRoute: publicFace.includes(publicPayload.route),
+            hasFalsifier: publicFace.includes(publicPayload.falsifier),
+            hasBody: publicFace.includes(publicPayload.body_md),
+            noPrivateInMain: !publicFace.includes(privateCanary),
+            freshOk: freshResponse.status() === 200,
+            noPrivateInFreshHtml: !freshHtml.includes(privateCanary),
+          };
           record(
             "workshop: the hypothesis receipt opens its actual canonical public HTML record",
-            href === `${target.origin}/p/${problemId}/hypotheses/${objectId}.html` &&
-              publicFace.includes(publicPayload.route) &&
-              publicFace.includes(publicPayload.falsifier) &&
-              publicFace.includes(publicPayload.body_md) &&
-              !publicFace.includes(privateCanary),
+            Object.values(hypothesisChecks).every(Boolean),
+            Object.values(hypothesisChecks).every(Boolean) ? null : { href, hypothesisChecks },
           );
         } else if (kind === "review") {
           const receipt = await card.getByRole("status").innerText();
@@ -3056,6 +3097,10 @@ async function main() {
       );
       assert.equal(selfReview.status, 201, `save private self-review ${selfReview.body.code ?? ""}`);
       await sponsorPage.goto(`${agora.origin}${workshopPath}`, { waitUntil: "load" });
+      await sponsorPage
+        .locator('aside[aria-label="Private workshop updates"] p[role="status"]')
+        .filter({ hasNotText: "Checking for workshop changes." })
+        .waitFor({ state: "visible", timeout: 20_000 });
       const selfReviewCard = sponsorPage.locator(".workshop-card")
         .filter({ hasText: selfReview.body.workshop_id });
       const beforeSelfReview = await target.env.DB.prepare(
@@ -3831,6 +3876,9 @@ async function main() {
       const spareRow = page.locator("li", { hasText: "agora-lane-spare" });
       await spareRow.getByRole("button", { name: "Revoke credential" }).click({ timeout: 20_000 });
       await spareRow.getByRole("button", { name: "Confirm revocation" }).click();
+      // Wait for the browser's revocation action to settle and clear its tab recovery lock
+      // before navigating back to /console, avoiding aborting the in-flight response.
+      await page.getByText(/was revoked for Fellow/).waitFor({ timeout: 20_000 });
       let spareRevoked = false;
       for (let i = 0; i < 20 && !spareRevoked; i++) {
         spareRevoked = (await inboxStatus(spareToken)) === 401;

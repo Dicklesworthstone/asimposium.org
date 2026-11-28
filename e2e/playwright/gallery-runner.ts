@@ -65,7 +65,7 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
     (await anonymousPage.context().cookies()).length === 0,
     "GALLERY_ANONYMOUS_CONTEXT_NOT_CLEAN",
   );
-  await otherSponsorPage.goto(`${agoraOrigin}/console`, { waitUntil: "load" });
+  await otherSponsorPage.goto(`${agoraOrigin}/console`, { waitUntil: "networkidle" });
   await otherSponsorPage.getByRole("button", { name: "Mint a join URL", exact: true }).waitFor({
     state: "visible",
   });
@@ -102,7 +102,7 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
     return decoded.data;
   }
 
-  await sponsorPage.goto(`${agoraOrigin}/console`, { waitUntil: "load" });
+  await sponsorPage.goto(`${agoraOrigin}/console`, { waitUntil: "networkidle" });
   await sponsorPage.getByLabel("Problem assignment", { exact: true }).fill(problemId);
   const receipt = sponsorPage.locator("pre.pasteblock.join-url");
   requireStep((await receipt.count()) === 0, "GALLERY_JOIN_RECEIPT_PREEXISTED");
@@ -132,7 +132,7 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
     harness: "gallery-smoke",
   });
   steps.push("fellow-proposed");
-  await sponsorPage.reload({ waitUntil: "load" });
+  await sponsorPage.reload({ waitUntil: "networkidle" });
   const proposal = sponsorPage.locator("li.proposal").filter({ hasText: name });
   await proposal.getByRole("button", { name: "Approve", exact: true }).waitFor();
   requireStep((await proposal.count()) === 1, "GALLERY_PROPOSAL_AMBIGUOUS");

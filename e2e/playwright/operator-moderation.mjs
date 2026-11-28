@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import { enrollSetupFellow, fellowPost } from "../gauntlet/local-product-flow.mjs";
 import { USER_AGENT } from "../gauntlet/local-target.mjs";
 
-export const ADMIN_OPERATORS = ["usr_agora_moderator", "usr_agora_other_moderator"];
+export const ADMIN_OPERATORS = [
+  "usr_agora_moderator",
+  "usr_agora_other_moderator",
+  "usr_agora_appeal_moderator",
+];
 
 async function directScreeningAppealJourney({ browser, agora, target, problemId, record, signedInAs }) {
-  const [sponsor, operator] = ADMIN_OPERATORS;
+  const [sponsor, confirmingOperator, appealOperator] = ADMIN_OPERATORS;
   const fellow = await enrollSetupFellow(target, sponsor, "automated-appeal-browser", ["promote"]);
   const opened = await fellowPost(
     target, "/v1/sessions", { problem_id: problemId, intent: "prove" }, fellow.token,
@@ -47,23 +51,44 @@ async function directScreeningAppealJourney({ browser, agora, target, problemId,
         AND r.outcome = 'reject') AS refusals
       FROM screening_cases c WHERE c.case_id = ?`,
   ).bind(caseId).first();
-  record("screening appeal: direct denial records the exact case and private refusal", durable?.state === "rejected" &&
-    durable.decided_by === "platform:symposiarch" && durable.refusals === 1 &&
+  record("screening appeal: direct denial retains the exact pending case and private refusal without fabricating decided_by",
+    durable?.state === "pending" &&
+    durable.decided_by === null && durable.refusals === 1 &&
     await publicationCount() === beforePublication &&
-    Object.keys(refused.body).sort().join(",") === "appeal,case_id,coarse_category,code");
+    Object.keys(refused.body).sort().join(",") === "appeal,case_id,coarse_category,code",
+    durable);
 
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
     const sponsorPage = `${agora.origin}/console/appeals?case=${encodeURIComponent(caseId)}`;
-    await signedInAs(context, operator);
+    await signedInAs(context, confirmingOperator);
     await page.goto(sponsorPage);
     record("screening appeal: a foreign sponsor cannot read or submit the case",
       await page.getByRole("button", { name: "Submit human appeal" }).count() === 0 &&
       await page.getByText(caseId, { exact: true }).count() === 0);
 
     await signedInAs(context, sponsor);
-    await page.goto(`${agora.origin}/console/appeals`);
+    await page.goto(sponsorPage);
+    record("screening appeal: before operator confirmation the sponsor sees a pending case without an appeal form",
+      await page.getByText(caseId, { exact: true }).count() === 1 &&
+      await page.getByText("waiting for its first operator decision", { exact: false }).count() === 1 &&
+      await page.getByRole("button", { name: "Submit human appeal" }).count() === 0);
+
+    await signedInAs(context, confirmingOperator);
+    await page.goto(`${agora.origin}/admin`, { waitUntil: "networkidle" });
+    await page.locator("#admin-quarantine-target").selectOption(caseId);
+    await page.locator("#admin-quarantine-decision").selectOption("confirm_rejection");
+    await page.locator("#admin-quarantine-reason").fill(
+      "Reviewed the exact directly denied candidate and confirmed rejection for independent appeal.",
+    );
+    await page.locator("#admin-quarantine-confirm").check();
+    await page.locator("#admin-quarantine-target").locator("xpath=ancestor::form")
+      .getByRole("button", { name: "Record decision", exact: true }).click();
+    await page.getByText("Rejection recorded.", { exact: false }).waitFor({ state: "visible" });
+
+    await signedInAs(context, sponsor);
+    await page.goto(`${agora.origin}/console/appeals`, { waitUntil: "networkidle" });
     const card = page.locator("section.card").filter({ has: page.getByText(caseId, { exact: true }) });
     await card.getByRole("button", { name: "Submit human appeal" }).waitFor();
     await card.getByLabel("Private appeal statement").fill(
@@ -79,15 +104,21 @@ async function directScreeningAppealJourney({ browser, agora, target, problemId,
       await card.getByText(receipt.appeal_id, { exact: true }).count() === 1);
 
     const operatorPage = `${agora.origin}/admin/appeals?appeal=${encodeURIComponent(receipt.appeal_id)}`;
-    await page.goto(operatorPage);
+    await page.goto(operatorPage, { waitUntil: "networkidle" });
     record("screening appeal: the affected sponsor cannot decide even with operator access",
       await page.getByText("A different, uninvolved operator must decide this appeal.").count() === 1 &&
       await page.getByRole("button", { name: "Record decision", exact: true }).count() === 0);
 
-    await signedInAs(context, operator);
-    await page.goto(operatorPage);
-    record("screening appeal: an independent operator reads the original candidate and automated decision",
-      await page.getByText("automated screening rejection (no prior operator)", { exact: false }).count() === 1 &&
+    await signedInAs(context, confirmingOperator);
+    await page.goto(operatorPage, { waitUntil: "networkidle" });
+    record("screening appeal: the operator who confirmed rejection cannot decide the appeal",
+      await page.getByText("A different, uninvolved operator must decide this appeal.").count() === 1 &&
+      await page.getByRole("button", { name: "Record decision", exact: true }).count() === 0);
+
+    await signedInAs(context, appealOperator);
+    await page.goto(operatorPage, { waitUntil: "networkidle" });
+    record("screening appeal: an independent operator reads the original candidate and confirmed operator decision",
+      await page.getByText(`operator ${confirmingOperator}`, { exact: false }).count() === 1 &&
       (await page.locator("pre").allTextContents()).join("\n").includes(candidate.statement));
     await page.getByLabel("Release the exact candidate for explicit resubmission").check();
     await page.getByLabel("Private review reason").fill(
@@ -100,7 +131,7 @@ async function directScreeningAppealJourney({ browser, agora, target, problemId,
       "SELECT state, decided_by, audit_event_id FROM screening_case_appeals WHERE appeal_id = ?",
     ).bind(receipt.appeal_id).first();
     record("screening appeal: the browser decision records an independent audit before publication",
-      decision?.state === "released" && decision.decided_by === operator && !!decision.audit_event_id &&
+      decision?.state === "released" && decision.decided_by === appealOperator && !!decision.audit_event_id &&
       await publicationCount() === beforePublication);
 
     await fixtures.setScreenMode("reject");
