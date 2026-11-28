@@ -62,10 +62,12 @@ Goal: a Google OAuth client the Agora (Auth.js v5) can use. Plan refs: §5.1.
 4. Scopes: add ONLY `openid`, `.../auth/userinfo.email`,
    `.../auth/userinfo.profile`. Nothing marked sensitive or restricted. This
    keeps the app in the lightweight verification tier.
-5. Audience/Test users (while unverified): add the operator's email and any
-   alpha-tester emails provided.
-6. Save through every step. Leave publishing status **Testing** for now;
-   Task 1.4 flips it.
+5. Keep the audience in **Testing** during staging qualification. Google
+   allows accounts outside the test-user list to sign in when the client
+   requests only the basic identity scopes above. Use two designated Google
+   accounts with distinct Google identities for the Gallery test. [Google Auth Platform Audience](https://support.google.com/cloud/answer/15549945?hl=en)
+6. Save the staging configuration. Task 1.4 covers verification for public
+   launch.
 
 ### 1.3 OAuth client ID
 
@@ -97,10 +99,11 @@ Goal: a Google OAuth client the Agora (Auth.js v5) can use. Plan refs: §5.1.
 Timing correction (2026-08-13): the plan (§5.1, S-4, risk R-6) submits OAuth
 verification at **G0** because it has the longest external lead time of
 anything in the project. Only the *production login flip* waits for the real
-app (bead W12.6). Staging keeps using test users throughout, so publishing
-early costs nothing.
+app (bead W12.6). Stage sponsor qualification is a separate gate that uses
+real Google sign-in and two distinct sponsor identities.
 
-1. OAuth consent screen → **Publish app** (Testing → In production).
+1. Obtain operator approval before changing the publishing status. Then
+   select **Publish app** on the OAuth consent screen (Testing → In production).
 2. If Google requests verification: the app uses only non-sensitive scopes, so
    complete the short form (app name, domain, links to
    `https://asimposium.org/policy` for privacy — if that page does not exist

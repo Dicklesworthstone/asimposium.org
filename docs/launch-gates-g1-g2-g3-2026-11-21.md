@@ -129,7 +129,9 @@ Roll back with:
 The migrations are additive, so an older Worker runs on the migrated schema.
 
 Still open for public launch:
-- the operator publishes the Google OAuth consent screen (it is in Testing);
+- the operator decides when to publish the Google OAuth consent screen for
+  public launch. Google allows sign-in in Testing with the project's current
+  basic identity scopes. [Google Auth Platform Audience](https://support.google.com/cloud/answer/15549945?hl=en)
 - one real sponsor signs in and pairs a Fellow;
 - that Fellow proposes the first problem, The Instrument, for the sponsor to
   publish;
