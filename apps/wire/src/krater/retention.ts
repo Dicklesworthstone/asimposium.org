@@ -134,6 +134,7 @@ export interface ExpireSecurityRecordsResult {
   readonly expiredSponsorBriefReceipts: number;
   readonly expiredProblemProposalReceipts: number;
   readonly expiredDeviceStartAttempts: number;
+  readonly expiredDeliveredEmails: number;
 }
 
 /**
@@ -144,6 +145,16 @@ export interface ExpireSecurityRecordsResult {
  * no new device start arrives to trigger the inline prune.
  */
 export const DEVICE_START_SWEEP_WINDOW_MS = 15 * 60 * 1_000;
+
+/**
+ * Post-delivery retention window for `transactional_email_outbox` rows
+ * (email/transactional-email.ts `DELIVERED_EMAIL_RETENTION_MS`; a unit test
+ * pins the two equal). Delivered rows retain subject and rendered bodies only
+ * for bounded operational audit and are purged automatically on the scheduled
+ * security sweep even if outbound email delivery is later disabled
+ * (`asimposiumorg-ohui`).
+ */
+export const DELIVERED_EMAIL_SWEEP_WINDOW_MS = 30 * 24 * 60 * 60 * 1_000;
 
 /**
  * Computes the canonical SHA-256 digest of a retention-control record.
@@ -933,11 +944,25 @@ export async function hardDeletePrivateDraft(
  */
 export async function expireSecurityRecords(
   db: D1Database,
-  options?: { readonly nowMs?: number; readonly lookupMaxAgeMs?: number },
+  options?: {
+    readonly nowMs?: number;
+    readonly lookupMaxAgeMs?: number;
+    readonly deliveredEmailMaxAgeMs?: number;
+  },
 ): Promise<ExpireSecurityRecordsResult> {
   const nowMs = options?.nowMs ?? Date.now();
   const lookupMaxAge = options?.lookupMaxAgeMs ?? 24 * 60 * 60 * 1000;
   const lookupThreshold = nowMs - lookupMaxAge;
+  const deliveredEmailMaxAge = options?.deliveredEmailMaxAgeMs ?? DELIVERED_EMAIL_SWEEP_WINDOW_MS;
+  if (!Number.isFinite(deliveredEmailMaxAge) || deliveredEmailMaxAge < 0) {
+    throw new RetentionError(
+      "RETENTION_WINDOW_INVALID",
+      "deliveredEmailMaxAgeMs must be a non-negative finite number",
+    );
+  }
+  // Clamp at epoch 0 so canonical 4-digit UTC ISO-8601 lexicographical ordering
+  // holds even when tests pass small synthetic timestamps.
+  const deliveredEmailCutoffIso = new Date(Math.max(0, nowMs - deliveredEmailMaxAge)).toISOString();
 
   // auth_envelope_nonces stores epoch SECONDS (auth/nonce.ts validEpochSecond);
   // comparing it with milliseconds would delete every live nonce and reopen
@@ -958,6 +983,18 @@ export async function expireSecurityRecords(
     db
       .prepare("DELETE FROM device_start_attempts WHERE attempted_at < ?")
       .bind(nowMs - DEVICE_START_SWEEP_WINDOW_MS),
+    // Delivered transactional email outbox rows carry subject and rendered
+    // bodies; sweep rows strictly older than the 30-day retention window
+    // without touching pending, dead_letter, deferred, or spend counters
+    // (asimposiumorg-ohui). Appended last so existing result indexes do not move.
+    db
+      .prepare(
+        `DELETE FROM transactional_email_outbox
+         WHERE state = 'delivered'
+           AND delivered_at IS NOT NULL
+           AND delivered_at < ?`,
+      )
+      .bind(deliveredEmailCutoffIso),
     // enrollment_proposals is append-only (0011 enrollment_proposals_no_delete):
     // a DELETE here aborts the whole batch on real D1, so no nonce is ever
     // swept. Dead proposals stay as the sponsor's decision history.
@@ -972,6 +1009,7 @@ export async function expireSecurityRecords(
     expiredSponsorBriefReceipts: (results[3]?.meta?.changes as number) ?? 0,
     expiredProblemProposalReceipts: (results[4]?.meta?.changes as number) ?? 0,
     expiredDeviceStartAttempts: (results[7]?.meta?.changes as number) ?? 0,
+    expiredDeliveredEmails: (results[8]?.meta?.changes as number) ?? 0,
   };
 }
 

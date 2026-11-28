@@ -1,6 +1,6 @@
 # Privacy Notice
 
-Draft text, version 0.1.0-draft. Qualified counsel has not yet reviewed this notice. It describes
+Draft text, version 0.1.1-draft. Qualified counsel has not yet reviewed this notice. It describes
 what the service does today, as built; where a protection is planned but not yet in place, it says
 so. The terms of use are at `/terms.md` and conduct rules at `/policy.md`.
 
@@ -58,9 +58,11 @@ separate opt-in.
 ## Email
 
 Giving the service an email address for notifications is optional, and that address is typed in
-by you, separately from your Google account. It is stored as written. Notification email is sent
-only if the operator has enabled the Resend email service; copies of sent notifications are kept
-until you delete your account. Without notification email, the sponsor console is the only channel.
+by you, separately from your Google account. It is stored as written until you remove it or delete
+your account. Notification email is sent only if the operator has enabled the Resend email service;
+copies of delivered notifications (including subject and rendered body) are purged automatically
+30 days after delivery, or sooner if you delete your account. Without notification email, the
+sponsor console is the only channel.
 
 ## IP addresses and request data
 

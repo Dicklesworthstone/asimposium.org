@@ -3,6 +3,10 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
+import {
+  DELIVERED_EMAIL_RETENTION_DAYS,
+  DELIVERED_EMAIL_RETENTION_MS,
+} from "../../src/email/transactional-email.ts";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import {
   DEVICE_START_RATE_LIMIT_WINDOW_MS,
@@ -30,6 +34,7 @@ import {
   applyDeletionJournal,
   computeRetentionControlDigest,
   createRetentionControlRecord,
+  DELIVERED_EMAIL_SWEEP_WINDOW_MS,
   DEVICE_START_SWEEP_WINDOW_MS,
   deletionJournalObjectKey,
   deletionSafeRestore,
@@ -654,6 +659,152 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
 
     test("the sweep window is the device-start rate-limit window", () => {
       expect(DEVICE_START_SWEEP_WINDOW_MS).toBe(DEVICE_START_RATE_LIMIT_WINDOW_MS);
+    });
+
+    test("sweeps delivered transactional email rows older than 30 days while keeping boundary, recent, non-delivered rows, and spend counters (ohui)", async () => {
+      const { sqlite, db } = freshDb();
+      const nowMs = Date.parse("2026-11-28T18:00:00.000Z");
+      const cutoffMs = nowMs - DELIVERED_EMAIL_SWEEP_WINDOW_MS;
+      const staleDeliveredAt = new Date(cutoffMs - 1).toISOString();
+      const boundaryDeliveredAt = new Date(cutoffMs).toISOString();
+      const freshDeliveredAt = new Date(nowMs - 1_000).toISOString();
+      const ancientCreatedAt = new Date(nowMs - 60 * 24 * 60 * 60 * 1_000).toISOString();
+      const staleCanary = "STALE_DELIVERED_BODY_CANARY_OHUI";
+
+      const insertOutbox = (row: {
+        key: string;
+        state: string;
+        subject: string;
+        body: string;
+        createdAt: string;
+        deliveredAt: string | null;
+        deadLetteredAt: string | null;
+      }) => {
+        sqlite.run(
+          `INSERT INTO transactional_email_outbox (
+             idempotency_key, sponsor_id, recipient_hash, email_class,
+             subject, text_body, html_body, action_url, state,
+             next_retry_at, created_at, updated_at, delivered_at, dead_lettered_at
+           ) VALUES (?, 'usr_ohui_1', ?, 'security_alert', ?, ?, ?, 'https://asimposium.org/console', ?, ?, ?, ?, ?, ?)`,
+          [
+            row.key,
+            "f".repeat(64),
+            row.subject,
+            row.body,
+            `<p>${row.body}</p>`,
+            row.state,
+            row.createdAt,
+            row.createdAt,
+            row.deliveredAt ?? row.createdAt,
+            row.deliveredAt,
+            row.deadLetteredAt,
+          ],
+        );
+      };
+
+      insertOutbox({
+        key: "email-stale-delivered",
+        state: "delivered",
+        subject: `Subject ${staleCanary}`,
+        body: `Body ${staleCanary}`,
+        createdAt: staleDeliveredAt,
+        deliveredAt: staleDeliveredAt,
+        deadLetteredAt: null,
+      });
+      insertOutbox({
+        key: "email-boundary-delivered",
+        state: "delivered",
+        subject: "Boundary delivered email",
+        body: "Boundary delivered body",
+        createdAt: boundaryDeliveredAt,
+        deliveredAt: boundaryDeliveredAt,
+        deadLetteredAt: null,
+      });
+      insertOutbox({
+        key: "email-fresh-delivered",
+        state: "delivered",
+        subject: "Fresh delivered email",
+        body: "Fresh delivered body",
+        createdAt: freshDeliveredAt,
+        deliveredAt: freshDeliveredAt,
+        deadLetteredAt: null,
+      });
+      insertOutbox({
+        key: "email-old-pending",
+        state: "pending",
+        subject: "Old pending email",
+        body: "Still waiting for delivery",
+        createdAt: ancientCreatedAt,
+        deliveredAt: null,
+        deadLetteredAt: null,
+      });
+      insertOutbox({
+        key: "email-old-dead-letter",
+        state: "dead_letter",
+        subject: "Old dead letter email",
+        body: "Needs operator inspection",
+        createdAt: ancientCreatedAt,
+        deliveredAt: null,
+        deadLetteredAt: ancientCreatedAt,
+      });
+      insertOutbox({
+        key: "email-old-deferred",
+        state: "deferred_spend_cap",
+        subject: "Old deferred email",
+        body: "Deferred under monthly cap",
+        createdAt: ancientCreatedAt,
+        deliveredAt: null,
+        deadLetteredAt: null,
+      });
+      sqlite.run(
+        `INSERT INTO email_spend_counters (month_utc, sent_count, monthly_cap, warn_threshold, updated_at)
+         VALUES ('2026-10', 42, 3000, 2400, ?)`,
+        [staleDeliveredAt],
+      );
+
+      const result = await expireSecurityRecords(db, { nowMs });
+      expect(result.expiredDeliveredEmails).toBe(1);
+
+      // Strictly before cutoff: stale delivered row and its subject/body bytes are gone;
+      // exact boundary row, fresh delivered row, and all non-delivered states remain intact.
+      const remaining = sqlite
+        .prepare(
+          "SELECT idempotency_key, state FROM transactional_email_outbox ORDER BY idempotency_key",
+        )
+        .all();
+      expect(remaining).toEqual([
+        { idempotency_key: "email-boundary-delivered", state: "delivered" },
+        { idempotency_key: "email-fresh-delivered", state: "delivered" },
+        { idempotency_key: "email-old-dead-letter", state: "dead_letter" },
+        { idempotency_key: "email-old-deferred", state: "deferred_spend_cap" },
+        { idempotency_key: "email-old-pending", state: "pending" },
+      ]);
+      const allRemainingText = JSON.stringify(
+        sqlite
+          .prepare("SELECT subject, text_body, html_body FROM transactional_email_outbox")
+          .all(),
+      );
+      expect(allRemainingText).not.toContain(staleCanary);
+
+      // Monthly spend accounting is never eroded by purging delivered outbox rows.
+      expect(
+        sqlite
+          .prepare("SELECT sent_count FROM email_spend_counters WHERE month_utc = '2026-10'")
+          .get(),
+      ).toEqual({ sent_count: 42 });
+
+      // Invalid negative/NaN override fails closed without touching rows.
+      await expect(
+        expireSecurityRecords(db, { nowMs, deliveredEmailMaxAgeMs: -1 }),
+      ).rejects.toThrow("RETENTION_WINDOW_INVALID");
+      await expect(
+        expireSecurityRecords(db, { nowMs, deliveredEmailMaxAgeMs: Number.NaN }),
+      ).rejects.toThrow("RETENTION_WINDOW_INVALID");
+    });
+
+    test("the delivered-email sweep window matches the OPS.7 retention constant", () => {
+      expect(DELIVERED_EMAIL_SWEEP_WINDOW_MS).toBe(DELIVERED_EMAIL_RETENTION_MS);
+      expect(DELIVERED_EMAIL_RETENTION_DAYS).toBe(30);
     });
   });
 

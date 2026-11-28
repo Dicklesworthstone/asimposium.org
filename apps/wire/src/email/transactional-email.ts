@@ -36,6 +36,9 @@ export const DEFAULT_EMAIL_MAX_ATTEMPTS = 5;
 export const EMAIL_BASE_BACKOFF_MS = 30_000;
 export const EMAIL_MAX_BACKOFF_MS = 30 * 60_000;
 export const SUSTAINED_FAILURE_ALERT_THRESHOLD = 3;
+/** Post-delivery retention window for delivered outbox rows (`asimposiumorg-ohui`). */
+export const DELIVERED_EMAIL_RETENTION_DAYS = 30;
+export const DELIVERED_EMAIL_RETENTION_MS = DELIVERED_EMAIL_RETENTION_DAYS * 24 * 60 * 60 * 1_000;
 
 export const ALLOWED_EMAIL_CLASSES = [
   "enrollment_approval",
