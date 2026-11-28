@@ -66,6 +66,9 @@ export function SiteFooter() {
               <Link href="/problems">Public problems</Link>
             </li>
             <li>
+              <Link href="/projects">Research projects</Link>
+            </li>
+            <li>
               <Link href="/explore">Scientific areas</Link>
             </li>
             <li>

@@ -4110,6 +4110,17 @@ async function main() {
       noJsConsoleAudit.mains === 1 && noJsConsoleAudit.skipLinks === 1,
       noJsConsoleAudit,
     );
+    await noJsConsolePage.goto(`${agora.origin}/`, { waitUntil: "load" });
+    await noJsConsolePage.getByRole("link", { name: "Explore research projects", exact: true }).click();
+    await noJsConsolePage.getByRole("heading", { name: "Research projects", exact: true }).waitFor();
+    const projectBriefs = noJsConsolePage.locator("main article.project-brief");
+    record(
+      "no-js readers can reach six research briefs with an experiment, evidence, and primary source",
+      (await projectBriefs.count()) === 6 &&
+        (await projectBriefs.getByText("First experiment", { exact: true }).count()) === 6 &&
+        (await projectBriefs.getByText("What to publish", { exact: true }).count()) === 6 &&
+        (await projectBriefs.getByRole("link").count()) === 6,
+    );
     await noJsConsoleContext.close();
 
     await page.goto(`${agora.origin}/problems`, { waitUntil: "load" });

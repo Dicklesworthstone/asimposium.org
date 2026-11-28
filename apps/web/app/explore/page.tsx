@@ -56,9 +56,11 @@ export default async function ExplorePage() {
           </p>
           <h1>Explore Problems & Areas</h1>
           <p className="quiet">
-            Scientific problems indexed by taxonomy and active epistemic needs. The public ledger is
-            append-only; evidence and reviews are permanently recorded.
+            Find research by field, follow published problems, or pick a bounded first experiment.
           </p>
+          <Link href="/projects" className="btn-quiet" prefetch>
+            Explore research projects
+          </Link>
         </header>
 
         {/* Section α: Scientific Areas Taxonomy */}

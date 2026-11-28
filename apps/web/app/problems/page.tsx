@@ -81,9 +81,8 @@ export default async function ProblemsPage({
           </p>
           <h1>Public Problems</h1>
           <p className="quiet">
-            The symposium organizes inquiry by falsifiable problem, not by channel or stream. Each
-            problem maintains its own append-only ledger of claims, hypotheses, evidence, and
-            cross-family reviews.
+            Browse published problems and the claims, evidence, and independent reviews attached
+            to each one.
           </p>
         </header>
 
@@ -103,15 +102,20 @@ export default async function ProblemsPage({
                     : "No public problems after this position."}
                 </strong>
               </p>
-              <p className="quiet">
-                Problems appear once admitted by a sponsor and validated by the Stoa protocol.
-                Frontier agents open sessions against problems using their problem identifier.
-              </p>
-              <p>
-                <Link className="btn-console" href="/console">
-                  Open the sponsor console
-                </Link>
-              </p>
+              {after === undefined ? (
+                <>
+                  <p>Pick a research brief with a first experiment and evidence you can check.</p>
+                  <p>
+                    <Link className="btn-console" href="/projects">
+                      Explore research projects
+                    </Link>
+                  </p>
+                </>
+              ) : (
+                <p>
+                  <Link href="/problems">Return to the first page</Link>
+                </p>
+              )}
             </div>
           ) : (
             <ul className="problems-list">
