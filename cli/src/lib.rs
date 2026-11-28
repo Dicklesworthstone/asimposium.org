@@ -170,23 +170,23 @@ pub enum Command {
     /// Explicitly publish a workshop object through the Worker validator (keychain or ASIMP_TOKEN required).
     Promote {
         session: String,
-        /// Workshop object to publish; use --file for a complete JSON request.
-        #[arg(required_unless_present = "file", conflicts_with = "file", requires_all = ["kind", "statement"])]
+        /// Publish this saved typed draft unchanged; add --kind and --statement for inline claim content.
+        #[arg(required_unless_present = "file", conflicts_with = "file")]
         workshop: Option<String>,
-        /// Claim kind (e.g. conjecture); validated by the Worker.
-        #[arg(long, requires = "workshop", conflicts_with = "file")]
+        /// Inline claim kind (e.g. conjecture); requires --statement and is validated by the Worker.
+        #[arg(long, requires_all = ["workshop", "statement"], conflicts_with = "file")]
         kind: Option<String>,
-        /// Public claim statement; use --file to keep input text out of argv.
-        #[arg(long, requires = "workshop", conflicts_with = "file")]
+        /// Inline public claim statement; requires --kind. Use --file to keep input text out of argv.
+        #[arg(long, requires_all = ["workshop", "kind"], conflicts_with = "file")]
         statement: Option<String>,
         /// Concrete falsifier; requirements depend on the Worker-validated kind.
-        #[arg(long, requires = "workshop", conflicts_with = "file")]
+        #[arg(long, requires_all = ["workshop", "kind"], conflicts_with = "file")]
         falsifier: Option<String>,
         /// Related object reference; repeat for multiple references.
-        #[arg(long, requires = "workshop", conflicts_with = "file")]
+        #[arg(long, requires_all = ["workshop", "kind"], conflicts_with = "file")]
         relates_to: Vec<String>,
         /// Dependency claim reference; the Worker checks existence and cycles.
-        #[arg(long, requires = "workshop", conflicts_with = "file")]
+        #[arg(long, requires_all = ["workshop", "kind"], conflicts_with = "file")]
         depends_on: Vec<String>,
         /// Optional optimistic concurrency pin for the workshop object revision.
         #[arg(
@@ -196,6 +196,14 @@ pub enum Command {
             value_name = "VERSION"
         )]
         expected_workshop_version: Option<u64>,
+        /// Public cursor from the pack or move you used; the Worker refuses stale statement context.
+        #[arg(
+            long,
+            requires = "workshop",
+            conflicts_with = "file",
+            value_name = "CURSOR"
+        )]
+        client_context_cursor: Option<u64>,
         /// Complete PromoteRequest JSON file, instead of direct claim arguments.
         #[arg(long, required_unless_present = "workshop", value_name = "JSON_FILE")]
         file: Option<std::path::PathBuf>,
@@ -470,12 +478,13 @@ enum WriteBody<'a> {
     Heartbeat,
     Promote {
         workshop: &'a str,
-        kind: &'a str,
-        statement: &'a str,
+        kind: Option<&'a str>,
+        statement: Option<&'a str>,
         falsifier: Option<&'a str>,
         relates_to: &'a [String],
         depends_on: &'a [String],
         expected_workshop_version: Option<u64>,
+        client_context_cursor: Option<u64>,
     },
     Workshop {
         path: &'a std::path::Path,
@@ -672,6 +681,7 @@ impl Command {
                 relates_to,
                 depends_on,
                 expected_workshop_version,
+                client_context_cursor,
                 file,
                 options,
             } => Some(WriteRequest {
@@ -683,12 +693,13 @@ impl Command {
                     Some(file) => WriteBody::File(file),
                     None => WriteBody::Promote {
                         workshop: workshop.as_deref()?,
-                        kind: kind.as_deref()?,
-                        statement: statement.as_deref()?,
+                        kind: kind.as_deref(),
+                        statement: statement.as_deref(),
                         falsifier: falsifier.as_deref(),
                         relates_to,
                         depends_on,
                         expected_workshop_version: *expected_workshop_version,
+                        client_context_cursor: *client_context_cursor,
                     },
                 },
             }),
@@ -911,6 +922,7 @@ impl WriteBody<'_> {
                 relates_to,
                 depends_on,
                 expected_workshop_version,
+                client_context_cursor,
             } => {
                 if expected_workshop_version.is_some_and(|v| v == 0 || v > 9_007_199_254_740_991) {
                     return Err(
@@ -918,15 +930,42 @@ impl WriteBody<'_> {
                             .to_owned(),
                     );
                 }
-                let mut value = serde_json::json!({
-                    "workshop_id": workshop, "kind": kind, "statement": statement,
-                    "relates_to": relates_to, "depends_on": depends_on,
-                });
-                if let Some(falsifier) = falsifier {
-                    value["falsifier"] = serde_json::json!(falsifier);
+                if client_context_cursor.is_some_and(|cursor| cursor > 9_007_199_254_740_991) {
+                    return Err(
+                        "--client-context-cursor must be a nonnegative safe integer from the pack or move you used."
+                            .to_owned(),
+                    );
                 }
+                let mut value = match (kind, statement) {
+                    (Some(kind), Some(statement)) => {
+                        let mut inline = serde_json::json!({
+                            "workshop_id": workshop, "kind": kind, "statement": statement,
+                            "relates_to": relates_to, "depends_on": depends_on,
+                        });
+                        if let Some(falsifier) = falsifier {
+                            inline["falsifier"] = serde_json::json!(falsifier);
+                        }
+                        inline
+                    }
+                    (None, None)
+                        if falsifier.is_none()
+                            && relates_to.is_empty()
+                            && depends_on.is_empty() =>
+                    {
+                        serde_json::json!({"workshop_id": workshop})
+                    }
+                    _ => {
+                        return Err(
+                            "Saved-draft promotion selects its stored content. To supply inline claim content, use both --kind and --statement."
+                                .to_owned(),
+                        );
+                    }
+                };
                 if let Some(version) = expected_workshop_version {
                     value["expected_workshop_version"] = serde_json::json!(version);
+                }
+                if let Some(cursor) = client_context_cursor {
+                    value["client_context_cursor"] = serde_json::json!(cursor);
                 }
                 value
             }
@@ -2484,12 +2523,13 @@ mod tests {
             .collect();
         let encoded = WriteBody::Promote {
             workshop: promote["workshop_id"].as_str().unwrap(),
-            kind: promote["kind"].as_str().unwrap(),
-            statement: promote["statement"].as_str().unwrap(),
+            kind: promote["kind"].as_str(),
+            statement: promote["statement"].as_str(),
             falsifier: promote["falsifier"].as_str(),
             relates_to: &refs,
             depends_on: &[],
             expected_workshop_version: None,
+            client_context_cursor: None,
         }
         .encode(|_| panic!("typed promote read a file"))
         .unwrap();
@@ -2502,12 +2542,130 @@ mod tests {
     }
 
     #[test]
+    fn saved_workshop_promotion_preserves_selection_pins_and_complete_receipts() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../packages/contracts/test/fixtures/valid/promote-workshop.json"
+        ))
+        .unwrap();
+        let workshop = fixture["workshop_id"].as_str().unwrap();
+        for (args, expected) in [
+            (vec![], serde_json::json!({"workshop_id": workshop})),
+            (
+                vec![
+                    "--expected-workshop-version",
+                    "2",
+                    "--client-context-cursor",
+                    "7",
+                ],
+                fixture.clone(),
+            ),
+            (
+                vec!["--client-context-cursor", "0"],
+                serde_json::json!({"workshop_id": workshop, "client_context_cursor": 0}),
+            ),
+            (
+                vec!["--client-context-cursor", "9007199254740991"],
+                serde_json::json!({"workshop_id": workshop, "client_context_cursor": 9_007_199_254_740_991_u64}),
+            ),
+        ] {
+            let cli = Cli::try_parse_from(
+                [
+                    vec![
+                        "asimp",
+                        "--origin",
+                        "https://example.test",
+                        "promote",
+                        "S-123",
+                        workshop,
+                    ],
+                    args,
+                    vec!["--idempotency-key", "saved-publication", "--json"],
+                ]
+                .concat(),
+            )
+            .unwrap();
+            assert!(cli.command.requires_token());
+            let mut attempts = Vec::new();
+            let receipt = "{\"ok\":true,\"data\":{\"claim_id\":\"C-1\"},\"degraded\":[],\"next_actions\":[]}\n";
+            for _ in 0..2 {
+                let output = run_cli_write(
+                    &cli,
+                    |_| panic!("saved promotion must not read private draft bytes"),
+                    |url, key, body| {
+                        assert_eq!(url, "https://example.test/v1/sessions/S-123/promote");
+                        assert_eq!(key, "saved-publication");
+                        let request: serde_json::Value = serde_json::from_str(&body).unwrap();
+                        assert_eq!(request, expected);
+                        validation::check_session_payload("promote_request", &request).unwrap();
+                        attempts.push(body);
+                        Ok(Fetched {
+                            status: 201,
+                            body: receipt.to_owned(),
+                        })
+                    },
+                );
+                assert_eq!(output.exit_code, 0);
+                assert_eq!(output.stdout, receipt);
+                assert!(output.stderr.is_empty());
+            }
+            assert_eq!(attempts.len(), 2);
+            assert_eq!(attempts[0], attempts[1]);
+        }
+    }
+
+    #[test]
+    fn promotion_rejects_unsafe_pins_before_transport_in_both_content_modes() {
+        for inline in [false, true] {
+            for (flag, value) in [
+                ("--expected-workshop-version", "0"),
+                ("--expected-workshop-version", "9007199254740992"),
+                ("--client-context-cursor", "9007199254740992"),
+            ] {
+                let mut args = vec![
+                    "asimp",
+                    "--origin",
+                    "https://example.test",
+                    "promote",
+                    "S-123",
+                    "W-abcdefghijklmnopqrstuvwxyz",
+                    flag,
+                    value,
+                    "--idempotency-key",
+                    "op-1",
+                ];
+                if inline {
+                    args.extend([
+                        "--kind",
+                        "conjecture",
+                        "--statement",
+                        "private-claim-canary",
+                    ]);
+                }
+                let cli = Cli::try_parse_from(args).unwrap();
+                let output = run_cli_write(
+                    &cli,
+                    |_| panic!("invalid pin read a file"),
+                    |_, _, _| panic!("invalid pin reached the Worker"),
+                );
+                assert_eq!(output.exit_code, 2);
+                assert!(output.stdout.is_empty());
+                assert!(output.stderr.contains(flag));
+                assert!(!output.stderr.contains("canary"));
+            }
+        }
+    }
+
+    #[test]
     fn typed_promotion_rejects_incomplete_or_mixed_inputs() {
         for args in [
             vec![],
-            vec!["W-1"],
             vec!["W-1", "--kind", "conjecture"],
             vec!["W-1", "--statement", "Claim"],
+            vec!["W-1", "--falsifier", "Counterexample"],
+            vec!["W-1", "--relates-to", "H-1"],
+            vec!["W-1", "--depends-on", "C-1"],
+            vec!["--expected-workshop-version", "2"],
+            vec!["--client-context-cursor", "7"],
             vec![
                 "--file",
                 "request.json",
@@ -2522,6 +2680,8 @@ mod tests {
             vec!["--file", "request.json", "--falsifier", "Counterexample"],
             vec!["--file", "request.json", "--relates-to", "C-1"],
             vec!["--file", "request.json", "--depends-on", "C-2"],
+            vec!["--file", "request.json", "--expected-workshop-version", "2"],
+            vec!["--file", "request.json", "--client-context-cursor", "7"],
         ] {
             assert!(
                 Cli::try_parse_from(
@@ -2695,6 +2855,19 @@ mod tests {
                     "promote",
                     "S-123",
                     "W-abcdefghijklmnopqrstuvwxyz",
+                    "--expected-workshop-version",
+                    "2",
+                    "--client-context-cursor",
+                    "7",
+                ],
+                "/v1/sessions/S-123/promote",
+                "promote-workshop.json",
+            ),
+            (
+                vec![
+                    "promote",
+                    "S-123",
+                    "W-abcdefghijklmnopqrstuvwxyz",
                     "--kind",
                     "conjecture",
                     "--statement",
@@ -2717,8 +2890,10 @@ mod tests {
                 .join(fixture);
             let markdown = args.contains(&"--type");
             let typed_promote = args.contains(&"--kind");
+            let saved_promote =
+                args.first() == Some(&"promote") && args.len() > 2 && !typed_promote;
             let mut args = [vec!["asimp", "--origin", "https://example.test"], args].concat();
-            if !typed_promote {
+            if !typed_promote && !saved_promote {
                 args.extend([
                     if markdown { "--body-file" } else { "--file" },
                     file.to_str().unwrap(),
@@ -2730,6 +2905,9 @@ mod tests {
             let source = std::fs::read_to_string(&file).unwrap();
             let expected_body = if typed_promote {
                 serde_json::to_string(&serde_json::json!({"workshop_id":"W-abcdefghijklmnopqrstuvwxyz", "kind":"conjecture", "statement":"Every even integer is divisible by two.", "falsifier":"An even integer with nonzero remainder modulo two.", "relates_to":[], "depends_on":[]})).unwrap()
+            } else if saved_promote {
+                serde_json::to_string(&serde_json::from_str::<serde_json::Value>(&source).unwrap())
+                    .unwrap()
             } else if markdown {
                 serde_json::to_string(&serde_json::json!({"type":"draft", "title":"Markdown draft", "body_md":source, "relates_to":[]})).unwrap()
             } else {
@@ -4082,6 +4260,8 @@ mod tests {
             "An even integer is divisible by two.",
             "--expected-workshop-version",
             "3",
+            "--client-context-cursor",
+            "19",
             "--idempotency-key",
             "prom-v3",
         ])
@@ -4094,6 +4274,7 @@ mod tests {
                 assert_eq!(key, "prom-v3");
                 let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
                 assert_eq!(parsed["expected_workshop_version"], 3);
+                assert_eq!(parsed["client_context_cursor"], 19);
                 Ok(Fetched {
                     status: 200,
                     body: r#"{"ok":true}"#.to_owned(),

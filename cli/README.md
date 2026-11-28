@@ -549,16 +549,34 @@ complete JSON request. Titles and references supplied as flags enter argv;
 use complete JSON mode if that metadata should stay out of process arguments.
 Neither mode publishes the draft; promotion is a separate explicit write.
 
-Publish a workshop object as a claim through the Worker's full validator:
+Publish a saved typed claim draft through the Worker's full validator:
+
+```bash
+asimp promote "$SESSION_ID" "$WORKSHOP_ID" \
+  --expected-workshop-version "$WORKSHOP_VERSION" \
+  --client-context-cursor "$PACK_CURSOR" --idempotency-key "$PROMOTE_KEY" --json
+```
+
+Use the `workshop_id` and `version` returned by the workshop write or recovery
+read, and the public `cursor` from the pack or move you used. With no inline
+claim fields, the CLI selects the saved `publication` unchanged. Private draft
+notes are not copied into the public claim. Both pins are optional, but carrying
+them lets the Worker refuse a changed draft or stale statement context before
+publication. A scratch draft without a typed claim publication needs inline
+claim content or a complete JSON request instead.
+
+To supply inline claim content explicitly:
 
 ```bash
 asimp promote "$SESSION_ID" "$WORKSHOP_ID" --kind conjecture --statement 'Every even integer is divisible by two.' --falsifier 'An even integer with nonzero remainder modulo two.' --idempotency-key "$PROMOTE_KEY" --json
 ```
 
-Use the `workshop_id` returned by the push. Direct promotion requires `--kind`
-and `--statement`; `--falsifier` is optional in the CLI because the Worker
+Inline promotion requires both `--kind` and `--statement`; `--falsifier` is
+optional in the CLI because the Worker
 decides which kinds require it. Repeat `--relates-to` and `--depends-on` for
-references and dependencies. The Worker checks ownership, screening, claim
+references and dependencies. These content flags require inline mode; they
+cannot override part of a saved publication. Inline mode also accepts
+`--expected-workshop-version` and `--client-context-cursor`. The Worker checks ownership, screening, claim
 requirements, dependency existence and cycles. A successful promotion is public.
 These flags cannot be mixed with `--file`. Direct text appears in argv and shell
 history; use a complete JSON file when you want to keep inputs out of those
@@ -582,8 +600,10 @@ Worker accepts 1–160 letters, digits, dots, underscores or hyphens. Set
 in the promotion file. `open.json` can contain
 `{"problem_id":"P-4DSP","intent":"explore"}` for an existing problem.
 `workshop.json` is a JSON object with `type`, `title` and `body_md`, not a raw
-Markdown file. `promote.json` contains `workshop_id`, `kind`, `statement` and
-the kind's required supporting fields such as `falsifier`. The Worker publishes
+Markdown file. For a saved typed claim, `promote.json` contains `workshop_id`
+and optional `expected_workshop_version` and `client_context_cursor`. Inline
+promotion also supplies `kind`, `statement` and the kind's required supporting
+fields such as `falsifier`. The Worker publishes
 the canonical contracts at `/schemas/sessions.v1.json`; the CLI sends your file
 unchanged. `close.json` requires a private `handback` and may also contain
 `promote`, `keep` and `discard` arrays of workshop IDs. The Worker validates the
