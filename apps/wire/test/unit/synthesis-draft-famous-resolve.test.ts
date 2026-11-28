@@ -28,6 +28,10 @@ import {
 import { SCIENTIFIC_INDEPENDENCE_POLICY } from "../../src/ledger/scientific-checks.ts";
 import { readSynthesisPage } from "../../src/ledger/synthesis-read.ts";
 import { sponsorScreeningCases } from "../../src/moderation/appeals-store.ts";
+import {
+  findVerifiedExternalExpertReview,
+  recordExternalExpertReview,
+} from "../../src/problems/external-expert-reviews.ts";
 import { applyPublicProblemGovernance } from "../../src/problems/lifecycle-ledger.ts";
 import { createSynthesisDraftsAndExternalReviewsApp } from "../../src/problems/nkz2-router.ts";
 import {
@@ -1905,6 +1909,301 @@ test("external review audit failure rolls back the review and leaves its retry k
     if (retry.ok && otherOperator.ok) {
       expect(otherOperator.record.review_record_id).not.toBe(retry.record.review_record_id);
     }
+  } finally {
+    f.sql.close();
+  }
+});
+
+const sourceReviewPayload = {
+  claim_id: CLAIM,
+  claim_version: 1,
+  reviewer: {
+    name: "External source verifier",
+    affiliation: "Scientific workflow fixture",
+    identifier: "https://example.org/source-verifier",
+  },
+  attestation_locator: "https://example.org/exact-publication-review",
+  attestation_sha256: "c".repeat(64),
+  verdict: "supports-resolution" as const,
+  reviewed_at: "2026-11-21T12:00:00.000Z",
+  no_claim_boundary: BOUNDARY,
+};
+
+type ExternalReviewFixture = Awaited<ReturnType<typeof seedResolvedFixture>>;
+const unavailableReviewSources: readonly {
+  name: string;
+  change(fixture: ExternalReviewFixture): void;
+}[] = [
+  { name: "hidden problem", change: ({ f }) => f.visible("problem", "hidden") },
+  { name: "hidden claim", change: ({ f }) => f.visible(CLAIM, "hidden") },
+  { name: "hidden exact version", change: ({ f }) => f.visible(`${CLAIM}@1`, "hidden") },
+  { name: "hidden publication", change: ({ f, claim }) => f.visible(`#${claim.seq}`, "hidden") },
+  {
+    name: "missing publication body",
+    change: ({ f, claim }) => {
+      f.sql.query("DELETE FROM event_content WHERE event_id = ?").run(claim.eventId);
+    },
+  },
+  {
+    name: "publication beyond the public cursor",
+    change: ({ f, claim }) => {
+      f.sql.query("UPDATE problems SET public_seq = ? WHERE id = ?").run(claim.seq - 1, PROBLEM);
+    },
+  },
+  {
+    name: "corrupt publication bytes",
+    change: ({ f, claim }) => {
+      // Plant storage corruption explicitly: the advertised event digest stays
+      // intact, so a reader checking only hash columns must fail this control.
+      f.sql.exec("DROP TRIGGER event_content_lawful_redaction_only");
+      f.sql
+        .query("UPDATE event_content SET payload_json = ? WHERE event_id = ?")
+        .run(claim.body.replace("Two equals two.", "Two equals three."), claim.eventId);
+    },
+  },
+  {
+    name: "corrupt semantic digest",
+    change: ({ f }) => {
+      f.sql.exec("DROP TRIGGER claim_versions_immutable_update");
+      f.sql
+        .query("UPDATE claim_versions SET content_digest = ? WHERE claim_id = ? AND version = 1")
+        .run(`sha256:${"f".repeat(64)}`, CLAIM);
+    },
+  },
+  {
+    name: "drifted statement projection",
+    change: ({ f }) => {
+      f.sql.exec("DROP TRIGGER claim_versions_immutable_update");
+      f.sql
+        .query("UPDATE claim_versions SET statement = ? WHERE claim_id = ? AND version = 1")
+        .run("A statement never published in the ledger.", CLAIM);
+    },
+  },
+];
+
+for (const source of unavailableReviewSources) {
+  test(`external review refuses a ${source.name} while retaining its accepted receipt`, async () => {
+    const fixture = await seedResolvedFixture({ famous: true });
+    const { f, contentDigest } = fixture;
+    try {
+      const accepted = await recordExternalExpertReview(
+        f.db,
+        PROBLEM,
+        "usr_source_review",
+        sourceReviewPayload,
+        "accepted-source-review",
+      );
+      expect(accepted.ok).toBe(true);
+      if (!accepted.ok) throw new Error(accepted.detail);
+      const proof = {
+        reviewRecordId: accepted.record.review_record_id,
+        problemId: PROBLEM,
+        claimId: CLAIM,
+        claimVersion: 1,
+        claimContentDigest: contentDigest,
+        noClaimBoundary: BOUNDARY,
+      };
+      expect((await findVerifiedExternalExpertReview(f.db, proof))?.record).toEqual(
+        accepted.record,
+      );
+
+      source.change(fixture);
+      expect(await findVerifiedExternalExpertReview(f.db, proof)).toBeNull();
+      expect(
+        await recordExternalExpertReview(
+          f.db,
+          PROBLEM,
+          "usr_source_review",
+          sourceReviewPayload,
+          "new-source-review",
+        ),
+      ).toMatchObject({ ok: false, status: 404, code: "CLAIM_NOT_FOUND" });
+      // This recovers the historical receipt, not fresh scientific authority.
+      expect(
+        await recordExternalExpertReview(
+          f.db,
+          PROBLEM,
+          "usr_source_review",
+          sourceReviewPayload,
+          "accepted-source-review",
+        ),
+      ).toEqual(accepted);
+      expect(f.sql.query("SELECT COUNT(*) AS n FROM external_expert_reviews").get()).toEqual({
+        n: 1,
+      });
+      expect(
+        f.sql
+          .query(
+            "SELECT COUNT(*) AS n FROM operator_audit WHERE action = 'external-expert-review-recorded'",
+          )
+          .get(),
+      ).toEqual({ n: 1 });
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test(`external review atomically refuses a ${source.name} introduced after validation`, async () => {
+    const fixture = await seedResolvedFixture({ famous: true });
+    const { f } = fixture;
+    try {
+      let changed = false;
+      const racingDb = new Proxy(f.db, {
+        get(target, property, receiver) {
+          if (property === "batch") {
+            return async (statements: Parameters<typeof target.batch>[0]) => {
+              if (
+                !changed &&
+                statements.some((statement) =>
+                  /INSERT INTO external_expert_reviews\b/.test(
+                    (statement as unknown as { text: string }).text,
+                  ),
+                )
+              ) {
+                changed = true;
+                source.change(fixture);
+              }
+              return target.batch(statements);
+            };
+          }
+          const value = Reflect.get(target, property, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const result = await recordExternalExpertReview(
+        racingDb,
+        PROBLEM,
+        "usr_source_race",
+        sourceReviewPayload,
+        "racing-source-review",
+      );
+      expect(changed).toBe(true);
+      expect(result).toMatchObject({ ok: false, status: 404, code: "CLAIM_NOT_FOUND" });
+      expect(f.sql.query("SELECT COUNT(*) AS n FROM external_expert_reviews").get()).toEqual({
+        n: 0,
+      });
+      expect(
+        f.sql
+          .query(
+            "SELECT COUNT(*) AS n FROM operator_audit WHERE action = 'external-expert-review-recorded'",
+          )
+          .get(),
+      ).toEqual({ n: 0 });
+    } finally {
+      f.sql.close();
+    }
+  });
+}
+
+test("external reviews require a publication but preserve historical and unlisted targets", async () => {
+  const { f, contentDigest } = await seedResolvedFixture({ famous: true });
+  try {
+    const content = {
+      falsifier: "An unequal result at the revised scope.",
+      kind: "lemma",
+      statement: "Three equals three.",
+    };
+    const revisedDigest = `sha256:${await sha256Hex(canonicalJson(content))}`;
+    const body = canonicalJson({
+      claim_id: CLAIM,
+      base_version: 1,
+      ...content,
+      dependency_pins: [],
+    });
+    await writeLedgerEvent(
+      f.db,
+      {
+        problemId: PROBLEM,
+        eventId: "EV-EXPERT-REVIEW-REVISION",
+        idempotencyKey: "expert-review-revision",
+        requestDigest: await sha256Hex(body),
+        eventType: "claim.revised",
+        objectKind: "claim",
+        objectId: CLAIM,
+        objectVersion: 2,
+        payloadJson: body,
+        createdAt: NOW(),
+        attribution: {
+          fellowId: FELLOW,
+          sponsorId: SPONSOR,
+          sessionId: "S-CONTEXT",
+          modelSelfDeclared: "fixture-model",
+          harness: "fixture-harness",
+        },
+      },
+      {
+        statementsAfterEvent: ({ sequence, payloadSha256, createdAt }) => [
+          f.db
+            .prepare(
+              "UPDATE claims SET statement = ?, source_seq = ?, payload_sha256 = ? WHERE problem_id = ? AND id = ?",
+            )
+            .bind(content.statement, sequence, payloadSha256, PROBLEM, CLAIM),
+          f.db
+            .prepare(`INSERT INTO claim_versions
+              (claim_id, problem_id, version, kind, statement, falsifier, content_digest, editor_fellow_id, created_at)
+              VALUES (?, ?, 2, ?, ?, ?, ?, ?, ?)`)
+            .bind(
+              CLAIM,
+              PROBLEM,
+              content.kind,
+              content.statement,
+              content.falsifier,
+              revisedDigest,
+              FELLOW,
+              createdAt,
+            ),
+        ],
+      },
+    );
+    f.sql.query("UPDATE problems SET unlisted = 1 WHERE id = ?").run(PROBLEM);
+    const historical = await recordExternalExpertReview(
+      f.db,
+      PROBLEM,
+      "usr_history_review",
+      sourceReviewPayload,
+      "historical-review",
+    );
+    expect(historical.ok).toBe(true);
+    if (!historical.ok) throw new Error(historical.detail);
+    expect(historical.record.claim_content_digest).toBe(contentDigest);
+    const current = await recordExternalExpertReview(
+      f.db,
+      PROBLEM,
+      "usr_history_review",
+      { ...sourceReviewPayload, claim_version: 2 },
+      "current-review",
+    );
+    expect(current.ok).toBe(true);
+    if (!current.ok) throw new Error(current.detail);
+    expect(current.record.claim_content_digest).toBe(revisedDigest);
+
+    // A projection left ahead of publication is not an attestation target.
+    f.sql
+      .query(`INSERT INTO claim_versions
+        (claim_id, problem_id, version, kind, statement, falsifier, content_digest, editor_fellow_id, created_at)
+        VALUES (?, ?, 3, ?, ?, ?, ?, ?, ?)`)
+      .run(
+        CLAIM,
+        PROBLEM,
+        content.kind,
+        content.statement,
+        content.falsifier,
+        revisedDigest,
+        FELLOW,
+        NOW(),
+      );
+    expect(
+      await recordExternalExpertReview(
+        f.db,
+        PROBLEM,
+        "usr_history_review",
+        { ...sourceReviewPayload, claim_version: 3 },
+        "unpublished-review",
+      ),
+    ).toMatchObject({ ok: false, status: 404, code: "CLAIM_NOT_FOUND" });
+    expect(f.sql.query("SELECT COUNT(*) AS n FROM external_expert_reviews").get()).toEqual({
+      n: 2,
+    });
   } finally {
     f.sql.close();
   }

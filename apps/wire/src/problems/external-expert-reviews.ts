@@ -20,6 +20,8 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { canonicalJson, sha256Hex } from "../krater/krater.ts";
+import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { findScientificClaim, ScientificInputError } from "../ledger/scientific-checks.ts";
 import { scanFieldsForCredentials } from "../screening/credential-scan.ts";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -74,6 +76,34 @@ function rowToRecord(row: ExternalReviewRow): ExternalExpertReviewRecord {
     created_at: row.created_at,
     revoked_at: row.revoked_at,
   });
+}
+
+/** An attestation must name readable, digest-verified publication bytes, not
+ * merely a retained claim_versions projection. Historical versions and
+ * unlisted public problems remain eligible; present-day content controls and
+ * withdrawals still override those pins. */
+async function findExternalReviewClaim(
+  db: D1Database,
+  problemId: string,
+  claimId: string,
+  version: number,
+) {
+  let claim: Awaited<ReturnType<typeof findScientificClaim>>;
+  try {
+    claim = await findScientificClaim(db, problemId, claimId, version);
+  } catch (error) {
+    if (!(error instanceof ScientificInputError)) throw error;
+    return null;
+  }
+  if (claim === null || typeof claim.payloadJson !== "string") return null;
+  const retracted = await db
+    .prepare(
+      `SELECT 1 FROM retractions
+       WHERE problem_id = ? AND target_object IN (?, ?) LIMIT 1`,
+    )
+    .bind(problemId, claimId, `${claimId}@${version}`)
+    .first();
+  return retracted === null ? { ...claim, payloadJson: claim.payloadJson } : null;
 }
 
 export type RecordExternalReviewResult =
@@ -181,29 +211,8 @@ export async function recordExternalExpertReview(
     };
   }
 
-  const claimVersion = await db
-    .prepare(
-      `SELECT cv.content_digest
-       FROM claim_versions cv
-       WHERE cv.problem_id = ? AND cv.claim_id = ? AND cv.version = ?
-         AND NOT EXISTS (
-           SELECT 1 FROM retractions r
-           WHERE r.problem_id = cv.problem_id
-             AND r.target_object IN (cv.claim_id, cv.claim_id || '@' || cv.version)
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM events e
-           JOIN event_content ec ON ec.event_id = e.id AND ec.payload_sha256 = e.payload_sha256
-           WHERE e.problem_id = cv.problem_id
-             AND e.object_kind = 'claim'
-             AND e.object_id = cv.claim_id
-             AND e.object_version = cv.version
-             AND ec.redacted_at IS NOT NULL
-         )`,
-    )
-    .bind(problemId, input.claim_id, input.claim_version)
-    .first<{ content_digest: string | null }>();
-  if (!claimVersion?.content_digest) {
+  const claim = await findExternalReviewClaim(db, problemId, input.claim_id, input.claim_version);
+  if (claim === null) {
     const concurrent = await replay();
     if (concurrent !== undefined) return concurrent;
     return {
@@ -221,7 +230,7 @@ export async function recordExternalExpertReview(
     problem_id: problemId,
     claim_id: input.claim_id,
     claim_version: input.claim_version,
-    claim_content_digest: claimVersion.content_digest,
+    claim_content_digest: claim.contentDigest,
     reviewer: input.reviewer,
     attestation_locator: input.attestation_locator,
     attestation_sha256: input.attestation_sha256,
@@ -236,14 +245,15 @@ export async function recordExternalExpertReview(
   const auditEventId = `OA-${reviewRecordId.slice(4)}`;
   const auditTarget = `${problemId}/${input.claim_id}@${input.claim_version}`.slice(0, 128);
   const auditReason =
-    `Recorded external expert review ${reviewRecordId} (${input.verdict}) anchored to ${claimVersion.content_digest}.`.slice(
+    `Recorded external expert review ${reviewRecordId} (${input.verdict}) anchored to ${claim.contentDigest}.`.slice(
       0,
       1000,
     );
 
   // Atomically commit both the structured review record and its immutable
-  // operator_audit row ONLY IF the published problem and active, non-retracted,
-  // non-redacted claim version still hold at commit time.
+  // operator_audit row ONLY IF the exact bytes verified above remain public
+  // and unchanged at commit time. Digest columns alone cannot detect a body
+  // changed after validation without updating its advertised hash.
   let inserted: number;
   try {
     const batchResults = await db.batch([
@@ -260,24 +270,30 @@ export async function recordExternalExpertReview(
              SELECT 1
              FROM problems p
              JOIN claim_versions cv ON cv.problem_id = p.id
+             JOIN events e ON e.id = ? AND e.problem_id = cv.problem_id
+               AND e.object_kind = 'claim' AND e.object_id = cv.claim_id
+               AND e.object_version = cv.version
+               AND e.type = CASE WHEN cv.version = 1 THEN 'claim.created' ELSE 'claim.revised' END
+             JOIN event_content ec ON ec.event_id = e.id
+               AND ec.payload_sha256 = e.payload_sha256
              WHERE p.id = ?
                AND p.status <> 'private-draft'
+               AND e.seq <= p.public_seq
                AND cv.claim_id = ?
                AND cv.version = ?
                AND cv.content_digest = ?
+               AND cv.statement = ?
+               AND e.payload_sha256 = ?
+               AND ec.payload_json = ?
+               AND ec.redacted_at IS NULL
+               AND NOT ${eventContentHiddenSql("e")}
                AND NOT EXISTS (
                  SELECT 1 FROM retractions r
                  WHERE r.problem_id = cv.problem_id
                    AND r.target_object IN (cv.claim_id, cv.claim_id || '@' || cv.version)
                )
                AND NOT EXISTS (
-                 SELECT 1 FROM events e
-                 JOIN event_content ec ON ec.event_id = e.id AND ec.payload_sha256 = e.payload_sha256
-                 WHERE e.problem_id = cv.problem_id
-                   AND e.object_kind = 'claim'
-                   AND e.object_id = cv.claim_id
-                   AND e.object_version = cv.version
-                   AND ec.redacted_at IS NOT NULL
+                 SELECT 1 FROM scientific_withdrawals retired WHERE retired.source_event_id = e.id
                )
            )`,
         )
@@ -286,7 +302,7 @@ export async function recordExternalExpertReview(
           problemId,
           input.claim_id,
           input.claim_version,
-          claimVersion.content_digest,
+          claim.contentDigest,
           input.reviewer.name,
           input.reviewer.affiliation,
           input.reviewer.identifier,
@@ -299,10 +315,14 @@ export async function recordExternalExpertReview(
           createdAt,
           keyDigest,
           requestDigest,
+          claim.eventId,
           problemId,
           input.claim_id,
           input.claim_version,
-          claimVersion.content_digest,
+          claim.contentDigest,
+          claim.statement,
+          claim.payloadDigest,
+          claim.payloadJson,
         ),
       db
         .prepare(
@@ -410,6 +430,13 @@ export async function findVerifiedExternalExpertReview(
     return null;
   }
   if (!row) return null;
+  const claim = await findExternalReviewClaim(
+    db,
+    input.problemId,
+    input.claimId,
+    input.claimVersion,
+  );
+  if (claim === null || claim.contentDigest !== input.claimContentDigest) return null;
   const record = rowToRecord(row);
   if (canonicalJson(record.no_claim_boundary) !== canonicalJson(input.noClaimBoundary)) {
     return null;
