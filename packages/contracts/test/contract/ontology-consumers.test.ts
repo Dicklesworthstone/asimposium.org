@@ -129,9 +129,27 @@ function symbolExistsInSource(source: string, filePath: string, symbol: string):
  * it directly invokes in the same module) so an unrelated symbol in the repo —
  * or even a different function in the same file — cannot satisfy observation.
  */
-function buildTsDeclarationMap(source: string, filePath: string): Map<string, string> {
+interface TsDeclaration {
+  readonly text: string;
+  readonly references: ReadonlySet<string>;
+}
+
+function buildTsDeclarationMap(source: string, filePath: string): Map<string, TsDeclaration> {
   const sf = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true);
-  const map = new Map<string, string>();
+  const printer = ts.createPrinter({ removeComments: true });
+  const map = new Map<string, TsDeclaration>();
+  const add = (name: string, declaration: ts.Node) => {
+    const references = new Set<string>();
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node)) references.add(node.text);
+      ts.forEachChild(node, visit);
+    };
+    visit(declaration);
+    map.set(name, {
+      text: printer.printNode(ts.EmitHint.Unspecified, declaration, sf),
+      references,
+    });
+  };
   for (const stmt of sf.statements) {
     if (
       (ts.isFunctionDeclaration(stmt) ||
@@ -141,11 +159,11 @@ function buildTsDeclarationMap(source: string, filePath: string): Map<string, st
         ts.isEnumDeclaration(stmt)) &&
       stmt.name
     ) {
-      map.set(stmt.name.text, source.slice(stmt.getStart(sf), stmt.getEnd()));
+      add(stmt.name.text, stmt);
     } else if (ts.isVariableStatement(stmt)) {
       for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name)) {
-          map.set(decl.name.text, source.slice(decl.getStart(sf), decl.getEnd()));
+          add(decl.name.text, decl);
         }
       }
     }
@@ -280,7 +298,7 @@ export function validateOntologyConsumerManifest(
 ): readonly string[] {
   const errors: string[] = [];
   const fileCache = new Map<string, string>();
-  const declMapCache = new Map<string, Map<string, string>>();
+  const declMapCache = new Map<string, Map<string, TsDeclaration>>();
   const readCached = (relPath: string): string | null => {
     const existing = fileCache.get(relPath);
     if (existing !== undefined) return existing;
@@ -301,15 +319,11 @@ export function validateOntologyConsumerManifest(
     const parts: string[] = [];
     const expand = (name: string, depth: number) => {
       if (visited.has(name) || depth > 2) return;
-      const body = decls?.get(name);
-      if (body === undefined) return;
+      const declaration = decls.get(name);
+      if (declaration === undefined) return;
       visited.add(name);
-      parts.push(body);
-      for (const candidate of decls?.keys() ?? []) {
-        if (!visited.has(candidate) && new RegExp(`\\b${escapeRegex(candidate)}\\b`).test(body)) {
-          expand(candidate, depth + 1);
-        }
-      }
+      parts.push(declaration.text);
+      for (const candidate of declaration.references) expand(candidate, depth + 1);
     };
     expand(symbol, 0);
     return parts.join("\n");
@@ -602,6 +616,25 @@ describe("W1 Ontology Consumer Audit (Fable Rev 3.1 §17.2 / Rule A10 / R-22)", 
     const errors = validateOntologyConsumerManifest(mutated, liveEnums, REPO_ROOT);
     expect(errors).toContain(
       "CONSUMER_DOES_NOT_OBSERVE_MEMBER:problem_codes:MISSING_FALSIFIER:apps/wire/src/enrollment/service.ts:EnrollmentService (Rule A10 / R-22)",
+    );
+  });
+
+  test("TypeScript consumer text and helper references exclude comments and quoted names", () => {
+    const declarations = buildTsDeclarationMap(
+      `function checkStatus() {
+         // The "open" decision belongs to statusFromLedger.
+         return "statusFromLedger";
+       }
+       function consumeStatus() { return statusFromLedger(); }
+       function statusFromLedger() { return "open"; }`,
+      "fixture.ts",
+    );
+    const unrelated = declarations.get("checkStatus");
+    expect(unrelated?.references.has("statusFromLedger")).toBe(false);
+    expect(hasLiteralOrPropertyKey(unrelated?.text ?? "", "open")).toBe(false);
+    expect(declarations.get("consumeStatus")?.references.has("statusFromLedger")).toBe(true);
+    expect(hasLiteralOrPropertyKey(declarations.get("statusFromLedger")?.text ?? "", "open")).toBe(
+      true,
     );
   });
 });
