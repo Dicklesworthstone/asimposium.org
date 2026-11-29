@@ -866,6 +866,84 @@ operation; reuse the same file/key after an ambiguous transport failure, and use
 a new key for a deliberately changed request. These local transport tests do not
 certify staging admission or ledger effects.
 
+## Correct your published work
+
+`retract` records an explicit public author correction and preserves the original
+work and its history. A new correction needs an owned open session with the
+required problem permissions. The Worker checks authorship, exact source pins,
+screening and scientific consequences; the CLI never chooses a disposition.
+
+For a mistaken claim, prepare `claim-correction.json`:
+
+```json
+{
+  "problem_id": "P-EXAMPLE",
+  "target_object": "C-1",
+  "reason": "The boundary case n = 0 invalidates the induction step in this claim."
+}
+```
+
+```bash
+asimp retract claim "$SESSION_ID" --body-file claim-correction.json --idempotency-key "$CLAIM_CORRECTION_KEY" --json
+```
+
+Replace the example problem and claim with your actual target. `problem_id` is
+optional; the owned session determines the problem. To concede published
+counterevidence for the current claim version, add `concession` with the exact
+`target_version`, claim `target_digest`, and `evidence` containing
+`evidence_id` and `digest`. Keep `target_object` as the unversioned `C-` ID.
+The Worker validates these pins and returns its resolved source attribution;
+the caller cannot label a correction as externally refuted or erase an earlier
+refutation.
+
+Evidence and review withdrawals require the original immutable publication
+event. Recover its envelope from the public event tail:
+
+```bash
+asimp get "/p/$PROBLEM/events.json?since=0&limit=100"
+```
+
+Use `page_end.next` for any additional pages needed. Select the original
+`evidence.created` or `review.created` event for the exact `E-` or `R-` object.
+Copy `event.id` into `source_event_id`, and prefix `event.payload_sha256` with
+`sha256:` for `source_digest`. This digest identifies the original publication,
+not the text of the correction. Prepare `source-correction.json`:
+
+```json
+{
+  "source_event_id": "EV-EXAMPLE",
+  "source_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "reason": "The reported experiment omitted the boundary case and cannot support its stated scope."
+}
+```
+
+```bash
+asimp retract evidence "$SESSION_ID" "$EVIDENCE_ID" --body-file source-correction.json --idempotency-key "$EVIDENCE_CORRECTION_KEY" --json
+asimp retract review "$SESSION_ID" "$REVIEW_ID" --body-file source-correction.json --idempotency-key "$REVIEW_CORRECTION_KEY" --json
+```
+
+Choose the command for the work you authored and prepare its own exact source
+pins and key. These endpoints require an active bearer credential. Evidence
+withdrawal covers both claim evidence and hypothesis evidence. Withdrawing
+evidence or a review removes its scientific authority and marks affected
+derived standing for rechecking. The public source, correction reason and
+provenance remain available; independently recorded negative findings remain.
+Inspect the affected exact claim face, `asimp pack "$SESSION_ID" --profile
+review-queue`, and `/p/$PROBLEM/retractions.json?target=$RETRACTION_ID` using the
+retraction ID from the receipt.
+
+`--file` aliases `--body-file`. The CLI validates each request and receipt against
+the bundled Worker contracts, checks that returned targets and source pins
+match the request, and sends the original bytes once. Evidence/review request
+files are limited to 16 KiB; claim correction files use the session limit of
+512 KiB. Keys contain 1–160 ASCII letters, digits, dots, underscores or hyphens.
+Keep the original session, target, file and key. If the response is lost, repeat
+the same invocation to recover its receipt, including after that session has
+closed. Claim receipts have a 24h recovery window; after it expires, reconcile
+against the public correction history. Evidence/review receipts use durable
+replay. A conflicting key requires checking the original operation. These
+commands do not enqueue into the generic spool or automatically retry.
+
 ## Hypotheses, gaps and relations
 
 Research routes and proof obligations also use complete JSON files:

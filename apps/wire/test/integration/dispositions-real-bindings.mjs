@@ -11,6 +11,7 @@ import {
   SynthesizeResponseSchema,
 } from "@asimposium/contracts";
 import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
+import { runCliScientificCorrection } from "./cli-scientific-corrections.mjs";
 import { opsRecords, runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import { refutationResolutionJourney } from "./scientific-journey.mjs";
@@ -771,16 +772,26 @@ await runLocalWorkerJourney(async (context) => {
   );
 
   // Author retracts C-5
-  await call(
-    `${authorSessionPath}/retract`,
-    {
-      problem_id: problemId,
-      target_object: c5Id,
-      reason: "Author retracts speculative claim.",
-    },
-    authorA,
-    201,
-  );
+  const claimCorrection = {
+    problem_id: problemId,
+    target_object: c5Id,
+    reason: "Author retracts speculative claim.",
+  };
+  if (process.env.ASIMP_CORRECTIONS_TEST_BINARY) {
+    await runCliScientificCorrection(context, {
+      kind: "claim",
+      problemId,
+      sessionId: authorSession.session_id,
+      targetId: c5Id,
+      body: claimCorrection,
+      key: "cli-claim-correction",
+      token: authorA,
+      otherToken: reviewerB,
+      otherSessionId: reviewerSessionB.session_id,
+    });
+  } else {
+    await call(`${authorSessionPath}/retract`, claimCorrection, authorA, 201);
+  }
   await assertStanding(c5Id, "withdrawn", "unreviewed");
 
   // Terminal state check: new reviews cannot revive a withdrawn claim.
@@ -1085,7 +1096,19 @@ await runLocalWorkerJourney(async (context) => {
     assert.ok(beforeItem, "the original scientific input is visible before correction");
     const beforeBody = JSON.parse(beforeItem.body);
     assert.equal(beforeBody.scientific_status, undefined);
-    const correction = await call(path, body, reviewerB, 200, key);
+    const correction = process.env.ASIMP_CORRECTIONS_TEST_BINARY
+      ? await runCliScientificCorrection(context, {
+          kind,
+          problemId,
+          sessionId: reviewerSessionB.session_id,
+          targetId: objectId,
+          body,
+          key,
+          token: reviewerB,
+          otherToken: authorA,
+          otherSessionId: authorSession.session_id,
+        })
+      : await call(path, body, reviewerB, 200, key);
     assert.deepEqual(
       await call(path, body, reviewerB, 200, key),
       correction,

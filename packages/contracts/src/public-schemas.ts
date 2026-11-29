@@ -40,6 +40,9 @@ import readinessSchemaModule from "../generated/readiness.schema.json" with { ty
 import retractionsSchemaModule from "../generated/retractions.schema.json" with { type: "json" };
 import reviewQueueSchemaModule from "../generated/review-queue.schema.json" with { type: "json" };
 import rubricsSchemaModule from "../generated/rubrics.schema.json" with { type: "json" };
+import scientificWithdrawalsSchemaModule from "../generated/scientific-withdrawals.schema.json" with {
+  type: "json",
+};
 import screeningSchemaModule from "../generated/screening.schema.json" with { type: "json" };
 import sessionsSchemaModule from "../generated/sessions.schema.json" with { type: "json" };
 import synthesesSchemaModule from "../generated/syntheses.schema.json" with { type: "json" };
@@ -61,7 +64,6 @@ import { generateReportsSchema } from "./moderation.ts";
 import { generateProofGapsSchema } from "./proof-gaps-schema.ts";
 import { generateResearchListsSchema } from "./research-lists.ts";
 import { generateReviewRequestsSchema } from "./review-requests-artifact.ts";
-import { generateScientificWithdrawalsSchema } from "./scientific-withdrawals.ts";
 import { generateSponsorActivitySchema } from "./sponsor-activity.ts";
 import { generateSponsorFollowsSchema } from "./sponsor-follows.ts";
 import { generateStatementsSchema } from "./statements.ts";
@@ -83,7 +85,6 @@ export const INLINE_PUBLIC_SCHEMA_IDS = Object.freeze([
   "reports",
   "research-lists",
   "review-requests",
-  "scientific-withdrawals",
   "screening-appeals",
   "sponsor-activity",
   "sponsor-follows",
@@ -188,6 +189,7 @@ function canonicalSchemaText(value: unknown, source: string): string {
   const compact =
     source === "generated/artifact-publications.schema.json" ||
     source === "generated/artifact-uploads.schema.json" ||
+    source === "generated/scientific-withdrawals.schema.json" ||
     source === "generated/event-tail.schema.json" ||
     source === "generated/review-queue.schema.json";
   return `${JSON.stringify(value, null, compact ? undefined : 2)}\n`;
@@ -418,7 +420,10 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "scientific-withdrawals",
     served_at: "/schemas/scientific-withdrawals.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: generateScientificWithdrawalsSchema(),
+    body: canonicalSchemaText(
+      scientificWithdrawalsSchemaModule,
+      "generated/scientific-withdrawals.schema.json",
+    ),
   }),
   Object.freeze({
     id: "screening",

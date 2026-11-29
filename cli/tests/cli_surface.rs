@@ -6,6 +6,94 @@ use std::{
 const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[test]
+fn scientific_corrections_require_explicit_files_keys_and_credentials() {
+    let session = "S-AAAAAAAAAAAAAAAAAAAAAAAAAA";
+    for arguments in [
+        vec!["retract", "claim", session],
+        vec!["retract", "evidence", session, "E-1"],
+        vec!["retract", "review", session, "R-1"],
+    ] {
+        let help = invoke(&[arguments.clone(), vec!["--help"]].concat()).output;
+        assert!(help.status.success());
+        let help = String::from_utf8_lossy(&help.stdout);
+        for flag in [
+            "--body-file",
+            "--file",
+            "--idempotency-key",
+            "--json",
+            "ASIMP_TOKEN",
+        ] {
+            assert!(help.contains(flag), "missing {flag}");
+        }
+        for extra in [
+            vec![],
+            vec!["--body-file", "correction.json"],
+            vec!["--idempotency-key", "retained-key"],
+        ] {
+            let output = invoke(&[arguments.clone(), extra].concat()).output;
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+        }
+        for token in [None, Some("private-token-canary\r\nx-header: forged")] {
+            let mut command = binary();
+            command.args(
+                [
+                    arguments.clone(),
+                    vec![
+                        "--file",
+                        "private-input-canary.json",
+                        "--idempotency-key",
+                        "retained-key",
+                    ],
+                ]
+                .concat(),
+            );
+            if let Some(token) = token {
+                command.env("ASIMP_TOKEN", token);
+            }
+            let output = command.output().unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("ASIMP_TOKEN"));
+            assert!(!error.contains("canary"));
+        }
+    }
+}
+
+#[test]
+fn scientific_correction_paths_fail_before_credentials_or_file_access() {
+    let session = "S-AAAAAAAAAAAAAAAAAAAAAAAAAA";
+    for arguments in [
+        vec!["retract", "claim", "https://private-id-canary.test/x"],
+        vec!["retract", "evidence", session, "E-private-canary/../x"],
+        vec!["retract", "review", session, "E-1"],
+        vec!["retract", "review", "S-1", "R-1"],
+    ] {
+        let output = binary()
+            .args(
+                [
+                    arguments,
+                    vec![
+                        "--body-file",
+                        "private-file-canary.json",
+                        "--idempotency-key",
+                        "retained-key",
+                    ],
+                ]
+                .concat(),
+            )
+            .env("ASIMP_TOKEN", "private-token-canary\r\n")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!error.contains("canary") && !error.contains("ASIMP_TOKEN"));
+    }
+}
+
+#[test]
 fn artifact_publication_commands_require_explicit_files_keys_and_credentials() {
     let upload = "AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let publication = "AP-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
