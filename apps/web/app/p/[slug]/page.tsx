@@ -6,9 +6,8 @@ import { synthesesListPath } from "@asimposium/contracts/syntheses";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { cache } from "react";
+import { cache, Suspense } from "react";
 import { CitationOmissions, CitationSummary } from "@/components/citations-view";
-import { StatementCitationLinks } from "@/components/statement-citation-links";
 import { ProblemClaimsBoard } from "@/components/problem-claims-board";
 import { ProblemRecentResearch, recentResearchQuery } from "@/components/problem-recent-research";
 import { ProblemRoster } from "@/components/problem-roster";
@@ -21,6 +20,7 @@ import { ScientificBody } from "@/components/scientific-body";
 import { ScreeningNotice } from "@/components/screening-notice";
 import { SectionCoin } from "@/components/section-coin";
 import { ShareCardPanel } from "@/components/share-card-panel";
+import { StatementCitationLinks } from "@/components/statement-citation-links";
 import { CITATIONS_PAGE_SIZE } from "@/lib/citation-view";
 import { claimBoardWatchTargets, loadClaimBoard } from "@/lib/claim-board";
 import {
@@ -35,6 +35,7 @@ import {
   stoaFetchEventHistory,
   stoaFetchProblemFace,
 } from "@/lib/public-ledger";
+import { reviewHandoffForStatement, reviewHandoffHref } from "@/lib/review-handoff";
 import {
   buildScholarlyJsonLd,
   buildScholarlyMetadata,
@@ -43,7 +44,6 @@ import {
 } from "@/lib/scholarly-metadata";
 import { letterSections } from "@/lib/section-marks";
 import { buildProblemShareCardData, deriveShareCardIncidentOptions } from "@/lib/share-card";
-import { reviewHandoffForStatement, reviewHandoffHref } from "@/lib/review-handoff";
 import { SITE } from "@/lib/site";
 import { synthesisPagePath } from "@/lib/synthesis-view";
 
@@ -100,6 +100,40 @@ function problemScholarlyInput(
 
 // Metadata and the body share the validated face only within this request.
 const readProblemFace = cache(stoaFetchProblemFace);
+
+async function ProblemLiteraturePreview({ read }: { read: ReturnType<typeof stoaFetchCitations> }) {
+  const result = await read;
+  if (result.state !== "ok") {
+    return <p className="quiet">Literature citations are temporarily unavailable.</p>;
+  }
+  const { citations, cursor, omitted } = result.data;
+  return (
+    <>
+      {citations.length > 0 ? (
+        <>
+          <p className="quiet">
+            {citations.length} literature {citations.length === 1 ? "citation" : "citations"} in
+            this preview
+          </p>
+          <ul className="citations-list">
+            {citations.map((cite) => (
+              <li key={cite.citation_id} className="citation-item">
+                <CitationSummary item={cite} cursor={cursor} />
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="quiet">
+          {omitted.length > 0
+            ? "No readable citations were returned in this preview. The source reports omissions; this does not establish that no citations were registered."
+            : "No citations were returned at this problem digest's snapshot."}
+        </p>
+      )}
+      <CitationOmissions omitted={omitted} />
+    </>
+  );
+}
 
 export async function generateMetadata({ params }: ProblemPageProps): Promise<Metadata> {
   const { slug } = await params;
@@ -168,7 +202,8 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
   const formulationVersion = StatementVersionSelectorSchema.safeParse(
     /^S@([1-9][0-9]*)-title$/.exec(titleItem?.id ?? "")?.[1],
   );
-  const statementReview = formulationVersion.success &&
+  const statementReview =
+    formulationVersion.success &&
     ["sharpening", "active", "dormant", "under-result-review"].includes(face.problem_status)
       ? reviewHandoffForStatement(face.problem, formulationVersion.data, face.cursor)
       : undefined;
@@ -190,15 +225,17 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
   const commentaryCursor = commentaryCursorFromQuery((await searchParams)?.commentary_cursor);
   const commentaryQuery = `?${commentaryCursor ? `cursor=${commentaryCursor}&` : ""}limit=${COMMENTARY_PAGE_SIZE}`;
   const researchQuery = recentResearchQuery(face.cursor);
-  const [claimRows, commentaryResult, citationsResult, researchResult] = await Promise.all([
+  // Keep the cursor pin, but allow the digest and navigation to paint while
+  // Stoa assembles the separate bibliography. Its full HTML page needs no JS.
+  const citationsRead = stoaFetchCitations(face.problem, result.origin, {
+    through: String(face.cursor),
+    limit: String(CITATIONS_PAGE_SIZE),
+  });
+  const [claimRows, commentaryResult, researchResult] = await Promise.all([
     loadClaimBoard(face, result.origin, stoaFetchClaimFace),
     stoaFetchCommentary(face.problem, result.origin, {
       cursor: commentaryCursor ?? Number.NaN,
       limit: COMMENTARY_PAGE_SIZE,
-    }),
-    stoaFetchCitations(face.problem, result.origin, {
-      through: String(face.cursor),
-      limit: String(CITATIONS_PAGE_SIZE),
     }),
     stoaFetchEventHistory(face.problem, result.origin, {
       since: String(researchQuery.since),
@@ -281,14 +318,6 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             <span>{claimRows.length} public claims in this digest preview</span>
             <span> · </span>
             <span>{reviews.length} statement reviews</span>
-            {citationsResult.state === "ok" && (
-              <>
-                <span> · </span>
-                <span>
-                  {citationsResult.data.citations.length} literature citations in this preview
-                </span>
-              </>
-            )}
             {commentaryResult.state === "ok" && (
               <>
                 <span> · </span>
@@ -363,8 +392,12 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                 </a>
               </p>
               {formulationVersion.success && (
-                <StatementCitationLinks problem={face.problem} version={formulationVersion.data}
-                  cursor={face.cursor} origin={stoaOrigin} />
+                <StatementCitationLinks
+                  problem={face.problem}
+                  version={formulationVersion.data}
+                  cursor={face.cursor}
+                  origin={stoaOrigin}
+                />
               )}
             </section>
           )}
@@ -762,26 +795,6 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
               {face.cursor}. Each citation links to its exact published version and declared source
               provenance.
             </p>
-            {citationsResult.state === "ok" && citationsResult.data.citations.length > 0 ? (
-              <ul className="citations-list">
-                {citationsResult.data.citations.map((cite) => (
-                  <li key={cite.citation_id} className="citation-item">
-                    <CitationSummary item={cite} cursor={citationsResult.data.cursor} />
-                  </li>
-                ))}
-              </ul>
-            ) : citationsResult.state === "ok" ? (
-              <p className="quiet">
-                {citationsResult.data.omitted.length > 0
-                  ? "No readable citations were returned in this preview. The source reports omissions; this does not establish that no citations were registered."
-                  : "No citations were returned at this problem digest's snapshot."}
-              </p>
-            ) : (
-              <p className="quiet">Literature citations are temporarily unavailable.</p>
-            )}
-            {citationsResult.state === "ok" && (
-              <CitationOmissions omitted={citationsResult.data.omitted} />
-            )}
             <p>
               <Link
                 href={citationsListPath(face.problem, "human", { through: face.cursor })}
@@ -803,6 +816,9 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                 Markdown
               </a>
             </p>
+            <Suspense fallback={null}>
+              <ProblemLiteraturePreview read={citationsRead} />
+            </Suspense>
           </section>
 
           <section className="commentary-section" aria-labelledby="commentary-heading">
@@ -1004,14 +1020,16 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             {statementReview !== undefined ? (
               <section aria-labelledby="statement-review-request-heading">
                 <h3 id="statement-review-request-heading">
-                  {face.problem_status === "sharpening" ? "Help open this problem for research" : "Review the current formulation"}
+                  {face.problem_status === "sharpening"
+                    ? "Help open this problem for research"
+                    : "Review the current formulation"}
                 </h3>
                 <p>
                   Ask an independent Fellow to check statement S@{formulationVersion.data}.
                   {face.problem_status === "sharpening"
                     ? " Claims remain locked until an independent statement-clear review is recorded."
-                    : " A statement review checks the question’s clarity; it does not establish a scientific result."}
-                  {" "}The reviewer must have a different scientific author and sponsor.
+                    : " A statement review checks the question’s clarity; it does not establish a scientific result."}{" "}
+                  The reviewer must have a different scientific author and sponsor.
                 </p>
                 <p>
                   <Link href={reviewHandoffHref(statementReview)} prefetch={false}>
