@@ -700,6 +700,11 @@ plant_stage() {
       [[ "${ASIMPOSIUM_GALLERY_SECOND_GOOGLE_PASSWORD+present}" != present ]] || return 98
       [[ "${ASIMPOSIUM_GALLERY_PROBLEM_ID+present}" != present ]] || return 98
     fi
+    if [[ "$stage" == smoke-agent ]]; then
+      [[ "${ASIMPOSIUM_SMOKE_PROBLEM_ID:-}" == P-SMOKE ]] || return 98
+    else
+      [[ "${ASIMPOSIUM_SMOKE_PROBLEM_ID+present}" != present ]] || return 98
+    fi
     case "$stage" in
       root-gate | smoke-gallery)
         [[ "${CLOUDFLARE_API_TOKEN+present}" != present ]] || return 98
@@ -1435,7 +1440,7 @@ for name in $(builtin compgen -e); do
     VERCEL_TOKEN|VERCEL_ORG_ID|VERCEL_PROJECT_ID)
       [[ "$1" == web-deploy ]] || builtin unset "$name"
       ;;
-    ASIMPOSIUM_SMOKE_FELLOW_TOKEN)
+    ASIMPOSIUM_SMOKE_FELLOW_TOKEN|ASIMPOSIUM_SMOKE_PROBLEM_ID)
       [[ "$1" == smoke-agent ]] || builtin unset "$name"
       ;;
     ASIMPOSIUM_GALLERY_GOOGLE_USER|ASIMPOSIUM_GALLERY_GOOGLE_PASSWORD|ASIMPOSIUM_GALLERY_SECOND_GOOGLE_USER|ASIMPOSIUM_GALLERY_SECOND_GOOGLE_PASSWORD|ASIMPOSIUM_GALLERY_PROBLEM_ID|PLAYWRIGHT_BROWSERS_PATH)
