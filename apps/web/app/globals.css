@@ -547,6 +547,7 @@ body > a.sr-only.focus\:not-sr-only:focus {
   .site-nav {
     order: 4;
     flex: 1 0 100%;
+    min-width: 0;
   }
   .site-nav ul {
     display: grid;
@@ -570,8 +571,14 @@ body > a.sr-only.focus\:not-sr-only:focus {
   }
 }
 @media (max-width: 40rem) {
+  .site-nav {
+    border-top: 1px solid var(--color-line);
+  }
   .site-nav ul {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .site-nav a[aria-current="page"]::after {
+    bottom: 0.3rem;
   }
   .site-wordmark-tag {
     display: none;
@@ -5278,40 +5285,11 @@ body {
   line-height: 1.6;
 }
 
-/* Tablets: the six sections share a row; each underline fits its word. */
-@media (max-width: 64rem) {
-  .site-nav ul {
-    justify-items: center;
-  }
-  .site-nav a {
-    width: auto;
-  }
-}
-/* Phones: the brand and actions on one row, the six sections on one ruled
-   row beneath, so the chrome costs about 100px, not 180. */
+/* Keep brand and console controls compact above the phone navigation grid. */
 @media (max-width: 40rem) {
   .site-header-inner {
     padding-block: 0.4rem 0;
     row-gap: 0.15rem;
-  }
-  .site-nav {
-    border-top: 1px solid var(--color-line);
-  }
-  .site-nav ul {
-    display: flex;
-    justify-content: space-between;
-    gap: 0;
-  }
-  .site-nav a {
-    width: auto;
-    padding-inline: 0.3rem;
-    font-size: 1rem;
-  }
-  .site-nav a::after,
-  .site-nav a[aria-current="page"]::after {
-    left: 0.3rem;
-    right: 0.3rem;
-    bottom: 0.3rem;
   }
   .site-console {
     padding-inline: 0.95rem;
@@ -5319,13 +5297,7 @@ body {
 }
 @media (max-width: 23rem) {
   .site-nav a {
-    padding-inline: 0.15rem;
     font-size: 0.92rem;
-  }
-  .site-nav a::after,
-  .site-nav a[aria-current="page"]::after {
-    left: 0.15rem;
-    right: 0.15rem;
   }
   .site-header-inner {
     column-gap: 0.4rem;
