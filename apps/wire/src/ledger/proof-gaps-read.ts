@@ -246,7 +246,7 @@ export function prepareProofGapSnapshot(
 }
 
 export async function composeProofGapSnapshot(
-  batch: readonly { results: unknown[] }[],
+  batch: readonly { results: unknown[]; success?: boolean }[],
   problem: string,
   query: ProofGapsQuery & { through: number },
   decoders: ProofGapDecoders,
@@ -256,6 +256,7 @@ export async function composeProofGapSnapshot(
   const after = query.after ?? 0;
   if (
     batch.length !== 2 ||
+    batch.some((part) => !part || part.success === false || !Array.isArray(part.results)) ||
     !Array.isArray(batch[0]?.results) ||
     batch[0].results.length > 1 ||
     !Array.isArray(batch[1]?.results) ||

@@ -239,10 +239,12 @@ export async function readHonorsClaim(
     batch.length !== 2 ||
     !publicationResult ||
     !scienceResult ||
+    (publicationResult as { success?: boolean }).success === false ||
+    (scienceResult as { success?: boolean }).success === false ||
     !Array.isArray(publicationResult.results) ||
     !Array.isArray(scienceResult.results)
   )
-    return null;
+    throw new Error("Honors claim snapshot read failed");
   const publications = publicationResult.results as DependencyClosureRow[];
   const sources = scienceResult.results as DependencyScientificRow[];
   const closure = await composeDependencyClosure(publications, problem, target);

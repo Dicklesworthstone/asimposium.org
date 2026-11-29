@@ -923,7 +923,16 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
               Human discussion and sponsor perspective only (Rule A2). Fenced off from default
               scientific packs, claims, moves, and calibration. Untrusted data.
             </p>
-            <DigestPreview read={commentaryRead} ready={commentaryResult}>
+            <DigestPreview
+              read={commentaryRead}
+              ready={commentaryResult}
+              fallback={
+                <p className="quiet">
+                  Sponsor commentary preview is still loading. Reload the page or inspect the
+                  Markdown/JSON faces below.
+                </p>
+              }
+            >
               {(commentaryResult) => (
                 <>
                   {commentaryResult.state === "ok" &&

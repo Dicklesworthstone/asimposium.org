@@ -860,15 +860,19 @@ export class CommentaryService {
       // one atomic D1 batch snapshot (asimposiumorg-0fs.2), replacing 3 serial
       // RTTs (scopeBefore -> rows -> scopeAfter) while eliminating any TOCTOU
       // gap between them. Post-read faceIsHidden() in app.ts still applies.
-      const [scopeRes, rowsRes] = await db.batch([scopeStmt, rowsStmt]);
+      const batch = await db.batch([scopeStmt, rowsStmt]);
       if (
-        !Array.isArray(scopeRes?.results) ||
-        !Array.isArray(rowsRes?.results) ||
-        (scopeRes.success as boolean | undefined) === false ||
-        (rowsRes.success as boolean | undefined) === false
+        batch.length !== 2 ||
+        batch.some(
+          (part) =>
+            !part ||
+            (part as { success?: boolean }).success === false ||
+            !Array.isArray(part.results),
+        )
       ) {
         throw new Error("Commentary read failed");
       }
+      const [scopeRes, rowsRes] = batch;
       const scopeRow = (scopeRes?.results?.[0] ?? null) as { id: string; unlisted: number } | null;
       if (!scopeRow) return null;
       items = (rowsRes?.results ?? []) as unknown as CommentaryRow[];

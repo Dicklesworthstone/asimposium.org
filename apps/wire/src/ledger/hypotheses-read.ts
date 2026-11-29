@@ -255,6 +255,10 @@ export async function readHypotheses(
   ]);
   if (
     result.length !== 2 ||
+    result.some(
+      (part) =>
+        !part || (part as { success?: boolean }).success === false || !Array.isArray(part.results),
+    ) ||
     !Array.isArray(result[0]?.results) ||
     !Array.isArray(result[1]?.results)
   )

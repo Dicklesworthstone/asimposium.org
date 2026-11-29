@@ -99,10 +99,20 @@ export async function readReviewAdmissions(
         )
         .bind(snapshot.through, snapshot.problemId, snapshot.through, ...bindings),
     ]);
+    if (
+      results.length !== 2 ||
+      results.some(
+        (part) =>
+          !part ||
+          (part as { success?: boolean }).success === false ||
+          !Array.isArray(part.results),
+      )
+    ) {
+      throw new Error("REVIEW_QUEUE_SNAPSHOT_UNAVAILABLE");
+    }
     const heads = results[0]?.results;
     const head = heads?.[0] as { id?: unknown; public_seq?: unknown } | undefined;
     if (
-      results.length !== 2 ||
       !Array.isArray(heads) ||
       heads.length !== 1 ||
       head?.id !== snapshot.problemId ||

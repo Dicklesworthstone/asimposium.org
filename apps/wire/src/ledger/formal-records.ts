@@ -231,6 +231,10 @@ async function readFormalRecordPage(
   ]);
   if (
     result.length !== 2 ||
+    result.some(
+      (part) =>
+        !part || (part as { success?: boolean }).success === false || !Array.isArray(part.results),
+    ) ||
     !Array.isArray(result[0]?.results) ||
     result[0].results.length !== 1 ||
     !headValid(result[0].results[0] as unknown as Head, problem, cursor) ||

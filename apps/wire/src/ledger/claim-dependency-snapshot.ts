@@ -40,6 +40,10 @@ export async function readClaimDependencySnapshot(
   const results = await db.batch([publications, science]);
   if (
     results.length !== 2 ||
+    results.some(
+      (part) =>
+        !part || (part as { success?: boolean }).success === false || !Array.isArray(part.results),
+    ) ||
     !Array.isArray(results[0]?.results) ||
     !Array.isArray(results[1]?.results)
   ) {

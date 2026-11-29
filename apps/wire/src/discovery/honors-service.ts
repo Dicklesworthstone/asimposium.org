@@ -181,6 +181,9 @@ export async function loadHonorsRecord(
       checks.length !== selected.length ||
       checks.some(
         (check) =>
+          !check ||
+          (check as { success?: boolean }).success === false ||
+          !Array.isArray(check.results) ||
           check.results.length !== 1 ||
           (check.results[0] as { available?: number })?.available !== 1,
       )

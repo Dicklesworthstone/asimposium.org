@@ -343,6 +343,22 @@ export function workingRetryDeadEndMove(
   };
 }
 
+function assertBatchResults(
+  results: readonly (D1Result | undefined)[],
+  expectedLength: number,
+  message: string,
+): void {
+  if (
+    results.length !== expectedLength ||
+    results.some(
+      (part) =>
+        !part || (part as { success?: boolean }).success === false || !Array.isArray(part.results),
+    )
+  ) {
+    throw new Error(message);
+  }
+}
+
 /** Exact-version read, exclusively from the public ledger. No workshop,
  * handback, mutable claim head, or cross-problem lookup participates. */
 export async function readTargetClaimPack(
@@ -351,13 +367,10 @@ export async function readTargetClaimPack(
   cursor: number,
   target: string,
 ): Promise<LedgerPackSection> {
-  return composeTargetClaimPack(
-    db,
-    await db.batch(targetClaimStatements(db, problemId, cursor, target)),
-    problemId,
-    target,
-    cursor,
-  );
+  const statements = targetClaimStatements(db, problemId, cursor, target);
+  const results = await db.batch(statements);
+  assertBatchResults(results, statements.length, "Target claim snapshot unavailable");
+  return composeTargetClaimPack(db, results, problemId, target, cursor);
 }
 
 export async function readPublicClaimSnapshot(
@@ -370,10 +383,12 @@ export async function readPublicClaimSnapshot(
 ): Promise<{ section: LedgerPackSection; fold: ScientificDisposition }> {
   const target = `${claimId}@${version}`;
   const targetStatements = targetClaimStatements(db, problemId, cursor, target, focus);
-  const results = await db.batch([
+  const statements = [
     ...targetStatements,
     prepareScientificDispositions(db, problemId, cursor, 1, { claimId, version }),
-  ]);
+  ];
+  const results = await db.batch(statements);
+  assertBatchResults(results, statements.length, "Claim scientific timeline unavailable");
   const rows = results[targetStatements.length]?.results as ScientificRow[] | undefined;
   if (rows === undefined) throw new Error("Claim scientific timeline unavailable");
   let standingAssessment:

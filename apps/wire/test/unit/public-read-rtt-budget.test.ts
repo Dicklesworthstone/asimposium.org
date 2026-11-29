@@ -13,10 +13,17 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { createApp } from "../../src/app.ts";
 import { CommentaryService } from "../../src/commentary/service.ts";
 import { loadAreaDetail, loadAreasIndex } from "../../src/discovery/areas-service.ts";
+import { readHonorsClaim } from "../../src/discovery/honors-provenance.ts";
 import { loadReviewQueue } from "../../src/discovery/review-queue-service.ts";
 import type { Env } from "../../src/env.ts";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
+import { readClaimDependencySnapshot } from "../../src/ledger/claim-dependency-snapshot.ts";
+import { readFormalRecords } from "../../src/ledger/formal-records.ts";
+import { readHypotheses } from "../../src/ledger/hypotheses-read.ts";
+import { readHypothesisEvidenceIndex } from "../../src/ledger/hypothesis-evidence-index.ts";
+import { composeProofGapSnapshot } from "../../src/ledger/proof-gaps-read.ts";
 import { executeSearch } from "../../src/search/service.ts";
+import { readPublicClaimSnapshot, readTargetClaimPack } from "../../src/sessions/ledger-pack.ts";
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
 
 /**
@@ -459,6 +466,125 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
         tracker.stats().waveLog.length,
         JSON.stringify(tracker.stats().waveLog),
       ).toBeLessThanOrEqual(3);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("PLANTED: partial failed D1 batches fail closed across public readers instead of returning partial 200s", async () => {
+    const { db: rawDb, sqlite } = migratedSqliteD1();
+    const failBatchAt = (failIndex: number): D1Database =>
+      new Proxy(rawDb, {
+        get(target, prop, receiver) {
+          if (prop === "batch") {
+            return async <T = unknown>(statements: D1PreparedStatement[]) => {
+              const results = await target.batch<T>(statements);
+              const poisoned = [...results];
+              const existing = poisoned[failIndex];
+              if (existing) {
+                const failed = { ...existing, results: [] };
+                Object.defineProperty(failed, "success", { value: false, enumerable: true });
+                poisoned[failIndex] = failed;
+              }
+              return poisoned;
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+
+    try {
+      await seedPopulatedProblem(
+        sqlite,
+        "P-BATCH-FAIL",
+        "Partial batch failure resilience problem",
+        "Verify that a failed D1 sub-query inside db.batch never downgrades to an empty list.",
+        ["Every public batch read refuses malformed or partial-failure receipts."],
+      );
+
+      // Evidence (1), reviews (2), and scientific timeline (7) in public claim snapshot
+      await expect(
+        readPublicClaimSnapshot(failBatchAt(1), "P-BATCH-FAIL", 2, "C-1", 1),
+      ).rejects.toThrow("Claim scientific timeline unavailable");
+      await expect(
+        readPublicClaimSnapshot(failBatchAt(2), "P-BATCH-FAIL", 2, "C-1", 1),
+      ).rejects.toThrow("Claim scientific timeline unavailable");
+      await expect(
+        readPublicClaimSnapshot(failBatchAt(7), "P-BATCH-FAIL", 2, "C-1", 1),
+      ).rejects.toThrow("Claim scientific timeline unavailable");
+      await expect(readTargetClaimPack(failBatchAt(1), "P-BATCH-FAIL", 2, "C-1@1")).rejects.toThrow(
+        "Target claim snapshot unavailable",
+      );
+
+      // Areas index (rename sub-query at index 3) and area detail (rename sub-query at index 4)
+      await expect(loadAreasIndex(failBatchAt(3))).rejects.toThrow("Areas index read failed");
+      await expect(loadAreaDetail(failBatchAt(4), "algebra")).rejects.toThrow(
+        "Area detail read failed",
+      );
+
+      // Review queue snapshot (index 0), commentary scope/rows (index 1), search window (index 0)
+      await expect(loadReviewQueue(failBatchAt(0))).rejects.toThrow(
+        "REVIEW_QUEUE_SNAPSHOT_INVALID",
+      );
+      await expect(
+        new CommentaryService({ db: failBatchAt(1) }).listCommentariesWithScope("P-BATCH-FAIL", {
+          cursor: 0,
+          limit: 20,
+        }),
+      ).rejects.toThrow("Commentary read failed");
+      await expect(
+        executeSearch(failBatchAt(0), { q: "batch", kind: "all", limit: 10 }),
+      ).rejects.toThrow("Public search window read failed.");
+
+      // Claim dependency snapshot, formal records, hypotheses (head fails -> throw, not 404/null), proof gaps
+      await expect(
+        readClaimDependencySnapshot(failBatchAt(1), "P-BATCH-FAIL", 2, "C-1@1"),
+      ).rejects.toThrow("The claim dependency snapshot is incomplete.");
+      await expect(
+        readFormalRecords(failBatchAt(1), "P-BATCH-FAIL", 2, {
+          evidence: () => null,
+          review: () => null,
+        }),
+      ).rejects.toThrow("FORMAL_RECORD_SNAPSHOT_UNAVAILABLE");
+      await expect(
+        readHypotheses(
+          failBatchAt(0),
+          "P-BATCH-FAIL",
+          { through: 2 },
+          {
+            publication: () => null,
+            kill: () => null,
+          },
+        ),
+      ).rejects.toThrow("HYPOTHESES_UNAVAILABLE");
+      await expect(
+        readHypothesisEvidenceIndex(
+          failBatchAt(0),
+          "P-BATCH-FAIL",
+          "H-1",
+          { through: 2 },
+          {
+            envelope: () => null,
+            hypothesis: () => null,
+            evidence: () => null,
+          },
+        ),
+      ).rejects.toThrow();
+      await expect(readHonorsClaim(failBatchAt(1), "P-BATCH-FAIL", 2, "C-1@1")).rejects.toThrow(
+        "Honors claim snapshot read failed",
+      );
+      await expect(
+        composeProofGapSnapshot(
+          [
+            { success: true, results: [] },
+            { success: false, results: [] },
+          ],
+          "P-BATCH-FAIL",
+          { through: 2 },
+          { filed: () => null, settled: () => null },
+        ),
+      ).rejects.toThrow();
     } finally {
       sqlite.close();
     }

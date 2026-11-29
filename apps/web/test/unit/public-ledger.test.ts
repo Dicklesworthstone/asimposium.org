@@ -2006,6 +2006,7 @@ describe("ProblemPage Server Component", () => {
       expect(html).toContain('href="/p/P-SP4D/claims/C-1?through=42"');
       expect(html).toContain('href="/p/P-SP4D/claims?through=42"');
       expect(html).toContain("Browse recent events at this snapshot");
+      expect(html).toContain("Sponsor commentary preview is still loading");
       expect(html).toContain("/p/P-SP4D/commentary.md");
       expect(html).not.toContain("No sponsor commentary has been posted");
     } finally {

@@ -250,7 +250,14 @@ export async function readReviewQueue(
     ),
   ]);
   const snapshots = statements.length === 0 ? [] : await db.batch(statements);
-  if (snapshots.length !== statements.length) throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
+  if (
+    snapshots.length !== statements.length ||
+    snapshots.some(
+      (part) =>
+        !part || (part as { success?: boolean }).success === false || !Array.isArray(part.results),
+    )
+  )
+    throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
   // Evaluate the bounded page of candidates concurrently so premise-dependency
   // batches and SHA-256 verification share one wave instead of up to 20 serial
   // D1 round-trips (asimposiumorg-0fs.2). Outcomes fold in scanned order below.
