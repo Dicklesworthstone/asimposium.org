@@ -78,6 +78,7 @@ done
 
 echo "==> [OPS.5 3/3] Rehearsing ops-outbox-reconcile on migrated SQLite and planted failures"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/asimposium-ops-runbooks.XXXXXX")"
+# shellcheck disable=SC2016 # JavaScript template literals intentionally run inside single-quoted bun -e
 bun -e '
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -143,6 +144,7 @@ for snapshot in healthy index-gap hidden restored lagging unknown-age incomplete
   fi
 done
 
+# shellcheck disable=SC2016 # JavaScript template literals intentionally run inside single-quoted bun -e
 bun -e '
 import assert from "node:assert/strict";
 import { join } from "node:path";

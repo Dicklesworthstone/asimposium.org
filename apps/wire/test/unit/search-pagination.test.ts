@@ -1,11 +1,11 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import type { D1PreparedStatement } from "@cloudflare/workers-types";
 import {
   SEARCH_CURSOR_MAX_LENGTH,
   SEARCH_WINDOW_MAX,
   searchQueryString,
 } from "@asimposium/contracts/search-pagination";
+import type { D1PreparedStatement } from "@cloudflare/workers-types";
 import {
   nextSearchCursor,
   readSearchContinuation,
@@ -26,7 +26,9 @@ test("one D1 batch selects all search buckets and refuses a partial failed batch
       const results = await Promise.all(statements.map((statement) => statement.all<T>()));
       if (fail) {
         // The official type only admits success. Plant a malformed runtime response.
-        Object.defineProperty(results[1]!, "success", { value: false });
+        const second = results[1];
+        assert.ok(second, "expected second search bucket result");
+        Object.defineProperty(second, "success", { value: false });
       }
       return results;
     };
