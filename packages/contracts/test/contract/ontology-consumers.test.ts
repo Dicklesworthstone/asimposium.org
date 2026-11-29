@@ -155,6 +155,39 @@ function stripRustComments(source: string): string {
       i += 1;
       continue;
     }
+    // Rust raw strings: r"...", r#"..."#, r##"..."## (also br#"..."#)
+    if (ch === "r" && (next === '"' || next === "#")) {
+      let hashes = 0;
+      let j = i + 1;
+      while (source[j] === "#") {
+        hashes += 1;
+        j += 1;
+      }
+      if (source[j] === '"') {
+        const closing = `"${"#".repeat(hashes)}`;
+        const end = source.indexOf(closing, j + 1);
+        if (end !== -1) {
+          out += source.slice(i, end + closing.length);
+          i = end + closing.length - 1;
+          continue;
+        }
+      }
+    }
+    // Rust char/byte literals like '"', '\\', '\n' (distinct from lifetimes like 'a)
+    if (ch === "'") {
+      if (next === "\\" && source[i + 2] !== undefined) {
+        const closeQuote = source.indexOf("'", i + 2);
+        if (closeQuote !== -1 && closeQuote - i <= 12) {
+          out += source.slice(i, closeQuote + 1);
+          i = closeQuote;
+          continue;
+        }
+      } else if (next !== undefined && next !== "'" && next !== "\n" && source[i + 2] === "'") {
+        out += source.slice(i, i + 3);
+        i += 2;
+        continue;
+      }
+    }
     if (ch === '"') {
       inString = true;
     }
@@ -196,20 +229,65 @@ interface TsDeclaration {
 
 const SOURCE_AST_CACHE = new Map<
   string,
-  { readonly fingerprint: string; readonly source: string; readonly decls: Map<string, TsDeclaration> }
+  {
+    readonly fingerprint: string;
+    readonly source: string;
+    readonly decls: Map<string, TsDeclaration>;
+    readonly closures: Map<string, string>;
+  }
 >();
+
+function extractCommentFreeNodeText(
+  source: string,
+  sf: ts.SourceFile,
+  declaration: ts.Node,
+): string {
+  const start = declaration.getStart(sf);
+  const end = declaration.getEnd();
+  const commentRanges: { pos: number; end: number }[] = [];
+  const seen = new Set<number>();
+  const record = (ranges: readonly ts.CommentRange[] | undefined) => {
+    if (!ranges) return;
+    for (const r of ranges) {
+      if (r.pos >= start && r.end <= end && !seen.has(r.pos)) {
+        seen.add(r.pos);
+        commentRanges.push({ pos: r.pos, end: r.end });
+      }
+    }
+  };
+  const visit = (node: ts.Node): void => {
+    const children = node.getChildren(sf);
+    if (children.length === 0) {
+      record(ts.getLeadingCommentRanges(source, node.pos));
+      record(ts.getTrailingCommentRanges(source, node.end));
+      return;
+    }
+    for (const child of children) visit(child);
+  };
+  visit(declaration);
+  if (commentRanges.length === 0) return source.slice(start, end);
+  commentRanges.sort((a, b) => a.pos - b.pos);
+  let out = "";
+  let cursor = start;
+  for (const r of commentRanges) {
+    if (r.pos > cursor) out += source.slice(cursor, r.pos);
+    out += " ";
+    if (r.end > cursor) cursor = r.end;
+  }
+  if (cursor < end) out += source.slice(cursor, end);
+  return out;
+}
 
 function buildTsDeclarationMap(source: string, filePath: string): Map<string, TsDeclaration> {
   const sf = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true);
-  const printer = ts.createPrinter({ removeComments: true });
   const map = new Map<string, TsDeclaration>();
   const add = (name: string, declaration: ts.Node) => {
-    let printed: string | undefined;
+    let text: string | undefined;
     let refs: Set<string> | undefined;
     map.set(name, {
       get text() {
-        printed ??= printer.printNode(ts.EmitHint.Unspecified, declaration, sf);
-        return printed;
+        text ??= extractCommentFreeNodeText(source, sf, declaration);
+        return text;
       },
       get references() {
         if (refs === undefined) {
@@ -397,6 +475,7 @@ export function validateOntologyConsumerManifest(
   const errors: string[] = [];
   const fileCache = new Map<string, string>();
   const declMapCache = new Map<string, Map<string, TsDeclaration>>();
+  const closureCache = new Map<string, Map<string, string>>();
   const readCached = (relPath: string): string | null => {
     const existing = fileCache.get(relPath);
     if (existing !== undefined) return existing;
@@ -408,14 +487,17 @@ export function validateOntologyConsumerManifest(
     if (cached !== undefined && cached.fingerprint === fingerprint) {
       fileCache.set(relPath, cached.source);
       declMapCache.set(relPath, cached.decls);
+      closureCache.set(relPath, cached.closures);
       return cached.source;
     }
     const text = readFileSync(abs, "utf8");
     fileCache.set(relPath, text);
     if (!relPath.endsWith(".rs")) {
       const decls = buildTsDeclarationMap(text, relPath);
+      const closures = new Map<string, string>();
       declMapCache.set(relPath, decls);
-      SOURCE_AST_CACHE.set(abs, { fingerprint, source: text, decls });
+      closureCache.set(relPath, closures);
+      SOURCE_AST_CACHE.set(abs, { fingerprint, source: text, decls, closures });
     }
     return text;
   };
@@ -429,6 +511,9 @@ export function validateOntologyConsumerManifest(
   };
   const extractSymbolClosure = (relPath: string, symbol: string, source: string): string => {
     if (relPath.endsWith(".rs")) return extractRustSymbolSpan(source, symbol);
+    const fileClosures = closureCache.get(relPath);
+    const hit = fileClosures?.get(symbol);
+    if (hit !== undefined) return hit;
     const decls = getTsDeclarations(relPath, source);
     const visited = new Set<string>();
     const parts: string[] = [];
@@ -441,7 +526,9 @@ export function validateOntologyConsumerManifest(
       for (const candidate of declaration.references) expand(candidate, depth + 1);
     };
     expand(symbol, 0);
-    return parts.join("\n");
+    const joined = parts.join("\n");
+    fileClosures?.set(symbol, joined);
+    return joined;
   };
 
   const validStatuses = new Set<EntryStatus>(["active", "tier-2-deferred", "retire-candidate"]);
@@ -473,7 +560,9 @@ export function validateOntologyConsumerManifest(
       return null;
     }
     if (isNonProductionBinding(relPath, symbol)) {
-      errors.push(`NON_PRODUCTION_BINDING:${category}:${value}:${role}:${binding} (Rule A10 / R-22)`);
+      errors.push(
+        `NON_PRODUCTION_BINDING:${category}:${value}:${role}:${binding} (Rule A10 / R-22)`,
+      );
       return null;
     }
     const source = readCached(relPath);
@@ -750,8 +839,10 @@ describe("W1 Ontology Consumer Audit (Fable Rev 3.1 §17.2 / Rule A10 / R-22)", 
     const declarations = buildTsDeclarationMap(
       `function checkStatus() {
          // The "open" decision belongs to statusFromLedger.
-         return "statusFromLedger";
+         const url = "https://a.asimposium.org/open"; /* "disputed" */
+         return /* "refuted" */ "statusFromLedger"; // "corroborated"
        }
+       function emptyWithComment() { /* "open" */ }
        function consumeStatus() { return statusFromLedger(); }
        function statusFromLedger() { return "open"; }`,
       "fixture.ts",
@@ -759,6 +850,13 @@ describe("W1 Ontology Consumer Audit (Fable Rev 3.1 §17.2 / Rule A10 / R-22)", 
     const unrelated = declarations.get("checkStatus");
     expect(unrelated?.references.has("statusFromLedger")).toBe(false);
     expect(hasLiteralOrPropertyKey(unrelated?.text ?? "", "open")).toBe(false);
+    expect(hasLiteralOrPropertyKey(unrelated?.text ?? "", "disputed")).toBe(false);
+    expect(hasLiteralOrPropertyKey(unrelated?.text ?? "", "refuted")).toBe(false);
+    expect(hasLiteralOrPropertyKey(unrelated?.text ?? "", "corroborated")).toBe(false);
+    expect(unrelated?.text).toContain("https://a.asimposium.org/open");
+    expect(hasLiteralOrPropertyKey(declarations.get("emptyWithComment")?.text ?? "", "open")).toBe(
+      false,
+    );
     expect(declarations.get("consumeStatus")?.references.has("statusFromLedger")).toBe(true);
     expect(hasLiteralOrPropertyKey(declarations.get("statusFromLedger")?.text ?? "", "open")).toBe(
       true,
@@ -819,12 +917,14 @@ describe("W1 Ontology Consumer Audit (Fable Rev 3.1 §17.2 / Rule A10 / R-22)", 
     );
   });
 
-  test("SHOULD-FAIL CONTROL 12: Rust symbol extraction strips line and block comments before checking ontology literals", () => {
+  test("SHOULD-FAIL CONTROL 12: Rust symbol extraction strips line and block comments even after char and raw-string literals", () => {
     const rustSource = `
-      pub fn check_header() -> bool {
+      pub fn check_header(ch: char) -> bool {
+        let quote = '"';
+        let raw = r#"https://a.asimposium.org"#;
         // "UNSUPPORTED_PROTOCOL_VERSION" is handled elsewhere
         /* "working" profile note */
-        true
+        ch == quote && !raw.is_empty()
       }
     `;
     const span = extractRustSymbolSpan(rustSource, "check_header");
