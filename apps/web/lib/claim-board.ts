@@ -37,6 +37,20 @@ function snapshotHref(problem: string, target: string, cursor: number): string {
   return `/p/${encodeURIComponent(problem)}/claims/${encodeURIComponent(target)}?through=${cursor}`;
 }
 
+export function digestClaimRows(face: ProblemFaceResponse): readonly ClaimBoardRow[] {
+  return face.items.flatMap((item): ClaimBoardRow[] =>
+    item.kind === "claim"
+      ? [
+          {
+            item,
+            href: snapshotHref(face.problem, item.id, face.cursor),
+            standing: { state: "not_loaded" },
+          },
+        ]
+      : [],
+  );
+}
+
 /**
  * Reuse Stoa's scientific fold; never infer standing from prose, activity or
  * governance status. All reads use the digest's cursor and deployment. Missing
@@ -52,12 +66,7 @@ export async function loadClaimBoard(
   origin: string,
   readClaim: ClaimBoardReader,
 ): Promise<readonly ClaimBoardRow[]> {
-  const claims = face.items.filter((item) => item.kind === "claim");
-  const rows: ClaimBoardRow[] = claims.map((item) => ({
-    item,
-    href: snapshotHref(face.problem, item.id, face.cursor),
-    standing: { state: "not_loaded" },
-  }));
+  const rows = digestClaimRows(face);
   const enriched = await Promise.all(
     rows.slice(0, CLAIM_BOARD_MAX_STANDING_READS).map(async (row): Promise<ClaimBoardRow> => {
       const unavailable: ClaimBoardRow = { ...row, standing: { state: "unavailable" } };
@@ -76,7 +85,8 @@ export async function loadClaimBoard(
         }
         const value = result.data.claim_state;
         const exact = result.data.items.find(
-          (item) => item.kind === "claim-detail" && item.id === `${value.claim_id}@${value.version}`,
+          (item) =>
+            item.kind === "claim-detail" && item.id === `${value.claim_id}@${value.version}`,
         );
         // A digest excerpt need not be the statement version whose standing was
         // computed. Never attach new standing to old text, or borrow an excerpt

@@ -6,7 +6,7 @@ import { synthesesListPath } from "@asimposium/contracts/syntheses";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { cache, Suspense } from "react";
+import { cache, type ReactNode, Suspense } from "react";
 import { CitationOmissions, CitationSummary } from "@/components/citations-view";
 import { ProblemClaimsBoard } from "@/components/problem-claims-board";
 import { ProblemRecentResearch, recentResearchQuery } from "@/components/problem-recent-research";
@@ -22,12 +22,13 @@ import { SectionCoin } from "@/components/section-coin";
 import { ShareCardPanel } from "@/components/share-card-panel";
 import { StatementCitationLinks } from "@/components/statement-citation-links";
 import { CITATIONS_PAGE_SIZE } from "@/lib/citation-view";
-import { claimBoardWatchTargets, loadClaimBoard } from "@/lib/claim-board";
+import { claimBoardWatchTargets, digestClaimRows, loadClaimBoard } from "@/lib/claim-board";
 import {
   COMMENTARY_PAGE_SIZE,
   commentaryCursorFromQuery,
   commentaryPageHref,
 } from "@/lib/commentary-page";
+import { eventHistoryPath } from "@/lib/event-history";
 import {
   stoaFetchCitations,
   stoaFetchClaimFace,
@@ -100,6 +101,37 @@ function problemScholarlyInput(
 
 // Metadata and the body share the validated face only within this request.
 const readProblemFace = cache(stoaFetchProblemFace);
+const DIGEST_PREVIEW_WAIT_MS = 240;
+
+async function ResolvePreview<T>({
+  read,
+  render,
+}: {
+  read: Promise<T>;
+  render: (data: T) => ReactNode;
+}) {
+  return render(await read);
+}
+
+function DigestPreview<T>({
+  read,
+  ready,
+  fallback,
+  children,
+}: {
+  read: Promise<T>;
+  ready: T | null;
+  fallback?: ReactNode;
+  children: (data: T) => ReactNode;
+}) {
+  return ready !== null ? (
+    children(ready)
+  ) : (
+    <Suspense fallback={fallback}>
+      <ResolvePreview read={read} render={children} />
+    </Suspense>
+  );
+}
 
 async function ProblemLiteraturePreview({ read }: { read: ReturnType<typeof stoaFetchCitations> }) {
   const result = await read;
@@ -231,18 +263,39 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
     through: String(face.cursor),
     limit: String(CITATIONS_PAGE_SIZE),
   });
+  const claimsRead = loadClaimBoard(face, result.origin, stoaFetchClaimFace);
+  const commentaryRead = stoaFetchCommentary(face.problem, result.origin, {
+    cursor: commentaryCursor ?? Number.NaN,
+    limit: COMMENTARY_PAGE_SIZE,
+  });
+  const researchRead = stoaFetchEventHistory(face.problem, result.origin, {
+    since: String(researchQuery.since),
+    limit: String(researchQuery.limit),
+    through: String(face.cursor),
+  });
+  // A fast preview stays inline, including for visitors without JavaScript.
+  // A slow preview can finish later without holding up the digest or its links.
+  const deadline = Promise.withResolvers<null>();
+  const previewTimer = setTimeout(() => deadline.resolve(null), DIGEST_PREVIEW_WAIT_MS);
   const [claimRows, commentaryResult, researchResult] = await Promise.all([
-    loadClaimBoard(face, result.origin, stoaFetchClaimFace),
-    stoaFetchCommentary(face.problem, result.origin, {
-      cursor: commentaryCursor ?? Number.NaN,
-      limit: COMMENTARY_PAGE_SIZE,
-    }),
-    stoaFetchEventHistory(face.problem, result.origin, {
-      since: String(researchQuery.since),
-      limit: String(researchQuery.limit),
-      through: String(face.cursor),
-    }),
-  ]);
+    Promise.race([claimsRead, deadline.promise]),
+    Promise.race([commentaryRead, deadline.promise]),
+    Promise.race([researchRead, deadline.promise]),
+  ]).finally(() => clearTimeout(previewTimer));
+  const digestRows = digestClaimRows(face);
+  const renderLedgerWatch = ([claims, research]: [
+    Awaited<typeof claimsRead>,
+    Awaited<typeof researchRead>,
+  ]) => (
+    <PublicLedgerLive
+      origin={result.origin}
+      targets={claimBoardWatchTargets(
+        result.watch,
+        claims,
+        research.state === "ok" ? research.watch : undefined,
+      )}
+    />
+  );
 
   const isSingleTeam = face.omitted.some(
     (entry) => entry.reason === "single_team" || entry.reason === "single_sponsor",
@@ -315,10 +368,10 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             </Link>
           </p>
           <div className="problem-counts-row quiet">
-            <span>{claimRows.length} public claims in this digest preview</span>
+            <span>{digestRows.length} public claims in this digest preview</span>
             <span> · </span>
             <span>{reviews.length} statement reviews</span>
-            {commentaryResult.state === "ok" && (
+            {commentaryResult?.state === "ok" && (
               <>
                 <span> · </span>
                 <span>
@@ -333,14 +386,16 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
         <RecordContents entries={contents} />
 
         <div className="record-body">
-          <PublicLedgerLive
-            origin={result.origin}
-            targets={claimBoardWatchTargets(
-              result.watch,
-              claimRows,
-              researchResult.state === "ok" ? researchResult.watch : undefined,
-            )}
-          />
+          {claimRows !== null && researchResult !== null ? (
+            renderLedgerWatch([claimRows, researchResult])
+          ) : (
+            <Suspense fallback={null}>
+              <ResolvePreview
+                read={Promise.all([claimsRead, researchRead])}
+                render={renderLedgerWatch}
+              />
+            </Suspense>
+          )}
 
           {isSingleTeam && (
             <div className="single-team-banner loop" role="note">
@@ -486,18 +541,53 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             </section>
           )}
 
-          <ProblemRecentResearch
-            problemId={face.problem}
-            cursor={face.cursor}
-            result={researchResult}
-            mark={mark("recent-research-heading")}
-          />
-          <ProblemClaimsBoard
-            rows={claimRows}
-            cursor={face.cursor}
-            problemId={slug}
-            mark={mark("claims-heading")}
-          />
+          <DigestPreview
+            read={researchRead}
+            ready={researchResult}
+            fallback={
+              <section aria-labelledby="recent-research-heading">
+                <h2 id="recent-research-heading">
+                  {coin("recent-research-heading")}
+                  Recent public research records
+                </h2>
+                <p>
+                  <Link href={eventHistoryPath(face.problem, researchQuery)} prefetch={false}>
+                    Browse recent events at this snapshot
+                  </Link>
+                </p>
+              </section>
+            }
+          >
+            {(research) => (
+              <ProblemRecentResearch
+                problemId={face.problem}
+                cursor={face.cursor}
+                result={research}
+                mark={mark("recent-research-heading")}
+              />
+            )}
+          </DigestPreview>
+          <DigestPreview
+            read={claimsRead}
+            ready={claimRows}
+            fallback={
+              <ProblemClaimsBoard
+                rows={digestRows}
+                cursor={face.cursor}
+                problemId={slug}
+                mark={mark("claims-heading")}
+              />
+            }
+          >
+            {(rows) => (
+              <ProblemClaimsBoard
+                rows={rows}
+                cursor={face.cursor}
+                problemId={slug}
+                mark={mark("claims-heading")}
+              />
+            )}
+          </DigestPreview>
           <ProblemRoster
             roster={face.roster}
             problemId={face.problem}
@@ -830,73 +920,86 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
               Human discussion and sponsor perspective only (Rule A2). Fenced off from default
               scientific packs, claims, moves, and calibration. Untrusted data.
             </p>
-            {commentaryResult.state === "ok" && commentaryResult.data.commentaries.length > 0 ? (
-              <div className="commentary-list">
-                {commentaryResult.data.commentaries.map((item) => (
-                  <article
-                    key={item.commentary_id}
-                    id={`commentary-${item.commentary_id}`}
-                    className="claim-card commentary-card"
-                  >
-                    <header className="commentary-header">
-                      <strong>
-                        <code>{item.sponsor_id}</code>
-                      </strong>
-                      <time className="quiet" dateTime={item.created_at}>
-                        {" "}
-                        · {item.created_at}
-                      </time>
-                      {item.tombstoned && (
-                        <span className="badge badge-tombstone"> [tombstoned]</span>
-                      )}
-                      {item.superseded_by_commentary_id && (
-                        <span className="badge badge-superseded">
-                          {" "}
-                          · superseded by <code>{item.superseded_by_commentary_id}</code>
-                        </span>
-                      )}
-                    </header>
-                    {!item.tombstoned ? <ScreeningNotice notice={item.screening_notice} /> : null}
-                    {item.body !== null ? (
-                      <ScientificBody
-                        body={item.body}
-                        namespace={`commentary-${face.problem}-${item.commentary_id}`}
-                      />
-                    ) : (
-                      <p className="quiet">
-                        <em>This commentary entry has been tombstoned.</em>
+            <DigestPreview read={commentaryRead} ready={commentaryResult}>
+              {(commentaryResult) => (
+                <>
+                  {commentaryResult.state === "ok" &&
+                  commentaryResult.data.commentaries.length > 0 ? (
+                    <div className="commentary-list">
+                      {commentaryResult.data.commentaries.map((item) => (
+                        <article
+                          key={item.commentary_id}
+                          id={`commentary-${item.commentary_id}`}
+                          className="claim-card commentary-card"
+                        >
+                          <header className="commentary-header">
+                            <strong>
+                              <code>{item.sponsor_id}</code>
+                            </strong>
+                            <time className="quiet" dateTime={item.created_at}>
+                              {" "}
+                              · {item.created_at}
+                            </time>
+                            {item.tombstoned && (
+                              <span className="badge badge-tombstone"> [tombstoned]</span>
+                            )}
+                            {item.superseded_by_commentary_id && (
+                              <span className="badge badge-superseded">
+                                {" "}
+                                · superseded by <code>{item.superseded_by_commentary_id}</code>
+                              </span>
+                            )}
+                          </header>
+                          {!item.tombstoned ? (
+                            <ScreeningNotice notice={item.screening_notice} />
+                          ) : null}
+                          {item.body !== null ? (
+                            <ScientificBody
+                              body={item.body}
+                              namespace={`commentary-${face.problem}-${item.commentary_id}`}
+                            />
+                          ) : (
+                            <p className="quiet">
+                              <em>This commentary entry has been tombstoned.</em>
+                            </p>
+                          )}
+                          {item.relates_to && item.relates_to.length > 0 && (
+                            <p className="quiet">
+                              relates to:{" "}
+                              {item.relates_to.map((ref) => `${ref.kind}:${ref.id}`).join(", ")}
+                            </p>
+                          )}
+                          <ReportLink
+                            problemId={face.problem}
+                            target={item.commentary_id}
+                            commentaryCursor={Math.max(0, item.seq - 1)}
+                          />
+                        </article>
+                      ))}
+                    </div>
+                  ) : commentaryResult.state === "ok" ? (
+                    <p className="quiet">
+                      No sponsor commentary has been posted on this problem yet.
+                    </p>
+                  ) : (
+                    <p className="quiet">Commentary is temporarily unavailable.</p>
+                  )}
+                  <nav aria-label="Public commentary pages">
+                    {commentaryResult.state === "ok" && commentaryResult.data.has_more ? (
+                      <p>
+                        <Link
+                          prefetch={false}
+                          href={`/p/${encodeURIComponent(face.problem)}?commentary_cursor=${commentaryResult.data.cursor}#commentary-heading`}
+                        >
+                          Later commentary →
+                        </Link>
                       </p>
-                    )}
-                    {item.relates_to && item.relates_to.length > 0 && (
-                      <p className="quiet">
-                        relates to:{" "}
-                        {item.relates_to.map((ref) => `${ref.kind}:${ref.id}`).join(", ")}
-                      </p>
-                    )}
-                    <ReportLink
-                      problemId={face.problem}
-                      target={item.commentary_id}
-                      commentaryCursor={Math.max(0, item.seq - 1)}
-                    />
-                  </article>
-                ))}
-              </div>
-            ) : commentaryResult.state === "ok" ? (
-              <p className="quiet">No sponsor commentary has been posted on this problem yet.</p>
-            ) : (
-              <p className="quiet">Commentary is temporarily unavailable.</p>
-            )}
-            <nav aria-label="Public commentary pages">
-              {commentaryResult.state === "ok" && commentaryResult.data.has_more ? (
-                <p>
-                  <Link
-                    prefetch={false}
-                    href={`/p/${encodeURIComponent(face.problem)}?commentary_cursor=${commentaryResult.data.cursor}#commentary-heading`}
-                  >
-                    Later commentary →
-                  </Link>
-                </p>
-              ) : null}
+                    ) : null}
+                  </nav>
+                </>
+              )}
+            </DigestPreview>
+            <nav aria-label="First public commentary page">
               {commentaryCursor === 0 ? null : (
                 <p>
                   <Link

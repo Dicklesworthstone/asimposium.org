@@ -1985,6 +1985,34 @@ describe("ProblemPage Server Component", () => {
     }
   }, 1500);
 
+  test("slow claim, research and commentary reads leave a usable digest and pinned source links", async () => {
+    const secondary = Promise.withResolvers<Response>();
+    setMockFetch(async (input) => {
+      const url = String(input);
+      if (
+        url.includes("/claims/") ||
+        url.includes("/events.json") ||
+        url.includes("/commentary.json")
+      )
+        return secondary.promise;
+      if (url.includes("/citations.json")) return missingProblem();
+      return Response.json(MOCK_PROBLEM_FACE);
+    });
+    try {
+      const html = renderToStaticMarkup(
+        await ProblemPage({ params: Promise.resolve({ slug: "P-SP4D" }) }),
+      );
+      expect(html).toContain('data-standing-state="not_loaded"');
+      expect(html).toContain('href="/p/P-SP4D/claims/C-1?through=42"');
+      expect(html).toContain('href="/p/P-SP4D/claims?through=42"');
+      expect(html).toContain("Browse recent events at this snapshot");
+      expect(html).toContain("/p/P-SP4D/commentary.md");
+      expect(html).not.toContain("No sponsor commentary has been posted");
+    } finally {
+      secondary.resolve(missingProblem());
+    }
+  }, 1500);
+
   test("commentary pagination keeps a bounded increasing public prefix and rejects crossed problem pages", async () => {
     const item = {
       schema: COMMENTARY_SCHEMA_ID,

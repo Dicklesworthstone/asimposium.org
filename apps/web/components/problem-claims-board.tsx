@@ -15,6 +15,7 @@ interface ProblemClaimsBoardProps {
 
 /** Server-rendered canonical facts, with unknown standing kept visibly unknown. */
 export function ProblemClaimsBoard({ rows, cursor, problemId, mark }: ProblemClaimsBoardProps) {
+  const includesStandingReads = rows.some((row) => row.standing.state !== "not_loaded");
   return (
     <section className="claims-section" aria-labelledby="claims-heading">
       <h2 id="claims-heading">
@@ -26,18 +27,24 @@ export function ProblemClaimsBoard({ rows, cursor, problemId, mark }: ProblemCla
           ? "No readable public claims are available in this digest."
           : `${rows.length} public ${rows.length === 1 ? "claim" : "claims"} in this digest preview, ordered by ledger sequence:`}
       </p>
-      <p><Link href="/reviews" prefetch={false}>Find public work needing independent review</Link></p>
-      <p><Link href={claimsListPath(problemId, "human", { through: cursor })} prefetch={false}>
-        Browse all claim pages at this snapshot
-      </Link></p>
+      <p>
+        <Link href="/reviews" prefetch={false}>
+          Find public work needing independent review
+        </Link>
+      </p>
+      <p>
+        <Link href={claimsListPath(problemId, "human", { through: cursor })} prefetch={false}>
+          Browse all claim pages at this snapshot
+        </Link>
+      </p>
       {rows.length > 0 && (
         <>
           <p className="quiet">
-            Standing and claim links use ledger snapshot {cursor}, not a mixture of current and
-            historical versions. Problem lifecycle is not scientific standing. These summaries
-            come from the linked canonical claim records, not the bounded problem digest.
+            {includesStandingReads
+              ? `Standing and claim links use ledger snapshot ${cursor}. Open the linked claim records for the evidence and reviews behind each standing.`
+              : `These excerpts come from ledger snapshot ${cursor}. Open an exact claim record to see its computed standing.`}
           </p>
-          {rows.length > CLAIM_BOARD_MAX_STANDING_READS && (
+          {includesStandingReads && rows.length > CLAIM_BOARD_MAX_STANDING_READS && (
             <p className="quiet">
               Standing is loaded for the first {CLAIM_BOARD_MAX_STANDING_READS} claims only. All
               digest claims remain below; open any claim to inspect its exact public record.
