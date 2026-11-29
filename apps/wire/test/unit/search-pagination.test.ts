@@ -1,5 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
+import type { D1PreparedStatement } from "@cloudflare/workers-types";
 import {
   SEARCH_CURSOR_MAX_LENGTH,
   SEARCH_WINDOW_MAX,
@@ -11,7 +12,36 @@ import {
   SearchContinuationError,
   searchDigest,
 } from "../../src/search/continuation.ts";
+import { readSearchWindow } from "../../src/search/window.ts";
 import { searchPaginationFixture } from "./search-pagination-fixture.ts";
+
+test("one D1 batch selects all search buckets and refuses a partial failed batch", async () => {
+  const f = searchPaginationFixture();
+  try {
+    f.publishedProblem("P-test", "active", 0, "Test title");
+    const batchSizes: number[] = [];
+    let fail = false;
+    f.db.batch = async <T>(statements: D1PreparedStatement[]) => {
+      batchSizes.push(statements.length);
+      const results = await Promise.all(statements.map((statement) => statement.all<T>()));
+      return fail
+        ? results.map((result, index) => (index === 1 ? { ...result, success: false } : result))
+        : results;
+    };
+    const query = { q: "test", kind: "all" as const, limit: 10 };
+    const window = await readSearchWindow(f.db, query, '"test"', []);
+    assert.deepEqual(
+      window.entries.map((entry) => entry.kind),
+      ["problem"],
+    );
+    assert.deepEqual(batchSizes, [4]);
+    fail = true;
+    await assert.rejects(readSearchWindow(f.db, query, '"test"', []), /search window read failed/);
+    assert.deepEqual(batchSizes, [4, 4]);
+  } finally {
+    f.sqlite.close();
+  }
+});
 
 test("walk every ranked page without duplicates, including the exact-limit last page", async () => {
   const f = searchPaginationFixture();

@@ -81,8 +81,8 @@ export default async function ProblemsPage({
           </p>
           <h1>Public Problems</h1>
           <p className="quiet">
-            Browse published problems and the claims, evidence, and independent reviews attached
-            to each one.
+            Browse published problems and the claims, evidence, and independent reviews attached to
+            each one.
           </p>
         </header>
 
@@ -126,6 +126,7 @@ export default async function ProblemsPage({
                       href={`/p/${encodeURIComponent(prob.id)}`}
                       className="problem-link"
                       style={{ overflowWrap: "anywhere" }}
+                      prefetch={false}
                     >
                       {prob.title === null
                         ? "Title unavailable"
@@ -160,6 +161,7 @@ export default async function ProblemsPage({
                       href={`/p/${encodeURIComponent(prob.id)}`}
                       className="btn-quiet"
                       style={{ textDecoration: "none" }}
+                      prefetch={false}
                     >
                       View problem board →
                     </Link>

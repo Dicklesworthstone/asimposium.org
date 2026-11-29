@@ -229,6 +229,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                             : item.url.replace(/^https?:\/\/[^/]+/, "")
                         }
                         className="result-link"
+                        prefetch={false}
                       >
                         {item.title || item.id}
                       </Link>
@@ -236,7 +237,10 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
 
                     {item.problem_id && (
                       <p className="quiet" style={{ fontSize: "0.85rem", marginBottom: "0.5rem" }}>
-                        Problem: <Link href={`/p/${item.problem_id}`}>{item.problem_id}</Link>
+                        Problem:{" "}
+                        <Link href={`/p/${item.problem_id}`} prefetch={false}>
+                          {item.problem_id}
+                        </Link>
                       </p>
                     )}
 
@@ -252,6 +256,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                 <Link
                   href={`/search?${queryString}&cursor=${encodeURIComponent(searchResult.cursor)}`}
                   rel="next"
+                  prefetch={false}
                 >
                   Next page →
                 </Link>

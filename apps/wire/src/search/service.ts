@@ -89,19 +89,6 @@ export async function executeSearch(
   const problemFiltered = request.area !== undefined || request.status !== undefined;
   const continuation = await readSearchContinuation({ ...pageQuery, cursor: request.cursor });
 
-  // 1. Fetch current global public cursor
-  const cursorResult = await db
-    .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
-    .first<CursorRow>();
-  if (
-    cursorResult === null ||
-    !Number.isSafeInteger(cursorResult.cursor) ||
-    cursorResult.cursor < 0
-  ) {
-    throw new Error("Public search cursor is unavailable.");
-  }
-  const sourceCursor = cursorResult.cursor;
-
   const locatorTarget = parseExactReference(request.q);
   // An ordinary word can also be a registered Fellow name. Give a real
   // identity precedence, while an unmatched word remains a lexical query.
@@ -118,11 +105,11 @@ export async function executeSearch(
   // A version or ledger snapshot selects one publication and has no next page.
   if (pinnedClaim && request.cursor !== undefined) throw new SearchContinuationError("invalid");
 
-  // Only claim text depends on the async index. Scope the lag signal to
-  // discoverable current publications and the requested problem filters,
-  // just like lexical results. A queue-wide count would leak hidden work.
-  let indexLag: SearchOmission | null = null;
-  if (!pinnedClaim && (filterKind === "claim" || filterKind === "all")) {
+  // Run independent pre-window reads (global public cursor, scoped lexical lag,
+  // and exact-reference lookup) concurrently instead of 3 serial D1 RTTs
+  // (asimposiumorg-0fs.2).
+  const readIndexLag = async (): Promise<SearchOmission | null> => {
+    if (pinnedClaim || (filterKind !== "claim" && filterKind !== "all")) return null;
     try {
       const pending = await db
         .prepare(
@@ -141,19 +128,20 @@ export async function executeSearch(
         .bind(...searchProblemFilterBindings(pageQuery))
         .first();
       if (pending !== null) {
-        indexLag = {
+        return {
           reason: "index_pending",
           detail:
             "Indexing is pending for public claims within these filters. Full text matches may be incomplete. Exact references still resolve.",
         };
       }
+      return null;
     } catch {
-      indexLag = {
+      return {
         reason: "index_freshness_unknown",
         detail: "Whether the lexical index has caught up with source_cursor could not be checked.",
       };
     }
-  }
+  };
 
   const resolveExact = async (): Promise<SearchResultItem[]> => {
     const found: SearchResultItem[] = [];
@@ -316,7 +304,19 @@ export async function executeSearch(
 
     return found;
   };
-  const exactItems = await resolveExact();
+  const [cursorResult, indexLag, exactItems] = await Promise.all([
+    db.prepare("SELECT cursor FROM public_cursor WHERE singleton = 1").first<CursorRow>(),
+    readIndexLag(),
+    resolveExact(),
+  ]);
+  if (
+    cursorResult === null ||
+    !Number.isSafeInteger(cursorResult.cursor) ||
+    cursorResult.cursor < 0
+  ) {
+    throw new Error("Public search cursor is unavailable.");
+  }
+  const sourceCursor = cursorResult.cursor;
   const matchedExact = exactItems.length > 0;
 
   // 3. One bounded, ordered window: the exact match, BM25 claims, problem IDs/titles,
