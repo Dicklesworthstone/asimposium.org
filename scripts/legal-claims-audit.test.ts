@@ -460,8 +460,10 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
       `${starterSourceFile} -> www.pnas.org`,
     ]);
     expect(
-      scanText(starterSourceFile, 'source: { href: "https://unknown.invalid/paper", label: "Paper" },')
-        .unknown,
+      scanText(
+        starterSourceFile,
+        'source: { href: "https://unknown.invalid/paper", label: "Paper" },',
+      ).unknown,
     ).toEqual([`${starterSourceFile} -> unknown.invalid`]);
 
     const remoteScriptHits: string[] = [];
