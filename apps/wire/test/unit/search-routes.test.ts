@@ -182,14 +182,13 @@ describe("W6.8 Public Search Routes", () => {
       const statement = prepare(sql);
       if (sql.includes("SELECT 1 FROM outbox job")) observed.push(cursorRead);
       if (sql !== "SELECT cursor FROM public_cursor WHERE singleton = 1") return statement;
-      return {
-        ...statement,
-        async first<T>() {
-          const result = await statement.first<T>();
-          cursorRead = true;
-          return result;
-        },
+      const first = statement.first.bind(statement);
+      statement.first = async <T>(column?: string) => {
+        const result = column === undefined ? await first<T>() : await first<T>(column);
+        cursorRead = true;
+        return result;
       };
+      return statement;
     };
     try {
       const response = await createApp().request("/search.json?q=science", {}, mockEnv(db));
