@@ -120,6 +120,7 @@ test("initial rendering cannot delete and clearly separates retained history fro
   expect(html).toContain("disabled");
   expect(html).toContain("bilateral transfer");
   expect(html).toContain("not confirmed erased");
+  expect(html).toContain("There is no verified erasure date for those copies.");
   expect(html).toContain("tombstoned sponsor attribution");
   expect(html).not.toContain("Delete account and revoke Fellows");
   expect(reads).toHaveLength(0);

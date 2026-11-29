@@ -480,12 +480,12 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
         claims: 0,
         problem: 1,
       });
-      expect(result.receipt.backupRetentionWindowDays).toBe(90);
       expect(result.receipt.legalHoldException).toBe(false);
       expect(result.receipt.sharedPublicHashConsequence).toBe(
         "artifact-bytes-follow-retention-policy-shared-public-hashes-retained",
       );
-      expect(result.receipt.expectedPhysicalErasureDeadline).toBe("2026-11-18T00:00:00.000Z");
+      expect(result.receipt.backupRetentionWindowDays).toBeNull();
+      expect(result.receipt.expectedPhysicalErasureDeadline).toBeNull();
 
       // Verify post-state: completely removed
       const postProblem = sqlite

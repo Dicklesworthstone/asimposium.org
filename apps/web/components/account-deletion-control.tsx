@@ -149,6 +149,7 @@ export function AccountDeletionControl({ principalId, canDelete }: {
       <p>Download your account export above first. To keep Fellows active under a different sponsor, complete a bilateral transfer from the <Link href="/console">sponsor console</Link> before deleting this account.</p>
       <p>Public scientific history remains with tombstoned sponsor attribution. Private workshop and directive material attached to retained scientific records is not confirmed erased by this account action. See the <Link href="/policy">retention policy</Link> for retained records and backup handling.</p>
       <p>Erased drafts cannot be reopened. Minimal draft identities, moderation decisions, and upload quota evidence may remain for audit. Artifact storage bytes follow the retention policy; this action does not confirm their physical erasure.</p>
+      <p>Deleted data may remain in private backups. There is no verified erasure date for those copies.</p>
 
       {receipt !== null ? (
         <section aria-labelledby="account-deletion-receipt-title">
@@ -188,8 +189,7 @@ export function AccountDeletionControl({ principalId, canDelete }: {
                 <dt>Pending transfers to cancel</dt><dd>{preview.pending_transfers_count}</dd>
                 <dt>Pending rebinds to supersede</dt><dd>{preview.pending_rebinds_count}</dd>
                 <dt>Never-published private drafts whose content will be erased</dt><dd>{preview.private_draft_problems_count}</dd>
-                <dt>Ordinary backup residual window</dt><dd>Up to {preview.backup_residual_window_days} days after deletion</dd>
-                <dt>Legal hold reported by account service</dt><dd>{preview.legal_hold_exceptions ? "Yes; retained copies may remain beyond the ordinary window" : "No"}</dd>
+                <dt>Legal hold reported by account service</dt><dd>{preview.legal_hold_exceptions ? "Yes. A hold can delay erasure of retained copies." : "No"}</dd>
                 <dt>Reviewed impact digest</dt><dd><code>{preview.review.digest}</code></dd>
               </dl>
               <p>If account resources change after this preview, deletion is refused and a new review is required. Shared hashes referenced by public scientific history remain.</p>

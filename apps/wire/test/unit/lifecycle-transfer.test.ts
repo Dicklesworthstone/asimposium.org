@@ -523,7 +523,8 @@ describe("W3.8 Sponsor/Fellow Lifecycle: Transfer, Export, Deletion", () => {
       const parsedPreview = SponsorAccountDeletePreviewResponseSchema.parse(previewRes);
       expect(parsedPreview.active_fellows_count).toBe(1);
       expect(parsedPreview.active_credentials_count).toBe(1);
-      expect(parsedPreview.backup_residual_window_days).toBe(90);
+      expect(parsedPreview.backup_residual_window_days).toBeNull();
+      expect(parsedPreview.physical_erasure_deadline).toBeNull();
 
       // Delete confirm without step-up fails
       expect(
@@ -553,7 +554,8 @@ describe("W3.8 Sponsor/Fellow Lifecycle: Transfer, Export, Deletion", () => {
       expect(parsedDelete.revoked_fellows_count).toBe(1);
       expect(parsedDelete.revoked_credentials_count).toBe(1);
       expect(parsedDelete.retention_control_record.action).toBe("delete-account-private-data");
-      expect(parsedDelete.deletion_receipt.backupRetentionWindowDays).toBe(90);
+      expect(parsedDelete.deletion_receipt.backupRetentionWindowDays).toBeNull();
+      expect(parsedDelete.deletion_receipt.expectedPhysicalErasureDeadline).toBeNull();
 
       // Credential is now revoked
       expect(await service.credentialBinding(fellowToken)).toBeUndefined();

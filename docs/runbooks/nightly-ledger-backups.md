@@ -238,7 +238,7 @@ not a successful provider presigned upload. This is snapshot body recovery;
 unpublished rights changes, CAS unbinds, public re-publication, whole-bucket loss,
 scaling beyond the caps and service cutover remain separate unfinished work.
 
-Apply the disclosed 90-day lifecycle to dated `backups/sql/` objects, including
+Apply the proposed 90-day lifecycle to dated `backups/sql/` objects, including
 interrupted uploads. Do not expire the lease or deletion journal with a broad
 bucket rule. Cron emits `nightly-database-backup` with counts/status or a coarse
 failure code; it never logs SQL, rows, signing material or credentials.
@@ -321,7 +321,7 @@ with failures stays `incomplete` for that day. Logs and failure receipts contain
 bounded codes and identifiers, never raw SQL errors, event bodies or secrets.
 A malformed progress object is refused rather than reset to a false empty run.
 
-Configure the disclosed 90-day lifecycle only for dated archive, receipt and
+Configure the proposed 90-day lifecycle only for dated archive, receipt and
 run-report prefixes. Do not expire `backups/control/`, CAS, or
 `journal/deletion/` through a broad `backups/` or bucket-wide rule. No lifecycle
 policy or cloud resource is provisioned by this source change. Restores must

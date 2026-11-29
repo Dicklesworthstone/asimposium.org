@@ -20,7 +20,7 @@ import {
 // matches the source byte for byte. Private workshop and draft bytes never
 // enter the export.
 //
-// Not covered: the production backups bucket and its 90-day lifecycle rule,
+// Not covered: the production backups bucket or its lifecycle configuration,
 // D1 Time Travel, cron scheduling (OPS.6), multi-problem runs.
 
 const WORKSHOP_MARKER = "PRIVATE-WORKSHOP-MARKER-5c1e";

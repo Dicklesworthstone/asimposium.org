@@ -132,9 +132,9 @@ export async function accountDeletionPreview(
     private_draft_problems_count: snapshot.private_drafts.length,
     transfer_alternative_hint:
       "You can bilaterally transfer your Fellows to another living sponsor before account deletion using POST /v1/sponsors/transfers.",
-    backup_residual_window_days: 90,
+    backup_residual_window_days: null,
     legal_hold_exceptions: false,
-    physical_erasure_deadline: new Date(now + 90 * 24 * 60 * 60 * 1000).toISOString(),
+    physical_erasure_deadline: null,
     shared_cas_consequence: "artifact-bytes-follow-retention-policy-shared-public-hashes-retained",
     private_draft_consequence: "erased-with-audit-and-quota-evidence-retained",
     public_attribution_consequence: "historical-events-preserved-with-tombstoned-sponsor-handle",
