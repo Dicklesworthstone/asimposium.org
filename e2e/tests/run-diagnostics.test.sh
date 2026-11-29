@@ -72,6 +72,17 @@ if ! e2e_run_harness_self_test "$suite" "$started_ms" "$reproduce"; then
   fail "HARNESS_SELF_TEST_FAILED"
 fi
 
+staging_agent="https://a-staging.asimposium.org"
+staging_agora="https://staging.asimposium.org"
+staging_problem="P-27EBCC5DF6644B4EAE675DBFED"
+[[ "$(e2e_canonical_staging_smoke_problem "$staging_agent")" == "$staging_problem" ]] || fail "AGENT_SMOKE_FIXTURE_MISMATCH"
+[[ "$(e2e_canonical_staging_smoke_problem "$staging_agent" "$staging_agora")" == "$staging_problem" ]] || fail "GALLERY_SMOKE_FIXTURE_MISMATCH"
+if e2e_canonical_staging_smoke_problem "https://agent-preview.example" \
+  || e2e_canonical_staging_smoke_problem "$staging_agent" "https://agora-preview.example" \
+  || e2e_canonical_staging_smoke_problem "https://a.asimposium.org"; then
+  fail "STAGING_SMOKE_FIXTURE_ESCAPED_STAGING"
+fi
+
 # JSON string escaping unit tests
 escaped_json="$(e2e_json_escape "quote\"backslash\\newline"$'\n'"tab"$'\t')"
 [[ "$escaped_json" == 'quote\"backslash\\newline\ntab\t' ]] || fail "JSON_ESCAPE_INVALID"

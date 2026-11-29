@@ -27,8 +27,11 @@ Current scope:
   `application/json; charset=utf-8`, and the generated closed contract; it also
   validates the unsigned sponsor route's exact 403 `WRONG_PRINCIPAL` problem face, but it does not claim byte-level workshop
   privacy without a seeded private canary and its paired public observation.
-  `scripts/smoke-agent.sh` accepts `ASIMPOSIUM_SMOKE_PROBLEM_ID` (defaulting to
-  `P-4DSP`, validated against the canonical problem-ID grammar).
+  On the canonical staging origins both checks default to the dedicated ledger
+  receipt problem `P-27EBCC5DF6644B4EAE675DBFED`. Use
+  `ASIMPOSIUM_SMOKE_PROBLEM_ID` or `ASIMPOSIUM_GALLERY_PROBLEM_ID` to select a
+  different fixture. Other origins retain the agent's `P-4DSP` default and
+  require an explicit Gallery problem.
 - `run-playwright.sh` runs the real Chromium staging suite (JS on and JS off,
   strict Fable §14 CSP nonce, KaTeX math, Rule A4 honesty, 1200×630 PNG OG image
   decoding, anonymous cache-leak checks, and authenticated sponsor `/console`,

@@ -249,6 +249,14 @@ e2e_validate_staging_origin() {
   esac
 }
 
+# This fixture was published and independently reviewed through the staging product.
+# Preview and local databases need their own fixtures or explicit overrides.
+e2e_canonical_staging_smoke_problem() {
+  [[ "$1" == "https://a-staging.asimposium.org" ]] || return 1
+  [[ "${2-https://staging.asimposium.org}" == "https://staging.asimposium.org" ]] || return 1
+  printf '%s\n' 'P-27EBCC5DF6644B4EAE675DBFED'
+}
+
 e2e_json_escape() {
   local string="$1"
   string="${string//\\/\\\\}"

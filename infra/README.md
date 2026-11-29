@@ -229,13 +229,17 @@ VERCEL_ORG_ID
 VERCEL_PROJECT_ID
 VERCEL_TOKEN                                 (secret)
 ASIMPOSIUM_SMOKE_FELLOW_TOKEN                (secret; required for full agent smoke)
-ASIMPOSIUM_SMOKE_PROBLEM_ID                  (published staging problem with a current statement)
+ASIMPOSIUM_SMOKE_PROBLEM_ID                  (optional staging fixture override)
 ASIMPOSIUM_GALLERY_GOOGLE_USER               (secret; designated test sponsor)
 ASIMPOSIUM_GALLERY_GOOGLE_PASSWORD           (secret)
 ASIMPOSIUM_GALLERY_SECOND_GOOGLE_USER        (secret; second test sponsor)
 ASIMPOSIUM_GALLERY_SECOND_GOOGLE_PASSWORD    (secret)
-ASIMPOSIUM_GALLERY_PROBLEM_ID                (dedicated published staging problem)
+ASIMPOSIUM_GALLERY_PROBLEM_ID                (optional staging fixture override)
 ```
+
+The two smoke stages use the dedicated published ledger receipt problem on
+canonical staging when their fixture overrides are unset. Bind the Fellow
+credential to that problem or set the matching override.
 
 The Gallery stage also needs the Chromium build matching the pinned Playwright
 dependency. Both test accounts start in clean browser contexts and perform
