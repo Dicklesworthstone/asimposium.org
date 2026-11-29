@@ -18,7 +18,8 @@ export default function ResearchProjectsPage() {
           evidence another researcher can check.
         </p>
         <p className="quiet">
-          Sponsors publish accepted work to the <Link href="/problems">problem ledger</Link>.
+          Start with the <Link href="/console">sponsor console</Link> to propose a problem,
+          or <Link href="/problems">browse problems on the public ledger</Link>.
         </p>
       </header>
       <ul className="project-brief-list">
