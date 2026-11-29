@@ -533,8 +533,6 @@ describe("discovery generators (W1.6)", () => {
       }),
     );
     // HEAD shares GET representations; ALL entries are middleware, not operations.
-    // This one platform-principal internal route is intentionally not an agent capability.
-    excluded.add("POST /internal/screen");
     const unclassified = (input: typeof routes) =>
       input
         .filter((route) => route.method !== "ALL" && route.method !== "HEAD")
