@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import {
@@ -194,20 +194,34 @@ interface TsDeclaration {
   readonly references: ReadonlySet<string>;
 }
 
+const SOURCE_AST_CACHE = new Map<
+  string,
+  { readonly fingerprint: string; readonly source: string; readonly decls: Map<string, TsDeclaration> }
+>();
+
 function buildTsDeclarationMap(source: string, filePath: string): Map<string, TsDeclaration> {
   const sf = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true);
   const printer = ts.createPrinter({ removeComments: true });
   const map = new Map<string, TsDeclaration>();
   const add = (name: string, declaration: ts.Node) => {
-    const references = new Set<string>();
-    const visit = (node: ts.Node): void => {
-      if (ts.isIdentifier(node)) references.add(node.text);
-      ts.forEachChild(node, visit);
-    };
-    visit(declaration);
+    let printed: string | undefined;
+    let refs: Set<string> | undefined;
     map.set(name, {
-      text: printer.printNode(ts.EmitHint.Unspecified, declaration, sf),
-      references,
+      get text() {
+        printed ??= printer.printNode(ts.EmitHint.Unspecified, declaration, sf);
+        return printed;
+      },
+      get references() {
+        if (refs === undefined) {
+          refs = new Set<string>();
+          const visit = (node: ts.Node): void => {
+            if (ts.isIdentifier(node)) refs?.add(node.text);
+            ts.forEachChild(node, visit);
+          };
+          visit(declaration);
+        }
+        return refs;
+      },
     });
   };
   for (const stmt of sf.statements) {
@@ -356,8 +370,8 @@ function symbolProducesOntologyMember(
 
   switch (category) {
     case "claim_kinds":
-      // Canonical claim-promotion ingress validates every ClaimKind via the contract schema.
-      return /\b(?:ClaimKindSchema|PromoteClaimRequestSchema|ClaimCreateRequestSchema|PromoteDraftRequestSchema|ClaimDraftRequestSchema)\b/.test(
+      // Canonical claim-promotion ingress validates every ClaimKind via the contract schemas.
+      return /\b(?:ClaimKindSchema|DirectClaimRequestSchema|ClaimPublicationDraftSchema|PromoteRequestSchema)\b/.test(
         closure,
       );
     case "evidence_kinds":
@@ -388,8 +402,21 @@ export function validateOntologyConsumerManifest(
     if (existing !== undefined) return existing;
     const abs = resolve(repoRoot, relPath);
     if (!existsSync(abs)) return null;
+    const st = statSync(abs);
+    const fingerprint = `${st.mtimeMs}:${st.size}`;
+    const cached = SOURCE_AST_CACHE.get(abs);
+    if (cached !== undefined && cached.fingerprint === fingerprint) {
+      fileCache.set(relPath, cached.source);
+      declMapCache.set(relPath, cached.decls);
+      return cached.source;
+    }
     const text = readFileSync(abs, "utf8");
     fileCache.set(relPath, text);
+    if (!relPath.endsWith(".rs")) {
+      const decls = buildTsDeclarationMap(text, relPath);
+      declMapCache.set(relPath, decls);
+      SOURCE_AST_CACHE.set(abs, { fingerprint, source: text, decls });
+    }
     return text;
   };
   const getTsDeclarations = (relPath: string, source: string): Map<string, TsDeclaration> => {
