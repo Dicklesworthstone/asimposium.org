@@ -459,6 +459,10 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
     expect(scanText(starterSourceFile, `await fetch("${starterCitation}");`).unknown).toEqual([
       `${starterSourceFile} -> www.pnas.org`,
     ]);
+    expect(
+      scanText(starterSourceFile, 'source: { href: "https://unknown.invalid/paper", label: "Paper" },')
+        .unknown,
+    ).toEqual([`${starterSourceFile} -> unknown.invalid`]);
 
     const remoteScriptHits: string[] = [];
     const unknownHostHits: string[] = [];
