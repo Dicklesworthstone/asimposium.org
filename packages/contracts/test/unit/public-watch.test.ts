@@ -17,14 +17,18 @@ test("cursor grammar rejects coercions, overflow and noncanonical representation
   }
 });
 
-test("only strong bounded validators may acknowledge rendered resources", () => {
+test("normalizes bounded entity tags for weak cache comparison", () => {
   assert.equal(publicWatchEtag('"abc-1"'), '"abc-1"');
+  assert.equal(publicWatchEtag('W/"abc-1"'), '"abc-1"');
+  assert.equal(publicWatchEtag('W/"abc-2"'), '"abc-2"');
   for (const value of [
     null,
     undefined,
     "*",
-    'W/"x"',
+    'W/ "x"',
+    'W/"a","b"',
     '"a","b"',
+    'W/"a"\n',
     '"x\r\ny"',
     `"${"a".repeat(161)}"`,
   ]) {

@@ -24,9 +24,12 @@ export function parsePublicWatchCursor(value: string): number | undefined {
 }
 
 export function publicWatchEtag(value: string | null | undefined): string | undefined {
-  // Current canonical faces issue strong digest tags. Refuse weak tags, lists,
-  // control bytes and wildcard validators rather than manufacturing a match.
-  return typeof value === "string" && /^"[A-Za-z0-9._:-]{1,160}"$/.test(value) ? value : undefined;
+  // Watch probes use If-None-Match's weak comparison. An edge may add W/
+  // when it compresses an origin response, so compare the same opaque tag.
+  // Keep lists, control bytes and wildcard validators out of the watch manifest.
+  if (typeof value !== "string") return undefined;
+  const tag = /^(?:W\/)?("[A-Za-z0-9._:-]{1,160}")$/.exec(value);
+  return tag?.[0] === value ? tag[1] : undefined;
 }
 
 /** The transport is deliberately restricted to the two Stoa deployments and
@@ -153,7 +156,7 @@ export function validPublicWatchTargets(targets: readonly PublicWatchTarget[]): 
     new Set(targets.map((target) => target.path)).size === targets.length &&
     targets.every(
       (target) =>
-        publicWatchPath(target.path) === "face" && publicWatchEtag(target.etag) !== undefined,
+        publicWatchPath(target.path) === "face" && publicWatchEtag(target.etag) === target.etag,
     )
   );
 }

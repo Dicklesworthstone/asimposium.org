@@ -422,8 +422,8 @@ test("304 without a prior validator and mismatched 304 tags fail closed", async 
   g.watch.stop();
 });
 
-test("missing or weak face tags do not falsely declare the view current", async () => {
-  for (const etag of [undefined, 'W/"weak"', "*"]) {
+test("missing or malformed face tags do not falsely declare the view current", async () => {
+  for (const etag of [undefined, 'W/ "weak"', "*"]) {
     const f = fixture();
     f.handler((call) =>
       call.init.method === "HEAD"
@@ -435,6 +435,33 @@ test("missing or weak face tags do not falsely declare the view current", async 
     assert.equal(f.refreshes(), 0);
     f.watch.stop();
   }
+});
+
+test("compressed face validators confirm the same tag and refresh a changed tag", async () => {
+  for (const status of [200, 304]) {
+    const f = fixture();
+    f.handler((call) =>
+      call.init.method === "HEAD"
+        ? new Response(null, {
+            status,
+            headers: { etag: `W/${new Headers(call.init.headers).get("if-none-match")}` },
+          })
+        : undefined,
+    );
+    await f.start();
+    assert.equal(f.last()?.status, "current");
+    assert.equal(f.refreshes(), 0);
+    f.watch.stop();
+  }
+
+  const f = fixture();
+  f.handler((call) =>
+    call.init.method === "HEAD" ? new Response(null, { headers: { etag: 'W/"changed"' } }) : undefined,
+  );
+  await f.start();
+  assert.equal(f.last()?.status, "refreshing");
+  assert.equal(f.refreshes(), 1);
+  f.watch.stop();
 });
 
 test("withdrawal/not-found responses request a server re-read instead of preserving a false live status", async () => {
