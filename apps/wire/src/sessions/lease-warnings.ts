@@ -85,8 +85,14 @@ export async function warnExpiringLeases(
         .bind(now, lease.lease_id, lease.leased_until, from, until),
     ),
   );
+  if (
+    results.length !== leases.length ||
+    results.some((part) => !part || (part as { success?: boolean }).success === false)
+  ) {
+    throw new Error("Lease expiry warning batch failed.");
+  }
   return {
-    warned: results.reduce((total, result) => total + (result.meta.changes ?? 0), 0),
+    warned: results.reduce((total, result) => total + (result.meta?.changes ?? 0), 0),
     hasMore: selected.results.length > limit,
   };
 }

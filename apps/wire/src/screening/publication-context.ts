@@ -365,7 +365,16 @@ export async function readPublicationContext(
       WHERE e.problem_id = ? AND ${actorScope.historyWhere} AND ${visibleHistoryWhere("p.public_seq")}`)
       .bind(problemId, actorBinding),
   ]);
-  if (results.some((result) => !result.success)) throw new PublicationContextUnavailableError();
+  if (
+    results.length !== 4 ||
+    results.some(
+      (result) =>
+        !result ||
+        (result as { success?: boolean }).success === false ||
+        !Array.isArray(result.results),
+    )
+  )
+    throw new PublicationContextUnavailableError();
   const problem = results[0]?.results[0] as ProblemRow | undefined;
   const head = results[1]?.results[0] as Omit<SourceRow, "payload_json"> | undefined;
   const historyRows = (results[2]?.results ?? []) as unknown as SourceRow[];
@@ -740,10 +749,14 @@ export async function storedPublicationContextIsVisible(
       );
     })(),
   ]);
+  const expectedCount = 1 + context.recent_same_fellow_publications.length;
   if (
+    results.length !== expectedCount ||
     !results.every(
       (result) =>
-        result.success &&
+        result &&
+        (result as { success?: boolean }).success !== false &&
+        Array.isArray(result.results) &&
         (result.results[0] as { available?: unknown } | undefined)?.available === 1,
     )
   )

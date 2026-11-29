@@ -108,6 +108,12 @@ export async function selectKillOrStandMove(
     const head = heads?.[0];
     if (
       batch.length !== 2 ||
+      batch.some(
+        (part) =>
+          !part ||
+          (part as { success?: boolean }).success === false ||
+          !Array.isArray(part.results),
+      ) ||
       heads?.length !== 1 ||
       !head ||
       head.id !== problemId ||

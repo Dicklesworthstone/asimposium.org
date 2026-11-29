@@ -17,11 +17,15 @@ import { readHonorsClaim } from "../../src/discovery/honors-provenance.ts";
 import { loadReviewQueue } from "../../src/discovery/review-queue-service.ts";
 import type { Env } from "../../src/env.ts";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
+import { requireLiveClaimDependencyClosure } from "../../src/ledger/claim-dependency-preflight.ts";
 import { readClaimDependencySnapshot } from "../../src/ledger/claim-dependency-snapshot.ts";
+import { echoServedDeadEnds } from "../../src/ledger/dead-end-served-echo.ts";
 import { readFormalRecords } from "../../src/ledger/formal-records.ts";
 import { readHypotheses } from "../../src/ledger/hypotheses-read.ts";
 import { readHypothesisEvidenceIndex } from "../../src/ledger/hypothesis-evidence-index.ts";
 import { composeProofGapSnapshot } from "../../src/ledger/proof-gaps-read.ts";
+import { selectKillOrStandMove } from "../../src/mega-commands/kill-moves.ts";
+import { readPublicationContext } from "../../src/screening/publication-context.ts";
 import { executeSearch } from "../../src/search/service.ts";
 import { readPublicClaimSnapshot, readTargetClaimPack } from "../../src/sessions/ledger-pack.ts";
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
@@ -584,6 +588,36 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
           { through: 2 },
           { filed: () => null, settled: () => null },
         ),
+      ).rejects.toThrow();
+
+      // Kill-or-stand move selector (degrades cleanly instead of reporting empty queue)
+      const killMove = await selectKillOrStandMove(failBatchAt(1), "P-BATCH-FAIL", 2);
+      expect(killMove).toEqual({ move: null, degraded: true });
+
+      // Claim dependency preflight, dead-end served echo, and screening publication context
+      await expect(
+        requireLiveClaimDependencyClosure(failBatchAt(0), "P-BATCH-FAIL", [
+          {
+            claim_id: "C-1",
+            version: 1,
+            event_id: "EV-P-BATCH-FAIL-C-1",
+            payload_digest: "a".repeat(64),
+            content_digest: `sha256:${"a".repeat(64)}`,
+          },
+        ]),
+      ).rejects.toThrow("The dependency publication snapshot is incomplete.");
+      const echoResult = await echoServedDeadEnds(failBatchAt(0), {
+        problemId: "P-BATCH-FAIL",
+        servedFellowId: "F-rtt-author",
+        deadEndIds: ["DE-1"],
+      });
+      expect(echoResult).toEqual({ attempted: 1, written: 0, failed: true });
+      await expect(
+        readPublicationContext(failBatchAt(2), {
+          problemId: "P-BATCH-FAIL",
+          fellowId: "F-rtt-author",
+          kind: "claim",
+        }),
       ).rejects.toThrow();
     } finally {
       sqlite.close();

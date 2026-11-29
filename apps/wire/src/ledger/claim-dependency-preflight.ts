@@ -73,7 +73,13 @@ export async function requireLiveClaimDependencyClosure(
         ),
     ),
   );
-  if (results.length !== pins.length)
+  if (
+    results.length !== pins.length ||
+    results.some(
+      (part) =>
+        !part || (part as { success?: boolean }).success === false || !Array.isArray(part.results),
+    )
+  )
     throw new ClaimDependencyAdmissionError("The dependency publication snapshot is incomplete.");
   // The incoming publication occupies one of migration 0098's 64 nodes. The
   // shared reader bounds each root; this merged budget also bounds the forest

@@ -67,9 +67,15 @@ export async function echoServedDeadEnds(
       ),
     );
     const results = await db.batch(statements);
+    if (
+      results.length !== statements.length ||
+      results.some((part) => !part || (part as { success?: boolean }).success === false)
+    ) {
+      return { attempted: ids.length, written: 0, failed: true };
+    }
     return {
       attempted: ids.length,
-      written: results.reduce((total, result) => total + (result.meta.changes ?? 0), 0),
+      written: results.reduce((total, result) => total + (result.meta?.changes ?? 0), 0),
       failed: false,
     };
   } catch {
