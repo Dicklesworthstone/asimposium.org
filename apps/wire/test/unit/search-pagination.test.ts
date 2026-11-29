@@ -24,9 +24,11 @@ test("one D1 batch selects all search buckets and refuses a partial failed batch
     f.db.batch = async <T>(statements: D1PreparedStatement[]) => {
       batchSizes.push(statements.length);
       const results = await Promise.all(statements.map((statement) => statement.all<T>()));
-      return fail
-        ? results.map((result, index) => (index === 1 ? { ...result, success: false } : result))
-        : results;
+      if (fail) {
+        // The official type only admits success. Plant a malformed runtime response.
+        Object.defineProperty(results[1]!, "success", { value: false });
+      }
+      return results;
     };
     const query = { q: "test", kind: "all" as const, limit: 10 };
     const window = await readSearchWindow(f.db, query, '"test"', []);

@@ -412,7 +412,7 @@ export async function readSearchWindow(
         : await Promise.all(queries.map((q) => q.statement.all()));
   if (
     batchResults.length !== queries.length ||
-    batchResults.some((result) => result.success === false)
+    batchResults.some(({ success }: { success?: boolean }) => success === false)
   )
     throw new Error("Public search window read failed.");
 
