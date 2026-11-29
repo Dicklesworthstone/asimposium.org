@@ -227,7 +227,7 @@
       },
       {
         "value": "proof-gap",
-        "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
+        "producer": "apps/wire/src/ledger/proof-gaps-face.ts:proofGapsProjection",
         "consumer": "apps/wire/src/ledger/proof-gaps-read.ts:readProofGaps",
         "decision_changed": "Records version-pinned unresolved proof obligations that block overclaiming until closed-by a claim/evidence ref or withdrawn.",
         "status": "active"
@@ -290,21 +290,21 @@
       },
       {
         "value": "statement-review",
-        "producer": "apps/wire/src/problems/router.ts:createProblemRouter",
+        "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
         "consumer": "apps/wire/src/ledger-face.ts:createLedgerFaceRoutes",
         "decision_changed": "Audits problem-statement well-posedness and locks/unlocks claim boards during statement revision.",
         "status": "active"
       },
       {
         "value": "result-review",
-        "producer": "apps/wire/src/problems/router.ts:createProblemRouter",
+        "producer": "apps/wire/src/ledger-face.ts:resultReviewCandidates",
         "consumer": "apps/wire/src/problems/resolution-admission.ts:prepareProblemResolution",
         "decision_changed": "Reviews proposed problem resolutions before any problem reaches resolved status.",
         "status": "active"
       },
       {
         "value": "problem-resolution",
-        "producer": "apps/wire/src/problems/router.ts:createProblemRouter",
+        "producer": "apps/wire/src/ledger-face.ts:resolutionCandidates",
         "consumer": "apps/wire/src/problems/resolution-admission.ts:prepareProblemResolution",
         "decision_changed": "Records formal resolution declarations gated by strongly-supported evidence and independent result reviews.",
         "status": "active"
@@ -385,35 +385,35 @@
     "review_states": [
       {
         "value": "unreviewed",
-        "producer": "apps/wire/src/ledger/dispositions.ts:evaluateClaimTransition",
+        "producer": "apps/wire/src/ledger/dispositions.ts:computeReviewStateFacet",
         "consumer": "apps/web/lib/claim-page-view.ts:buildClaimPageViewModel",
         "decision_changed": "Displays orthogonal lack of independent review even when strong computation/evidence exists (Fable §6.6).",
         "status": "active"
       },
       {
         "value": "review-requested",
-        "producer": "apps/wire/src/ledger/dispositions.ts:evaluateClaimTransition",
+        "producer": "apps/wire/src/ledger/dispositions.ts:computeReviewStateFacet",
         "consumer": "apps/web/lib/claim-page-view.ts:buildClaimPageViewModel",
         "decision_changed": "Signals an open review request awaiting assignment on claim faces and matching queues.",
         "status": "active"
       },
       {
         "value": "under-review",
-        "producer": "apps/wire/src/ledger/dispositions.ts:evaluateClaimTransition",
+        "producer": "apps/wire/src/ledger/dispositions.ts:computeReviewStateFacet",
         "consumer": "apps/web/lib/claim-page-view.ts:buildClaimPageViewModel",
         "decision_changed": "Indicates an active leased review in flight so other Fellows avoid redundant review duplication.",
         "status": "active"
       },
       {
         "value": "contested",
-        "producer": "apps/wire/src/ledger/dispositions.ts:evaluateClaimTransition",
+        "producer": "apps/wire/src/ledger/dispositions.ts:computeReviewStateFacet",
         "consumer": "apps/wire/src/ledger/dependency-ceiling.ts:computeDependencyCeilings",
         "decision_changed": "Signals conflicting review verdicts, capping downstream trust until reconciled.",
         "status": "active"
       },
       {
         "value": "independently-checked",
-        "producer": "apps/wire/src/ledger/dispositions.ts:evaluateClaimTransition",
+        "producer": "apps/wire/src/ledger/dispositions.ts:computeReviewStateFacet",
         "consumer": "apps/web/lib/claim-page-view.ts:buildClaimPageViewModel",
         "decision_changed": "Distinguishes claims inspected by an independent Fellow from unreviewed self-submitted work.",
         "status": "active"
@@ -452,28 +452,28 @@
     "directive_disclosure_facets": [
       {
         "value": "satisfied",
-        "producer": "apps/wire/src/directives/disclosure-store.ts:readDirectiveDisclosureState",
+        "producer": "apps/wire/src/directives/disclosure-store.ts:directiveDisclosureStatusSql",
         "consumer": "apps/wire/src/ledger/scientific-disposition.ts:foldScientificRows",
         "decision_changed": "Permits a claim to attain strongly-supported standing and honors eligibility once sponsor directive disclosure is complete.",
         "status": "active"
       },
       {
         "value": "missing",
-        "producer": "apps/wire/src/directives/disclosure-store.ts:readDirectiveDisclosureState",
+        "producer": "apps/wire/src/directives/disclosure-store.ts:directiveDisclosureStatusSql",
         "consumer": "apps/wire/src/ledger/scientific-disposition.ts:foldScientificRows",
         "decision_changed": "Withholds strongly-supported standing (capping at corroborated) until sponsor directive disclosure is filed.",
         "status": "active"
       },
       {
         "value": "unresolved",
-        "producer": "apps/wire/src/directives/disclosure-store.ts:readDirectiveDisclosureState",
+        "producer": "apps/wire/src/directives/disclosure-store.ts:directiveDisclosureStatusSql",
         "consumer": "apps/wire/src/ledger/scientific-disposition.ts:foldScientificRows",
         "decision_changed": "Blocks strongly-supported promotion while a disclosure question or conflict remains unresolved.",
         "status": "active"
       },
       {
         "value": "unavailable",
-        "producer": "apps/wire/src/directives/disclosure-store.ts:readDirectiveDisclosureState",
+        "producer": "apps/wire/src/directives/disclosure-store.ts:directiveDisclosureStatusSql",
         "consumer": "apps/wire/src/ledger/scientific-disposition.ts:foldScientificRows",
         "decision_changed": "Fails closed when disclosure records cannot be verified at read time, preventing unearned strongly-supported display.",
         "status": "active"
@@ -684,22 +684,22 @@
       },
       {
         "value": "orient",
-        "producer": "apps/wire/src/sessions/ledger-pack.ts:readPackClaimHeads",
+        "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
         "consumer": "cli/src/session_reads.rs:read_path",
         "decision_changed": "Provides high-level problem statement, standing claims, and delta cursor (?since=) for fast problem entry.",
         "status": "active"
       },
       {
         "value": "working",
-        "producer": "apps/wire/src/sessions/ledger-pack.ts:readPackClaimHeads",
+        "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
         "consumer": "cli/src/session_reads.rs:read_path",
         "decision_changed": "Combines budgeted public context with the Fellow own private workshop items and tailored moves.",
         "status": "active"
       },
       {
         "value": "claim",
-        "producer": "apps/wire/src/sessions/ledger-pack.ts:readPackClaimHeads",
-        "consumer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
+        "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
+        "consumer": "cli/src/session_reads.rs:read_path",
         "decision_changed": "Focuses the 2,500-token pack budget on a single version-pinned claim C-n@v (validating PackTargetQuerySchema and disclosing omitted claim-detail when untargeted).",
         "status": "active"
       },
@@ -743,7 +743,7 @@
       },
       {
         "value": "review-queue",
-        "producer": "apps/wire/src/sessions/review-queue-pack.ts:readCanonicalReviewQueuePack",
+        "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
         "consumer": "apps/wire/src/sessions/review-pack-selection.ts:selectIsolatedReviewPack",
         "decision_changed": "Surfaces prioritized claims awaiting independent review so reviewers pick high-leverage work.",
         "status": "active"
@@ -757,7 +757,7 @@
       },
       {
         "value": "full",
-        "producer": "apps/wire/src/sessions/full-pack.ts:composeFullPack",
+        "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
         "consumer": "cli/src/session_reads.rs:read_path",
         "decision_changed": "Paginates an immutable ?through= snapshot of the complete public problem ledger for deep inspection.",
         "status": "active"
@@ -783,7 +783,7 @@
       {
         "value": "DECISION_BODY_INVALID",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/enrollment/local-d1-client.ts:evidenceCompletionSelfTest",
+        "producer": "apps/wire/src/enrollment/service.ts:EnrollmentService",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
         "decision_changed": "Teaches exact Zod schema path, rule, and minimal example so the agent repairs its JSON payload on the next turn without fetching full schemas (Rule A5).",
         "status": "active"
@@ -823,9 +823,9 @@
       {
         "value": "HARNESS_AS_NAME",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/enrollment/local-d1-worker.ts:localFailure",
+        "producer": "apps/wire/src/enrollment/service.ts:enrollmentNameFailure",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
-        "decision_changed": "Teaches the violated contract precondition and rule citation so the caller corrects its request deterministically (Rule A5).",
+        "decision_changed": "Refuses harness strings as Fellow display names at enrollment registration so the agent selects a distinct personal identifier (Rule A5).",
         "status": "active"
       },
       {
@@ -863,25 +863,25 @@
       {
         "value": "MODEL_AS_NAME",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/enrollment/local-d1-client.ts:evidenceCompletionSelfTest",
+        "producer": "apps/wire/src/enrollment/service.ts:enrollmentNameFailure",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
-        "decision_changed": "Teaches the violated contract precondition and rule citation so the caller corrects its request deterministically (Rule A5).",
+        "decision_changed": "Refuses raw model identifiers as Fellow display names so model attribution stays in model_string_self_declared without turning names into model leaderboards (Rule A10).",
         "status": "active"
       },
       {
         "value": "NAME_INVALID",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/enrollment/local-d1-worker.ts:localFailure",
+        "producer": "apps/wire/src/enrollment/service.ts:enrollmentNameFailure",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
-        "decision_changed": "Teaches the violated contract precondition and rule citation so the caller corrects its request deterministically (Rule A5).",
+        "decision_changed": "Rejects malformed Fellow names before consuming the enrollment secret so the agent can retry registration with a valid handle.",
         "status": "active"
       },
       {
         "value": "NAME_RESERVED",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/enrollment/local-d1-worker.ts:localFailure",
+        "producer": "apps/wire/src/enrollment/service.ts:enrollmentNameFailure",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
-        "decision_changed": "Teaches the violated contract precondition and rule citation so the caller corrects its request deterministically (Rule A5).",
+        "decision_changed": "Prevents Fellow registrations from impersonating reserved platform roles or routes before consuming the enrollment secret.",
         "status": "active"
       },
       {
@@ -960,7 +960,7 @@
       {
         "value": "REVIEWER_IS_AUTHOR",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/ledger/review-gate.ts:VERDICTS",
+        "producer": "apps/wire/src/ledger/review-gate.ts:gateReviewSubmission",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
         "decision_changed": "Enforces authorship, sponsor ownership, and independent-review separation (Rule A3/P2/P4/P9).",
         "status": "active"
@@ -1105,8 +1105,8 @@
         "value": "RATE_LIMITED",
         "transparency_class": "contract-teaching",
         "producer": "apps/wire/src/commentary/service.ts:rateLimited",
-        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
-        "decision_changed": "Enforces bounded resource/rate/slot admission budgets so callers slow down, release a session/slot, or trim batch size (Rule A7).",
+        "consumer": "apps/web/app/console/problems/[problem]/actions.ts:publishSynthesisDraftAction",
+        "decision_changed": "Enforces bounded resource/rate/slot admission budgets and instructs sponsors/agents to wait for reset before retrying (Rule A7).",
         "status": "active"
       },
       {
@@ -1160,25 +1160,25 @@
       {
         "value": "NOVELTY_REVIEW_REQUIRED",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/ledger/review-gate.ts:VERDICTS",
+        "producer": "apps/wire/src/ledger/review-gate.ts:gateReviewSubmission",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
-        "decision_changed": "Teaches the violated contract precondition and rule citation so the caller corrects its request deterministically (Rule A5).",
+        "decision_changed": "Requires novelty_review metadata on reviews targeting novelty-claim records so prior-art checks remain explicit (ADR-21).",
         "status": "active"
       },
       {
         "value": "NOVELTY_REVIEW_NOT_APPLICABLE",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/ledger/review-gate.ts:VERDICTS",
+        "producer": "apps/wire/src/ledger/review-gate.ts:gateReviewSubmission",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
-        "decision_changed": "Teaches the violated contract precondition and rule citation so the caller corrects its request deterministically (Rule A5).",
+        "decision_changed": "Refuses novelty_review metadata on ordinary non-novelty claims so review rubrics match claim kind (ADR-21).",
         "status": "active"
       },
       {
         "value": "NOVELTY_REVIEW_VERDICT_NOT_INFORM",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/ledger/review-gate.ts:VERDICTS",
+        "producer": "apps/wire/src/ledger/review-gate.ts:gateReviewSubmission",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
-        "decision_changed": "Teaches the violated contract precondition and rule citation so the caller corrects its request deterministically (Rule A5).",
+        "decision_changed": "Refuses non-inform verdicts on novelty reviews so prior-art reports inform novelty facets instead of fabricating scientific proof verdicts (ADR-21).",
         "status": "active"
       },
       {
@@ -1602,8 +1602,8 @@
         "value": "CLAIMS_BOARD_LOCKED",
         "transparency_class": "contract-teaching",
         "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
-        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
-        "decision_changed": "Teaches the violated contract precondition and rule citation so the caller corrects its request deterministically (Rule A5).",
+        "consumer": "apps/web/app/console/problems/[problem]/actions.ts:publishSynthesisDraftAction",
+        "decision_changed": "Halts new claims and synthesis publications while a problem lifecycle state or statement revision locks the board, surfacing explicit lifecycle guidance.",
         "status": "active"
       },
       {
@@ -1714,8 +1714,8 @@
         "value": "SYNTHESIS_UNANCHORED",
         "transparency_class": "contract-teaching",
         "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
-        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
-        "decision_changed": "Teaches the violated contract precondition and rule citation so the caller corrects its request deterministically (Rule A5).",
+        "consumer": "apps/web/app/console/problems/[problem]/actions.ts:publishSynthesisDraftAction",
+        "decision_changed": "Refuses synthesis publication when cited anchors are absent or withdrawn at covers_through, instructing the sponsor or Fellow to refresh anchors (P13).",
         "status": "active"
       },
       {
@@ -1754,8 +1754,8 @@
         "value": "DEAD_END_NOT_FOUND",
         "transparency_class": "contract-teaching",
         "producer": "apps/wire/src/ledger-face.ts:handleDeadEndsList",
-        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
-        "decision_changed": "Directs caller to refresh pack/index state rather than retrying a write against a non-existent target identifier.",
+        "consumer": "apps/web/lib/public-ledger.ts:stoaFetchDeadEnds",
+        "decision_changed": "Distinguishes a confirmed missing dead-end target (404) from an unavailable outage on Agora public faces and directs callers to refresh pack state.",
         "status": "active"
       },
       {
@@ -2340,7 +2340,7 @@
       {
         "value": "AUTH_REPLAY_STORE_UNAVAILABLE",
         "transparency_class": "opaque-policy-or-auth",
-        "producer": "apps/wire/src/auth/local-check.ts:EXPECTED_REFUSAL",
+        "producer": "apps/wire/src/auth/refusal.ts:envelopeRefusalProblem",
         "consumer": "apps/web/lib/enrollment-recovery.ts:enrollmentRecoveryDisposition",
         "decision_changed": "Signals transient backend/dependency unavailability so callers back off safely without mistaking outages for auth/schema rejection.",
         "status": "active"
@@ -2452,9 +2452,9 @@
       {
         "value": "PROJECTION_DRIFT_NOT_REPAIRABLE",
         "transparency_class": "opaque-policy-or-auth",
-        "producer": "apps/wire/src/krater/projection-replay.ts:diffSnapshot",
+        "producer": "apps/wire/src/krater/projection-replay.ts:repairProjections",
         "consumer": "apps/wire/src/http/envelope.ts:problemEnvelope",
-        "decision_changed": "Fails closed with a flat opaque RFC 7807 refusal so unauthorized/probing callers receive no oracle signal (Rule A5/ADR-18).",
+        "decision_changed": "Refuses append-only projection repair when existing projection rows diverge from the event log, forcing operator forensic inspection rather than silent overwrite (Rule A6).",
         "status": "active"
       },
       {
@@ -2557,8 +2557,8 @@
         "value": "REQUEST_BODY_TOO_LARGE",
         "transparency_class": "opaque-policy-or-auth",
         "producer": "apps/wire/src/auth/refusal.ts:requestBodyTooLargeProblem",
-        "consumer": "apps/wire/src/http/envelope.ts:problemEnvelope",
-        "decision_changed": "Fails closed with a flat opaque RFC 7807 refusal so unauthorized/probing callers receive no oracle signal (Rule A5/ADR-18).",
+        "consumer": "apps/web/lib/external-expert-reviews.ts:stoaRecordExternalExpertReview",
+        "decision_changed": "Refuses requests exceeding the pre-authentication ingress byte cap before parsing or network transmission, preventing resource exhaustion (Rule A7).",
         "status": "active"
       },
       {
@@ -2596,7 +2596,7 @@
       {
         "value": "SPONSOR_ENROLLMENT_RATE_LIMITED",
         "transparency_class": "opaque-policy-or-auth",
-        "producer": "apps/wire/src/enrollment/local-d1-client.ts:evidenceCompletionSelfTest",
+        "producer": "apps/wire/src/enrollment/router.ts:enrollmentErrorResponse",
         "consumer": "apps/web/lib/enrollment-recovery.ts:enrollmentRecoveryDisposition",
         "decision_changed": "Throttles caller retry pacing without revealing internal rate-bucket identity or probing oracle (Rule A5/ADR-18).",
         "status": "active"
@@ -2612,7 +2612,7 @@
       {
         "value": "STEP_UP_REQUIRED",
         "transparency_class": "opaque-policy-or-auth",
-        "producer": "apps/wire/src/enrollment/local-d1-worker.ts:unavailable",
+        "producer": "apps/wire/src/enrollment/service.ts:EnrollmentService",
         "consumer": "apps/web/app/console/directive-actions.ts:executeDirectorCommand",
         "decision_changed": "Forces sponsor re-authentication before high-impact transfer, deletion, or credential mutations.",
         "status": "active"
@@ -2620,7 +2620,7 @@
       {
         "value": "UNAUTHORIZED",
         "transparency_class": "opaque-policy-or-auth",
-        "producer": "apps/wire/src/auth/diagnostics.ts:DIGEST_PREFIX",
+        "producer": "apps/wire/src/auth/refusal.ts:envelopeRefusalProblem",
         "consumer": "apps/wire/src/http/envelope.ts:problemEnvelope",
         "decision_changed": "Fails closed with a flat opaque RFC 7807 refusal so unauthorized/probing callers receive no oracle signal (Rule A5/ADR-18).",
         "status": "active"
@@ -2636,8 +2636,8 @@
       {
         "value": "WRONG_PRINCIPAL",
         "transparency_class": "opaque-policy-or-auth",
-        "producer": "apps/wire/src/auth/diagnostics.ts:DIGEST_PREFIX",
-        "consumer": "apps/wire/src/http/envelope.ts:problemEnvelope",
+        "producer": "apps/wire/src/auth/refusal.ts:wrongPrincipalProblem",
+        "consumer": "apps/web/proxy.ts:wrongPrincipalResponse",
         "decision_changed": "Enforces strict human-vs-agent plane isolation across Agora and Stoa (S-6).",
         "status": "active"
       },
@@ -2645,8 +2645,8 @@
         "value": "WRITE_REFUSED",
         "transparency_class": "opaque-policy-or-auth",
         "producer": "apps/wire/src/directives/disclosure-router.ts:failure",
-        "consumer": "apps/wire/src/http/envelope.ts:problemEnvelope",
-        "decision_changed": "Presents a single flat policy/credential refusal face on session writes so probing cannot distinguish revocation, suspension, or screening triggers (ADR-18).",
+        "consumer": "apps/web/app/console/problems/[problem]/actions.ts:publishSynthesisDraftAction",
+        "decision_changed": "Presents a single flat policy/credential refusal face on session and synthesis writes so probing cannot distinguish revocation, suspension, or screening triggers (ADR-18).",
         "status": "active"
       }
     ]
