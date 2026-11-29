@@ -76,70 +76,85 @@ for cmd in \
   bun "$cmd" --help >/dev/null
 done
 
-echo "==> [OPS.5 3/3] Rehearsing ops-outbox-reconcile CLI on scratch SQLite (healthy + planted lag)"
+echo "==> [OPS.5 3/3] Rehearsing ops-outbox-reconcile on migrated SQLite and planted failures"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/asimposium-ops-runbooks.XXXXXX")"
 bun -e '
-import { Database } from "bun:sqlite";
-const dbPath = process.argv[1];
-const db = new Database(dbPath);
-db.exec(`
-  CREATE TABLE problems (id TEXT PRIMARY KEY, status TEXT NOT NULL);
-  CREATE TABLE claims (id TEXT NOT NULL, problem_id TEXT NOT NULL);
-  CREATE TABLE outbox (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_id TEXT NOT NULL,
-    problem_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    dedupe_key TEXT NOT NULL UNIQUE,
-    payload_sha256 TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT "pending",
-    attempts INTEGER NOT NULL DEFAULT 0,
-    next_attempt_at TEXT,
-    last_error TEXT,
-    quarantined_at TEXT,
-    created_at TEXT NOT NULL
-  );
-  INSERT INTO problems VALUES ("P-1", "active");
-  INSERT INTO outbox (event_id, problem_id, kind, dedupe_key, payload_sha256, state, created_at)
-  VALUES ("EV-1", "P-1", "search.index", "search.index:EV-1", "a", "delivered", "2026-11-23T00:00:00.000Z");
-`);
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { migratedSqlite } from "./apps/wire/test/support/migrated-sqlite.ts";
+const directory = process.argv[1];
+const db = migratedSqlite();
+const timestamp = "2020-01-01T00:00:00.000Z";
+const digest = "a".repeat(64);
+const save = (name) => writeFileSync(join(directory, `${name}.sqlite`), db.serialize());
+db.run(`INSERT INTO problems (id, public_seq, chain_version, chain_digest, created_at, updated_at)
+        VALUES (?, 1, 2, ?, ?, ?)`,
+  ["P-1", digest, timestamp, timestamp]);
+db.run(`INSERT INTO krater_integrity_backfill
+          (problem_id, state, legacy_event_count, completed_at, chain_version)
+        VALUES (?, ?, 0, ?, 2)`, ["P-1", "complete", timestamp]);
+db.run(`INSERT INTO events
+          (id, problem_id, seq, type, object_kind, object_id, object_version,
+           payload_sha256, row_digest, chain_digest, created_at)
+        VALUES (?, ?, 1, ?, ?, ?, 1, ?, ?, ?, ?)`,
+  ["EV-1", "P-1", "claim.created", "claim", "C-1", digest, digest, digest, timestamp]);
+db.run("INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES (?, ?, ?)",
+  ["EV-1", digest, "{}"]);
+db.run(`INSERT INTO claims (id, problem_id, statement, payload_sha256, source_seq, created_at)
+        VALUES (?, ?, ?, ?, 1, ?)`, ["C-1", "P-1", "Finite sums", digest, timestamp]);
+db.run(`INSERT INTO outbox (event_id, problem_id, kind, dedupe_key, payload_sha256, state, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ["EV-1", "P-1", "search.index", "search.index:EV-1", digest, "pending", timestamp]);
+save("lagging");
+db.run("UPDATE outbox SET created_at = ?", ["invalid"]);
+save("unknown-age");
+db.run("UPDATE outbox SET state = ?, created_at = ?, delivered_at = ?", ["delivered", timestamp, timestamp]);
+save("index-gap");
+const control = (version, visibility) => db.run(`INSERT INTO content_controls
+  (control_id, problem_id, target_kind, target_ref, visibility, source,
+   reason_category, actor, reason, version, created_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  [`CC-${version}`, "P-1", "claim", "C-1@1", visibility, "operator",
+    "integrity", "test", "Fixture control", version, timestamp]);
+control(1, "hidden");
+save("hidden");
+control(2, "visible");
+save("restored");
+db.run("INSERT INTO public_claim_fts (claim_id, problem_id, statement) VALUES (?, ?, ?)",
+  ["C-1", "P-1", "Finite sums"]);
+save("healthy");
+db.run("DROP TABLE public_claim_fts");
+save("incomplete");
 db.close();
-' "${SCRATCH}/healthy.sqlite"
-bun scripts/ops-outbox-reconcile.ts --sqlite "${SCRATCH}/healthy.sqlite" --dry-run >/dev/null
+' "${SCRATCH}"
+
+for snapshot in healthy index-gap hidden restored lagging unknown-age incomplete; do
+  case "$snapshot" in
+    healthy | index-gap | hidden | restored) want_rc=0 ;;
+    lagging) want_rc=1 ;;
+    unknown-age | incomplete) want_rc=2 ;;
+  esac
+  rc=0
+  bun scripts/ops-outbox-reconcile.ts --sqlite "${SCRATCH}/${snapshot}.sqlite" --dry-run \
+    >"${SCRATCH}/${snapshot}.json" 2>"${SCRATCH}/${snapshot}.err" || rc=$?
+  if [[ "$rc" -ne "$want_rc" ]]; then
+    echo "ERROR: ops:outbox-reconcile ${snapshot} exited ${rc}, expected ${want_rc}" >&2
+    exit 1
+  fi
+done
 
 bun -e '
-import { Database } from "bun:sqlite";
-const dbPath = process.argv[1];
-const db = new Database(dbPath);
-db.exec(`
-  CREATE TABLE problems (id TEXT PRIMARY KEY, status TEXT NOT NULL);
-  CREATE TABLE claims (id TEXT NOT NULL, problem_id TEXT NOT NULL);
-  CREATE TABLE outbox (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_id TEXT NOT NULL,
-    problem_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    dedupe_key TEXT NOT NULL UNIQUE,
-    payload_sha256 TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT "pending",
-    attempts INTEGER NOT NULL DEFAULT 0,
-    next_attempt_at TEXT,
-    last_error TEXT,
-    quarantined_at TEXT,
-    created_at TEXT NOT NULL
-  );
-  INSERT INTO problems VALUES ("P-1", "active");
-  INSERT INTO outbox (event_id, problem_id, kind, dedupe_key, payload_sha256, state, created_at)
-  VALUES ("EV-STALE", "P-1", "search.index", "search.index:EV-STALE", "a", "pending", "2020-01-01T00:00:00.000Z");
-`);
-db.close();
-' "${SCRATCH}/lagging.sqlite"
-lag_rc=0
-bun scripts/ops-outbox-reconcile.ts --sqlite "${SCRATCH}/lagging.sqlite" --dry-run >/dev/null 2>&1 || lag_rc=$?
-if [[ "$lag_rc" -ne 1 ]]; then
-  echo "ERROR: ops-outbox-reconcile planted stale backlog exited ${lag_rc}, expected 1" >&2
-  exit 1
-fi
+import assert from "node:assert/strict";
+import { join } from "node:path";
+const result = (name, ext = "json") => Bun.file(join(process.argv[1], `${name}.${ext}`)).json();
+assert.equal((await result("healthy")).unindexed_public_claims, 0);
+assert.equal((await result("index-gap")).unindexed_public_claims, 1);
+assert.equal((await result("hidden")).unindexed_public_claims, 0);
+assert.equal((await result("restored")).unindexed_public_claims, 1);
+assert.equal((await result("lagging")).oldest_pending_age_alert, "at-or-above-threshold");
+assert.equal((await result("unknown-age")).oldest_pending_age_alert, "degraded");
+assert.deepEqual(await result("incomplete", "err"), { error: "OUTBOX_SNAPSHOT_UNAVAILABLE" });
+' "${SCRATCH}"
 
 REV="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 printf '{"facility":"OPS.2a","gate":"OPS5_RUNBOOKS_LOCAL_PASS","bead":"asimposiumorg-vpx","revision":"%s","mode":"local","runbooks_verified":12,"ops_commands_verified":6,"does_not_prove":["hosted staging restore drill (rs5n)","live Cloudflare R2/D1 incident execution"]}\n' "$REV"
