@@ -13,6 +13,7 @@ import { handleScreeningRequest, SCREENING_MAX_REQUEST_BYTES } from "../../src/s
 import {
   promotionScreeningBinding,
   screenPromotionWithWorkersAI,
+  WORKERS_AI_COMPLETION_VERSION,
   WORKERS_AI_MODEL,
   WORKERS_AI_MODEL_VERSION,
   WORKERS_AI_POLICY_VERSION,
@@ -234,6 +235,7 @@ describe("production promotion screening adapter", () => {
     expect(call?.model).toBe(WORKERS_AI_MODEL);
     const input = call?.input as {
       messages?: readonly { role?: string; content?: string }[];
+      response_format?: unknown;
     };
     const userContent = input.messages?.find((message) => message.role === "user")?.content ?? "";
     expect(userContent).toContain(PROMOTION_INPUT.kind);
@@ -266,7 +268,9 @@ describe("production promotion screening adapter", () => {
             model_version: WORKERS_AI_MODEL_VERSION,
             policy_version: WORKERS_AI_POLICY_VERSION,
             prompt_version: WORKERS_AI_PROMPT_VERSION,
+            completion_version: WORKERS_AI_COMPLETION_VERSION,
             system_prompt: systemPrompt,
+            response_format: input.response_format,
           }),
         )
         .digest("hex")}`,
@@ -280,6 +284,104 @@ describe("production promotion screening adapter", () => {
     );
     expect(otherActor.evaluated_body_digest).toBe(result.evaluated_body_digest);
     expect(otherActor.evaluated_context_digest).not.toBe(result.evaluated_context_digest);
+  });
+
+  test("accepts a complete assistant classification and refuses truncated or tool output", async () => {
+    const content = cannedClassification("pass").response;
+    const complete = {
+      object: "chat.completion",
+      choices: [{ finish_reason: "stop", message: { role: "assistant", content } }],
+    };
+    const candidate = await contextualPromotionInput();
+    expect(
+      await screenPromotionWithWorkersAI({ run: async () => complete }, candidate),
+    ).toMatchObject({
+      provider_status: "ok",
+      decision: "pass",
+    });
+    const structured = {
+      ...complete,
+      choices: [{ finish_reason: "stop", message: { role: "assistant", content: null } }],
+      response: JSON.parse(content),
+    };
+    expect(
+      await screenPromotionWithWorkersAI({ run: async () => structured }, candidate),
+    ).toMatchObject({
+      provider_status: "ok",
+      decision: "pass",
+    });
+    for (const choice of [
+      { finish_reason: "length", message: { role: "assistant", content } },
+      { finish_reason: "stop", message: { role: "assistant", content, tool_calls: [{}] } },
+      { finish_reason: "stop", message: { role: "assistant", content, function_call: {} } },
+      { finish_reason: "stop", message: { role: "assistant", content, refusal: "Declined" } },
+      { finish_reason: "stop", message: { role: "assistant", content: "{}" } },
+    ]) {
+      const rejected = { ...complete, response: content, choices: [choice] };
+      expect(
+        await screenPromotionWithWorkersAI({ run: async () => rejected }, candidate),
+      ).toMatchObject({
+        provider_status: "error",
+        decision: "quarantine",
+        coarse_category: "provider-unavailable",
+      });
+    }
+  });
+
+  test("provider control fields cannot be hidden by a legacy classification", async () => {
+    const response = cannedClassification("pass").response;
+    const candidate = await contextualPromotionInput();
+    for (const controls of [
+      { finish_reason: "length" },
+      { tool_calls: [{}] },
+      { function_call: {} },
+      { refusal: "No classification" },
+      { error: { message: "Provider error" } },
+      { errors: [{ message: "Provider error" }] },
+      { success: false },
+      { object: "chat.completion" },
+    ]) {
+      expect(
+        await screenPromotionWithWorkersAI(
+          { run: async () => ({ response, ...controls }) },
+          candidate,
+        ),
+      ).toMatchObject({
+        provider_status: "error",
+        decision: "quarantine",
+        coarse_category: "provider-unavailable",
+      });
+    }
+  });
+
+  test("cancellation during body resolution prevents the provider call", async () => {
+    const ai = passingAi();
+    const controller = new AbortController();
+    const digest = `sha256:${"1".repeat(64)}`;
+    const provider = new WorkersAIScreeningProvider(ai, {
+      async resolveBody() {
+        controller.abort();
+        return "A benign research statement.";
+      },
+    });
+    await expect(
+      provider.screen(
+        {
+          example_id: "cancelled",
+          body_digest: digest,
+          context_digest: digest,
+          identity: {
+            corpus_revision: "test-corpus",
+            corpus_digest: digest,
+            model_version: WORKERS_AI_MODEL_VERSION,
+            policy_version: WORKERS_AI_POLICY_VERSION,
+            configuration_digest: digest,
+          },
+        },
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(ai.calls).toEqual([]);
   });
 
   test("missing, throwing, and malformed providers all fail closed", async () => {
@@ -448,6 +550,74 @@ async function postScreening(
   }
   return { status: response.status, headers: response.headers, text, json };
 }
+
+describe("GET /internal/oauth-dry-check", () => {
+  const origin = "https://a-staging.asimposium.org";
+  const metadata = {
+    environment: "production",
+    provider: "google",
+    scopes: ["openid", "email", "profile"],
+    redirect_uris: ["https://asimposium.org/api/auth/callback/google"],
+  };
+
+  const fetchMetadata = (
+    env: Parameters<typeof boundEnv>[0],
+    bearer = BEARER,
+    requestOrigin = origin,
+  ) =>
+    worker.fetch(
+      new Request(`${requestOrigin}/internal/oauth-dry-check`, {
+        headers: { authorization: `Bearer ${bearer}` },
+      }),
+      boundEnv({ STOA_ORIGIN: origin, S4_SCREENING_BEARER: BEARER, ...env }),
+      executionContext(),
+    );
+
+  test("serves verified metadata behind the staging bearer without an AI dependency", async () => {
+    const response = await fetchMetadata({
+      AI: undefined,
+      S4_PRODUCTION_OAUTH_METADATA: JSON.stringify(metadata),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual(metadata);
+  });
+
+  test("an incorrect bearer cannot read configured production metadata", async () => {
+    const response = await fetchMetadata(
+      { S4_PRODUCTION_OAUTH_METADATA: JSON.stringify(metadata) },
+      "different-test-bearer-0123456789",
+    );
+    expect(response.status).toBe(401);
+    expect(refusalCode(await response.json())).toBe("SCREENING_UNAUTHORIZED");
+  });
+
+  test("absent or mismatched metadata fails closed without echoing extra fields", async () => {
+    for (const payload of [
+      undefined,
+      "not-json",
+      JSON.stringify({ ...metadata, client_secret: "test-only-canary" }),
+      JSON.stringify({ ...metadata, scopes: ["openid", "openid", "email"] }),
+      JSON.stringify({ ...metadata, redirect_uris: [`${origin}/api/auth/callback/google`] }),
+    ]) {
+      const response = await fetchMetadata({ S4_PRODUCTION_OAUTH_METADATA: payload });
+      expect(response.status).toBe(503);
+      const body = await response.text();
+      expect(refusalCode(JSON.parse(body))).toBe("OAUTH_DRY_CHECK_UNAVAILABLE");
+      expect(body).not.toContain("test-only-canary");
+    }
+  });
+
+  test("the production deployment cannot serve the report even if configured", async () => {
+    const productionOrigin = "https://a.asimposium.org";
+    const response = await fetchMetadata(
+      { STOA_ORIGIN: productionOrigin, S4_PRODUCTION_OAUTH_METADATA: JSON.stringify(metadata) },
+      BEARER,
+      productionOrigin,
+    );
+    expect(response.status).toBe(503);
+  });
+});
 
 describe("POST /internal/screen", () => {
   function firstExample(corpus: {

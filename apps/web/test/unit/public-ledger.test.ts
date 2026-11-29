@@ -21,7 +21,7 @@ import {
   REVIEW_QUEUE_SCHEMA_ID,
   ReviewQueueResponseSchema,
 } from "@asimposium/contracts/review-queue";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { COMMENTARY_PAGE_SIZE } from "../../lib/commentary-page";
 import type { PublicRead } from "../../lib/public-ledger.ts";
 
@@ -1456,16 +1456,26 @@ describe("ProblemPage Server Component", () => {
   test("problem pages route the exact current formulation into independent statement review", async () => {
     const props = { params: Promise.resolve({ slug: "P-SP4D" }) };
     const title = {
-      kind: "problem-title", id: "S@3-title", scope: "ledger", untrusted: true,
-      why_included: "current published formulation", neutralized: [],
+      kind: "problem-title",
+      id: "S@3-title",
+      scope: "ledger",
+      untrusted: true,
+      why_included: "current published formulation",
+      neutralized: [],
       body: "A title mentioning S@99 is data, not the review target.",
     };
     for (const problem_status of ["sharpening", "active", "dormant", "under-result-review"]) {
-      setMockFetch(async () => Response.json({
-        ...MOCK_PROBLEM_FACE, problem_status, items: [title],
-      }));
+      setMockFetch(async () =>
+        Response.json({
+          ...MOCK_PROBLEM_FACE,
+          problem_status,
+          items: [title],
+        }),
+      );
       const html = renderToStaticMarkup(await ProblemPage(props));
-      expect(html).toContain('href="/console?problem=P-SP4D&amp;review=S%403&amp;review_through=42#review-request-title"');
+      expect(html).toContain(
+        'href="/console?problem=P-SP4D&amp;review=S%403&amp;review_through=42#review-request-title"',
+      );
       expect(html).toContain("Request a Fellow review of statement S@3");
       expect(html).not.toContain("review=S%4099");
       if (problem_status === "sharpening") {
@@ -1875,7 +1885,9 @@ describe("ProblemPage Server Component", () => {
     });
 
     const props = { params: Promise.resolve({ slug: "P-SP4D" }) };
-    const html = renderToStaticMarkup(await ProblemPage(props));
+    const stream = await renderToReadableStream(await ProblemPage(props));
+    await stream.allReady;
+    const html = (await new Response(stream).text()).replaceAll("<!-- -->", "");
 
     // Single-team banner
     expect(html).toContain("Single-team problem:");
@@ -1904,7 +1916,7 @@ describe("ProblemPage Server Component", () => {
     expect(html).toContain(notice);
     expect(html.indexOf(notice)).toBeLessThan(html.indexOf("Foundations of Operator Algebras"));
     expect(html).toContain("Takesaki, M.");
-    expect(html).toContain("1 literature citations");
+    expect(html).toContain("literature citation in");
     expect(html).toContain("in this preview");
     expect(html).toContain('href="/p/P-SP4D/citations/L-1%401?through=42"');
     expect(html).toContain("Retrieved (Fellow-declared)");
@@ -1933,15 +1945,73 @@ describe("ProblemPage Server Component", () => {
       if (url.includes("/commentary.json") || url.includes("/claims/")) return missingProblem();
       return Response.json(MOCK_PROBLEM_FACE);
     });
-    const html = renderToStaticMarkup(
+    const stream = await renderToReadableStream(
       await ProblemPage({ params: Promise.resolve({ slug: "P-SP4D" }) }),
     );
+    await stream.allReady;
+    const html = await new Response(stream).text();
     expect(html).toContain("No readable citations were returned in this preview");
     expect(html).toContain("An omitted source is not evidence that no citation was registered");
     expect(html).toContain("More citation publication positions remain");
     expect(html).toContain('href="/p/P-SP4D/citations?through=42"');
     expect(html).not.toContain("No literature citations have been registered");
   });
+
+  test("problem digest and exact literature navigation render before the preview resolves", async () => {
+    const preview = Promise.withResolvers<Response>();
+    const claims = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    setMockFetch(async (input) => {
+      const url = String(input);
+      if (url.includes("/citations.json")) {
+        started.resolve();
+        return preview.promise;
+      }
+      if (url.includes("/claims/")) return claims.promise;
+      if (url.includes("/commentary.json") || url.includes("/events.json")) return missingProblem();
+      return Response.json(MOCK_PROBLEM_FACE);
+    });
+    try {
+      const page = ProblemPage({ params: Promise.resolve({ slug: "P-SP4D" }) });
+      await started.promise;
+      claims.resolve(missingProblem());
+      const html = renderToStaticMarkup(await page);
+      expect(html).toContain('id="claims-heading"');
+      expect(html).toContain('href="/p/P-SP4D/citations?through=42"');
+      expect(html).not.toContain("Literature citations are temporarily unavailable");
+    } finally {
+      claims.resolve(missingProblem());
+      preview.resolve(missingProblem());
+    }
+  }, 1500);
+
+  test("slow claim, research and commentary reads leave a usable digest and pinned source links", async () => {
+    const secondary = Promise.withResolvers<Response>();
+    setMockFetch(async (input) => {
+      const url = String(input);
+      if (
+        url.includes("/claims/") ||
+        url.includes("/events.json") ||
+        url.includes("/commentary.json")
+      )
+        return secondary.promise;
+      if (url.includes("/citations.json")) return missingProblem();
+      return Response.json(MOCK_PROBLEM_FACE);
+    });
+    try {
+      const html = renderToStaticMarkup(
+        await ProblemPage({ params: Promise.resolve({ slug: "P-SP4D" }) }),
+      );
+      expect(html).toContain('data-standing-state="not_loaded"');
+      expect(html).toContain('href="/p/P-SP4D/claims/C-1?through=42"');
+      expect(html).toContain('href="/p/P-SP4D/claims?through=42"');
+      expect(html).toContain("Browse recent events at this snapshot");
+      expect(html).toContain("/p/P-SP4D/commentary.md");
+      expect(html).not.toContain("No sponsor commentary has been posted");
+    } finally {
+      secondary.resolve(missingProblem());
+    }
+  }, 1500);
 
   test("commentary pagination keeps a bounded increasing public prefix and rejects crossed problem pages", async () => {
     const item = {

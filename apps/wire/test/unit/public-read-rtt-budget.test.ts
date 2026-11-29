@@ -338,14 +338,15 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
         tracker.stats().standaloneSqls.some((sql) => sql.includes("screening_publications")),
       ).toBe(false);
 
-      // 3. Public search: <= 5 D1 RTT waves (down from 14 sequential RTTs).
+      // 3. Public search: <= 6 D1 RTT waves (down from 14 sequential RTTs,
+      //    preserving public_cursor -> readIndexLag ordering from ed42b5d3).
       tracker.reset();
       const searchRes = await executeSearch(tracker.db, { q: "graph", kind: "all", limit: 20 });
       expect(SearchResponseSchema.parse(searchRes).items.length).toBeGreaterThanOrEqual(2);
       expect(
         tracker.stats().waveLog.length,
         JSON.stringify(tracker.stats().waveLog),
-      ).toBeLessThanOrEqual(5);
+      ).toBeLessThanOrEqual(6);
 
       // 4. Areas index & area detail: area_rename_events runs inside the main
       //    db.batch (zero standalone serial rename RTT).

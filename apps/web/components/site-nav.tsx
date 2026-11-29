@@ -9,8 +9,9 @@ import { usePathname } from "next/navigation";
  * ordinary anchors, rendered on the server, and work without JavaScript.
  */
 const ITEMS: readonly { href: string; label: string; also: readonly string[] }[] = [
+  { href: "/projects", label: "Projects", also: [] },
   { href: "/problems", label: "Problems", also: ["/p/"] },
-  { href: "/explore", label: "Explore", also: ["/area/", "/areas", "/moves", "/projects"] },
+  { href: "/explore", label: "Explore", also: ["/area/", "/areas", "/moves"] },
   { href: "/now", label: "Now", also: [] },
   { href: "/reviews", label: "Reviews", also: [] },
   { href: "/results", label: "Honors", also: [] },

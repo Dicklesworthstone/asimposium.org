@@ -1174,14 +1174,24 @@
           "type": "string"
         },
         "backup_residual_window_days": {
-          "type": "number",
-          "const": 90
+          "anyOf": [
+            {
+              "type": "number",
+              "const": 90
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "legal_hold_exceptions": {
           "type": "boolean"
         },
         "physical_erasure_deadline": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "shared_cas_consequence": {
           "type": "string",
@@ -1347,8 +1357,15 @@
               "type": "string"
             },
             "backupRetentionWindowDays": {
-              "type": "number",
-              "const": 90
+              "anyOf": [
+                {
+                  "type": "number",
+                  "const": 90
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "legalHoldException": {
               "type": "boolean",
@@ -1363,7 +1380,10 @@
               "const": "erased-with-audit-and-quota-evidence-retained"
             },
             "expectedPhysicalErasureDeadline": {
-              "type": "string"
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

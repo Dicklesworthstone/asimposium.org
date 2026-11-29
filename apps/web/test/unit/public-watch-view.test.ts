@@ -38,8 +38,14 @@ test("render receipts retain exact paths and header validators, not body or curs
   assert.deepEqual(publicReadWatch("/cursor", new Headers({ etag: '"global"' })), {});
 });
 
-test("absent, weak or malformed response validators disable automatic watching", () => {
-  for (const etag of [undefined, 'W/"weak"', "*", '"one","two"']) {
+test("normalizes response tags weakened by edge compression", () => {
+  assert.deepEqual(publicReadWatch("/now.json", new Headers({ etag: 'W/"verified"' })), {
+    watch: { path: "/now.json", etag: '"verified"' },
+  });
+});
+
+test("absent or malformed response validators disable automatic watching", () => {
+  for (const etag of [undefined, 'W/ "weak"', "*", '"one","two"']) {
     assert.deepEqual(publicReadWatch("/now.json", new Headers(etag ? { etag } : {})), {});
   }
 });

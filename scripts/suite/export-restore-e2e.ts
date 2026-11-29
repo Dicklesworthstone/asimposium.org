@@ -10,7 +10,7 @@
  * 6. Citation export: BibTeX (@misc, @article) and CSL JSON with stable URLs, cite keys, statement versions, and access dates.
  * 7. Scratch target authority: restore strictly refuses any non-scratch target (prod, staging, live, primary, main) before any writes.
  * 8. Atomic restore: row-for-row restoration into validated scratch target, and total rollback on tampered payloads or missing trailers.
- * 9. Retention enforcement: hard-deletion of never-published private drafts upon authenticated sponsor request with 90-day retention receipts.
+ * 9. Retention enforcement: authenticated private draft deletion and retention receipts.
  * 10. Ledger immutability: hard-deletion of public problems or problems with committed events is refused.
  * 11. Security records expiration: scheduled sweep of expired nonces and stale device lookups without touching ledger history.
  * 12. Deletion-safe restore: replay of deletion journal ensures deleted private drafts are never reactivated from older snapshots.
@@ -524,9 +524,9 @@ async function runE2E() {
   });
   assert.equal(hardDeleteRes.ok, true);
   assert.equal(hardDeleteRes.problemId, privateDraftProblemId);
-  assert.equal(hardDeleteRes.receipt.backupRetentionWindowDays, 90);
   assert.equal(hardDeleteRes.receipt.legalHoldException, false);
-  assert.ok(hardDeleteRes.receipt.expectedPhysicalErasureDeadline.length > 0);
+  assert.equal(hardDeleteRes.receipt.backupRetentionWindowDays, null);
+  assert.equal(hardDeleteRes.receipt.expectedPhysicalErasureDeadline, null);
 
   // Assert draft rows are gone
   const remainingDraft = (

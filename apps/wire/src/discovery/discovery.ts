@@ -178,6 +178,9 @@ export function configuredDiscoveryOrigins(env: {
  * roster (apps/wire/test/contract/faces.test.ts). Keyed "METHOD <raw path>".
  */
 export const DISCOVERY_UNDISCLOSED_ROUTES: Readonly<Record<string, true>> = Object.freeze({
+  // These staging operator endpoints are never agent capabilities.
+  "POST /internal/screen": true,
+  "GET /internal/oauth-dry-check": true,
   "GET /v1/fellows": true,
   "GET /v1/fellows/after/:cursor": true,
   "POST /v1/sponsors/workshop": true,

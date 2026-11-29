@@ -173,6 +173,32 @@ function mockEnv(db: Env["DB"]): Env {
 }
 
 describe("W6.8 Public Search Routes", () => {
+  test("checks index lag after the cursor read completes", async () => {
+    const { db, raw } = createMigratedDb();
+    const prepare = db.prepare.bind(db);
+    let cursorRead = false;
+    const observed: boolean[] = [];
+    db.prepare = (sql) => {
+      const statement = prepare(sql);
+      if (sql.includes("SELECT 1 FROM outbox job")) observed.push(cursorRead);
+      if (sql !== "SELECT cursor FROM public_cursor WHERE singleton = 1") return statement;
+      const first = statement.first.bind(statement);
+      statement.first = async <T>(column?: string) => {
+        const result = column === undefined ? await first<T>() : await first<T>(column);
+        cursorRead = true;
+        return result;
+      };
+      return statement;
+    };
+    try {
+      const response = await createApp().request("/search.json?q=science", {}, mockEnv(db));
+      expect(response.status).toBe(200);
+      expect(observed).toEqual([true]);
+    } finally {
+      raw.close();
+    }
+  });
+
   test("invalid or repeated problem filters are refused before a database lookup", async () => {
     let reads = 0;
     const db = {

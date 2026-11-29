@@ -1098,7 +1098,7 @@ web_deploy
     expect(begunStages(run)).toEqual([...STAGES]);
   });
 
-  test("stage subprocesses receive exactly their declared credential scope", () => {
+  test("stage subprocesses receive exactly their declared credential and fixture scope", () => {
     // These are inert test sentinels, never copies of the caller's provider
     // credentials. The planted pipeline checks presence and absence at every
     // stage boundary before executing the ordinary pass plants.
@@ -1117,6 +1117,7 @@ web_deploy
       VERCEL_ORG_ID: "scope-vercel-org",
       VERCEL_PROJECT_ID: "scope-vercel-project",
       ASIMPOSIUM_SMOKE_FELLOW_TOKEN: "scope-fellow-token",
+      ASIMPOSIUM_SMOKE_PROBLEM_ID: "P-SMOKE",
     });
     expect(run.status).toBe(0);
     expect(begunStages(run)).toEqual([...STAGES]);

@@ -103,11 +103,11 @@ export interface DeletionReceipt {
   readonly targetId: string;
   readonly targetType: RetentionTargetType;
   readonly deletedAt: string;
-  readonly backupRetentionWindowDays: 90;
+  readonly backupRetentionWindowDays: null;
   readonly legalHoldException: false;
   readonly sharedPublicHashConsequence: "artifact-bytes-follow-retention-policy-shared-public-hashes-retained";
   readonly privateDraftContent: "erased-with-audit-and-quota-evidence-retained";
-  readonly expectedPhysicalErasureDeadline: string;
+  readonly expectedPhysicalErasureDeadline: null;
 }
 
 export interface HardDeleteDraftResult {
@@ -865,9 +865,6 @@ export async function hardDeletePrivateDraft(
   }
 
   const now = options?.now ?? new Date().toISOString();
-  const nowMs = Date.parse(now);
-  const physicalErasureMs = nowMs + 90 * 24 * 60 * 60 * 1000;
-  const expectedPhysicalErasureDeadline = new Date(physicalErasureMs).toISOString();
 
   const receiptId = `DEL-${crypto.randomUUID().replace(/-/g, "").slice(0, 20).toUpperCase()}`;
   const controlRecord = await createRetentionControlRecord({
@@ -912,12 +909,12 @@ export async function hardDeletePrivateDraft(
     targetId: problemId,
     targetType: "problem",
     deletedAt: now,
-    backupRetentionWindowDays: 90,
+    backupRetentionWindowDays: null,
     legalHoldException: false,
     sharedPublicHashConsequence:
       "artifact-bytes-follow-retention-policy-shared-public-hashes-retained",
     privateDraftContent: "erased-with-audit-and-quota-evidence-retained",
-    expectedPhysicalErasureDeadline,
+    expectedPhysicalErasureDeadline: null,
   };
 
   return {

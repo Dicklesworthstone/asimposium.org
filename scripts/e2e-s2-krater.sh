@@ -504,6 +504,8 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/diagnostics.ts
   packages/contracts/test/unit/schema.test.ts
   packages/contracts/generated/s2-cost-receipt.schema.json
+  packages/contracts/generated/artifact-publications.schema.json
+  packages/contracts/generated/artifact-uploads.schema.json
   packages/contracts/generated/readiness.schema.json
   packages/contracts/generated/s2-cost-receipt.types.ts
   # The S-2 harness worker now imports createApp so the mounted promotion route
@@ -753,8 +755,6 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/mega-commands/sharpen-moves.ts
   apps/wire/src/mega-commands/synthesize-moves.ts
   packages/contracts/src/public-schemas.ts
-  packages/contracts/generated/artifact-publications.schema.json
-  packages/contracts/generated/artifact-uploads.schema.json
   packages/contracts/generated/dead-ends.schema.json
   packages/contracts/generated/discovery.schema.json
   packages/contracts/generated/problems.schema.json

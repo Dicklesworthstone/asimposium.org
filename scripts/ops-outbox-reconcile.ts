@@ -17,6 +17,7 @@ import {
   oldestPendingAgeAlert,
   type PendingOutboxSnapshot,
 } from "../apps/wire/src/krater/outbox-do.ts";
+import { PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL } from "../apps/wire/src/krater/public-content.ts";
 
 export interface OutboxReconcileReport {
   readonly mode: "dry-run";
@@ -66,34 +67,18 @@ export function inspectOutboxDb(
     quarantinedTotal += r.n;
   }
 
-  let unindexedPublicClaims = 0;
-  try {
-    const gap = db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM claims c
-         JOIN problems p ON p.id = c.problem_id AND p.status <> 'private-draft'
-         JOIN events e ON e.problem_id = c.problem_id AND e.object_kind = 'claim'
-           AND e.object_id = c.id AND e.seq = c.source_seq AND e.seq <= p.public_seq
-         JOIN event_content ec ON ec.event_id = e.id AND ec.payload_sha256 = e.payload_sha256
-           AND ec.redacted_at IS NULL
-         WHERE NOT EXISTS (
-           SELECT 1 FROM content_controls cc
-           WHERE cc.state = 'hidden'
-             AND (
-               (cc.target_kind = 'problem' AND cc.target_id = p.id)
-               OR (cc.target_kind = 'event' AND cc.target_id = e.id)
-               OR (cc.target_kind = 'claim' AND cc.target_id = c.id)
-             )
-         )
+  const gap = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM claims
+         JOIN problems p ON p.id = claims.problem_id AND p.status <> 'private-draft'
+         WHERE ${PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL}
          AND NOT EXISTS (
-           SELECT 1 FROM public_claim_fts f WHERE f.claim_id = c.id AND f.problem_id = c.problem_id
+           SELECT 1 FROM public_claim_fts f
+           WHERE f.claim_id = claims.id AND f.problem_id = claims.problem_id
          )`,
-      )
-      .get() as { n: number } | null;
-    unindexedPublicClaims = gap?.n ?? 0;
-  } catch {
-    unindexedPublicClaims = 0;
-  }
+    )
+    .get() as { n: number } | null;
+  if (!gap) throw new Error("OUTBOX_INDEX_GAP_UNAVAILABLE");
 
   return {
     mode: "dry-run",
@@ -107,7 +92,7 @@ export function inspectOutboxDb(
     oldest_pending_age_status: age.status,
     oldest_pending_age_alert: alert,
     oldest_pending_age_alert_threshold_ms: OUTBOX_OLDEST_PENDING_AGE_ALERT_THRESHOLD_MS,
-    unindexed_public_claims: unindexedPublicClaims,
+    unindexed_public_claims: gap.n,
   };
 }
 
@@ -155,7 +140,14 @@ if (import.meta.main) {
     );
     process.exit(args.help ? 0 : 2);
   }
-  const report = inspectOutboxSqlite(args.sqlitePath);
+  let report: OutboxReconcileReport;
+  try {
+    report = inspectOutboxSqlite(args.sqlitePath);
+  } catch {
+    console.error(JSON.stringify({ error: "OUTBOX_SNAPSHOT_UNAVAILABLE" }));
+    process.exit(2);
+  }
   console.log(JSON.stringify(report, null, 2));
+  if (report.oldest_pending_age_alert === "degraded") process.exit(2);
   process.exit(report.oldest_pending_age_alert === "at-or-above-threshold" ? 1 : 0);
 }

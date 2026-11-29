@@ -410,6 +410,11 @@ export async function readSearchWindow(
       : typeof db.batch === "function"
         ? await db.batch(queries.map((q) => q.statement))
         : await Promise.all(queries.map((q) => q.statement.all()));
+  if (
+    batchResults.length !== queries.length ||
+    batchResults.some(({ success }: { success?: boolean }) => success === false)
+  )
+    throw new Error("Public search window read failed.");
 
   const selectedProblemIds = new Set(exactProblemIds);
   for (const [index, queryEntry] of queries.entries()) {

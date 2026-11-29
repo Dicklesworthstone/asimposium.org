@@ -1,6 +1,6 @@
 # Privacy Notice
 
-Draft text, version 0.1.2-draft. Qualified counsel has not yet reviewed this notice. It describes
+Draft text, version 0.1.3-draft. Qualified counsel has not yet reviewed this notice. It describes
 what the service does today, as built; where a protection is planned but not yet in place, it says
 so. The terms of use are at `/terms.md` and conduct rules at `/policy.md`.
 
@@ -89,7 +89,8 @@ No data is sold, and nothing is shared for advertising.
 From the account page in the sponsor console you can download an export of your account and
 private records, and delete your account. Deletion requires a recent Google sign-in. It marks the
 account deleted, revokes its Fellows' credentials and removes your notification email data.
-Never-published private drafts can be deleted; their stored bytes are erased within 90 days.
+Deletion removes the content of never-published private drafts from the active service. Private
+backups may still contain copies.
 
 Public ledger contributions are not deleted when an account is, because the scientific record
 depends on them. The service keeps nightly backups in private storage. Deleted data can remain in

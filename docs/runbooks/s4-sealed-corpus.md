@@ -67,6 +67,18 @@ Verify that without `ASIMPOSIUM_S4_PROTECTED_CORPUS_FILE`, the repository remain
 
 ### Step 5: Execute the live 200-entry S-4 run against staging
 
+The Google Cloud project owner verifies the production web client's registered
+callback and configured scopes in the Google Auth Platform console. Configure
+`S4_PRODUCTION_OAUTH_METADATA` only on the staging Worker from that verified
+configuration. Use the four fields `environment` (`production`), `provider`
+(`google`), `scopes` (exactly `openid`, `email`, `profile`), and
+`redirect_uris` (only `https://asimposium.org/api/auth/callback/google`).
+Keep client credentials outside this metadata. The bearer-gated staging route
+returns HTTP 503 until the operator supplies matching metadata. The dry check
+records the operator attestation and does not query Google. Retain the verifier
+and date with the release evidence. Google publishing and branding status are
+separate launch evidence.
+
 ```bash
 export S4_STAGING_SCREENING_URL="https://a-staging.asimposium.org/internal/screen"
 export S4_STAGING_OAUTH_DRY_CHECK_URL="https://a-staging.asimposium.org/internal/oauth-dry-check"

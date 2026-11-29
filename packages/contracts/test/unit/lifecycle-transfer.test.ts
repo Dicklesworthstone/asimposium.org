@@ -267,6 +267,13 @@ describe("W3.8 Transfer & Lifecycle Contracts", () => {
         "historical-events-preserved-with-tombstoned-sponsor-handle" as const,
     };
     expect(SponsorAccountDeletePreviewResponseSchema.safeParse(previewResp).success).toBe(true);
+    expect(
+      SponsorAccountDeletePreviewResponseSchema.safeParse({
+        ...previewResp,
+        backup_residual_window_days: null,
+        physical_erasure_deadline: null,
+      }).success,
+    ).toBe(true);
 
     const deleteReq = {
       confirm: "delete-sponsor-account-and-revoke-all-fellows" as const,
@@ -319,5 +326,15 @@ describe("W3.8 Transfer & Lifecycle Contracts", () => {
       private_drafts_deleted_count: 1,
     };
     expect(SponsorAccountDeleteResponseSchema.safeParse(deleteResp).success).toBe(true);
+    expect(
+      SponsorAccountDeleteResponseSchema.safeParse({
+        ...deleteResp,
+        deletion_receipt: {
+          ...deleteResp.deletion_receipt,
+          backupRetentionWindowDays: null,
+          expectedPhysicalErasureDeadline: null,
+        },
+      }).success,
+    ).toBe(true);
   });
 });

@@ -98,6 +98,8 @@ export interface Env {
    * teaches nothing about the expected value.
    */
   S4_SCREENING_BEARER?: string;
+  /** Credential-free operator attestation for the production Google client. */
+  S4_PRODUCTION_OAUTH_METADATA?: string;
   /**
    * Optional sponsor-level promotion rate limit per hour across all Fellows and problems.
    * Defaults to 60 per hour when unset. An explicit zero pauses quota-governed

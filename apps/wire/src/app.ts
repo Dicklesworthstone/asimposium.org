@@ -89,7 +89,12 @@ import { sponsorMutationRefusal } from "./moderation/sponsor-suspension";
 import { createSynthesisDraftsAndExternalReviewsApp } from "./problems/nkz2-router";
 import { createProblemRouter } from "./problems/router";
 import { loadReadiness } from "./readiness";
-import { handleScreeningRequest, SCREENING_ROUTE_PATH } from "./screening/route";
+import {
+  handleScreeningOAuthDryCheck,
+  handleScreeningRequest,
+  SCREENING_OAUTH_DRY_CHECK_PATH,
+  SCREENING_ROUTE_PATH,
+} from "./screening/route";
 import { createSearchRoutes } from "./search/router";
 import {
   archivedProblemWriteProblem,
@@ -1576,6 +1581,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
   // from the public capabilities document by design — it is an operator
   // attestation endpoint, not an agent face.
   app.post(SCREENING_ROUTE_PATH, (c) => handleScreeningRequest(c.req.raw, c.env));
+  app.get(SCREENING_OAUTH_DRY_CHECK_PATH, (c) => handleScreeningOAuthDryCheck(c.req.raw, c.env));
 
   // Exact contracted hypothesis routes validate their own IDs and queries.
   // Mount before the broad legacy digest/quarantine matcher can consume them.

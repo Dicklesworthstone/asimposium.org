@@ -214,8 +214,8 @@
       {
         "value": "evidence",
         "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
-        "consumer": "apps/wire/src/ledger/evidence-class.ts:assessEvidenceClass",
-        "decision_changed": "Computes server-derived evidence class and drives confirmatory vs exploratory claim/hypothesis transitions.",
+        "consumer": "apps/wire/src/ledger/evidence-grounding.ts:readEvidenceGrounding",
+        "decision_changed": "Only admits available, confirmatory evidence bound to the exact claim version when grounding a scientific review.",
         "status": "active"
       },
       {

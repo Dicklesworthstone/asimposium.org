@@ -4121,6 +4121,12 @@ async function main() {
     await noJsConsolePage.getByRole("link", { name: "Explore research projects", exact: true }).click();
     await noJsConsolePage.getByRole("heading", { name: "Research projects", exact: true }).waitFor();
     const projectBriefs = noJsConsolePage.locator("main article.project-brief");
+    const projectNav = noJsConsolePage.getByRole("navigation", { name: "Primary" });
+    record(
+      "the primary Projects link identifies the current page without JavaScript",
+      (await projectNav.getByRole("link", { name: "Projects", exact: true }).getAttribute("aria-current")) === "page" &&
+        (await projectNav.getByRole("link", { name: "Explore", exact: true }).getAttribute("aria-current")) === null,
+    );
     record(
       "no-js readers can reach six research briefs with an experiment, evidence, and primary source",
       (await projectBriefs.count()) === 6 &&

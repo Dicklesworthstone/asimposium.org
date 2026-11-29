@@ -160,13 +160,22 @@ export async function citationsBrowsing({ page, agora, target, fixture, mode, re
   await page.goto(`${agora.origin}/p/${problemId}`, { waitUntil: "load" });
   const browse = page.getByRole("link", { name: "Browse literature, provenance and citation versions", exact: true });
   const href = await browse.getAttribute("href");
+  const digestQuery = { through: currentCursor, limit: 8 };
+  const digestCitations = await readSource(target, citationsListPath(problemId, "json", digestQuery), CitationsListResponseSchema);
   record(`${mode} citations: the digest links its own literature snapshot`,
     href === citationsListPath(problemId, "human", { through: currentCursor }) &&
-      (await page.locator("main").innerText()).includes("literature citations in this preview"));
+      await browse.isVisible());
+  if (mode === "js") {
+    const preview = page.locator('section[aria-labelledby="literature-heading"]');
+    const visiblePreview = await preview.getByText(/literature citations? in this preview/).isVisible();
+    record(`${mode} citations: the streamed preview resolves with a usable list`,
+      visiblePreview && await preview.locator("li.citation-item").count() === digestCitations.citations.length);
+  }
   await browse.click();
   await page.waitForURL(`${agora.origin}${href}`);
   record(`${mode} citations: problem literature navigation resolves a real readable page`,
-    await page.getByRole("heading", { name: "Literature and citations", level: 1, exact: true }).count() === 1);
+    await page.getByRole("heading", { name: "Literature and citations", level: 1, exact: true }).count() === 1 &&
+      JSON.stringify(await displayedCitations(page)) === JSON.stringify(digestCitations.citations.map((item) => `${item.citation_id}-v${item.version}`)));
 }
 
 export async function citationsWithdrawal({ target, browser, agora, fixture, record }) {

@@ -105,9 +105,8 @@ export async function executeSearch(
   // A version or ledger snapshot selects one publication and has no next page.
   if (pinnedClaim && request.cursor !== undefined) throw new SearchContinuationError("invalid");
 
-  // Run independent pre-window reads (global public cursor, scoped lexical lag,
-  // and exact-reference lookup) concurrently instead of 3 serial D1 RTTs
-  // (asimposiumorg-0fs.2).
+  // Scope lexical lag to discoverable current claims. Exact references don't
+  // depend on indexing, so their lookup can run alongside these reads.
   const readIndexLag = async (): Promise<SearchOmission | null> => {
     if (pinnedClaim || (filterKind !== "claim" && filterKind !== "all")) return null;
     try {
@@ -304,9 +303,14 @@ export async function executeSearch(
 
     return found;
   };
+  const cursorRead = db
+    .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
+    .first<CursorRow>();
   const [cursorResult, indexLag, exactItems] = await Promise.all([
-    db.prepare("SELECT cursor FROM public_cursor WHERE singleton = 1").first<CursorRow>(),
-    readIndexLag(),
+    cursorRead,
+    // A publication counted in the returned cursor must already have an
+    // outbox row when we decide whether to disclose pending indexing.
+    cursorRead.then(() => readIndexLag()),
     resolveExact(),
   ]);
   if (

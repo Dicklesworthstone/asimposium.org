@@ -4706,8 +4706,6 @@ export class D1EnrollmentStore implements EnrollmentStore {
     }
 
     const deletedIso = new Date(attempt.now).toISOString();
-    const physicalErasureMs = attempt.now + 90 * 24 * 60 * 60 * 1000;
-    const physicalErasureIso = new Date(physicalErasureMs).toISOString();
 
     const controlRecord = await createRetentionControlRecord({
       action: "delete-account-private-data",
@@ -4725,12 +4723,12 @@ export class D1EnrollmentStore implements EnrollmentStore {
       targetId: attempt.sponsorId,
       targetType: "sponsor",
       deletedAt: deletedIso,
-      backupRetentionWindowDays: 90 as const,
+      backupRetentionWindowDays: null,
       legalHoldException: false as const,
       sharedPublicHashConsequence:
         "artifact-bytes-follow-retention-policy-shared-public-hashes-retained" as const,
       privateDraftContent: "erased-with-audit-and-quota-evidence-retained" as const,
-      expectedPhysicalErasureDeadline: physicalErasureIso,
+      expectedPhysicalErasureDeadline: null,
     };
 
     const privateDraftIds = state.snapshot.private_drafts;
