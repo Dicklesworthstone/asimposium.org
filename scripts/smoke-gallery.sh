@@ -133,7 +133,9 @@ if [[ -z "$gallery_user" || -z "$gallery_password" || -z "$gallery_second_user" 
   e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "blocked" "GALLERY_GOOGLE_TEST_ACCOUNTS_MISSING" "$reproduce"
   exit 78
 fi
-if [[ -z "${ASIMPOSIUM_GALLERY_PROBLEM_ID:-}" ]]; then
+gallery_problem_id="${ASIMPOSIUM_GALLERY_PROBLEM_ID:-}"
+if [[ -z "$gallery_problem_id" ]] && ! gallery_problem_id="$(e2e_canonical_staging_smoke_problem \
+  "$ASIMPOSIUM_STAGING_AGENT_BASE_URL" "$ASIMPOSIUM_STAGING_AGORA_BASE_URL")"; then
   e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "blocked" "GALLERY_PROBLEM_ID_MISSING" "$reproduce"
   exit 78
 fi
@@ -144,7 +146,7 @@ fi
 
 set +e
 printf '%s\0' "$ASIMPOSIUM_STAGING_AGORA_BASE_URL" "$ASIMPOSIUM_STAGING_AGENT_BASE_URL" \
-  "$ASIMPOSIUM_GALLERY_PROBLEM_ID" "$run_id" \
+  "$gallery_problem_id" "$run_id" \
   "$gallery_user" "$gallery_password" "$gallery_second_user" "$gallery_second_password" \
   | python3 -c '
 import json, sys
