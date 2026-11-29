@@ -1830,16 +1830,16 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
           .prepare(
             `${PROBLEM_INDEX_CTE}
 SELECT ${PROBLEM_INDEX_COLUMNS} FROM open_needs
-WHERE id = ?1
-   OR open_move_weight < (SELECT open_move_weight FROM open_needs WHERE id = ?1)
+WHERE open_move_weight < (SELECT open_move_weight FROM open_needs WHERE id = ?1)
    OR (open_move_weight = (SELECT open_move_weight FROM open_needs WHERE id = ?1)
        AND id > ?1)
-ORDER BY open_move_weight DESC, id ASC LIMIT 202`,
+ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
           )
           .bind(after);
-  // A continuation selects its visible boundary as the first row, followed
-  // by the actual page and lookahead. That proves the boundary and computes
-  // ranked needs once. The change token and page still share a D1 snapshot.
+  // Read the change token, visible boundary and ranked page in one D1 batch.
+  // Looking up a mutable weight in a later request is safe only while this
+  // token is unchanged. A disappeared boundary must never fall back to weight
+  // zero: that silently loses every remaining positive-weight problem.
   const results = await db.batch([
     db.prepare(`SELECT cursor, (
       SELECT COUNT(*) FROM sqlite_master
@@ -1850,6 +1850,9 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 202`,
            'event_content_restore_public_cursor'
          ))
     ) = 4 AS availability_ready FROM public_cursor WHERE singleton = 1`),
+    ...(after === undefined
+      ? []
+      : [db.prepare(`${PROBLEM_INDEX_CTE}\nSELECT id FROM open_needs WHERE id = ?1`).bind(after)]),
     selection,
   ]);
   if (results.some((result) => !result.success)) throw new Error("Problem directory read failed");
@@ -1869,16 +1872,15 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 202`,
   ) {
     throw new Error("Problem directory change token unavailable");
   }
-  const rows = results[1] as D1Result<ProblemIndexEntry>;
   if (
     (snapshot !== undefined && Number(snapshot) !== cursor) ||
-    (after !== undefined && rows.results[0]?.id !== after)
+    (after !== undefined && results[1]?.results.length !== 1)
   ) {
     throw new ProblemIndexContinuationError();
   }
-  const pageRows = after === undefined ? rows.results : rows.results.slice(1);
-  const truncated = pageRows.length > 200;
-  const problems = pageRows.slice(0, 200).map((row) => ({
+  const rows = results.at(-1) as D1Result<ProblemIndexEntry>;
+  const truncated = rows.results.length > 200;
+  const problems = rows.results.slice(0, 200).map((row) => ({
     ...row,
     title: typeof row.title === "string" && row.title.trim().length > 0 ? row.title : null,
     created_at: canonicalizeIndexTimestamp(row.created_at),
