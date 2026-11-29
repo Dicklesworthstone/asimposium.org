@@ -108,18 +108,78 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function stripRustComments(source: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  let lineComment = false;
+  let blockDepth = 0;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (lineComment) {
+      if (ch === "\n") {
+        lineComment = false;
+        out += ch;
+      }
+      continue;
+    }
+    if (blockDepth > 0) {
+      if (ch === "/" && next === "*") {
+        blockDepth += 1;
+        i += 1;
+      } else if (ch === "*" && next === "/") {
+        blockDepth -= 1;
+        i += 1;
+      }
+      continue;
+    }
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      lineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      blockDepth = 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function isNonProductionBinding(relPath: string, symbol: string): boolean {
+  return (
+    /(?:^|\/)(?:local-d1-|local-worker\.|local-check\.|.*\.test\.)/.test(relPath) ||
+    /SelfTest/.test(symbol)
+  );
+}
+
 function symbolExistsInSource(source: string, filePath: string, symbol: string): boolean {
   const escaped = escapeRegex(symbol);
   if (filePath.endsWith(".rs")) {
+    const stripped = stripRustComments(source);
     const rustRe = new RegExp(
       `(?:^|\\n)\\s*(?:pub(?:\\([^)]*\\))?\\s+)?(?:async\\s+)?(?:fn|struct|enum|const|type|trait)\\s+${escaped}\\b`,
     );
-    return rustRe.test(source);
+    return rustRe.test(stripped);
   }
-  const tsRe = new RegExp(
-    `(?:^|\\n)\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function|const|let|class|interface|type|enum)\\s+${escaped}\\b`,
-  );
-  return tsRe.test(source);
+  return buildTsDeclarationMap(source, filePath).has(symbol);
 }
 
 /**
@@ -172,25 +232,26 @@ function buildTsDeclarationMap(source: string, filePath: string): Map<string, Ts
 }
 
 function extractRustSymbolSpan(source: string, symbol: string): string {
+  const stripped = stripRustComments(source);
   const escaped = escapeRegex(symbol);
   const re = new RegExp(
     `(?:^|\\n)\\s*(?:pub(?:\\([^)]*\\))?\\s+)?(?:async\\s+)?(?:fn|struct|enum|const|type|trait)\\s+${escaped}\\b`,
   );
-  const match = re.exec(source);
+  const match = re.exec(stripped);
   if (!match) return "";
   const start = match.index;
-  const braceStart = source.indexOf("{", start);
-  if (braceStart === -1) return source.slice(start, start + 512);
+  const braceStart = stripped.indexOf("{", start);
+  if (braceStart === -1) return stripped.slice(start, start + 512);
   let depth = 0;
-  for (let i = braceStart; i < source.length; i += 1) {
-    const ch = source[i];
+  for (let i = braceStart; i < stripped.length; i += 1) {
+    const ch = stripped[i];
     if (ch === "{") depth += 1;
     else if (ch === "}") {
       depth -= 1;
-      if (depth === 0) return source.slice(start, i + 1);
+      if (depth === 0) return stripped.slice(start, i + 1);
     }
   }
-  return source.slice(start);
+  return stripped.slice(start);
 }
 
 const STRICT_LITERAL_CATEGORIES = new Set<keyof LiveOntologyEnums>([
@@ -285,6 +346,29 @@ function symbolObservesOntologyMember(
   }
 }
 
+function symbolProducesOntologyMember(
+  category: keyof LiveOntologyEnums,
+  value: string,
+  closure: string,
+): boolean {
+  if (closure.trim().length === 0) return false;
+  if (hasLiteralOrPropertyKey(closure, value)) return true;
+
+  switch (category) {
+    case "claim_kinds":
+      // Canonical claim-promotion ingress validates every ClaimKind via the contract schema.
+      return /\b(?:ClaimKindSchema|PromoteClaimRequestSchema|ClaimCreateRequestSchema|PromoteDraftRequestSchema|ClaimDraftRequestSchema)\b/.test(
+        closure,
+      );
+    case "evidence_kinds":
+    case "evidence_directions":
+      // Canonical evidence ingress validates every EvidenceRequest kind and direction via the contract schema.
+      return /\bEvidenceRequestSchema\b/.test(closure);
+    default:
+      return false;
+  }
+}
+
 /**
  * Pure audit validator used by both the live CI drift gate and planted
  * should-fail controls. Returns a list of machine-readable violations (empty
@@ -308,13 +392,17 @@ export function validateOntologyConsumerManifest(
     fileCache.set(relPath, text);
     return text;
   };
-  const extractSymbolClosure = (relPath: string, symbol: string, source: string): string => {
-    if (relPath.endsWith(".rs")) return extractRustSymbolSpan(source, symbol);
+  const getTsDeclarations = (relPath: string, source: string): Map<string, TsDeclaration> => {
     let decls = declMapCache.get(relPath);
     if (decls === undefined) {
       decls = buildTsDeclarationMap(source, relPath);
       declMapCache.set(relPath, decls);
     }
+    return decls;
+  };
+  const extractSymbolClosure = (relPath: string, symbol: string, source: string): string => {
+    if (relPath.endsWith(".rs")) return extractRustSymbolSpan(source, symbol);
+    const decls = getTsDeclarations(relPath, source);
     const visited = new Set<string>();
     const parts: string[] = [];
     const expand = (name: string, depth: number) => {
@@ -357,12 +445,19 @@ export function validateOntologyConsumerManifest(
       errors.push(`DISALLOWED_BINDING_ROOT:${category}:${value}:${role}:${relPath}`);
       return null;
     }
+    if (isNonProductionBinding(relPath, symbol)) {
+      errors.push(`NON_PRODUCTION_BINDING:${category}:${value}:${role}:${binding} (Rule A10 / R-22)`);
+      return null;
+    }
     const source = readCached(relPath);
     if (source === null) {
       errors.push(`FILE_NOT_FOUND:${category}:${value}:${role}:${relPath}`);
       return null;
     }
-    if (!symbolExistsInSource(source, relPath, symbol)) {
+    const exists = relPath.endsWith(".rs")
+      ? symbolExistsInSource(source, relPath, symbol)
+      : getTsDeclarations(relPath, source).has(symbol);
+    if (!exists) {
       errors.push(`SYMBOL_NOT_FOUND:${category}:${value}:${role}:${binding}`);
       return null;
     }
@@ -399,17 +494,22 @@ export function validateOntologyConsumerManifest(
           errors.push(`ACTIVE_MISSING_PRODUCER:${category}:${entry.value} (Rule A10 / R-22)`);
         } else {
           const producerSource = verifyBinding(entry.producer, "producer", category, entry.value);
-          // For active RFC 7807 error codes, prove the producer file actually emits the code literal!
-          if (
-            category === "problem_codes" &&
-            producerSource !== null &&
-            !producerSource.includes(`"${entry.value}"`) &&
-            !producerSource.includes(`'${entry.value}'`) &&
-            !producerSource.includes(`\`${entry.value}\``)
-          ) {
-            errors.push(
-              `PRODUCER_DOES_NOT_EMIT_CODE:${category}:${entry.value}:${entry.producer} (Rule A10 / R-22)`,
-            );
+          if (producerSource !== null) {
+            const colon = entry.producer.indexOf(":");
+            const relPath = entry.producer.slice(0, colon);
+            const symbol = entry.producer.slice(colon + 1);
+            const closure = extractSymbolClosure(relPath, symbol, producerSource);
+            if (category === "problem_codes") {
+              if (!hasLiteralOrPropertyKey(closure, entry.value)) {
+                errors.push(
+                  `PRODUCER_DOES_NOT_EMIT_CODE:${category}:${entry.value}:${entry.producer} (Rule A10 / R-22)`,
+                );
+              }
+            } else if (!symbolProducesOntologyMember(category, entry.value, closure)) {
+              errors.push(
+                `PRODUCER_DOES_NOT_PRODUCE_MEMBER:${category}:${entry.value}:${entry.producer} (Rule A10 / R-22)`,
+              );
+            }
           }
         }
         if (entry.consumer === null) {
@@ -636,5 +736,73 @@ describe("W1 Ontology Consumer Audit (Fable Rev 3.1 §17.2 / Rule A10 / R-22)", 
     expect(hasLiteralOrPropertyKey(declarations.get("statusFromLedger")?.text ?? "", "open")).toBe(
       true,
     );
+  });
+
+  test("SHOULD-FAIL CONTROL 9: pointing a problem code producer at the right file but wrong symbol (e.g. VERDICTS) fails closed", () => {
+    const mutated: OntologyConsumerManifest = {
+      ...manifest,
+      categories: {
+        ...manifest.categories,
+        problem_codes: (manifest.categories.problem_codes ?? []).map((entry) =>
+          entry.value === "REVIEWER_IS_AUTHOR"
+            ? { ...entry, producer: "apps/wire/src/ledger/review-gate.ts:VERDICTS" }
+            : entry,
+        ),
+      },
+    };
+    const errors = validateOntologyConsumerManifest(mutated, liveEnums, REPO_ROOT);
+    expect(errors).toContain(
+      "PRODUCER_DOES_NOT_EMIT_CODE:problem_codes:REVIEWER_IS_AUTHOR:apps/wire/src/ledger/review-gate.ts:VERDICTS (Rule A10 / R-22)",
+    );
+  });
+
+  test("SHOULD-FAIL CONTROL 10: pointing a producer at a local-d1/local-check test harness fails closed", () => {
+    const mutated: OntologyConsumerManifest = {
+      ...manifest,
+      categories: {
+        ...manifest.categories,
+        problem_codes: (manifest.categories.problem_codes ?? []).map((entry) =>
+          entry.value === "NAME_INVALID"
+            ? { ...entry, producer: "apps/wire/src/enrollment/local-d1-worker.ts:localFailure" }
+            : entry,
+        ),
+      },
+    };
+    const errors = validateOntologyConsumerManifest(mutated, liveEnums, REPO_ROOT);
+    expect(errors).toContain(
+      "NON_PRODUCTION_BINDING:problem_codes:NAME_INVALID:producer:apps/wire/src/enrollment/local-d1-worker.ts:localFailure (Rule A10 / R-22)",
+    );
+  });
+
+  test("SHOULD-FAIL CONTROL 11: pointing a review_states producer at evaluateClaimTransition instead of computeReviewStateFacet fails closed", () => {
+    const mutated: OntologyConsumerManifest = {
+      ...manifest,
+      categories: {
+        ...manifest.categories,
+        review_states: (manifest.categories.review_states ?? []).map((entry) =>
+          entry.value === "unreviewed"
+            ? { ...entry, producer: "apps/wire/src/ledger/dispositions.ts:evaluateClaimTransition" }
+            : entry,
+        ),
+      },
+    };
+    const errors = validateOntologyConsumerManifest(mutated, liveEnums, REPO_ROOT);
+    expect(errors).toContain(
+      "PRODUCER_DOES_NOT_PRODUCE_MEMBER:review_states:unreviewed:apps/wire/src/ledger/dispositions.ts:evaluateClaimTransition (Rule A10 / R-22)",
+    );
+  });
+
+  test("SHOULD-FAIL CONTROL 12: Rust symbol extraction strips line and block comments before checking ontology literals", () => {
+    const rustSource = `
+      pub fn check_header() -> bool {
+        // "UNSUPPORTED_PROTOCOL_VERSION" is handled elsewhere
+        /* "working" profile note */
+        true
+      }
+    `;
+    const span = extractRustSymbolSpan(rustSource, "check_header");
+    expect(span.length).toBeGreaterThan(0);
+    expect(hasLiteralOrPropertyKey(span, "UNSUPPORTED_PROTOCOL_VERSION")).toBe(false);
+    expect(hasLiteralOrPropertyKey(span, "working")).toBe(false);
   });
 });
