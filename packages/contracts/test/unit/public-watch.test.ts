@@ -97,6 +97,11 @@ test("private routes, traversal, unknown query authority and ambiguous duplicate
 
 test("watch manifests are bounded, nonempty, unique and seeded from actual representations", () => {
   assert.equal(validPublicWatchTargets([{ path: "/now.json", etag: '"one"' }]), true);
+  assert.equal(validPublicWatchTargets([{ path: "/now.json", etag: 'W/"one"' }]), false);
+  assert.equal(
+    validPublicWatchTargets([{ path: "/now.json", etag: undefined as unknown as string }]),
+    false,
+  );
   assert.equal(validPublicWatchTargets([]), false);
   assert.equal(validPublicWatchTargets([{ path: "/cursor", etag: '"one"' }]), false);
   assert.equal(

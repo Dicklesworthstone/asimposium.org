@@ -156,7 +156,9 @@ export function validPublicWatchTargets(targets: readonly PublicWatchTarget[]): 
     new Set(targets.map((target) => target.path)).size === targets.length &&
     targets.every(
       (target) =>
-        publicWatchPath(target.path) === "face" && publicWatchEtag(target.etag) === target.etag,
+        typeof target.etag === "string" &&
+        publicWatchPath(target.path) === "face" &&
+        publicWatchEtag(target.etag) === target.etag,
     )
   );
 }
