@@ -98,7 +98,7 @@ export interface Env {
    * teaches nothing about the expected value.
    */
   S4_SCREENING_BEARER?: string;
-  /** Verified, credential-free Google production client metadata for staging S-4. */
+  /** Credential-free operator attestation for the production Google client. */
   S4_PRODUCTION_OAUTH_METADATA?: string;
   /**
    * Optional sponsor-level promotion rate limit per hour across all Fellows and problems.

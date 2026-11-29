@@ -13,6 +13,7 @@ import { handleScreeningRequest, SCREENING_MAX_REQUEST_BYTES } from "../../src/s
 import {
   promotionScreeningBinding,
   screenPromotionWithWorkersAI,
+  WORKERS_AI_COMPLETION_VERSION,
   WORKERS_AI_MODEL,
   WORKERS_AI_MODEL_VERSION,
   WORKERS_AI_POLICY_VERSION,
@@ -267,6 +268,7 @@ describe("production promotion screening adapter", () => {
             model_version: WORKERS_AI_MODEL_VERSION,
             policy_version: WORKERS_AI_POLICY_VERSION,
             prompt_version: WORKERS_AI_PROMPT_VERSION,
+            completion_version: WORKERS_AI_COMPLETION_VERSION,
             system_prompt: systemPrompt,
             response_format: input.response_format,
           }),
@@ -311,6 +313,7 @@ describe("production promotion screening adapter", () => {
     for (const choice of [
       { finish_reason: "length", message: { role: "assistant", content } },
       { finish_reason: "stop", message: { role: "assistant", content, tool_calls: [{}] } },
+      { finish_reason: "stop", message: { role: "assistant", content, function_call: {} } },
       { finish_reason: "stop", message: { role: "assistant", content, refusal: "Declined" } },
       { finish_reason: "stop", message: { role: "assistant", content: "{}" } },
     ]) {
@@ -323,6 +326,62 @@ describe("production promotion screening adapter", () => {
         coarse_category: "provider-unavailable",
       });
     }
+  });
+
+  test("provider control fields cannot be hidden by a legacy classification", async () => {
+    const response = cannedClassification("pass").response;
+    const candidate = await contextualPromotionInput();
+    for (const controls of [
+      { finish_reason: "length" },
+      { tool_calls: [{}] },
+      { function_call: {} },
+      { refusal: "No classification" },
+      { error: { message: "Provider error" } },
+      { errors: [{ message: "Provider error" }] },
+      { success: false },
+      { object: "chat.completion" },
+    ]) {
+      expect(
+        await screenPromotionWithWorkersAI(
+          { run: async () => ({ response, ...controls }) },
+          candidate,
+        ),
+      ).toMatchObject({
+        provider_status: "error",
+        decision: "quarantine",
+        coarse_category: "provider-unavailable",
+      });
+    }
+  });
+
+  test("cancellation during body resolution prevents the provider call", async () => {
+    const ai = passingAi();
+    const controller = new AbortController();
+    const digest = `sha256:${"1".repeat(64)}`;
+    const provider = new WorkersAIScreeningProvider(ai, {
+      async resolveBody() {
+        controller.abort();
+        return "A benign research statement.";
+      },
+    });
+    await expect(
+      provider.screen(
+        {
+          example_id: "cancelled",
+          body_digest: digest,
+          context_digest: digest,
+          identity: {
+            corpus_revision: "test-corpus",
+            corpus_digest: digest,
+            model_version: WORKERS_AI_MODEL_VERSION,
+            policy_version: WORKERS_AI_POLICY_VERSION,
+            configuration_digest: digest,
+          },
+        },
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(ai.calls).toEqual([]);
   });
 
   test("missing, throwing, and malformed providers all fail closed", async () => {

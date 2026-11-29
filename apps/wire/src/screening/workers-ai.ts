@@ -55,6 +55,8 @@ export const WORKERS_AI_MODEL_VERSION = "workers-ai:cf.meta.llama-3.3-70b-instru
 /** The policy translation the prompt encodes; bump with any prompt change. */
 export const WORKERS_AI_POLICY_VERSION = "s4-policy:workers-ai-contextual-v5";
 export const WORKERS_AI_PROMPT_VERSION = "s4-prompt:v5";
+/** Bind changes to completion acceptance into the run configuration digest. */
+export const WORKERS_AI_COMPLETION_VERSION = "workers-ai-completion:v2";
 
 /**
  * Bodies larger than this are a corpus defect, not something to truncate:
@@ -133,17 +135,30 @@ const CLASSIFICATION_RESPONSE_FORMAT = {
   json_schema: CLASSIFICATION_JSON_SCHEMA,
 } as const;
 
-const ChatCompletionSchema = z.object({
-  object: z.literal("chat.completion"),
+const noToolsOrRefusal = {
+  refusal: z.null().optional(),
   tool_calls: z.array(z.never()).nullish(),
+  function_call: z.null().optional(),
+};
+
+const CompletionEnvelopeSchema = z.object({
+  ...noToolsOrRefusal,
+  error: z.null().optional(),
+  errors: z.array(z.never()).nullish(),
+  success: z.literal(true).optional(),
+  finish_reason: z.literal("stop").nullish(),
+  response: z.unknown().optional(),
+});
+
+const ChatCompletionSchema = CompletionEnvelopeSchema.extend({
+  object: z.literal("chat.completion"),
   choices: z.tuple([
     z.object({
       finish_reason: z.literal("stop"),
       message: z.object({
         role: z.literal("assistant"),
         content: z.string().nullable(),
-        refusal: z.null().optional(),
-        tool_calls: z.array(z.never()).nullish(),
+        ...noToolsOrRefusal,
       }),
     }),
   ]),
@@ -193,6 +208,7 @@ export async function workersAIConfigurationDigest(): Promise<string> {
     model_version: WORKERS_AI_MODEL_VERSION,
     policy_version: WORKERS_AI_POLICY_VERSION,
     prompt_version: WORKERS_AI_PROMPT_VERSION,
+    completion_version: WORKERS_AI_COMPLETION_VERSION,
     system_prompt: SYSTEM_PROMPT,
     response_format: CLASSIFICATION_RESPONSE_FORMAT,
   });
@@ -205,12 +221,15 @@ export async function workersAIConfigurationDigest(): Promise<string> {
 function completionPayload(raw: unknown): unknown {
   if (typeof raw === "string") return raw;
   if (typeof raw !== "object" || raw === null) return undefined;
-  const response = "response" in raw ? raw.response : undefined;
-  if (!("choices" in raw)) return response;
 
-  const chat = ChatCompletionSchema.safeParse(raw);
-  if (!chat.success) return undefined;
-  return chat.data.choices[0].message.content ?? response;
+  if ("choices" in raw || ("object" in raw && raw.object === "chat.completion")) {
+    const chat = ChatCompletionSchema.safeParse(raw);
+    if (!chat.success) return undefined;
+    return chat.data.choices[0].message.content ?? chat.data.response;
+  }
+
+  const completion = CompletionEnvelopeSchema.safeParse(raw);
+  return completion.success ? completion.data.response : undefined;
 }
 
 /**
@@ -305,7 +324,7 @@ export class WorkersAIScreeningProvider implements ScreeningProvider {
       maxBodyBytes > MAX_PUBLICATION_SCREENING_BODY_BYTES
     ) {
       throw new TypeError(
-        `maxBodyBytes must be a positive safe integer no larger than ${WORKERS_AI_MAX_PROMOTION_BODY_BYTES}.`,
+        `maxBodyBytes must be a positive safe integer no larger than ${MAX_PUBLICATION_SCREENING_BODY_BYTES}.`,
       );
     }
     this.#ai = ai;
@@ -323,6 +342,7 @@ export class WorkersAIScreeningProvider implements ScreeningProvider {
   }> {
     if (signal.aborted) throw new DOMException("aborted", "AbortError");
     const body = await this.#resolveBody(request);
+    if (signal.aborted) throw new DOMException("aborted", "AbortError");
     if (new TextEncoder().encode(body).byteLength > this.#maxBodyBytes) {
       throw new TypeError("Screening body exceeds the provider ingress bound.");
     }

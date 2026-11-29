@@ -223,13 +223,13 @@ function oauthDryCheckUnavailable(): Response {
     status: 503,
     code: "OAUTH_DRY_CHECK_UNAVAILABLE",
     title: "Production OAuth metadata unavailable",
-    detail: "Verified production OAuth metadata is required for the staging dry check.",
+    detail: "Staging requires the operator's production OAuth attestation.",
     fixHint: "Apply the S-4 operator runbook to the staging deployment.",
     headers: { "cache-control": "private, no-store" },
   });
 }
 
-/** The staging operator supplies verified Google client metadata out of band. */
+/** Return the operator’s Google client attestation after validating its shape. */
 export async function handleScreeningOAuthDryCheck(request: Request, env: Env): Promise<Response> {
   const bearer = env.S4_SCREENING_BEARER;
   if (env.STOA_ORIGIN !== STAGING_STOA_ORIGIN || !bearer || bearer.trim().length < 16) {
