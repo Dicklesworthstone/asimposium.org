@@ -741,10 +741,40 @@ await runLocalWorkerJourney(async (context) => {
     201,
   );
 
+  // A claim ID is local to its problem. A correction file naming another
+  // problem must be refused before withdrawing the session-scoped claim.
+  const retractionEffects = () =>
+    context.env.DB.prepare(`SELECT p.public_seq,
+      (SELECT COUNT(*) FROM events e WHERE e.problem_id=p.id) AS event_count,
+      (SELECT COUNT(*) FROM retractions r WHERE r.problem_id=p.id) AS retraction_count,
+      (SELECT cursor FROM public_cursor WHERE singleton=1) AS cursor
+      FROM problems p WHERE p.id=?`)
+      .bind(problemId)
+      .first();
+  const beforeWrongProblemRetraction = await retractionEffects();
+  const wrongProblemRetraction = await call(
+    `${authorSessionPath}/retract`,
+    {
+      problem_id: "P-CLI-OTHER",
+      target_object: c5Id,
+      reason: "Author retracts speculative claim.",
+    },
+    authorA,
+    422,
+    "claim-wrong-problem",
+  );
+  assert.equal(wrongProblemRetraction.code, "RETRACT_BODY_INVALID");
+  assert.deepEqual(
+    await retractionEffects(),
+    beforeWrongProblemRetraction,
+    "a mismatched problem cannot append a retraction or advance any public cursor",
+  );
+
   // Author retracts C-5
   await call(
     `${authorSessionPath}/retract`,
     {
+      problem_id: problemId,
       target_object: c5Id,
       reason: "Author retracts speculative claim.",
     },
