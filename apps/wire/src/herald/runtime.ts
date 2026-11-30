@@ -4,7 +4,13 @@ import {
 } from "../../../../packages/contracts/src/herald-room-model.ts";
 import { SERVICE_ENVELOPE_HEADER } from "../auth/http.ts";
 import type { Env } from "../env.ts";
-import { deliverHeraldRooms, type HeraldDatabase, type HeraldNamespace } from "./outbox.ts";
+import {
+  deliverHeraldRooms,
+  deliverWorkshopRooms,
+  type HeraldDatabase,
+  type HeraldNamespace,
+  workshopRoomSchemaReady,
+} from "./outbox.ts";
 import { publicRoomRoute, workshopRoomRoute } from "./room-controller.ts";
 import { roomRefusal } from "./room-http.ts";
 
@@ -115,6 +121,8 @@ export async function heraldRoomFetch(
     }
     try {
       if (!env.HERALD_ROOMS) return reply(roomRefusal("unavailable", request.method));
+      if (!(await workshopRoomSchemaReady(env.DB)))
+        return reply(roomRefusal("unavailable", request.method));
       const response = await env.HERALD_ROOMS.get(
         env.HERALD_ROOMS.idFromName(workshopRoomName(workshop.fellowId, workshop.problemId)),
       ).fetch(request);
@@ -156,18 +164,23 @@ export function scheduleHeraldDelivery(
     !env.HERALD_ROOMS
   )
     return;
-  try {
-    ctx.waitUntil(
-      deliverHeraldRooms(env.DB, env.HERALD_ROOMS)
-        .then((result) => {
-          if (result.retry > 0)
-            console.warn(JSON.stringify({ stage: "herald-room-delivery", ...result }));
-        })
-        .catch(() => {
-          console.warn("HERALD_ROOM_DELIVERY_DEFERRED");
-        }),
-    );
-  } catch {
-    /* A committed write remains successful; the scheduled sweep retries. */
+  for (const [deliver, stage] of [
+    [deliverHeraldRooms, "herald-room-delivery"],
+    [deliverWorkshopRooms, "herald-workshop-delivery"],
+  ] as const) {
+    try {
+      ctx.waitUntil(
+        Promise.resolve()
+          .then(() => deliver(env.DB, env.HERALD_ROOMS))
+          .then((result) => {
+            if (result.retry > 0) console.warn(JSON.stringify({ stage, ...result }));
+          })
+          .catch(() => {
+            console.warn(JSON.stringify({ stage, status: "deferred" }));
+          }),
+      );
+    } catch {
+      /* A committed write remains successful; the scheduled sweep retries. */
+    }
   }
 }

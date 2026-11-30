@@ -1,7 +1,16 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0165_public_content_availability_cursor.sql`.
+schema through `0166_herald_workshop_outbox.sql`.
+
+Migration `0166_herald_workshop_outbox.sql` durably coalesces private workshop
+notifications, including session-close and sponsor keep/discard/promote actions.
+Empty rooms register their scope before a ticket is released. Ownership changes,
+revocation, suspension, membership loss and erasure wake those rooms to recheck
+current authority even when the workshop cursor stays unchanged. Queue rows carry
+only scope IDs and delivery metadata; no bodies, tickets or public events. They
+survive problem erasure so delivery can close existing readers. Workshop
+handshakes require the complete migration; cursor polling remains the fallback.
 
 Migration `0165_public_content_availability_cursor.sql` advances the global
 public change token when retained public content becomes unavailable or returns.

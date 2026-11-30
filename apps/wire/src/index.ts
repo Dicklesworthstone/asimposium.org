@@ -2,7 +2,7 @@ import type { ExecutionContext, ScheduledController } from "@cloudflare/workers-
 import { createApp } from "./app";
 import { reconcileTransactionalEmailOutbox } from "./email/transactional-email";
 import type { Env } from "./env";
-import { deliverHeraldRooms } from "./herald/outbox";
+import { deliverHeraldRooms, deliverWorkshopRooms } from "./herald/outbox";
 import { publicCursorCache } from "./herald/public-cursor-cache";
 import { HeraldRoom } from "./herald/room";
 import { heraldSseFetch } from "./herald/room-sse";
@@ -96,6 +96,7 @@ export default {
       artifactStaging,
       databaseBackup,
       transactionalEmail,
+      workshopHerald,
     ] = await Promise.allSettled([
       Promise.resolve().then(() => expireIdleSessions(env.DB)),
       Promise.resolve().then(() => requestKraterOutbox(env, "/nudge")),
@@ -133,6 +134,7 @@ export default {
       // RESEND_API_KEY + EMAIL_FROM_ADDRESS + AGORA_ORIGIN are configured; outage
       // never blocks ledger, enrollment, or backup crons).
       Promise.resolve().then(() => reconcileTransactionalEmailOutbox(env)),
+      Promise.resolve().then(() => deliverWorkshopRooms(env.DB, env.HERALD_ROOMS)),
     ]);
     if (inbox.status === "fulfilled") {
       console.info(JSON.stringify({ stage: "inbox-event-delivery", ...inbox.value }));
@@ -153,6 +155,9 @@ export default {
     }
     if (herald.status === "fulfilled" && herald.value.enabled) {
       console.info(JSON.stringify({ stage: "herald-room-delivery", ...herald.value }));
+    }
+    if (workshopHerald.status === "fulfilled" && workshopHerald.value.enabled) {
+      console.info(JSON.stringify({ stage: "herald-workshop-delivery", ...workshopHerald.value }));
     }
     if (leases.status === "fulfilled") {
       console.info(JSON.stringify({ stage: "lease-expiry-warnings", ...leases.value }));
@@ -224,6 +229,9 @@ export default {
     }
     if (herald.status === "rejected" || herald.value.retry > 0) {
       throw new Error("HERALD_ROOM_DELIVERY_INCOMPLETE");
+    }
+    if (workshopHerald.status === "rejected" || workshopHerald.value.retry > 0) {
+      throw new Error("HERALD_WORKSHOP_DELIVERY_INCOMPLETE");
     }
     if (
       backups.status === "rejected" ||

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 // Herald rooms (beads asimposiumorg-f37v / W7) on real local Workerd with the
-// exported HeraldRoom Durable Object, D1 migrations 0078/0157/0164 and the production
+// exported HeraldRoom Durable Object, D1 migrations 0078/0157/0164/0166 and the production
 // heraldRoomFetch/scheduleHeraldDelivery layering. A live sponsor-approved
 // Fellow credential upgrades to a WebSocket (101) with the room protocol; a
 // committed public write then reaches the open socket. Missing upgrade,
@@ -618,8 +618,8 @@ await runLocalWorkerJourney(
         401,
         "SSE cannot replay its consumed ticket",
       );
-      const openPrivateSocket = async () => {
-        const response = await worker.fetch(privateUrl, {
+      const openPrivateSocket = async (url = privateUrl) => {
+        const response = await worker.fetch(url, {
           headers: {
             "User-Agent": userAgent,
             upgrade: "websocket",
@@ -646,59 +646,261 @@ await runLocalWorkerJourney(
       assert.deepEqual(replayMessages, []);
       const wsTicket = await ticketFor();
       const privateSocket = await openPrivateSocket();
-      try {
-        const connected = new Promise((resolve) =>
-          privateSocket.addEventListener("message", (event) => resolve(String(event.data))),
+      const workshopMessages = [];
+      let workshopClose;
+      privateSocket.addEventListener("message", (event) => {
+        workshopMessages.push(JSON.parse(String(event.data)));
+      });
+      privateSocket.addEventListener("close", (event) => {
+        workshopClose = event.code;
+      });
+      const waitForWorkshop = async (predicate, description) => {
+        // This is deliberately shorter than the room's 60-second alarm. A
+        // passing WS check proves committed delivery, not periodic SSE polling.
+        for (let i = 0; i < 120 && !predicate(); i++)
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.ok(predicate(), description);
+      };
+      const waitForWorkshopCursor = (cursor, description) =>
+        waitForWorkshop(
+          () => workshopMessages.some((frame) => frame.workshop_cursor === cursor),
+          description,
         );
+      const nextCursorFrame = async (cursor) => {
+        let frame;
+        do {
+          frame = await nextFrame();
+          assert.equal(frame.event, "workshop-update");
+        } while (frame.data.workshop_cursor < cursor);
+        assert.equal(frame.data.workshop_cursor, cursor);
+        return frame;
+      };
+      try {
         privateSocket.send(JSON.stringify({ auth: wsTicket.ticket }));
-        assert.equal(JSON.parse(await deadline(connected)).control, "workshop-update");
+        await waitForWorkshopCursor(
+          wsTicket.workshop_cursor,
+          "authenticated workshop WS announces the current private cursor",
+        );
         assert.equal(
           (await privateOpen(wsTicket.ticket)).status,
           401,
           "SSE refuses a ticket already consumed by WebSocket",
         );
+        const privateCanary = "PRIVATE_WORKSHOP_SSE_BODY_MUST_NEVER_STREAM";
+        const liveDraft = await call(
+          "/v1/sessions/" + session + "/workshop",
+          {
+            type: "note",
+            title: "Private stream update",
+            body_md: privateCanary,
+          },
+          author,
+          201,
+        );
+        const updated = await nextCursorFrame(liveDraft.workshop_seq);
+        await waitForWorkshopCursor(liveDraft.workshop_seq, "private push reaches the workshop WS");
+        assert.equal(updated.event, "workshop-update");
+        assert.ok(updated.data.workshop_cursor > first.data.workshop_cursor);
+        assert.deepEqual(Object.keys(updated.data).sort(), [
+          "control",
+          "fellow_id",
+          "heartbeat",
+          "problem_id",
+          "schema",
+          "workshop_cursor",
+        ]);
+        assert.ok(
+          !privateFrames.join("").includes(privateCanary),
+          "even the authorized stream carries no private work product",
+        );
+
+        const publicBeforePrivateActions = await env.DB.prepare(
+          "SELECT public_seq FROM problems WHERE id = ?",
+        )
+          .bind(problem)
+          .first();
+        for (const [action, version] of [
+          ["discard", 1],
+          ["keep", 2],
+        ]) {
+          const mutation = await sponsorCall(
+            OWNER,
+            "POST",
+            "/v1/sponsors/workshop/action",
+            "workshop.action",
+            {
+              ...workshopScope,
+              workshop_id: liveDraft.workshop_id,
+              expected_workshop_version: version,
+              action,
+            },
+            201,
+          );
+          await waitForWorkshopCursor(
+            mutation.workshop_seq,
+            `sponsor ${action} reaches the idle workshop WS before its alarm`,
+          );
+          await nextCursorFrame(mutation.workshop_seq);
+        }
+        assert.deepEqual(
+          await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?")
+            .bind(problem)
+            .first(),
+          publicBeforePrivateActions,
+          "private keep/discard notifications do not manufacture public progress",
+        );
+
+        const closeKeep = await call(
+          `/v1/sessions/${session}/workshop`,
+          { type: "scratch", title: "Keep after closing", body_md: privateCanary },
+          author,
+          201,
+        );
+        const closePublication = await call(
+          `/v1/sessions/${session}/workshop`,
+          {
+            type: "claim-draft",
+            title: "Publication when closing",
+            body_md: privateCanary,
+            ledger_intent: { kind: "create", target_kind: "claim" },
+            publication: {
+              kind: "conjecture",
+              statement: "Every even integer between zero and fifty-two has an even square.",
+              falsifier: "An even integer in that interval whose square is odd.",
+              depends_on: [],
+              relates_to: [],
+            },
+          },
+          author,
+          201,
+        );
+        await waitForWorkshopCursor(
+          closePublication.workshop_seq,
+          "close selections are visible before the close transition",
+        );
+        await nextCursorFrame(closePublication.workshop_seq);
+        await call(
+          `/v1/sessions/${session}/close`,
+          {
+            handback: "Retain the boundary notes and independently check the even-square claim.",
+            promote: [closePublication.workshop_id],
+            keep: [closeKeep.workshop_id],
+            discard: [liveDraft.workshop_id],
+          },
+          author,
+          201,
+        );
+        const closedHead = await env.DB.prepare(
+          "SELECT MAX(workshop_seq) AS cursor FROM workshop_objects WHERE fellow_id = ? AND problem_id = ?",
+        )
+          .bind(authorFellow.fellow_id, problem)
+          .first();
+        assert.ok(closedHead.cursor > closePublication.workshop_seq);
+        await waitForWorkshopCursor(
+          closedHead.cursor,
+          "session-close promote/keep/discard reaches the workshop WS before its alarm",
+        );
+        await nextCursorFrame(closedHead.cursor);
+        const closedSelections = (
+          await env.DB.prepare(
+            "SELECT workshop_id, state FROM workshop_objects WHERE workshop_id IN (?, ?, ?)",
+          )
+            .bind(closePublication.workshop_id, closeKeep.workshop_id, liveDraft.workshop_id)
+            .all()
+        ).results;
+        assert.deepEqual(
+          Object.fromEntries(closedSelections.map((row) => [row.workshop_id, row.state])),
+          {
+            [closePublication.workshop_id]: "archived",
+            [closeKeep.workshop_id]: "open",
+            [liveDraft.workshop_id]: "discarded",
+          },
+        );
+        assert.ok(!JSON.stringify(workshopMessages).includes(privateCanary));
+        assert.ok(!JSON.stringify(workshopMessages).includes(author));
+
+        await sponsorCall(OWNER, "POST", "/v1/fellows/lifecycle", "fellow.lifecycle.change", {
+          fellow_id: authorFellow.fellow_id,
+          status: "revoked",
+          confirm: "change-fellow-lifecycle",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
+        });
+        await waitForWorkshop(
+          () => workshopClose === 1008,
+          "revocation closes the idle workshop WS promptly without another draft push",
+        );
+        assert.deepEqual(await nextFrame(), { event: "closed", data: { reason: "access-ended" } });
+        assert.equal(
+          (await deadline(privateReader.read())).done,
+          true,
+          "current revocation closes the live stream",
+        );
+        await ticketFor(OWNER, workshopScope, 404);
       } finally {
-        privateSocket.close(1000, "transport replay check complete");
+        if (privateSocket.readyState === 1) privateSocket.close(1000, "private delivery complete");
       }
-      const privateCanary = "PRIVATE_WORKSHOP_SSE_BODY_MUST_NEVER_STREAM";
+
+      // The real guarded transfer service, called directly by the fixture,
+      // commits without an HTTP waitUntil handoff. The production scheduled
+      // handler must recover its queue and close the former sponsor's socket.
+      // This exercises lifecycle delivery, not sponsor HTTP transfer approval.
       await call(
-        "/v1/sessions/" + session + "/workshop",
-        {
-          type: "note",
-          title: "Private stream update",
-          body_md: privateCanary,
-        },
-        author,
+        `/v1/sessions/${reviewSession}/workshop`,
+        { type: "scratch", title: "Recovery scope", body_md: "PRIVATE_RECOVERY_CANARY" },
+        viewer,
         201,
       );
-      const updated = await nextFrame();
-      assert.equal(updated.event, "workshop-update");
-      assert.ok(updated.data.workshop_cursor > first.data.workshop_cursor);
-      assert.deepEqual(Object.keys(updated.data).sort(), [
-        "control",
-        "fellow_id",
-        "heartbeat",
-        "problem_id",
-        "schema",
-        "workshop_cursor",
-      ]);
-      assert.ok(
-        !privateFrames.join("").includes(privateCanary),
-        "even the authorized stream carries no private work product",
+      const recoveryScope = { fellow_id: viewerFellow.fellow_id, problem_id: problem };
+      const recoveryTicket = await ticketFor("usr_herald_viewer", recoveryScope);
+      const recoverySocket = await openPrivateSocket(
+        `${origin}/v1/workshop-room?${new URLSearchParams({ fellow: viewerFellow.fellow_id, problem })}`,
       );
-      await sponsorCall(OWNER, "POST", "/v1/fellows/lifecycle", "fellow.lifecycle.change", {
-        fellow_id: authorFellow.fellow_id,
-        status: "revoked",
-        confirm: "change-fellow-lifecycle",
-        step_up_authenticated_at: Math.floor(Date.now() / 1000),
+      const recoveryMessages = [];
+      let recoveryClosed;
+      recoverySocket.addEventListener("message", (event) => {
+        recoveryMessages.push(String(event.data));
       });
-      assert.deepEqual(await nextFrame(), { event: "closed", data: { reason: "access-ended" } });
-      assert.equal(
-        (await deadline(privateReader.read())).done,
-        true,
-        "current revocation closes the live stream",
-      );
-      await ticketFor(OWNER, workshopScope, 404);
+      recoverySocket.addEventListener("close", (event) => {
+        recoveryClosed = event.code;
+      });
+      try {
+        recoverySocket.send(JSON.stringify({ auth: recoveryTicket.ticket }));
+        await waitForWorkshop(() => recoveryMessages.length === 1, "recovery WS is settled");
+        const publicBeforeRecovery = await env.DB.prepare(
+          "SELECT public_seq FROM problems WHERE id = ?",
+        )
+          .bind(problem)
+          .first();
+        const newSponsor = "usr_herald_transferred_owner";
+        await fixtures.transferFellow(viewerFellow.fellow_id, "usr_herald_viewer", newSponsor);
+        const recoveryQueue = await env.DB.prepare(
+          "SELECT generation, delivered_generation FROM herald_workshop_outbox WHERE fellow_id = ? AND problem_id = ?",
+        )
+          .bind(viewerFellow.fellow_id, problem)
+          .first();
+        assert.ok(
+          recoveryQueue.generation > recoveryQueue.delivered_generation,
+          "the transfer durably queues authorization revalidation without request delivery",
+        );
+        assert.equal((await worker.scheduled({ cron: "*/5 * * * *" })).outcome, "ok");
+        await waitForWorkshop(
+          () => recoveryClosed === 1008,
+          "scheduled recovery closes the stale workshop connection before its own alarm",
+        );
+        assert.deepEqual(
+          await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?")
+            .bind(problem)
+            .first(),
+          publicBeforeRecovery,
+          "recovering private transfer does not increment public science",
+        );
+        assert.equal(recoveryMessages.length, 1, "transfer does not send more private metadata");
+        assert.ok(!recoveryMessages.join("").includes("PRIVATE_RECOVERY_CANARY"));
+        await ticketFor("usr_herald_viewer", recoveryScope, 404);
+        await ticketFor(newSponsor, recoveryScope);
+      } finally {
+        if (recoverySocket.readyState === 1) recoverySocket.close(1000, "recovery complete");
+      }
     } finally {
       await privateReader.cancel();
       privateReader.releaseLock();
@@ -711,7 +913,7 @@ await runLocalWorkerJourney(
         status: "pass",
         messages: messages.length,
         boundary:
-          "local Workerd Durable Object + D1 0078/0118/0157/0164; public WS/SSE object hide/restore resync and whole-problem eviction, private WS/SSE replay, cursor-only update, and revocation; no deployed room or hibernation claim",
+          "local Workerd Durable Object + D1 0078/0118/0157/0164/0166; public WS/SSE visibility controls; private WS/SSE replay, sponsor keep/discard, session-close selections, immediate revocation and scheduled recovery after a lost handoff; no deployed room or hibernation claim",
       }),
     );
   },

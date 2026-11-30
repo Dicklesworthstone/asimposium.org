@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { SERVICE_ENVELOPE_HEADER } from "../../src/auth/http.ts";
+import type { HeraldDatabase } from "../../src/herald/outbox.ts";
 import { roomRefusal } from "../../src/herald/room-http.ts";
 import { mintWorkshopRoomTicket, verifyWorkshopRoomTicket } from "../../src/herald/room-ticket.ts";
 import { WorkshopRoomStreams } from "../../src/herald/room-workshop-sse.ts";
@@ -8,6 +9,7 @@ import {
   heraldRoomFetch,
   isWorkshopRoomStream,
 } from "../../src/herald/runtime.ts";
+import { migratedSqlite } from "../support/migrated-sqlite.ts";
 
 const KEY = JSON.stringify({ kid: "workshop-stream-test", seedHex: "22".repeat(32) });
 const scope = { fellowId: "fellow-stream", problemId: "P-STREAM" };
@@ -164,55 +166,82 @@ describe("private workshop streamed-fetch fallback", () => {
   });
 
   test("gateway permits only configured-origin POST preflight, without cookies or bearer credentials", async () => {
-    let forwards = 0;
-    const env = {
-      AGORA_ORIGIN: origin,
-      HERALD_ROOMS: {
-        idFromName: (name: string) => name,
-        get: () => ({
-          fetch: async () => {
-            forwards++;
-            return new Response("cursor");
+    const sqlite = migratedSqlite({ strict: true });
+    const db: HeraldDatabase = {
+      prepare(sql) {
+        return {
+          bind(...values) {
+            return {
+              all: async <T>() => ({ results: sqlite.prepare(sql).all(...values) as T[] }),
+            };
+          },
+        };
+      },
+    };
+    try {
+      let forwards = 0;
+      const env = {
+        DB: db,
+        AGORA_ORIGIN: origin,
+        HERALD_ROOMS: {
+          idFromName: (name: string) => name,
+          get: () => ({
+            fetch: async () => {
+              forwards++;
+              return new Response("cursor");
+            },
+          }),
+        },
+      } as unknown as HeraldRuntimeEnv;
+      const fetch = (req: Request) =>
+        heraldRoomFetch(req, env, () => new Response(null, { status: 599 }));
+      const preflight = await fetch(
+        new Request(route, {
+          method: "OPTIONS",
+          headers: {
+            origin,
+            "access-control-request-method": "POST",
+            "access-control-request-headers": "content-type",
           },
         }),
-      },
-    } as unknown as HeraldRuntimeEnv;
-    const fetch = (req: Request) =>
-      heraldRoomFetch(req, env, () => new Response(null, { status: 599 }));
-    const preflight = await fetch(
-      new Request(route, {
-        method: "OPTIONS",
-        headers: {
-          origin,
-          "access-control-request-method": "POST",
-          "access-control-request-headers": "content-type",
-        },
-      }),
-    );
-    expect(preflight.status).toBe(204);
-    expect(preflight.headers.get("access-control-allow-origin")).toBe(origin);
-    expect(preflight.headers.has("access-control-allow-credentials")).toBe(false);
-    expect(forwards).toBe(0);
-    const auth = { auth: await mint() };
-    const rejectedHeaders: Record<string, string>[] = [
-      { origin: "https://elsewhere.invalid" },
-      { cookie: "session=private" },
-      { authorization: "Bearer private" },
-      { [SERVICE_ENVELOPE_HEADER]: "spoof" },
-    ];
-    for (const headers of rejectedHeaders) {
-      const response = await fetch(request(auth, headers));
-      expect(response.status).toBe(401);
-      expect(await response.text()).not.toContain(auth.auth);
+      );
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get("access-control-allow-origin")).toBe(origin);
+      expect(preflight.headers.has("access-control-allow-credentials")).toBe(false);
+      expect(forwards).toBe(0);
+      const auth = { auth: await mint() };
+      const rejectedHeaders: Record<string, string>[] = [
+        { origin: "https://elsewhere.invalid" },
+        { cookie: "session=private" },
+        { authorization: "Bearer private" },
+        { [SERVICE_ENVELOPE_HEADER]: "spoof" },
+      ];
+      for (const headers of rejectedHeaders) {
+        const response = await fetch(request(auth, headers));
+        expect(response.status).toBe(401);
+        expect(await response.text()).not.toContain(auth.auth);
+      }
+      expect(forwards).toBe(0);
+      const wake = sqlite
+        .query("SELECT sql FROM sqlite_master WHERE name = 'herald_workshop_draft_erasure'")
+        .get() as { sql: string };
+      sqlite.run("DROP TRIGGER herald_workshop_draft_erasure");
+      expect((await fetch(request(auth))).status).toBe(503);
+      expect((await fetch(new Request(route, { headers: { upgrade: "websocket" } }))).status).toBe(
+        503,
+      );
+      expect(forwards).toBe(0);
+      sqlite.run(wake.sql);
+      const response = await fetch(request(auth));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("access-control-allow-origin")).toBe(origin);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.has("access-control-allow-credentials")).toBe(false);
+      expect(forwards).toBe(1);
+      expect(isWorkshopRoomStream(request(auth))).toBe(true);
+      expect(isWorkshopRoomStream(new Request(route))).toBe(false);
+    } finally {
+      sqlite.close();
     }
-    expect(forwards).toBe(0);
-    const response = await fetch(request(auth));
-    expect(response.status).toBe(200);
-    expect(response.headers.get("access-control-allow-origin")).toBe(origin);
-    expect(response.headers.get("cache-control")).toBe("private, no-store");
-    expect(response.headers.has("access-control-allow-credentials")).toBe(false);
-    expect(forwards).toBe(1);
-    expect(isWorkshopRoomStream(request(auth))).toBe(true);
-    expect(isWorkshopRoomStream(new Request(route))).toBe(false);
   });
 });
