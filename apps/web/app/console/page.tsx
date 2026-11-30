@@ -101,6 +101,7 @@ function workshopTimestamp(iso: string): string {
 export default async function Console({ searchParams }: { searchParams: ConsoleSearchParams }) {
   const requested = await searchParams;
   const starter = findOpenProblemStarter(requested.starter);
+  const starterId = starter?.id;
   const fellowCursor = requestedFellowCursor(requested.fellow_cursor);
   const workshopRequest = workshopIndexRequestFromCursor(requested.workshop_cursor);
   const onboardingProblem = onboardingProblemFromQuery(requested.problem);
@@ -109,9 +110,10 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   const returnPath = consolePageHref({
     onboardingProblem,
     reviewContext,
+    starterId,
     fellowCursor,
     workshopAfter: workshopRequest?.after,
-    starterId: starter?.id,
+    anchor: starter === undefined ? undefined : "problems-title",
   });
   const session = await auth();
   const who = session?.user?.name ?? session?.user?.email ?? null;
@@ -522,6 +524,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                   href={consolePageHref({
                     onboardingProblem,
                     reviewContext,
+                    starterId,
                     fellowCursor: nextFellowCursor,
                     workshopAfter: workshopRequest?.after,
                   })}
@@ -536,6 +539,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                   href={consolePageHref({
                     onboardingProblem,
                     reviewContext,
+                    starterId,
                     workshopAfter: workshopRequest?.after,
                   })}
                 >
@@ -646,8 +650,9 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                 href={consolePageHref({
                   onboardingProblem,
                   reviewContext,
+                  starterId,
                   fellowCursor,
-                  workshopsAnchor: true,
+                  anchor: "workshops-title",
                 })}
               >
                 Open the first directory page.
@@ -682,9 +687,10 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                   href={consolePageHref({
                     onboardingProblem,
                     reviewContext,
+                    starterId,
                     fellowCursor,
                     workshopAfter: workshopIndex.next_cursor,
-                    workshopsAnchor: true,
+                    anchor: "workshops-title",
                   })}
                 >
                   More private workshops →
@@ -698,8 +704,9 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                   href={consolePageHref({
                     onboardingProblem,
                     reviewContext,
+                    starterId,
                     fellowCursor,
-                    workshopsAnchor: true,
+                    anchor: "workshops-title",
                   })}
                 >
                   ← First workshop page

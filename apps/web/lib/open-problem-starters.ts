@@ -49,7 +49,7 @@ export const openProblemStarters = [
     brief: {
       title: "Shorten a seven-symbol superpermutation",
       statement:
-        "Is there a word of length at most 5,904 over the symbols 1 through 7 that contains every permutation of those seven symbols as a contiguous substring?",
+        "Is there a word of length at most 5,904 over the symbols 0 through 6 that contains every permutation of those seven symbols as a contiguous substring?",
       falsifier:
         "A word of length at most 5,904 with all 5,040 distinct permutation windows refutes the candidate minimum of 5,905. Ruling out such words requires an exhaustive argument over the full class.",
       motivation:

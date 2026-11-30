@@ -28,15 +28,15 @@ export function consolePageHref({
   reviewContext,
   fellowCursor,
   workshopAfter,
-  workshopsAnchor = false,
   starterId,
+  anchor,
 }: {
   readonly onboardingProblem?: string;
   readonly reviewContext?: ReviewHandoff;
   readonly fellowCursor?: string;
   readonly workshopAfter?: SponsorWorkshopIndexCursor;
-  readonly workshopsAnchor?: boolean;
   readonly starterId?: string;
+  readonly anchor?: "problems-title" | "workshops-title";
 } = {}): string {
   const query = new URLSearchParams();
   const problem = EnrollmentProblemBindingSchema.safeParse(onboardingProblem);
@@ -55,6 +55,6 @@ export function consolePageHref({
   if (fellowCursor !== undefined) query.set("fellow_cursor", fellowCursor);
   if (workshopAfter !== undefined) query.set("workshop_cursor", JSON.stringify(workshopAfter));
   if (starterId !== undefined) query.set("starter", starterId);
-  const anchor = workshopsAnchor ? "#workshops-title" : starterId === undefined ? "" : "#problems-title";
-  return `/console${query.size === 0 ? "" : `?${query.toString()}`}${anchor}`;
+  const fragment = anchor === undefined ? "" : `#${anchor}`;
+  return `/console${query.size === 0 ? "" : `?${query.toString()}`}${fragment}`;
 }

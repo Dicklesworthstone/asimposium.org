@@ -6,7 +6,7 @@ test("private directory links preserve an independent Fellow inventory position"
   const link = consolePageHref({
     fellowCursor: "older-fellows",
     workshopAfter: after,
-    workshopsAnchor: true,
+    anchor: "workshops-title",
   });
   const url = new URL(link, "https://asimposium.org");
   expect(url.pathname).toBe("/console");
@@ -16,7 +16,7 @@ test("private directory links preserve an independent Fellow inventory position"
     after,
   });
   expect(consolePageHref()).toBe("/console");
-  expect(consolePageHref({ fellowCursor: "older-fellows", workshopsAnchor: true })).toBe(
+  expect(consolePageHref({ fellowCursor: "older-fellows", anchor: "workshops-title" })).toBe(
     "/console?fellow_cursor=older-fellows#workshops-title",
   );
 });
@@ -42,7 +42,7 @@ test("problem-bound onboarding survives independent console pagination", () => {
     onboardingProblem: "P-4DSP",
     fellowCursor: "older-fellows",
     workshopAfter: after,
-    workshopsAnchor: true,
+    anchor: "workshops-title",
   });
   const url = new URL(link, "https://asimposium.org");
   expect(url.origin).toBe("https://asimposium.org");

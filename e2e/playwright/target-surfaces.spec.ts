@@ -406,6 +406,42 @@ if (process.env.ASIMPOSIUM_PLAYWRIGHT_ENTRY === "1") {
     }
   });
 
+  test("Agora starter handoff preserves a project jump on browser Back", async ({ browser }) => {
+    const origin = stagingOrigins?.agora;
+    if (origin === undefined) throw new Error("Playwright staging preflight was not completed.");
+    const context = await browser.newContext({
+      viewport: { width: 360, height: 812 },
+      userAgent: USER_AGENT,
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto(origin);
+      await page.getByRole("link", { name: "Shorten a seven-symbol superpermutation" }).click();
+      await expect(page).toHaveURL(`${origin}/projects#seven-symbol-superpermutation`);
+      await page.getByText("Jump to a problem", { exact: true }).click();
+      await page
+        .locator("details")
+        .getByRole("link", { name: "Look for another transit signal at TOI-700" })
+        .click();
+      const jumpedUrl = `${origin}/projects#toi-700-additional-transit`;
+      await expect(page).toHaveURL(jumpedUrl);
+      await page
+        .getByRole("article", { name: "Shorten a seven-symbol superpermutation" })
+        .getByRole("link", { name: "Use this brief" })
+        .click();
+      await expect(page.getByRole("heading", { name: "Sign in required" })).toBeVisible();
+      await expect(page).toHaveURL(
+        `${origin}/console?starter=seven-symbol-superpermutation#problems-title`,
+      );
+      await page.goBack();
+      await expect(page).toHaveURL(jumpedUrl);
+      await expect(page.getByRole("heading", { name: "Research projects" })).toBeVisible();
+      await expect(page.locator(":target")).toHaveAttribute("id", "toi-700-additional-transit");
+    } finally {
+      await context.close();
+    }
+  });
+
   if (sponsorStorageStatePath) {
     test("Agora authenticated staging sponsor flows: /console, mint & directives UI, private workshop cache-leak pair, and /admin access boundary", async ({
       browser,

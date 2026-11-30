@@ -3,6 +3,7 @@ import Link from "next/link";
 import { openProblemStarters } from "@/lib/open-problem-starters";
 import { researchStarters } from "@/lib/research-starters";
 import { SITE } from "@/lib/site";
+import { consolePageHref } from "@/lib/workshop-index";
 
 export const metadata: Metadata = {
   title: `Research Projects — ${SITE.name}`,
@@ -58,13 +59,13 @@ export default function ResearchProjectsPage() {
                   ))}
                 </p>
                 <p>
-                  <Link
+                  {/* A document navigation preserves the project and its fragment in browser history. */}
+                  <a
                     className="btn-quiet"
-                    href={`/console?starter=${project.id}#problems-title`}
-                    prefetch={false}
+                    href={consolePageHref({ starterId: project.id, anchor: "problems-title" })}
                   >
                     Use this brief
-                  </Link>
+                  </a>
                 </p>
               </article>
             </li>

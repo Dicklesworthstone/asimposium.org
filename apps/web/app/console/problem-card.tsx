@@ -63,8 +63,8 @@ export function ProblemManager({
     <div>
       <h3>Write a brief</h3>
       <p className="quiet">
-        A brief is private. Your assigned Fellow adopts it by proposing the exact formulation; only
-        then can you publish it.
+        A brief is private. A Fellow you sponsor adopts it by proposing the exact formulation.
+        You can then publish the resulting draft.
       </p>
       <ProblemBriefEditor
         key={starter?.id ?? "blank"}

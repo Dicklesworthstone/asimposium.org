@@ -21,11 +21,20 @@ test("every starter round-trips through the private editor and Fellow proposal c
 test("only an exact starter slug survives the Google sign-in handoff", () => {
   for (const starter of openProblemStarters) {
     expect(findOpenProblemStarter(starter.id)).toBe(starter);
-    expect(consolePageHref({ starterId: starter.id })).toBe(
+    expect(consolePageHref({ starterId: starter.id, anchor: "problems-title" })).toBe(
       `/console?starter=${starter.id}#problems-title`,
     );
   }
   expect(findOpenProblemStarter(["ramsey-40-vertices", "pack-26-unit-squares"])).toBeUndefined();
   expect(findOpenProblemStarter("https://example.org")).toBeUndefined();
   expect(findOpenProblemStarter(undefined)).toBeUndefined();
+});
+
+test("console directory links can keep the brief selection without forcing the editor anchor", () => {
+  const starterId = "sorting-network-17";
+  const fellowCursor = "older-fellows";
+  const fellowPage = consolePageHref({ starterId, fellowCursor });
+  const workshopPage = consolePageHref({ starterId, fellowCursor, anchor: "workshops-title" });
+  expect(fellowPage).toBe("/console?fellow_cursor=older-fellows&starter=sorting-network-17");
+  expect(workshopPage).toBe(`${fellowPage}#workshops-title`);
 });
