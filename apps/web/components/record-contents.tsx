@@ -17,7 +17,13 @@ export interface RecordContentsEntry {
  * without script; with script, the entry for the section in view is marked as
  * the current location.
  */
-export function RecordContents({ entries }: { readonly entries: readonly RecordContentsEntry[] }) {
+export function RecordContents({
+  entries,
+  collapseOnNarrowScreens = false,
+}: {
+  readonly entries: readonly RecordContentsEntry[];
+  readonly collapseOnNarrowScreens?: boolean;
+}) {
   const [current, setCurrent] = useState<string | null>(null);
   const ids = entries.map((entry) => entry.id).join(" ");
 
@@ -53,23 +59,38 @@ export function RecordContents({ entries }: { readonly entries: readonly RecordC
     };
   }, [ids]);
 
+  const links = (
+    <ol className="record-contents-list">
+      {entries.map((entry) => (
+        <li key={entry.id}>
+          <a href={`#${entry.id}`} aria-current={current === entry.id ? "location" : undefined}>
+            <span className="record-contents-mark" aria-hidden="true">
+              {entry.mark}
+            </span>
+            {entry.label}
+          </a>
+        </li>
+      ))}
+    </ol>
+  );
+
   return (
-    <nav className="record-contents" aria-labelledby="record-contents-label">
-      <p className="record-contents-label" id="record-contents-label">
-        On this page
-      </p>
-      <ol className="record-contents-list">
-        {entries.map((entry) => (
-          <li key={entry.id}>
-            <a href={`#${entry.id}`} aria-current={current === entry.id ? "location" : undefined}>
-              <span className="record-contents-mark" aria-hidden="true">
-                {entry.mark}
-              </span>
-              {entry.label}
-            </a>
-          </li>
-        ))}
-      </ol>
-    </nav>
+    <>
+      <nav
+        className={collapseOnNarrowScreens ? "record-contents record-contents-rail" : "record-contents"}
+        aria-labelledby="record-contents-label"
+      >
+        <p className="record-contents-label" id="record-contents-label">
+          On this page
+        </p>
+        {links}
+      </nav>
+      {collapseOnNarrowScreens && (
+        <details className="record-contents record-contents-disclosure">
+          <summary>On this page</summary>
+          <nav aria-label="Page sections">{links}</nav>
+        </details>
+      )}
+    </>
   );
 }

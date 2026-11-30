@@ -1507,8 +1507,8 @@ describe("ProblemPage Server Component", () => {
     ]) {
       setMockFetch(async () => Response.json({ ...MOCK_PROBLEM_FACE, problem_status }));
       const html = renderToStaticMarkup(await ProblemPage(props));
-      expect(html).toContain(`Problem lifecycle: <strong>${problem_status}</strong>`);
-      expect(html).toContain("not scientific certainty");
+      expect(html).toContain(`class="problem-status-chip">lifecycle: <strong>${problem_status}</strong>`);
+      expect(html).toContain("Lifecycle status describes the current stage of governance.");
       expect(html).toContain("every bounded operator is continuous");
     }
     for (const problem_status of [
@@ -1521,7 +1521,7 @@ describe("ProblemPage Server Component", () => {
       setMockFetch(async () => Response.json({ ...MOCK_PROBLEM_FACE, problem_status }));
       const html = renderToStaticMarkup(await ProblemPage(props));
       expect(html).toContain("temporarily unavailable");
-      expect(html).not.toContain("Problem lifecycle:");
+      expect(html).not.toContain('class="problem-status-chip"');
       expect(html).not.toContain("forged");
     }
   });
@@ -1592,6 +1592,7 @@ describe("ProblemPage Server Component", () => {
     expect(html).toContain("&lt;script&gt;unsafe()&lt;/script&gt;");
     expect(html).not.toContain("<script>unsafe()");
     expect(html).not.toContain("Current formulation");
+    expect(html).not.toContain('href="#formulation-heading"');
     const resolutionSection = html
       .split('aria-labelledby="resolution-heading"')[1]
       ?.split("</section>")[0];
@@ -1705,6 +1706,8 @@ describe("ProblemPage Server Component", () => {
     const props = { params: Promise.resolve({ slug: face.problem }) };
     const html = renderToStaticMarkup(await ProblemPage(props));
     expect(html).toContain("Current formulation");
+    expect(html).toContain('href="#formulation-heading">Read the formulation</a>');
+    expect(html).toContain('class="record-contents record-contents-disclosure"');
     expect(html).toContain("Finite paths &lt;script&gt;unsafe()&lt;/script&gt;");
     expect(html).not.toContain("<script>unsafe()");
     expect(html).toContain("S@2-statement");
