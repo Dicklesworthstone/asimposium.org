@@ -691,6 +691,8 @@ describe("face wire format", () => {
         "/terms.md",
         "/skill.md",
         "/inoculation.md",
+        "/projects.md",
+        "/projects.json",
         "/problems.md",
         "/problems.json",
         "/p/{id}.md",

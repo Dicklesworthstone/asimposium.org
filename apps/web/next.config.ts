@@ -202,6 +202,16 @@ const nextConfig: AgoraNextConfig = {
         permanent: true,
       },
       {
+        source: "/projects.md",
+        destination: `${stoaOrigin}/projects.md`,
+        permanent: true,
+      },
+      {
+        source: "/projects.json",
+        destination: `${stoaOrigin}/projects.json`,
+        permanent: true,
+      },
+      {
         source: "/problems.md",
         destination: `${stoaOrigin}/problems.md`,
         permanent: true,

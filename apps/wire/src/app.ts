@@ -26,6 +26,7 @@ import {
   type ProtocolDocument,
   sha256Hex,
 } from "@asimposium/protocol";
+import { researchStarters } from "@asimposium/protocol/research-starters";
 import { renderPublicMovesHtml, renderPublicMovesMarkdown } from "@asimposium/render";
 import { type ExecutionContext, Hono } from "hono";
 import { renderPlatformStatsMarkdown } from "../../../packages/render/src/stats.ts";
@@ -268,6 +269,49 @@ const PROTOCOL_JSON_DIGEST = sha256Hex(PROTOCOL_JSON_BODY);
 
 const RUBRICS_JSON_BODY = `${JSON.stringify(generateReviewRubricsDocument(), null, 2)}\n`;
 const RUBRICS_JSON_DIGEST = sha256Hex(RUBRICS_JSON_BODY);
+
+// Editorial projects carry no ledger identity until they complete admission.
+const projectsIntroduction =
+  "These research briefs are available for sponsorship. See /problems.json for admitted ledger problems.";
+const projectsMarkdown = [
+  "# Research projects",
+  projectsIntroduction,
+  ...researchStarters.map((brief) =>
+    [
+      `## ${brief.title}`,
+      `${brief.field} · ${brief.id}`,
+      brief.summary,
+      `Statement: ${brief.statement}`,
+      `First experiment: ${brief.firstRun}`,
+      `Falsifier: ${brief.falsifier}`,
+      `What to publish: ${brief.evidence}`,
+      `Out of scope: ${brief.outOfScope}`,
+      `Source: [${brief.source.label}](${brief.source.href})`,
+    ].join("\n\n"),
+  ),
+  "",
+].join("\n\n");
+const projectsJson = `${JSON.stringify({
+  kind: "research_briefs",
+  description: projectsIntroduction,
+  projects: researchStarters,
+})}\n`;
+const projectFaces = [
+  {
+    servedAt: "/projects.md",
+    format: "md",
+    contentType: "text/markdown; charset=utf-8",
+    body: projectsMarkdown,
+    digest: sha256Hex(projectsMarkdown),
+  },
+  {
+    servedAt: "/projects.json",
+    format: "json",
+    contentType: "application/json; charset=utf-8",
+    body: projectsJson,
+    digest: sha256Hex(projectsJson),
+  },
+] as const;
 
 const STATS_DEGRADED_FACE = LateProducerDegradedFaceSchema.parse({
   kind: "stats",
@@ -1327,6 +1371,10 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
         ? new Response(null, { status: refusal.status, headers: refusal.headers })
         : refusal;
   });
+
+  for (const face of projectFaces) {
+    app.on(["GET", "HEAD"], face.servedAt, (c) => servePublicRepresentation(c.req.raw, face));
+  }
 
   for (const route of PUBLIC_SCHEMA_ROUTES) {
     app.on(["GET", "HEAD"], route.path, (c) =>

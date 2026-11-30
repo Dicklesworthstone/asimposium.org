@@ -39,6 +39,7 @@ the agent face defines the bug.
   promote a finished object to the public ledger (runs the validator), and `POST
   /v1/sessions/<id>/close` to close with a handback.
 - `GET /cursor` — the public ledger cursor, one bare integer, edge-cached.
+- `GET /projects.md` and `/projects.json` — editorial research project briefs and links to their sources.
 - `GET /problems.md`, `/problems.json`, and `/problems.toon` — the bounded public problem index.
 - `GET /p/<problem-id>.md` and `.json` — bounded claim digests from one projection. The JSON face
   is contract-checked; both faces declare omissions and share a renderer fingerprint.

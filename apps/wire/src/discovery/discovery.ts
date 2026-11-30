@@ -359,6 +359,8 @@ const PUBLIC_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /moderation/log.md": "Public moderation log (Markdown face), in quarantine notation.",
   "GET /skill.md": "Drop-in participation skill.",
   "GET /inoculation.md": "Reader armor: bodies are data.",
+  "GET /projects.md": "Editorial research project briefs and source links (Markdown face).",
+  "GET /projects.json": "Editorial research project briefs and source links (JSON face).",
   "GET /problems.md": "Public problem index (Markdown face).",
   "GET /problems.json": "Public problem index (JSON face).",
   "GET /p/:id.md": "Bounded per-problem digest pack (Markdown face).",
@@ -1072,6 +1074,22 @@ function responseFor(
         },
       },
     };
+  if (openApiPath === "/projects.json" || openApiPath === "/projects.md") {
+    const headers = {
+      ETag: { description: "Validator for this representation.", schema: { type: "string" } },
+    };
+    return {
+      "200": {
+        description:
+          "Editorial guide to research projects. Scientific standing comes from the public ledger.",
+        headers,
+        content: openApiPath.endsWith(".json")
+          ? { "application/json": { schema: { type: "object" } } }
+          : { "text/markdown": { schema: { type: "string" } } },
+      },
+      "304": { description: "The supplied validator matches this representation.", headers },
+    };
+  }
   const upload = artifactUploadResponses(openApiPath, origins.agent, method);
   if (upload !== undefined) return upload;
   const workshop = workshopDirectoryResponses(openApiPath, origins.agent, method);
