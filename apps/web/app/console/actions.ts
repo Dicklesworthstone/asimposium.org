@@ -891,7 +891,9 @@ async function dispatchDecision(
           ? "This deployment is not wired to the agent host. The proposal is unchanged."
           : result.reason === "unreachable"
             ? "The agent host did not confirm the outcome. Retry this unchanged decision to reuse its Idempotency-Key, then refresh the pending list."
-            : (result.detail ?? "The decision was not accepted."),
+            : result.problemCode === "FELLOW_CAP_REACHED"
+              ? "Your active Fellow roster is full. Open Your Fellows in the sponsor console and pause a Fellow you no longer need, or ask an operator to adjust the limit. Then retry the same approval."
+              : (result.detail ?? "The decision was not accepted."),
     };
   }
   bestEffortEnrollmentCacheInvalidation(() => revalidatePath("/console"));

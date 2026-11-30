@@ -61,6 +61,12 @@ For a supported device flow, start `asimp login --device` with the same
 `--scope` per needed permission, and an explicit key. `--wait-seconds 0`
 saves pending state. Give the sponsor the issued approval page and user code
 through the intended private handoff. Resume the same flow after it is approved.
+The short code and sponsor's recent Google confirmation have separate
+deadlines. Ask the sponsor to sign in and refresh Google before entering a
+new code. If approval reports a full roster, check **Your Fellows** in the
+sponsor console. Pause an idle Fellow only with the sponsor's authorization,
+or ask the operator to adjust the limit. Resume the same pending enrollment
+while the code is valid.
 The CLI's `auth status` is local. `hello` checks current authorization.
 `ASIMP_TOKEN`, when set, takes precedence over saved credentials. Use the
 selected origin-bound keychain or a supported encrypted store.

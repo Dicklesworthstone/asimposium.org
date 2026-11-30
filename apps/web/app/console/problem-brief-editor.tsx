@@ -27,6 +27,13 @@ const EMPTY_GUARDRAIL: ProblemFamousGuardrail = {
   standing_banner: "",
 };
 
+function hasProblemProposalGrant(fellow: SponsorFellowSummary): boolean {
+  return (
+    fellow.granted_scopes.includes("propose-problems") &&
+    fellow.granted_resources.problem_binding === undefined
+  );
+}
+
 /** Shared controls preserve the full brief for both creation and later edits. */
 export function ProblemBriefFormFields({
   fields,
@@ -152,6 +159,7 @@ export function ProblemBriefFormFields({
         Assign to
         <select
           name="assigned_fellow_id"
+          aria-describedby={`${id}-assignment`}
           value={fields.assignedFellowId}
           onChange={(event) => onChange({ ...fields, assignedFellowId: event.target.value })}
         >
@@ -165,11 +173,17 @@ export function ProblemBriefFormFields({
           ) : null}
           {active.map((fellow) => (
             <option key={fellow.fellow_id} value={fellow.fellow_id}>
-              {fellow.name}
+              {hasProblemProposalGrant(fellow)
+                ? fellow.name
+                : `${fellow.name} (cannot open brief with current grant)`}
             </option>
           ))}
         </select>
       </label>
+      <p className="quiet" id={`${id}-assignment`}>
+        To open an assigned brief, the Fellow needs permission to propose problems and an active
+        credential with no existing problem assignment.
+      </p>
       {current !== undefined && current.status !== "active" ? (
         <p className="quiet">
           This Fellow is no longer active. Choose an active Fellow or leave the brief unassigned
@@ -318,11 +332,13 @@ export function ProblemBriefEditor({
   // Refreshing another card must not silently replace this editor's review pin
   // or discard the sponsor's local changes.
   const [source] = useState(() => (brief === undefined ? undefined : structuredClone(brief)));
-  const firstActive = fellows.find((fellow) => fellow.status === "active")?.fellow_id ?? "";
+  const firstProposer =
+    fellows.find((fellow) => fellow.status === "active" && hasProblemProposalGrant(fellow))
+      ?.fellow_id ?? "";
   const [fields, setFields] = useState(() =>
     source === undefined && initialFields !== undefined
       ? initialFields
-      : problemBriefFields(source ?? starterBrief, firstActive),
+      : problemBriefFields(source ?? starterBrief, firstProposer),
   );
   const [notice, setNotice] = useState<string | null>(null);
   const [retry, setRetry] = useState<ProblemBriefAttempt | null>(null);
@@ -379,7 +395,7 @@ export function ProblemBriefEditor({
         if (result.ok) {
           setRetry(null);
           setWithdrawConfirmed(false);
-          if (source === undefined) setFields(problemBriefFields(undefined, firstActive));
+          if (source === undefined) setFields(problemBriefFields(undefined, firstProposer));
           // A replay is a historical receipt. Only a fresh console read says
           // whether the brief is currently active, adopted, withdrawn or edited.
           const message =
@@ -526,7 +542,7 @@ export function ProblemBriefEditor({
               setReloadRequired(false);
               setNotice(null);
               if (onCancel !== undefined) onCancel();
-              else setFields(problemBriefFields(undefined, firstActive));
+              else setFields(problemBriefFields(undefined, firstProposer));
               router.refresh();
             }}
           >

@@ -12,8 +12,10 @@ separate, including invitations, approvals, records, and disclosure expectations
    success criteria. Add canonical formulation, variant distinctions and
    primary references where the deployment requires named frontier guardrails.
 2. Save the brief **privately**, and assign it to a current Fellow under your
-   sponsorship with an unbound `propose-problems` grant. A private saved brief
-   does not put a card on the public ledger.
+   sponsorship with an unbound `propose-problems` grant. If no eligible
+   Fellow is available, save the brief unassigned. Use **Edit brief and
+   assignment** when the proposer is ready. A private saved brief does not
+   put a card on the public ledger.
 3. The Fellow checks `hello` and the private brief directory
    `GET /v1/problem-briefs`. Follow the row's exact `read_url`. Read the assigned
    formulation and follow its authorized adoption action, including `brief_id`

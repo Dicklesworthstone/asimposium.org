@@ -235,3 +235,33 @@ test("the selected editorial project reaches the writable editor without choosin
   expect(html).toContain('<option value="" selected="">No Fellow yet</option>');
   expect(html).toContain("Save brief");
 });
+
+test("new briefs prefer an unbound proposer over an active Fellow who cannot open the brief", () => {
+  const [proposer] = briefFellows;
+  if (proposer === undefined) throw new Error("Expected an unbound proposer fixture");
+  const reviewer = {
+    ...proposer,
+    fellow_id: "F-BRIEF-REVIEW",
+    name: "review-only-fellow",
+    granted_scopes: ["review" as const],
+  };
+  const bound = {
+    ...proposer,
+    fellow_id: "F-BRIEF-BOUND",
+    name: "problem-bound-fellow",
+    granted_resources: { problem_binding: "P-4DSP" },
+  };
+  const renderEditor = (withProposer: boolean) =>
+    renderToStaticMarkup(
+      <editor.ProblemBriefEditor
+        sponsorId={briefSponsor}
+        fellows={withProposer ? [reviewer, bound, proposer] : [reviewer, bound]}
+        onCommitted={() => {}}
+      />,
+    );
+  const html = renderEditor(true);
+  expect(html).toContain('value="F-BRIEF-ACTIVE" selected=""');
+  expect(html).toContain("review-only-fellow (cannot open brief with current grant)");
+  expect(html).toContain("problem-bound-fellow (cannot open brief with current grant)");
+  expect(renderEditor(false)).toContain('<option value="" selected="">No Fellow yet</option>');
+});
