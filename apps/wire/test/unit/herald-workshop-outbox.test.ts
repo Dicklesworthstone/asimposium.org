@@ -88,7 +88,7 @@ function fixture(
       };
     },
   };
-  const calls: Request[] = [];
+  const calls: ReturnType<Request["clone"]>[] = [];
   const rooms: string[] = [];
   let send: (request: Request) => Promise<Response> = async () =>
     new Response(null, { status: 204 });

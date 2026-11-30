@@ -681,6 +681,10 @@
     {
       "sequence": 166,
       "schema_digest": "68331cd3934586473dcd6df91cfe375bae962f5a43e7b8bd6d6c268fc08faa3e"
+    },
+    {
+      "sequence": 167,
+      "schema_digest": "883bba78533f91060e663489245e8bda078d21d01c3cfe62555ec338158ba551"
     }
   ]
 }

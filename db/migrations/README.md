@@ -1,7 +1,18 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0166_herald_workshop_outbox.sql`.
+schema through `0167_problem_open_needs.sql`.
+
+Migration `0167_problem_open_needs.sql` adds a rebuildable aggregate for the
+public problem directory. The bounded consumer scans all canonical review
+admissions, including empty pages, and materializes their actionable claim
+needs with the existing nonclaim lifecycle counters. It retains explicit
+content and history-budget omissions. Semantic input generations and page
+checkpoint revisions prevent mixed histories, double counting and stale
+publication; process-only traffic does not restart an in-progress census.
+Disclosure invalidation, current visibility and source repairs also request
+rebuilds. Publishing a complete aggregate atomically advances the directory's
+global change token while leaving problem scientific cursors unchanged.
 
 Migration `0166_herald_workshop_outbox.sql` durably coalesces private workshop
 notifications, including session-close and sponsor keep/discard/promote actions.

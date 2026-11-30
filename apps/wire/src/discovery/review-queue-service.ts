@@ -45,7 +45,7 @@ export async function loadReviewQueueAtCursor(
   problemId: string,
   through: number,
   after?: string,
-  options: Pick<ReviewQueueSnapshot, "includeUnlisted"> = {},
+  options: Pick<ReviewQueueSnapshot, "includeUnlisted" | "excludeOffScope"> = {},
 ) {
   const query = ReviewQueueQuerySchema.parse({
     problem: problemId,
