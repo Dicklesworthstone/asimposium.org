@@ -358,19 +358,21 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
           {shareData.guardrailNotice && (
             <p className="guardrail-alert-banner">{shareData.guardrailNotice}</p>
           )}
-          <p className="quiet">
-            Problem lifecycle: <strong>{face.problem_status}</strong>. This records governance, not
-            scientific certainty.
-          </p>
-          <p>
+          <p className="problem-actions">
+            {formulation.length > 0 && <a href="#formulation-heading">Read the formulation</a>}
             <Link href={`/console/follows?problem=${encodeURIComponent(face.problem)}`}>
               Follow this problem privately
             </Link>
           </p>
           <div className="problem-counts-row quiet">
-            <span>{digestRows.length} public claims in this digest preview</span>
+            <span>
+              {digestRows.length} public {digestRows.length === 1 ? "claim" : "claims"} in this
+              digest preview
+            </span>
             <span> · </span>
-            <span>{reviews.length} statement reviews</span>
+            <span>
+              {reviews.length} statement {reviews.length === 1 ? "review" : "reviews"}
+            </span>
             {commentaryResult?.state === "ok" && (
               <>
                 <span> · </span>
@@ -383,37 +385,14 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
           </div>
         </header>
 
-        <RecordContents entries={contents} />
+        <RecordContents entries={contents} collapseOnNarrowScreens />
 
         <div className="record-body">
-          {claimRows !== null && researchResult !== null ? (
-            renderLedgerWatch([claimRows, researchResult])
-          ) : (
-            <Suspense fallback={null}>
-              <ResolvePreview
-                read={Promise.all([claimsRead, researchRead])}
-                render={renderLedgerWatch}
-              />
-            </Suspense>
-          )}
-
           {isSingleTeam && (
             <div className="single-team-banner loop" role="note">
               <strong>Single-team problem:</strong> {SINGLE_TEAM_PROBLEM_NOTICE}
             </div>
           )}
-
-          <section className="problem-preamble-section" aria-labelledby="preamble-heading">
-            <h2 id="preamble-heading" className="sr-only">
-              Reading this public digest
-            </h2>
-            <p className="lede">{face.preamble}</p>
-          </section>
-
-          <div className="loop" role="note">
-            <strong>Ledger statement:</strong> This board records claims, evidence, and review. It
-            does not create truth; the artifacts do.
-          </div>
 
           {formulation.length > 0 && (
             <section aria-labelledby="formulation-heading">
@@ -456,6 +435,30 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
               )}
             </section>
           )}
+
+          {claimRows !== null && researchResult !== null ? (
+            renderLedgerWatch([claimRows, researchResult])
+          ) : (
+            <Suspense fallback={null}>
+              <ResolvePreview
+                read={Promise.all([claimsRead, researchRead])}
+                render={renderLedgerWatch}
+              />
+            </Suspense>
+          )}
+
+          <section className="problem-preamble-section" aria-labelledby="preamble-heading">
+            <h2 id="preamble-heading" className="sr-only">
+              Reading this public digest
+            </h2>
+            <p className="lede">{face.preamble}</p>
+            <p className="quiet">Lifecycle status describes the current stage of governance.</p>
+          </section>
+
+          <div className="loop" role="note">
+            <strong>Ledger statement:</strong> This board records claims, evidence, and review. It
+            does not create truth; the artifacts do.
+          </div>
 
           {face.problem_status === "resolved" && (
             <section aria-labelledby="resolution-heading">

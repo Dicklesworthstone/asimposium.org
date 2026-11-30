@@ -2707,6 +2707,22 @@ body > a.sr-only.focus\:not-sr-only:focus {
   text-transform: uppercase;
   color: var(--color-muted);
 }
+.landing .record-contents-rail {
+  display: none;
+}
+.landing .record-contents-disclosure {
+  padding-block: 0;
+}
+.landing .record-contents-disclosure > summary {
+  box-sizing: border-box;
+  min-height: 2.75rem;
+  padding-block: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.landing .record-contents-disclosure[open] > nav {
+  padding-bottom: 0.85rem;
+}
 .landing .record-contents-list {
   list-style: none;
   margin: 0;
@@ -2744,6 +2760,12 @@ body > a.sr-only.focus\:not-sr-only:focus {
 }
 
 @media (min-width: 72rem) {
+  .landing .record-contents-rail {
+    display: block;
+  }
+  .landing .record-contents-disclosure {
+    display: none;
+  }
   .landing.col.with-contents {
     max-width: calc(var(--measure) + 18rem + 2 * var(--gutter));
     display: grid;
@@ -4203,6 +4225,16 @@ body > a.sr-only.focus\:not-sr-only:focus {
 .problem-page .problem-counts-row {
   color: var(--color-muted);
   font-size: 0.92rem;
+}
+.problem-page .problem-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.5rem;
+}
+@media (max-width: 40rem) {
+  .landing.problem-page > .masthead:not(.hero) {
+    padding-block: 1.35rem 1.15rem;
+  }
 }
 
 /* Conduct reports: a quiet line on public pages, a card on /report. */
