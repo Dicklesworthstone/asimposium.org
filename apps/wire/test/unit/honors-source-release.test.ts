@@ -10,7 +10,15 @@ import {
 } from "../../src/discovery/honors-provenance.ts";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { sha256Hex } from "../../src/krater/krater.ts";
+import {
+  type DependencyScientificRow,
+  prepareDependencyAssessment,
+} from "../../src/ledger/claim-dependency-assessment.ts";
 import { SCIENTIFIC_INDEPENDENCE_POLICY } from "../../src/ledger/scientific-checks.ts";
+import {
+  foldScientificRows,
+  type ScientificDisposition,
+} from "../../src/ledger/scientific-disposition.ts";
 
 // Real SQLite predicates over modeled read tables. The Workerd journey covers
 // actual publication, disclosure, correction admission and retained projections.
@@ -20,6 +28,7 @@ afterEach(() => {
 });
 function databaseFixture() {
   const db = new Database(":memory:");
+  const queries: string[] = [];
   databases.push(db);
   db.exec(`CREATE TABLE problems(id TEXT,status TEXT,unlisted INTEGER,public_seq INTEGER);
     CREATE TABLE events(id TEXT PRIMARY KEY,problem_id TEXT,seq INTEGER,payload_sha256 TEXT,
@@ -48,6 +57,7 @@ function databaseFixture() {
     INSERT INTO problems VALUES('P-TEST','resolved',0,3);`);
   const d1 = {
     prepare(sql: string) {
+      queries.push(sql);
       return {
         bind(...args: (string | number | null)[]) {
           return {
@@ -65,7 +75,7 @@ function databaseFixture() {
       return Promise.all(statements.map((statement) => statement.all()));
     },
   } as unknown as D1Database;
-  return { db, d1 };
+  return { db, d1, queries };
 }
 function fixture() {
   const { db, d1 } = databaseFixture();
@@ -249,6 +259,20 @@ const formalArtifact = {
   axiom_report: "'two_eq_two' depends on axioms: []",
 };
 
+interface ClaimHistoryFixture {
+  readonly contentDigest: string;
+  readonly queries: readonly string[];
+  add(
+    kind: string,
+    object: string,
+    payload: Record<string, unknown>,
+    fellow?: string | null,
+    sponsor?: string,
+  ): Promise<HonorsSourceWitness>;
+  read(checkDeadline?: () => void): ReturnType<typeof readHonorsClaim>;
+  standing(): Promise<ScientificDisposition>;
+}
+
 /** Exercise the production reader, including its real SQLite source queries,
  * canonical scientific folds, disclosure and final source recheck. These are
  * retained source fixtures, not a test of write admission or Lean compilation. */
@@ -256,9 +280,10 @@ async function claimFixture(
   options: {
     proofKind?: "argument" | "construction" | "certificate";
     extraAttempt?: Record<string, unknown>;
+    afterEarned?: (history: ClaimHistoryFixture) => Promise<void>;
   } = {},
 ) {
-  const { db, d1 } = databaseFixture();
+  const { db, d1, queries } = databaseFixture();
   let sequence = 0;
   const statement = "Two equals two.";
   const contentDigest = await claimContentDigest(
@@ -297,10 +322,11 @@ async function claimFixture(
         String(payload.direction),
       );
     if (kind === "review")
-      db.query("INSERT INTO reviews VALUES(?,'P-TEST',?,?,'C-1',1,'confirm',?,'[]',?,?)").run(
+      db.query("INSERT INTO reviews VALUES(?,'P-TEST',?,?,'C-1',1,?,?,'[]',?,?)").run(
         object,
         event,
         seq,
+        String(payload.verdict),
         String(payload.capable_of_failure),
         String(payload.basis),
         String(payload.body_md),
@@ -423,9 +449,135 @@ async function claimFixture(
     disclosure.body,
     disclosure.digest,
   );
-  db.query("UPDATE problems SET public_seq=?").run(sequence);
-  return readHonorsClaim(d1, "P-TEST", sequence, "C-1@1");
+  const read = (checkDeadline?: () => void) => {
+    db.query("UPDATE problems SET public_seq=?").run(sequence);
+    return readHonorsClaim(d1, "P-TEST", sequence, "C-1@1", checkDeadline);
+  };
+  const standing = async () => {
+    db.query("UPDATE problems SET public_seq=?").run(sequence);
+    const result = await prepareDependencyAssessment(
+      d1,
+      "P-TEST",
+      sequence,
+      "C-1@1",
+    ).all<DependencyScientificRow>();
+    return foldScientificRows(
+      result.results.map((row) => {
+        const payload = JSON.parse(row.payload_json ?? "{}") as Record<string, unknown>;
+        return {
+          ...row,
+          statement: typeof payload.statement === "string" ? payload.statement : null,
+        };
+      }),
+    );
+  };
+  await options.afterEarned?.({ contentDigest, queries, add, read, standing });
+  return read();
 }
+
+test("same-version recovery and redundant reviews preserve the first earned honors cut", async () => {
+  await claimFixture({
+    afterEarned: async ({ contentDigest, add, read, standing }) => {
+      expect(await standing()).toMatchObject({ disposition: "strongly-supported", stale: false });
+      const earned = await read();
+      expect(earned?.item.sequence).toBe(7);
+      const counterexample = await add(
+        "evidence",
+        "E-counterexample",
+        {
+          bears_on_kind: "claim",
+          bears_on_id: "C-1",
+          bears_on_version: 1,
+          kind: "computation",
+          direction: "refutes",
+          mode: "confirmatory",
+          computed_class: "computation",
+          body_md: "An independent calculation reports an unequal pair of integers.",
+        },
+        "F-counterexample",
+        "S-counterexample",
+      );
+      expect(await standing()).toMatchObject({ disposition: "disputed", stale: false });
+      expect(await read()).toBeNull();
+      const correction = {
+        target_claim_id: "C-1",
+        target_version: 1,
+        verdict: "inform",
+        tier: "T2",
+        basis: "Checked the exact counterexample and found that its inputs differ from the claim.",
+        body_md:
+          "The first input is two, but the second is three, so this does not refute reflexivity.",
+        capable_of_failure: "Equal inputs with unequal results would refute the claim.",
+        independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY,
+        scientific_provenance: { model_family_self_declared: "mistral" },
+        verification: {
+          kind: "refutation",
+          target_digest: contentDigest,
+          evidence: { evidence_id: "E-counterexample", digest: `sha256:${counterexample.digest}` },
+          coverage: ["The counterexample does not use equal inputs."],
+          result: "mismatch",
+        },
+      };
+      await add("review", "R-correction", correction, "F-correction", "S-correction");
+      expect(await standing()).toMatchObject({
+        disposition: "strongly-supported",
+        stale: false,
+        currentVersion: 1,
+      });
+      const recovered = await read();
+      expect(recovered?.item.sequence).toBe(earned?.item.sequence);
+      expect(recovered?.item.settled_at).toBe(earned?.item.settled_at);
+      // The old binary search jumped over the original strong prefix when
+      // these two valid, redundant checks changed its midpoint selection.
+      for (const id of [1, 2]) {
+        await add("review", `R-recheck-${id}`, correction, `F-recheck-${id}`, `S-recheck-${id}`);
+      }
+      expect(await standing()).toMatchObject({ disposition: "strongly-supported", stale: false });
+      const repeated = await read();
+      expect(repeated?.item.sequence).toBe(earned?.item.sequence);
+      expect(repeated?.item.settled_at).toBe(earned?.item.settled_at);
+      expect(repeated?.item.carrying_reviewers).toEqual(earned?.item.carrying_reviewers);
+    },
+  });
+});
+
+test("a cooperative deadline stops chronological folding before any later source reads", async () => {
+  await claimFixture({
+    afterEarned: async ({ queries, read }) => {
+      const expired = new Error("Honors request deadline expired");
+      const start = queries.length;
+      let checks = 0;
+      // Allow the bounded snapshot, current standing and the first prefixes.
+      // Expiry must stop the remaining prefix work before settlement queries.
+      await expect(
+        read(() => {
+          if (++checks === 16) throw expired;
+        }),
+      ).rejects.toBe(expired);
+      expect(checks).toBe(16);
+      expect(queries.slice(start)).toHaveLength(2);
+    },
+  });
+});
+
+test("an expired honors read stops before D1 and after an awaited snapshot", async () => {
+  await claimFixture({
+    afterEarned: async ({ queries, read }) => {
+      const expired = new Error("Honors request deadline expired");
+      for (const cutoff of [1, 2]) {
+        const start = queries.length;
+        let checks = 0;
+        await expect(
+          read(() => {
+            if (++checks === cutoff) throw expired;
+          }),
+        ).rejects.toBe(expired);
+        expect(checks).toBe(cutoff);
+        expect(queries.slice(start)).toHaveLength(cutoff === 1 ? 0 : 2);
+      }
+    },
+  });
+});
 
 for (const proofKind of ["argument", "construction", "certificate"] as const) {
   test(`the honors reader preserves a qualifying ${proofKind} and its grounded check`, async () => {
