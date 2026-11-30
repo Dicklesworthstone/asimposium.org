@@ -26,10 +26,10 @@ const pages = [
     "app/p/[slug]/page.tsx",
     "result.origin",
     `claimBoardWatchTargets(
-              result.watch,
-              claimRows,
-              researchResult.state === "ok" ? researchResult.watch : undefined,
-            )`,
+        result.watch,
+        claims,
+        research.state === "ok" ? research.watch : undefined,
+      )`,
   ],
   [
     "app/p/[slug]/claims/[claim]/page.tsx",
