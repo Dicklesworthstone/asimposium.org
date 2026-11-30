@@ -20,6 +20,7 @@ import type {
   Response as WorkerResponse,
 } from "@cloudflare/workers-types";
 import { createApp } from "../../src/app.ts";
+import { refreshProblemNeeds } from "../../src/discovery/problem-needs.ts";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import {
   type EnrollmentPrincipal,
@@ -1317,6 +1318,12 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
   /** One cron tick of the production disposition-change delivery. */
   deliverDispositionTick() {
     return deliverDispositionChanges(this.env.DB);
+  }
+
+  /** The production directory rebuild on real Workerd/D1, bounded as in cron.
+   * Synthetic directory scale fixtures do not exercise unrelated cron jobs. */
+  refreshProblemNeedsTick() {
+    return refreshProblemNeeds(this.env.DB, { maxPages: 64 });
   }
 
   /** Historical fixture for the 72-hour rule. It uses real production Krater

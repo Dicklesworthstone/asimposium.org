@@ -66,7 +66,11 @@ import {
 } from "@asimposium/render/formal-records";
 import type { D1Result } from "@cloudflare/workers-types";
 import { type Context, Hono } from "hono";
-import { offScopeProblemSql, offScopePublicationSql } from "./discovery/public-scope.ts";
+import { refreshProblemNeeds } from "./discovery/problem-needs.ts";
+import {
+  PROBLEM_NEEDS_VISIBLE_SCOPE_SQL,
+  problemNeedsSchemaReady,
+} from "./discovery/problem-needs-sql.ts";
 import type { Env } from "./env";
 import { validatedProblem as problemDocument } from "./http/envelope";
 import { bibtexForClaim, CitationInputError, citeKeyFor, cslForClaim } from "./krater/citation";
@@ -159,57 +163,26 @@ export const PROBLEM_INDEX_MARKDOWN_FIELD_DESCRIPTORS = [
   defineProblemIndexMarkdownField("status", (value) => `; status ${value}`),
 ] as const;
 
-// Choose each object's current state before checking availability. A hidden
-// revision or a terminal event must never resurrect an earlier need.
-const OPEN_MOVE_WEIGHT_EXPR = `CASE
-  WHEN problems.status IN ('resolved','retired') OR problems.admission_mode = 'archived-read-only' THEN 0
-  ELSE (CASE WHEN problems.status = 'sharpening' THEN 2 ELSE 0 END) + COALESCE((
-    SELECT SUM(CASE h.object_kind WHEN 'claim' THEN 3 WHEN 'question' THEN 1 ELSE 2 END)
-    FROM (
-      SELECT e.id, e.problem_id, e.seq, e.object_id, e.object_kind, e.object_version, e.type,
-        e.payload_sha256, ROW_NUMBER() OVER history AS position,
-        MIN(e.seq) OVER (history ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS first_seq
-      FROM events e WHERE e.problem_id = problems.id AND e.seq <= problems.public_seq
-        AND ((e.object_kind = 'claim' AND e.type IN ('claim.created','claim.revised'))
-          OR (e.object_kind = 'gap' AND e.type IN ('gap.filed','gap.closed-by','gap.withdrawn'))
-          OR (e.object_kind = 'conflict' AND e.type IN ('conflict.normalized','conflict.resolved'))
-          OR (e.object_kind = 'hypothesis' AND e.type IN ('hypothesis.created','hypothesis.resumed',
-            'hypothesis.deferred','hypothesis.narrowed','hypothesis.killed','hypothesis.superseded'))
-          OR (e.object_kind = 'question' AND e.type IN ('question.asked','question.answered','question.withdrawn')))
-      WINDOW history AS (PARTITION BY e.object_kind, e.object_id ORDER BY e.seq DESC)
-    ) h
-    JOIN event_content content ON content.event_id = h.id AND content.payload_sha256 = h.payload_sha256
-      AND content.redacted_at IS NULL
-    WHERE h.position = 1
-      AND h.type IN ('claim.created','claim.revised','gap.filed','conflict.normalized',
-        'hypothesis.created','hypothesis.resumed','question.asked')
-      AND NOT ${eventContentHiddenSql("h")} AND NOT ${offScopePublicationSql("h.id")}
-      AND (h.type <> 'hypothesis.resumed' OR EXISTS (
-        SELECT 1 FROM events origin JOIN event_content original ON original.event_id = origin.id
-          AND original.payload_sha256 = origin.payload_sha256 AND original.redacted_at IS NULL
-        WHERE origin.problem_id = h.problem_id AND origin.seq = h.first_seq
-          AND origin.type = 'hypothesis.created' AND NOT ${eventContentHiddenSql("origin")}
-          AND NOT ${offScopePublicationSql("origin.id")}
-      ))
-      AND (h.object_kind <> 'claim' OR NOT EXISTS (
-        SELECT 1 FROM retractions r JOIN events withdrawal ON withdrawal.problem_id = r.problem_id
-          AND withdrawal.object_id = r.retraction_id AND withdrawal.object_kind = 'retraction'
-          AND withdrawal.type = 'object.retracted' AND withdrawal.seq <= problems.public_seq
-        WHERE r.problem_id = h.problem_id
-          AND r.target_object IN (h.object_id, h.object_id || '@' || h.object_version)
-      ))
-  ), 0) END`;
-
 const PROBLEM_INDEX_COLUMNS = PROBLEM_INDEX_MARKDOWN_FIELD_DESCRIPTORS.map(({ key }) => key).join(
   ", ",
 );
 
+const PROBLEM_INDEX_TERMINAL_SQL = `problems.status IN ('resolved','retired','archived')
+  OR problems.admission_mode = 'archived-read-only'`;
+
+// The complete eligible set is ordered in SQL over materialized scientific
+// needs. No per-row scientific fold or first-page reranking can establish a
+// global order. Current privacy still applies before every conditional read.
 const PROBLEM_INDEX_CTE = `WITH open_needs AS (
-  SELECT ${PROBLEM_INDEX_COLUMNS}, ${OPEN_MOVE_WEIGHT_EXPR} AS open_move_weight
-  FROM problems
-  WHERE status != 'private-draft' AND unlisted = 0
-    AND NOT ${offScopeProblemSql("problems.id", "problems.public_seq")}
-    AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}
+  SELECT ${PROBLEM_INDEX_MARKDOWN_FIELD_DESCRIPTORS.map(({ key }) => `problems.${key}`).join(", ")},
+    CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 0 ELSE needs.open_move_weight END AS open_move_weight,
+    CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 0
+      WHEN needs.problem_id IS NULL OR needs.generation <> needs.published_generation THEN 1
+      ELSE 0 END AS needs_pending,
+    CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 0 ELSE COALESCE(needs.unavailable_claims,0) END AS unavailable_claims,
+    CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 0 ELSE COALESCE(needs.budget_exceeded_claims,0) END AS budget_exceeded_claims
+  FROM problems LEFT JOIN problem_open_needs needs ON needs.problem_id = problems.id
+  WHERE ${PROBLEM_NEEDS_VISIBLE_SCOPE_SQL}
 )`;
 
 function renderProblemIndexMarkdownRow(problem: ProblemIndexEntry): string {
@@ -1802,6 +1775,7 @@ type ProblemIndexQuery = { after?: string; snapshot?: string; format?: string };
 
 class ProblemIndexContinuationError extends Error {}
 class ProblemIndexUnavailableError extends Error {}
+class ProblemIndexPendingError extends ProblemIndexUnavailableError {}
 
 // Every request rechecks current visibility, including conditional requests.
 const PROBLEM_INDEX_CACHE_CONTROL = "public, max-age=0, must-revalidate";
@@ -1810,12 +1784,11 @@ async function loadIndex(
   db: Env["DB"],
   { after, snapshot }: ProblemIndexQuery,
 ): Promise<ProblemsIndexResponse> {
-  // Fable §8.1 / §9.4 / §9.6: rank public problems by aggregated open-move
-  // weight from object-level scientific needs (claims, proof gaps, conflicts,
-  // active hypotheses, open questions, sharpening statements) with deterministic
-  // `id ASC` tie-breaker. Process-only events (syntheses, directives, roster
-  // chatter, retractions) never boost rank. Neither `public_seq` volume nor
-  // non-monotonic `updated_at` is used for ranking.
+  if (!(await problemNeedsSchemaReady(db))) throw new ProblemIndexUnavailableError();
+  // Fable §8.1 / §9.4 / §9.6: canonical actionable claim needs and the
+  // materialized nonclaim lifecycle counters, with deterministic id ties.
+  // Incomplete scientific histories are disclosed, never called completed
+  // science. A still-building projection cannot establish any global page.
   //
   // One row over the face limit decides whether the index is complete; when it
   // is not, omitted[] says so rather than silently truncating.
@@ -1841,7 +1814,7 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
   // token is unchanged. A disappeared boundary must never fall back to weight
   // zero: that silently loses every remaining positive-weight problem.
   const results = await db.batch([
-    db.prepare(`SELECT cursor, (
+    db.prepare(`${PROBLEM_INDEX_CTE}\nSELECT cursor, (
       SELECT COUNT(*) FROM sqlite_master
       WHERE (type = 'table' AND name = 'public_content_removals')
          OR (type = 'trigger' AND name IN (
@@ -1849,7 +1822,11 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
            'event_content_delete_public_cursor',
            'event_content_restore_public_cursor'
          ))
-    ) = 4 AS availability_ready FROM public_cursor WHERE singleton = 1`),
+    ) = 4 AS availability_ready,
+    EXISTS (SELECT 1 FROM open_needs WHERE needs_pending <> 0) AS needs_pending,
+    COALESCE((SELECT SUM(unavailable_claims) FROM open_needs),0) AS unavailable_claims,
+    COALESCE((SELECT SUM(budget_exceeded_claims) FROM open_needs),0) AS budget_exceeded_claims
+    FROM public_cursor WHERE singleton = 1`),
     ...(after === undefined
       ? []
       : [db.prepare(`${PROBLEM_INDEX_CTE}\nSELECT id FROM open_needs WHERE id = ?1`).bind(after)]),
@@ -1857,7 +1834,13 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
   ]);
   if (results.some((result) => !result.success)) throw new Error("Problem directory read failed");
   const cursorRows = results[0]?.results as
-    | { cursor: number; availability_ready: number }[]
+    | {
+        cursor: number;
+        availability_ready: number;
+        needs_pending: number;
+        unavailable_claims: number;
+        budget_exceeded_claims: number;
+      }[]
     | undefined;
   // A pre-0165 database cannot invalidate this token when public content is
   // removed or restored. Never advertise safe continuation without those
@@ -1878,6 +1861,17 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
   ) {
     throw new ProblemIndexContinuationError();
   }
+  const metadata = cursorRows?.[0];
+  if (metadata === undefined) throw new ProblemIndexUnavailableError();
+  if (metadata.needs_pending === 1) throw new ProblemIndexPendingError();
+  if (
+    metadata.needs_pending !== 0 ||
+    !Number.isSafeInteger(metadata.unavailable_claims) ||
+    metadata.unavailable_claims < 0 ||
+    !Number.isSafeInteger(metadata.budget_exceeded_claims) ||
+    metadata.budget_exceeded_claims < 0
+  )
+    throw new ProblemIndexUnavailableError();
   const rows = results.at(-1) as D1Result<ProblemIndexEntry>;
   const truncated = rows.results.length > 200;
   const problems = rows.results.slice(0, 200).map((row) => ({
@@ -1888,6 +1882,16 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
   }));
   const omitted = [
     ...OMITTED,
+    ...(metadata.unavailable_claims === 0
+      ? []
+      : [
+          `${metadata.unavailable_claims} claim admissions could not be evaluated or advertised from available scientific sources and are omitted from ranking`,
+        ]),
+    ...(metadata.budget_exceeded_claims === 0
+      ? []
+      : [
+          `${metadata.budget_exceeded_claims} claim admissions exceed the bounded scientific history budget and are omitted from ranking`,
+        ]),
     ...(truncated
       ? ["results beyond this page of 200 in open-move weight and canonical problem-id order"]
       : []),
@@ -1937,6 +1941,19 @@ async function readProblemIndex(
   query: ProblemIndexQuery,
 ): Promise<ProblemsIndexResponse | Response> {
   try {
+    try {
+      return await loadIndex(c.env.DB, query);
+    } catch (error) {
+      if (!(error instanceof ProblemIndexPendingError)) throw error;
+    }
+    // Read repair is bounded and does not return a partial ranking. Larger
+    // backlogs continue through request background work and the scheduled
+    // sweep; callers receive the existing retryable 503 until the set is ready.
+    try {
+      await refreshProblemNeeds(c.env.DB, { maxPages: 8, deadlineMs: 5_000 });
+    } catch {
+      throw new ProblemIndexUnavailableError();
+    }
     return await loadIndex(c.env.DB, query);
   } catch (error) {
     if (error instanceof ProblemIndexContinuationError) return problemIndexCursorRefusal(c.req.raw);

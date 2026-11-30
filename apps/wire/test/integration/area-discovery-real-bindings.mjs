@@ -12,7 +12,7 @@ import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 // Actual proposal -> signed sponsor publication -> public discovery on Workerd/D1.
 // No Google/browser/staging completion is implied by this local lane.
 async function areaDiscoveryJourney({
-  call,
+  call: productionCall,
   enroll,
   sponsorCall,
   reviseStatement,
@@ -23,6 +23,47 @@ async function areaDiscoveryJourney({
   env,
   fixtures,
 }) {
+  const isProblemIndex = (path) => /^\/problems(?:\.(?:json|md|toon))?(?:\?|$)/.test(path);
+  async function indexResponse(path, etag) {
+    const deadline = Date.now() + 45_000;
+    for (let attempt = 0; attempt <= 16; attempt++) {
+      if (attempt > 0)
+        assert.ok(
+          Date.now() < deadline,
+          "Directory ranking catch-up must finish within 45 seconds",
+        );
+      const response = await worker.fetch(`${origin}${path}`, {
+        headers: { "User-Agent": userAgent, ...(etag ? { "if-none-match": etag } : {}) },
+      });
+      if (response.status !== 503) return response;
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal((await response.json()).code, "INTERNAL_ERROR");
+      assert.ok(
+        attempt < 16,
+        "Directory ranking must catch up within 16 production recovery ticks",
+      );
+      assert.ok(Date.now() < deadline, "Directory ranking catch-up must finish within 45 seconds");
+      // The 405 explicit scale rows can exceed one bounded GET refresh. Run
+      // that same production consumer inside Workerd, without replacing its
+      // reader or writing a projection fixture. This does not certify unrelated
+      // cron jobs against the synthetic rows. Other HTTP failures stay fatal.
+      const tick = await fixtures.refreshProblemNeedsTick();
+      assert.equal(tick.enabled, true);
+      assert.equal(tick.retry, 0);
+      assert.equal(tick.timedOut, false);
+      assert.ok(tick.scanned <= 64);
+      assert.equal(tick.published + tick.advanced + tick.superseded, tick.scanned);
+    }
+    assert.fail("Directory ranking remained unavailable");
+  }
+  const call = async (path, ...args) => {
+    if (isProblemIndex(path) && args.every((argument) => argument === undefined)) {
+      const response = await indexResponse(path);
+      assert.equal(response.status, 200, "The public problem index must remain available");
+      return response.json();
+    }
+    return productionCall(path, ...args);
+  };
   const sponsor = "usr_area_discovery";
   const token = await enroll("area-discovery-author", sponsor);
   const proposal = {
@@ -33,6 +74,7 @@ async function areaDiscoveryJourney({
     areas: ["combinatorics", "other-path-enumeration"],
   };
   async function face(path, etag) {
+    if (isProblemIndex(path)) return indexResponse(path, etag);
     return worker.fetch(`${origin}${path}`, {
       headers: { "User-Agent": userAgent, ...(etag ? { "if-none-match": etag } : {}) },
     });
@@ -878,7 +920,10 @@ async function areaDiscoveryJourney({
     env.DB.prepare("UPDATE public_cursor SET cursor = cursor + 1 WHERE singleton = 1"),
   ]);
   async function publishRankedClaim(statement) {
+    // Settle earlier public projection work before measuring a private write.
+    await call("/problems.json");
     const before = await publicCursor();
+    const scientificBefore = await readScientificHead();
     const draft = await call(
       `${availabilitySessionPath}/workshop`,
       { type: "claim-draft", title: "Directory availability witness", body_md: privateCanary },
@@ -901,14 +946,19 @@ async function areaDiscoveryJourney({
       availabilityToken,
       201,
     );
-    assert.equal(await publicCursor(), before + 1, "ordinary publication allocates the token once");
+    assert.ok((await publicCursor()) > before, "ordinary publication invalidates public ordering");
+    assert.equal(
+      (await readScientificHead()).public_seq,
+      scientificBefore.public_seq + 1,
+      "one claim publication appends exactly one scientific event",
+    );
     const source = await env.DB.prepare(`SELECT e.id, c.payload_sha256, c.payload_json
       FROM events e JOIN event_content c ON c.event_id=e.id
       WHERE e.problem_id=? AND e.object_id=? AND e.type='claim.created'`)
       .bind(availabilityId, published.claim_id)
       .first();
     assert.ok(source);
-    return source;
+    return { ...source, claim_id: published.claim_id };
   }
   async function rankedPage() {
     const page = ProblemsIndexResponseSchema.parse(await call("/problems.json"));
@@ -992,9 +1042,300 @@ async function areaDiscoveryJourney({
         "delete",
         "restore",
         "private-workshop",
-        "single-append-token",
+        "single-scientific-append",
       ],
       scientific_head_unchanged: true,
+    }),
+  );
+
+  // A raw publication count gives two refuted claims weight six and sends
+  // arriving work there ahead of a live claim plus its open proof gap (five).
+  // Only the 73-hour timestamps are historical fixtures: real Krater appends
+  // supply those records, and independent verification, revision, correction
+  // and content controls all use the mounted production HTTP routes.
+  const settledSponsor = "usr_index_canonical_needs";
+  const settledAuthor = await enroll("index-canonical-author", settledSponsor);
+  const settledReviewer = await enroll("index-canonical-reviewer", "usr_index_canonical_reviewer");
+  const settledDraft = await call(
+    "/v1/problems",
+    {
+      title: "Canonical missing checks in the problem directory",
+      statement: "Every positive integer divisible by six is composite.",
+      falsifier: "A positive prime integer divisible by six.",
+      motivation: "Distinguish settled counterexamples from work that remains open.",
+      areas: ["number-theory"],
+    },
+    settledAuthor,
+    201,
+  );
+  const settledId = settledDraft.problem.id;
+  await sponsorCall(
+    settledSponsor,
+    "POST",
+    `/v1/sponsors/problems/${settledId}/lifecycle`,
+    "problem-lifecycle",
+    { action: "publish" },
+  );
+  const settledReviewSession = await call(
+    "/v1/sessions",
+    { problem_id: settledId, intent: "review" },
+    settledReviewer,
+    201,
+  );
+  await call(
+    `/v1/problems/${settledId}/statement-review`,
+    {
+      session_id: settledReviewSession.session_id,
+      statement_version: 1,
+      verdict: "statement-clear",
+      basis: "The positive integer domain and divisibility condition are explicit.",
+    },
+    settledReviewer,
+  );
+  const settledSession = await call(
+    "/v1/sessions",
+    { problem_id: settledId, intent: "prove" },
+    settledAuthor,
+    201,
+  );
+  const evidenceSession = await call(
+    "/v1/sessions",
+    { problem_id: settledId, intent: "refute" },
+    token,
+    201,
+  );
+  const settledClaims = [];
+  for (const statement of ["Every positive multiple of six is prime.", "Six is a prime integer."]) {
+    const target = await fixtures.seedAgedRefutation({
+      problemId: settledId,
+      authorToken: settledAuthor,
+      authorSessionId: settledSession.session_id,
+      evidenceToken: token,
+      evidenceSessionId: evidenceSession.session_id,
+      ageHours: 73,
+      statement,
+    });
+    const verification = await call(
+      `/v1/sessions/${settledReviewSession.session_id}/review`,
+      {
+        target_claim_id: target.claim_id,
+        target_version: 1,
+        verdict: "refute",
+        basis: "Six lies in the stated domain and has proper divisors two and three.",
+        capable_of_failure: "Six is outside the domain or has no proper divisor.",
+        verification: {
+          kind: "refutation",
+          target_digest: target.content_digest,
+          evidence: target.evidence,
+          coverage: [
+            "Six is in the quantified domain.",
+            "Two and three are proper divisors of six.",
+          ],
+          result: "verified",
+        },
+        body_md:
+          "The exact published witness satisfies the hypotheses and contradicts the conclusion.",
+      },
+      settledReviewer,
+      201,
+    );
+    assert.equal(
+      (await call(`/p/${settledId}/claims/${target.claim_id}.json`)).claim_state.disposition,
+      "refuted",
+    );
+    settledClaims.push({ ...target, review_id: verification.review_id });
+  }
+  assert.equal(
+    (
+      await env.DB.prepare("SELECT COUNT(*) AS n FROM retractions WHERE problem_id=?")
+        .bind(settledId)
+        .first()
+    ).n,
+    0,
+    "This counterexample must be settled science, without an ordinary retraction shortcut",
+  );
+  const openGap = await call(
+    `${availabilitySessionPath}/gaps`,
+    {
+      target_claim_id: restoredSource.claim_id,
+      target_version: 1,
+      obligation: "Prove that extending a simple path by one edge adds exactly one new vertex.",
+      closes_what: "The induction step for the stated finite path vertex count.",
+    },
+    availabilityToken,
+    201,
+  );
+  assert.ok(openGap.gap_id);
+  async function needsPage(prefix) {
+    const response = await face("/problems.json");
+    assert.equal(response.status, 200);
+    const page = ProblemsIndexResponseSchema.parse(await response.json());
+    assert.deepEqual(
+      page.problems.slice(0, prefix.length).map((problem) => problem.id),
+      prefix,
+    );
+    assert.ok(page.next_after, "The canonical ranking must span more than one page");
+    return { page, etag: response.headers.get("etag") };
+  }
+  async function assertRankInvalidated(prior) {
+    await refusedSnapshot(prior.page.snapshot);
+    const changed = await face("/problems.json", prior.etag);
+    assert.equal(changed.status, 200, "Changed scientific need must invalidate a prior index ETag");
+    assert.notEqual(changed.headers.get("etag"), prior.etag);
+    await changed.arrayBuffer();
+  }
+  async function assertGlobalNeedsOrder(first, prefix) {
+    const observed = first.page.problems.map((problem) => problem.id);
+    let next = first.page.next_after;
+    let pageCount = 1;
+    while (next !== undefined) {
+      assert.ok(pageCount < 4, "The bounded directory traversal must terminate");
+      const page = ProblemsIndexResponseSchema.parse(
+        await call(
+          `/problems.json?after=${encodeURIComponent(next)}&snapshot=${first.page.snapshot}`,
+        ),
+      );
+      assert.equal(page.snapshot, first.page.snapshot);
+      observed.push(...page.problems.map((problem) => problem.id));
+      next = page.next_after;
+      pageCount += 1;
+    }
+    const allPublic = [...ids, problemId, before, after, availabilityId, settledId];
+    const expected = [...prefix, ...allPublic.filter((id) => !prefix.includes(id)).sort()];
+    assert.deepEqual(observed, expected, "Canonical needs must be ranked before global pagination");
+    assert.equal(new Set(observed).size, observed.length, "No problem is repeated across pages");
+    assert.ok(pageCount > 1);
+    for (const suffix of ["json", "md", "toon"]) {
+      const body = await (await face(`/problems.${suffix}`)).text();
+      for (const excluded of [
+        "P-IDX-199-private",
+        "P-IDX-199-unlisted",
+        unlisted.problem.id,
+        privateCanary,
+      ])
+        assert.ok(
+          !body.includes(excluded),
+          "Ranking must preserve private and unlisted exclusions",
+        );
+    }
+    return { pages: pageCount, problems: observed.length };
+  }
+  const settledRanking = await needsPage([availabilityId, "P-IDX-300"]);
+  await assertGlobalNeedsOrder(settledRanking, [availabilityId, "P-IDX-300"]);
+
+  const controlNeed = (targetKind, targetId, action) =>
+    operatorCall("POST", "/v1/operators/content-control", "operator.content.control", {
+      target_kind: targetKind,
+      target_id: `${settledId}/${targetId}`,
+      action,
+      reason: "Check canonical problem ranking against current scientific source visibility.",
+    });
+  await controlNeed("review", settledClaims[0].review_id, "hide");
+  assert.equal(
+    (await call(`/p/${settledId}/claims/${settledClaims[0].claim_id}.json`)).claim_state
+      .disposition,
+    "disputed",
+    "Hidden verification leaves counterevidence unsettled rather than independently confirmed",
+  );
+  await assertRankInvalidated(settledRanking);
+  const unconfirmedRanking = await needsPage([availabilityId, settledId, "P-IDX-300"]);
+  await controlNeed("review", settledClaims[0].review_id, "restore");
+  assert.equal(
+    (await call(`/p/${settledId}/claims/${settledClaims[0].claim_id}.json`)).claim_state
+      .disposition,
+    "refuted",
+  );
+  await assertRankInvalidated(unconfirmedRanking);
+  const restoredRanking = await needsPage([availabilityId, "P-IDX-300"]);
+
+  const revised = await call(
+    `/v1/sessions/${settledSession.session_id}/revise`,
+    {
+      claim_id: settledClaims[0].claim_id,
+      base_version: 1,
+      kind: "conjecture",
+      statement: "Every positive multiple of six greater than six is composite.",
+      falsifier: "A prime positive multiple of six greater than six.",
+      depends_on: [],
+    },
+    settledAuthor,
+    201,
+  );
+  assert.equal(revised.version, 2);
+  assert.equal(
+    (await call(`/p/${settledId}/claims/${settledClaims[0].claim_id}.json`)).claim_state
+      .disposition,
+    "open",
+  );
+  await assertRankInvalidated(restoredRanking);
+  const reopenedRanking = await needsPage([availabilityId, settledId, "P-IDX-300"]);
+  const revisedSource = await env.DB.prepare(`SELECT e.id, c.payload_sha256, c.payload_json
+    FROM events e JOIN event_content c ON c.event_id=e.id
+    WHERE e.problem_id=? AND e.object_id=? AND e.object_version=2 AND e.type='claim.revised'`)
+    .bind(settledId, settledClaims[0].claim_id)
+    .first();
+  assert.ok(revisedSource);
+  // Exact payload availability is an explicit D1 fixture, like the earlier
+  // removal test. Operator controls above exercise their supported object API.
+  await env.DB.prepare("DELETE FROM event_content WHERE event_id=?").bind(revisedSource.id).run();
+  await assertRankInvalidated(reopenedRanking);
+  const missingHeadRanking = await needsPage([availabilityId, "P-IDX-300"]);
+  assert.equal(
+    (await call(`/p/${settledId}/claims/${settledClaims[0].claim_id}@1.json`)).claim_state
+      .disposition,
+    "refuted",
+    "An unavailable latest version cannot resurrect the older settled claim as an open need",
+  );
+  // Restore only the exact unredacted payload removed by this fixture.
+  await env.DB.prepare(
+    "INSERT INTO event_content(event_id,payload_sha256,payload_json) VALUES(?,?,?)",
+  )
+    .bind(revisedSource.id, revisedSource.payload_sha256, revisedSource.payload_json)
+    .run();
+  await assertRankInvalidated(missingHeadRanking);
+  const visibleHeadRanking = await needsPage([availabilityId, settledId, "P-IDX-300"]);
+
+  const withdrawnEvidence = settledClaims[1].evidence;
+  const evidenceSource = await env.DB.prepare(`SELECT id, payload_sha256 FROM events
+    WHERE problem_id=? AND object_id=? AND type='evidence.created'`)
+    .bind(settledId, withdrawnEvidence.evidence_id)
+    .first();
+  assert.ok(evidenceSource);
+  await call(
+    `/v1/sessions/${evidenceSession.session_id}/evidence/${withdrawnEvidence.evidence_id}/retract`,
+    {
+      source_event_id: evidenceSource.id,
+      source_digest: `sha256:${evidenceSource.payload_sha256}`,
+      reason:
+        "Correct the recorded evidentiary scope; the claim requires a fresh independent check.",
+    },
+    token,
+  );
+  const staleClaim = await call(`/p/${settledId}/claims/${settledClaims[1].claim_id}.json`);
+  assert.equal(staleClaim.claim_state.disposition, "disputed");
+  assert.equal(staleClaim.claim_state.stale, true);
+  await assertRankInvalidated(visibleHeadRanking);
+  const recoveryRanking = await needsPage([settledId, availabilityId, "P-IDX-300"]);
+  const traversal = await assertGlobalNeedsOrder(recoveryRanking, [
+    settledId,
+    availabilityId,
+    "P-IDX-300",
+  ]);
+  console.log(
+    JSON.stringify({
+      stage: "index-canonical-needs",
+      status: "pass",
+      ...traversal,
+      checked: [
+        "independently-refuted-claims-retire",
+        "open-proof-gap-outranks-settled-volume",
+        "verification-visibility-invalidates",
+        "revision-reopens",
+        "unavailable-head-does-not-fall-back",
+        "withdrawn-evidence-reopens-recovery",
+        "global-order-before-pagination",
+        "private-and-unlisted-excluded",
+      ],
     }),
   );
   console.log(

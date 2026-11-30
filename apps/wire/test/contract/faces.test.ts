@@ -31,6 +31,8 @@ import {
   protocolDocumentReaderAfterInvariantGate,
 } from "../../src/app";
 import { generateSchemaIndexDocument } from "../../src/discovery/discovery";
+import { refreshProblemNeeds } from "../../src/discovery/problem-needs.ts";
+import { PROBLEM_NEEDS_SCHEMA_OBJECTS } from "../../src/discovery/problem-needs-sql.ts";
 import { offScopeProblemSql } from "../../src/discovery/public-scope.ts";
 import type { Env } from "../../src/env";
 import wireEntrypoint from "../../src/index";
@@ -405,13 +407,31 @@ function setupProblemIndexTables(db: Database) {
     "CREATE TABLE screening_publications (event_id TEXT PRIMARY KEY, provenance_json TEXT NOT NULL)",
   );
   db.run(
-    "CREATE TABLE events (id TEXT PRIMARY KEY, problem_id TEXT, object_id TEXT, object_kind TEXT, type TEXT, seq INTEGER, object_version INTEGER DEFAULT 1, payload_sha256 TEXT DEFAULT 'fixture-digest')",
+    "CREATE TABLE events (id TEXT PRIMARY KEY, problem_id TEXT, object_id TEXT, object_kind TEXT, type TEXT, seq INTEGER, object_version INTEGER DEFAULT 1, payload_sha256 TEXT DEFAULT 'fixture-digest', created_at TEXT DEFAULT '2026-08-19T00:00:00.000Z')",
   );
   db.run(
-    "CREATE TABLE event_content (event_id TEXT PRIMARY KEY, payload_sha256 TEXT, redacted_at TEXT)",
+    "CREATE TABLE event_content (event_id TEXT PRIMARY KEY, payload_sha256 TEXT, redacted_at TEXT, payload_json TEXT)",
   );
-  db.run("CREATE TABLE retractions (retraction_id TEXT, problem_id TEXT, target_object TEXT)");
+  db.run(
+    "CREATE TABLE retractions (retraction_id TEXT, problem_id TEXT, target_object TEXT, seq INTEGER, author_fellow_id TEXT)",
+  );
+  // These directory fixtures exercise nonclaim lifecycle counters. Empty
+  // scientific tables let the real canonical reader establish that there are
+  // no claim admissions; raw event labels never manufacture review readiness.
+  for (const table of [
+    "claim_versions",
+    "reviews",
+    "evidence",
+    "scientific_withdrawals",
+    "claim_concessions",
+    "directive_disclosure_records",
+  ])
+    db.run(`CREATE TABLE ${table} (problem_id TEXT)`);
+  db.run(
+    "CREATE TABLE directive_disclosure_targets (problem_id TEXT, invalidated INTEGER, last_event_id TEXT)",
+  );
   installProblemIndexAvailabilityGuards(db);
+  installProblemIndexNeeds(db);
 }
 
 function installProblemIndexAvailabilityGuards(db: Database) {
@@ -424,6 +444,29 @@ function installProblemIndexAvailabilityGuards(db: Database) {
       "utf8",
     ),
   );
+}
+
+function installProblemIndexNeeds(db: Database) {
+  db.exec(
+    readFileSync(
+      new URL("../../../../db/migrations/0167_problem_open_needs.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+}
+
+async function finishProblemIndexNeeds(db: Env["DB"]) {
+  // Large directory fixtures must finish all admissions before testing a
+  // globally ranked page. This uses production projection and SQL, not a
+  // fixture update that marks guessed weights fresh.
+  for (let turn = 0; turn < 8; turn++) {
+    const report = await refreshProblemNeeds(db, { maxPages: 64 });
+    expect(report.enabled).toBe(true);
+    expect(report.retry).toBe(0);
+    expect(report.timedOut).toBe(false);
+    if (report.scanned < 64) return;
+  }
+  throw new Error("Directory fixture exceeds its projection work budget");
 }
 
 /** SQLite/function doubles for unit assertions, not a native D1 integration. */
@@ -444,11 +487,21 @@ function problemIndexUnitDb(
 }
 
 function problemIndexRowsUnitDb(read: (query: string) => unknown[]): Env["DB"] {
-  return problemIndexUnitDb((query) =>
-    query.startsWith("SELECT cursor,") && query.includes("availability_ready")
-      ? [{ cursor: 0, availability_ready: 1 }]
-      : read(query),
-  );
+  return problemIndexUnitDb((query) => {
+    if (query.startsWith("SELECT COUNT(*) AS n FROM sqlite_master WHERE "))
+      return [{ n: PROBLEM_NEEDS_SCHEMA_OBJECTS.length }];
+    if (query.includes("AS availability_ready,"))
+      return [
+        {
+          cursor: 0,
+          availability_ready: 1,
+          needs_pending: 0,
+          unavailable_claims: 0,
+          budget_exceeded_claims: 0,
+        },
+      ];
+    return read(query);
+  });
 }
 
 describe("the production protocol cold-path gate", () => {
@@ -1652,7 +1705,10 @@ describe("face wire format", () => {
     const tailPrefix = "SELECT ";
     for (const query of queries) {
       expect(query).toContain("WITH open_needs AS (");
-      expect(query).toContain("WHERE status != 'private-draft' AND unlisted = 0");
+      expect(query).toContain("LEFT JOIN problem_open_needs needs");
+      expect(query).toContain("WHERE problems.status <> 'private-draft'");
+      expect(query).toContain("AND problems.unlisted = 0");
+      expect(query).not.toContain("ROW_NUMBER() OVER");
       expect(query).toContain(offScopeProblemSql("problems.id", "problems.public_seq"));
       expect(query).toContain(hiddenByContentControlSql("problems.id", "'problem'"));
       expect(query.endsWith(tailSuffix)).toBe(true);
@@ -1838,6 +1894,7 @@ describe("face wire format", () => {
           return db.query(query).all(...values);
         }),
       } as Env;
+      await finishProblemIndexNeeds(env.DB);
 
       const routes = createLedgerFaceRoutes();
       const fetchFace = (path: "/problems.json" | "/problems.md", etag?: string) =>
@@ -1856,7 +1913,10 @@ describe("face wire format", () => {
       // Bind the production SQL to the open-move-weight + id-ASC total order;
       // without this a stub that returned pre-sorted rows would false-green.
       expect(capturedSql).toContain("ORDER BY open_move_weight DESC, id ASC LIMIT 201");
-      expect(capturedSql).toContain("WHERE status != 'private-draft' AND unlisted = 0");
+      expect(capturedSql).toContain("LEFT JOIN problem_open_needs needs");
+      expect(capturedSql).toContain("WHERE problems.status <> 'private-draft'");
+      expect(capturedSql).toContain("AND problems.unlisted = 0");
+      expect(capturedSql).not.toContain("ROW_NUMBER() OVER");
       expect(capturedSql).toContain(offScopeProblemSql("problems.id", "problems.public_seq"));
       expect(capturedSql).toContain(hiddenByContentControlSql("problems.id", "'problem'"));
       expect(capturedSql).not.toContain("public_seq DESC");
@@ -1865,6 +1925,7 @@ describe("face wire format", () => {
       // Exact first-200 membership and order, by id ASC — never a rival sort's head.
       const expectedIds = Array.from({ length: 200 }, (_, i) => `P-${String(i).padStart(3, "0")}`);
       const index = ProblemsIndexResponseSchema.parse(await jsonResponse.json());
+      if (index.snapshot === undefined) throw new Error("Directory page omitted its snapshot");
       expect(index.problems).toHaveLength(200);
       expect(index.problems.map((entry) => entry.id)).toEqual(expectedIds);
       // The truncated row is the largest id, not the largest public_seq / latest
@@ -1884,8 +1945,12 @@ describe("face wire format", () => {
       expect(markdown).toContain(
         "results beyond this page of 200 in open-move weight and canonical problem-id order",
       );
-      expect(markdown).toContain("[Next page](/problems.md?after=P-199&snapshot=0)");
-      expect(markdown).toContain("[Next JSON page](/problems.json?after=P-199&snapshot=0)");
+      expect(markdown).toContain(
+        `[Next page](/problems.md?after=P-199&snapshot=${index.snapshot})`,
+      );
+      expect(markdown).toContain(
+        `[Next JSON page](/problems.json?after=P-199&snapshot=${index.snapshot})`,
+      );
 
       // Deterministic, stable face ETags across repeated reads, still useful for 304.
       const jsonEtag = jsonResponse.headers.get("etag");
@@ -1906,12 +1971,31 @@ describe("face wire format", () => {
         expect(conditional.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
         expect(await conditional.text()).toBe("");
       }
+
+      // These new problems sort beyond the entire returned page. Nine pending
+      // scopes exceed one read's eight-page repair budget; inspecting only the
+      // fetched 200 rows would incorrectly release an apparently current page.
+      for (let i = 0; i < 9; i++)
+        insert.run(`P-ZPENDING-${i}`, 0, "2026-08-19T00:00:00.000Z", "2026-08-19T00:00:00.000Z");
+      const pending = await fetchFace("/problems.json", jsonEtag ?? undefined);
+      expect(pending.status).toBe(503);
+      expect(pending.headers.get("cache-control")).toBe("no-store");
+      expect(pending.headers.get("retry-after")).toBe("5");
+      expect(pending.headers.get("etag")).toBeNull();
+      expect(ProblemDocumentSchema.parse(await pending.json()).code).toBe("INTERNAL_ERROR");
+      const repaired = await fetchFace("/problems.json", jsonEtag ?? undefined);
+      expect(repaired.status).toBe(200);
+      const repairedIndex = ProblemsIndexResponseSchema.parse(await repaired.json());
+      if (repairedIndex.snapshot === undefined)
+        throw new Error("Repaired directory page omitted its snapshot");
+      expect(repairedIndex.problems.map(({ id }) => id)).toEqual(expectedIds);
+      expect(repairedIndex.snapshot).toBeGreaterThan(index.snapshot);
     } finally {
       db.close();
     }
   });
 
-  test("problems index ranks open object-level scientific needs ahead of process-only chatter with deterministic tie-breaks and keyset pagination (5ujc)", async () => {
+  test("problems index materializes nonclaim needs ahead of process chatter with deterministic ties and keyset pagination (5ujc)", async () => {
     const db = new Database(":memory:");
     try {
       setupProblemIndexTables(db);
@@ -1922,7 +2006,7 @@ describe("face wire format", () => {
         "INSERT INTO events (id, problem_id, object_id, object_kind, type, seq) VALUES (?, ?, ?, ?, ?, ?)",
       );
 
-      // P-ALPHA has 30 process-only events (syntheses, directives, retractions) -> open_move_weight = 0.
+      // P-ALPHA has 30 process-only events -> open_move_weight = 0.
       insertProblem.run("P-ALPHA", 30, "Process-chatter problem", "active");
       for (let i = 1; i <= 30; i += 1) {
         insertEvent.run(
@@ -1935,14 +2019,18 @@ describe("face wire format", () => {
         );
       }
 
-      // P-BETA has 2 open object-level needs (1 claim = 3, 1 open proof gap = 2) -> open_move_weight = 5.
-      insertProblem.run("P-BETA", 2, "Scientific-needs problem", "active");
-      insertEvent.run("E-B-1", "P-BETA", "C-1", "claim", "claim.created", 1);
-      insertEvent.run("E-B-2", "P-BETA", "G-1", "gap", "gap.filed", 2);
+      // Two open gaps (2 each) and a question (1) have weight 5. Claim
+      // readiness is exercised with canonical science in the projection suite;
+      // an unverified claim.created label is not a review candidate here.
+      insertProblem.run("P-BETA", 3, "Scientific-needs problem", "active");
+      insertEvent.run("E-B-1", "P-BETA", "G-1", "gap", "gap.filed", 1);
+      insertEvent.run("E-B-2", "P-BETA", "G-2", "gap", "gap.filed", 2);
+      insertEvent.run("E-B-3", "P-BETA", "Q-1", "question", "question.asked", 3);
 
-      // P-GAMMA has 1 open claim (= 3) -> open_move_weight = 3.
-      insertProblem.run("P-GAMMA", 1, "Single-claim problem", "active");
-      insertEvent.run("E-G-1", "P-GAMMA", "C-1", "claim", "claim.created", 1);
+      // One gap and one question have weight 3.
+      insertProblem.run("P-GAMMA", 2, "Missing-check problem", "active");
+      insertEvent.run("E-G-1", "P-GAMMA", "G-1", "gap", "gap.filed", 1);
+      insertEvent.run("E-G-2", "P-GAMMA", "Q-1", "question", "question.asked", 2);
 
       // P-DELTA ties P-ALPHA at open_move_weight = 0 (closed gap contributes 0) -> tie-break id ASC after P-ALPHA.
       insertProblem.run("P-DELTA", 2, "Closed-gap problem", "active");
@@ -1997,7 +2085,9 @@ describe("face wire format", () => {
         const id = `${problem}-${seq}`;
         insertEvent.run(id, problem, object, kind, type, seq);
         db.prepare("UPDATE events SET object_version = ? WHERE id = ?").run(version, id);
-        db.prepare("INSERT INTO event_content VALUES (?, 'fixture-digest', NULL)").run(id);
+        db.prepare(
+          "INSERT INTO event_content (event_id, payload_sha256) VALUES (?, 'fixture-digest')",
+        ).run(id);
         return id;
       };
       const ranked = async () => {
@@ -2005,19 +2095,23 @@ describe("face wire format", () => {
           new Request("https://a.asimposium.org/problems.json"),
           env,
         );
+        expect(response.status).toBe(200);
         return ProblemsIndexResponseSchema.parse(await response.json()).problems.map(
           ({ id }) => id,
         );
       };
       append("P-BETA", "G-1", "gap", "gap.withdrawn");
-      append("P-BETA", "R-1", "retraction", "object.retracted");
-      db.run("INSERT INTO retractions VALUES ('R-1','P-BETA','C-1@1')");
+      append("P-BETA", "G-2", "gap", "gap.withdrawn");
+      append("P-BETA", "Q-1", "question", "question.withdrawn");
       expect(await ranked()).toEqual(["P-GAMMA", "P-ALPHA", "P-BETA", "P-DELTA"]);
-      // An exact-version concession does not withdraw the successor.
-      const successor = append("P-BETA", "C-1", "claim", "claim.revised", 2);
+      // New object-level work re-enters the ranking; unavailable sources and
+      // completed lifecycle heads must remove its previous contribution.
+      const successor = append("P-BETA", "G-3", "gap", "gap.filed");
+      append("P-BETA", "CF-1", "conflict", "conflict.normalized");
       expect((await ranked())[0]).toBe("P-BETA");
       db.prepare("UPDATE event_content SET redacted_at='now' WHERE event_id=?").run(successor);
       expect((await ranked())[0]).toBe("P-GAMMA");
+      append("P-BETA", "CF-1", "conflict", "conflict.resolved", 2);
       const origin = append("P-DELTA", "H-1", "hypothesis", "hypothesis.created");
       append("P-DELTA", "CF-1", "conflict", "conflict.normalized");
       expect((await ranked())[0]).toBe("P-DELTA");
@@ -2051,22 +2145,23 @@ describe("face wire format", () => {
         const id = `P-${String(i).padStart(3, "0")}`;
         insert.run(id);
         db.prepare(
-          "INSERT INTO events (id,problem_id,object_id,object_kind,type,seq) VALUES (?,?,'C-1','claim','claim.created',1)",
+          "INSERT INTO events (id,problem_id,object_id,object_kind,type,seq) VALUES (?,?,'G-1','gap','gap.filed',1)",
         ).run(`E-${i}`, id);
       }
       insert.run("P-ZERO");
       db.run(
         "INSERT INTO event_content (event_id, payload_sha256) SELECT id, payload_sha256 FROM events",
       );
-      db.run("UPDATE public_cursor SET cursor = 17");
       const env = {
         DB: problemIndexUnitDb((query, values) => db.query(query).all(...values)),
       } as Env;
+      await finishProblemIndexNeeds(env.DB);
       const routes = createLedgerFaceRoutes();
       const get = (path: string, init?: RequestInit) =>
         routes.fetch(new Request(`https://a.asimposium.org${path}`, init), env);
       const first = ProblemsIndexResponseSchema.parse(await (await get("/problems.json")).json());
-      expect(first.snapshot).toBe(17);
+      if (first.snapshot === undefined) throw new Error("Ranked directory omitted its snapshot");
+      expect(first.snapshot).toBeGreaterThan(0);
       expect(first.next_after).toBe("P-199");
       const suffix = `?after=${first.next_after}&snapshot=${first.snapshot}`;
       const etags = new Map<string, string>();
@@ -2093,7 +2188,7 @@ describe("face wire format", () => {
       // atomically with such public mutations; this unit fixture does so directly.
       db.run("UPDATE problems SET status='sharpening' WHERE id='P-200'");
       db.run("UPDATE problems SET status='resolved' WHERE id='P-000'");
-      db.run("UPDATE public_cursor SET cursor = 18");
+      db.run("UPDATE public_cursor SET cursor = cursor + 1");
       for (const [path, etag] of etags) {
         const response = await get(`${path}${suffix}`, { headers: { "if-none-match": etag } });
         expect(response.status).toBe(400);
@@ -2114,17 +2209,22 @@ describe("face wire format", () => {
       const restarted = ProblemsIndexResponseSchema.parse(
         await (await get("/problems.json")).json(),
       );
-      expect(restarted.snapshot).toBe(18);
+      if (restarted.snapshot === undefined)
+        throw new Error("Restarted directory omitted its snapshot");
+      expect(restarted.snapshot).toBeGreaterThan(first.snapshot);
       expect(restarted.problems[0]?.id).toBe("P-200");
+      const currentSnapshot = restarted.snapshot;
 
       // Controls win even if a stale fixture/caller still supplies the current
       // token. Hiding the weighted boundary must never turn its weight into zero
       // and make the remaining positive-weight work disappear from a 200 page.
       db.run("UPDATE problems SET unlisted = 1 WHERE id='P-199'");
-      const absent = await get("/problems.json?after=P-NO-SUCH-PROBLEM&snapshot=18");
+      const absent = await get(
+        `/problems.json?after=P-NO-SUCH-PROBLEM&snapshot=${currentSnapshot}`,
+      );
       const absentBody = await absent.text();
       expect(absent.status).toBe(400);
-      for (const query of ["after=P-199", "after=P-199&snapshot=18"]) {
+      for (const query of ["after=P-199", `after=P-199&snapshot=${currentSnapshot}`]) {
         const hidden = await get(`/problems.json?${query}`, {
           headers: { "if-none-match": etags.get("/problems.json") ?? "" },
         });
@@ -2135,13 +2235,13 @@ describe("face wire format", () => {
       db.run(
         "INSERT INTO content_controls VALUES ('hide-boundary', 'P-199', 'problem', 'problem', 'hidden', 'operator', 'safety', 'unit', 'Unit control fixture', 1, '2026-08-19T00:00:00.000Z')",
       );
-      const controlled = await get("/problems.json?after=P-199&snapshot=18", {
+      const controlled = await get(`/problems.json?after=P-199&snapshot=${currentSnapshot}`, {
         headers: { "if-none-match": etags.get("/problems.json") ?? "" },
       });
       expect(controlled.status).toBe(400);
       expect(await controlled.text()).toBe(absentBody);
       const visible = ProblemsIndexResponseSchema.parse(
-        await (await get("/problems.json?snapshot=18")).json(),
+        await (await get(`/problems.json?snapshot=${currentSnapshot}`)).json(),
       );
       expect(visible.problems.some(({ id }) => id === "P-199")).toBe(false);
       for (const query of [
@@ -2174,6 +2274,11 @@ describe("face wire format", () => {
       const env = {
         DB: problemIndexUnitDb((query, values) => db.query(query).all(...values)),
       } as Env;
+      await finishProblemIndexNeeds(env.DB);
+      const snapshot = db
+        .query<{ cursor: number }, []>("SELECT cursor FROM public_cursor")
+        .get()?.cursor;
+      expect(snapshot).toBeDefined();
       const routes = createLedgerFaceRoutes();
       const get = (path: string, init?: RequestInit) =>
         routes.fetch(new Request(`https://a.asimposium.org${path}`, init), env);
@@ -2182,7 +2287,7 @@ describe("face wire format", () => {
         "/problems.md",
         "/problems.toon",
         "/problems?format=json",
-        "/problems.json?after=P-READY&snapshot=0",
+        `/problems.json?after=P-READY&snapshot=${snapshot}`,
       ];
       const etags = new Map<string, string>();
       for (const path of paths) {
@@ -2222,6 +2327,72 @@ describe("face wire format", () => {
         db.exec(definition.sql);
         expect((await get("/problems.json")).status).toBe(200);
       }
+    } finally {
+      db.close();
+    }
+  });
+
+  test("a new directory reader refuses missing projection guards before conditional responses (SQLite unit)", async () => {
+    const db = new Database(":memory:");
+    try {
+      setupProblemIndexTables(db);
+      db.run(
+        "INSERT INTO problems (id, title, created_at, updated_at) VALUES ('P-READY', 'Projection readiness', '2026-08-19T00:00:00.000Z', '2026-08-19T00:00:00.000Z')",
+      );
+      const environment = () =>
+        ({
+          DB: problemIndexUnitDb((query, values) => db.query(query).all(...values)),
+        }) as Env;
+      await finishProblemIndexNeeds(environment().DB);
+      const routes = createLedgerFaceRoutes();
+      // Readiness caches complete schemas per binding. Each request here
+      // represents a new reader starting against the installed schema.
+      const get = (path: string, init?: RequestInit) =>
+        routes.fetch(new Request(`https://a.asimposium.org${path}`, init), environment());
+      const etags = new Map<string, string>();
+      for (const path of ["/problems.json", "/problems.md", "/problems.toon", "/problems"]) {
+        const response = await get(path);
+        expect(response.status).toBe(200);
+        const etag = response.headers.get("etag");
+        if (etag === null) throw new Error("Missing directory validator");
+        etags.set(path, etag);
+      }
+      const unavailable = async () => {
+        for (const [path, etag] of etags) {
+          for (const method of ["GET", "HEAD"]) {
+            const response = await get(path, { method, headers: { "if-none-match": etag } });
+            expect(response.status).toBe(503);
+            expect(response.headers.get("cache-control")).toBe("no-store");
+            expect(response.headers.get("retry-after")).toBe("5");
+            expect(response.headers.get("etag")).toBeNull();
+            if (method === "HEAD") expect(await response.text()).toBe("");
+            else
+              expect(ProblemDocumentSchema.parse(await response.json()).code).toBe(
+                "INTERNAL_ERROR",
+              );
+          }
+        }
+      };
+      for (const [type, name] of [
+        ["index", "problem_open_needs_pending"],
+        ["trigger", "problem_needs_event_insert"],
+        ["trigger", "problem_needs_disclosure_target_change"],
+        ["trigger", "problem_needs_retraction_change"],
+        ["trigger", "problem_needs_publish"],
+      ] as const) {
+        const definition = db
+          .query<{ sql: string }, [string, string]>(
+            "SELECT sql FROM sqlite_master WHERE type=? AND name=?",
+          )
+          .get(type, name);
+        if (!definition) throw new Error(`Missing projection fixture: ${name}`);
+        db.exec(`DROP ${type.toUpperCase()} ${name}`);
+        await unavailable();
+        db.exec(definition.sql);
+        expect((await get("/problems.json")).status).toBe(200);
+      }
+      db.exec("DROP TABLE problem_open_needs");
+      await unavailable();
     } finally {
       db.close();
     }
@@ -2984,6 +3155,7 @@ describe("W6.1 public faces: TOON, full pack, orders/moves, and claims", () => {
         content_digest TEXT NOT NULL,
         statement TEXT,
         kind TEXT,
+        falsifier TEXT,
         PRIMARY KEY (problem_id, claim_id, version)
       );
       CREATE TABLE events (
@@ -3048,6 +3220,7 @@ describe("W6.1 public faces: TOON, full pack, orders/moves, and claims", () => {
 
     db.run("INSERT INTO public_cursor (singleton, cursor) VALUES (1, 10)");
     installProblemIndexAvailabilityGuards(db);
+    installProblemIndexNeeds(db);
     db.run(
       "INSERT INTO problems (id, public_seq, title, status, unlisted, current_statement_version) VALUES ('P-TEST', 10, 'Test Problem Title', 'active', 0, 1)",
     );
