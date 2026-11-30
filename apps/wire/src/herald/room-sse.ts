@@ -22,11 +22,49 @@ export interface HeraldSseOptions {
   readonly lifetimeMs?: number;
   readonly pollIntervalMs?: number;
   readonly keepaliveMs?: number;
+  readonly operationTimeoutMs?: number;
   readonly now?: () => number;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 1_500;
 const DEFAULT_KEEPALIVE_MS = 15_000;
+const DEFAULT_OPERATION_TIMEOUT_MS = 4_000;
+
+function alive(signal: AbortSignal): void {
+  if (signal.aborted) throw new Error("HERALD_STREAM_STOPPED");
+}
+
+/** D1 may outlive a disconnected reader or a provider deadline. Observe its
+ * eventual result, but never let it schedule another read or emit late bytes. */
+async function bounded<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  milliseconds: number,
+  incoming: AbortSignal,
+): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  incoming.addEventListener("abort", abort, { once: true });
+  if (incoming.aborted) abort();
+  let stop: (() => void) | undefined;
+  const timer = setTimeout(abort, milliseconds);
+  try {
+    const stopped = new Promise<never>((_, reject) => {
+      stop = () => reject(new Error("HERALD_STREAM_STOPPED"));
+      controller.signal.addEventListener("abort", stop, { once: true });
+      if (controller.signal.aborted) stop();
+    });
+    const work = Promise.resolve().then(() => {
+      alive(controller.signal);
+      return run(controller.signal);
+    });
+    return await Promise.race([work, stopped]);
+  } finally {
+    clearTimeout(timer);
+    incoming.removeEventListener("abort", abort);
+    if (stop) controller.signal.removeEventListener("abort", stop);
+    controller.abort();
+  }
+}
 
 export function publicRoomSseRoute(pathname: string): string | undefined {
   const encoded = /^\/p\/([^/]+)\/room\/sse$/.exec(pathname)?.[1];
@@ -86,16 +124,26 @@ export async function heraldSseFetch(
   }
   const since = parseRoomSince(url.searchParams);
   if (since === undefined) return roomRefusal("query", request.method);
+  const operationTimeoutMs = options.operationTimeoutMs ?? DEFAULT_OPERATION_TIMEOUT_MS;
   let db: HeraldDatabase | undefined;
-  let initialHead: { seq: number; generation: number } | null;
+  let initialHead: { seq: number; generation: number } | null | undefined;
   try {
     db = env.DB;
     if (db === undefined) return roomRefusal("unavailable", request.method);
-    if (!(await heraldRoomSchemaReady(db))) return roomRefusal("unavailable", request.method);
-    initialHead = await publicRoomStreamHead(db, problem);
+    const database = db;
+    initialHead = await bounded(
+      async (signal) => {
+        if (!(await heraldRoomSchemaReady(database))) return undefined;
+        alive(signal);
+        return publicRoomStreamHead(database, problem);
+      },
+      operationTimeoutMs,
+      request.signal,
+    );
   } catch {
     return roomRefusal("unavailable", request.method);
   }
+  if (initialHead === undefined) return roomRefusal("unavailable", request.method);
   if (initialHead === null) return roomRefusal("missing", request.method);
   if (since > initialHead.seq) return roomRefusal("query", request.method);
 
@@ -128,7 +176,7 @@ export async function heraldSseFetch(
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const enqueue = (chunk: string) => {
-        if (internalAbort.signal.aborted) return false;
+        if (internalAbort.signal.aborted || (controller.desiredSize ?? 0) <= 0) return false;
         try {
           controller.enqueue(encoder.encode(chunk));
           return true;
@@ -137,43 +185,60 @@ export async function heraldSseFetch(
           return false;
         }
       };
+      const reconnect = () =>
+        enqueue(
+          `event: reconnect\ndata: ${JSON.stringify({ retry_ms: HERALD_ROOM_LIMITS.retrySeconds * 1000 })}\n\n`,
+        );
+      // A wall-clock check between D1 calls is not a lifetime bound: a single
+      // stalled read can outlive it. This timer also interrupts pending reads.
+      const lifetime = setTimeout(() => {
+        reconnect();
+        internalAbort.abort();
+      }, lifetimeMs);
       try {
         const startedAt = now();
         let lastKeepalive = startedAt;
         let announced = initialHead.seq;
         let generation = initialHead.generation;
-        if (!enqueue(`retry: ${HERALD_ROOM_LIMITS.retrySeconds * 1000}\n\n`)) return;
-        if (!enqueue(`event: resync\ndata: ${roomNotice(problem, since, announced)}\n\n`)) return;
+        if (
+          !enqueue(
+            `retry: ${HERALD_ROOM_LIMITS.retrySeconds * 1000}\n\nevent: resync\ndata: ${roomNotice(problem, since, announced)}\n\n`,
+          )
+        )
+          return;
 
         while (!internalAbort.signal.aborted) {
           const elapsed = now() - startedAt;
-          if (elapsed >= lifetimeMs) {
-            enqueue(
-              `event: reconnect\ndata: ${JSON.stringify({ retry_ms: HERALD_ROOM_LIMITS.retrySeconds * 1000 })}\n\n`,
-            );
+          if (elapsed < 0 || elapsed >= lifetimeMs) {
+            reconnect();
             break;
           }
           const remaining = lifetimeMs - elapsed;
           const ok = await sleep(Math.min(pollIntervalMs, remaining), internalAbort.signal);
           if (!ok || internalAbort.signal.aborted) break;
+          // Keep at most one bounded frame queued. A reader that stops draining
+          // gets the ordinary reconnect/poll recovery instead of an unbounded
+          // buffer or needless D1 polling for the rest of the stream lifetime.
+          if ((controller.desiredSize ?? 0) <= 0) break;
 
           let current: { seq: number; generation: number } | null;
           try {
-            current = await publicRoomStreamHead(db, problem);
-          } catch {
-            enqueue(
-              `event: reconnect\ndata: ${JSON.stringify({ retry_ms: HERALD_ROOM_LIMITS.retrySeconds * 1000 })}\n\n`,
+            current = await bounded(
+              () => publicRoomStreamHead(db, problem),
+              operationTimeoutMs,
+              internalAbort.signal,
             );
+          } catch {
+            if (!internalAbort.signal.aborted) reconnect();
             break;
           }
+          if (internalAbort.signal.aborted) break;
           if (current === null) {
             enqueue(`event: closed\ndata: ${JSON.stringify({ reason: "access-ended" })}\n\n`);
             break;
           }
           if (current.seq < announced) {
-            enqueue(
-              `event: reconnect\ndata: ${JSON.stringify({ retry_ms: HERALD_ROOM_LIMITS.retrySeconds * 1000 })}\n\n`,
-            );
+            reconnect();
             break;
           }
           if (current.seq > announced || current.generation !== generation) {
@@ -191,6 +256,8 @@ export async function heraldSseFetch(
           }
         }
       } finally {
+        clearTimeout(lifetime);
+        internalAbort.abort();
         request.signal.removeEventListener("abort", onRequestAbort);
         try {
           controller.close();

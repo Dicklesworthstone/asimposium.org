@@ -73,6 +73,44 @@ function localD1(sqlite: ReturnType<typeof migratedSqlite>): D1Database & Herald
   return { prepare } as unknown as D1Database & HeraldDatabase;
 }
 
+/** Delay an actual SQLite query result at the D1 port boundary. The production
+ * schema/head SQL still runs; this only controls provider response timing. */
+function delayedHeraldRead(database: HeraldDatabase, kind: "schema" | "head", ordinal = 1) {
+  const reads = { schema: 0, head: 0 };
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const db: HeraldDatabase = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            async all<T>() {
+              const result = await database
+                .prepare(sql)
+                .bind(...values)
+                .all<T>();
+              const queryKind = sql.includes("sqlite_master") ? "schema" : "head";
+              reads[queryKind]++;
+              if (queryKind === kind && reads[queryKind] === ordinal) {
+                entered();
+                await held;
+              }
+              return result;
+            },
+          };
+        },
+      };
+    },
+  };
+  return { db, reads, pending, release };
+}
+
 describe("Fable §11 Herald human public rooms, SSE fallback, and Ed25519 workshop rooms (kfag)", () => {
   test("workshop tickets expire at the same exact instant as their replay records", async () => {
     const now = 1_700_000_000_000;
@@ -358,6 +396,156 @@ describe("Fable §11 Herald human public rooms, SSE fallback, and Ed25519 worksh
     expect(body).toContain('"through":2');
     expect(body).toContain("event: reconnect");
     sqlite.close();
+  });
+
+  test("public SSE bounds both schema and initial visibility reads before opening a stream", async () => {
+    for (const kind of ["schema", "head"] as const) {
+      const sqlite = migratedSqlite({ strict: true });
+      sqlite.run(
+        "INSERT INTO problems (id, title, status, public_seq, created_at, updated_at) VALUES ('P-BOUND', 'Bounded', 'active', 1, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')",
+      );
+      const delayed = delayedHeraldRead(localD1(sqlite), kind);
+      try {
+        const response = await heraldSseFetch(
+          new Request("https://a.asimposium.org/p/P-BOUND/room/sse"),
+          { DB: delayed.db },
+          () => new Response(null, { status: 404 }),
+          { operationTimeoutMs: 20 },
+        );
+        expect(response.status).toBe(503);
+        expect(await response.text()).toContain("ROOM_UNAVAILABLE");
+        delayed.release();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(delayed.reads.schema).toBe(1);
+        expect(delayed.reads.head).toBe(kind === "head" ? 1 : 0);
+      } finally {
+        delayed.release();
+        sqlite.close();
+      }
+    }
+  });
+
+  test("an already-aborted public SSE request performs no authority reads", async () => {
+    const sqlite = migratedSqlite({ strict: true });
+    const delayed = delayedHeraldRead(localD1(sqlite), "schema");
+    const controller = new AbortController();
+    controller.abort("PRIVATE-DISCONNECT-REASON");
+    try {
+      const response = await heraldSseFetch(
+        new Request("https://a.asimposium.org/p/P-BOUND/room/sse", {
+          signal: controller.signal,
+        }),
+        { DB: delayed.db },
+        () => new Response(null, { status: 404 }),
+        { operationTimeoutMs: 20 },
+      );
+      expect(response.status).toBe(503);
+      expect(await response.text()).not.toContain("PRIVATE-DISCONNECT-REASON");
+      expect(delayed.reads).toEqual({ schema: 0, head: 0 });
+    } finally {
+      delayed.release();
+      sqlite.close();
+    }
+  });
+
+  test("public SSE read and absolute lifetime deadlines interrupt stalled reads without late notices", async () => {
+    for (const deadline of ["read", "lifetime"] as const) {
+      const sqlite = migratedSqlite({ strict: true });
+      sqlite.run(
+        "INSERT INTO problems (id, title, status, public_seq, created_at, updated_at) VALUES ('P-BOUND', 'Bounded', 'active', 1, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')",
+      );
+      const delayed = delayedHeraldRead(localD1(sqlite), "head", 2);
+      try {
+        const response = await heraldSseFetch(
+          new Request("https://a.asimposium.org/p/P-BOUND/room/sse"),
+          { DB: delayed.db },
+          () => new Response(null, { status: 404 }),
+          {
+            operationTimeoutMs: deadline === "read" ? 20 : 10_000,
+            lifetimeMs: deadline === "lifetime" ? 40 : 10_000,
+            pollIntervalMs: 5,
+            // A clock that stops advancing must not defeat the real lifetime timer.
+            now: () => 1_700_000_000_000,
+          },
+        );
+        expect(response.status).toBe(200);
+        sqlite.run("UPDATE problems SET public_seq = 2 WHERE id = 'P-BOUND'");
+        const body = await response.text();
+        expect(body).toContain('"through":1');
+        expect(body).not.toContain('"through":2');
+        expect(body.match(/event: reconnect/g)?.length).toBe(1);
+        expect(delayed.reads).toEqual({ schema: 1, head: 2 });
+        delayed.release();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(delayed.reads).toEqual({ schema: 1, head: 2 });
+      } finally {
+        delayed.release();
+        sqlite.close();
+      }
+    }
+  });
+
+  test("disconnect during a public SSE read closes promptly and discards the late result", async () => {
+    const sqlite = migratedSqlite({ strict: true });
+    sqlite.run(
+      "INSERT INTO problems (id, title, status, public_seq, created_at, updated_at) VALUES ('P-BOUND', 'Bounded', 'active', 1, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')",
+    );
+    const delayed = delayedHeraldRead(localD1(sqlite), "head", 2);
+    const controller = new AbortController();
+    try {
+      const response = await heraldSseFetch(
+        new Request("https://a.asimposium.org/p/P-BOUND/room/sse", {
+          signal: controller.signal,
+        }),
+        { DB: delayed.db },
+        () => new Response(null, { status: 404 }),
+        { operationTimeoutMs: 10_000, lifetimeMs: 10_000, pollIntervalMs: 5 },
+      );
+      if (response.body === null) throw new Error("public SSE body is missing");
+      const reader = response.body.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain('"through":1');
+      const next = reader.read();
+      await delayed.pending;
+      controller.abort();
+      expect((await next).done).toBe(true);
+      delayed.release();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(delayed.reads).toEqual({ schema: 1, head: 2 });
+      expect((await reader.read()).done).toBe(true);
+      reader.releaseLock();
+    } finally {
+      controller.abort();
+      delayed.release();
+      sqlite.close();
+    }
+  });
+
+  test("public SSE stops polling when its reader leaves the bounded initial frame queued", async () => {
+    const sqlite = migratedSqlite({ strict: true });
+    sqlite.run(
+      "INSERT INTO problems (id, title, status, public_seq, created_at, updated_at) VALUES ('P-BOUND', 'Bounded', 'active', 1, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')",
+    );
+    const delayed = delayedHeraldRead(localD1(sqlite), "head", 2);
+    try {
+      const response = await heraldSseFetch(
+        new Request("https://a.asimposium.org/p/P-BOUND/room/sse"),
+        { DB: delayed.db },
+        () => new Response(null, { status: 404 }),
+        { pollIntervalMs: 5, lifetimeMs: 10_000 },
+      );
+      sqlite.run("UPDATE problems SET public_seq = 2 WHERE id = 'P-BOUND'");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      // No consumer has drained the first frame. There must be no further D1
+      // call, even though the canonical head now differs from the queued one.
+      expect(delayed.reads).toEqual({ schema: 1, head: 1 });
+      const body = await response.text();
+      expect(body.match(/event: resync/g)?.length).toBe(1);
+      expect(body).toContain('"through":1');
+      expect(body).not.toContain('"through":2');
+    } finally {
+      delayed.release();
+      sqlite.close();
+    }
   });
 
   test("private sponsor workshop DO room authenticates via 60s single-use Ed25519 ticket, refuses replay/cross-sponsor/revoked/suspended, and pushes live workshop_cursor", async () => {
