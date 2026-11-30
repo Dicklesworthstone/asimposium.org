@@ -19,6 +19,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,10 +94,16 @@ interface GateRun {
   readonly commands: readonly string[];
 }
 
-const PATH_WITHOUT_CARGO = (process.env.PATH ?? "")
-  .split(delimiter)
-  .filter((segment) => !segment.includes(".cargo") && !segment.includes(".rch") && segment !== BIN)
-  .join(delimiter);
+// This refusal needs only Bash and Git before the Cargo availability check.
+// Reusing system PATH directories can expose /usr/local/bin/cargo even after
+// home-directory toolchain and shim paths have been removed.
+const PATH_WITHOUT_CARGO = join(SCRATCH, "without-cargo");
+mkdirSync(PATH_WITHOUT_CARGO, { mode: 0o700 });
+for (const command of ["bash", "git"]) {
+  const executable = Bun.which(command);
+  if (!executable) throw new Error(`Missing gate fixture prerequisite: ${command}`);
+  symlinkSync(executable, join(PATH_WITHOUT_CARGO, command));
+}
 
 function runGate(
   args: readonly string[],
@@ -296,6 +303,12 @@ describe("cargo gate classification", () => {
   });
 
   test("PATH without cargo: gate exits 78 with CARGO_GATE_UNAVAILABLE", () => {
+    const lookup = spawnSync("bash", ["-c", "command -v cargo"], {
+      env: { PATH: PATH_WITHOUT_CARGO },
+      encoding: "utf8",
+    });
+    expect(lookup.status).toBe(1);
+    expect(lookup.stdout).toBe("");
     const run = runGate(["--cli"], { customPath: PATH_WITHOUT_CARGO });
 
     expect(run.signal).toBeNull();
