@@ -61,7 +61,7 @@ export const MAX_PROBLEM_CLOSING_SYNTHESIS_BYTES = 262_144;
 type ClosingSynthesisRead = StoaCall<ClosingSynthesisPreview> | {
   readonly ok: false;
   readonly reason: "invalid-closing";
-  readonly issue: "body-too-long" | "missing-declaration" | "invalid-reference";
+  readonly issue: "body-too-long" | "missing-publisher" | "missing-declaration" | "invalid-reference";
 };
 
 export function validProblemResearchTarget(problemId: unknown): problemId is string {
@@ -173,6 +173,8 @@ export async function stoaProblemClosingSynthesis(
     const declaration = synthesis.closing_resolution;
     if (!declaration)
       return { ok: false, reason: "invalid-closing", issue: "missing-declaration" };
+    if (synthesis.published_by_principal_id === undefined)
+      return { ok: false, reason: "invalid-closing", issue: "missing-publisher" };
     if (synthesis.body_md.length > 8192)
       return { ok: false, reason: "invalid-closing", issue: "body-too-long" };
     if (!Number.isSafeInteger(synthesis.seq) || !Number.isSafeInteger(synthesis.covers_through) ||

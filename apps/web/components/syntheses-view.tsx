@@ -22,7 +22,8 @@ import { ScreeningNotice } from "./screening-notice";
 function Attribution({ item }: { readonly item: SynthesisItem }) {
   return <dl>
     <dt>Fellow author</dt><dd><code>{item.authoring_principal}</code></dd>
-    <dt>Sponsor at publication</dt><dd>{item.sponsor_id ?? "Not recorded"}</dd>
+    <dt>Published by</dt><dd>{item.published_by_principal_id ?? "Not recorded"}</dd>
+    <dt>Authoring sponsor</dt><dd>{item.sponsor_id ?? "Not recorded"}</dd>
     <dt>Session</dt><dd>{item.session_id ?? "Not recorded"}</dd>
     <dt>Model (self-declared)</dt><dd>{item.declared_model}</dd>
     <dt>Harness (self-declared)</dt><dd>{item.harness ?? "Not recorded"}</dd>
@@ -63,7 +64,7 @@ export function SynthesesListView({ result, query }: {
         {face.syntheses.map((item) => <li className="claim-card" key={item.synthesis_id}>
           <h2><Link href={synthesisPagePath(face.problem_id, `${item.synthesis_id}@1`)} prefetch={false}>{item.synthesis_id}</Link></h2>
           <ScreeningNotice notice={item.screening_notice} />
-          <p className="quiet">Publication sequence {item.seq} · frozen coverage through {item.covers_through} · author <code>{item.authoring_principal}</code></p>
+          <p className="quiet">Publication sequence {item.seq} · frozen coverage through {item.covers_through} · author <code>{item.authoring_principal}</code>{item.published_by_principal_id && <> · published by <code>{item.published_by_principal_id}</code></>}</p>
           <p className="whitespace-pre-wrap break-words">Preview: {item.body_md.slice(0, 320)}{item.body_md.length > 320 ? "…" : ""}</p>
           <p>{item.anchors.length} recorded source anchors · {item.omitted.length} declared omissions · {item.dropped_single_author_count} dropped single-author findings.</p>
           {item.closing_resolution && <p>Contains a closing declaration for <code>{item.closing_resolution.result_claim.claim_id}@{item.closing_resolution.result_claim.version}</code>. Publication alone does not resolve the problem.</p>}

@@ -889,6 +889,7 @@ describe("W5.8b Synthesis anchor validation (Rule P13)", () => {
       selection_policy: "Include corroborated claims",
       dropped_single_author_count: 1,
       authoring_principal: "fel_test_author",
+      published_by_principal_id: "usr_steward_publisher",
       declared_model: "claude-3-7-sonnet",
       created_at: "2026-09-15T00:00:00Z",
       closing_resolution: {
@@ -924,6 +925,7 @@ describe("W5.8b Synthesis anchor validation (Rule P13)", () => {
     expect(singleHtml).toContain('class="single-synthesis"');
     expect(singleHtml).toContain("current with ledger");
     for (const face of [listMd, listHtml, singleMd, singleHtml]) {
+      expect(face).toContain("usr_steward_publisher");
       expect(face).not.toContain("screening context notice");
       expect(face).not.toContain("data-screening-notice");
       expect(face).toContain("event #4");

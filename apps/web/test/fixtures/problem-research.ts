@@ -36,7 +36,7 @@ export const researchSynthesis: SingleSynthesisResponse["synthesis"] = {
     direction: "affirmed", no_claim_boundary: researchBoundary,
   },
   dropped_single_author_count: 0, authoring_principal: "F-RESEARCH-AUTHOR",
-  declared_model: "self-declared-model", sponsor_id: researchSponsor,
+  declared_model: "self-declared-model", sponsor_id: researchSponsor, published_by_principal_id: "usr_steward_publisher",
   session_id: "S-RESEARCH", harness: "self-declared-harness", created_at: "2026-10-27T00:00:00.000Z",
 };
 export const researchSynthesisResponse: SingleSynthesisResponse = {

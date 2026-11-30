@@ -108,6 +108,7 @@ test("preview preserves every published byte and refuses oversized or unpinned c
   for (const [changes, issue] of [
     [{ body_md: "x".repeat(8193) }, "body-too-long"],
     [{ closing_resolution: undefined }, "missing-declaration"],
+    [{ published_by_principal_id: undefined }, "missing-publisher"],
     [{ anchors: [{ target_kind: "claim", target_id: "C-3", target_version: 1 }] }, "invalid-reference"],
     [{ anchors: [{ target_kind: "claim", target_id: "C-3", target_version: 2, target_seq: 3 }] }, "invalid-reference"],
   ] as const) {

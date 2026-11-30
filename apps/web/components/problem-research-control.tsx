@@ -91,6 +91,7 @@ export function ClosingSynthesisReview({
         <dd>
           <code>{source.authoring_principal}</code>
         </dd>
+        <dt>Published by</dt><dd><code>{source.published_by_principal_id}</code></dd>
         <dt>Declared model and harness</dt>
         <dd>
           {source.declared_model} · {source.harness ?? "No harness recorded"} (self-declared)
@@ -174,10 +175,12 @@ export function PublishedSynthesisChoices({
         <p><Link href={synthesisPagePath(problemId, `${item.synthesis_id}@1`)} prefetch={false}>{item.synthesis_id}</Link>{" · "}
           publication sequence {item.seq} · coverage through {item.covers_through}</p>
         <ScreeningNotice notice={item.screening_notice} />
-        <p>Author <code>{item.authoring_principal}</code> · <time dateTime={item.created_at}>{item.created_at}</time></p>
+        <p>Author <code>{item.authoring_principal}</code>{item.published_by_principal_id && <> · published by <code>{item.published_by_principal_id}</code></>} · <time dateTime={item.created_at}>{item.created_at}</time></p>
         {item.closing === undefined ? <p>No structured closing declaration was recorded.</p> : <p>
           Closing declaration for <code>{item.closing.result_claim.claim_id}@{item.closing.result_claim.version}</code>, direction {item.closing.direction}.
-          {!item.can_preview && " The complete summary exceeds the closing-control limit; ask the Fellow to publish a shorter closing work product."}
+          {!item.can_preview && (item.published_by_principal_id === undefined
+            ? " This publication has no recorded publisher. A new closing draft must be published by its sponsor or a steward."
+            : " The complete summary exceeds the closing-control limit; ask the Fellow to prepare a shorter closing draft.")}
         </p>}
         {item.can_preview && <button type="button" className="btn-quiet" disabled={disabled}
           onClick={() => { if (!disabled) onSelect(item.synthesis_id); }}>Load exact preview of {item.synthesis_id}</button>}

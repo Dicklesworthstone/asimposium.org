@@ -66,6 +66,7 @@ test("public syntheses discovery renders immutable links and continues at the ca
   const html = renderToStaticMarkup(await SynthesesPage(listProps({ limit: "2" })));
   expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-RESEARCH/syntheses.json?limit=2`]);
   expect(html).toContain("1 readable publication on this page");
+  expect(html).toContain("usr_steward_publisher");
   expect(html).toContain("at most 2 publication positions");
   expect(html).toContain("A total count is not provided");
   expect(html).toContain("Preview: The exact parity result");
@@ -357,6 +358,8 @@ test("sponsor query selection is only an identifier and slim metadata, never sci
   }
   const selection = synthesisSelectionPage(list());
   expect(selection.choices[0]?.can_preview).toBe(true);
+  const historical = synthesisSelectionPage(list({ syntheses: [{ ...researchSynthesis, published_by_principal_id: undefined }] }));
+  expect(historical.choices[0]?.can_preview).toBe(false);
   expect(selection.choices[0]?.closing?.result_claim).toEqual({ claim_id: "C-3", version: 1 });
   expect(JSON.stringify(selection)).not.toContain(researchSynthesis.body_md);
   expect(JSON.stringify(selection)).not.toContain("no_claim_boundary");

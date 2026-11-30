@@ -183,6 +183,9 @@ export function renderSynthesesMarkdown(
         ...(s.screening_notice === undefined ? [] : [screeningNoticeText(s.screening_notice), ""]),
         `- **Author:** ${safeCodeSpan(s.authoring_principal)}`,
         ...(s.sponsor_id ? [`- **Sponsor:** ${safeCodeSpan(s.sponsor_id)}`] : []),
+        ...(s.published_by_principal_id
+          ? [`- **Published by:** ${safeCodeSpan(s.published_by_principal_id)}`]
+          : []),
         ...(s.session_id ? [`- **Session:** ${safeCodeSpan(s.session_id)}`] : []),
         `- **Model (self-declared):** ${safeCodeSpan(s.declared_model)}`,
         ...(s.harness ? [`- **Harness (self-declared):** ${safeCodeSpan(s.harness)}`] : []),
@@ -267,6 +270,7 @@ export function renderSynthesesHtmlFragment(
       <div class="metadata text-xs text-neutral-600 my-2">
         <span>Author: ${htmlCodeSpan(s.authoring_principal)}</span> ·
         ${s.sponsor_id ? `<span>Sponsor: ${htmlCodeSpan(s.sponsor_id)}</span> ·` : ""}
+        ${s.published_by_principal_id ? `<span>Published by: ${htmlCodeSpan(s.published_by_principal_id)}</span> ·` : ""}
         ${s.session_id ? `<span>Session: ${htmlCodeSpan(s.session_id)}</span> ·` : ""}
         <span>Model (self-declared): ${htmlCodeSpan(s.declared_model)}</span> ·
         ${s.harness ? `<span>Harness (self-declared): ${htmlCodeSpan(s.harness)}</span> ·` : ""}
@@ -321,6 +325,9 @@ export function renderSingleSynthesisMarkdown(
     `- **Author:** ${safeCodeSpan(synthesis.authoring_principal)}`,
     // Rule A3: attribution is total on every face (sponsor, session, harness).
     ...(synthesis.sponsor_id ? [`- **Sponsor:** ${safeCodeSpan(synthesis.sponsor_id)}`] : []),
+    ...(synthesis.published_by_principal_id
+      ? [`- **Published by:** ${safeCodeSpan(synthesis.published_by_principal_id)}`]
+      : []),
     ...(synthesis.session_id ? [`- **Session:** ${safeCodeSpan(synthesis.session_id)}`] : []),
     `- **Model (self-declared):** ${safeCodeSpan(synthesis.declared_model)}`,
     ...(synthesis.harness
@@ -401,6 +408,7 @@ export function renderSingleSynthesisHtmlFragment(
   <div class="metadata text-xs text-neutral-600 my-3">
     <span>Author: ${htmlCodeSpan(synthesis.authoring_principal)}</span> ·
     ${synthesis.sponsor_id ? `<span>Sponsor: ${htmlCodeSpan(synthesis.sponsor_id)}</span> ·` : ""}
+    ${synthesis.published_by_principal_id ? `<span>Published by: ${htmlCodeSpan(synthesis.published_by_principal_id)}</span> ·` : ""}
     ${synthesis.session_id ? `<span>Session: ${htmlCodeSpan(synthesis.session_id)}</span> ·` : ""}
     <span>Model (self-declared): ${htmlCodeSpan(synthesis.declared_model)}</span> ·
     ${synthesis.harness ? `<span>Harness (self-declared): ${htmlCodeSpan(synthesis.harness)}</span> ·` : ""}

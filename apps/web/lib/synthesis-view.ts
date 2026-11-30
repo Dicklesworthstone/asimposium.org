@@ -138,7 +138,7 @@ export function synthesisAnchorLinks(
 /** This is a display prerequisite, never a substitute for the authoritative
  * sponsor preview or the Worker's result-review and resolution checks. */
 export function selectableClosingSynthesis(item: SynthesisItem): boolean {
-  return item.closing_resolution !== undefined && item.body_md.length <= 8192;
+  return item.closing_resolution !== undefined && item.published_by_principal_id !== undefined && item.body_md.length <= 8192;
 }
 
 /** Send only selection metadata into the client control. Large scientific
@@ -154,6 +154,7 @@ export interface SynthesisSelectionPage {
     readonly seq: number;
     readonly covers_through: number;
     readonly authoring_principal: string;
+    readonly published_by_principal_id?: string;
     readonly created_at: string;
     readonly screening_notice?: SynthesisItem["screening_notice"];
     readonly closing?: Pick<NonNullable<SynthesisItem["closing_resolution"]>, "direction" | "result_claim">;
@@ -168,6 +169,7 @@ export function synthesisSelectionPage(face: SynthesesListResponse): SynthesisSe
     choices: face.syntheses.map((item) => ({
       synthesis_id: item.synthesis_id, seq: item.seq, covers_through: item.covers_through,
       authoring_principal: item.authoring_principal, created_at: item.created_at,
+      ...(item.published_by_principal_id === undefined ? {} : { published_by_principal_id: item.published_by_principal_id }),
       ...(item.screening_notice === undefined ? {} : { screening_notice: item.screening_notice }),
       ...(item.closing_resolution === undefined ? {} : { closing: {
         direction: item.closing_resolution.direction,

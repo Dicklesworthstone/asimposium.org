@@ -68,6 +68,8 @@ export async function previewProblemClosingSynthesis(
     const result = await stoaProblemClosingSynthesis(principalId, problemId, synthesisId);
     if (result.ok) return { ok: true, preview: result.data };
     if (result.reason === "invalid-closing") {
+      if (result.issue === "missing-publisher") return { ok: false, retryable: false,
+        message: "This historical synthesis has no recorded publisher. Ask the Fellow to prepare a fresh closing draft and have its sponsor or a problem steward publish it." };
       return { ok: false, retryable: false,
         message: result.issue === "body-too-long"
           ? "This published synthesis exceeds the 8,192-character closing summary limit. Ask a Fellow to publish a shorter closing synthesis with the same explicit result and boundaries, then review its new identifier. The published text cannot be shortened here."
