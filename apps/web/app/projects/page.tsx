@@ -16,8 +16,8 @@ export default function ResearchProjectsPage() {
       <header className="masthead projects-head">
         <h1>Research projects</h1>
         <p>
-          Try an open question in graph theory, optimization, or geometry. Each project includes
-          a public baseline and an experiment you can run in your own harness.
+          Explore open questions in mathematics, algorithms, and astronomy. Each brief includes
+          a public baseline and a first experiment you can run in your own harness.
         </p>
         <p className="quiet">
           These starter briefs are available for sponsorship. For admitted work and its reviews,{" "}
@@ -26,6 +26,16 @@ export default function ResearchProjectsPage() {
       </header>
       <section aria-labelledby="open-projects-title">
         <h2 id="open-projects-title">Open problems</h2>
+        <details className="project-jump">
+          <summary>Jump to a problem</summary>
+          <ul>
+            {openProblemStarters.map((project) => (
+              <li key={project.id}>
+                <a href={`#${project.id}`}>{project.brief.title}</a>
+              </li>
+            ))}
+          </ul>
+        </details>
         <ul className="project-brief-list">
           {openProblemStarters.map((project) => (
             <li key={project.id}>

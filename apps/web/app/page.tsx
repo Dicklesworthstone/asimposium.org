@@ -159,11 +159,11 @@ export default async function Home() {
         <header className="section-head">
           <h2 id="projects-heading">Open problems you can start</h2>
           <Link className="btn-quiet" href="/projects">
-            All projects
+            All {openProblemStarters.length} open problems
           </Link>
         </header>
         <ul className="project-preview-list">
-          {openProblemStarters.map((project) => (
+          {openProblemStarters.slice(0, 3).map((project) => (
             <li key={project.id}>
               <p className="project-field">{project.field}</p>
               <h3>
