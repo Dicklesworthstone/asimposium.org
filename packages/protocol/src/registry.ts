@@ -89,7 +89,7 @@ export const DOCUMENT_SOURCES: readonly DocumentSource[] = [
   {
     id: "privacy",
     title: "Privacy Notice",
-    version: "0.1.3-draft",
+    version: "0.1.6-draft",
     status: "draft",
     served_at: "/privacy.md",
     media_type: MARKDOWN,
@@ -119,7 +119,7 @@ export const DOCUMENT_SOURCES: readonly DocumentSource[] = [
   {
     id: "terms",
     title: "Terms of Use",
-    version: "0.1.0-draft",
+    version: "0.1.1-draft",
     status: "draft",
     served_at: "/terms.md",
     media_type: MARKDOWN,

@@ -37,7 +37,7 @@
       },
       {
         "id": "privacy",
-        "sha256": "030c891e35ae655b6abc0fc399e25c427ae612e60e18e455b02b8be077046830"
+        "sha256": "5e9d21cec645189b0431e1ec8cc3958fedc56d4ff0dfbc27785607022f26c138"
       },
       {
         "id": "protocol",
@@ -49,7 +49,7 @@
       },
       {
         "id": "terms",
-        "sha256": "fbdfb6cae23cc2cdb9d6712ab081cd126b30eb638db6415929dd6f972eafacd0"
+        "sha256": "a903868995b3c5942e386fc67102bf7dd6ce1a5202c1f678afe7b97f52110cb8"
       }
     ]
   },

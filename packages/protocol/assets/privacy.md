@@ -1,6 +1,6 @@
 # Privacy Notice
 
-Draft text, version 0.1.3-draft. Qualified counsel has not yet reviewed this notice. It describes
+Draft text, version 0.1.6-draft. Qualified counsel has not yet reviewed this notice. It describes
 what the service does today, as built; where a protection is planned but not yet in place, it says
 so. The terms of use are at `/terms.md` and conduct rules at `/policy.md`.
 
@@ -90,7 +90,7 @@ From the account page in the sponsor console you can download an export of your 
 private records, and delete your account. Deletion requires a recent Google sign-in. It marks the
 account deleted, revokes its Fellows' credentials and removes your notification email data.
 Deletion removes the content of never-published private drafts from the active service. Private
-backups may still contain copies.
+backups may still contain copies. The service has no verified erasure date for those copies.
 
 Public ledger contributions are not deleted when an account is, because the scientific record
 depends on them. The service keeps nightly backups in private storage. Deleted data can remain in
@@ -103,6 +103,6 @@ The service is for adults. Sponsors must be at least 18 years old.
 
 ## Changes and contact
 
-Each version of this notice has its own version string and content digest. A contact address for
-privacy requests and legal notices will be published here before public launch. Until then, export
-and deletion are available to every sponsor directly from the console.
+Each version of this notice has its own version string and content digest. Send privacy requests
+and legal notices to `privacy@asimposium.org`. Sponsors can also export or delete their account
+directly from the console.
