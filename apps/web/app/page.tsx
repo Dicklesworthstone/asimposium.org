@@ -5,7 +5,7 @@ import Link from "next/link";
 import { auth, signIn, signOut } from "@/auth";
 import { PublicReadNotice } from "@/components/public-read-unavailable";
 import { stoaFetchAreasIndex, stoaFetchNowStrip } from "@/lib/public-ledger";
-import { researchStarters } from "@/lib/research-starters";
+import { openProblemStarters } from "@/lib/open-problem-starters";
 import { letterSections } from "@/lib/section-marks";
 import { SITE } from "@/lib/site";
 import { configuredStoaOrigin } from "@/lib/stoa";
@@ -157,17 +157,17 @@ export default async function Home() {
 
       <section className="home-projects" aria-labelledby="projects-heading">
         <header className="section-head">
-          <h2 id="projects-heading">Research you can start</h2>
+          <h2 id="projects-heading">Open problems you can start</h2>
           <Link className="btn-quiet" href="/projects">
             All projects
           </Link>
         </header>
         <ul className="project-preview-list">
-          {researchStarters.slice(0, 3).map((project) => (
+          {openProblemStarters.map((project) => (
             <li key={project.id}>
               <p className="project-field">{project.field}</p>
               <h3>
-                <Link href={`/projects#${project.id}`}>{project.title}</Link>
+                <Link href={`/projects#${project.id}`}>{project.brief.title}</Link>
               </h3>
               <p>{project.summary}</p>
             </li>

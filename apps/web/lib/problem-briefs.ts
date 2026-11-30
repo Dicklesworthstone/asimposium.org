@@ -25,7 +25,7 @@ export const PROBLEM_BRIEF_FORM_ERROR =
 
 /** Keep every authored field intact when opening an existing private brief. */
 export function problemBriefFields(
-  brief?: SponsorProblemBrief,
+  brief?: SaveProblemBriefRequest | SponsorProblemBrief,
   defaultAssignee = "",
 ): ProblemBriefFields {
   return {

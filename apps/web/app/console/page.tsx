@@ -13,6 +13,7 @@ import { SponsorFellowCursorSchema } from "@asimposium/contracts";
 import type { SponsorDirectiveReceipt } from "@asimposium/contracts/directives";
 import Link from "next/link";
 import { auth, signIn, signOut } from "@/auth";
+import { findOpenProblemStarter } from "@/lib/open-problem-starters";
 import {
   consolePlaneStatusRows,
   planeStatusFreshnessCopy,
@@ -70,6 +71,7 @@ export const metadata = {
 type HostState = "live" | "unreachable" | "unconfigured" | "refused";
 type ConsoleSearchParams = Promise<{
   readonly problem?: string | readonly string[];
+  readonly starter?: string | readonly string[];
   readonly review?: string | readonly string[];
   readonly review_through?: string | readonly string[];
   readonly fellow_cursor?: string | readonly string[];
@@ -98,6 +100,7 @@ function workshopTimestamp(iso: string): string {
 
 export default async function Console({ searchParams }: { searchParams: ConsoleSearchParams }) {
   const requested = await searchParams;
+  const starter = findOpenProblemStarter(requested.starter);
   const fellowCursor = requestedFellowCursor(requested.fellow_cursor);
   const workshopRequest = workshopIndexRequestFromCursor(requested.workshop_cursor);
   const onboardingProblem = onboardingProblemFromQuery(requested.problem);
@@ -108,6 +111,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
     reviewContext,
     fellowCursor,
     workshopAfter: workshopRequest?.after,
+    starterId: starter?.id,
   });
   const session = await auth();
   const who = session?.user?.name ?? session?.user?.email ?? null;
@@ -155,6 +159,9 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                 console.
               </p>
             ) : null}
+            {starter === undefined ? null : (
+              <p>After sign-in, you can edit and save “{starter.brief.title}” as a private brief.</p>
+            )}
             <form
               action={async () => {
                 "use server";
@@ -604,6 +611,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
             briefsLoaded={briefsLoaded}
             problems={sponsorProblems}
             configured={configured && writesConfigured}
+            starter={starter}
           />
           <p>
             <Link href="/console/slow-mode" prefetch={false}>

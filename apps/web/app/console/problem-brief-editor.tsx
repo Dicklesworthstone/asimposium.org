@@ -2,6 +2,7 @@
 
 import type {
   ProblemFamousGuardrail,
+  SaveProblemBriefRequest,
   SponsorFellowSummary,
   SponsorProblemBrief,
 } from "@asimposium/contracts";
@@ -299,6 +300,7 @@ export function ProblemBriefEditor({
   sponsorId,
   fellows,
   brief,
+  starterBrief,
   currentAvailable = true,
   onCommitted,
   onCancel,
@@ -306,6 +308,7 @@ export function ProblemBriefEditor({
   readonly sponsorId: string;
   readonly fellows: readonly SponsorFellowSummary[];
   readonly brief?: SponsorProblemBrief;
+  readonly starterBrief?: SaveProblemBriefRequest;
   readonly currentAvailable?: boolean;
   readonly onCommitted: (message: string) => void;
   readonly onCancel?: () => void;
@@ -314,7 +317,7 @@ export function ProblemBriefEditor({
   // or discard the sponsor's local changes.
   const [source] = useState(() => (brief === undefined ? undefined : structuredClone(brief)));
   const firstActive = fellows.find((fellow) => fellow.status === "active")?.fellow_id ?? "";
-  const [fields, setFields] = useState(() => problemBriefFields(source, firstActive));
+  const [fields, setFields] = useState(() => problemBriefFields(source ?? starterBrief, firstActive));
   const [notice, setNotice] = useState<string | null>(null);
   const [retry, setRetry] = useState<ProblemBriefAttempt | null>(null);
   const [reloadRequired, setReloadRequired] = useState(false);

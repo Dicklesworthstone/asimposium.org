@@ -3519,7 +3519,7 @@ body > a.sr-only.focus\:not-sr-only:focus {
   font-weight: 600;
 }
 .landing .project-preview-list h3,
-.landing .project-brief h2 {
+.landing .project-brief h3 {
   margin: 0 0 0.55rem;
   padding: 0;
   border: 0;
