@@ -5080,7 +5080,8 @@ body {
   font-style: italic;
 }
 .public-ledger-live > p:last-of-type {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
