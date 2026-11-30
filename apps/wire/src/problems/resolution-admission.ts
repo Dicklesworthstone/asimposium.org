@@ -35,6 +35,7 @@ import {
   readPublishedProblemFormulation,
 } from "../ledger/problem-formulation-read.ts";
 import { checkedScientificPayload } from "../ledger/scientific-checks.ts";
+import { synthesisMaterialEventSql } from "../ledger/synthesis-events.ts";
 import { readSynthesisPage } from "../ledger/synthesis-read.ts";
 import type { SynthesisAnchorSource } from "../ledger/synthesis-references.ts";
 import { findVerifiedExternalExpertReview } from "./external-expert-reviews.ts";
@@ -535,9 +536,14 @@ export async function prepareProblemResolution(
     const closing = page.items[0];
     if (!page.found || page.omitted.length > 0 || page.items.length !== 1 || !closing)
       return refuse("closing-synthesis-unavailable");
+    // Older Fellow-only publications remain readable. A new terminal decision
+    // needs the publisher recorded by the sponsor/steward publication path.
+    // A new gap or conflict can qualify the conclusion even when it never
+    // touches the result claim's dependency closure.
     const declaration = closing.synthesis.closing_resolution;
     if (
       !declaration ||
+      closing.synthesis.published_by_principal_id === undefined ||
       declaration.result_claim.claim_id !== resultClaim.claim_id ||
       declaration.result_claim.version !== resultClaim.version ||
       declaration.direction !== action.direction ||
@@ -556,6 +562,26 @@ export async function prepareProblemResolution(
       )
     )
       return refuse("closing-synthesis-mismatch");
+    if (closing.materialEventsSince > 0) {
+      // Reanchoring the same result version to the already checked formulation
+      // does not replace its immutable publication or its scientific evidence.
+      const laterChange = await db
+        .prepare(`SELECT 1 FROM events newer
+          WHERE newer.problem_id = ? AND newer.seq > ? AND newer.seq <= ?
+            AND ${synthesisMaterialEventSql("newer")}
+            AND NOT (newer.type = 'claim.reanchored' AND newer.object_kind = 'claim'
+              AND newer.object_id = ? AND newer.object_version = ?)
+          LIMIT 1`)
+        .bind(
+          problem.id,
+          closing.synthesis.covers_through,
+          through,
+          resultClaim.claim_id,
+          resultClaim.version,
+        )
+        .first();
+      if (laterChange !== null) return refuse("closing-synthesis-mismatch");
+    }
     let famousVerified:
       | { readonly record: ExternalExpertReviewRecord; readonly boundaryJson: string }
       | undefined;

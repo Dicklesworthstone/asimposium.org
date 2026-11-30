@@ -441,6 +441,7 @@ function fixture(
   );
   const summary = "Two equals two within the exact declared scope.";
   const synthesisPayload = {
+    published_by_principal_id: SPONSOR,
     covers_through: seq,
     body_md: summary,
     anchors: [
@@ -813,6 +814,13 @@ test("closing synthesis must cover result review and the complete scientific inp
     body_md: "A separate question.",
   });
   await admitted(unrelated);
+});
+
+test("an earlier Fellow-only synthesis cannot authorize a new resolution", async () => {
+  const f = fixture();
+  const { published_by_principal_id: _publisher, ...historical } = f.synthesisPayload;
+  f.replace(f.synthesis, historical);
+  expect(await f.read()).toEqual({ ok: false, reason: "closing-synthesis-mismatch" });
 });
 
 test("oversized closing source fails closed before producing an atomic witness", async () => {

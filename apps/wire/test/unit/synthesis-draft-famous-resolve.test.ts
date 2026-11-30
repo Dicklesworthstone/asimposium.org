@@ -437,6 +437,7 @@ async function seedResolvedFixture(options: { famous: boolean }) {
     }
   ).public_seq;
   await source("synthesis.created", "synthesis", "SYNTH-CLOSING", {
+    published_by_principal_id: SPONSOR,
     covers_through: through,
     body_md: SUMMARY,
     anchors: [{ target_kind: "claim", target_id: CLAIM, target_version: 1, target_seq: claim.seq }],

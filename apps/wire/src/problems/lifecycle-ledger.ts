@@ -729,10 +729,10 @@ export async function applyPublicProblemGovernance(
         422,
         famous
           ? "Famous-problem resolution requires recorded external expert review. An asserted proof string cannot establish that authority."
-          : "Resolution requires the exact current result under review, earned strong independent support, current sponsor disclosure, and an available Fellow-authored closing synthesis covering that support.",
+          : "Resolution requires the exact current result under review, earned strong independent support, current sponsor disclosure, and a sponsor- or steward-published closing synthesis covering the latest material changes.",
         famous
           ? "Keep the problem under result review until external expert-review admission is available."
-          : "Read the current result and its dependencies, repair stale or unavailable inputs, complete sponsor disclosure, and publish a closing synthesis with the exact result claim, direction, and no-claim boundary. Submit its synthesis_id and unchanged body and boundary.",
+          : "Read the current result and its dependencies, repair stale or unavailable inputs, complete sponsor disclosure, and have the Fellow prepare a fresh closing synthesis with the exact result claim, direction, and no-claim boundary. Its sponsor or a steward must publish it. Submit its synthesis_id and unchanged body and boundary.",
       );
     }
     resolution = admission.snapshot;

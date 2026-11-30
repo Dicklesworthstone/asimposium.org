@@ -381,6 +381,7 @@ async function fixture() {
       }
     ).public_seq;
     const closing = await source("synthesis.created", "synthesis", synthesisId, {
+      published_by_principal_id: SPONSOR,
       covers_through: through,
       body_md: SUMMARY,
       anchors: [
@@ -615,6 +616,26 @@ for (const [name, mutate] of [
       expect(snapshot(f).status).toBe("under-result-review");
     }));
 }
+
+test("a new proof gap requires a refreshed closing synthesis before terminal publication", () =>
+  using(async (f) => {
+    await ready(f);
+    await f.source("gap.filed", "gap", "G-2", { description: "A separate open proof obligation." });
+    const before = ledgerState(f);
+    const refused = await f.apply(f.resolve, "resolve-old-cut");
+    expect(refused.status, await refused.clone().text()).toBe(422);
+    expect(ledgerState(f)).toEqual(before);
+    const synthesisId = "SYNTH-AFTER-GAP";
+    await f.publishClosing(undefined, synthesisId);
+    const refreshed = await f.apply(
+      {
+        ...f.resolve,
+        closing_synthesis: { ...f.resolve.closing_synthesis, synthesis_id: synthesisId },
+      },
+      "resolve-new-cut",
+    );
+    expect(refreshed.status, await refreshed.clone().text()).toBe(200);
+  }));
 
 test("a downstream projection failure rolls back the resolution envelope and all ledger settlement", () =>
   using(async (f) => {
