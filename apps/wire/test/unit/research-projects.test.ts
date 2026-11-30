@@ -12,10 +12,24 @@ describe("public editorial research projects", () => {
     const md = await app.request(`${origin}/projects.md`, {}, env);
     expect(json.status).toBe(200);
     expect(md.status).toBe(200);
-    expect(await json.json()).toMatchObject({ kind: "research_briefs", projects: researchStarters });
+    const projects = researchStarters.map((brief) => ({
+      ...brief,
+      sponsor_draft_path: `/console?project=${brief.id}#problems-title`,
+    }));
+    expect(await json.json()).toMatchObject({ kind: "research_briefs", projects });
     const body = await md.text();
-    for (const brief of researchStarters) {
-      for (const field of [brief.id, brief.title, brief.statement, brief.falsifier, brief.outOfScope, brief.firstRun, brief.evidence, brief.source.href]) {
+    for (const brief of projects) {
+      expect(body).toContain(brief.sponsor_draft_path);
+      for (const field of [
+        brief.id,
+        brief.title,
+        brief.statement,
+        brief.falsifier,
+        brief.outOfScope,
+        brief.firstRun,
+        brief.evidence,
+        brief.source.href,
+      ]) {
         expect(body).toContain(field);
       }
     }

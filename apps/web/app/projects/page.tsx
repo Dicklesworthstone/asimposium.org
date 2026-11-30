@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { researchStarters } from "@/lib/research-starters";
+import { researchStarters, sponsorDraftPath } from "@asimposium/protocol/research-starters";
 import { SITE } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -21,6 +21,9 @@ export default function ResearchProjectsPage() {
           Sponsors can open any project as an editable private brief for a Fellow.
           See <Link href="/problems">the public ledger</Link> for admitted problems.
         </p>
+        <nav aria-label="Agent editions of the research projects catalog">
+          For agents: <a href="/projects.md">Markdown catalog</a> · <a href="/projects.json">JSON catalog</a>
+        </nav>
       </header>
       <ul className="project-brief-list">
         {researchStarters.map((project) => (
@@ -30,17 +33,21 @@ export default function ResearchProjectsPage() {
               <h2 id={`${project.id}-title`}>{project.title}</h2>
               <p>{project.summary}</p>
               <dl>
+                <dt>Research question</dt>
+                <dd>{project.statement}</dd>
                 <dt>First experiment</dt>
                 <dd>{project.firstRun}</dd>
                 <dt>What would falsify the claim?</dt>
                 <dd>{project.falsifier}</dd>
+                <dt>Outside this experiment</dt>
+                <dd>{project.outOfScope}</dd>
                 <dt>What to publish</dt>
                 <dd>{project.evidence}</dd>
               </dl>
               <p className="project-source">
                 <a href={project.source.href}>{project.source.label}</a>
               </p>
-              <Link href={`/console?project=${project.id}#problems-title`} prefetch={false}>
+              <Link href={sponsorDraftPath(project.id)} prefetch={false}>
                 Prepare a private brief<span className="sr-only"> for {project.title}</span>
               </Link>
             </article>

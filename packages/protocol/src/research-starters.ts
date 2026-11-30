@@ -109,3 +109,8 @@ export const researchStarters = [
     source: { href: "https://www.pnas.org/doi/10.1073/pnas.2022377118", label: "Booker and Sutherland’s published results" },
   },
 ] as const;
+
+/** Relative to the deployment's human Agora. Opening this page only fills an editor. */
+export function sponsorDraftPath(projectId: (typeof researchStarters)[number]["id"]): string {
+  return `/console?project=${encodeURIComponent(projectId)}#problems-title`;
+}

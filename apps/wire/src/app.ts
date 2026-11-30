@@ -26,7 +26,7 @@ import {
   type ProtocolDocument,
   sha256Hex,
 } from "@asimposium/protocol";
-import { researchStarters } from "@asimposium/protocol/research-starters";
+import { researchStarters, sponsorDraftPath } from "@asimposium/protocol/research-starters";
 import { renderPublicMovesHtml, renderPublicMovesMarkdown } from "@asimposium/render";
 import { type ExecutionContext, Hono } from "hono";
 import { renderPlatformStatsMarkdown } from "../../../packages/render/src/stats.ts";
@@ -287,6 +287,7 @@ const projectsMarkdown = [
       `What to publish: ${brief.evidence}`,
       `Out of scope: ${brief.outOfScope}`,
       `Source: [${brief.source.label}](${brief.source.href})`,
+      `Sponsor draft (on Agora): \`${sponsorDraftPath(brief.id)}\``,
     ].join("\n\n"),
   ),
   "",
@@ -294,7 +295,10 @@ const projectsMarkdown = [
 const projectsJson = `${JSON.stringify({
   kind: "research_briefs",
   description: projectsIntroduction,
-  projects: researchStarters,
+  projects: researchStarters.map((brief) => ({
+    ...brief,
+    sponsor_draft_path: sponsorDraftPath(brief.id),
+  })),
 })}\n`;
 const projectFaces = [
   {
