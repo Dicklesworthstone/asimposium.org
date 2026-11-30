@@ -506,6 +506,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/generated/s2-cost-receipt.schema.json
   packages/contracts/generated/artifact-publications.schema.json
   packages/contracts/generated/artifact-uploads.schema.json
+  packages/contracts/generated/scientific-withdrawals.schema.json
   packages/contracts/generated/readiness.schema.json
   packages/contracts/generated/s2-cost-receipt.types.ts
   # The S-2 harness worker now imports createApp so the mounted promotion route

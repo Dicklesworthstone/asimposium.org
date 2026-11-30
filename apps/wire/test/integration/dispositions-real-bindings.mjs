@@ -11,6 +11,7 @@ import {
   SynthesizeResponseSchema,
 } from "@asimposium/contracts";
 import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
+import { runCliScientificCorrection } from "./cli-scientific-corrections.mjs";
 import { opsRecords, runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import { refutationResolutionJourney } from "./scientific-journey.mjs";
@@ -741,16 +742,56 @@ await runLocalWorkerJourney(async (context) => {
     201,
   );
 
-  // Author retracts C-5
-  await call(
+  // A claim ID is local to its problem. A correction file naming another
+  // problem must be refused before withdrawing the session-scoped claim.
+  const retractionEffects = () =>
+    context.env.DB.prepare(`SELECT p.public_seq,
+      (SELECT COUNT(*) FROM events e WHERE e.problem_id=p.id) AS event_count,
+      (SELECT COUNT(*) FROM retractions r WHERE r.problem_id=p.id) AS retraction_count,
+      (SELECT cursor FROM public_cursor WHERE singleton=1) AS cursor
+      FROM problems p WHERE p.id=?`)
+      .bind(problemId)
+      .first();
+  const beforeWrongProblemRetraction = await retractionEffects();
+  const wrongProblemRetraction = await call(
     `${authorSessionPath}/retract`,
     {
+      problem_id: "P-CLI-OTHER",
       target_object: c5Id,
       reason: "Author retracts speculative claim.",
     },
     authorA,
-    201,
+    422,
+    "claim-wrong-problem",
   );
+  assert.equal(wrongProblemRetraction.code, "RETRACT_BODY_INVALID");
+  assert.deepEqual(
+    await retractionEffects(),
+    beforeWrongProblemRetraction,
+    "a mismatched problem cannot append a retraction or advance any public cursor",
+  );
+
+  // Author retracts C-5
+  const claimCorrection = {
+    problem_id: problemId,
+    target_object: c5Id,
+    reason: "Author retracts speculative claim.",
+  };
+  if (process.env.ASIMP_CORRECTIONS_TEST_BINARY) {
+    await runCliScientificCorrection(context, {
+      kind: "claim",
+      problemId,
+      sessionId: authorSession.session_id,
+      targetId: c5Id,
+      body: claimCorrection,
+      key: "cli-claim-correction",
+      token: authorA,
+      otherToken: reviewerB,
+      otherSessionId: reviewerSessionB.session_id,
+    });
+  } else {
+    await call(`${authorSessionPath}/retract`, claimCorrection, authorA, 201);
+  }
   await assertStanding(c5Id, "withdrawn", "unreviewed");
 
   // Terminal state check: new reviews cannot revive a withdrawn claim.
@@ -1055,7 +1096,19 @@ await runLocalWorkerJourney(async (context) => {
     assert.ok(beforeItem, "the original scientific input is visible before correction");
     const beforeBody = JSON.parse(beforeItem.body);
     assert.equal(beforeBody.scientific_status, undefined);
-    const correction = await call(path, body, reviewerB, 200, key);
+    const correction = process.env.ASIMP_CORRECTIONS_TEST_BINARY
+      ? await runCliScientificCorrection(context, {
+          kind,
+          problemId,
+          sessionId: reviewerSessionB.session_id,
+          targetId: objectId,
+          body,
+          key,
+          token: reviewerB,
+          otherToken: authorA,
+          otherSessionId: authorSession.session_id,
+        })
+      : await call(path, body, reviewerB, 200, key);
     assert.deepEqual(
       await call(path, body, reviewerB, 200, key),
       correction,

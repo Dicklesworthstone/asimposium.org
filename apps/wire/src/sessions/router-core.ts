@@ -15417,6 +15417,26 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
     if (session instanceof Response) return session;
 
+    if (parsed.data.problem_id !== undefined && parsed.data.problem_id !== session.problem_id) {
+      return validatedProblem({
+        status: 422,
+        code: "RETRACT_BODY_INVALID",
+        title: "Retraction problem does not match the session",
+        detail: "The supplied problem_id must identify the owned session's problem.",
+        fixHint:
+          "Check the intended problem and claim against the session. Use a session on that problem and preserve its problem_id in the correction request.",
+        rule: "P10",
+        extensions: {
+          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          example: {
+            problem_id: session.problem_id,
+            target_object: "C-1",
+            reason: "Author self-correction: the boundary case invalidates the claimed result.",
+          },
+        },
+      });
+    }
+
     const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
     const decision = authorizeFellowWrite({
       effect: "promote",

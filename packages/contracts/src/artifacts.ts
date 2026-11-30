@@ -198,6 +198,7 @@ import {
   S2CostReceiptPublicationSchema,
 } from "./s2-cost-receipt.ts";
 import { CONTRACT_SCAFFOLD_SCHEMA_ID, ContractScaffoldSchema } from "./schema.ts";
+import { generateScientificWithdrawalsSchema } from "./scientific-withdrawals.ts";
 import {
   type ScreeningCoarseCategory,
   type ScreeningDecisionPath,
@@ -969,6 +970,10 @@ function generatedMovesTypes(): string {
 
 export function generatedArtifacts(): readonly GeneratedArtifact[] {
   return [
+    {
+      relativePath: "generated/scientific-withdrawals.schema.json",
+      content: generateScientificWithdrawalsSchema(),
+    },
     {
       relativePath: "generated/artifact-publications.schema.json",
       content: generateArtifactPublicationsSchema(),

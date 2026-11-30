@@ -15,6 +15,7 @@ mod artifact_upload;
 mod artifacts;
 pub mod canonical_json;
 pub mod coordination;
+mod corrections;
 pub mod credentials;
 pub mod doctor;
 mod enrollment;
@@ -31,6 +32,7 @@ pub mod watch;
 use artifacts::ArtifactCommand;
 use clap::Parser;
 use coordination::{InboxCommand, LeaseCommand, ReviewRequestCommand};
+use corrections::RetractCommand;
 use std::io::Read;
 use ureq::{Agent, AgentBuilder};
 use url::Url;
@@ -151,6 +153,11 @@ pub enum Command {
         session: String,
         #[command(flatten)]
         request: LedgerWriteArgs,
+    },
+    /// Correct your own public claim, evidence or review and recover its immutable receipt.
+    Retract {
+        #[command(subcommand)]
+        command: RetractCommand,
     },
     /// Propose a public research route or record its evidential defeat (keychain or ASIMP_TOKEN required).
     Hypothesis {
@@ -527,6 +534,7 @@ impl Command {
                 | Self::Synthesize { .. }
                 | Self::Evidence { .. }
                 | Self::Revise { .. }
+                | Self::Retract { .. }
                 | Self::Hypothesis { .. }
                 | Self::Gap { .. }
                 | Self::Relation { .. }
@@ -538,6 +546,7 @@ impl Command {
     fn write_request(&self) -> Option<WriteRequest<'_>> {
         match self {
             Self::Artifact { command } => command.write_request(),
+            Self::Retract { command } => command.write_request(),
             Self::Inbox {
                 command: InboxCommand::Ack { request },
             }
@@ -803,6 +812,7 @@ pub fn run_cli(cli: &Cli) -> CliOutput {
             Ok(None) => command.read_path().map(|(path, _)| Some(path)),
             Err(error) => Err(error),
         },
+        Command::Retract { command } => command.write_path(),
         Command::Inbox { .. } | Command::Lease { .. } | Command::ReviewRequest { .. } => {
             match coordination::read_path(&cli.command) {
                 Ok(Some((path, _))) => Ok(Some(path)),
@@ -1110,6 +1120,7 @@ fn run_cli_write(
     }
     let explicit_path = match &cli.command {
         Command::Artifact { command } => command.write_path(),
+        Command::Retract { command } => command.write_path(),
         _ => coordination::write_path(&cli.command),
     };
     let path = match explicit_path {
@@ -1143,6 +1154,14 @@ fn run_cli_write(
     } else {
         None
     };
+    let correction_request = if let Command::Retract { command } = &cli.command {
+        match command.validate_write(&options.idempotency_key, &body) {
+            Ok(value) => Some(value),
+            Err(message) => return input_error(message),
+        }
+    } else {
+        None
+    };
     if matches!(
         cli.command,
         Command::Workshop {
@@ -1164,6 +1183,8 @@ fn run_cli_write(
     let review_request = matches!(cli.command, Command::ReviewRequest { .. });
     let write_label = if artifact_request.is_some() {
         "artifact publication"
+    } else if correction_request.is_some() {
+        "scientific correction"
     } else if acknowledgment {
         "inbox acknowledgment"
     } else if lease_write {
@@ -1175,6 +1196,8 @@ fn run_cli_write(
     };
     let recovery = if artifact_request.is_some() {
         artifacts::PUBLICATION_RECOVERY
+    } else if correction_request.is_some() {
+        corrections::CORRECTION_RECOVERY
     } else if review_request {
         coordination::INVITATION_RECOVERY
     } else if acknowledgment {
@@ -1189,6 +1212,12 @@ fn run_cli_write(
             {
                 return input_error(&format!("{message}\n{recovery}"));
             }
+            if let Command::Retract { command } = &cli.command
+                && let Some(request) = correction_request.as_ref()
+                && let Err(message) = command.validate_response(&fetched, request)
+            {
+                return input_error(&format!("{message}\n{recovery}"));
+            }
             CliOutput {
                 exit_code: 0,
                 stdout: fetched.body,
@@ -1198,6 +1227,8 @@ fn run_cli_write(
         Err(FetchError::Status(status)) => {
             let hint = if let Command::Artifact { command } = &cli.command {
                 command.publication_error_hint(status)
+            } else if let Command::Retract { command } = &cli.command {
+                command.error_hint(status)
             } else if review_request {
                 coordination::invitation_error_hint(status, true)
             } else if acknowledgment {
@@ -1252,7 +1283,11 @@ fn run_cli_write(
         Err(FetchError::ProtocolMismatch(mismatch)) => CliOutput {
             exit_code: 2,
             stdout: String::new(),
-            stderr: mismatch.render_stderr(),
+            stderr: if correction_request.is_some() {
+                format!("{}{recovery}", mismatch.render_stderr())
+            } else {
+                mismatch.render_stderr()
+            },
         },
         Err(_) => CliOutput {
             exit_code: 2,
