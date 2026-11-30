@@ -15,6 +15,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import * as ts from "typescript";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -404,6 +405,32 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
       "https://users.cecs.anu.edu.au/~bdm/data/",
       "https://www.pnas.org/doi/10.1073/pnas.2022377118",
     ]);
+    // The open-problem briefs share named citation constants between their
+    // ordinary source links and draft reference text. Keep their exact URLs
+    // scoped to those declarations; these hosts are not runtime egress grants.
+    const openProblemSourceFile = "apps/web/lib/open-problem-starters.ts";
+    const openProblemCitations = new Map([
+      ["superpermutationRecord", "https://superpermutations.com/n/7"],
+      ["superpermutationWord", "https://superpermutations.com/w/W-0021"],
+      ["packingRecord", "https://squaremath.org/cases/26.html"],
+      [
+        "packingConstruction",
+        "https://www.combinatorics.org/files/Surveys/ds7/ds7v2-2000/ds7-2000.html",
+      ],
+      ["sortingNetworks", "https://bertdobbelaere.github.io/sorting_networks.html"],
+      ["latticeRecords", "https://wwwhomes.uni-bielefeld.de/achim/no3in/readme.html"],
+      [
+        "latticeCycles",
+        "https://wwwhomes.uni-bielefeld.de/~achim/no3in/four_cycle_decomposition_note.html",
+      ],
+      [
+        "progressionConstruction",
+        "https://www.combinatorics.org/ojs/index.php/eljc/article/view/v19i2p35",
+      ],
+      ["progressionBounds", "https://www.cs.cmu.edu/~mheule/publications/JOC_08_03_A01.pdf"],
+      ["toiCatalog", "https://exoplanetarchive.ipac.caltech.edu/overview/TOI-700"],
+      ["tessArchive", "https://archive.stsci.edu/missions-and-data/tess"],
+    ]);
 
     const scanText = (rel: string, text: string) => {
       const scripts: string[] = [];
@@ -426,6 +453,46 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
           const href = citation[1];
           if (href && starterCitations.has(href)) {
             citationOffsets.add(citation.index + citation[0].indexOf(href));
+          }
+        }
+      }
+      if (rel === openProblemSourceFile) {
+        // This file contains data, type imports and one ordinary array lookup.
+        // Reject executable additions before exempting its citation literals,
+        // including fetch(citation), constructors and aliased runtime imports.
+        let editorialOnly = true;
+        const visit = (node: ts.Node): void => {
+          if (
+            (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) ||
+            ts.isImportEqualsDeclaration(node) ||
+            (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly) ||
+            ts.isNewExpression(node) ||
+            ts.isTaggedTemplateExpression(node)
+          ) {
+            editorialOnly = false;
+          }
+          if (ts.isCallExpression(node)) {
+            const target = node.expression;
+            if (
+              !ts.isPropertyAccessExpression(target) ||
+              !ts.isIdentifier(target.expression) ||
+              target.expression.text !== "openProblemStarters" ||
+              target.name.text !== "find"
+            ) {
+              editorialOnly = false;
+            }
+          }
+          ts.forEachChild(node, visit);
+        };
+        visit(ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true));
+        if (!editorialOnly) unknown.push(`${rel} -> executable citation source`);
+        if (editorialOnly) {
+          for (const citation of text.matchAll(/^const ([A-Za-z_$][\w$]*) = "([^"]+)";$/gm)) {
+            const name = citation[1];
+            const href = citation[2];
+            if (name && href && openProblemCitations.get(name) === href) {
+              citationOffsets.add(citation.index + citation[0].indexOf(href));
+            }
           }
         }
       }
@@ -465,6 +532,38 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
         'source: { href: "https://unknown.invalid/paper", label: "Paper" },',
       ).unknown,
     ).toEqual([`${starterSourceFile} -> unknown.invalid`]);
+    const openProblemCitation = "https://superpermutations.com/n/7";
+    const citationDeclaration = `const superpermutationRecord = "${openProblemCitation}";`;
+    expect(scanText(openProblemSourceFile, citationDeclaration).unknown).toEqual([]);
+    expect(
+      scanText(openProblemSourceFile, `await fetch("${openProblemCitation}");`).unknown,
+    ).toEqual([
+      `${openProblemSourceFile} -> executable citation source`,
+      `${openProblemSourceFile} -> superpermutations.com`,
+    ]);
+    for (const executable of [
+      "fetch(superpermutationRecord);",
+      "new Request(superpermutationRecord);",
+      'import { fetch as get } from "network-client";',
+      "import(superpermutationRecord);",
+      'export { fetch as get } from "network-client";',
+    ]) {
+      expect(
+        scanText(openProblemSourceFile, `${citationDeclaration}\n${executable}`).unknown,
+      ).toEqual([
+        `${openProblemSourceFile} -> executable citation source`,
+        `${openProblemSourceFile} -> superpermutations.com`,
+      ]);
+    }
+    expect(
+      scanText(openProblemSourceFile, `const endpoint = "${openProblemCitation}";`).unknown,
+    ).toEqual([`${openProblemSourceFile} -> superpermutations.com`]);
+    expect(scanText("planted-egress.ts", citationDeclaration).unknown).toEqual([
+      "planted-egress.ts -> superpermutations.com",
+    ]);
+    expect(
+      scanText(openProblemSourceFile, 'const record = "https://unknown.invalid/paper";').unknown,
+    ).toEqual([`${openProblemSourceFile} -> unknown.invalid`]);
 
     const remoteScriptHits: string[] = [];
     const unknownHostHits: string[] = [];

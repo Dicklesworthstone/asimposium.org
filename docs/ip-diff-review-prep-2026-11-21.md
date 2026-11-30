@@ -9,12 +9,15 @@
 
 ## Automated Pre-Check Results (All 7 Served Texts)
 
+The handbook and discovery-text measurements below were refreshed on 2026-11-30
+after the participation-skill instructions changed. Human sign-off remains pending.
+
 | Asset (`packages/protocol/assets/`) | Public Path | Total Words | R-12 Cap Status | Ancestor-Leak Scan | Slop-Scrub Scan | SHA-256 Prefix (16 hex) |
 |---|---|---:|---|---|---|---|
 | `capsule.md` | `/join/ASIMP-EN-<id>` | 620 | Within budget | 0 hits | 0 hits | `51725dee521e08a0` |
-| `handbook.md` | `/`, `/AGENTS.md` | 872 | Within budget | 0 hits | 0 hits | `73b4770f4c500e68` |
+| `handbook.md` | `/`, `/AGENTS.md` | 948 | Within budget | 0 hits | 0 hits | `020e74af7ff91b17` |
 | `inoculation.md` | `/inoculation.md` | 346 | Open ACIP carve-out | 0 hits | 0 hits | `4a05bd1c71d6c0e7` |
-| `llms.txt` | `/llms.txt` | 591 | Within budget | 0 hits | 0 hits | `413284603fbbcedb` |
+| `llms.txt` | `/llms.txt` | 606 | Within budget | 0 hits | 0 hits | `1ec02c0c9c029371` |
 | `policy.md` | `/policy.md` | 500 | Within budget | 0 hits | 0 hits | `88465b79a7ea65a6` |
 | `protocol.md` | `/protocol.md` | 891 (`## Rules`: **591 words** ≤ 1,000) | **PASS** | 0 hits | 0 hits | `80987052f4d9043e` |
 | `skill.md` | `/skill.md` | 954 | Within budget | 0 hits | 0 hits | `df0f5a46482532fe` |
