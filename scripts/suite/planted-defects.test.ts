@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { checkPlants, classifyPlantRun, PLANTS } from "../planted-defects.mjs";
 
 // The planted-defect registry must stay applicable: every snippet matches its
@@ -67,6 +68,104 @@ test("every plant changes code and names an existing proof", () => {
     expect(existsSync(resolve(ROOT, target as string)), `${plant.id} -> ${target}`).toBe(true);
   }
 });
+
+test.each(["clean", "unavailable", "dirty"] as const)(
+  "runner requires a successful final Git check: %s",
+  (mode) => {
+    // This tiny process fixture tests orchestration only. Its actual Bun
+    // assertion detects the mutation; it is not a scientific/native proof.
+    const plant = PLANTS.find((item) => item.id === "honors-prefilter-admits-weaker-dispositions");
+    const realGit = Bun.which("git");
+    if (!plant || !realGit) throw new Error("Missing restoration fixture prerequisite");
+    const scratch = mkdtempSync(join(tmpdir(), "asimp-plant-restoration-"));
+    const worktree = join(scratch, "subject");
+    const bin = join(scratch, "bin");
+    const target = join(worktree, plant.file);
+    const proof = plant.command.at(-1);
+    if (!proof) throw new Error("Missing restoration fixture proof");
+    mkdirSync(dirname(target), { recursive: true });
+    mkdirSync(dirname(join(worktree, proof)), { recursive: true });
+    mkdirSync(bin);
+    const original = `${plant.find}\n`;
+    writeFileSync(target, original);
+    writeFileSync(join(worktree, "state.txt"), "original\n");
+    writeFileSync(
+      join(worktree, proof),
+      `import { expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+test("the orchestration fixture detects its changed source", () => {
+  const text = readFileSync(${JSON.stringify(target)}, "utf8");
+  if (text !== ${JSON.stringify(original)} && process.env.ASIMP_RESTORE_MODE === "dirty") {
+    writeFileSync(${JSON.stringify(join(worktree, "state.txt"))}, "changed\\n");
+  }
+  expect(text).toBe(${JSON.stringify(original)});
+});\n`,
+    );
+    const git = (args: readonly string[]) => {
+      const result = spawnSync(realGit, ["-C", worktree, ...args], { encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout;
+    };
+    git(["init", "--initial-branch=main"]);
+    git(["add", plant.file, proof, "state.txt"]);
+    git([
+      "-c",
+      "user.name=ASImposium fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-m",
+      "Seed isolated mutation fixture",
+    ]);
+    writeFileSync(
+      join(bin, "git"),
+      `#!/usr/bin/env bash
+set -eu
+if [[ "\${3:-}" == status ]]; then
+  if [[ -e "$ASIMP_STATUS_MARKER" && "$ASIMP_RESTORE_MODE" == unavailable ]]; then
+    printf 'fatal: injected final Git status failure\\n' >&2
+    exit 128
+  fi
+  : > "$ASIMP_STATUS_MARKER"
+fi
+exec "$ASIMP_REAL_GIT" "$@"
+`,
+      { mode: 0o700 },
+    );
+    const result = spawnSync(
+      process.execPath,
+      [join(ROOT, "scripts/planted-defects.mjs"), "--run", worktree, "--only", plant.id],
+      {
+        env: {
+          ...process.env,
+          PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}`,
+          ASIMP_REAL_GIT: realGit,
+          ASIMP_STATUS_MARKER: join(scratch, "status-called"),
+          ASIMP_RESTORE_MODE: mode,
+        },
+        encoding: "utf8",
+        timeout: 30_000,
+      },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.signal).toBeNull();
+    expect(result.stdout).toContain('"pass":true');
+    expect(result.stdout).toContain('"verdict":"caught"');
+    expect(result.status, result.stderr).toBe(mode === "clean" ? 0 : 1);
+    if (mode === "unavailable") {
+      expect(result.stderr).toContain("restore verification unavailable");
+    } else if (mode === "dirty") {
+      expect(result.stderr).toContain("restore failed");
+    }
+    expect(readFileSync(target, "utf8")).toBe(original);
+    expect(git(["status", "--porcelain", "--untracked-files=no"])).toBe(
+      mode === "dirty" ? " M state.txt\n" : "",
+    );
+  },
+  40_000,
+);
 
 test("only an assertion or test failure counts as caught", () => {
   const run = (status: number | null, output: string, signal: string | null = null) =>

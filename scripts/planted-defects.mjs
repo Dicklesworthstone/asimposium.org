@@ -15,7 +15,8 @@
  *       runner refuses a dirty tree and never creates or removes directories.
  *
  * Exit: 0 every plant caught; 1 a plant survived, was inconclusive (timeout,
- * kill, build error), had no passing control, or a restore failed; 2 usage.
+ * kill, build error), had no passing control, or a restore failed or could not
+ * be verified; 2 usage.
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -2291,6 +2292,10 @@ function run(worktree, only) {
     console.log(JSON.stringify({ plant: plant.id, bead: plant.bead, verdict, exit: run.status }));
   }
   const after = git(worktree, ["status", "--porcelain", "--untracked-files=no"]);
+  if (after.status !== 0) {
+    console.error("restore verification unavailable: git status failed");
+    return 1;
+  }
   if (after.stdout.trim() !== "") {
     console.error("restore failed: the worktree is dirty after the run");
     return 1;

@@ -112,6 +112,7 @@ function runGate(
     cargoMode?: string;
     cargoStatus?: number;
     customPath?: string;
+    helperEnv?: Readonly<Record<string, string>>;
   } = {},
 ): GateRun {
   closeSync(openSync(LOG, "w", 0o600));
@@ -120,6 +121,7 @@ function runGate(
   closeSync(openSync(resultPath, "w", 0o600));
   const envVars: Record<string, string> = {
     ...process.env,
+    ...options.helperEnv,
     PATH: options.customPath ?? `${BIN}${delimiter}${process.env.PATH ?? ""}`,
     ASIMPOSIUM_GATES_TEST_LOG: LOG,
     ASIMPOSIUM_GATES_TEST_CHECK_STATUS: String(options.checkStatus ?? 0),
@@ -131,7 +133,7 @@ function runGate(
     import { writeFileSync } from "node:fs";
     const child = spawnSync("bash", [${JSON.stringify(GATES)}, ...${JSON.stringify(args)}], {
       cwd: ${JSON.stringify(REPO_ROOT)},
-      env: ${JSON.stringify(envVars)},
+      env: process.env,
       encoding: "utf8",
       timeout: 30000,
       maxBuffer: 4 * 1024 * 1024,
@@ -147,9 +149,11 @@ function runGate(
     );
   `;
   const helper = spawnSync(process.execPath, ["-e", helperSource], {
+    env: envVars,
     encoding: "utf8",
     timeout: 45000,
   });
+  if (helper.error) throw helper.error;
   if (helper.status !== 0) {
     throw new Error(`helper failed: ${helper.stderr}`);
   }
@@ -255,7 +259,7 @@ test("corpus parity distinguishes operational fixtures and refuses missing expor
       renameSync(retained, file);
     }
   }
-  for (const name of ["problem-unrecognized-refusal.json", "problem-a1.json"]) {
+  for (const name of ["problem-unrecognized-refusal.json", "problem-a1.json", "problem-*.json"]) {
     const file = join(fixtures, name);
     writeFileSync(file, "{}\n");
     try {
@@ -266,9 +270,30 @@ test("corpus parity distinguishes operational fixtures and refuses missing expor
       renameSync(file, join(root, name));
     }
   }
+  const problemSource = join(source, "problem.ts");
+  renameSync(problemSource, join(root, "retained-problem.ts"));
+  writeFileSync(problemSource, "// No closed refusal-code arrays.\n");
+  const empty = run();
+  expect(empty.status).toBe(1);
+  expect(empty.stderr).toContain("contains no live refusal codes");
 }, 120_000);
 
 describe("cargo gate classification", () => {
+  test("large environment values stay out of the helper command argument", () => {
+    const run = runGate(["--cli"], {
+      helperEnv: {
+        ASIMP_LARGE_ENV_CONTROL_A: "a".repeat(96 * 1024),
+        ASIMP_LARGE_ENV_CONTROL_B: "b".repeat(96 * 1024),
+      },
+    });
+
+    expect(run.signal).toBeNull();
+    expect(run.status).toBe(0);
+    expect(run.stderr).toBe("");
+    expect(run.commands).toEqual(EXPECTED_CARGO_COMMANDS);
+    expect(run.stdout).toContain("=== all selected gates passed ===");
+  });
+
   test("shim exit 0: cargo gate passes", () => {
     const run = runGate(["--cli"], { cargoMode: "pass", cargoStatus: 0 });
 

@@ -38,25 +38,40 @@ RECORDED_DEBT="$(sed -n '/^const CORPUS_COVERAGE_DEBT/,/^]);/p' "${CORPUS_LEDGER
 # Extract codes only from the three closed code arrays. A whole-file grep for
 # indented uppercase strings would also match ProblemRuleSchema members (the
 # rule vocabulary grew onto its own lines), inventing phantom "codes".
-LIVE_CODES="$(awk '
+# Normalize the enum once. Forking tr/grep for every code and fixture made
+# this cheap preflight overrun its original process-test deadlines.
+LIVE_CODE_ROWS="$(LC_ALL=C awk '
   /^(export )?const (GENERAL_CONTRACT_PROBLEM_CODES|CONTRACT_PROBLEM_CODES|OPAQUE_PROBLEM_CODES) = \[/ {inarray=1; next}
   /^\] as const;/ {inarray=0}
-  inarray && /^  "[A-Z][A-Z0-9_]+",?$/ {gsub(/[",]/, ""); sub(/^[[:space:]]+/, ""); print}
+  inarray && /^  "[A-Z][A-Z0-9_]+",?$/ {
+    gsub(/[",]/, ""); sub(/^[[:space:]]+/, "")
+    slug=tolower($0); gsub(/_/, "-", slug)
+    printf "%s\t%s\n", $0, slug
+  }
 ' "${PROBLEM_SRC}" | LC_ALL=C sort -u)"
 
-while IFS= read -r code; do
-  slug="$(printf '%s' "${code}" | tr '[:upper:]_' '[:lower:]-')"
+if [[ -z "${LIVE_CODE_ROWS}" ]]; then
+  echo "corpus-drift: ${PROBLEM_SRC} contains no live refusal codes" >&2
+  exit 1
+fi
+
+# Newline boundaries and quoted patterns retain grep -qxF membership without
+# spawning a process for each lookup. Code/slug rows are ASCII enum members.
+LIVE_CODES=$'\n'
+DEBT_ROWS=$'\n'"${RECORDED_DEBT}"$'\n'
+while IFS=$'\t' read -r code slug; do
+  LIVE_CODES+="${code}"$'\n'
   if [[ ! -f "${VALID_DIR}/problem-${slug}.json" ]]; then
-    if LC_ALL=C grep -qxF "${slug}" <<<"${RECORDED_DEBT}"; then
+    if [[ "${DEBT_ROWS}" == *$'\n'"${slug}"$'\n'* ]]; then
       continue
     fi
     echo "corpus-drift: ${code} exists in the enum but ${VALID_DIR}/problem-${slug}.json is missing" >&2
     drift=1
   fi
-done <<<"${LIVE_CODES}"
+done <<<"${LIVE_CODE_ROWS}"
 
 while IFS= read -r fixture; do
-  base="$(basename "${fixture}")"
+  base="${fixture##*/}"
   [[ "${base}" == problem-*.json ]] || continue
   # The canonical corpus test validates these operational fixtures against
   # their own Zod schemas before excluding them from the refusal inventory.
@@ -69,7 +84,7 @@ while IFS= read -r fixture; do
   slug="${base#problem-}"
   slug="${slug%.json}"
   code="$(printf '%s' "${slug}" | tr '[:lower:]-' '[:upper:]_')"
-  if ! LC_ALL=C grep -qxF "${code}" <<<"${LIVE_CODES}"; then
+  if [[ "${LIVE_CODES}" != *$'\n'"${code}"$'\n'* ]]; then
     echo "corpus-drift: ${base} names no live code (${code} absent from ${PROBLEM_SRC})" >&2
     drift=1
   fi

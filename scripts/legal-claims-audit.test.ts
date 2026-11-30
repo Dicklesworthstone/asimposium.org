@@ -431,6 +431,24 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
       ["toiCatalog", "https://exoplanetarchive.ipac.caltech.edu/overview/TOI-700"],
       ["tessArchive", "https://archive.stsci.edu/missions-and-data/tess"],
     ]);
+    // This is the only executable helper reviewed for this otherwise static
+    // catalog. Compare parsed, printed code so comments and layout may change
+    // without granting arbitrary calls through a property named "find".
+    const editorialPrinter = ts.createPrinter({ removeComments: true });
+    const reviewedLookup = editorialPrinter
+      .printFile(
+        ts.createSourceFile(
+          "reviewed-lookup.ts",
+          `export function findOpenProblemStarter(value: string | readonly string[] | undefined) {
+            return typeof value === "string"
+              ? openProblemStarters.find((starter) => starter.id === value)
+              : undefined;
+          }`,
+          ts.ScriptTarget.Latest,
+          true,
+        ),
+      )
+      .trim();
 
     const scanText = (rel: string, text: string) => {
       const scripts: string[] = [];
@@ -457,34 +475,78 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
         }
       }
       if (rel === openProblemSourceFile) {
-        // This file contains data, type imports and one ordinary array lookup.
-        // Reject executable additions before exempting its citation literals,
-        // including fetch(citation), constructors and aliased runtime imports.
+        // Only data, type declarations/imports and the reviewed lookup belong
+        // here. Reject runtime additions before exempting citation literals.
         let editorialOnly = true;
+        const source = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
+        const catalogs = source.statements.flatMap((statement) =>
+          ts.isVariableStatement(statement)
+            ? [...statement.declarationList.declarations].filter(
+                (declaration) =>
+                  ts.isIdentifier(declaration.name) &&
+                  declaration.name.text === "openProblemStarters",
+              )
+            : [],
+        );
+        const [catalog] = catalogs;
+        let initializer = catalog?.initializer;
+        while (
+          initializer &&
+          (ts.isSatisfiesExpression(initializer) ||
+            ts.isAsExpression(initializer) ||
+            ts.isTypeAssertionExpression(initializer) ||
+            ts.isParenthesizedExpression(initializer))
+        ) {
+          initializer = initializer.expression;
+        }
+        const arrayCatalog =
+          catalogs.length === 1 &&
+          catalog !== undefined &&
+          (catalog.parent.flags & ts.NodeFlags.Const) !== 0 &&
+          initializer !== undefined &&
+          ts.isArrayLiteralExpression(initializer);
         const visit = (node: ts.Node): void => {
+          if (
+            arrayCatalog &&
+            ts.isFunctionDeclaration(node) &&
+            editorialPrinter.printNode(ts.EmitHint.Unspecified, node, source).trim() ===
+              reviewedLookup
+          ) {
+            return;
+          }
+          if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return;
           if (
             (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) ||
             ts.isImportEqualsDeclaration(node) ||
             (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly) ||
+            ts.isCallExpression(node) ||
+            ts.isFunctionLike(node) ||
             ts.isNewExpression(node) ||
-            ts.isTaggedTemplateExpression(node)
+            ts.isTaggedTemplateExpression(node) ||
+            ts.isDeleteExpression(node) ||
+            (ts.isBinaryExpression(node) &&
+              node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+              node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) ||
+            ts.isPostfixUnaryExpression(node) ||
+            (ts.isPrefixUnaryExpression(node) &&
+              (node.operator === ts.SyntaxKind.PlusPlusToken ||
+                node.operator === ts.SyntaxKind.MinusMinusToken))
           ) {
             editorialOnly = false;
           }
-          if (ts.isCallExpression(node)) {
-            const target = node.expression;
-            if (
-              !ts.isPropertyAccessExpression(target) ||
-              !ts.isIdentifier(target.expression) ||
-              target.expression.text !== "openProblemStarters" ||
-              target.name.text !== "find"
-            ) {
-              editorialOnly = false;
-            }
+          if (
+            node.parent === source &&
+            !ts.isImportDeclaration(node) &&
+            !(
+              ts.isVariableStatement(node) &&
+              (node.declarationList.flags & ts.NodeFlags.Const) !== 0
+            )
+          ) {
+            editorialOnly = false;
           }
           ts.forEachChild(node, visit);
         };
-        visit(ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true));
+        for (const statement of source.statements) visit(statement);
         if (!editorialOnly) unknown.push(`${rel} -> executable citation source`);
         if (editorialOnly) {
           for (const citation of text.matchAll(/^const ([A-Za-z_$][\w$]*) = "([^"]+)";$/gm)) {
@@ -543,7 +605,15 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
     ]);
     for (const executable of [
       "fetch(superpermutationRecord);",
+      "const openProblemStarters = [superpermutationRecord]; openProblemStarters.find(fetch);",
+      "const openProblemStarters = { find: fetch }; openProblemStarters.find(superpermutationRecord);",
+      "export function findOpenProblemStarter(value: string) { return openProblemStarters.find(fetch); }",
+      "openProblemStarters.find = fetch; openProblemStarters.find(superpermutationRecord);",
+      "const rebound = (openProblemStarters.find = fetch);",
+      "const callback = () => superpermutationRecord;",
+      "while (true) {}",
       "new Request(superpermutationRecord);",
+      "fetch`${superpermutationRecord}`;",
       'import { fetch as get } from "network-client";',
       "import(superpermutationRecord);",
       'export { fetch as get } from "network-client";',
@@ -555,6 +625,15 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
         `${openProblemSourceFile} -> superpermutations.com`,
       ]);
     }
+    expect(
+      scanText(
+        openProblemSourceFile,
+        `${citationDeclaration}\nconst openProblemStarters = { find: fetch };\n${reviewedLookup}`,
+      ).unknown,
+    ).toEqual([
+      `${openProblemSourceFile} -> executable citation source`,
+      `${openProblemSourceFile} -> superpermutations.com`,
+    ]);
     expect(
       scanText(openProblemSourceFile, `const endpoint = "${openProblemCitation}";`).unknown,
     ).toEqual([`${openProblemSourceFile} -> superpermutations.com`]);
