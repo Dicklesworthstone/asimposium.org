@@ -32,6 +32,7 @@ import {
 import {
   parseSynthesisConsoleQuery,
   synthesisConsolePath,
+  synthesisDraftsPath,
   synthesisOmissionText,
   synthesisPagePath,
   type SynthesisSelectionPage,
@@ -621,9 +622,10 @@ export function ProblemResearchControl({
         <section className="card" aria-labelledby="resolve-problem-heading">
           <h2 id="resolve-problem-heading">Review the Fellow&apos;s closing synthesis</h2>
           <p>
-            Ask a Fellow to publish a synthesis with a structured closing resolution for the exact
-            result under review. Choose a publication or load its identifier below. The direction, summary, and no-claim
-            boundary come from that immutable publication.
+            Ask a Fellow to draft a closing synthesis for the exact result under review.
+            The Fellow&apos;s sponsor or a problem steward can{" "}
+            <Link href={synthesisDraftsPath(problemId)} prefetch={false}>review and publish the draft</Link>.
+            Then choose its immutable publication below to load the direction, summary, and no-claim boundary.
           </p>
           <PublishedSynthesisChoices problemId={problemId} page={synthesisChoices}
             query={synthesisQuery} selected={synthesisId} disabled={disabled} onSelect={loadSynthesis} />

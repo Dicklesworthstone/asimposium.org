@@ -377,6 +377,7 @@ test("result review offers exact replacement selection alongside published closi
   const html = await render(publicationProblem, { claim: "C-3@2" });
   expect(html).toContain('name="closing_synthesis_id"');
   expect(html).toContain("Load the published closing synthesis");
+  expect(html).toContain("review and publish the draft");
   expect(html).toContain("immutable publication");
   expect(html).toContain("A preview is not a resolution receipt");
   expect(html).toContain("Famous-problem external-review requirements cannot be bypassed");

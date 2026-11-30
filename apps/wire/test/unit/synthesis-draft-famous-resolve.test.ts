@@ -1169,7 +1169,9 @@ test("Fable §6.2 & 2026-11-02: famous-problem resolve requires verified operato
     // 1. Missing external_expert_review_proof -> 422 PREMATURE_RESOLUTION
     const missingProof = await apply(baseResolve, "famous-missing-proof");
     expect(missingProof.status).toBe(422);
-    expect(((await missingProof.json()) as { code: string }).code).toBe("PREMATURE_RESOLUTION");
+    const refused = ProblemDocumentSchema.parse(await missingProof.json());
+    expect(refused.code).toBe("PREMATURE_RESOLUTION");
+    expect(refused.fix_hint).toContain("EER-");
 
     // 2. Bare caller-supplied prose -> 422 PREMATURE_RESOLUTION (still refused!)
     const bareProse = await apply(
@@ -1329,7 +1331,9 @@ test("non-famous problem still refuses unexpected external_expert_review_proof",
       "non-famous-extra-proof",
     );
     expect(res.status).toBe(422);
-    expect(((await res.json()) as { code: string }).code).toBe("PREMATURE_RESOLUTION");
+    const refused = ProblemDocumentSchema.parse(await res.json());
+    expect(refused.code).toBe("PREMATURE_RESOLUTION");
+    expect(refused.fix_hint).toContain("Remove external_expert_review_proof");
   } finally {
     f.sql.close();
   }

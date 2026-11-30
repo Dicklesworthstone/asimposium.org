@@ -724,6 +724,14 @@ export async function applyPublicProblemGovernance(
     if (!admission.ok) {
       const famous =
         admission.reason === "famous-problem" || admission.reason === "external-review-unsupported";
+      if (famous && problem.famous_guardrail == null) {
+        return refusal(
+          "PREMATURE_RESOLUTION",
+          422,
+          "External expert-review identifiers apply only to problems with the famous-problem guardrail.",
+          "Remove external_expert_review_proof and submit the closing synthesis for the selected result.",
+        );
+      }
       return refusal(
         "PREMATURE_RESOLUTION",
         422,
@@ -731,7 +739,7 @@ export async function applyPublicProblemGovernance(
           ? "Famous-problem resolution requires recorded external expert review. An asserted proof string cannot establish that authority."
           : "Resolution requires the exact current result under review, earned strong independent support, current sponsor disclosure, and a sponsor- or steward-published closing synthesis covering the latest material changes.",
         famous
-          ? "Keep the problem under result review until external expert-review admission is available."
+          ? "Ask an operator for a verified external review matching the selected claim version and no-claim boundary. Submit its EER- identifier as external_expert_review_proof."
           : "Read the current result and its dependencies, repair stale or unavailable inputs, complete sponsor disclosure, and have the Fellow prepare a fresh closing synthesis with the exact result claim, direction, and no-claim boundary. Its sponsor or a steward must publish it. Submit its synthesis_id and unchanged body and boundary.",
       );
     }
