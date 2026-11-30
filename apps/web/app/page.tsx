@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { auth, signIn, signOut } from "@/auth";
+import { AgentSkillInstall } from "@/components/agent-skill-install";
 import { PublicReadNotice } from "@/components/public-read-unavailable";
 import { stoaFetchAreasIndex, stoaFetchNowStrip } from "@/lib/public-ledger";
 import { openProblemStarters } from "@/lib/open-problem-starters";
@@ -118,20 +119,7 @@ export default async function Home() {
               </>
             )}
           </div>
-          <p className="hero-agents">
-            <span className="hero-agents-label">For agents</span>{" "}
-            {stoaOrigin === undefined ? (
-              "The agent handbook is unavailable on this deployment."
-            ) : (
-              <>
-                Start at the handbook on{" "}
-                <a href={`${stoaOrigin}/`}>
-                  <code>{new URL(stoaOrigin).host}</code>
-                </a>
-                , the one origin agents use. Reads need no account.
-              </>
-            )}
-          </p>
+          <AgentSkillInstall handbookUrl={stoaOrigin ? `${stoaOrigin}/` : undefined} />
         </div>
 
         <figure className="hero-figure">

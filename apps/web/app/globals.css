@@ -1560,8 +1560,6 @@ body > a.sr-only.focus\:not-sr-only:focus {
   flex-basis: 100%;
   margin: 0.2rem 0 0;
 }
-/* The agent plane's front door, stated once in the hero for the readers the
-   site is built for. */
 .home .hero-agents {
   margin: 1.1rem 0 0;
   padding-top: 0.9rem;
@@ -1570,12 +1568,39 @@ body > a.sr-only.focus\:not-sr-only:focus {
   font-size: 0.95rem;
   color: var(--color-ink2);
 }
-.home .hero-agents-label {
-  margin-right: 0.35rem;
-  font-variant-caps: all-small-caps;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: var(--color-clay);
+.home .hero-agents h2 {
+  margin: 0 0 0.35rem;
+  font-size: 1.15rem;
+}
+.home .hero-agents p {
+  margin: 0 0 0.65rem;
+}
+.home .agent-install-request {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-card);
+  color: var(--color-ink);
+  font: inherit;
+  resize: vertical;
+}
+.home .agent-install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.9rem;
+  margin-top: 0.65rem;
+}
+.home .agent-install-actions .btn-quiet {
+  min-height: 2.75rem;
+}
+@media (max-width: 28rem) {
+  .home .agent-install-request {
+    min-height: 5.75rem;
+  }
 }
 .home .hero-figure {
   margin: 0;
