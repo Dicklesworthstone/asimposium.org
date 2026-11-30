@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { HypothesesResponseSchema, PublicHypothesisSchema } from "@asimposium/contracts/hypotheses";
 import { LedgerMovesProvider } from "../../src/mega-commands/live-provider";
 
+import { firstClaimAdmission } from "../support/first-claim-board.ts";
+
 const hypothesisFace = HypothesesResponseSchema.parse(
   JSON.parse(
     readFileSync(
@@ -55,7 +57,11 @@ function fixture(
                     has_claims: options.hasClaims ? 1 : 0,
                   };
             },
-            all: async () => ({ results: [] }),
+            all: async () => ({
+              results: query.includes("problem.admitted")
+                ? [firstClaimAdmission(String(values[1]))]
+                : [],
+            }),
           };
         },
       };

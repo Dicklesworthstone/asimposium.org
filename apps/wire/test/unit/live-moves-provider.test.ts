@@ -24,6 +24,10 @@ import {
 } from "../../src/mega-commands/live-provider.ts";
 import { retryMoveFor } from "../../src/mega-commands/retry-moves.ts";
 import { sha256Hex } from "../../src/split/policy.ts";
+import {
+  FIRST_CLAIM_CONTENT_TABLES,
+  seedFirstClaimAdmission,
+} from "../support/first-claim-board.ts";
 
 const credential = {
   fellowId: "F-READER",
@@ -91,7 +95,8 @@ function fixture(problems = ["P-DEMO"]) {
     CREATE TABLE problem_memberships(problem_id TEXT, fellow_id TEXT, role TEXT);
     CREATE TABLE problem_stewards(problem_id TEXT, sponsor_id TEXT);
     CREATE TABLE content_controls(problem_id TEXT, target_ref TEXT, visibility TEXT, version INTEGER);
-    CREATE TABLE events(id TEXT, problem_id TEXT, object_id TEXT, object_kind TEXT, type TEXT, seq INTEGER, actor_fellow_id TEXT, writer_credential_id TEXT);
+    CREATE TABLE events(id TEXT, problem_id TEXT, object_id TEXT, object_kind TEXT, type TEXT, seq INTEGER, actor_fellow_id TEXT, writer_credential_id TEXT, object_version INTEGER, payload_sha256 TEXT);
+    ${FIRST_CLAIM_CONTENT_TABLES}
     CREATE TABLE reviews(problem_id TEXT, review_id TEXT, source_event_id TEXT, source_seq INTEGER, reviewer_fellow_id TEXT, target_claim_id TEXT, target_version INTEGER);`);
   for (const problem of problems) {
     sqlite
@@ -397,9 +402,7 @@ test("central observer authority feeds evidence and dead-end work into next and 
     f.sqlite.exec("UPDATE problem_memberships SET role='observer'");
     // The real dead-end selector now requires an actual assertion plateau;
     // role permission alone cannot invent a scientific need.
-    f.sqlite.exec(`ALTER TABLE events ADD COLUMN object_version INTEGER;
-      ALTER TABLE events ADD COLUMN payload_sha256 TEXT;
-      CREATE TABLE event_content(event_id TEXT, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT);`);
+
     const claimPayload = JSON.stringify({ claim_id: "C-1", statement: "A recorded claim." });
     const claimDigest = await sha256Hex(claimPayload);
     f.sqlite
@@ -553,7 +556,8 @@ test("queue failures return a coarse unavailable result without private exceptio
 test("independent selectors overlap in bounded waves while source order decides ties and duplicates", async () => {
   const f = fixture();
   try {
-    f.sqlite.exec("UPDATE problems SET public_seq=0");
+    seedFirstClaimAdmission(f.sqlite, "P-DEMO");
+    f.sqlite.exec("UPDATE problems SET public_seq=1");
     const run = async (reverse: boolean, fail: boolean) => {
       let active = 0,
         peak = 0,
@@ -961,18 +965,41 @@ test("no assignments performs no SQL and does not pretend the engine is uninstal
 test("an empty active board gives a workshop-first claim move without scanning the review queue", async () => {
   const f = fixture();
   try {
-    f.sqlite.exec("UPDATE problems SET public_seq=0");
+    seedFirstClaimAdmission(f.sqlite, "P-DEMO");
+    f.sqlite.exec("UPDATE problems SET public_seq=1");
     const result = await new LedgerMovesProvider(f.dependencies).nextMoves(next(f.db));
     assert.equal(result.primaryMove?.move, "state-claim");
     assert.equal(f.queueReads(), 0);
     assert.deepEqual(result.primaryMove?.refs, ["P-DEMO"]);
     assert.match(JSON.stringify(result.primaryMove?.contract), /workshop_first/);
-    assert.match(JSON.stringify(result.primaryMove?.contract), /captured_cursor":0/);
-    assert.match(JSON.stringify(result.primaryMove?.contract), /statements\/1.md\?through=0/);
+    assert.match(JSON.stringify(result.primaryMove?.contract), /captured_cursor":1/);
+    assert.match(JSON.stringify(result.primaryMove?.contract), /statements\/1.md\?through=1/);
   } finally {
     f.sqlite.close();
   }
 });
+for (const invalidation of [
+  "UPDATE event_content SET redacted_at='2026-09-08'",
+  "UPDATE event_content SET payload_json='{}'",
+  "UPDATE problems SET current_statement_version=2",
+  "INSERT INTO content_controls VALUES ('P-DEMO','#1','hidden',1)",
+]) {
+  test(`a first claim requires an available current statement: ${invalidation}`, async () => {
+    const f = fixture();
+    try {
+      seedFirstClaimAdmission(f.sqlite, "P-DEMO");
+      f.sqlite.exec("UPDATE problems SET public_seq=1");
+      f.sqlite.exec(invalidation);
+      const result = await new LedgerMovesProvider(f.dependencies).nextMoves(next(f.db));
+      assert.equal(result.primaryMove, null);
+      assert.deepEqual(result.alternatives, []);
+      assert.equal(result.degradedReason, "MOVES_PARTIAL");
+      assert.equal(f.queueReads(), 0);
+    } finally {
+      f.sqlite.close();
+    }
+  });
+}
 test("an old published claim, even without its content, prevents inventing an empty board", async () => {
   const f = fixture();
   try {
@@ -1058,7 +1085,9 @@ test("next and triage select statement review for review-only observers while th
 test("triage selects a first claim when assigned boards have no existing review need", async () => {
   const f = fixture(["P-AAA", "P-BBB"]);
   try {
-    f.sqlite.exec("UPDATE problems SET public_seq=0");
+    seedFirstClaimAdmission(f.sqlite, "P-AAA");
+    seedFirstClaimAdmission(f.sqlite, "P-BBB");
+    f.sqlite.exec("UPDATE problems SET public_seq=1");
     const result = await new LedgerMovesProvider(f.dependencies).triageMove({
       db: f.db,
       credential,
@@ -1075,7 +1104,8 @@ test("triage selects a first claim when assigned boards have no existing review 
 test("triage prioritizes an existing independent check over opening another board", async () => {
   const f = fixture(["P-AAA", "P-BBB"]);
   try {
-    f.sqlite.exec("UPDATE problems SET public_seq=0 WHERE id='P-AAA'");
+    seedFirstClaimAdmission(f.sqlite, "P-AAA");
+    f.sqlite.exec("UPDATE problems SET public_seq=1 WHERE id='P-AAA'");
     const result = await new LedgerMovesProvider(f.dependencies).triageMove({
       db: f.db,
       credential,

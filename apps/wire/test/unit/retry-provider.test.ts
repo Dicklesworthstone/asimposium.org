@@ -23,6 +23,11 @@ import { retryMoveFor } from "../../src/mega-commands/retry-moves.ts";
 // Actual provider, ranking helpers and SQLite membership/history/usage queries.
 // Authorization decisions and scientific source outputs are explicit fixtures;
 // these are not full enrollment, evaluator, route or migration-lineage tests.
+import {
+  FIRST_CLAIM_CONTENT_TABLES,
+  seedFirstClaimAdmission,
+} from "../support/first-claim-board.ts";
+
 const plainMove = (move: NextMoveCandidate["move"], problem = "P-DEMO"): NextMoveCandidate => ({
   move,
   refs: [problem, move === "close-gap" ? "G-2" : "C-1@1"],
@@ -37,7 +42,8 @@ function fixture() {
     CREATE TABLE problem_stewards(problem_id TEXT, sponsor_id TEXT);
     CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,visibility TEXT,version INTEGER);
     CREATE TABLE events(id TEXT,problem_id TEXT,seq INTEGER,type TEXT,object_kind TEXT,object_id TEXT,
-      actor_fellow_id TEXT,writer_credential_id TEXT);
+      actor_fellow_id TEXT,writer_credential_id TEXT,object_version INTEGER,payload_sha256 TEXT);
+    ${FIRST_CLAIM_CONTENT_TABLES}
     CREATE TABLE reviews(target_claim_id TEXT,target_version INTEGER,source_event_id TEXT,problem_id TEXT,
       review_id TEXT,source_seq INTEGER,reviewer_fellow_id TEXT);`);
   const queries: string[] = [];
@@ -142,8 +148,11 @@ function fixture() {
     sql.query("INSERT INTO problem_memberships VALUES(?,'F-VIEWER',?)").run(id, role);
     if (claims)
       sql
-        .query("INSERT INTO events VALUES(?,?,1,'claim.created','claim','C-1','F-AUTHOR',NULL)")
+        .query(
+          "INSERT INTO events (id,problem_id,seq,type,object_kind,object_id,actor_fellow_id,writer_credential_id) VALUES(?,?,1,'claim.created','claim','C-1','F-AUTHOR',NULL)",
+        )
         .run(`claim-${id}`, id);
+    else seedFirstClaimAdmission(sql, id);
   }
   function review(problem = "P-DEMO", n = 1) {
     queue.push({
@@ -309,7 +318,7 @@ test("grant-wide recorded usage prevents retry selection after another problem s
     f.problem();
     Object.assign(f.credential, { grantedResources: { eventBudget: 1 } });
     f.sql.exec(
-      `INSERT INTO events VALUES('spent','P-OTHER',1,'claim.created','claim','C-1','F-VIEWER','${f.credential.credentialId}')`,
+      `INSERT INTO events (id,problem_id,seq,type,object_kind,object_id,actor_fellow_id,writer_credential_id) VALUES('spent','P-OTHER',1,'claim.created','claim','C-1','F-VIEWER','${f.credential.credentialId}')`,
     );
     await f.next();
     assert.equal(f.retryReads.length, 0);

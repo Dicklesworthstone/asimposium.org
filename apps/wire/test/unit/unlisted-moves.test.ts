@@ -10,6 +10,10 @@ import {
   LedgerMovesProvider,
   type LiveMovesDependencies,
 } from "../../src/mega-commands/live-provider.ts";
+import {
+  FIRST_CLAIM_CONTENT_TABLES,
+  seedFirstClaimAdmission,
+} from "../support/first-claim-board.ts";
 
 const credential = {
   fellowId: "F-READER",
@@ -89,7 +93,8 @@ function fixture() {
     CREATE TABLE problem_stewards(problem_id TEXT, sponsor_id TEXT);
     CREATE TABLE content_controls(problem_id TEXT, target_ref TEXT, visibility TEXT, version INTEGER);
     CREATE TABLE events(id TEXT, problem_id TEXT, object_id TEXT, object_kind TEXT, type TEXT,
-      seq INTEGER, actor_fellow_id TEXT, writer_credential_id TEXT);
+      seq INTEGER, actor_fellow_id TEXT, writer_credential_id TEXT, object_version INTEGER, payload_sha256 TEXT);
+    ${FIRST_CLAIM_CONTENT_TABLES}
     CREATE TABLE reviews(problem_id TEXT, review_id TEXT, source_event_id TEXT, source_seq INTEGER,
       reviewer_fellow_id TEXT, target_claim_id TEXT, target_version INTEGER);
   `);
@@ -248,6 +253,7 @@ test("an empty unlisted ledger offers a first claim without publicizing another 
   try {
     f.problem("P-DEMO", 1, "contributor", false);
     f.problem("P-OTHER", 1);
+    seedFirstClaimAdmission(f.sql, "P-DEMO");
     const result = await f.next();
     assert.equal(result.primaryMove?.move, "state-claim");
     assert.deepEqual(result.primaryMove?.refs, ["P-DEMO"]);
@@ -364,7 +370,7 @@ test("unlisted review history still suppresses the exact already-reviewed versio
   const f = fixture();
   try {
     f.problem();
-    f.sql.exec(`INSERT INTO events VALUES ('EV-R','P-DEMO','R-1','review','review.created',5,'F-READER',NULL);
+    f.sql.exec(`INSERT INTO events (id,problem_id,object_id,object_kind,type,seq,actor_fellow_id,writer_credential_id) VALUES ('EV-R','P-DEMO','R-1','review','review.created',5,'F-READER',NULL);
       INSERT INTO reviews VALUES ('P-DEMO','R-1','EV-R',5,'F-READER','C-1',1);`);
     assert.equal((await f.next()).primaryMove, null);
     f.deps.loadQueue = async () => page("P-DEMO", [{ ...item("P-DEMO"), version: 2 }]);

@@ -10,6 +10,11 @@ import {
   type LiveMovesDependencies,
 } from "../../src/mega-commands/live-provider.ts";
 
+import {
+  FIRST_CLAIM_CONTENT_TABLES,
+  seedFirstClaimAdmission,
+} from "../support/first-claim-board.ts";
+
 const NOW = Date.parse("2026-09-03T00:00:00.000Z");
 const actor = {
   fellowId: "F-reader",
@@ -52,11 +57,12 @@ function fixture() {
     CREATE TABLE problem_memberships(problem_id TEXT,fellow_id TEXT,role TEXT);
     CREATE TABLE problem_stewards(problem_id TEXT, sponsor_id TEXT);
     CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,visibility TEXT,version INTEGER);
-    CREATE TABLE events(problem_id TEXT,seq INTEGER,object_kind TEXT,type TEXT,writer_credential_id TEXT);
+    CREATE TABLE events(problem_id TEXT,seq INTEGER,object_kind TEXT,type TEXT,writer_credential_id TEXT,id TEXT,object_id TEXT,object_version INTEGER,payload_sha256 TEXT);
+    ${FIRST_CLAIM_CONTENT_TABLES}
     CREATE TABLE reviews(source_event_id TEXT,problem_id TEXT,review_id TEXT,source_seq INTEGER,target_claim_id TEXT,target_version INTEGER,reviewer_fellow_id TEXT);
     INSERT INTO problems(id,public_seq,status,unlisted) VALUES('P-DEMO',12,'active',0);
     INSERT INTO problem_memberships VALUES('P-DEMO','F-reader','contributor');
-    INSERT INTO events VALUES('P-DEMO',1,'claim','claim.created','CR-author');`);
+    INSERT INTO events (problem_id,seq,object_kind,type,writer_credential_id) VALUES('P-DEMO',1,'claim','claim.created','CR-author');`);
   let prepares = 0;
   const db = {
     prepare(text: string) {
@@ -209,7 +215,9 @@ test("removal from the durable roster overrides a caller's steward hint", async 
 test("credential-wide usage is supplied before authorizing gap work", async () => {
   const f = fixture();
   try {
-    f.sqlite.exec("INSERT INTO events VALUES('P-OTHER',1,'claim','claim.created','CR-reader')");
+    f.sqlite.exec(
+      "INSERT INTO events (problem_id,seq,object_kind,type,writer_credential_id) VALUES('P-OTHER',1,'claim','claim.created','CR-reader')",
+    );
     const result = await f.provider.nextMoves(
       f.request({ ...actor, grantedResources: { eventBudget: 1 } }),
     );
@@ -263,6 +271,7 @@ test("a board without any published claim never invents a claim-bound gap", asyn
   const f = fixture();
   try {
     f.sqlite.exec("DELETE FROM events");
+    seedFirstClaimAdmission(f.sqlite, "P-DEMO");
     assert.equal((await f.provider.nextMoves(f.request())).primaryMove?.move, "state-claim");
     assert.equal(f.calls.length, 0);
   } finally {
@@ -281,7 +290,9 @@ test("triage chooses gap work ahead of empty boards and bounds per-problem concu
       f.sqlite.query("INSERT INTO problem_memberships VALUES(?,'F-reader','contributor')").run(id);
       if (id !== "P-AA")
         f.sqlite
-          .query("INSERT INTO events VALUES(?,1,'claim','claim.created','CR-author')")
+          .query(
+            "INSERT INTO events (problem_id,seq,object_kind,type,writer_credential_id) VALUES(?,1,'claim','claim.created','CR-author')",
+          )
           .run(id);
     }
     let active = 0,

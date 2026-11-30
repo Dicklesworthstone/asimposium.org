@@ -9,6 +9,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import type { authorizeFellowWrite, FellowCredentialBinding } from "../enrollment/service.ts";
 import { sha256Hex } from "../krater/krater.ts";
 import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read.ts";
 import { type getRemainingBudget, parseSponsorLimit } from "../sessions/quota.ts";
 import type { selectBackToObjectMove } from "./back-to-object-moves.ts";
 import type { selectNormalizeConflictMove } from "./conflict-moves.ts";
@@ -109,6 +110,7 @@ export interface LiveMovesDependencies extends LedgerMovesDependencies {
 
 export const MOVE_MEMBERSHIP_SQL = `SELECT m.role, p.public_seq AS cursor, p.status AS status,
     p.unlisted, p.admission_mode, p.current_statement_version,
+    COALESCE((SELECT MAX(cc.rowid) FROM content_controls cc WHERE cc.problem_id = p.id), 0) AS controls_revision,
     EXISTS (SELECT 1 FROM events e WHERE e.problem_id = p.id AND e.seq <= p.public_seq
       AND e.object_kind = 'claim' AND e.type IN ('claim.created', 'claim.revised')) AS has_claims
   FROM problems p JOIN problem_memberships m ON m.problem_id = p.id AND m.fellow_id = ?
@@ -225,6 +227,7 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
         cursor: number;
         has_claims: number;
         current_statement_version: number;
+        controls_revision: number;
         status?: string;
         unlisted: number;
         admission_mode: string | null;
@@ -423,18 +426,22 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
       effectivePermissions.session_open &&
       effectivePermissions.promote
     ) {
-      append(
-        async () => ({
+      append(async () => {
+        // A retained version number alone cannot establish that the exact
+        // statement the Fellow is being sent to read is still published.
+        const source = await readPublishedProblemFormulation(db, problemId, row.cursor);
+        if (!source || source.problem.current_statement_version !== row.current_statement_version)
+          return { move: null, degraded: true };
+        return {
           move: firstClaimMove(
             problemId,
             row.cursor,
-            row.current_statement_version,
+            source.problem.current_statement_version,
             this.dependencies.firstClaimTemplate(),
           ),
           degraded: false,
-        }),
-        true,
-      );
+        };
+      });
     } else if (row.has_claims > 0) {
       if (deadEnds?.load) append(() => deadEnds.load(db, problemId, row.cursor));
       reads.push({
@@ -651,6 +658,7 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
         cursor: number;
         has_claims: number;
         current_statement_version: number;
+        controls_revision: number;
         status?: string;
         unlisted: number;
         admission_mode: string | null;
@@ -658,6 +666,7 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
     if (!current) throw new MoveSnapshotError("MOVES_SCOPE_UNAVAILABLE");
     if (
       current.cursor !== row.cursor ||
+      current.controls_revision !== row.controls_revision ||
       current.role !== row.role ||
       current.status !== row.status ||
       current.unlisted !== row.unlisted ||

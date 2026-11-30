@@ -341,6 +341,7 @@ test("ordinary next also refuses an append during selection without a caller cur
 
 for (const [change, reason] of [
   ["UPDATE problems SET public_seq=51 WHERE id='P-DEMO'", "MOVES_CURSOR_CHANGED"],
+  ["INSERT INTO content_controls VALUES ('P-DEMO','C-1@1','hidden',1)", "MOVES_CURSOR_CHANGED"],
   [
     "UPDATE problem_memberships SET fellow_id='F-other' WHERE problem_id='P-DEMO'",
     "MOVES_SCOPE_UNAVAILABLE",
