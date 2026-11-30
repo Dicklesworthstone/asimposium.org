@@ -104,7 +104,7 @@ export default async function ProblemsPage({
               </p>
               {after === undefined ? (
                 <>
-                  <p>Pick a research brief with a first experiment and evidence you can check.</p>
+                  <p>You can start from an open research brief with a public baseline and a first experiment.</p>
                   <p>
                     <Link className="btn-console" href="/projects">
                       Explore research projects

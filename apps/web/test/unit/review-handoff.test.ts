@@ -32,7 +32,7 @@ describe("exact claim review navigation", () => {
       reviewContext: source,
       fellowCursor: "older-fellows",
       workshopAfter: { fellow_id: "fellow-01JXYZ", problem_id: "P-7KQZ" },
-      workshopsAnchor: true,
+      anchor: "workshops-title",
     }), "https://asimposium.org");
     expect(reviewHandoffFromQuery(Object.fromEntries(page.searchParams))).toEqual(source);
     expect(page.searchParams.get("fellow_cursor")).toBe("older-fellows");

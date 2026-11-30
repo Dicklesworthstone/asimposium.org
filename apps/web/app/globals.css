@@ -3488,6 +3488,19 @@ body > a.sr-only.focus\:not-sr-only:focus {
 .landing.projects-page > .projects-head {
   margin-bottom: 1.25rem;
 }
+.landing .project-jump {
+  margin-block: 0.75rem 1.25rem;
+}
+.project-jump ul {
+  columns: 18rem;
+  column-gap: 2rem;
+  margin-block: 0.65rem 0.25rem;
+  padding-inline-start: 1.35rem;
+}
+.project-jump li {
+  break-inside: avoid;
+  margin-block-end: 0.35rem;
+}
 .project-preview-list,
 .project-brief-list {
   display: grid;
@@ -3519,7 +3532,8 @@ body > a.sr-only.focus\:not-sr-only:focus {
   font-weight: 600;
 }
 .landing .project-preview-list h3,
-.landing .project-brief h2 {
+.landing .project-brief h2,
+.landing .project-brief h3 {
   margin: 0 0 0.55rem;
   padding: 0;
   border: 0;

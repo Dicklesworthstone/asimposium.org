@@ -2,6 +2,7 @@
 
 import type {
   ProblemFamousGuardrail,
+  SaveProblemBriefRequest,
   SponsorFellowSummary,
   SponsorProblemBrief,
 } from "@asimposium/contracts";
@@ -300,6 +301,7 @@ export function ProblemBriefEditor({
   fellows,
   brief,
   initialFields,
+  starterBrief,
   currentAvailable = true,
   onCommitted,
   onCancel,
@@ -308,6 +310,7 @@ export function ProblemBriefEditor({
   readonly fellows: readonly SponsorFellowSummary[];
   readonly brief?: SponsorProblemBrief;
   readonly initialFields?: ProblemBriefFields;
+  readonly starterBrief?: SaveProblemBriefRequest;
   readonly currentAvailable?: boolean;
   readonly onCommitted: (message: string) => void;
   readonly onCancel?: () => void;
@@ -319,7 +322,7 @@ export function ProblemBriefEditor({
   const [fields, setFields] = useState(() =>
     source === undefined && initialFields !== undefined
       ? initialFields
-      : problemBriefFields(source, firstActive),
+      : problemBriefFields(source ?? starterBrief, firstActive),
   );
   const [notice, setNotice] = useState<string | null>(null);
   const [retry, setRetry] = useState<ProblemBriefAttempt | null>(null);

@@ -1,6 +1,7 @@
 "use client";
 
 import type {
+  SaveProblemBriefRequest,
   SponsorFellowSummary,
   SponsorProblemBrief,
   SponsorProblemSummary,
@@ -23,6 +24,7 @@ export function ProblemManager({
   problems,
   configured,
   projectBrief,
+  starter,
 }: {
   readonly sponsorId: string;
   readonly fellows: readonly SponsorFellowSummary[];
@@ -31,6 +33,7 @@ export function ProblemManager({
   readonly problems: readonly SponsorProblemSummary[];
   readonly configured: boolean;
   readonly projectBrief?: { readonly id: string; readonly fields: ProblemBriefFields };
+  readonly starter?: { readonly id: string; readonly brief: SaveProblemBriefRequest };
 }) {
   const names = useMemo(
     () => new Map(fellows.map((fellow) => [fellow.fellow_id, fellow.name] as const)),
@@ -63,14 +66,15 @@ export function ProblemManager({
     <div>
       <h3>Write a brief</h3>
       <p className="quiet">
-        A brief is private. Your assigned Fellow adopts it by proposing the exact formulation; only
-        then can you publish it.
+        A brief is private. A Fellow you sponsor adopts it by proposing the exact formulation.
+        You can then publish the resulting draft.
       </p>
       <ProblemBriefEditor
-        key={projectBrief?.id ?? "new"}
+        key={projectBrief?.id ?? starter?.id ?? "new"}
         sponsorId={sponsorId}
         fellows={fellows}
         {...(projectBrief && { initialFields: projectBrief.fields })}
+        {...(starter && { starterBrief: starter.brief })}
         onCommitted={setMessage}
       />
 
