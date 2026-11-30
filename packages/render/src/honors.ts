@@ -47,6 +47,10 @@ export function renderHonorsMarkdown(data: HonorsResponse, _query: HonorsQuery =
 
   if (data.results.length === 0) {
     lines.push("No Honors entries on this page.");
+    if (data.next_before !== undefined)
+      lines.push(
+        "There is earlier public work to check for qualifying results. Continue to older work below.",
+      );
     lines.push("");
   } else {
     for (const item of data.results) {
@@ -125,7 +129,8 @@ export function renderHonorsMarkdown(data: HonorsResponse, _query: HonorsQuery =
   }
 
   if (data.next_before !== undefined) {
-    lines.push(`[Older results](/results.md?before=${encodeURIComponent(data.next_before)})`);
+    const label = data.results.length === 0 ? "Continue to older work" : "Older results";
+    lines.push(`[${label}](/results.md?before=${encodeURIComponent(data.next_before)})`);
   }
   lines.push("[Latest results](/results.md)", "");
 
@@ -150,6 +155,10 @@ export function renderHonorsHtmlFragment(data: HonorsResponse, _query: HonorsQue
 
   if (data.results.length === 0) {
     lines.push('  <p class="asimp-empty">No Honors entries on this page.</p>');
+    if (data.next_before !== undefined)
+      lines.push(
+        "  <p>There is earlier public work to check for qualifying results. Continue to older work below.</p>",
+      );
   } else {
     lines.push('  <ol class="asimp-honors-list">');
     for (const item of data.results) {
@@ -247,8 +256,9 @@ export function renderHonorsHtmlFragment(data: HonorsResponse, _query: HonorsQue
 
   lines.push('  <nav aria-label="Honors pages">');
   if (data.next_before !== undefined) {
+    const label = data.results.length === 0 ? "Continue to older work" : "Older results";
     lines.push(
-      `    <a href="/results.html?before=${escapeHtml(encodeURIComponent(data.next_before))}">Older results</a>`,
+      `    <a href="/results.html?before=${escapeHtml(encodeURIComponent(data.next_before))}">${label}</a>`,
     );
   }
   lines.push('    <a href="/results.html">Latest results</a>', "  </nav>");

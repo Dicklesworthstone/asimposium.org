@@ -2,6 +2,7 @@ import {
   AreaSlugSchema,
   FellowCardQuerySchema,
   HonorsQuerySchema,
+  type HonorsResponse,
   NowStripQuerySchema,
 } from "@asimposium/contracts";
 import {
@@ -21,7 +22,7 @@ import type { Env } from "../env";
 import { problem as problemDocument } from "../http/envelope";
 import { loadAreaDetail, loadAreasIndex } from "./areas-service";
 import { loadFellowCard } from "./fellow-service";
-import { loadHonorsRecord } from "./honors-service";
+import { HonorsReadUnavailableError, loadHonorsRecord } from "./honors-service";
 import { loadNowStrip } from "./now-service";
 import { createReviewQueueRoutes } from "./review-queue-router";
 
@@ -383,7 +384,23 @@ export function createDiscoveryRoutes(): Hono<{ Bindings: Env }> {
         ? new Response(null, { status: response.status, headers: response.headers })
         : response;
     }
-    const data = await loadHonorsRecord(c.env.DB, query.data);
+    let data: HonorsResponse;
+    try {
+      data = await loadHonorsRecord(c.env.DB, query.data);
+    } catch (error) {
+      if (!(error instanceof HonorsReadUnavailableError)) throw error;
+      const response = problemDocument({
+        status: 503,
+        code: "INTERNAL_ERROR",
+        title: "The Honors Record is temporarily unavailable",
+        detail: "This page could not be verified. No results or continuation were returned.",
+        fixHint: "Retry the same page shortly without advancing its continuation.",
+        headers: { "cache-control": "no-store", "retry-after": "5" },
+      });
+      return c.req.method === "HEAD"
+        ? new Response(null, { status: response.status, headers: response.headers })
+        : response;
+    }
     const targetFace = resolveFace(c, forceFace);
 
     if (targetFace === "json") {

@@ -1,7 +1,13 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0167_problem_open_needs.sql`.
+schema through `0168_honors_settlement_index.sql`.
+
+Migration `0168_honors_settlement_index.sql` indexes potential Honors settlement
+events in their public chronological order. Bounded continuation can reach
+qualifying claims beyond the former first 100 claim heads in each problem.
+The index stores no scientific standing; exact source and dependency readers
+still decide eligibility before any result is released.
 
 Migration `0167_problem_open_needs.sql` adds a rebuildable aggregate for the
 public problem directory. The bounded consumer scans all canonical review

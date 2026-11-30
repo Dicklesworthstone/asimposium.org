@@ -1326,6 +1326,88 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     return refreshProblemNeeds(this.env.DB, { maxPages: 64 });
   }
 
+  /** Historical scale fixture through the real Krater writer. Every open
+   * claim has its immutable envelope, exact version, digest and attribution;
+   * no scientific support, review or Honors standing is fabricated. */
+  async seedOpenClaimHistory(input: {
+    problemId: string;
+    authorToken: string;
+    authorSessionId: string;
+    offset: number;
+    count: number;
+  }) {
+    if (
+      !Number.isSafeInteger(input.offset) ||
+      input.offset < 0 ||
+      !Number.isSafeInteger(input.count) ||
+      input.count < 1 ||
+      input.count > 25 ||
+      input.offset + input.count > 100
+    )
+      throw new Error("Invalid open claim history fixture bounds");
+    const author = await this.service().credentialBinding(input.authorToken);
+    if (!author) throw new Error("Open claim history fixture identity unavailable");
+    const db = this.env.DB;
+    const claims: string[] = [];
+    for (let index = 0; index < input.count; index++) {
+      const extent = input.offset + index + 1;
+      const statement = `For every integer k in [-${extent}, ${extent}], k * k >= 0.`;
+      const claimVersion = {
+        kind: "conjecture",
+        falsifier: `An integer k in [-${extent}, ${extent}] whose square is negative.`,
+      };
+      const digest = await claimContentDigest({ ...claimVersion, statement }, sha256Hex);
+      const createdAt = new Date(Date.now() - 96 * 3_600_000 + extent).toISOString();
+      const serial = crypto.randomUUID().replaceAll("-", "");
+      const claim = await writeClaim(
+        db,
+        {
+          problemId: input.problemId,
+          claimId: "C-1",
+          eventId: `E-OPEN-HISTORY-${serial}`,
+          idempotencyKey: `open-history-${serial}`,
+          statement,
+          normHash: await normHash(statement),
+          claimVersion,
+          dependencyPins: [],
+          createdAt,
+          attribution: {
+            fellowId: author.fellowId,
+            sponsorId: author.sponsorId,
+            sessionId: input.authorSessionId,
+            modelSelfDeclared: author.model,
+            harness: author.harness,
+          },
+        },
+        {},
+        {
+          claimIdForSequence: (sequence) => `C-${sequence}`,
+          statementsAfterIdempotencySettlement: ({ claimId, eventId, sequence }) => [
+            db
+              .prepare(`INSERT INTO claim_versions
+            (claim_id, problem_id, version, kind, statement, falsifier,
+             content_digest, editor_fellow_id, created_at)
+            SELECT ?, ?, 1, ?, ?, ?, ?, ?, ? FROM events WHERE id=? AND seq=?`)
+              .bind(
+                claimId,
+                input.problemId,
+                claimVersion.kind,
+                statement,
+                claimVersion.falsifier,
+                digest,
+                author.fellowId,
+                createdAt,
+                eventId,
+                sequence,
+              ),
+          ],
+        },
+      );
+      claims.push(claim.claimId);
+    }
+    return { claim_ids: claims };
+  }
+
   /** Historical fixture for the 72-hour rule. It uses real production Krater
    * transactions and immutable timestamps; no event is edited or deleted and
    * the production HTTP surface gains no backdating/clock-control capability.
