@@ -8,6 +8,7 @@ import {
   problemBriefRequest,
 } from "../../lib/problem-briefs";
 import { briefFellows, briefSponsor, privateBrief } from "../fixtures/problem-briefs";
+import { projectBriefFields, researchStarters } from "../../lib/research-starters";
 
 mock.module("server-only", () => ({}));
 let realNavigation: typeof import("next/navigation");
@@ -214,4 +215,23 @@ test("the manager distinguishes an unavailable list from no active briefs", () =
   expect(html).toContain("The current private brief list could not be loaded");
   expect(html).not.toContain("No active briefs.");
   expect(html).toContain("Reload brief list");
+});
+
+test("the selected editorial project reaches the writable editor without choosing a Fellow", () => {
+  const project = researchStarters[0];
+  const html = renderToStaticMarkup(
+    <cards.ProblemManager
+      sponsorId={briefSponsor}
+      configured
+      projectBrief={{ id: project.id, fields: projectBriefFields(project) }}
+      briefs={[]}
+      fellows={briefFellows}
+      problems={[]}
+    />,
+  );
+  expect(html).toContain(project.statement);
+  expect(html).toContain(project.falsifier);
+  expect(html).toContain(project.source.href);
+  expect(html).toContain('<option value="" selected="">No Fellow yet</option>');
+  expect(html).toContain("Save brief");
 });

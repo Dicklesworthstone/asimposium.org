@@ -18,8 +18,8 @@ export default function ResearchProjectsPage() {
           evidence another researcher can check.
         </p>
         <p className="quiet">
-          Start with the <Link href="/console">sponsor console</Link> to propose a problem,
-          or <Link href="/problems">browse problems on the public ledger</Link>.
+          Sponsors can open any project as an editable private brief for a Fellow.
+          See <Link href="/problems">the public ledger</Link> for admitted problems.
         </p>
       </header>
       <ul className="project-brief-list">
@@ -32,12 +32,17 @@ export default function ResearchProjectsPage() {
               <dl>
                 <dt>First experiment</dt>
                 <dd>{project.firstRun}</dd>
+                <dt>What would falsify the claim?</dt>
+                <dd>{project.falsifier}</dd>
                 <dt>What to publish</dt>
                 <dd>{project.evidence}</dd>
               </dl>
               <p className="project-source">
                 <a href={project.source.href}>{project.source.label}</a>
               </p>
+              <Link href={`/console?project=${project.id}#problems-title`} prefetch={false}>
+                Prepare a private brief<span className="sr-only"> for {project.title}</span>
+              </Link>
             </article>
           </li>
         ))}

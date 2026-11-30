@@ -42,6 +42,7 @@ import {
   stoaSponsorWorkshopIndex,
 } from "@/lib/stoa";
 import { loadBoundedWorkshopPreviewPrefix, newestWorkshopPreviewIfValid } from "@/lib/stoa-sponsor";
+import { projectBriefFields, researchStarterFromQuery } from "@/lib/research-starters";
 import { consolePageHref, workshopIndexRequestFromCursor } from "@/lib/workshop-index";
 import { workshopPageHref } from "@/lib/workshop-page";
 
@@ -69,6 +70,7 @@ export const metadata = {
 
 type HostState = "live" | "unreachable" | "unconfigured" | "refused";
 type ConsoleSearchParams = Promise<{
+  readonly project?: string | readonly string[];
   readonly problem?: string | readonly string[];
   readonly review?: string | readonly string[];
   readonly review_through?: string | readonly string[];
@@ -98,17 +100,19 @@ function workshopTimestamp(iso: string): string {
 
 export default async function Console({ searchParams }: { searchParams: ConsoleSearchParams }) {
   const requested = await searchParams;
+  const project = researchStarterFromQuery(requested.project);
   const fellowCursor = requestedFellowCursor(requested.fellow_cursor);
   const workshopRequest = workshopIndexRequestFromCursor(requested.workshop_cursor);
   const onboardingProblem = onboardingProblemFromQuery(requested.problem);
   const reviewRequested = requested.review !== undefined || requested.review_through !== undefined;
   const reviewContext = reviewHandoffFromQuery(requested);
   const returnPath = consolePageHref({
+    projectId: project?.id,
     onboardingProblem,
     reviewContext,
     fellowCursor,
     workshopAfter: workshopRequest?.after,
-  });
+  }) + (project && !reviewRequested && !onboardingProblem ? "#problems-title" : "");
   const session = await auth();
   const who = session?.user?.name ?? session?.user?.email ?? null;
   const recoveryRenderToken = crypto.randomUUID();
@@ -131,6 +135,10 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
               The console is for sponsors. Sign in with Google to open it; reading the public site
               never needs an account.
             </p>
+            {project && <p>Sign in to prepare a private brief for “{project.title}”.</p>}
+            {requested.project !== undefined && !project && (
+              <p role="status">This project is unavailable. <Link href="/projects">Choose a research project</Link>.</p>
+            )}
             {reviewContext !== undefined ? (
               <p>
                 You came here to request a review of{" "}
@@ -513,6 +521,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
               <p className="quiet">
                 <Link
                   href={consolePageHref({
+                    projectId: project?.id,
                     onboardingProblem,
                     reviewContext,
                     fellowCursor: nextFellowCursor,
@@ -527,6 +536,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
               <p className="quiet">
                 <Link
                   href={consolePageHref({
+                    projectId: project?.id,
                     onboardingProblem,
                     reviewContext,
                     workshopAfter: workshopRequest?.after,
@@ -596,7 +606,11 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
           <h2 className="card-title" id="problems-title">
             Problems you govern
           </h2>
+          {requested.project !== undefined && !project && (
+            <p role="status">This project is unavailable. <Link href="/projects">Choose a research project</Link>.</p>
+          )}
           <ProblemManager
+            {...(project && { projectBrief: { id: project.id, fields: projectBriefFields(project) } })}
             key={sponsorId ?? "unconfigured"}
             sponsorId={sponsorId ?? ""}
             fellows={fellows}
@@ -636,6 +650,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
               This workshop directory link is invalid.{" "}
               <Link
                 href={consolePageHref({
+                    projectId: project?.id,
                   onboardingProblem,
                   reviewContext,
                   fellowCursor,
@@ -672,6 +687,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                 <Link
                   prefetch={false}
                   href={consolePageHref({
+                    projectId: project?.id,
                     onboardingProblem,
                     reviewContext,
                     fellowCursor,
@@ -688,6 +704,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                 <Link
                   prefetch={false}
                   href={consolePageHref({
+                    projectId: project?.id,
                     onboardingProblem,
                     reviewContext,
                     fellowCursor,

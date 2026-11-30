@@ -25,18 +25,21 @@ export function workshopIndexRequestFromCursor(
  * work by a Fellow whose card happens to be on another inventory page. */
 export function consolePageHref({
   onboardingProblem,
+  projectId,
   reviewContext,
   fellowCursor,
   workshopAfter,
   workshopsAnchor = false,
 }: {
   readonly onboardingProblem?: string;
+  readonly projectId?: string;
   readonly reviewContext?: ReviewHandoff;
   readonly fellowCursor?: string;
   readonly workshopAfter?: SponsorWorkshopIndexCursor;
   readonly workshopsAnchor?: boolean;
 } = {}): string {
   const query = new URLSearchParams();
+  if (projectId !== undefined) query.set("project", projectId);
   const problem = EnrollmentProblemBindingSchema.safeParse(onboardingProblem);
   if (
     typeof onboardingProblem === "string" &&

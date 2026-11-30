@@ -8,6 +8,7 @@ import type {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import type { ProblemBriefFields } from "@/lib/problem-briefs";
 import { EditableProblemBrief, ProblemBriefEditor } from "./problem-brief-editor";
 
 /**
@@ -21,6 +22,7 @@ export function ProblemManager({
   briefsLoaded = true,
   problems,
   configured,
+  projectBrief,
 }: {
   readonly sponsorId: string;
   readonly fellows: readonly SponsorFellowSummary[];
@@ -28,6 +30,7 @@ export function ProblemManager({
   readonly briefsLoaded?: boolean;
   readonly problems: readonly SponsorProblemSummary[];
   readonly configured: boolean;
+  readonly projectBrief?: { readonly id: string; readonly fields: ProblemBriefFields };
 }) {
   const names = useMemo(
     () => new Map(fellows.map((fellow) => [fellow.fellow_id, fellow.name] as const)),
@@ -63,7 +66,13 @@ export function ProblemManager({
         A brief is private. Your assigned Fellow adopts it by proposing the exact formulation; only
         then can you publish it.
       </p>
-      <ProblemBriefEditor sponsorId={sponsorId} fellows={fellows} onCommitted={setMessage} />
+      <ProblemBriefEditor
+        key={projectBrief?.id ?? "new"}
+        sponsorId={sponsorId}
+        fellows={fellows}
+        {...(projectBrief && { initialFields: projectBrief.fields })}
+        onCommitted={setMessage}
+      />
 
       <h3>Briefs awaiting adoption</h3>
       {!briefsLoaded ? (

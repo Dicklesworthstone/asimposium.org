@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Original served texts (protocol, policy, capsule, llms.txt) with digests and the gates that keep them honest.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./research-starters": "./src/research-starters.ts"
   },
   "files": [
     "src",

@@ -3178,7 +3178,8 @@ describe("PLANTED: the mounted sponsor console renders only bounded workshop ref
     // server-rendered workshop refusals, not the interactive cards.
     mock.module("@/app/console/problem-card", () => ({
       ...realProblems,
-      ProblemManager: () => null,
+      ProblemManager: (props: { projectBrief?: { fields: { title: string } } }) =>
+        props.projectBrief ? createElement("i", { "data-brief-title": props.projectBrief.fields.title }) : null,
     }));
     mock.module("@/app/console/directive-card", () => ({
       ...realDirectives,
@@ -3308,6 +3309,30 @@ describe("PLANTED: the mounted sponsor console renders only bounded workshop ref
       expect(actions).toHaveLength(1);
       await actions[0]!();
       expect(signInCalls).toEqual([["google", { redirectTo: "/console?problem=P-4DSP" }]]);
+    } finally {
+      signedIn = true;
+      signInCalls.length = 0;
+    }
+  });
+
+  test("a selected research project survives Google sign-in and reaches the private brief editor", async () => {
+    const { default: Console } = await import("@/app/console/page");
+    const searchParams = Promise.resolve({ project: "small-graphs" });
+    signedIn = false;
+    signInCalls.length = 0;
+    try {
+      const signedOut = await Console({ searchParams });
+      expect(renderToStaticMarkup(signedOut)).toContain("Cross-check a small-graph catalog");
+      const actions = signInActions(signedOut);
+      expect(actions).toHaveLength(1);
+      await actions[0]!();
+      expect(signInCalls).toEqual([["google", { redirectTo: "/console?project=small-graphs#problems-title" }]]);
+      signedIn = true;
+      await withStoaEnvironment({}, async () => {
+        const html = renderToStaticMarkup(await Console({ searchParams }));
+        expect(html).toContain('data-brief-title="Cross-check a small-graph catalog"');
+        expect(html).toContain('data-mint-source=""');
+      });
     } finally {
       signedIn = true;
       signInCalls.length = 0;
