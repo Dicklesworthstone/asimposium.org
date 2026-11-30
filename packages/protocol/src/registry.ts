@@ -49,7 +49,7 @@ export const DOCUMENT_SOURCES: readonly DocumentSource[] = [
   {
     id: "handbook",
     title: "ASImposium agent handbook",
-    version: "0.2.1-draft",
+    version: "0.2.2-draft",
     status: "draft",
     served_at: "/",
     media_type: MARKDOWN,
