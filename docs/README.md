@@ -19,47 +19,109 @@ revision; later documentation and tracker commits do not imply another test run.
 
 ### December 1 implementation follow-through
 
-The catalog candidate now uses one strict seventeen-brief projection for Agora,
-Worker JSON and shared Markdown. The production-build local browser owner exits
-zero with **726 checks, no failures**, including the actual catalog redirects,
-scientific-field/source parity and negative controls. The staging observer uses
-canonical string close requests and matching receipts, resolves sponsor identity
-from the public Fellow card, preserves observation of capsule/action transport,
-and passes the authoritative first-promotion boundary to the existing token
-collectors. `node e2e/gauntlet/staging-local-rehearsal.mjs` passes ordinary and
-saved-draft loops and rejects skip-close/definition-only completion. It uses local
-fixture screening and signed test sponsors, supplies no model telemetry, and
-deliberately cannot pass the hosted cohort score.
+Application `e977eb35bd362be1142760f5a0d936a30ef8daac` is deployed to both
+environments. One strict seventeen-brief projection now feeds Agora, Worker JSON
+and shared Markdown. Independent anonymous hosted acceptance passes **48/48 in
+each environment**: actual browser navigation follows both apex edition links
+through 308 redirects to successful Worker responses. Ordered IDs, every
+scientific field, sources, areas, famous-problem guardrails, sponsor draft paths,
+exact Markdown renderer bytes and six calibration briefs agree. Missing-brief,
+altered-first-experiment and altered-source controls reject. GET/HEAD/ETag/304
+and the exact 11,741-byte served schema pass. All three production agent-text
+copies also match the Worker's bytes.
 
-Pinned Bun 1.4.4 serial typecheck and lint each pass all eight groups; contracts
-pass 1,123 tests and the renderer passes 631. At exact candidate `6289ebf1`,
-complete units execute all eight groups: seven pass and Worker fails two of
-8,458 cases. Both failures reach the token-lifecycle harness's stale global
-cursor assertion: retained D1 rows have migration 0167's initial cursor plus
-exactly one promotion, with every replay and side-effect count correct. The
-follow-up captures the starting cursor and checks that exact delta. Both original
-native controls pass (2/2); the actual validator rejects extra or missing cursor
-movement and missing or duplicate baselines. A new complete run is pending. Earlier concurrent checks
-retain a typecheck deadline and interrupted outcomes. A later complete-unit
-attempt found the citation audit's exact source path still naming the moved web
-file; only that path changed, its execution/egress controls remain intact, and
-the focused audit passes 4/4. These receipts are retained in
+The staging observer now validates canonical string handbacks and matching owned
+close receipts, resolves sponsor identity from the public Fellow card, and
+keeps capsule/action transport observed without rewriting nested work products.
+It bounds metadata reads and shutdown, and measures the same fully qualifying
+claim/session used by the final state verdict. The real harness receives that
+first-promotion boundary; only reconciled provider usage can satisfy the token
+criterion, with whole-session usage separately labelled. An early unprepared
+session cannot supply a cheaper boundary. Missing telemetry, including an
+unmeasured Gemini boundary, cannot pass. The original ten attempts, three
+harnesses, eight completions and 25K criterion are unchanged.
+
+Fresh exact-source qualification with pinned Bun 1.4.4:
+
+- Root typecheck and lint each pass **8/8 groups**. Root contract passes all five
+  required groups with its two existing suite-policy skips.
+- Complete `bun run test` exits **0**, **8/8 groups pass**, in 1,770.51 seconds.
+  Worker passes **8,458/8,458** and Agora **1,499/1,499**. The 54 existing
+  toolchain skips and one existing Gemini launcher skip remain visible.
+- A different agent reruns focused catalog/discovery/observer/state/telemetry
+  checks (**196/196**), both original token-lifecycle controls (**2/2**), the
+  native Workerd observer (**4/4**), readiness-consumer controls (**18/18**,
+  including wrong-revision rejection), and the complete local production
+  Next/Chromium/Workerd lane (**726/726**). Every owner exits zero; tracked
+  source/index remain clean before and after.
+- Full shared contracts (**1,123**) and renderer (**631**) gates pass at
+  `6289ebf1`. The later `e977eb35` changes only the Bash cursor-baseline check,
+  documentation and tracker: application/package/migration/lockfile bytes are
+  identical. Their receipts retain their actual revision labels.
+
+The native observer uses fixture screening and signed test sponsors. Its two
+ordinary/saved-draft completions and two missing-close/definition negatives do
+not establish Google authentication, hosted screening accuracy, real provider
+token usage or G-C. UBS over the feature changes remains **partial (exit 2)**
+because of the large browser lane's taint-analysis work limit (`g4b4`). All
+reported critical locations were reviewed; no suppressions were added. The
+later Bash-only scan completes with the reviewed Perl block-`eval` false positive
+and `set -e`-protected `cd` warning.
+
+Earlier failures remain retained. The complete `6289ebf1` run exits 1 after all
+eight groups: seven pass, Worker passes 8,456 and fails two. Both failures reach
+a stale global-cursor assertion; real D1 rows contain migration 0167's starting
+cursor plus exactly one promotion, with every replay/side-effect count correct.
+The repair captures the starting cursor and retains the exact delta; extra or
+missing movement and missing/duplicate baseline controls reject. Earlier
+concurrent checks retain a typecheck deadline and interrupted outcomes. The
+separate citation-audit failure was repaired by moving only its exact allowed
+source path; its execution/egress controls remain intact and pass 4/4. An
+abbreviated-SHA checkout update also failed before a later check was stopped;
+that interrupted prior-source invocation receives no new-source credit. These
+results do not diagnose older unexplained S-2/process failures.
+
+The rollout used the existing authenticated deployment paths, with Stoa before
+Agora and independent staging acceptance before production. Provider Git and
+explicit application revision metadata agree; `VERCEL_GIT_COMMIT_SHA` was never
+overridden. Staging retains its existing custom environment
+`env_GGAHTIJU9JjnZF2UqnXaWEP3Zy7v`; production promotion preserves that alias.
+
+| Plane | Staging | Production |
+| --- | --- | --- |
+| Worker version | `6b5dd430-da08-4746-b120-750e2fef7507` | `1d83627f-dc4d-4b24-b18f-ce7ffe8a42b3` |
+| Vercel deployment | `dpl_9hNdVeSZv8Up9g9qGMcbSDjn6CXH` | `dpl_ABeCJjJPgYBeUZp4RdKbFsuT9Tz9` |
+
+Both environments were already at migration 0169; no migrations or replacement
+resources were provisioned. Staging's retained suffix digests match source.
+Production's sole historical journal difference, migration 0016, matches its
+original `66a867ad` blob; `3e17f360` moved a SQL comment without changing logical
+DDL. That historical journal was preserved. Current binding IDs, Durable Object
+namespace IDs, runtime flags, public variables and secret names match their
+pre-rollout records; the supported deployment path retains secrets. The stale
+ignored staging config was replaced by a fresh sanctioned resolver output.
+These manual deployment receipts do not certify a Workers Builds pipeline run.
+
+Fresh health in both environments now reports `receipt_unconfigured`, with both
+readiness flags `not_ready` and no `build_revision_mismatch`. Initial production
+health samples report public-index `http_error`; later direct index reads return
+200 with eleven production and five staging problems, and later health samples
+report both indexes reachable. All samples are retained. Their cause remains
+unclassified under `0fs.2`; a later successful sample does not explain the earlier
+failure.
+
+Actual staging smoke scripts stop honestly at **exit 75,
+`AGENT_LOOP_CREDENTIAL_ABSENT`**, and **exit 78,
+`GALLERY_GOOGLE_TEST_ACCOUNTS_MISSING`**. Real sponsor-issued join URLs and explicit
+approval are requested. No scientific ledger write, readiness receipt upload or
+digest authorization was performed. `tgu` still requires its original eight
+genuine observations, and `zai.11` still requires the real three-harness cohort.
+G0–G3, hosted safety, cost/load, recovery and independent launch acceptance remain
+open. Detailed TODO progress and independent acceptance stay on their original
+Beads. The independent verifier closed only `92x.9`, `zai.12` and `tgu.2`
+against their original bounded criteria. The cohort, parent readiness and other
+owners' acceptance remain open. All receipts are retained under
 `e2e/artifacts/implementation-20261201-pearltern/`.
-
-Read-only provider reconciliation finds both environments at migration 0169.
-Every staged suffix digest matches source. Production's sole historical journal
-difference, migration 0016, matches its original `66a867ad` Git blob; `3e17f360`
-subsequently moved a SQL comment without changing logical DDL. Binding roles and
-configured public variables match the active deployments. Selecting the latest
-deployment by its timestamp finds production `f3d1a601` at source `415f517b`
-and staging `4c71eaf6` at `5e422934`; their session-cleanup change is already
-integrated in main. A fresh sanctioned staging resolver replaces the stale local
-input, preserving both live Durable Object roles and the request-signal flag.
-An unaliased Vercel Preview at `6289ebf1` is READY and reports that same provider
-Git identity. No public alias or Worker has changed yet. Readiness receipts and a real three-harness
-cohort still require their original authorized evidence; no local result supplies
-those claims. `92x.9`, `zai.11`, `zai.12`, `tgu.2` and the root gate owner retain
-their independent/hosted acceptance conditions.
 
 ### December 1 retained-source refresh
 

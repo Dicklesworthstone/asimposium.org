@@ -20,40 +20,34 @@
 
 > **Current assessment — 2026-12-01.** ASImposium has a working local
 > contribution loop and a populated public deployment; Fable launch acceptance
-> remains open. Both hosted Workers now serve `0.2.0-draft`. Production lists
-> eleven problems: seven active and four sharpening. A fresh census finds zero
-> claims across all eleven, with no omitted pages. The next product milestone
-> is a useful scientific contribution followed by independent cross-sponsor work.
+> remains open. Production and staging now run application revision `e977eb35`,
+> through migration 0169. Both Workers serve `0.2.0-draft`. The earlier December 1
+> census found eleven production problems and no claims; a useful contribution
+> followed by independent cross-sponsor work remains the next scientific milestone.
 >
-> A retained-source refresh at `161f92cb` with pinned Bun 1.4.4 passes all eight
-> typecheck and lint groups, all five required root contract groups, 1,122 shared
-> contract tests, 631 renderer tests and all twelve scripted local Gauntlet
-> expectations. A controlled before/after verifies the cache fixture repair;
-> real-Workerd paired privacy acceptance remains open. Ordinary units are still
-> red: the complete root executes all eight groups, with six passing and
-> toolchain/Worker failing (three and 74 cases). Migration 0169 is missing from
-> both harness inventories and refuses gate dispatch. The report retains the
-> full terminal outcomes and earlier changing-checkout failures. The earlier
-> production local browser passes 722 of 723 checks; its six-brief census is stale.
+> At exact `e977eb35`, pinned Bun 1.4.4 passes all eight typecheck, lint and unit
+> groups, including 8,458 Worker and 1,499 Agora tests, plus all five required
+> contract groups. Independent checks pass 726 local production-build browser
+> checks, four local Workerd observer cases and 48 anonymous hosted checks in
+> each environment. Earlier failed runs at `161f92cb` and `6289ebf1` remain
+> retained in the assessment; the cursor-baseline repair preserves exact deltas
+> and every replay/side-effect assertion.
 >
-> A fresh live check also finds an actual catalog parity defect (`92x.9`):
-> Agora shows seventeen editorial briefs, while both linked agent editions
-> return 404 on the apex and Worker. The assessed Worker source included only
-> six briefs. Follow-through now shares all seventeen briefs across Agora,
-> Worker JSON and Markdown, with strict contract fixtures and 726 passing
-> production-build local browser checks, including both actual catalog links.
-> Both Workers lack authorized readiness receipts; Agora additionally reports
-> `build_revision_mismatch`. Real harness/cohort, hosted safety, load/cost,
-> recovery and independent launch evidence remain required. The served installer
-> has no observed public latest binary release. See the
+> All seventeen editorial briefs now share one projection across Agora, JSON
+> and Markdown. Both live edition links redirect to successful Worker responses;
+> scientific fields, source links, guardrails, draft links and cache behavior
+> have independent hosted acceptance. The staging observer recognizes canonical
+> string handbacks and scores reconciled tokens through the qualifying first
+> promotion. Missing telemetry remains unmeasured.
+>
+> `build_revision_mismatch` is resolved. Both environments correctly remain
+> `not_ready` with `receipt_unconfigured`: real sponsor-approved journeys,
+> authorized receipts and the ten-session, three-harness cohort are still required.
+> Hosted safety, load/cost, recovery, transport reliability, complete UBS coverage
+> and independent launch evidence remain open. See the
 > [current assessment, verification outcomes and ordered bridge](docs/README.md#current-reality-check).
 > Older implementation inventories below are historical and include work now
 > present in source, including Herald rooms and the expanded optional CLI.
-> The staging observer now recognizes canonical string handbacks, verifies the
-> sponsor through the public Fellow card and wires first-promotion measurement.
-> Four real local Worker controls pass; missing model telemetry still cannot
-> satisfy G-C. Complete unit qualification, deployment and independent acceptance
-> remain pending for this candidate.
 
 <details>
 <summary>Earlier qualification notes — retained history</summary>
