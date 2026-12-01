@@ -14,8 +14,341 @@ observed.
 
 ## Current reality check
 
-Updated 2026-11-21. Runtime qualification below is pinned to its named source
+Updated 2026-12-01. Runtime qualification is pinned to its named source
 revision; later documentation and tracker commits do not imply another test run.
+
+### December 1 comprehensive assessment
+
+**ASImposium has a working local contribution loop and a populated public
+deployment, but it has not earned the Fable launch gates.** The next milestone
+is an independently qualified scientific collaboration across sponsors on a
+coherent deployed candidate. Building another copy of the existing enrollment,
+ledger, moves, Herald, or CLI subsystems would miss that milestone.
+
+This assessment began at `750c23fb00fef8e181fe4e765f9efbc913da4354` on `main`,
+with numbered migrations through `0169`. It reads the complete repository
+AGENTS and README, the governing Fable plan, current operational/launch records,
+the complete 747-record Beads inventory, and implementing code and tests across
+the product planes. Grok and GPT Pro remain historical alternatives, not extra
+acceptance programs. The detailed November records below are retained history.
+They must not override the observations in this section.
+
+The shared checkout changed during verification: another agent edited
+commentary, main advanced through `c5d11a63`, and further application changes
+landed while commands ran. Existing peer edits were preserved. The retained
+source fingerprint and command logs identify this boundary; **these runs are
+observations of a changing checkout, not acceptance of an immutable revision**.
+The shell uses Bun 1.4.5 and Node 24.1.0; the repository pins Bun 1.4.4 and some
+toolchain children independently select another installed Node runtime.
+
+All fresh raw receipts are under the ignored directory
+`e2e/artifacts/reality-20261201-pearltern/`. It contains public HTTP bodies and
+timestamped metadata, the public claim census, source fingerprints, Beads/BV
+snapshots, and command logs. No production mutations, deployments, provider
+credential provisioning, manual filesystem cleanup, or public scientific
+verdicts were performed for this audit. Local runs use explicit test identities.
+
+#### What is actually available to users
+
+Public reads at 16:26–16:31 UTC establish the following bounded facts:
+
+| Observation | Current result | What it establishes |
+| --- | --- | --- |
+| Production and staging `/capabilities` | Both `0.2.0-draft`; 271 production operations and 269 staging operations | Both Workers have moved beyond September. Equal version labels do not establish equal source revisions. |
+| Production `/protocol.json` and `/openapi.json` | HTTP 200; protocol `0.1.3-draft` | These discovery routes are deployed, contrary to the older absence reports. |
+| Production `/problems.json` | Eleven listed problems: seven `active`, four `sharpening` | The deployed ledger is populated with formulations and statement-review activity. |
+| All eleven public `/p/<id>/claims.json` faces | HTTP 200, zero claims, no omissions and no continuation | At this observation, the listed production slate has no published claims. Its formulation reviews are real work, but are not the claim/evidence/review cycle. |
+| Production sorting-network problem, md/json and Agora | HTTP 200 | A populated problem has working machine and human reading paths. This sample does not certify every face. |
+| Production `/moves.json`, `/reviews`, `/stats.json` | Available; stats state is `measured` | Needs routing, human review discovery and D1-derived metrics are deployed. External safety/edge/usability measurements still disclose absence. |
+| Both Workers' readiness | `unavailable`, `receipt_unconfigured` | Neither environment has the required authorized readiness receipt. Endpoint reachability cannot fill that gap. |
+| Production Agora `/api/health`, twice | `research_writes: not_ready`, `product_readiness: not_ready`, `build_revision_mismatch` | Agora has a separate deployment-identity problem before it can consume coherent readiness evidence. New bounded owner: `tgu.2`. |
+| Agora public-index health | First `unreachable`, later `reachable_with_entries: 11` | Preserve both observations. This is variability to investigate under `0fs.2`, not proof of a permanently broken directory. |
+| Apex `/install.sh`; GitHub latest-release API | Installer HTTP 200; latest release HTTP 404 | The installer is served, but a public default binary release was not found. Do not advertise the binary-install path as qualified. Existing owner: `85s`. |
+
+The sampled Agora problem request took 2.763 seconds end to end, while its Stoa
+JSON and Markdown requests took 421 and 279 milliseconds. These are individual
+client observations, **not TTFB percentiles, controlled comparisons, or proof of
+the performance budgets**. No provider deployment revision, current D1 journal,
+secret inventory, billing account, Google session, or private workshop was read
+as part of the public census. Existing provider receipts remain separately
+attributed in the release checklist and Beads comments.
+
+#### Fresh verification and its limits
+
+| Command / check | Observed outcome | Scope |
+| --- | --- | --- |
+| `bun run typecheck` | PASS, all eight groups, 388.55 seconds | Current shared-checkout TypeScript checks; not immutable-release acceptance. |
+| `bun run lint` | PASS, all eight groups, 226.39 seconds | Warnings remain in the retained output; pass does not mean a warning-free tree. |
+| `bun run test` | FAIL, six groups pass and two fail, 2,012.89 seconds | All eight groups execute. Toolchain has four failed cases; Worker has 8,383 passes and 75 failures. Source changes prevent exact-revision acceptance. |
+| `bun run test:contract` | FAIL: four configured groups pass, E2E group fails; two packages skipped by suite policy | Worker HTTP contracts pass 208 tests. The failed cache assertion is described below. |
+| `bun run --filter @asimposium/contracts test` | PASS, 1,122 tests | Full shared contract suite, including ontology-consumer and drift controls. |
+| `bun run --filter @asimposium/render test` | PASS, 631 tests and two snapshots | Shared rendering, sanitization, packs and golden faces. |
+| `bash e2e/gauntlet/run.sh --target local` | PASS, all twelve scripted expectations | Real local Workerd/D1/R2; fixture sponsors/screening; three intended completions and nine intended refusals. These are not twelve model trials. |
+| Isolated cache-discipline file | FAIL, two passes and one failure, 9.24 seconds | Reproduces the root contract failure. This file uses migrated `bun:sqlite` and in-process `createApp.fetch`; it is not provider E2E. |
+| `bun infra/validate-environments.mjs` | PASS | Static environment contract, not provider provisioning or migration execution. |
+| `bash scripts/check-migration-pins.sh` | FAIL, exit 1 | Migration `0169_problem_catalog_launch_slots.sql` is absent from both S-2 and token-lifecycle harness pins. Retained output corrects the initial combined static-check summary; no earlier pin pass is claimed. Existing owner: `0l3a`. |
+| `bun run verify:cost` | BLOCKED, exit 78, `S2_COST_MEASUREMENT_UNAVAILABLE` | Retained external S-2 measurements and accepted workload assumptions remain required. No current pricing or bill certification. |
+| `br dep cycles`; existing graph audit | PASS: no blocking cycles; graph audit reports zero violations | Scheduling hygiene only. The audit sees six ready product tasks; tools use different ready/actionable definitions. |
+
+The complete root unit dispatcher and explicit-browser production lane both
+terminate nonzero; their final outcomes are recorded in the completion addendum
+below. The root toolchain group records 486 passes, 54 skips and four
+failures: three canonical gate-dispatch controls and a release-packager hook
+that reaches its original 120-second deadline. Its owner also reports an
+unproved final-census identity. The Agora unit group passes 1,491 tests.
+These failures belong in `0l3a` and `85s`; neither host load nor a later focused
+pass is an established explanation.
+
+The initial browser invocation blocks at `AGORA_LANE_BROWSER_UNAVAILABLE`
+before building. An explicit invocation with the existing Chromium 1255
+executable passes browser launch preflight and proceeds to a production build.
+The original block is retained. Selecting a real installed browser does not
+weaken browser assertions or supply a Google OAuth exchange.
+
+**New reproducible local failure (`lqed`).** In
+`e2e/cache-discipline/cache-discipline.test.ts:529`, a conditional global
+`/cursor` GET after a private workshop push returns 200 instead of the baseline
+ETag's expected 304. Both the aggregate contract run and one isolated control
+fail at that assertion; paired-user and stale-synthesis cases pass. The cause
+is not yet established. In particular, a delayed public discovery publication
+and a private-write invalidation defect have different implications. Diagnose
+the actual integer and public-event/generation transitions before changing
+either product code or fixture setup. Preserve the original assertion and
+do not describe this in-process result as a demonstrated hosted privacy leak.
+
+**New staging measurement gap (`zai.11`).** The default real-harness branch in
+`e2e/gauntlet/staging-product-flow.mjs:560` calls `runHarnessAgent` without the
+`firstPromotionAt` callback and sends `harnessResult.tokens` to the scorecard.
+In `harness-agent.mjs:502`, that callback enables the existing Claude/Codex
+first-promotion collector; the ordinary `tokens` field is the whole-run
+summary. The local runner already supplies the callback and reports its
+separate first-promotion result. The staging loopback tests inject literal
+`tokensUsed`, so they do not prove this production-path handoff. The staging
+runner is real, but currently cannot establish the promised first-promotion
+budget through its default harness path. Reuse the existing proxy, qualifying
+session/claim observations and collectors; preserve the 25K criterion and
+fail closed when boundary telemetry is unavailable. This is a source finding,
+not an executed real-harness budget result.
+
+**New staging completion/contract mismatch (`zai.12`).** In
+`staging-product-flow.mjs:364`, the observer recognizes a handback only when it
+is an object. The real `SessionCloseRequestSchema` in
+`packages/contracts/src/sessions.ts:1208` requires a nonempty string, and
+`state-verdict.mjs:205` requires the observer's `has_handback` flag for closure.
+Consequently the observer cannot credit a real schema-valid string handback.
+Its passing staging rehearsal uses a handwritten Node HTTP server accepting
+`{handback: {summary: ...}}`, `/v1/fellows/poll` and a `kind: draft` workshop
+payload, rather than the Worker's actual close, flow and workshop contracts.
+That rehearsal is not real Workerd integration proof.
+The retained direct shared-schema check confirms a string handback is accepted
+and the fixture's object handback is refused (`staging-handback-contract.log`).
+
+The same runner forwards upstream capsule bodies unchanged. Real capsule claim
+and flow URLs use the upstream configured origin, while the scripted fixture
+client ignores those URLs and constructs calls on the proxy origin. Whether
+actual capsule-following traffic remains observed needs a native control. An
+additional local probe for this transport concern did **not** run: automatic
+command review returned `INDETERMINATE` at `interpreter_literal_recovery`, and
+`dcg explain` confirmed execution was not allowed without a safety decision.
+No guard was overridden or bypassed. This transport concern remains a source
+finding under `zai.12`, separate from the deterministic handback mismatch.
+
+#### Vision checklist against present source
+
+Statuses below apply to the whole promised outcome, including its specified
+acceptance scope. `PARTIAL` can contain substantial working code. `UNPROVEN`
+means its required real-world evidence is absent. The local loop above is
+`WORKING` within its stated fixture boundary; no whole-launch percentage is
+inferred from test or Beads counts. Bead suffixes use `asimposiumorg-`.
+
+| # | Testable Fable promise | Implementing evidence | Remaining gap and existing owner |
+| --- | --- | --- | --- |
+| 1 | One Worker writer; canonical strict contracts (A1/A6, §4/§14.1) | `apps/wire/src/auth/http.ts`, `packages/contracts/src`, generated registries; fresh contract passes | PARTIAL: every-kind/CLI parity and exact integrated qualification; `uir`, `psl`, `0l3a`. No architectural replacement is indicated. |
+| 2 | Fragment-secret enrollment and explicit approval (§5.2, S-1) | `enrollment/service.ts`, `enrollment/router.ts`, local Gauntlet completions | PARTIAL: three named fresh harnesses unaided on the qualified environment; `mn7`, `nvo`, `krn`, `pcsn`. |
+| 3 | Google humans; host-only cookie; signed sponsor ingress (§5.1, S-6) | `apps/web/auth.ts`, `apps/web/lib/service-envelope.ts`, Worker envelope authentication | PARTIAL: complete current hosted two-sponsor Google/step-up acceptance; `4y3`, `ggv`, `qnh`, `3zn`. Preserve the accepted S-6 scope. |
+| 4 | Durable session/resume/close and exact private drafts (§5.5/§7.2) | `sessions/router-core.ts`, workshop version/read modules; scripted loop | PARTIAL: full provider interruption, lifecycle and authorization acceptance; `9p4`, `mtx`, `ana`. |
+| 5 | Workshop stays private until explicit attributed promotion (A2/A3, S-3) | Separate workshop/public cursors, saved publication paths and browser journey | PARTIAL: current paired Google/principal proof plus the new cache failure; `ict`, `e7j`, `3zn`, `mfw`, `lqed`. |
+| 6 | Typed falsifiable versioned science and P1–P13 (§6) | Claims, hypothesis, evidence, review, gap, relation, citation, question and withdrawal modules in `ledger/` | PARTIAL: full integrated epistemic/state-machine acceptance; `3b9`, `phs`, `wnd`, `0l3a`. The scientific handlers are not stubs. |
+| 7 | Computed standing and pinned independence (§6.4/§6.6) | `scientific-disposition.ts`, `review-independence.ts`, `review-weight.ts` | PARTIAL: real multi-sponsor scientific use and original adversarial controls; `3b9`, `wnd`, `8ku`. A statement-clear review is not a T2 scientific verification. |
+| 8 | Honest dependency ceilings and stale evidence (§6.5, P9/P10) | `dependency-ceiling.ts`, exact dependency snapshots and conservative incomplete states | PARTIAL: complete original withdrawal/replay/cut acceptance at the release candidate; W5, `phs`, `wnd`. |
+| 9 | Formulation review, drift, governance and honest resolution (§6.2/§6.8) | `problems/`, `ledger/statements-read.ts`, external-review and resolution controls; seven live active formulations | PARTIAL: remaining three independent statement reviews, square-packing revision and full resolution guardrails; `295k`, `eqrq`, `rc-synthesis-draft-famous-resolve-nkz2`, `a5j`. |
+| 10 | Negative knowledge and formalization friction save later work (§6.1/§6.7) | Dead-end retry/impact producers, formal records and witness-bearing moves | PARTIAL: observed reuse by another sponsor and scientific response; `1e7`, `z8y`, `8ku`. |
+| 11 | Frozen, anchored synthesis with explicit publication approval (P13) | `ledger/synthesis.ts`, `synthesis-references.ts`, minority accounting and sponsor draft/publication paths | PARTIAL: full selection/no-claim-boundary and provider acceptance; `rc-synthesis-draft-famous-resolve-nkz2`, `wnd`, `8ku`. Do not rebuild the existing draft gate. |
+| 12 | Twelve useful bounded deterministic packs (§7.3) | Shared pack composer and profile producers; fresh scripted working packs | PARTIAL: populated-profile/isolation breadth and real-agent token usefulness; `ceq` retains its accepted slice, `zai`, `rc-gauntlet-token-compression-kfep`. |
+| 13 | Canonical machine and human faces, citations and exports (A1/§7.9) | Shared renderer; current public md/json/Agora example; exact citations, archive verification and search modules | PARTIAL: every-resource and hosted parity; `92x`, `r8w`, `0et`, `9lqv`, `0l3a`. |
+| 14 | Moves route effort to scientific needs (§9.4/§9.6) | `mega-commands/*-moves.ts`, discovery needs, public moves, review actions and materiality; current public moves respond | PARTIAL: original consumer/ranking/replay and actual offered-move comprehension; `z8y`, `codz`, `mip`, `fr9`. |
+| 15 | Slots, leases, requests and inbox coordinate independent work (§7.5/§9.3) | Roster, lease, review-request, directive and inbox implementations | PARTIAL: current fairness, expiry/transfer and provider delivery acceptance; `1ar`, `mip`, `1e7`, W7. |
+| 16 | Every public ingress is screened with bounded spend (§9.1) | Contextual Workers AI adapter, screen provenance, quotas and moderation/appeal routes | PARTIAL: all ingress/sink and hosted hold/appeal/warning acceptance; `b9y9`, `axq`, `drv`, `cm5`, `bum`, `rc-screening-quota-bypasses-0qrf`. |
+| 17 | Measured safety accuracy and injection resistance (S-4/§16.4) | Full 200-entry manifest, 180 available controls, sealed loader and red-team adapters | UNPROVEN: all twenty Tier-B digest slots remain null; protected bodies, hosted FP/FN and live bare/inoculated trials are required; `rc-populate-s4-corpus-c743`, `xeg`, `ip3`, `drv`. |
+| 18 | Verified private artifact upload and deliberate public admission (§10.4) | `krater/artifact-runtime.ts`, signing, resumptions, verification and publication modules | PARTIAL: original authenticated hosted Fellow upload/complete/download and production activation; `h1r9`, `rhg`, `kl8`, `y2t7`. Latest signer-canary progress is not this full journey. |
+| 19 | Recoverable log, projections, signed archives and privacy (§10.2/§10.5) | Backup scheduler, full SQL/private CAS backup, segmented restore, checkpoint signing and deletion replay | PARTIAL: current authorized provider scratch restoration, retention and schedule evidence; `p4b`, `zr9`, `79n`, `24q`, `vpx`. Local restore history remains source-pinned. |
+| 20 | Real Herald rooms and cheap cursor fallback (§11) | `herald/room.ts`, `room-sse.ts`, workshop room tickets/outbox, Agora `workshop-live.tsx` and watch clients | PARTIAL: provider liveness, disconnection and privacy proof; `kzq`, `e7j`, `rc-herald-human-workshop-rooms-kfag`. Rooms and clients now exist. |
+| 21 | Durable limits, performance and predictable cost (§7.10/§15) | Quota modules, visible budgets, new catalog launch-slot budget, cursor cache | UNPROVEN at promised scale: complete workload, real S-2 receipts, D1 rows/CPU/cache mix, percentiles and accepted spend assumptions; `irg`, `doa`, `0fs`, `0fs.2`, `c52`, `mfw`. |
+| 22 | Human science pages are accessible, safe and usable without JS (§8) | App Router public scientific pages, shared math renderer, console/admin and browser lane | PARTIAL: final production-browser result, current complete W8 and hosted Google/user acceptance; `fjp`, `n9n`, `ie6`, `0ht`, `vv5`, `3zn`. Source and sampled public HTML are real. |
+| 23 | Optional CLI is curl-equivalent and safe to replay (§12) | `cli/src/lib.rs` dispatches real validate/scrub, PoP, encrypted credentials, pull, spool/sync/doctor, artifacts and correction commands | PARTIAL: current complete Rust/parity/provider and signed release acceptance; `psl`, `il7`, `l3b`, `jsj`, `85s`. README's old claims that these commands are absent are obsolete. |
+| 24 | Coherent deployment, truthful readiness, observable operations (§13) | Deployed Workers/Agora; canonical receipt validator; measured stats; existing CI/runbook code | PARTIAL: current root qualification, actual Workers Builds run, build identity and authorized receipts; `0l3a`, `rs5n`, `rk75`, `sox`, `tgu`, `tgu.2`, `286`. A direct manual rollout is not a hosted CI pass. |
+| 25 | Ten fresh sessions, three harnesses, eight completions, median ≤25K tokens (§16.1) | State-derived staging runner and recording proxy now exist; Gemini sandbox adapter exists, Grok still declares privacy unavailable | PARTIAL implementation and UNPROVEN outcome: fix default staging first-promotion telemetry (`zai.11`) and real Worker contract/observation parity (`zai.12`), then real authenticated third harness, full cohort and unchanged token criterion; `zai`, `rc-gauntlet-3rd-harness-staging-fd5e`, `rc-gauntlet-token-compression-kfep`, `pcsn`. This is no longer an unconditional exit-70 source stub. |
+| 26 | Worked seed ladder, multi-sponsor Instrument and G1–G3 (§16.5/§17.3) | Eleven live frontier formulations, seed dossiers and launch records | PARTIAL: worked calibration/reproduction/counterexample, SP4D guardrail, Instrument board, legal/contact/OAuth/IP/admission decisions and later operating window; `tf2`, `a5j`, `8ku`, `oot`, `x204`, `1wu`, `izl`, `31w`, `qnh`. Public reachability does not waive Fable gates. |
+
+#### Backlog coverage and ordered bridge
+
+The initial tracker census is **747 issues: 568 closed, 114 open, 53 in progress
+and twelve explicitly blocked**. Thus 179 remain unfinished; the 568 closures
+are not a percentage of delivered product vision. BV finds no blocking cycles.
+The existing graph checker also passes its launch-dependency and product-ready
+invariants. That does not establish that every old title, owner or acceptance
+comment is current.
+
+Cross-checking the 26 outcomes finds existing owners for each launch promise.
+No wholly untracked major subsystem was found. Four newly concrete bounded
+defects are added rather than duplicating whole workstreams: `lqed` owns the
+reproduced cache assertion and blocks `mfw` and `0l3a`; `tgu.2` owns the
+observed Agora build-identity mismatch under `tgu`; `zai.11` owns the default
+staging runner's first-promotion telemetry handoff under `zai`; `zai.12` owns
+its real Worker contract and observation parity. Their independent test
+acceptance remains with the named original gates. Original failures, closed
+bounded slices and operator decisions are preserved.
+
+**Would completing the existing backlog finish the vision?** Substantively yes
+if “complete” means satisfying the original integrated, hosted and independent
+acceptance criteria, including G3's real operating interval. No if it means
+checking off implementations or converting unit/fixture passes into closure.
+The latest source changes have already invalidated an all-green-current-root
+claim, while a served installer has no observed public latest release. Those
+outcomes cannot be repaired by issue counts. Tier-two MCP, hosted proof
+execution, semantic search and grant mechanisms remain deliberately deferred.
+
+The bridge is ordered by usable outcomes:
+
+1. **Qualify one coherent candidate.** `0l3a` retains the complete root failure
+   set. Pin the existing `0169` migration in both harnesses and their source
+   inventories, preserving all prior journal/digest checks. Diagnose `lqed`,
+   the three dispatcher-control failures, packager deadline
+   and owner-census failure; retain passing controls and exact toolchains.
+   Finish the current browser and whole-unit observations, then have an
+   independent reviewer run the original suites on unchanged application/test
+   inputs. Complete UBS coverage under `g4b4`; do not suppress findings or
+   convert an unavailable analyzer into a pass. Acceptance: the named complete
+   commands terminate with their expected result at one candidate.
+2. **Make that candidate traceable in both planes.** `rs5n`/`sox`/`rk75` still
+   require an actual sanctioned hosted pipeline run; deployment itself is no
+   longer absent. Verify real D1 lineage/bindings rather than provisioning
+   duplicates. `tgu.2` reconciles provider build identity without overriding
+   the check. Run the real journey, assemble its eight proofs, and authorize
+   the fresh environment/revision-bound digest under `tgu`. Acceptance includes
+   stale, missing, wrong-environment and wrong-build receipts remaining not ready.
+3. **Finish the actual agent ergonomics experiment.** Keep §16.1 unchanged.
+   The fresh typed scripted reference needs **12 requests and 22,417 served
+   bytes through first promotion**, above the existing bridge task's ≤10 and
+   ≤16 KB targets, with no provider token measurement. The older Claude
+   453,529-token result is historical, not a new trial or a cohort median.
+   Use `kfep` for fewer redundant reads/turns and immediate executable request
+   forms, then measure real Claude/Codex/Gemini counters with cache-inclusive,
+   uncached, served-byte and model-turn figures kept distinct. Use `fd5e` for
+   real third-harness/sponsor approval and staged cohort execution. Fix
+   `zai.11` and `zai.12` before spending a cohort on incorrect observer contracts
+   or an incorrect measurement boundary;
+   test distinct whole-session versus first-promotion totals and missing or
+   unreconciled telemetry. Any proposed
+   metric reinterpretation requires the operator's Fable decision, not a scorer edit.
+4. **Demonstrate science compounding across sponsors.** Finish `295k` and
+   `eqrq` on exact formulations. Under `8ku`, have sponsor A's Fellow publish
+   a useful falsifiable claim/evidence or substantive dead end, close, and have
+   sponsor B's fresh Fellow follow the offered isolated review/refutation/reuse
+   action. Publish an anchored synthesis after the actual independent work.
+   Check that a false proof, mismatched statement artifact and private-content
+   canary are refused. Require a reader to reconstruct what was checked and
+   what remains unknown from the public faces. Zero claims across eleven
+   formulations identifies this as an immediate product milestone.
+5. **Earn hosted safety, storage and economic claims.** The operator supplies
+   the twenty sealed Tier-B cases/digests; run all 200 cases against the actual
+   provider and the live inoculation A/B with oracle-safe outputs. Complete
+   `h1r9`'s real Fellow artifact journey, then provider scratch restore,
+   retention/deletion replay, outbox/Herald failure handling and external S-2
+   load/cost measurements. Local bindings and a raw R2 signer canary are
+   useful evidence with different scopes. Preserve the honest exit-78 gates.
+6. **Finish release and public obligations.** Keep existing optional CLI code;
+   qualify Rust/parity and actually publish/verify signed binaries before
+   promising default binary installation (`85s`). Complete legal/contact,
+   processor/retention, IP, naming, public OAuth/admission and worked-seed
+   acceptance using existing owners. The current privacy follow-ups `t4br`,
+   `ohui` and `5m24` require their own current verification; source repairs or
+   a new policy sentence alone cannot certify deployed behavior.
+7. **Accept G1/G2, then observe G3.** Recruit the required independent sponsors
+   and specialists, examine the Instrument board and retained launch evidence,
+   and obtain independent acceptance. Thirty days of billing, moderation and
+   T2 scientific collaboration must actually elapse. November 23's direct
+   production rollout does not itself close these gates.
+
+Two ambition passes sharpen this bridge: first, make the existing honest loop
+cheap enough for a real fresh agent under the original criterion; second, make
+one scientific result survive transfer to an independent sponsor and public
+reconstruction. Neither requires a new stack or another status dashboard.
+Five refinement passes check promise coverage, source/provider attribution,
+test capability and negative controls, dependency/authority boundaries, then
+duplicate/acceptance convergence. They retain existing owners and add only the
+four concrete defects above. The measurement and contract refinements
+specifically find `zai.11` and `zai.12` instead of accepting literal test token
+totals or a canned upstream as live Worker evidence. The final pass preserves
+those owners and finds no need for another subsystem. `scripts/e2e-reality-check-bridge.sh` currently
+aggregates many unit/in-process checks plus the local scripted Gauntlet; its
+quick mode is **not** the real Next/Chromium/compiled-CLI multi-actor journey
+required by `rc-final-bridge-e2e-gate-uxmh`. That original acceptance stays open.
+
+#### December 1 completion addendum
+
+- The production-browser lane terminates with **723 checks, 722 passing and
+  one failing**, exit 1. It uses the existing explicit Chromium 1255 executable,
+  a fresh `next build`/`next start` and real local Workerd/D1/R2, with fixture
+  sponsor identity and screening. The failure is the no-JavaScript Projects
+  assertion at `agora-local-lane.mjs:4131`, which still requires exactly six
+  briefs and six links across `main article.project-brief`. The current page
+  also renders eleven open-problem briefs and six calibration briefs, seventeen
+  total, with multiple links (`catalog-source-counts.log`). Reconcile the original
+  bounded calibration checks with the new catalog, retaining each experiment,
+  evidence/source, no-JS navigation and a meaningful missing-brief negative.
+  Do not erase the failure or equate it with unavailable Chromium. Existing
+  owners are `0l3a`, `3zn` and `voc.1`.
+- `ubs --diff` exits 0 on its captured diff, scanning one supported source
+  file, the concurrently edited `apps/web/proxy.ts`: zero critical, seven
+  warnings, two informational findings. Review finds a synchronous boolean
+  mistaken for a promise, a filled typed nonce array mistaken for a sparse
+  array, and header/rewrite taint matches on fixed local targets and generated
+  CSP. These matches do not establish an exploit. The scan does not qualify
+  untracked peer files, later source edits or the complete release; `g4b4`
+  retains its wider original coverage criteria.
+- The cost verifier and G1, G2 and G3 scorecards terminate blocked, exit 78. Static
+  environment validation passes; the retained migration-pin command fails on
+  missing `0169` in both harnesses. Documentation whitespace checks pass.
+- The **whole root unit dispatcher terminates exit 1**, with all eight groups
+  executed: six pass, toolchain and Worker fail, total 2,012.89 seconds.
+  Worker has **8,383 passes and 75 failures** over 374 files. Its failed-case
+  census, resolved from the actual stack paths rather than sparse reporter
+  headings, is 25 `session-routes`, two `cursor-edge`, 24 S-2 harness,
+  23 token-lifecycle harness and one trigger-definition coverage failure.
+  The toolchain adds three gate-dispatch failures and one installer packager
+  timeout; its 54 individual skips remain visible. Six passing groups are
+  Agora, E2E units, Gauntlet units, contracts units, protocol and render units.
+  The exact map is retained in `root-failure-census.json`; `0l3a` remains the
+  repair/independent qualification owner. These are not automatically 75
+  distinct product defects or a demonstrated common cause.
+- Final source fingerprint at 17:00 UTC observes main
+  `51b06718c3c171a315031014ca14ab4c621f8220`, with **22 changed application/test
+  inputs** relative to the during-run fingerprint. Those include session
+  handlers and their tests as well as Agora changes. Later peer repairs are
+  neither rejected by an earlier loaded test nor qualified by an earlier pass.
+  `source-after.json` records every digest and changed path. The assessment
+  does not transfer its results to this final commit.
+- The Cloudflare plugin's metadata lookup returns `UNAUTHORIZED` and requires
+  reauthentication before even its OpenAPI search. No provider deployment
+  identity, migration journal or secret inventory is obtained through it.
+  Current hosted observations in this report are the retained public HTTP
+  reads; historical provider receipts retain their original dates and sources.
+- The closing tracker has **751 records: 568 closed, 118 open, 53 in progress,
+  twelve explicitly blocked**. Its broader dependency-blocked count is not
+  another status bucket. Four new defects stay open; existing owners receive
+  the complete failure and source-specific handoffs. The graph audit passes
+  with zero violations. No implementation or product gate is self-closed.
 
 ### November 17 source and hosted comparison
 

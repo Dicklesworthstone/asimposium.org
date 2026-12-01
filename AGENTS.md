@@ -272,7 +272,28 @@ Gate **G0** (Fable §17) retires load-bearing unknowns as running spikes:
 
 ### Current critical path (verify before you pick up work)
 
-**2026-11-07 refresh:** use the [current assessment](docs/README.md#current-reality-check),
+**2026-12-01 refresh:** use the [current assessment](docs/README.md#current-reality-check)
+and live Beads before choosing work. The checkout reached migration 0169;
+both hosted Workers now serve `0.2.0-draft`. Production has eleven listed
+problems (seven active, four sharpening), with zero public claims in the fresh
+census. Do not rebuild the implemented session, scientific, Herald or expanded
+CLI paths from the historical absence inventories below. Current shared-tree
+typecheck/lint pass all eight groups, contracts/renderers pass 1,122/631 tests,
+and all twelve scripted local Gauntlet expectations pass. The root contract
+dispatcher is red on the reproduced cursor assertion (`asimposiumorg-lqed`);
+the complete root unit run passes six groups and fails toolchain and Worker
+(four and 75 failed cases, `asimposiumorg-0l3a`). Concurrent
+source changes prevent immutable-revision qualification of these observations.
+The production local browser passes 722/723 checks, with a stale Projects census.
+Migration 0169 is missing from both harness pin inventories. The staging
+Gauntlet has real code but still misreads string handbacks and whole-session
+token totals (`asimposiumorg-zai.12`, `asimposiumorg-zai.11`).
+Both Workers lack authorized readiness receipts; production Agora also reports
+`build_revision_mismatch` (`asimposiumorg-tgu.2`). Actual hosted pipeline,
+three-harness/cohort/token, safety, cost/load, recovery and G0–G3 acceptance
+remain open. Preserve the original independent gates and accepted bounded slices.
+
+**Earlier 2026-11-07 refresh:** use the [current assessment](docs/README.md#current-reality-check),
 not the dated inventories below, to choose work. The assessed source is
 `184662b4` (application candidate `719cf5cb`) through migration 0130. Its
 typecheck and unit each pass all eight groups. Follow-through `6e1b72aa` repairs
