@@ -55,6 +55,59 @@ test("claim links retain both immutable version and problem-local cut", () => {
   assert.equal(reviewQueueClaimPath({ ...item, problem_id: "P-OTHER" }), "/p/P-OTHER/claims/C-1@2?through=5");
 });
 
+test("the first review page discovers pending statements even without any claim candidates", async () => {
+  const at = "2026-11-30T16:00:00.000Z";
+  const paths: string[] = [];
+  let indexAvailable = true;
+  const problem = (id: string, title: string, status: string) => ({
+    id, title, status, public_seq: 1, created_at: at, updated_at: at,
+  });
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(request) {
+      const { pathname } = new URL(request.url);
+      paths.push(pathname);
+      assert.equal(request.headers.get("authorization"), null);
+      assert.equal(request.headers.get("cookie"), null);
+      if (pathname === "/problems.json") {
+        if (!indexAvailable) return new Response(null, { status: 503 });
+        return Response.json({
+          problems: [problem("P-PENDING", "Square packing", "sharpening"),
+            problem("P-ACTIVE", "Already open", "active")],
+          next_after: "P-ACTIVE", snapshot: 15, omitted: [],
+        });
+      }
+      assert.equal(pathname, "/reviews.json");
+      return Response.json(ReviewQueueResponseSchema.parse({
+        schema: REVIEW_QUEUE_SCHEMA_ID, policy: "review-discovery-v1", problem: null,
+        candidates: [], scanned: 0, next_after: null, selection_boundary: REVIEW_QUEUE_BOUNDARY,
+        omitted: [],
+      }));
+    },
+  });
+  const previous = process.env.STOA_ORIGIN;
+  try {
+    process.env.STOA_ORIGIN = `http://127.0.0.1:${server.port}`;
+    const html = renderToStaticMarkup(await ReviewsPage({}));
+    assert.deepEqual(paths.sort(), ["/problems.json", "/reviews.json"]);
+    assert.ok(html.includes('href="/p/P-PENDING#statement-review-request-heading"'));
+    assert.ok(html.includes("Square packing"));
+    assert.ok(!html.includes("Already open"));
+    assert.ok(html.includes("first directory page"));
+    assert.ok(html.includes("No eligible claims were returned"));
+
+    indexAvailable = false;
+    const degraded = renderToStaticMarkup(await ReviewsPage({}));
+    assert.ok(degraded.includes("The statement list is temporarily unavailable"));
+    assert.ok(degraded.includes("No eligible claims were returned"));
+    assert.ok(!degraded.includes("Square packing"));
+  } finally {
+    if (previous === undefined) delete process.env.STOA_ORIGIN;
+    else process.env.STOA_ORIGIN = previous;
+    await server.stop(true);
+  }
+});
+
 test("review candidates render safe mathematics and retain distinct complete sources and canonical order", async () => {
   const statement = String.raw`**A finite check:** $\frac{n(n+1)}{2}$.[^source]
 

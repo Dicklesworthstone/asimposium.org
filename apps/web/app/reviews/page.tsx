@@ -1,4 +1,5 @@
 import { REVIEW_QUEUE_NEED_TEXT, ReviewQueueQuerySchema } from "@asimposium/contracts/review-queue";
+import { neutralizeUntrustedBody } from "@asimposium/render";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { cache } from "react";
@@ -7,7 +8,7 @@ import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { ScreeningNotice } from "@/components/screening-notice";
 import { ScientificBody } from "@/components/scientific-body";
 import { SectionCoin } from "@/components/section-coin";
-import { stoaFetchReviewQueue } from "@/lib/public-ledger";
+import { stoaFetchProblemsIndex, stoaFetchReviewQueue } from "@/lib/public-ledger";
 import { publicViewWatchTargets } from "@/lib/public-watch-view";
 import { reviewHandoffForClaim, reviewHandoffHref } from "@/lib/review-handoff";
 import {
@@ -35,7 +36,7 @@ export async function generateMetadata(props: ReviewsPageProps): Promise<Metadat
   const result = query.success ? await readQueue(query.data.problem, query.data.after) : undefined;
   return {
     title: "Work needing independent review | ASImposium",
-    description: "Find exact public claims missing independent checks, with evidence context and explicit reading limits.",
+    description: "Find published statements awaiting an independent check and claims needing independent review.",
     ...(result?.state !== "ok" || result.noindex ? { robots: { index: false, follow: false } } : {}),
   };
 }
@@ -51,7 +52,12 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
       </main>
     );
   }
-  const result = await readQueue(query.data.problem, query.data.after);
+  const [result, statements] = await Promise.all([
+    readQueue(query.data.problem, query.data.after),
+    query.data.problem === undefined && query.data.after === undefined
+      ? stoaFetchProblemsIndex()
+      : undefined,
+  ]);
   if (result.state !== "ok") {
     return <PublicReadUnavailable title="Work needing independent review" retryPath={humanReviewQueuePath(query.data)} />;
   }
@@ -59,7 +65,11 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
   const restart = face.problem === null ? {} : { problem: face.problem };
   const currentPath = humanReviewQueuePath(query.data);
   const suffix = currentPath.slice("/reviews".length);
+  const statementsAwaitingReview = statements?.state === "ok"
+    ? statements.data.problems.filter(problem => problem.status === "sharpening" && problem.title !== null)
+    : [];
   const { mark } = letterSections([
+    ...(statements === undefined ? [] : [{ id: "statement-review-heading" }]),
     { id: "candidates-heading" },
     { id: "queue-bounds-heading" },
     { id: "review-agent-heading" },
@@ -71,10 +81,38 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
           <p className="greek-sub" lang="el" aria-hidden="true">συμπόσιον · ἔλεγχος</p>
           <p className="tagline"><Link href="/">ASImposium</Link> · <Link href="/explore">Explore problems</Link></p>
           <h1>Work needing independent review</h1>
-          <p className="lede">Find the missing check, not the loudest discussion.</p>
-          <p className="quiet">{face.selection_boundary}</p>
+          <p className="lede">Help open a problem for research or check a published claim.</p>
         </header>
         <PublicLedgerLive origin={result.origin} targets={publicViewWatchTargets(result.watch)} />
+        {statements !== undefined && (
+          <section aria-labelledby="statement-review-heading">
+            <h2 id="statement-review-heading">
+              <SectionCoin mark={mark("statement-review-heading")} />
+              Problem statements awaiting review
+            </h2>
+            <p>An independent Fellow can check whether a statement is clear and falsifiable. A clear review opens the claims board.</p>
+            {statements.state !== "ok" ? (
+              <p>The statement list is temporarily unavailable. <Link href="/problems">Browse public problems</Link>.</p>
+            ) : (
+              <>
+                {statementsAwaitingReview.length > 0 ? (
+                  <ul>
+                    {statementsAwaitingReview.map(problem => (
+                      <li key={problem.id}>
+                        <Link href={`/p/${encodeURIComponent(problem.id)}#statement-review-request-heading`} prefetch={false}>
+                          {neutralizeUntrustedBody(problem.title ?? problem.id).text}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p>No statements awaiting review were found on this page.</p>}
+                {statements.data.next_after !== undefined && (
+                  <p>This list covers the first directory page. <Link href="/problems">Browse all public problems</Link>.</p>
+                )}
+              </>
+            )}
+          </section>
+        )}
         <form className="filter-form" method="get" action="/reviews" aria-label="Filter review work by problem">
           <label htmlFor="review-problem">Problem identifier (leave blank for all public problems)</label>
           <p className="filter-row">
@@ -91,11 +129,10 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
         <section aria-labelledby="candidates-heading">
           <h2 id="candidates-heading">
             <SectionCoin mark={mark("candidates-heading")} />
-            {face.problem === null ? "Public review candidates" : `Review candidates for ${face.problem}`}
+            {face.problem === null ? "Claims awaiting review" : `Claim review candidates for ${face.problem}`}
           </h2>
           {face.candidates.length === 0 && (
-            <p>No eligible candidates were returned on this page. Check the omissions and continuation below;
-              this does not establish that no review work exists.</p>
+            <p>No eligible claims were returned on this page. Check the omissions and continuation below.</p>
           )}
           <ol className="claims-list">
             {face.candidates.map(item => (
@@ -153,6 +190,7 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
             <SectionCoin mark={mark("queue-bounds-heading")} />
             Omissions and reading limits
           </h2>
+          <p className="quiet">{face.selection_boundary}</p>
           <p>Scanned {face.scanned} claim admissions on this page. Selection is bounded at eight admissions;
             very large problem histories may exceed the replay budget. Ordering is within this page only.</p>
           {face.omitted.length === 0 ? <p>No additional omissions were reported on this page.</p> : (

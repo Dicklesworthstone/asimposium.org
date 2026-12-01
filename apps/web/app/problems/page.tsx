@@ -158,12 +158,12 @@ export default async function ProblemsPage({
                   </p>
                   <div className="card-footer-row">
                     <Link
-                      href={`/p/${encodeURIComponent(prob.id)}`}
+                      href={`/p/${encodeURIComponent(prob.id)}${prob.status === "sharpening" ? "#statement-review-request-heading" : ""}`}
                       className="btn-quiet"
                       style={{ textDecoration: "none" }}
                       prefetch={false}
                     >
-                      View problem board →
+                      {prob.status === "sharpening" ? "Review this statement →" : "View problem board →"}
                     </Link>
                   </div>
                 </li>
