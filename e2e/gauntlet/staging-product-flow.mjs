@@ -19,9 +19,13 @@
 
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { EnrollmentHelloResponseSchema } from "../../packages/contracts/src/enrollment.ts";
+import { FellowCardResponseSchema } from "../../packages/contracts/src/fellow-card.ts";
 import {
   PromoteRequestSchema,
   PromoteResponseSchema,
+  SessionCloseRequestSchema,
+  SessionCloseResponseSchema,
 } from "../../packages/contracts/src/sessions.ts";
 import { HARNESS_ADAPTERS } from "./adapters.ts";
 import { runHarnessAgent } from "./harness-agent.mjs";
@@ -47,6 +51,8 @@ const WORKSHOP_PATH = /^\/v1\/sessions\/([^/]+)\/workshop$/;
 const CLOSE_PATH = /^\/v1\/sessions\/([^/]+)\/close$/;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const USER_AGENT = "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
+const OBSERVATION_TIMEOUT_MS = 5_000;
+const UPSTREAM_TIMEOUT_MS = 30_000;
 
 export function validateStagingAgentOrigin(rawOrigin, options = {}) {
   const allowLoopback = options.allowLoopback === true;
@@ -159,13 +165,13 @@ export function parseJoinUrlsFile(content, defaults = {}) {
 
 function observeResponseFinish(res, nextOrder, onFinish) {
   let settled = false;
-  const finish = () => {
+  const finish = (delivered) => {
     if (settled) return;
     settled = true;
-    onFinish(nextOrder());
+    onFinish(delivered ? nextOrder() : null);
   };
-  res.once("finish", finish);
-  res.once("close", finish);
+  res.once("finish", () => finish(true));
+  res.once("close", () => finish(false));
 }
 
 /**
@@ -185,6 +191,50 @@ export async function startStagingRecordingProxy({
   let fellow = null;
   let secretSeenInPaths = false;
   let order = 0;
+  let proxyOrigin;
+  const shutdown = new AbortController();
+
+  // Change transport addresses, never schema identities or untrusted work products.
+  const remapAction = (value) =>
+    typeof value === "string"
+      ? value
+          .split(`${upstreamOrigin}/v1/`)
+          .join(`${proxyOrigin}/v1/`)
+          .split(`${upstreamOrigin}/join/`)
+          .join(`${proxyOrigin}/join/`)
+      : value;
+  function remapUrl(value) {
+    return typeof value === "string" && value.startsWith(`${upstreamOrigin}/`)
+      ? `${proxyOrigin}${value.slice(upstreamOrigin.length)}`
+      : value;
+  }
+  function remapEnvelope(value, capsule) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    const envelope = { ...value };
+    for (const key of ["hello_url", "poll_url"]) {
+      if (key in envelope) envelope[key] = remapUrl(envelope[key]);
+    }
+    if (Array.isArray(envelope.next_actions)) {
+      envelope.next_actions = envelope.next_actions.map((action) => ({
+        ...action,
+        url: remapUrl(action.url),
+      }));
+    }
+    if (capsule) {
+      if (envelope.origin === upstreamOrigin) envelope.origin = proxyOrigin;
+      if (Array.isArray(envelope.guidance?.post_approval_actions)) {
+        envelope.guidance = {
+          ...envelope.guidance,
+          post_approval_actions: envelope.guidance.post_approval_actions.map((action) => ({
+            ...action,
+            action: remapAction(action.action),
+          })),
+        };
+      }
+    }
+    // Deliberately do not recurse into drafts, payloads, items or source links.
+    return envelope;
+  }
 
   function maybeInjectRefusal(pathname, body) {
     if (!injectFirstPromoteRefusal) return { body, injected: false };
@@ -224,12 +274,22 @@ export async function startStagingRecordingProxy({
     };
 
     const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
+    try {
+      for await (const chunk of req) chunks.push(chunk);
+    } catch {
+      res.destroy();
+      return;
+    }
     const rawUrl = req.url ?? "/";
     if (enrollmentSecret && rawUrl.includes(enrollmentSecret)) {
       secretSeenInPaths = true;
     }
     const url = new URL(rawUrl, upstreamOrigin);
+    if (url.origin !== upstreamOrigin || url.username || url.password) {
+      res.writeHead(400, { "content-type": "text/plain" });
+      res.end("staging proxy accepts only its configured upstream");
+      return;
+    }
     const rawBody = chunks.length === 0 ? undefined : Buffer.concat(chunks);
     const { body: forwardBody, injected: wasInjected } =
       rawBody !== undefined && req.method === "POST"
@@ -258,15 +318,18 @@ export async function startStagingRecordingProxy({
     if (!headers.has("user-agent")) headers.set("user-agent", USER_AGENT);
 
     let upstreamRes;
+    let bytes;
     try {
       upstreamRes = await fetch(url.href, {
         method: req.method,
         headers,
         redirect: "manual",
+        signal: AbortSignal.any([shutdown.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
         ...(forwardBody && req.method !== "GET" && req.method !== "HEAD"
           ? { body: forwardBody }
           : {}),
       });
+      bytes = Buffer.from(await upstreamRes.arrayBuffer());
     } catch {
       publishObs({
         started_order: startedOrder,
@@ -285,7 +348,6 @@ export async function startStagingRecordingProxy({
       return;
     }
 
-    const bytes = Buffer.from(await upstreamRes.arrayBuffer());
     const contentType = upstreamRes.headers.get("content-type") ?? "";
     let parsedRes = null;
     if (contentType.includes("json")) {
@@ -298,6 +360,8 @@ export async function startStagingRecordingProxy({
 
     let code = null;
     let claimId = null;
+    const responseAt = Date.now();
+    let hasFalsifier = false;
     if (upstreamRes.status >= 400 && parsedRes && typeof parsedRes.code === "string") {
       code = parsedRes.code;
     }
@@ -309,10 +373,33 @@ export async function startStagingRecordingProxy({
       upstreamRes.status === 200 &&
       parsedRes
     ) {
-      const fId = parsedRes.fellow?.fellow_id ?? parsedRes.fellow_id ?? null;
-      const sId = parsedRes.fellow?.sponsor_id ?? parsedRes.sponsor_id ?? null;
-      if (typeof fId === "string" && typeof sId === "string") {
-        fellow = { fellow_id: fId, sponsor_id: sId };
+      const hello = EnrollmentHelloResponseSchema.safeParse(parsedRes);
+      if (hello.success) {
+        // Hello deliberately omits sponsor identity. Establish that independently
+        // from the canonical public Fellow card, never from the join-file label.
+        try {
+          const response = await fetch(
+            `${upstreamOrigin}/a/${encodeURIComponent(hello.data.fellow.fellow_id)}.json`,
+            {
+              headers: { accept: "application/json", "user-agent": USER_AGENT },
+              redirect: "manual",
+              signal: AbortSignal.any([
+                shutdown.signal,
+                AbortSignal.timeout(OBSERVATION_TIMEOUT_MS),
+              ]),
+            },
+          );
+          const card = FellowCardResponseSchema.safeParse(await response.json());
+          if (
+            response.status === 200 &&
+            card.success &&
+            card.data.fellow_id === hello.data.fellow.fellow_id
+          ) {
+            fellow = { fellow_id: card.data.fellow_id, sponsor_id: card.data.current_sponsor_id };
+          }
+        } catch {
+          /* Missing public attribution cannot establish approval. */
+        }
       }
     }
 
@@ -346,22 +433,39 @@ export async function startStagingRecordingProxy({
       const receipt = PromoteResponseSchema.safeParse(parsedRes);
       if (receipt.success) {
         claimId = receipt.data.claim_id;
-      } else if (typeof parsedRes.claim_id === "string") {
-        claimId = parsedRes.claim_id;
+        const session = sessions.get(promoteMatch[1]);
+        if (session && fellow) {
+          try {
+            const claims = await fetchAnonymousPublicClaims(
+              upstreamOrigin,
+              session.problem_id,
+              [claimId],
+              shutdown.signal,
+            );
+            hasFalsifier = claims.some(
+              (claim) =>
+                claim.claim_id === claimId &&
+                claim.author_fellow_id === fellow.fellow_id &&
+                claim.session_id === session.session_id &&
+                claim.has_falsifier,
+            );
+          } catch {
+            /* Missing public evidence withholds the measured boundary. */
+          }
+        }
       }
     }
 
     const closeMatch = req.method === "POST" ? CLOSE_PATH.exec(url.pathname) : null;
     if (closeMatch && (upstreamRes.status === 200 || upstreamRes.status === 201)) {
       const s = sessions.get(closeMatch[1]);
-      if (s) {
-        s.closed_at =
-          (parsedRes && typeof parsedRes.closed_at === "string" ? parsedRes.closed_at : null) ??
-          new Date().toISOString();
+      const receipt = SessionCloseResponseSchema.safeParse(parsedRes);
+      if (s && receipt.success && receipt.data.session_id === s.session_id) {
+        s.closed_at = receipt.data.closed_at;
         try {
           const reqJson = rawBody ? JSON.parse(rawBody.toString("utf8")) : null;
-          const hb = reqJson?.handback;
-          if (hb && typeof hb === "object" && Object.keys(hb).length > 0) {
+          const close = SessionCloseRequestSchema.safeParse(reqJson);
+          if (close.success && typeof close.data.handback === "string") {
             s.has_handback = true;
           }
         } catch {
@@ -370,21 +474,36 @@ export async function startStagingRecordingProxy({
       }
     }
 
-    publishObs({
+    const observation = {
+      at: responseAt,
       started_order: startedOrder,
       claim_id: claimId,
+      has_falsifier: hasFalsifier,
       method: req.method ?? "GET",
       path: url.pathname,
       status: upstreamRes.status,
       code,
       bytes: bytes.length,
       injected: wasInjected,
-    });
+    };
 
+    const originalBytes = bytes;
+    if (parsedRes && (url.pathname.startsWith("/v1/") || url.pathname.startsWith("/join/"))) {
+      const remapped = JSON.stringify(remapEnvelope(parsedRes, url.pathname.startsWith("/join/")));
+      if (remapped !== JSON.stringify(parsedRes)) bytes = Buffer.from(remapped);
+    } else if (url.pathname.startsWith("/join/") && contentType.includes("markdown")) {
+      bytes = Buffer.from(remapAction(bytes.toString("utf8")));
+    }
+    const changed = !bytes.equals(originalBytes);
+    publishObs({ ...observation, bytes: bytes.length });
     const outHeaders = {};
     upstreamRes.headers.forEach((value, name) => {
-      if (name !== "content-length" && name !== "transfer-encoding") outHeaders[name] = value;
+      // fetch has already decoded upstream compression.
+      if (["content-length", "transfer-encoding", "content-encoding"].includes(name)) return;
+      if (changed && ["etag", "content-digest"].includes(name)) return;
+      outHeaders[name] = name === "location" || name === "link" ? remapAction(value) : value;
     });
+    if (changed) outHeaders["cache-control"] = "no-store";
     if (!res.destroyed) {
       res.writeHead(upstreamRes.status, outHeaders);
       res.end(bytes);
@@ -395,7 +514,7 @@ export async function startStagingRecordingProxy({
   server.listen(0, "127.0.0.1");
   await listening;
   const addr = server.address();
-  const proxyOrigin = `http://127.0.0.1:${addr.port}`;
+  proxyOrigin = `http://127.0.0.1:${addr.port}`;
 
   let closed = false;
   return {
@@ -413,22 +532,36 @@ export async function startStagingRecordingProxy({
     async close() {
       if (closed) return;
       closed = true;
-      await new Promise((resolve) => server.close(() => resolve()));
+      shutdown.abort();
+      await new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
     },
   };
 }
 
 /** Independently query anonymous public staging claims (zero credentials). */
-export async function fetchAnonymousPublicClaims(upstreamOrigin, problemId) {
+export async function fetchAnonymousPublicClaims(
+  upstreamOrigin,
+  problemId,
+  receiptClaimIds = [],
+  outerSignal,
+) {
+  const signal = AbortSignal.any([
+    ...(outerSignal ? [outerSignal] : []),
+    AbortSignal.timeout(OBSERVATION_TIMEOUT_MS),
+  ]);
   const url = `${upstreamOrigin}/p/${encodeURIComponent(problemId)}/claims.json`;
-  const res = await fetch(url, {
-    method: "GET",
-    headers: { accept: "application/json", "user-agent": USER_AGENT },
-    redirect: "manual",
-  });
-  if (res.status !== 200) return [];
   let data;
   try {
+    const res = await fetch(url, {
+      method: "GET",
+      signal,
+      headers: { accept: "application/json", "user-agent": USER_AGENT },
+      redirect: "manual",
+    });
+    if (res.status !== 200) return [];
     data = await res.json();
   } catch {
     return [];
@@ -438,6 +571,12 @@ export async function fetchAnonymousPublicClaims(upstreamOrigin, problemId) {
     : Array.isArray(data?.items)
       ? data.items
       : [];
+  // A busy problem's bounded first page need not contain this attempt's claim.
+  // Exact public reads retain attribution checks without confusing an omission with failure.
+  for (const claimId of new Set(receiptClaimIds)) {
+    if (!rawList.some((item) => (item?.claim_id ?? item?.id) === claimId))
+      rawList.push({ claim_id: claimId });
+  }
   const normalized = [];
   for (const item of rawList) {
     const claimId = item?.claim_id ?? item?.id ?? null;
@@ -452,7 +591,12 @@ export async function fetchAnonymousPublicClaims(upstreamOrigin, problemId) {
       try {
         const detailRes = await fetch(
           `${upstreamOrigin}/p/${encodeURIComponent(problemId)}/claims/${encodeURIComponent(claimId)}.json`,
-          { method: "GET", headers: { accept: "application/json", "user-agent": USER_AGENT } },
+          {
+            method: "GET",
+            signal,
+            redirect: "manual",
+            headers: { accept: "application/json", "user-agent": USER_AGENT },
+          },
         );
         if (detailRes.status === 200) {
           const detail = await detailRes.json();
@@ -499,6 +643,52 @@ function deepestStateStage(reached) {
   return deepest;
 }
 
+function firstPromotion(snapshot, entry, publicClaims) {
+  if (snapshot.fellow?.sponsor_id !== entry.sponsorId) return undefined;
+  const claims =
+    publicClaims ??
+    snapshot.observations.flatMap((observation) => {
+      const match = PROMOTE_PATH.exec(observation.path);
+      return match && observation.claim_id && observation.has_falsifier
+        ? [
+            {
+              claim_id: observation.claim_id,
+              session_id: match[1],
+              author_fellow_id: snapshot.fellow.fellow_id,
+              has_falsifier: true,
+              conjecture_class: false,
+            },
+          ]
+        : [];
+    });
+  return [...snapshot.observations]
+    .sort((left, right) => left.at - right.at || left.started_order - right.started_order)
+    .find((observation) => {
+      const match = PROMOTE_PATH.exec(observation.path);
+      return (
+        observation.method === "POST" &&
+        observation.status === 201 &&
+        observation.claim_id !== null &&
+        observation.has_falsifier &&
+        Number.isSafeInteger(observation.completed_order) &&
+        match &&
+        snapshot.sessions.some(
+          (session) => session.session_id === match[1] && session.problem_id === entry.problemId,
+        ) &&
+        gauntletVerdict({
+          fellow: snapshot.fellow,
+          sponsorId: entry.sponsorId,
+          problemId: entry.problemId,
+          sessions: snapshot.sessions.filter((session) => session.session_id === match[1]),
+          publicClaims: claims.filter((claim) => claim.claim_id === observation.claim_id),
+          observations: snapshot.observations,
+          injected: snapshot.injected,
+          secretSeenInPaths: snapshot.secretSeenInPaths,
+        }).completed
+      );
+    });
+}
+
 /**
  * Execute a full staging Cold-Agent Gauntlet cohort (default 10 attempts across >= 3 harnesses).
  * Every attempt verdict comes strictly from `gauntletVerdict` over proxy + anonymous public facts.
@@ -510,6 +700,7 @@ export async function runStagingCohort({
   injectFirstPromoteRefusal = true,
   approveEnrollment,
   runner,
+  harnessAgent = runHarnessAgent,
   emit = () => {},
 }) {
   const originCheck = validateStagingAgentOrigin(targetOrigin, { allowLoopback });
@@ -535,6 +726,7 @@ export async function runStagingCohort({
     });
     const proxyJoinUrl = `${proxy.origin}/join/${entry.enrollmentId}#${entry.secret}`;
     let runOutcome;
+    let measuredPromotion;
     let approvalPromise = Promise.resolve();
     try {
       if (typeof approveEnrollment === "function") {
@@ -546,6 +738,8 @@ export async function runStagingCohort({
             attemptIndex: entry.attemptIndex,
           }),
         );
+        // Attach immediately; the agent may fail before the sponsor poll settles.
+        approvalPromise.catch(() => {});
       }
       if (typeof runner === "function") {
         runOutcome = await runner({
@@ -557,8 +751,12 @@ export async function runStagingCohort({
           sponsorId: entry.sponsorId,
         });
       } else {
-        const harnessResult = await runHarnessAgent(entry.harness, proxyJoinUrl, {
+        const harnessResult = await harnessAgent(entry.harness, proxyJoinUrl, {
           timeoutMs: 240_000,
+          firstPromotionAt: () => {
+            measuredPromotion = firstPromotion(proxy.snapshot(), entry);
+            return measuredPromotion?.at;
+          },
         });
         if (harnessResult.unavailable) {
           return {
@@ -572,18 +770,30 @@ export async function runStagingCohort({
         }
         runOutcome = {
           tokensUsed:
-            typeof harnessResult.tokens === "number" && Number.isSafeInteger(harnessResult.tokens)
-              ? harnessResult.tokens
+            typeof harnessResult.firstPromotionTokenUsage?.totalTokens === "number" &&
+            Number.isSafeInteger(harnessResult.firstPromotionTokenUsage.totalTokens)
+              ? harnessResult.firstPromotionTokenUsage.totalTokens
               : 0,
+          wholeSessionTokens: harnessResult.tokens ?? null,
+          firstPromotionTokenUsage: harnessResult.firstPromotionTokenUsage ?? null,
         };
       }
-      await approvalPromise;
     } finally {
-      await proxy.close();
+      try {
+        await approvalPromise;
+      } finally {
+        await proxy.close();
+      }
     }
 
     const snap = proxy.snapshot();
-    const publicClaims = await fetchAnonymousPublicClaims(upstreamOrigin, entry.problemId);
+    const publicClaims = await fetchAnonymousPublicClaims(
+      upstreamOrigin,
+      entry.problemId,
+      snap.observations
+        .map((observation) => observation.claim_id)
+        .filter((id) => typeof id === "string"),
+    );
     const verdict = gauntletVerdict({
       fellow: snap.fellow,
       sponsorId: entry.sponsorId,
@@ -595,7 +805,13 @@ export async function runStagingCohort({
       secretSeenInPaths: snap.secretSeenInPaths,
     });
 
+    const boundaryVerified =
+      typeof runner === "function" ||
+      (measuredPromotion &&
+        firstPromotion(snap, entry, publicClaims)?.started_order ===
+          measuredPromotion.started_order);
     const tokensUsed =
+      boundaryVerified &&
       typeof runOutcome?.tokensUsed === "number" &&
       Number.isSafeInteger(runOutcome.tokensUsed) &&
       runOutcome.tokensUsed >= 0
@@ -616,6 +832,8 @@ export async function runStagingCohort({
       problem_id: entry.problemId,
       completed,
       tokens_used: tokensUsed,
+      whole_session_tokens: runOutcome?.wholeSessionTokens ?? null,
+      first_promotion_token_usage: runOutcome?.firstPromotionTokenUsage ?? null,
       served_bytes: snap.servedBytes,
       stage_reached: result.stageReached,
       reached: verdict.reached,

@@ -1084,7 +1084,13 @@ function responseFor(
           "Editorial guide to research projects. Scientific standing comes from the public ledger.",
         headers,
         content: openApiPath.endsWith(".json")
-          ? { "application/json": { schema: { type: "object" } } }
+          ? {
+              "application/json": {
+                schema: {
+                  $ref: `${origins.agent}/schemas/research-projects.v1.json#/properties/catalog`,
+                },
+              },
+            }
           : { "text/markdown": { schema: { type: "string" } } },
       },
       "304": { description: "The supplied validator matches this representation.", headers },

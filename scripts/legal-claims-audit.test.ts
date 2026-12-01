@@ -408,7 +408,7 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
     // The open-problem briefs share named citation constants between their
     // ordinary source links and draft reference text. Keep their exact URLs
     // scoped to those declarations; these hosts are not runtime egress grants.
-    const openProblemSourceFile = "apps/web/lib/open-problem-starters.ts";
+    const openProblemSourceFile = "packages/protocol/src/open-problem-starters.ts";
     const openProblemCitations = new Map([
       ["superpermutationRecord", "https://superpermutations.com/n/7"],
       ["superpermutationWord", "https://superpermutations.com/w/W-0021"],

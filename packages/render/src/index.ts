@@ -101,6 +101,7 @@ export {
   renderReviewListHtml,
   renderReviewListMarkdown,
 } from "./research-lists.ts";
+export { renderResearchProjectsMarkdown } from "./research-projects.ts";
 export {
   renderReviewQueueHtml,
   renderReviewQueueMarkdown,

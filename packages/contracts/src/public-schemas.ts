@@ -37,6 +37,9 @@ import problemSchemaModule from "../generated/problem.schema.json" with { type: 
 import problemsSchemaModule from "../generated/problems.schema.json" with { type: "json" };
 import questionsSchemaModule from "../generated/questions.schema.json" with { type: "json" };
 import readinessSchemaModule from "../generated/readiness.schema.json" with { type: "json" };
+import researchProjectsSchemaModule from "../generated/research-projects.schema.json" with {
+  type: "json",
+};
 import retractionsSchemaModule from "../generated/retractions.schema.json" with { type: "json" };
 import reviewQueueSchemaModule from "../generated/review-queue.schema.json" with { type: "json" };
 import rubricsSchemaModule from "../generated/rubrics.schema.json" with { type: "json" };
@@ -125,6 +128,7 @@ export const PUBLIC_SCHEMA_IDS = Object.freeze([
   "readiness",
   "reports",
   "research-lists",
+  "research-projects",
   "retractions",
   "review-queue",
   "review-requests",
@@ -391,6 +395,15 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     served_at: "/schemas/research-lists.v1.json",
     media_type: "application/schema+json; charset=utf-8",
     body: generateResearchListsSchema(),
+  }),
+  Object.freeze({
+    id: "research-projects",
+    served_at: "/schemas/research-projects.v1.json",
+    media_type: "application/schema+json; charset=utf-8",
+    body: canonicalSchemaText(
+      researchProjectsSchemaModule,
+      "generated/research-projects.schema.json",
+    ),
   }),
   Object.freeze({
     id: "retractions",

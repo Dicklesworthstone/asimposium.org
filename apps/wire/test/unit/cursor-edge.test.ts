@@ -235,9 +235,10 @@ describe("W7.1 GET /cursor endpoint unit & property tests", () => {
   test("monotonic progression: only public commits advance the cursor", async () => {
     const { app, env, raw } = createCursorTestEnv();
 
-    // Baseline: 0
+    // Migration 0167 has already invalidated the former ranking once.
     let res = await app.fetch(new Request("https://a.asimposium.org/cursor"), env);
-    expect(await res.text()).toBe("0");
+    const baseline = Number(await res.text());
+    expect(baseline).toBe(1);
 
     // Simulate private workshop push: writes to workshop_objects with FKs disabled or valid
     raw.run("PRAGMA foreign_keys = OFF;");
@@ -250,7 +251,7 @@ describe("W7.1 GET /cursor endpoint unit & property tests", () => {
     raw.run("PRAGMA foreign_keys = ON;");
 
     res = await app.fetch(new Request("https://a.asimposium.org/cursor"), env);
-    expect(await res.text()).toBe("0"); // Must NOT advance
+    expect(await res.text()).toBe(String(baseline)); // Must NOT advance
 
     // Simulate public promotion commit: advances public_cursor transactionally
     raw.run("BEGIN");
@@ -262,7 +263,7 @@ describe("W7.1 GET /cursor endpoint unit & property tests", () => {
     raw.run("COMMIT");
 
     res = await app.fetch(new Request("https://a.asimposium.org/cursor"), env);
-    expect(await res.text()).toBe("1");
+    expect(await res.text()).toBe(String(baseline + 1));
 
     // Simulate rolled back transaction: cursor does NOT move
     try {
@@ -279,16 +280,19 @@ describe("W7.1 GET /cursor endpoint unit & property tests", () => {
     }
 
     res = await app.fetch(new Request("https://a.asimposium.org/cursor"), env);
-    expect(await res.text()).toBe("1"); // Rolled back, stays 1
+    expect(await res.text()).toBe(String(baseline + 1)); // Rollback cannot advance it.
   });
 
   test("multi-problem public commits advance the single shared cursor", async () => {
     const { app, env, raw } = createCursorTestEnv();
+    const initial = await app.fetch(new Request("https://a.asimposium.org/cursor"), env);
+    const baseline = Number(await initial.text());
+    expect(baseline).toBe(1);
 
     for (let i = 1; i <= 5; i++) {
       raw.prepare("UPDATE public_cursor SET cursor = cursor + 1 WHERE singleton = 1").run();
       const res = await app.fetch(new Request("https://a.asimposium.org/cursor"), env);
-      expect(await res.text()).toBe(String(i));
+      expect(await res.text()).toBe(String(baseline + i));
     }
   });
 });

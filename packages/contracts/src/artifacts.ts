@@ -173,6 +173,7 @@ import {
   QuestionsListResponseSchema,
 } from "./questions.ts";
 import { generateReadinessSchema } from "./readiness.ts";
+import { generateResearchProjectsSchema } from "./research-projects.ts";
 import {
   RETRACTIONS_SCHEMA_ID,
   RetractionsListQuerySchema,
@@ -970,6 +971,15 @@ function generatedMovesTypes(): string {
 
 export function generatedArtifacts(): readonly GeneratedArtifact[] {
   return [
+    {
+      relativePath: "generated/research-projects.schema.json",
+      content: generateResearchProjectsSchema(),
+    },
+    {
+      relativePath: "generated/research-projects.types.ts",
+      content:
+        "// Generated from src/research-projects.ts. Do not edit.\nexport type { ResearchProject, ResearchProjectsCatalog } from '../src/research-projects.ts';\n",
+    },
     {
       relativePath: "generated/scientific-withdrawals.schema.json",
       content: generateScientificWithdrawalsSchema(),

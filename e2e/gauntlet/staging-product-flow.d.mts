@@ -40,8 +40,10 @@ export function startStagingRecordingProxy(options: {
       readonly workshop_objects: number;
     }[];
     readonly observations: readonly {
+      readonly at?: number;
+      readonly has_falsifier?: boolean;
       readonly started_order: number;
-      readonly completed_order: number;
+      readonly completed_order: number | null;
       readonly claim_id: string | null;
       readonly method: string;
       readonly path: string;
@@ -60,6 +62,8 @@ export function startStagingRecordingProxy(options: {
 export function fetchAnonymousPublicClaims(
   upstreamOrigin: string,
   problemId: string,
+  receiptClaimIds?: readonly string[],
+  outerSignal?: AbortSignal,
 ): Promise<
   Array<{
     readonly claim_id: string | null;
@@ -89,6 +93,18 @@ export function runStagingCohort(options: {
     readonly problemId: string;
     readonly sponsorId: string;
   }) => Promise<{ readonly tokensUsed: number }>;
+  readonly harnessAgent?: (
+    harness: string,
+    joinUrl: string,
+    options: {
+      readonly timeoutMs: number;
+      readonly firstPromotionAt: () => number | undefined;
+    },
+  ) => Promise<{
+    readonly unavailable?: boolean;
+    readonly tokens?: number | null;
+    readonly firstPromotionTokenUsage?: { readonly totalTokens: number } | null;
+  }>;
   readonly emit?: (record: Record<string, unknown>) => void;
 }): Promise<{
   readonly ok: boolean;

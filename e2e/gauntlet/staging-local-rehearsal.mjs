@@ -1,0 +1,88 @@
+/** Real Workerd rehearsal of the staging observer; no model/OAuth/hosted G-C claim. */
+import assert from "node:assert/strict";
+import { approvePending, mintEnrollment, SPONSOR, setUpProblem } from "./local-product-flow.mjs";
+import { startLocalTarget, USER_AGENT } from "./local-target.mjs";
+import { runReferenceAgent } from "./reference-agent.mjs";
+import { parseJoinUrlsFile, runStagingCohort } from "./staging-product-flow.mjs";
+
+const target = await startLocalTarget({ injectPromoteRefusal: false });
+try {
+  const problemId = await setUpProblem(target);
+  for (const [index, mode] of [
+    "complete",
+    "complete-typed",
+    "skip-close",
+    "definition-only",
+  ].entries()) {
+    const attemptProblem = index === 0 ? problemId : await setUpProblem(target, index);
+    const sponsorId = `${SPONSOR}_observer${index}`;
+    const minted = await mintEnrollment(target, ["promote", "review"], attemptProblem, sponsorId);
+    const entries = parseJoinUrlsFile(
+      JSON.stringify({
+        join_url: minted.join_url,
+        problem_id: attemptProblem,
+        sponsor_id: sponsorId,
+      }),
+    );
+    let agentDone = false;
+    const outcome = await runStagingCohort({
+      targetOrigin: target.origin,
+      allowLoopback: true,
+      entries,
+      approveEnrollment: ({ enrollmentId }) =>
+        approvePending(target, enrollmentId, 30_000, sponsorId, () => agentDone),
+      runner: async ({ joinUrl }) => {
+        try {
+          const join = new URL(joinUrl);
+          const capsule = await fetch(`${join.origin}${join.pathname}`, {
+            headers: { "user-agent": USER_AGENT, accept: "application/json" },
+          });
+          assert.equal(capsule.status, 200);
+          const body = await capsule.json();
+          assert.equal(body.origin, join.origin, "capsule credentials must stay in the observer");
+          assert.equal(body.schema, "https://a.asimposium.org/schemas/enrollment-capsule.v1.json");
+          assert.ok(
+            body.guidance.post_approval_actions[0].action.includes(`${join.origin}/v1/hello`),
+          );
+          const markdown = await (
+            await fetch(`${join.origin}${join.pathname}`, {
+              headers: { "user-agent": USER_AGENT },
+            })
+          ).text();
+          assert.ok(markdown.includes(`${join.origin}/v1/fellows`));
+          assert.ok(!markdown.includes(`${target.origin}/v1/fellows`));
+          const result = await runReferenceAgent(joinUrl, {
+            mode,
+            name: `staging-observer-${index}`,
+          });
+          assert.equal(
+            result.ok,
+            true,
+            `reference agent ${mode} reaches its intended stopping point`,
+          );
+          // This scripted rehearsal supplies no real model telemetry. Deliberately
+          // withhold tokens: state stages can pass, but no G-C completion can pass.
+          return { tokensUsed: 0 };
+        } finally {
+          agentDone = true;
+        }
+      },
+    });
+    const attempt = outcome.attempts[0];
+    const positive = mode === "complete" || mode === "complete-typed";
+    assert.equal(attempt.reached.length === 9, positive, `${mode}: ${JSON.stringify(attempt)}`);
+    assert.equal(attempt.completed, false, "scripted state proof cannot pass the model cohort");
+    if (mode === "skip-close") assert.ok(!attempt.reached.includes("closed"));
+    if (mode === "definition-only") assert.ok(!attempt.reached.includes("promoted_public"));
+    console.log(
+      JSON.stringify({
+        mode,
+        state_loop: positive ? "complete" : "correctly-incomplete",
+        checks: "pass",
+        model_tokens: "unavailable",
+      }),
+    );
+  }
+} finally {
+  await target.close();
+}

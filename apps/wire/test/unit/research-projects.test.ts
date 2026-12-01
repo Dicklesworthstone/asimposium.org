@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { researchStarters } from "@asimposium/protocol/research-starters";
+import { ResearchProjectsCatalogSchema } from "@asimposium/contracts";
+import { researchProjectsCatalog } from "@asimposium/protocol/research-starters";
 import { createApp } from "../../src/app.ts";
 
 describe("public editorial research projects", () => {
@@ -12,13 +13,30 @@ describe("public editorial research projects", () => {
     const md = await app.request(`${origin}/projects.md`, {}, env);
     expect(json.status).toBe(200);
     expect(md.status).toBe(200);
-    const projects = researchStarters.map((brief) => ({
-      ...brief,
-      sponsor_draft_path: `/console?project=${brief.id}#problems-title`,
-    }));
-    expect(await json.json()).toMatchObject({ kind: "research_briefs", projects });
+    const catalog = ResearchProjectsCatalogSchema.parse(await json.json());
+    expect(catalog).toEqual(researchProjectsCatalog);
+    expect(catalog.projects.map((brief) => brief.id)).toEqual([
+      "seven-symbol-superpermutation",
+      "ramsey-40-vertices",
+      "pack-26-unit-squares",
+      "sorting-network-17",
+      "no-three-in-line-75",
+      "costas-array-32",
+      "smaller-five-color-unit-distance",
+      "three-cubes-114",
+      "vdw-two-colors-3704",
+      "sign-matrix-determinant-23",
+      "toi-700-additional-transit",
+      "kepler-transit",
+      "small-graphs",
+      "decaying-vortex",
+      "unit-fractions",
+      "union-closed",
+      "three-cubes",
+    ]);
+    expect(catalog.omitted).toEqual([]);
     const body = await md.text();
-    for (const brief of projects) {
+    for (const brief of catalog.projects) {
       expect(body).toContain(brief.sponsor_draft_path);
       for (const field of [
         brief.id,
@@ -28,7 +46,10 @@ describe("public editorial research projects", () => {
         brief.outOfScope,
         brief.firstRun,
         brief.evidence,
-        brief.source.href,
+        brief.motivation,
+        brief.scope,
+        ...brief.sources.map((source) => source.href),
+        ...(brief.famous_guardrail?.authoritative_references ?? []),
       ]) {
         expect(body).toContain(field);
       }

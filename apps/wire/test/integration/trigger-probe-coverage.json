@@ -427,6 +427,7 @@
     "private_draft_erasure_no_delete": "a024db4b3b9cc6b14c0998d5de3908e29bacab919ca1d73d2f6e00ed05964b4c",
     "private_draft_erasure_no_update": "a26d87422471ccf5518a1058922f50acbb21a05f8c889f57002cee681974cd08",
     "private_problem_access_immutable": "45bf96c8bda4e18cb61982294bc5ea6cff6d551c1eed542b54004f08468357d1",
+    "problem_needs_checkpoint_revision": "3111b5eaffcbc43329649f1d6769fa4563a7d9bb4241d3a50d5cdfd63867bd50",
     "screening_appeal_decision_authorized": "26303a314b7ef872fa716b081d63c2d341738b6147580789179515f94ad00861",
     "screening_appeal_immutable": "47a34a597cfca1e746c3d62e9f24750e74e6ce688a35c8ec3a46c183d61d2ee6",
     "screening_appeal_no_delete": "1f4436b5879ac6e40e346c06106072e374d2943f756e66231de3ec0bfb7d2e08",

@@ -147,6 +147,16 @@ const SESSION_FIXTURE_STATEMENT = {
   motivation: "Check the two exhaustive residue classes modulo two.",
 };
 
+// Migration 0167 invalidates the former directory ranking once. Operation
+// assertions below measure their own delta without erasing that public cut.
+const migrationBaseline = migratedSqlite();
+const MIGRATED_PUBLIC_CURSOR = (
+  migrationBaseline.prepare("SELECT cursor FROM public_cursor WHERE singleton = 1").get() as {
+    cursor: number;
+  }
+).cursor;
+migrationBaseline.close();
+
 // Explicit source rows for the legacy SQL-only projection fixtures below.
 // Never invoked by production-write fixtures or missing-content controls.
 async function seedClaimPublication(db: Env["DB"], claimId: string) {
@@ -1102,7 +1112,7 @@ describe("atomic publication screening provenance", () => {
       await db
         .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
         .first<{ cursor: number }>(),
-    ).toEqual({ cursor: 0 });
+    ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR });
     expect(
       await db
         .prepare("SELECT COUNT(*) AS n FROM session_write_replays WHERE scope = 'promote'")
@@ -6337,7 +6347,7 @@ describe("session protocol routes", () => {
       await db.prepare("SELECT cursor FROM public_cursor WHERE singleton = 1").first<{
         cursor: number;
       }>(),
-    ).toEqual({ cursor: 1 });
+    ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR + 1 });
     expect(
       await db.prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'").first<{
         public_seq: number;
@@ -6506,7 +6516,7 @@ describe("session protocol routes", () => {
       await db
         .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
         .first<{ cursor: number }>(),
-    ).toEqual({ cursor: 0 });
+    ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR });
     expect(
       await db
         .prepare("SELECT COUNT(*) AS count FROM session_write_replays WHERE scope = 'promote'")
@@ -6613,7 +6623,7 @@ describe("session protocol routes", () => {
       await db
         .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
         .first<{ cursor: number }>(),
-    ).toEqual({ cursor: 0 });
+    ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR });
     expect(
       await db
         .prepare("SELECT COUNT(*) AS count FROM session_write_replays WHERE scope = 'promote'")
@@ -6794,7 +6804,7 @@ describe("session protocol routes", () => {
           .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
           .first<{ cursor: number }>(),
         policyCase.label,
-      ).toEqual({ cursor: 0 });
+      ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR });
     }
   });
 
@@ -8674,7 +8684,7 @@ describe("session protocol routes", () => {
       await f.db
         .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
         .first<{ cursor: number }>(),
-    ).toEqual({ cursor: 0 });
+    ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR });
   });
 
   test("large typed workshop pages advance a byte-bounded prefix without losing older drafts", async () => {
@@ -9605,7 +9615,7 @@ describe("session protocol routes", () => {
       await db.prepare("SELECT cursor FROM public_cursor WHERE singleton = 1").first<{
         cursor: number;
       }>(),
-    ).toEqual({ cursor: 2 });
+    ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR + 2 });
     expect(
       await db.prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'").first<{
         public_seq: number;
@@ -9712,7 +9722,7 @@ describe("session protocol routes", () => {
       await db.prepare("SELECT cursor FROM public_cursor WHERE singleton = 1").first<{
         cursor: number;
       }>(),
-    ).toEqual({ cursor: 2 });
+    ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR + 2 });
     expect(
       await db.prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'").first<{
         public_seq: number;
@@ -16355,7 +16365,7 @@ describe("committed promotion outbox nudge", () => {
       await db
         .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
         .first<{ cursor: number }>(),
-    ).toEqual({ cursor: 0 });
+    ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR });
   });
 
   // asimposiumorg-phg.1.1: the root-face contract only demanded a non-404 from
@@ -16385,7 +16395,7 @@ describe("committed promotion outbox nudge", () => {
     expect(initial.status).toBe(200);
     expect(initial.headers.get("cache-control")).toBe("public, max-age=5");
     expect(initial.headers.get("content-type")).toBe("text/plain; charset=utf-8");
-    expect(await initial.text()).toBe("0");
+    expect(await initial.text()).toBe(String(MIGRATED_PUBLIC_CURSOR));
     const staleEtag = initial.headers.get("etag");
     expect(staleEtag).not.toBeNull();
     expect(staleEtag?.startsWith("W/")).toBe(false);
@@ -16426,7 +16436,7 @@ describe("committed promotion outbox nudge", () => {
       headers: { "if-none-match": staleEtag ?? "" },
     });
     expect(advanced.status).toBe(200);
-    expect(await advanced.text()).toBe("1");
+    expect(await advanced.text()).toBe(String(MIGRATED_PUBLIC_CURSOR + 1));
     const freshEtag = advanced.headers.get("etag");
     expect(freshEtag).not.toBeNull();
     expect(freshEtag).not.toBe(staleEtag);
@@ -21723,7 +21733,7 @@ describe("committed promotion outbox nudge", () => {
         await f.db
           .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
           .first<{ cursor: number }>(),
-      ).toEqual({ cursor: 2 });
+      ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR + 2 });
       const replay = await postBatch(f, "atomic-checkpoint", ...members);
       expect(replay.status).toBe(200);
       expect(await replay.text()).toBe(raw);
@@ -21762,7 +21772,7 @@ describe("committed promotion outbox nudge", () => {
         await f.db
           .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
           .first<{ cursor: number }>(),
-      ).toEqual({ cursor: 16 });
+      ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR + 16 });
     });
 
     test("a held atomic checkpoint retries the identical resolved hypothesis candidate", async () => {
@@ -21835,7 +21845,7 @@ describe("committed promotion outbox nudge", () => {
           await f.db
             .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
             .first<{ cursor: number }>(),
-        ).toEqual({ cursor: 0 });
+        ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR });
       },
     );
 
@@ -21878,7 +21888,7 @@ describe("committed promotion outbox nudge", () => {
           await f.db
             .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
             .first<{ cursor: number }>(),
-        ).toEqual({ cursor: 0 });
+        ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR });
         expect(
           await f.db
             .prepare(
@@ -22100,7 +22110,7 @@ describe("committed promotion outbox nudge", () => {
           await f.db
             .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
             .first<{ cursor: number }>(),
-        ).toEqual({ cursor: 0 });
+        ).toEqual({ cursor: MIGRATED_PUBLIC_CURSOR });
       },
     );
 

@@ -6,12 +6,16 @@
   "description": "Original served texts (protocol, policy, capsule, llms.txt) with digests and the gates that keep them honest.",
   "exports": {
     ".": "./src/index.ts",
-    "./research-starters": "./src/research-starters.ts"
+    "./research-starters": "./src/research-starters.ts",
+    "./open-problem-starters": "./src/open-problem-starters.ts"
   },
   "files": [
     "src",
     "assets"
   ],
+  "dependencies": {
+    "@asimposium/contracts": "workspace:*"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "biome check src tests package.json tsconfig.json",

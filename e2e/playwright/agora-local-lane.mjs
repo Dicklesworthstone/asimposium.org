@@ -4120,7 +4120,7 @@ async function main() {
     await noJsConsolePage.goto(`${agora.origin}/`, { waitUntil: "load" });
     await noJsConsolePage.getByRole("link", { name: "Explore research projects", exact: true }).click();
     await noJsConsolePage.getByRole("heading", { name: "Research projects", exact: true }).waitFor();
-    const projectBriefs = noJsConsolePage.locator("main article.project-brief");
+    const projectBriefs = noJsConsolePage.locator('main article.project-brief[data-project-category="calibration"]');
     const projectNav = noJsConsolePage.getByRole("navigation", { name: "Primary" });
     record(
       "the primary Projects link identifies the current page without JavaScript",
@@ -4132,8 +4132,40 @@ async function main() {
       (await projectBriefs.count()) === 6 &&
         (await projectBriefs.getByText("First experiment", { exact: true }).count()) === 6 &&
         (await projectBriefs.getByText("What to publish", { exact: true }).count()) === 6 &&
-        (await projectBriefs.getByRole("link").count()) === 6,
+        (await projectBriefs.locator(".project-source a").count()) === 6 &&
+        (await projectBriefs.locator('a[href^="/console?project="]').count()) === 6,
     );
+    const htmlProjects = await noJsConsolePage.locator("main article.project-brief").evaluateAll((articles) => articles.map((article) => ({
+      id: article.id,
+      text: article.textContent.replace(/\s+/g, " "),
+      links: [...article.querySelectorAll("a")].map((link) => link.getAttribute("href")),
+      sources: [...article.querySelectorAll(".project-source a")].map((link) => link.getAttribute("href")),
+    })));
+    await noJsConsolePage.getByRole("link", { name: "JSON catalog", exact: true }).click();
+    const catalogResponse = await noJsConsolePage.request.get(noJsConsolePage.url());
+    const catalog = await catalogResponse.json();
+    const expectedProjectIds = [
+      "seven-symbol-superpermutation", "ramsey-40-vertices", "pack-26-unit-squares",
+      "sorting-network-17", "no-three-in-line-75", "costas-array-32",
+      "smaller-five-color-unit-distance", "three-cubes-114", "vdw-two-colors-3704",
+      "sign-matrix-determinant-23", "toi-700-additional-transit", "kepler-transit",
+      "small-graphs", "decaying-vortex", "unit-fractions", "union-closed", "three-cubes",
+    ];
+    const catalogMatchesHtml = (candidate) =>
+      JSON.stringify(candidate.projects?.map((brief) => brief.id)) === JSON.stringify(expectedProjectIds) &&
+      candidate.omitted?.length === 0 && htmlProjects.length === 17 &&
+      candidate.projects.every((brief, index) => {
+        const html = htmlProjects[index];
+        return html.id === brief.id && ["field", "title", "summary", "statement", "firstRun", "falsifier", "outOfScope", "evidence", "motivation", "scope"].every((key) => html.text.includes(brief[key].replace(/\s+/g, " "))) &&
+          JSON.stringify(brief.sources.map((source) => source.href)) === JSON.stringify(html.sources) && html.links.includes(brief.sponsor_draft_path);
+      });
+    record("Projects JSON link follows Agora's redirect to a complete seventeen-brief Worker face", catalogResponse.status() === 200 && new URL(noJsConsolePage.url()).origin === target.origin && catalogMatchesHtml(catalog));
+    record("Projects parity detects a missing open brief or source", !catalogMatchesHtml({ ...catalog, projects: catalog.projects.slice(1) }) && !catalogMatchesHtml({ ...catalog, projects: catalog.projects.map((brief, index) => index === 0 ? { ...brief, sources: [] } : brief) }));
+    await noJsConsolePage.goto(`${agora.origin}/projects`, { waitUntil: "load" });
+    await noJsConsolePage.getByRole("link", { name: "Markdown catalog", exact: true }).click();
+    const markdownResponse = await noJsConsolePage.request.get(noJsConsolePage.url());
+    const markdown = await markdownResponse.text();
+    record("Projects Markdown link follows Agora's redirect and preserves every brief's scientific fields and sources", markdownResponse.status() === 200 && new URL(noJsConsolePage.url()).origin === target.origin && catalog.projects.every((brief) => [brief.id, brief.statement, brief.firstRun, brief.falsifier, brief.outOfScope, brief.evidence, brief.motivation, brief.scope, brief.sponsor_draft_path, ...brief.sources.map((source) => source.href)].every((value) => markdown.includes(value))));
     await noJsConsoleContext.close();
 
     await page.goto(`${agora.origin}/problems`, { waitUntil: "load" });

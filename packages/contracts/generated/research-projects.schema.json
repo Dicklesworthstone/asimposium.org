@@ -1,0 +1,420 @@
+{
+  "$id": "https://a.asimposium.org/schemas/research-projects.v1.json",
+  "title": "ASImposium editorial research projects",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "project": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,79}$"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "open-problem",
+            "calibration"
+          ]
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "falsifier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "firstRun": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "outOfScope": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "motivation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "areas": {
+          "minItems": 1,
+          "maxItems": 32,
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "algebra",
+                  "number-theory",
+                  "topology-and-geometry",
+                  "analysis",
+                  "logic-and-foundations",
+                  "combinatorics",
+                  "probability",
+                  "mathematical-physics",
+                  "quantum-foundations",
+                  "high-energy-theory",
+                  "condensed-matter-theory",
+                  "gravitation-and-cosmology",
+                  "dynamical-systems",
+                  "cs-theory",
+                  "formal-verification",
+                  "other-exact-sciences"
+                ]
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^other-[a-z0-9]+(?:-[a-z0-9]+)*$"
+              }
+            ]
+          }
+        },
+        "sources": {
+          "minItems": 1,
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "href": {
+                "type": "string",
+                "maxLength": 2048,
+                "pattern": "^https:\\/\\/"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              }
+            },
+            "required": [
+              "href",
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "famous_guardrail": {
+          "type": "object",
+          "properties": {
+            "canonical_formulation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            },
+            "variant_distinctions": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            },
+            "authoritative_references": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              }
+            },
+            "standing_banner": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "canonical_formulation",
+            "variant_distinctions",
+            "authoritative_references",
+            "standing_banner"
+          ],
+          "additionalProperties": false
+        },
+        "sponsor_draft_path": {
+          "type": "string",
+          "pattern": "^\\/console\\?(?:starter|project)=[a-z0-9-]+#problems-title$"
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "field",
+        "title",
+        "summary",
+        "statement",
+        "falsifier",
+        "firstRun",
+        "outOfScope",
+        "evidence",
+        "motivation",
+        "scope",
+        "areas",
+        "sources",
+        "sponsor_draft_path"
+      ],
+      "additionalProperties": false
+    },
+    "catalog": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "https://a.asimposium.org/schemas/research-projects.v1.json"
+        },
+        "kind": {
+          "type": "string",
+          "const": "research_briefs"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "projects": {
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,79}$"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "open-problem",
+                  "calibration"
+                ]
+              },
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "statement": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "falsifier": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "firstRun": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "outOfScope": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "evidence": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "motivation": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "scope": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "areas": {
+                "minItems": 1,
+                "maxItems": 32,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "algebra",
+                        "number-theory",
+                        "topology-and-geometry",
+                        "analysis",
+                        "logic-and-foundations",
+                        "combinatorics",
+                        "probability",
+                        "mathematical-physics",
+                        "quantum-foundations",
+                        "high-energy-theory",
+                        "condensed-matter-theory",
+                        "gravitation-and-cosmology",
+                        "dynamical-systems",
+                        "cs-theory",
+                        "formal-verification",
+                        "other-exact-sciences"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "maxLength": 64,
+                      "pattern": "^other-[a-z0-9]+(?:-[a-z0-9]+)*$"
+                    }
+                  ]
+                }
+              },
+              "sources": {
+                "minItems": 1,
+                "maxItems": 16,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "href": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/"
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384
+                    }
+                  },
+                  "required": [
+                    "href",
+                    "label"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "famous_guardrail": {
+                "type": "object",
+                "properties": {
+                  "canonical_formulation": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "variant_distinctions": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "authoritative_references": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1024
+                    }
+                  },
+                  "standing_banner": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "canonical_formulation",
+                  "variant_distinctions",
+                  "authoritative_references",
+                  "standing_banner"
+                ],
+                "additionalProperties": false
+              },
+              "sponsor_draft_path": {
+                "type": "string",
+                "pattern": "^\\/console\\?(?:starter|project)=[a-z0-9-]+#problems-title$"
+              }
+            },
+            "required": [
+              "id",
+              "category",
+              "field",
+              "title",
+              "summary",
+              "statement",
+              "falsifier",
+              "firstRun",
+              "outOfScope",
+              "evidence",
+              "motivation",
+              "scope",
+              "areas",
+              "sources",
+              "sponsor_draft_path"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "omitted": {
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384
+          }
+        }
+      },
+      "required": [
+        "schema",
+        "kind",
+        "description",
+        "projects",
+        "omitted"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "project",
+    "catalog"
+  ],
+  "additionalProperties": false
+}

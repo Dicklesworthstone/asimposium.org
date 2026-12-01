@@ -76,6 +76,7 @@ const EXPECTED_PUBLIC_SCHEMA_IDS = [
   "readiness",
   "reports",
   "research-lists",
+  "research-projects",
   "retractions",
   "review-queue",
   "review-requests",

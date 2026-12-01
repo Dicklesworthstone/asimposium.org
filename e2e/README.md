@@ -66,11 +66,17 @@ Current scope:
 - `gauntlet/run.sh --target local` runs twelve scripted controls against local
   Workerd/D1/R2, or an explicitly selected real harness. The provisioned staging
   path now invokes `gauntlet/staging-product-flow.mjs` through a recording proxy;
-  it is no longer an unconditional implementation refusal. Its passing canned
-  upstream tests do not establish real Worker contract compatibility. The
-  December 1 source review finds an object-versus-string handback mismatch and
-  an incomplete first-promotion token handoff (`asimposiumorg-zai.12` and
-  `asimposiumorg-zai.11`). Offered-move following and error-body comprehension
+  it is no longer an unconditional implementation refusal. Its observer accepts
+  canonical string handbacks only with matching close receipts, verifies sponsor
+  identity through the public Fellow card, and keeps capsule/action transport
+  inside the recording proxy. The default Claude/Codex path requests reconciled
+  first-promotion usage; whole-session totals cannot substitute for missing
+  boundary telemetry (`asimposiumorg-zai.12` and `asimposiumorg-zai.11`).
+  `node e2e/gauntlet/staging-local-rehearsal.mjs` proves ordinary and saved-draft
+  loops plus skip-close/definition negative controls against real local
+  Workerd/D1/R2. It uses local fixture screening and signed test sponsors, has
+  no model usage, and deliberately cannot pass the staging cohort score.
+  Offered-move following and error-body comprehension
   also remain separate from observing a pack GET and a later successful write.
   Transcript text, literal fixture token totals and ten distinct ordinal rows
   cannot establish the flagship gate. Acceptance still requires ten fresh

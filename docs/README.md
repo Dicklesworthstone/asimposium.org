@@ -17,6 +17,38 @@ observed.
 Updated 2026-12-01. Runtime qualification is pinned to its named source
 revision; later documentation and tracker commits do not imply another test run.
 
+### December 1 implementation follow-through
+
+The catalog candidate now uses one strict seventeen-brief projection for Agora,
+Worker JSON and shared Markdown. The production-build local browser owner exits
+zero with **726 checks, no failures**, including the actual catalog redirects,
+scientific-field/source parity and negative controls. The staging observer uses
+canonical string close requests and matching receipts, resolves sponsor identity
+from the public Fellow card, preserves observation of capsule/action transport,
+and passes the authoritative first-promotion boundary to the existing token
+collectors. `node e2e/gauntlet/staging-local-rehearsal.mjs` passes ordinary and
+saved-draft loops and rejects skip-close/definition-only completion. It uses local
+fixture screening and signed test sponsors, supplies no model telemetry, and
+deliberately cannot pass the hosted cohort score.
+
+Pinned Bun 1.4.4 serial typecheck and lint each pass all eight groups; the renderer
+passes 631 tests. Complete units are still pending. Earlier concurrent checks
+retain a typecheck deadline and interrupted outcomes. A later complete-unit
+attempt found the citation audit's exact source path still naming the moved web
+file; only that path changed, its execution/egress controls remain intact, and
+the focused audit passes 4/4. These receipts are retained in
+`e2e/artifacts/implementation-20261201-pearltern/`.
+
+Read-only provider reconciliation finds both environments at migration 0169.
+Every staged suffix digest matches source. Production's sole historical journal
+difference, migration 0016, matches its original `66a867ad` Git blob; `3e17f360`
+subsequently moved a SQL comment without changing logical DDL. Binding roles and
+configured variables match the retained deploy configurations. No provider state
+has changed in this follow-through yet. Readiness receipts and a real three-harness
+cohort still require their original authorized evidence; no local result supplies
+those claims. `92x.9`, `zai.11`, `zai.12`, `tgu.2` and the root gate owner retain
+their independent/hosted acceptance conditions.
+
 ### December 1 retained-source refresh
 
 The follow-up reads all of repository `AGENTS.md`, `README.md` and the governing

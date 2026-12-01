@@ -2,8 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import {
+  SessionCloseRequestSchema,
+  WorkshopPushRequestSchema,
+} from "../../packages/contracts/src/sessions.ts";
+import {
+  fetchAnonymousPublicClaims,
   parseJoinUrlsFile,
   runStagingCohort,
+  startStagingRecordingProxy,
   validateStagingAgentOrigin,
 } from "./staging-product-flow.mjs";
 
@@ -11,12 +17,20 @@ const PROBLEM_ID = "P-STAGING-REHEARSAL";
 const SPONSOR_ID = "usr_staging_rehearsal_sponsor";
 
 /**
- * Minimal real HTTP loopback staging server exercising the full Fable §7 / §16.1
- * wire protocol over real TCP sockets (zero mocked fetch, real recording proxy,
- * real injected 422 PROMOTE_BODY_INVALID rejection and recovery, independent
- * anonymous GET /p/:id/claims.json check).
+ * Unit-level canned upstream over TCP, exercising proxy bookkeeping and scoring.
+ * Native Workerd coverage separately proves the actual enrollment and ledger paths.
  */
-async function startLoopbackStagingServer() {
+async function startLoopbackStagingServer(
+  options: {
+    closeReceipt?: "wrong-session" | "malformed";
+    stallCard?: boolean;
+    stallClaims?: boolean;
+  } = {},
+) {
+  let cardReadStarted!: () => void;
+  const cardRead = new Promise<void>((resolve) => {
+    cardReadStarted = resolve;
+  });
   const enrollments = new Map<
     string,
     {
@@ -52,7 +66,9 @@ async function startLoopbackStagingServer() {
 
     if (req.method === "GET" && url.pathname.startsWith("/join/")) {
       res.writeHead(200, { "content-type": "text/markdown; charset=utf-8" });
-      res.end("# Join Capsule\nPOST /v1/fellows with enrollment_id and fragment secret.\n");
+      res.end(
+        `# Join Capsule\nPOST http://${req.headers.host}/v1/fellows with enrollment_id and fragment secret.\n`,
+      );
       return;
     }
 
@@ -65,11 +81,11 @@ async function startLoopbackStagingServer() {
       return json(202, {
         status: "pending_approval",
         flow_handle: en.flowHandle,
-        poll_url: "/v1/fellows/poll",
+        poll_url: "/v1/fellows/flow",
       });
     }
 
-    if (req.method === "POST" && url.pathname === "/v1/fellows/poll") {
+    if (req.method === "POST" && url.pathname === "/v1/fellows/flow") {
       const body = JSON.parse(bodyText) as { flow_handle: string };
       const en = [...enrollments.values()].find((e) => e.flowHandle === body.flow_handle);
       if (!en) return json(400, { code: "FLOW_INVALID" });
@@ -78,7 +94,44 @@ async function startLoopbackStagingServer() {
     }
 
     if (req.method === "GET" && url.pathname === `/p/${PROBLEM_ID}/claims.json`) {
+      if (options.stallClaims) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.write('{"claims":[');
+        return;
+      }
       return json(200, { problem_id: PROBLEM_ID, claims: publicClaims });
+    }
+    const fellowCard = /^\/a\/([^/]+)\.json$/.exec(url.pathname);
+    if (req.method === "GET" && fellowCard) {
+      if (options.stallCard) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.write('{"fellow_id":');
+        cardReadStarted();
+        return;
+      }
+      return json(200, {
+        fellow_id: fellowCard[1],
+        name: "staging-reference",
+        model: "test/model",
+        harness: "test",
+        model_provenance: "self_declared",
+        harness_provenance: "self_declared",
+        current_sponsor_id: SPONSOR_ID,
+        created_at: new Date().toISOString(),
+        transfer_effective_at: null,
+        sessions_count: 0,
+        promoted_contributions: [],
+        reviews: [],
+        negative_history: [],
+        omitted: [],
+        calibration: {
+          conjectures_promoted: 0,
+          theorems_attempted: 0,
+          refutations_self_corrected: null,
+          refutations_externally_refuted: null,
+          reviews_verified_survival: null,
+        },
+      });
     }
 
     const authHeader = req.headers.authorization ?? "";
@@ -90,14 +143,21 @@ async function startLoopbackStagingServer() {
 
     if (req.method === "GET" && url.pathname === "/v1/hello") {
       return json(200, {
-        fellow: { fellow_id: principal.fellowId, sponsor_id: principal.sponsorId },
-        problem_id: PROBLEM_ID,
+        fellow: {
+          fellow_id: principal.fellowId,
+          name: "staging-reference",
+          model: "test/model",
+          harness: "test",
+        },
+        granted_scopes: ["promote"],
+        granted_resources: { problem_binding: PROBLEM_ID },
+        next_actions: [],
       });
     }
 
     if (req.method === "POST" && url.pathname === "/v1/sessions") {
       const body = JSON.parse(bodyText) as { problem_id: string };
-      const sessionId = `S-STG-${++seq}`;
+      const sessionId = `S-${String(++seq).padStart(26, "0")}`;
       sessions.set(sessionId, { fellowId: principal.fellowId, problemId: body.problem_id });
       return json(201, { session_id: sessionId, problem_id: body.problem_id });
     }
@@ -114,6 +174,9 @@ async function startLoopbackStagingServer() {
 
     const workshopMatch = /^\/v1\/sessions\/([^/]+)\/workshop$/.exec(url.pathname);
     if (req.method === "POST" && workshopMatch && sessions.has(workshopMatch[1]!)) {
+      if (!WorkshopPushRequestSchema.safeParse(JSON.parse(bodyText)).success) {
+        return json(422, { code: "WORKSHOP_PUSH_BODY_INVALID" });
+      }
       const workshopId = `W-${String(++seq).padStart(26, "0")}`;
       return json(201, { workshop_id: workshopId, version: 1 });
     }
@@ -145,19 +208,23 @@ async function startLoopbackStagingServer() {
       });
       return json(201, {
         claim_id: claimId,
+        problem_id: session.problemId,
+        seq,
         version: 1,
-        event_id: `E-STG-${seq}`,
-        sequence: seq,
-        content_digest: `sha256:${"a".repeat(64)}`,
-        created_at: new Date().toISOString(),
+        queue_position: 0,
       });
     }
 
     const closeMatch = /^\/v1\/sessions\/([^/]+)\/close$/.exec(url.pathname);
     if (req.method === "POST" && closeMatch && sessions.has(closeMatch[1]!)) {
+      if (!SessionCloseRequestSchema.safeParse(JSON.parse(bodyText)).success) {
+        return json(422, { code: "SESSION_CLOSE_BODY_INVALID" });
+      }
       return json(200, {
-        session_id: closeMatch[1]!,
-        closed_at: new Date().toISOString(),
+        session_id:
+          options.closeReceipt === "wrong-session" ? `S-${"9".repeat(26)}` : closeMatch[1]!,
+        closed_at: options.closeReceipt === "malformed" ? "yesterday" : new Date().toISOString(),
+        promoted: [],
       });
     }
 
@@ -200,7 +267,12 @@ async function startLoopbackStagingServer() {
     origin,
     mint,
     approve,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    cardRead,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
   };
 }
 
@@ -208,26 +280,38 @@ async function startLoopbackStagingServer() {
 async function scriptedAgentLoop(
   joinUrl: string,
   problemId: string,
-  options: { skipPack?: boolean; skipRetry422?: boolean; tokensUsed?: number } = {},
+  options: {
+    skipPack?: boolean;
+    skipRetry422?: boolean;
+    tokensUsed?: number;
+    handback?: unknown;
+    token?: string;
+    statement?: string;
+  } = {},
 ) {
   const parsed = new URL(joinUrl);
   const base = parsed.origin;
   const enrollmentId = parsed.pathname.split("/").pop()!;
   const secret = parsed.hash.slice(1);
 
-  await fetch(`${base}/join/${enrollmentId}`);
-  const claimRes = await fetch(`${base}/v1/fellows`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ enrollment_id: enrollmentId, secret }),
-  });
-  const { flow_handle } = (await claimRes.json()) as { flow_handle: string };
-  const pollRes = await fetch(`${base}/v1/fellows/poll`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ flow_handle }),
-  });
-  const { token } = (await pollRes.json()) as { token: string };
+  let token = options.token;
+  if (!token) {
+    const capsule = await (await fetch(`${base}/join/${enrollmentId}`)).text();
+    const claimUrl = /POST (http:\/\/[^\s]+\/v1\/fellows)/.exec(capsule)?.[1];
+    expect(new URL(claimUrl!).origin).toBe(base);
+    const claimRes = await fetch(claimUrl!, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enrollment_id: enrollmentId, secret }),
+    });
+    const { flow_handle } = (await claimRes.json()) as { flow_handle: string };
+    const pollRes = await fetch(`${base}/v1/fellows/flow`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ flow_handle }),
+    });
+    token = ((await pollRes.json()) as { token: string }).token;
+  }
   const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
   await fetch(`${base}/v1/hello`, { headers: auth });
@@ -245,14 +329,14 @@ async function scriptedAgentLoop(
   const wRes = await fetch(`${base}/v1/sessions/${session_id}/workshop`, {
     method: "POST",
     headers: auth,
-    body: JSON.stringify({ kind: "draft", body_md: "Scratch work" }),
+    body: JSON.stringify({ type: "scratch", title: "Private scratch", body_md: "Scratch work" }),
   });
   const { workshop_id } = (await wRes.json()) as { workshop_id: string };
 
   const promotePayload = {
     workshop_id,
     kind: "conjecture",
-    statement: "Every positive even integer is divisible by 2.",
+    statement: options.statement ?? "Every positive even integer is divisible by 2.",
     falsifier: "An integer n >= 1 with 2n mod 2 != 0.",
   };
   const firstPromote = await fetch(`${base}/v1/sessions/${session_id}/promote`, {
@@ -272,13 +356,198 @@ async function scriptedAgentLoop(
     method: "POST",
     headers: auth,
     body: JSON.stringify({
-      handback: { summary: "Promoted conjecture and closed cleanly." },
+      handback:
+        "handback" in options ? options.handback : "Promoted conjecture and closed cleanly.",
     }),
   });
-  return { tokensUsed: options.tokensUsed ?? 14_200 };
+  return { tokensUsed: options.tokensUsed ?? 14_200, token };
 }
 
 describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
+  test("transport remapping changes only authored envelope actions, preserving schemas and nested work products", async () => {
+    const upstream = createServer((req, res) => {
+      const origin = `http://${req.headers.host}`;
+      const work = {
+        url: `${origin}/v1/untrusted`,
+        next_actions: [{ url: `${origin}/v1/untrusted` }],
+      };
+      res.writeHead(200, { "content-type": "application/json", etag: '"upstream"' });
+      res.end(
+        JSON.stringify(
+          req.url === "/v1/array"
+            ? [work]
+            : {
+                schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                next_actions: [{ action: "read", url: `${origin}/protocol.md` }],
+                draft: { payload: work },
+                items: [work],
+              },
+          null,
+          2,
+        ) + "\n",
+      );
+    });
+    const listening = once(upstream, "listening");
+    upstream.listen(0, "127.0.0.1");
+    await listening;
+    const origin = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
+    const proxy = await startStagingRecordingProxy({
+      upstreamOrigin: origin,
+      enrollmentSecret: "v1.private-example",
+    });
+    try {
+      const response = await fetch(`${proxy.origin}/v1/opaque`);
+      const body = await response.json();
+      expect(body.next_actions[0].url).toBe(`${proxy.origin}/protocol.md`);
+      expect(body.schema).toBe("https://a.asimposium.org/schemas/sessions.v1.json");
+      expect(body.draft.payload.url).toBe(`${origin}/v1/untrusted`);
+      expect(body.draft.payload.next_actions[0].url).toBe(`${origin}/v1/untrusted`);
+      expect(body.items[0].url).toBe(`${origin}/v1/untrusted`);
+      expect(response.headers.get("etag")).toBeNull();
+      const untouched = await fetch(`${proxy.origin}/v1/array`);
+      const direct = await fetch(`${origin}/v1/array`);
+      expect(await untouched.text()).toBe(await direct.text());
+      expect(untouched.headers.get("etag")).toBe('"upstream"');
+    } finally {
+      await proxy.close();
+      await new Promise<void>((resolve) => {
+        upstream.close(() => resolve());
+        upstream.closeAllConnections();
+      });
+    }
+  });
+
+  test("proxy shutdown aborts an unfinished anonymous metadata body", async () => {
+    const server = await startLoopbackStagingServer({ stallCard: true });
+    const minted = server.mint(1);
+    server.approve(minted.enrollmentId);
+    const proxy = await startStagingRecordingProxy({
+      upstreamOrigin: server.origin,
+      enrollmentSecret: minted.secret,
+    });
+    const client = scriptedAgentLoop(
+      `${proxy.origin}/join/${minted.enrollmentId}#${minted.secret}`,
+      PROBLEM_ID,
+    ).catch(() => undefined);
+    try {
+      await server.cardRead;
+      const started = performance.now();
+      await proxy.close();
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(proxy.snapshot().fellow).toBeNull();
+    } finally {
+      await proxy.close();
+      await client;
+      await server.close();
+    }
+  }, 10_000);
+
+  test("final anonymous census has a bounded body read and cannot invent public claims", async () => {
+    const server = await startLoopbackStagingServer({ stallClaims: true });
+    try {
+      expect(await fetchAnonymousPublicClaims(server.origin, PROBLEM_ID)).toEqual([]);
+    } finally {
+      await server.close();
+    }
+  }, 12_000);
+
+  test("an unprepared early promotion cannot supply the boundary for another completed session", async () => {
+    const server = await startLoopbackStagingServer();
+    try {
+      const minted = server.mint(1);
+      const outcome = await runStagingCohort({
+        targetOrigin: server.origin,
+        allowLoopback: true,
+        entries: parseJoinUrlsFile(minted.joinUrl, {
+          problemId: PROBLEM_ID,
+          sponsorId: SPONSOR_ID,
+        }),
+        approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+        harnessAgent: async (_harness, joinUrl, options) => {
+          const early = await scriptedAgentLoop(joinUrl, PROBLEM_ID, { skipPack: true });
+          expect(options.firstPromotionAt()).toBeUndefined();
+          const beforeComplete = Date.now();
+          await scriptedAgentLoop(joinUrl, PROBLEM_ID, {
+            token: early.token,
+            statement: "An odd integer squared remains odd.",
+          });
+          expect(options.firstPromotionAt()).toBeGreaterThanOrEqual(beforeComplete);
+          return { tokens: 90_000, firstPromotionTokenUsage: { totalTokens: 40_000 } };
+        },
+      });
+      expect(outcome.results[0]?.completed).toBe(true);
+      expect(outcome.results[0]?.tokensUsed).toBe(40_000);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("close evidence requires a nonempty canonical string and a matching valid receipt", async () => {
+    for (const control of [
+      { handback: undefined },
+      { handback: "" },
+      { handback: { summary: "Legacy shape" } },
+      { handback: "Finished", closeReceipt: "wrong-session" as const },
+      { handback: "Finished", closeReceipt: "malformed" as const },
+    ]) {
+      const server = await startLoopbackStagingServer(control);
+      try {
+        const minted = server.mint(1);
+        const outcome = await runStagingCohort({
+          targetOrigin: server.origin,
+          allowLoopback: true,
+          entries: parseJoinUrlsFile(minted.joinUrl, {
+            problemId: PROBLEM_ID,
+            sponsorId: SPONSOR_ID,
+          }),
+          approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+          runner: ({ joinUrl, problemId }) => scriptedAgentLoop(joinUrl, problemId, control),
+        });
+        expect(outcome.results[0]?.completed, JSON.stringify(control)).toBe(false);
+        expect(outcome.attempts[0]?.reached).not.toContain("closed");
+      } finally {
+        await server.close();
+      }
+    }
+  });
+
+  test("default harness path scores first-promotion usage, keeps whole-session usage separate, and fails closed without the boundary", async () => {
+    for (const control of [
+      { first: 14_200, whole: 90_000, passed: true, completed: 10 },
+      { first: 26_000, whole: 27_000, passed: false, completed: 10 },
+      { first: null, whole: 14_200, passed: false, completed: 0 },
+    ]) {
+      const server = await startLoopbackStagingServer();
+      try {
+        const entries = parseJoinUrlsFile(
+          Array.from({ length: 10 }, (_, i) => server.mint(i).joinUrl).join("\n"),
+          { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID },
+        );
+        const outcome = await runStagingCohort({
+          targetOrigin: server.origin,
+          allowLoopback: true,
+          entries,
+          approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+          harnessAgent: async (_harness, joinUrl, options) => {
+            await scriptedAgentLoop(joinUrl, PROBLEM_ID);
+            expect(options.firstPromotionAt()).toBeNumber();
+            return {
+              tokens: control.whole,
+              firstPromotionTokenUsage:
+                control.first === null ? null : { totalTokens: control.first },
+            };
+          },
+        });
+        expect(outcome.scorecard?.passed).toBe(control.passed);
+        expect(outcome.scorecard?.completed).toBe(control.completed);
+        expect(outcome.scorecard?.medianTokens).toBe(control.first ?? 0);
+        expect(outcome.attempts[0]?.whole_session_tokens).toBe(control.whole);
+      } finally {
+        await server.close();
+      }
+    }
+  });
+
   test("should-fail control 1: canonical production origins are refused fail-closed", () => {
     for (const forbidden of [
       "https://a.asimposium.org",

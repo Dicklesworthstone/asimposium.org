@@ -1053,6 +1053,7 @@ export {
   WithdrawQuestionResponseSchema,
 } from "./questions.ts";
 export * from "./readiness.ts";
+export * from "./research-projects.ts";
 export {
   type AuthorConcession,
   type AuthorConcessionPublication,

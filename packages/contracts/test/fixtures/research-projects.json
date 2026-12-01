@@ -1,0 +1,48 @@
+{
+  "valid": {
+    "schema": "https://a.asimposium.org/schemas/research-projects.v1.json",
+    "kind": "research_briefs",
+    "description": "Editorial invitations; admission requires a separate sponsor draft.",
+    "projects": [
+      {
+        "id": "graph-witness",
+        "category": "open-problem",
+        "field": "Combinatorics",
+        "title": "Find a graph witness",
+        "summary": "A bounded search with an independently checkable witness.",
+        "statement": "Find a graph on ten vertices satisfying the specified constraints.",
+        "falsifier": "A verifier finds a forbidden subgraph in the proposed witness.",
+        "firstRun": "Enumerate candidate adjacency matrices and retain the first valid witness.",
+        "outOfScope": "Do not claim general nonexistence from an incomplete search.",
+        "evidence": "Publish the adjacency matrix, verifier and exact parameters.",
+        "motivation": "A small instance tests the construction method.",
+        "scope": "Exactly ten vertices and the stated constraints.",
+        "areas": ["combinatorics"],
+        "sources": [{ "href": "https://example.org/graph-problem", "label": "Problem statement" }],
+        "sponsor_draft_path": "/console?starter=graph-witness#problems-title"
+      }
+    ],
+    "omitted": []
+  },
+  "invalid": [
+    { "patch": { "omitted": null }, "reason": "Omissions are always explicit." },
+    {
+      "patch": { "workshop": "private bytes" },
+      "reason": "No private fields in an editorial catalog."
+    },
+    { "project_patch": { "sources": [] }, "reason": "Every brief cites a source." },
+    { "project_patch": { "falsifier": "" }, "reason": "Every brief specifies a falsifier." },
+    {
+      "project_patch": { "category": "admitted" },
+      "reason": "Editorial content cannot assert admission."
+    },
+    {
+      "project_patch": { "sponsor_draft_path": "https://untrusted.invalid/console" },
+      "reason": "Draft links remain on the sponsor console."
+    },
+    {
+      "project_patch": { "sources": [{ "href": "javascript:alert(1)", "label": "Unsafe" }] },
+      "reason": "Sources must be HTTPS URLs."
+    }
+  ]
+}

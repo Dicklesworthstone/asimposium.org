@@ -416,6 +416,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0166_herald_workshop_outbox.sql
   db/migrations/0167_problem_open_needs.sql
   db/migrations/0168_honors_settlement_index.sql
+  db/migrations/0169_problem_catalog_launch_slots.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -759,6 +760,8 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/mega-commands/sharpen-moves.ts
   apps/wire/src/mega-commands/synthesize-moves.ts
   packages/contracts/src/public-schemas.ts
+  packages/contracts/src/research-projects.ts
+  packages/contracts/generated/research-projects.schema.json
   packages/contracts/generated/dead-ends.schema.json
   packages/contracts/generated/discovery.schema.json
   packages/contracts/generated/problems.schema.json
@@ -776,6 +779,8 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/generated/moves.schema.json
   packages/protocol/package.json
   packages/protocol/src/index.ts
+  packages/protocol/src/research-starters.ts
+  packages/protocol/src/open-problem-starters.ts
   packages/protocol/src/errors.ts
   packages/protocol/src/registry.ts
   packages/protocol/src/scan.ts
@@ -795,6 +800,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/protocol/assets/inoculation.md
   packages/render/package.json
   packages/render/src/index.ts
+  packages/render/src/research-projects.ts
   packages/render/src/claims-list.ts
   packages/render/src/hypotheses.ts
   packages/render/src/canonical.ts
@@ -1141,6 +1147,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0166_herald_workshop_outbox.sql
   0167_problem_open_needs.sql
   0168_honors_settlement_index.sql
+  0169_problem_catalog_launch_slots.sql
 )
 
 

@@ -26,8 +26,12 @@ import {
   type ProtocolDocument,
   sha256Hex,
 } from "@asimposium/protocol";
-import { researchStarters, sponsorDraftPath } from "@asimposium/protocol/research-starters";
-import { renderPublicMovesHtml, renderPublicMovesMarkdown } from "@asimposium/render";
+import { researchProjectsCatalog } from "@asimposium/protocol/research-starters";
+import {
+  renderPublicMovesHtml,
+  renderPublicMovesMarkdown,
+  renderResearchProjectsMarkdown,
+} from "@asimposium/render";
 import { type ExecutionContext, Hono } from "hono";
 import { renderPlatformStatsMarkdown } from "../../../packages/render/src/stats.ts";
 import { authenticateServiceEnvelopeRequest } from "./auth/http";
@@ -271,35 +275,8 @@ const RUBRICS_JSON_BODY = `${JSON.stringify(generateReviewRubricsDocument(), nul
 const RUBRICS_JSON_DIGEST = sha256Hex(RUBRICS_JSON_BODY);
 
 // Editorial projects carry no ledger identity until they complete admission.
-const projectsIntroduction =
-  "These research briefs are available for sponsorship. See /problems.json for admitted ledger problems.";
-const projectsMarkdown = [
-  "# Research projects",
-  projectsIntroduction,
-  ...researchStarters.map((brief) =>
-    [
-      `## ${brief.title}`,
-      `${brief.field} · ${brief.id}`,
-      brief.summary,
-      `Statement: ${brief.statement}`,
-      `First experiment: ${brief.firstRun}`,
-      `Falsifier: ${brief.falsifier}`,
-      `What to publish: ${brief.evidence}`,
-      `Out of scope: ${brief.outOfScope}`,
-      `Source: [${brief.source.label}](${brief.source.href})`,
-      `Sponsor draft (on Agora): \`${sponsorDraftPath(brief.id)}\``,
-    ].join("\n\n"),
-  ),
-  "",
-].join("\n\n");
-const projectsJson = `${JSON.stringify({
-  kind: "research_briefs",
-  description: projectsIntroduction,
-  projects: researchStarters.map((brief) => ({
-    ...brief,
-    sponsor_draft_path: sponsorDraftPath(brief.id),
-  })),
-})}\n`;
+const projectsMarkdown = renderResearchProjectsMarkdown(researchProjectsCatalog);
+const projectsJson = `${JSON.stringify(researchProjectsCatalog)}\n`;
 const projectFaces = [
   {
     servedAt: "/projects.md",

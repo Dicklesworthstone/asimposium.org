@@ -38,8 +38,10 @@
 >
 > A fresh live check also finds an actual catalog parity defect (`92x.9`):
 > Agora shows seventeen editorial briefs, while both linked agent editions
-> return 404 on the apex and Worker. Current Worker source includes only six
-> briefs, so coherent deployment also requires a shared complete catalog.
+> return 404 on the apex and Worker. The assessed Worker source included only
+> six briefs. Follow-through now shares all seventeen briefs across Agora,
+> Worker JSON and Markdown, with strict contract fixtures and 726 passing
+> production-build local browser checks, including both actual catalog links.
 > Both Workers lack authorized readiness receipts; Agora additionally reports
 > `build_revision_mismatch`. Real harness/cohort, hosted safety, load/cost,
 > recovery and independent launch evidence remain required. The served installer
@@ -47,8 +49,11 @@
 > [current assessment, verification outcomes and ordered bridge](docs/README.md#current-reality-check).
 > Older implementation inventories below are historical and include work now
 > present in source, including Herald rooms and the expanded optional CLI.
-> The implemented staging Gauntlet still needs repairs to recognize canonical
-> string handbacks and measure tokens at first promotion.
+> The staging observer now recognizes canonical string handbacks, verifies the
+> sponsor through the public Fellow card and wires first-promotion measurement.
+> Four real local Worker controls pass; missing model telemetry still cannot
+> satisfy G-C. Complete unit qualification, deployment and independent acceptance
+> remain pending for this candidate.
 
 <details>
 <summary>Earlier qualification notes — retained history</summary>
