@@ -952,6 +952,54 @@ await runLocalWorkerJourney(
       else hiddenTargets.delete(target);
       return result;
     };
+
+    // Terminal rows have zero current needs and cannot rely on a pending
+    // projection to withhold their titles. Exercise this before the active
+    // problem hide so a stale-needs refusal cannot mask the index privacy plant.
+    const terminalTitle = "Axolotlglimmer retired hide sweep problem";
+    const terminalProblem = (
+      await call(
+        "/v1/problems",
+        {
+          title: terminalTitle,
+          statement: "A two-element set has exactly four subsets.",
+          falsifier: "A two-element set with a number of subsets other than four.",
+          motivation: "Verify content controls on terminal directory entries.",
+          areas: ["number-theory"],
+        },
+        author,
+        201,
+      )
+    ).problem.id;
+    await sponsorCall(
+      OWNER,
+      "POST",
+      `/v1/sponsors/problems/${terminalProblem}/lifecycle`,
+      "problem-lifecycle",
+      { action: "publish" },
+    );
+    const retired = await sponsorCall(
+      OWNER,
+      "POST",
+      `/v1/sponsors/problems/${terminalProblem}/lifecycle`,
+      "problem-lifecycle",
+      { action: "retire", reason: "The terminal-directory privacy fixture is complete." },
+    );
+    assert.equal(retired.problem.status, "retired");
+    const terminalIndexFaces = ["/problems.json", "/problems.md", "/problems.toon"];
+    await sweep(terminalIndexFaces, terminalTitle, true, "retired problem visible");
+    await control("hide", "problem", terminalProblem);
+    for (const path of terminalIndexFaces) {
+      const response = await raw(path);
+      assert.equal(response.status, 200, "the hidden terminal row does not block the directory");
+      assert.ok(
+        !response.text.includes(terminalTitle),
+        `retired problem hidden: ${path} must withhold the terminal title canary`,
+      );
+    }
+    await control("restore", "problem", terminalProblem);
+    await sweep(terminalIndexFaces, terminalTitle, true, "retired problem restored");
+
     await control("hide", "claim", `${problem}/${claim}`);
     await sweep(claimFaces, CLAIM_CANARY, false, "claim hidden");
     await sweepMoveReads(claimMoveFaces, CLAIM_CANARY, false, "claim hidden", [
@@ -1211,6 +1259,7 @@ await runLocalWorkerJourney(
         status: "pass",
         claim_faces: claimFaces.length,
         title_faces: titleFaces.length,
+        terminal_index_faces: terminalIndexFaces.length,
         pack_profiles: packProfiles.length,
         retained_move_read_sets: retainedMoveReads.length,
         retained_sensitive_reads: retainedMoveReads.reduce(
