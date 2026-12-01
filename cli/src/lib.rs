@@ -24,6 +24,8 @@ pub mod protocol;
 pub mod pull;
 pub mod scrub;
 mod session_reads;
+mod teaching_problem;
+pub use teaching_problem::WorkerRefusal;
 pub mod spool;
 pub mod validate;
 pub mod validation;
@@ -1205,7 +1207,13 @@ fn run_cli_write(
     } else {
         WRITE_RECOVERY
     };
-    match send(&url, &options.idempotency_key, body) {
+    let (result, refusal) = match send(&url, &options.idempotency_key, body) {
+        Err(FetchError::Refusal(refusal)) => {
+            (Err(FetchError::Status(refusal.status())), Some(refusal))
+        }
+        result => (result, None),
+    };
+    let mut output = match result {
         Ok(fetched) => {
             if let Command::Artifact { command } = &cli.command
                 && let Err(message) = command.validate_response(&fetched, artifact_request.as_ref())
@@ -1296,7 +1304,11 @@ fn run_cli_write(
                 "asimp: {write_label} failed: network or bounded response read error\n{recovery}"
             ),
         },
+    };
+    if let Some(refusal) = refusal {
+        output.stderr.push_str(&refusal.render_stderr());
     }
+    output
 }
 
 pub const DEFAULT_ORIGIN: &str = "https://a.asimposium.org";
@@ -1411,8 +1423,10 @@ pub struct Fetched {
 
 #[derive(Debug)]
 pub enum FetchError {
-    /// Non-2xx from the agent origin. Response bytes never cross an error.
+    /// Non-2xx without a validated write refusal. Arbitrary response bytes never cross an error.
     Status(u16),
+    /// Bounded, contract-validated write repair details and/or a safe Retry-After delay.
+    Refusal(WorkerRefusal),
     /// The peer sent more bytes than the public read contract permits. No
     /// partial body crosses this variant.
     BodyTooLarge {
@@ -1643,19 +1657,12 @@ fn request_text_with_protocol_and_pop(
         None => request.call(),
     }
     .map_err(|error| match error {
-        ureq::Error::Status(code, resp) => {
-            if code == 400 {
-                let mut buf = Vec::new();
-                let _ = resp.into_reader().take(16 * 1024).read_to_end(&mut buf);
-                let text = std::str::from_utf8(&buf).ok();
-                if let Some(mismatch) =
-                    protocol::parse_unsupported_version_problem(protocol_version, code, text)
-                {
-                    return FetchError::ProtocolMismatch(mismatch);
-                }
-            }
-            FetchError::Status(code)
-        }
+        ureq::Error::Status(_, response) => teaching_problem::http_error(
+            response,
+            protocol_version,
+            token,
+            write.map(|(key, _)| key),
+        ),
         _ => FetchError::Network,
     })?;
 
@@ -2091,6 +2098,13 @@ pub fn run_cli_with_fetch(
                 stderr: format!("asimp: {label} returned HTTP {status}\n{hint}"),
             }
         }
+        // The production read transport never carries write repair details.
+        // Keep this public injected seam body-free too.
+        Err(FetchError::Refusal(refusal)) => CliOutput {
+            exit_code: 1,
+            stdout: String::new(),
+            stderr: format!("asimp: {label} returned HTTP {}\nCheck asimp capabilities on the same origin before retrying.\n", refusal.status()),
+        },
         Err(FetchError::Network) => CliOutput {
             exit_code: 2,
             stdout: String::new(),

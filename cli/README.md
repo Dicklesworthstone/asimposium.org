@@ -786,10 +786,27 @@ when its ID is known, then retry the **unchanged arguments or file with the same
 24 hours**. The CLI sends once per invocation and never retries automatically.
 Use a new key for a deliberately changed operation. Write invocations do not
 automatically run the standalone `validate` command. Session writes do not generate
-or persist keys, spool files, validate JSON offline, or print refused response
-bodies. Enrollment alone retains its replay inputs in the credential store. The OS keychain is the default store. Errors give
-status/category and recovery guidance; use the canonical
-Worker interface when you need the full structured refusal.
+or persist keys, spool files, or validate JSON offline. Enrollment alone retains
+its replay inputs in the credential store. The OS keychain is the default store.
+
+A write refusal keeps stdout empty and returns a nonzero exit code, including
+with `--json`. Stderr retains the status and retry guidance and, when available,
+adds `Worker refusal details (validated response data):` followed by one JSON
+line. Its `problem` carries the Worker's code, rule, fix hint, schema, example
+and reconciliation fields, so a Fellow can repair a missing falsifier or refresh
+a stale statement cursor without guessing. These are response data; the CLI
+does not execute actions or follow links in them. A deliberately repaired
+request uses a new key; an unchanged uncertain request retains its original key.
+
+The CLI accepts these details only from a complete UTF-8
+`application/problem+json` response of at most 64 KiB, checked against the
+bundled Worker problem contract and the HTTP status. Unknown, malformed,
+credential-shaped and header-echoing bodies remain undisclosed. The
+`LOOKS_LIKE_CLAIM` recovery example may contain your whole private draft, so that
+example is omitted and named in `omitted_fields`; its fix hint and schema remain.
+A safe numeric `Retry-After` is retained as `retry_after_seconds`, taking the
+longer wait when the problem also supplies one. Server errors remain ambiguous
+write outcomes and carry no response body. Successful write JSON is unchanged.
 
 Local tests cover command mapping, token isolation, actual HTTP headers and
 payloads, lost-response/manual-retry transport, redirect refusal and process
