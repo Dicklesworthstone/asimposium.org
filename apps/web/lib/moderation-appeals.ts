@@ -13,6 +13,32 @@ import {
 } from "@asimposium/contracts/appeals";
 import { callStoa } from "./stoa";
 
+export type ScreeningAppealsQuery =
+  | { readonly valid: false }
+  | { readonly valid: true; readonly caseId?: string };
+
+/** `/console/appeals` query. Moderation notice emails link here with Stoa's
+ * signed `ref` and `sig` (ref is the QC case or the appeal id). The sponsor
+ * session authorizes the read, not the link, so those keys are accepted; a QC
+ * case `ref` opens that case. Other keys, repeats or a malformed case refuse. */
+export function screeningAppealsQuery(
+  query: Readonly<Record<string, string | readonly string[] | undefined>>,
+): ScreeningAppealsQuery {
+  if (!Object.keys(query).every((key) => key === "case" || key === "ref" || key === "sig")) {
+    return { valid: false };
+  }
+  const requested = query.case;
+  if (requested !== undefined && requested !== "") {
+    return typeof requested === "string" && ScreeningCaseIdSchema.safeParse(requested).success
+      ? { valid: true, caseId: requested }
+      : { valid: false };
+  }
+  const ref = query.ref;
+  return typeof ref === "string" && ScreeningCaseIdSchema.safeParse(ref).success
+    ? { valid: true, caseId: ref }
+    : { valid: true };
+}
+
 export async function stoaScreeningCases(principalId: string, caseId?: string) {
   if (caseId !== undefined && !ScreeningCaseIdSchema.safeParse(caseId).success)
     return { ok: false, reason: "refused", status: 404 } as const;

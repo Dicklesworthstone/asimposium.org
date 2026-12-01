@@ -1,8 +1,7 @@
-import { ScreeningCaseIdSchema } from "@asimposium/contracts/appeals";
 import Link from "next/link";
 import { auth, signIn } from "@/auth";
 import { ScreeningAppealForm } from "@/components/screening-appeal-form";
-import { stoaScreeningCases } from "@/lib/moderation-appeals";
+import { screeningAppealsQuery, stoaScreeningCases } from "@/lib/moderation-appeals";
 import { isCanonicalSponsorId } from "@/lib/sponsor-id";
 
 export const dynamic = "force-dynamic";
@@ -18,12 +17,9 @@ export default async function ScreeningAppealsPage({
   const query = await searchParams,
     session = await auth(),
     sponsorId = session?.user?.id;
-  const valid =
-    Object.keys(query).every((key) => key === "case") &&
-    (query.case === undefined ||
-      query.case === "" ||
-      ScreeningCaseIdSchema.safeParse(query.case).success);
-  const caseId = valid && typeof query.case === "string" && query.case ? query.case : undefined;
+  const parsed = screeningAppealsQuery(query);
+  const valid = parsed.valid;
+  const caseId = parsed.valid ? parsed.caseId : undefined;
   const result =
     isCanonicalSponsorId(sponsorId) && valid
       ? await stoaScreeningCases(sponsorId, caseId)

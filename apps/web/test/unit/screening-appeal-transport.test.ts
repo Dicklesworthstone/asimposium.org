@@ -8,6 +8,7 @@ import { payloadDigest, SERVICE_ENVELOPE_HEADER } from "../../lib/service-envelo
 
 mock.module("server-only", () => ({}));
 const {
+  screeningAppealsQuery,
   stoaScreeningCases,
   stoaScreeningAppeals,
   stoaSubmitScreeningAppeal,
@@ -200,4 +201,21 @@ test("exact case reads and decision receipts reject substituted targets and outc
     ok: false,
     reason: "unreachable",
   });
+});
+
+test("the appeals page accepts the signed ref/sig of moderation notice links", () => {
+  const sig = "AbCdEfGhIjKlMnOpQrStUvWxYz012345";
+  // Quarantine notices reference the case; appeal outcomes reference the appeal.
+  expect(screeningAppealsQuery({ ref: caseId, sig })).toEqual({ valid: true, caseId });
+  expect(screeningAppealsQuery({ ref: appealId, sig })).toEqual({ valid: true });
+  expect(screeningAppealsQuery({})).toEqual({ valid: true });
+  expect(screeningAppealsQuery({ case: "" })).toEqual({ valid: true });
+  const other = `QC-${"1".repeat(26)}`;
+  expect(screeningAppealsQuery({ case: other, ref: caseId, sig })).toEqual({
+    valid: true,
+    caseId: other,
+  });
+  expect(screeningAppealsQuery({ case: "QC-short" })).toEqual({ valid: false });
+  expect(screeningAppealsQuery({ case: [caseId, caseId] })).toEqual({ valid: false });
+  expect(screeningAppealsQuery({ case: caseId, extra: "1" })).toEqual({ valid: false });
 });
