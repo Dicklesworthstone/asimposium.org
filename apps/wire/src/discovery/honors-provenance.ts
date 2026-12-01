@@ -181,41 +181,36 @@ export async function recheckHonorsSources(
   return result.results.length === unique.size ? result.results : null;
 }
 
-/** A currently strong version cannot have crossed an unresolved adverse
- * transition: those folds stay disputed, malformed, withdrawn or stale.
- * Locate its first earned strong cut with the SAME scientific fold. Later
- * redundant reviews must not bump a settled result to the top of the feed. */
+/** Strong support is not monotone: an independently checked counterexample
+ * can be disputed and later discharged for the same claim version. Examine
+ * chronological prefixes with the same bounded scientific fold, stopping at
+ * the first earned cut so later recovery or redundant reviews cannot move it.
+ * The caller's deadline also stops further prefixes after an awaited fold. */
 async function firstStrongCut(
   rows: readonly DependencyScientificRow[],
   version: number,
   certified: boolean,
+  checkDeadline?: () => void,
 ): Promise<{ index: number; fold: ScientificDisposition } | null> {
-  let low = rows.findIndex(
+  const start = rows.findIndex(
     (row) =>
       (row.type === "claim.created" || row.type === "claim.revised") &&
       row.object_version === version,
   );
-  if (low < 0) return null;
-  let high = rows.length - 1;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    const fold = await foldScientificRows(rows.slice(0, middle + 1));
+  if (start < 0) return null;
+  for (let index = start; index < rows.length; index++) {
+    checkDeadline?.();
+    const fold = await foldScientificRows(rows.slice(0, index + 1));
+    checkDeadline?.();
     if (
       fold.currentVersion === version &&
       fold.disposition === "strongly-supported" &&
       !fold.stale &&
       (!certified || fold.context.has_certified_artifact)
     )
-      high = middle;
-    else low = middle + 1;
+      return { index, fold };
   }
-  const fold = await foldScientificRows(rows.slice(0, low + 1));
-  return fold.currentVersion === version &&
-    fold.disposition === "strongly-supported" &&
-    !fold.stale &&
-    (!certified || fold.context.has_certified_artifact)
-    ? { index: low, fold }
-    : null;
+  return null;
 }
 
 /** Recognition and its displayed sources are derived from one bounded
@@ -226,7 +221,9 @@ export async function readHonorsClaim(
   problem: string,
   through: number,
   target: string,
+  checkDeadline?: () => void,
 ): Promise<HonorsClaimRecord | null> {
+  checkDeadline?.();
   const [claim, versionText] = target.split("@");
   const version = Number(versionText);
   if (!claim) return null;
@@ -234,6 +231,7 @@ export async function readHonorsClaim(
     prepareDependencyClosure(db, problem, through, target),
     prepareDependencyAssessment(db, problem, through, target),
   ]);
+  checkDeadline?.();
   const [publicationResult, scienceResult] = batch;
   if (
     batch.length !== 2 ||
@@ -248,6 +246,7 @@ export async function readHonorsClaim(
   const publications = publicationResult.results as DependencyClosureRow[];
   const sources = scienceResult.results as DependencyScientificRow[];
   const closure = await composeDependencyClosure(publications, problem, target);
+  checkDeadline?.();
   const assessments = await composeDependencyAssessment(
     publications,
     closure,
@@ -256,6 +255,7 @@ export async function readHonorsClaim(
     target,
     through,
   );
+  checkDeadline?.();
   const contents = new Map<string, Record<string, unknown>>();
   for (const row of sources) {
     if (row.payload_json !== null)
@@ -266,6 +266,7 @@ export async function readHonorsClaim(
           payload_sha256: row.payload_sha256,
         }),
       );
+    checkDeadline?.();
   }
   const rows = sources
     .filter((row) => row.claim_id === claim && row.target_version <= version)
@@ -277,6 +278,7 @@ export async function readHonorsClaim(
       };
     });
   const fold = await foldScientificRows(rows);
+  checkDeadline?.();
   const graph = summarizeClaimGraph(
     { problem, target, through, closure, assessments },
     problem,
@@ -295,7 +297,7 @@ export async function readHonorsClaim(
     typeof publicationBody?.statement !== "string"
   )
     return null;
-  const settled = await firstStrongCut(rows, version, status === "machine-checked");
+  const settled = await firstStrongCut(rows, version, status === "machine-checked", checkDeadline);
   if (!settled) return null;
   const scientificSettlement = rows[settled.index];
   if (!scientificSettlement?.created_at) return null;
@@ -315,11 +317,13 @@ export async function readHonorsClaim(
     ORDER BY e.seq LIMIT 1`)
     .bind(problem, scientificSettlement.seq, through, scientificSettlement.seq, claim, version)
     .first<HonorsSourceWitness & { created_at: string }>();
+  checkDeadline?.();
   if (!settlement) return null;
   await checkedScientificPayload({
     payload_json: settlement.body,
     payload_sha256: settlement.digest,
   });
+  checkDeadline?.();
   const verified = settled.fold.context.verified_reviews.filter(
     (review) => review.finding === "support" && review.tier !== "T0",
   );
@@ -399,6 +403,7 @@ export async function readHonorsClaim(
     claim,
     version,
   });
+  checkDeadline?.();
   if (!actors) return null;
   const author = actors.find((actor) => actor.event === publication.event_id);
   if (!author?.fellow || !author.sponsor) return null;
@@ -409,6 +414,7 @@ export async function readHonorsClaim(
     problem,
     carrying.map((row) => row.seq),
   );
+  checkDeadline?.();
   for (const row of carrying) {
     const review = support.get(row.object_id);
     const actor = actors.find((candidate) => candidate.event === row.event_id);
@@ -491,6 +497,7 @@ export async function readHonorsClaim(
   const notice = (await readPublicationNotices(db, problem, [publication.seq])).get(
     publication.seq,
   );
+  checkDeadline?.();
   return {
     version,
     scope: { problem, through, claim, version },

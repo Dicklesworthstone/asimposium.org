@@ -7,6 +7,7 @@ import {
 import { Hono } from "hono";
 import { cancelUnconsumedRequestBody, parseExactJsonBytes } from "../auth/http.ts";
 import type { Env } from "../env.ts";
+import { registerWorkshopRoom, workshopRoomSchemaReady } from "../herald/outbox.ts";
 import { liveWorkshopRoomHead, mintWorkshopRoomTicket } from "../herald/room-ticket.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import type { SessionRouterOptions } from "./router-core.ts";
@@ -119,6 +120,7 @@ export function createSponsorWorkshopRoomTicketRouter(
     if (head === null) return sponsorWorkshopNotFound();
 
     if (!c.env.HERALD_ROOMS) return roomUnavailable();
+    if (!(await workshopRoomSchemaReady(c.env.DB))) return roomUnavailable();
     const roomUrl = wsRoomUrl(c.env.STOA_ORIGIN, fellowId, problemId);
     if (roomUrl === null) return roomUnavailable();
     const minted = await mintWorkshopRoomTicket(
@@ -126,6 +128,10 @@ export function createSponsorWorkshopRoomTicketRouter(
       c.env.CHECKPOINT_SIGNING_KEY,
     );
     if (minted === null) return roomUnavailable();
+
+    // Register before the final authority read: a concurrent ownership change
+    // either refuses this ticket or durably wakes the room it can open.
+    await registerWorkshopRoom(c.env.DB, fellowId, problemId);
 
     // Recheck ownership right before releasing the ticket.
     const rechecked = await liveWorkshopRoomHead(c.env.DB, sponsorId, fellowId, problemId);

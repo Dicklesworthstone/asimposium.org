@@ -1,8 +1,9 @@
 import type { ExecutionContext, ScheduledController } from "@cloudflare/workers-types";
 import { createApp } from "./app";
+import { type ProblemNeedsOptions, refreshProblemNeeds } from "./discovery/problem-needs";
 import { reconcileTransactionalEmailOutbox } from "./email/transactional-email";
 import type { Env } from "./env";
-import { deliverHeraldRooms } from "./herald/outbox";
+import { deliverHeraldRooms, deliverWorkshopRooms } from "./herald/outbox";
 import { publicCursorCache } from "./herald/public-cursor-cache";
 import { HeraldRoom } from "./herald/room";
 import { heraldSseFetch } from "./herald/room-sse";
@@ -38,6 +39,12 @@ import { warnExpiringLeases } from "./sessions/lease-warnings";
  */
 const app = createApp();
 
+async function refreshDirectoryNeeds(env: HeraldRuntimeEnv, options: ProblemNeedsOptions) {
+  const result = await refreshProblemNeeds(env.DB, options);
+  if (result.published > 0) await publicCursorCache.invalidate(env);
+  return result;
+}
+
 export default {
   async fetch(request: Request, env: HeraldRuntimeEnv, ctx: ExecutionContext): Promise<Response> {
     // Preserve the provider's 101/WebSocket capability outside ordinary CORS
@@ -61,6 +68,27 @@ export default {
         ),
       );
       scheduleHeraldDelivery(request, response, env, ctx);
+      if (
+        response.ok &&
+        !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
+        !isWorkshopRoomStream(request)
+      ) {
+        try {
+          ctx.waitUntil(
+            Promise.resolve()
+              .then(() => refreshDirectoryNeeds(env, { maxPages: 8, deadlineMs: 20_000 }))
+              .then((result) => {
+                if (result.retry > 0 || result.timedOut)
+                  console.warn(JSON.stringify({ stage: "problem-needs-rebuild", ...result }));
+              })
+              .catch(() => {
+                console.warn("PROBLEM_NEEDS_REBUILD_DEFERRED");
+              }),
+          );
+        } catch {
+          // The committed inputs remain queued for read repair or the sweep.
+        }
+      }
       return response;
     } finally {
       // A partial batch may commit before a later member fails. Invalidation
@@ -96,6 +124,8 @@ export default {
       artifactStaging,
       databaseBackup,
       transactionalEmail,
+      workshopHerald,
+      problemNeeds,
     ] = await Promise.allSettled([
       Promise.resolve().then(() => expireIdleSessions(env.DB)),
       Promise.resolve().then(() => requestKraterOutbox(env, "/nudge")),
@@ -133,6 +163,8 @@ export default {
       // RESEND_API_KEY + EMAIL_FROM_ADDRESS + AGORA_ORIGIN are configured; outage
       // never blocks ledger, enrollment, or backup crons).
       Promise.resolve().then(() => reconcileTransactionalEmailOutbox(env)),
+      Promise.resolve().then(() => deliverWorkshopRooms(env.DB, env.HERALD_ROOMS)),
+      Promise.resolve().then(() => refreshDirectoryNeeds(env, { maxPages: 64 })),
     ]);
     if (inbox.status === "fulfilled") {
       console.info(JSON.stringify({ stage: "inbox-event-delivery", ...inbox.value }));
@@ -153,6 +185,12 @@ export default {
     }
     if (herald.status === "fulfilled" && herald.value.enabled) {
       console.info(JSON.stringify({ stage: "herald-room-delivery", ...herald.value }));
+    }
+    if (workshopHerald.status === "fulfilled" && workshopHerald.value.enabled) {
+      console.info(JSON.stringify({ stage: "herald-workshop-delivery", ...workshopHerald.value }));
+    }
+    if (problemNeeds.status === "fulfilled" && problemNeeds.value.enabled) {
+      console.info(JSON.stringify({ stage: "problem-needs-rebuild", ...problemNeeds.value }));
     }
     if (leases.status === "fulfilled") {
       console.info(JSON.stringify({ stage: "lease-expiry-warnings", ...leases.value }));
@@ -224,6 +262,16 @@ export default {
     }
     if (herald.status === "rejected" || herald.value.retry > 0) {
       throw new Error("HERALD_ROOM_DELIVERY_INCOMPLETE");
+    }
+    if (workshopHerald.status === "rejected" || workshopHerald.value.retry > 0) {
+      throw new Error("HERALD_WORKSHOP_DELIVERY_INCOMPLETE");
+    }
+    if (
+      problemNeeds.status === "rejected" ||
+      problemNeeds.value.retry > 0 ||
+      problemNeeds.value.timedOut
+    ) {
+      throw new Error("PROBLEM_NEEDS_REBUILD_INCOMPLETE");
     }
     if (
       backups.status === "rejected" ||

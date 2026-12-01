@@ -940,6 +940,8 @@ describe("Discovery Face Renderers (@asimposium/render)", () => {
         if (results.length === 0) {
           expect(md).toContain("No Honors entries on this page.");
           expect(html).toContain("No Honors entries on this page.");
+          expect(md).toContain("[Continue to older work](/results.md?before=");
+          expect(html).toContain(">Continue to older work</a>");
         } else {
           expect(md).toContain(statement);
           expect(html).toContain(statement);

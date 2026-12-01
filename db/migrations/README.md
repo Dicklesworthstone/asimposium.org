@@ -1,7 +1,33 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0165_public_content_availability_cursor.sql`.
+schema through `0168_honors_settlement_index.sql`.
+
+Migration `0168_honors_settlement_index.sql` indexes potential Honors settlement
+events in their public chronological order. Bounded continuation can reach
+qualifying claims beyond the former first 100 claim heads in each problem.
+The index stores no scientific standing; exact source and dependency readers
+still decide eligibility before any result is released.
+
+Migration `0167_problem_open_needs.sql` adds a rebuildable aggregate for the
+public problem directory. The bounded consumer scans all canonical review
+admissions, including empty pages, and materializes their actionable claim
+needs with the existing nonclaim lifecycle counters. It retains explicit
+content and history-budget omissions. Semantic input generations and page
+checkpoint revisions prevent mixed histories, double counting and stale
+publication; process-only traffic does not restart an in-progress census.
+Disclosure invalidation, current visibility and source repairs also request
+rebuilds. Publishing a complete aggregate atomically advances the directory's
+global change token while leaving problem scientific cursors unchanged.
+
+Migration `0166_herald_workshop_outbox.sql` durably coalesces private workshop
+notifications, including session-close and sponsor keep/discard/promote actions.
+Empty rooms register their scope before a ticket is released. Ownership changes,
+revocation, suspension, membership loss and erasure wake those rooms to recheck
+current authority even when the workshop cursor stays unchanged. Queue rows carry
+only scope IDs and delivery metadata; no bodies, tickets or public events. They
+survive problem erasure so delivery can close existing readers. Workshop
+handshakes require the complete migration; cursor polling remains the fallback.
 
 Migration `0165_public_content_availability_cursor.sql` advances the global
 public change token when retained public content becomes unavailable or returns.

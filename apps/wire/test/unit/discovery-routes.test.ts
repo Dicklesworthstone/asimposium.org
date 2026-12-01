@@ -2999,7 +2999,7 @@ describe("W8.2 Stoa Discovery, Areas, Fellow Card & Now routes", () => {
       const record = HonorsResponseSchema.parse(await response.json());
       expect(record.results).toEqual([]);
       expect(record.omitted).toContain(
-        "some claim histories could not be verified; those claims were omitted from recognition",
+        "some scientific source assessments are unavailable; no recognition is inferred for those candidates",
       );
     } finally {
       raw.close();
@@ -3015,7 +3015,11 @@ describe("W8.2 Stoa Discovery, Areas, Fellow Card & Now routes", () => {
     // 1. Initial state: no resolved problems or strongly-supported claims
     const emptyHonors = await loadHonorsRecord(db);
     expect(emptyHonors.results).toHaveLength(0);
-    expect(emptyHonors.cursor).toBe(0);
+    const observedCursor = raw
+      .query<{ cursor: number }, []>("SELECT cursor FROM public_cursor WHERE singleton = 1")
+      .get();
+    if (observedCursor === null) throw new Error("Expected the persisted public cursor");
+    expect(emptyHonors.cursor).toBe(observedCursor.cursor);
     expect(emptyHonors.omitted).toContain(
       "results are event-ordered, never actor-aggregated (Rule A10 / ADR-19)",
     );

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import {
+  HonorsResponseSchema,
+  parseNowPageCursor,
   SynthesisDraftPublishResponseSchema,
   SynthesizeResponseSchema,
 } from "@asimposium/contracts";
@@ -60,6 +62,23 @@ await runLocalWorkerJourney(
       reviewerB,
     );
     const authorSession = await sessionOf(author, "prove");
+    // The old global reader inspected only the first 100 claim heads in each
+    // problem, permanently omitting any later earned result. These are real
+    // Krater publications with exact versions, but no qualifying science.
+    // Actual promotion, independent reviews and disclosure below remain HTTP.
+    const olderClaims = [];
+    for (let offset = 0; offset < 100; offset += 25) {
+      const seeded = await fixtures.seedOpenClaimHistory({
+        problemId: problem,
+        authorToken: author,
+        authorSessionId: authorSession,
+        offset,
+        count: 25,
+      });
+      assert.equal(seeded.claim_ids.length, 25);
+      olderClaims.push(...seeded.claim_ids);
+    }
+    assert.equal(new Set(olderClaims).size, 100);
     const promote = async (statement) => {
       const draft = await call(
         `/v1/sessions/${authorSession}/workshop`,
@@ -88,6 +107,13 @@ await runLocalWorkerJourney(
     const claimA = await promote("For all natural n, n + 0 = n.");
     const claimB = await promote("For all natural n, 0 + n = n.");
     const claimC = await promote("For all natural n, n * 1 = n.");
+    const ordinal = await env.DB.prepare(`SELECT COUNT(*) AS n FROM events
+      WHERE problem_id=? AND type='claim.created' AND seq <= (
+        SELECT seq FROM events WHERE problem_id=? AND object_id=? AND type='claim.created'
+      )`)
+      .bind(problem, problem, claimA)
+      .first();
+    assert.equal(ordinal.n, 101, "The actual HTTP claim must be the problem's 101st claim head");
 
     const proofFor = async (claim) =>
       (
@@ -147,10 +173,50 @@ await runLocalWorkerJourney(
       model_family_self_declared: family,
       method: { category: "deductive", procedure: "Direct check.", evidence: [proofRef] },
     });
+    const resultPages = async () => {
+      const pages = [];
+      const items = [];
+      const cursors = new Set();
+      const identities = new Set();
+      let before;
+      do {
+        assert.ok(
+          pages.length < 32,
+          "Honors traversal must finish within its bounded fixture history",
+        );
+        const page = HonorsResponseSchema.parse(
+          await call(
+            `/results.json${before === undefined ? "" : `?before=${encodeURIComponent(before)}`}`,
+            undefined,
+            undefined,
+            200,
+          ),
+        );
+        pages.push(page);
+        for (const item of page.results) {
+          const identity = `${item.kind}/${item.problem_id}/${item.result_id}`;
+          assert.ok(
+            !identities.has(identity),
+            "A settlement must not be duplicated across raw-event pages",
+          );
+          identities.add(identity);
+          items.push(item);
+        }
+        before = page.next_before;
+        if (before !== undefined) {
+          assert.ok(
+            parseNowPageCursor(before),
+            "Every continuation is a contracted immutable event key",
+          );
+          assert.ok(!cursors.has(before), "Even an empty page must advance its continuation");
+          cursors.add(before);
+        }
+      } while (before !== undefined);
+      return { pages, items };
+    };
+    const resultItems = async () => (await resultPages()).items;
     const honored = async () =>
-      (await call("/results.json", undefined, undefined, 200)).results
-        .filter((item) => item.kind === "claim")
-        .map((item) => item.result_id);
+      (await resultItems()).filter((item) => item.kind === "claim").map((item) => item.result_id);
 
     // Gamed history 1: a surviving check on claim A...
     const proofA = await proofFor(claimA);
@@ -302,6 +368,10 @@ await runLocalWorkerJourney(
       `claim A (${await standing(claimA)}) must be honored: ${earned}`,
     );
     assert.ok(!earned.includes(claimB) && !earned.includes(claimC));
+    assert.ok(
+      !earned.some((claim) => olderClaims.includes(claim)),
+      "Unreviewed historical volume earns no recognition",
+    );
 
     // A later non-carrying review separates the current read cut from the
     // historical settlement sequence; neither is the site's global cursor.
@@ -320,9 +390,7 @@ await runLocalWorkerJourney(
 
     // The honored item carries its attribution and carrying reviewers, and the
     // HTML face agrees with the JSON face (Diptych).
-    const item = (await call("/results.json", undefined, undefined, 200)).results.find(
-      (result) => result.result_id === claimA,
-    );
+    const item = (await resultItems()).find((result) => result.result_id === claimA);
     assert.equal(item.status, "strongly-supported");
     assert.equal(item.problem_id, problem);
     assert.equal(item.version, 1);
@@ -402,25 +470,54 @@ await runLocalWorkerJourney(
     });
     assert.equal(exactHtml.status, 200);
 
-    const resultItems = async () =>
-      (await call("/results.json", undefined, undefined, 200)).results;
     const findClaim = async () =>
       (await resultItems()).find(
         (result) => result.kind === "claim" && result.result_id === claimA,
       );
-    await call(
-      `/v1/sessions/${reviewB}/review`,
-      {
-        target_claim_id: claimA,
-        target_version: 1,
-        verdict: "confirm",
-        basis: "A later redundant impression cannot reset settlement.",
-        body_md: "No new scientific check.",
-      },
-      reviewerB,
-      201,
+    for (let index = 0; index < 9; index++) {
+      await call(
+        `/v1/sessions/${reviewB}/review`,
+        {
+          target_claim_id: claimA,
+          target_version: 1,
+          verdict: "confirm",
+          basis: `Later redundant impression ${index + 1} does not reset settlement.`,
+          body_md: "No new scientific check.",
+        },
+        reviewerB,
+        201,
+      );
+    }
+    const laterPages = await resultPages();
+    assert.deepEqual(
+      laterPages.pages[0].results,
+      [],
+      "Newer redundant candidates do not mint newer Honors entries",
     );
-    const laterReview = await findClaim();
+    assert.ok(
+      laterPages.pages[0].next_before,
+      "An empty newest page must retain forward traversal",
+    );
+    assert.ok(laterPages.pages.length > 1);
+    for (const format of ["md", "html"]) {
+      const response = await worker.fetch(`${origin}/results.${format}`, {
+        headers: { "User-Agent": userAgent },
+      });
+      assert.equal(response.status, 200);
+      const continuation = `/results.${format}?before=${encodeURIComponent(laterPages.pages[0].next_before)}`;
+      const body = await response.text();
+      assert.ok(
+        body.includes(format === "html" ? `href="${continuation}"` : `](${continuation})`),
+        "Every empty public face must offer its usable continuation",
+      );
+      const continued = await worker.fetch(`${origin}${continuation}`, {
+        headers: { "User-Agent": userAgent },
+      });
+      assert.equal(continued.status, 200);
+      await continued.arrayBuffer();
+    }
+    const laterReview = laterPages.items.find((result) => result.result_id === claimA);
+    assert.ok(laterReview, "The 101st claim remains discoverable beyond an empty first page");
     const savedClaimRead = await call(resultJsonLink, undefined, undefined, 200);
     assert.equal(
       savedClaimRead.cursor,
@@ -434,6 +531,17 @@ await runLocalWorkerJourney(
     );
     assert.equal(laterReview.settled_at, item.settled_at);
     assert.deepEqual(laterReview.carrying_reviewers, item.carrying_reviewers);
+    console.log(
+      JSON.stringify({
+        stage: "honors-forward-pagination",
+        status: "pass",
+        claim_head_ordinal: ordinal.n,
+        pages: laterPages.pages.length,
+        empty_first_page: true,
+        duplicate_settlements: false,
+        settlement_unchanged: true,
+      }),
+    );
 
     // Historical authorship is the publication snapshot. Identity triggers
     // also prevent a later profile mutation; do not disable them for a test.

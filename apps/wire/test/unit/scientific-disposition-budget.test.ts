@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { loadHonorsRecord } from "../../src/discovery/honors-service.ts";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import {
@@ -31,7 +31,8 @@ async function fixture() {
     INSERT INTO problems VALUES('P-DEMO',10000,'active',0);
     CREATE TABLE events(id TEXT PRIMARY KEY, problem_id TEXT, seq INTEGER, type TEXT,
       object_kind TEXT, object_id TEXT, object_version INTEGER, payload_sha256 TEXT,
-      created_at TEXT, actor_fellow_id TEXT, actor_sponsor_id TEXT, UNIQUE(problem_id,seq));
+      created_at TEXT, actor_fellow_id TEXT, actor_sponsor_id TEXT,
+      actor_session_id TEXT, model_string_self_declared TEXT, harness TEXT, UNIQUE(problem_id,seq));
     CREATE TABLE event_content(event_id TEXT PRIMARY KEY, payload_sha256 TEXT,
       payload_json TEXT, redacted_at TEXT);
     CREATE TABLE reviews(source_event_id TEXT, problem_id TEXT, review_id TEXT, source_seq INTEGER,
@@ -64,6 +65,17 @@ async function fixture() {
       });
       return { ...prepared([]), bind: (...values: (string | number | null)[]) => prepared(values) };
     },
+    async batch(statements: D1PreparedStatement[]) {
+      sql.exec("BEGIN");
+      try {
+        const results = await Promise.all(statements.map((statement) => statement.all()));
+        sql.exec("COMMIT");
+        return results;
+      } catch (error) {
+        sql.exec("ROLLBACK");
+        throw error;
+      }
+    },
   } as unknown as D1Database;
   let sequence = 0;
   function event(
@@ -79,7 +91,8 @@ async function fixture() {
     const body = JSON.stringify(payload),
       digest = hash(body);
     sql
-      .query("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .query(`INSERT INTO events(id,problem_id,seq,type,object_kind,object_id,object_version,
+        payload_sha256,created_at,actor_fellow_id,actor_sponsor_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
       .run(
         id,
         "P-DEMO",
@@ -366,8 +379,9 @@ test("the production default bounds history before transfer and never folds a mi
     // complete standing was unavailable. This calls the real Honors consumer.
     const honors = await loadHonorsRecord(f.db);
     expect(honors.results).toEqual([]);
+    expect(honors.next_before).toBeDefined();
     expect(honors.omitted).toContain(
-      "some candidate histories exceed the scientific read budget; no recognition is inferred from a partial history; exact published resolution claims are checked independently",
+      "claim honors require strong, non-stale standing and complete current publication-pin ancestry; unavailable or contested premises cannot supply recognition",
     );
   } finally {
     f.sql.close();

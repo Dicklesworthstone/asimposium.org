@@ -163,7 +163,6 @@ import type {
 } from "../enrollment/service";
 import { authorizeFellowWrite, fellowCanAccessPrivateProblem } from "../enrollment/service";
 import type { Env } from "../env";
-import { nudgeWorkshopRoom } from "../herald/outbox.ts";
 import { publicCursorResponse } from "../herald/public-cursor";
 import { validatedProblem } from "../http/envelope";
 import { planBatchCommit } from "../krater/batch";
@@ -698,25 +697,6 @@ function scheduleCommittedPromotionNudge(c: Context<{ Bindings: Env }>): void {
   } catch {
     // Swallowed on purpose: see the contract above. The promotion is durable and
     // the scheduled reconciliation still covers this row.
-  }
-}
-
-function scheduleWorkshopRoomNudge(
-  c: Context<{ Bindings: Env }>,
-  fellowId: string,
-  problemId: string,
-  workshopCursor: number,
-): void {
-  if (!c.env.HERALD_ROOMS) return;
-  try {
-    c.executionCtx.waitUntil(
-      nudgeWorkshopRoom(c.env.HERALD_ROOMS, fellowId, problemId, workshopCursor).then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-  } catch {
-    // Best-effort live push; committed private workshop write stays authoritative.
   }
 }
 
@@ -6112,14 +6092,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           },
           isWorkshopSequenceConflict,
         );
-        if (!result.replayed) {
-          scheduleWorkshopRoomNudge(
-            c,
-            auth.binding.fellowId,
-            session.problem_id,
-            result.value.workshop_seq,
-          );
-        }
         return privateNoStore(c.json(result.value, result.replayed ? 200 : 201));
       } catch (error) {
         if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
@@ -6385,14 +6357,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         },
         isWorkshopSequenceConflict,
       );
-      if (!result.replayed) {
-        scheduleWorkshopRoomNudge(
-          c,
-          auth.binding.fellowId,
-          session.problem_id,
-          result.value.workshop_seq,
-        );
-      }
       return privateNoStore(c.json(result.value, result.replayed ? 200 : 201));
     } catch (error) {
       if (error instanceof ReplayConflictError) return idempotencyConflictProblem();

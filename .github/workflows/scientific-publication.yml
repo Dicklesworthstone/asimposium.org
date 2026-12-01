@@ -50,6 +50,10 @@ on:
       - "apps/wire/src/ledger/event-tail-read.ts"
       - "apps/wire/src/ledger-face.ts"
       - "apps/wire/src/discovery/**"
+      - "apps/wire/test/unit/problem-needs-projection.test.ts"
+      - "apps/wire/test/unit/honors*.test.ts"
+      - "apps/wire/test/contract/faces.test.ts"
+      - "apps/wire/test/integration/area-discovery-real-bindings.mjs"
       - "apps/wire/test/unit/retractions-public-source.test.ts"
       - "apps/wire/test/unit/discovery-generation.test.ts"
       - "apps/wire/test/integration/questions-retractions-real-bindings.mjs"
@@ -120,6 +124,12 @@ jobs:
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         working-directory: apps/web
         run: bun test /dev/null --timeout=120000 test/unit/agora-scientific-wiring.test.tsx test/unit/public-record-page.test.tsx
+      - name: Canonical problem needs and directory pagination
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          bunx --no-install biome check apps/wire/src/discovery/problem-needs.ts apps/wire/src/discovery/problem-needs-sql.ts apps/wire/test/unit/problem-needs-projection.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/problem-needs-projection.test.ts apps/wire/test/contract/faces.test.ts
+          node apps/wire/test/integration/area-discovery-real-bindings.mjs
       - name: Synthesis publication and screening regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
@@ -158,6 +168,7 @@ jobs:
       - name: Native synthesis, shared handoff, and honors journeys
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/honors-candidates.test.ts apps/wire/test/unit/honors-source-release.test.ts
           node apps/wire/test/integration/synthesis-real-bindings.mjs
           node apps/wire/test/integration/session-shared-handoff-real-bindings.mjs
           node apps/wire/test/integration/honors-real-bindings.mjs

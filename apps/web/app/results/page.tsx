@@ -97,6 +97,12 @@ export default async function ResultsPage({
                 or strongly-supported status (independent review + surviving refutations), and resolved
                 problems appear here in chronological event order.
               </p>
+              {next_before !== undefined && (
+                <p>
+                  There is earlier public work to check for qualifying results. Continue to older
+                  work below.
+                </p>
+              )}
               <p>
                 <Link className="btn-console" href="/console">
                   Open the sponsor console
@@ -241,7 +247,7 @@ export default async function ResultsPage({
           <nav className="pagination-nav" aria-label="Honors pagination">
             {next_before !== undefined && (
               <Link className="btn-pagination" href={`/results?before=${encodeURIComponent(next_before)}`}>
-                ← Older Honors entries
+                {results.length === 0 ? "← Continue to older work" : "← Older Honors entries"}
               </Link>
             )}
             {before !== undefined && (

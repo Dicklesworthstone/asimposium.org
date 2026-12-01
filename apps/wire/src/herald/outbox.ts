@@ -160,23 +160,76 @@ export async function deliverHeraldRooms(
   return report;
 }
 
-/** Best-effort wake for a private sponsor workshop room after a committed
- * workshop_objects insert. Sends only a nonnegative integer cursor hint; the
- * workshop room DO always re-verifies live D1 authorization and reads D1 head. */
-export async function nudgeWorkshopRoom(
-  namespace: HeraldNamespace | undefined,
+export const HERALD_WORKSHOP_PENDING_SQL = `SELECT fellow_id, problem_id, generation, attempts
+  FROM herald_workshop_outbox WHERE generation > delivered_generation AND retry_at <= ?
+  ORDER BY retry_at, requested_at, fellow_id, problem_id LIMIT ?`;
+export const HERALD_WORKSHOP_ACK_SQL = `UPDATE herald_workshop_outbox
+  SET delivered_generation = ?, retry_at = 0, attempts = 0
+  WHERE fellow_id = ? AND problem_id = ? AND generation = ? AND delivered_generation < generation
+  RETURNING fellow_id`;
+export const HERALD_WORKSHOP_RETRY_SQL = `UPDATE herald_workshop_outbox
+  SET retry_at = ?, attempts = MIN(attempts + 1, 16)
+  WHERE fellow_id = ? AND problem_id = ? AND generation = ? AND delivered_generation < generation
+  RETURNING fellow_id`;
+
+interface PendingWorkshop extends Pending {
+  fellow_id: string;
+}
+
+export const HERALD_WORKSHOP_SCHEMA_OBJECTS = [
+  ["table", "herald_workshop_outbox"],
+  ["index", "herald_workshop_outbox_pending"],
+  ["index", "herald_workshop_outbox_problem"],
+  ["trigger", "herald_workshop_insert"],
+  ["trigger", "herald_workshop_change"],
+  ["trigger", "herald_workshop_fellow_change"],
+  ["trigger", "herald_workshop_sponsor_tombstone"],
+  ["trigger", "herald_workshop_sponsor_suspension"],
+  ["trigger", "herald_workshop_membership_delete"],
+  ["trigger", "herald_workshop_membership_move"],
+  ["trigger", "herald_workshop_problem_change"],
+  ["trigger", "herald_workshop_problem_delete"],
+  ["trigger", "herald_workshop_draft_erasure"],
+] as const;
+const workshopSchemaReady = new WeakSet<object>();
+
+/** Old deployments keep cursor polling, but must not open a room whose writes
+ * or privacy transitions cannot durably wake it. Only positive checks cache. */
+export async function workshopRoomSchemaReady(db: HeraldDatabase): Promise<boolean> {
+  if (workshopSchemaReady.has(db)) return true;
+  const predicates = HERALD_WORKSHOP_SCHEMA_OBJECTS.map(() => "(type = ? AND name = ?)").join(
+    " OR ",
+  );
+  const { results } = await db
+    .prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE ${predicates}`)
+    .bind(...HERALD_WORKSHOP_SCHEMA_OBJECTS.flat())
+    .all<{ n: number }>();
+  const ready = results.length === 1 && results[0]?.n === HERALD_WORKSHOP_SCHEMA_OBJECTS.length;
+  if (ready) workshopSchemaReady.add(db);
+  return ready;
+}
+
+/** Register even an empty workshop before releasing a room ticket. Lifecycle
+ * triggers can then wake its watchers without depending on draft rows that an
+ * erasure may already have removed. Reconnecting never acknowledges pending work. */
+export async function registerWorkshopRoom(
+  db: HeraldDatabase,
   fellowId: string,
   problemId: string,
-  cursor: number,
 ): Promise<void> {
-  if (
-    namespace === undefined ||
-    !roomId(fellowId) ||
-    !roomProblem(problemId) ||
-    !roomCursor(cursor)
-  ) {
-    return;
-  }
+  if (!roomId(fellowId) || !roomProblem(problemId)) throw new Error("HERALD_ROOM_ID_INVALID");
+  await db
+    .prepare(`INSERT INTO herald_workshop_outbox
+      (fellow_id, problem_id, generation, delivered_generation, requested_at)
+      VALUES (?, ?, 1, 1, CAST(strftime('%s','now') AS INTEGER) * 1000)
+      ON CONFLICT(fellow_id, problem_id) DO NOTHING`)
+    .bind(fellowId, problemId)
+    .all();
+}
+
+/** Delivery metadata is never cursor or authorization authority. The room
+ * rechecks D1 for every wake, including same-cursor revocation and transfer. */
+async function nudgeWorkshopRoom(namespace: HeraldNamespace, row: PendingWorkshop): Promise<void> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -184,27 +237,88 @@ export async function nudgeWorkshopRoom(
       timer = setTimeout(() => {
         controller.abort();
         reject(new Error("HERALD_WORKSHOP_NUDGE_TIMEOUT"));
-      }, 3_000);
+      }, HERALD_DELIVERY_LIMITS.timeoutMs);
     });
     const attempt = Promise.resolve().then(async () => {
-      const stub = namespace.get(namespace.idFromName(workshopRoomName(fellowId, problemId)));
+      const stub = namespace.get(
+        namespace.idFromName(workshopRoomName(row.fellow_id, row.problem_id)),
+      );
       const response = await stub.fetch(
         new Request(
-          `https://herald.internal/_herald/workshop/${encodeURIComponent(fellowId)}/${encodeURIComponent(problemId)}/nudge`,
+          `https://herald.internal/_herald/workshop/${encodeURIComponent(row.fellow_id)}/${encodeURIComponent(row.problem_id)}/nudge`,
           {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ cursor }),
+            body: JSON.stringify({ generation: row.generation }),
             signal: controller.signal,
           },
         ),
       );
       void response.body?.cancel().catch(() => {});
+      if (response.status !== 204) throw new Error("HERALD_WORKSHOP_DELIVERY_UNAVAILABLE");
     });
     await Promise.race([attempt, deadline]);
-  } catch {
-    // Best-effort liveness nudge; committed workshop write stays authoritative.
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
+}
+
+/** The private queue is independent of the public one: a workshop-only write
+ * never wakes public readers, and a failing public delivery cannot starve it.
+ * Trigger-enqueued generations survive a lost waitUntil and coalesce writes. */
+export async function deliverWorkshopRooms(
+  db: HeraldDatabase,
+  namespace: HeraldNamespace | undefined,
+  clock: () => number = Date.now,
+) {
+  const report = {
+    enabled: namespace !== undefined,
+    scanned: 0,
+    delivered: 0,
+    superseded: 0,
+    retry: 0,
+  };
+  if (namespace === undefined) return report;
+  const now = clock();
+  if (!roomCursor(now) || !roomCursor(now + HERALD_DELIVERY_LIMITS.maxBackoffMs))
+    throw new Error("HERALD_CLOCK_INVALID");
+  const { results } = await db
+    .prepare(HERALD_WORKSHOP_PENDING_SQL)
+    .bind(now, HERALD_DELIVERY_LIMITS.batch)
+    .all<PendingWorkshop>();
+  if (results.length > HERALD_DELIVERY_LIMITS.batch) throw new Error("HERALD_QUEUE_INVALID");
+  for (const row of results) {
+    if (
+      !roomId(row.fellow_id) ||
+      !roomProblem(row.problem_id) ||
+      !roomCursor(row.generation) ||
+      row.generation < 1 ||
+      !roomCursor(row.attempts) ||
+      row.attempts > 16
+    )
+      throw new Error("HERALD_QUEUE_INVALID");
+    report.scanned++;
+    try {
+      await nudgeWorkshopRoom(namespace, row);
+      const ack = await db
+        .prepare(HERALD_WORKSHOP_ACK_SQL)
+        .bind(row.generation, row.fellow_id, row.problem_id, row.generation)
+        .all();
+      if (ack.results.length > 0) report.delivered++;
+      else report.superseded++;
+    } catch {
+      const failedAt = Math.max(now, clock());
+      if (!roomCursor(failedAt) || !roomCursor(failedAt + HERALD_DELIVERY_LIMITS.maxBackoffMs))
+        throw new Error("HERALD_CLOCK_INVALID");
+      const retryAt =
+        failedAt +
+        Math.min(HERALD_DELIVERY_LIMITS.maxBackoffMs, 1000 * 2 ** Math.min(row.attempts, 6));
+      await db
+        .prepare(HERALD_WORKSHOP_RETRY_SQL)
+        .bind(retryAt, row.fellow_id, row.problem_id, row.generation)
+        .all();
+      report.retry++;
+    }
+  }
+  return report;
 }
