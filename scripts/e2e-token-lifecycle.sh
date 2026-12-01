@@ -1444,6 +1444,9 @@ seed_session_problem() {
       FROM claims c JOIN json_each('${versions_json}') v
         ON json_extract(v.value, '\$[0]') = c.id
       WHERE c.problem_id = '${PACK_MEASUREMENT_PROBLEM_ID}';
+      -- Migrations can invalidate the public directory independently of this
+      -- session. Preserve that starting cursor and prove the promotion delta.
+      SELECT cursor AS public_cursor_before_session FROM public_cursor WHERE singleton = 1;
 SQL
   run_owned_deadline "${WRANGLER_NODE}" "${WRANGLER}" d1 execute DB --config "${CONFIG}" --local --persist-to "${STATE_DIR}" \
     --file "${STATE_DIR}/session-seed.sql" \
@@ -1462,9 +1465,16 @@ assert_post_stop_d1_counts() {
       return 1
     }
   TOKEN_LIFECYCLE_COUNTS_PATH="${POST_STOP_D1_LOG}" \
+    TOKEN_LIFECYCLE_SEED_PATH="${SESSION_SEED_LOG}" \
     TOKEN_LIFECYCLE_CLIENT_PATH="${CLIENT_LOG}" "${BUN}" --eval '
     import { readFileSync } from "node:fs";
     const payload = JSON.parse(readFileSync(process.env.TOKEN_LIFECYCLE_COUNTS_PATH, "utf8"));
+    const seedPayload = JSON.parse(readFileSync(process.env.TOKEN_LIFECYCLE_SEED_PATH, "utf8"));
+    const seedRows = Array.isArray(seedPayload)
+      ? seedPayload.flatMap((entry) => Array.isArray(entry?.results) ? entry.results : [])
+      : Array.isArray(seedPayload?.results) ? seedPayload.results : [];
+    const baselines = seedRows.filter((row) => Object.hasOwn(row, "public_cursor_before_session"));
+    const initialCursor = baselines[0]?.public_cursor_before_session;
     const clientRecords = readFileSync(process.env.TOKEN_LIFECYCLE_CLIENT_PATH, "utf8")
       .trim()
       .split("\n")
@@ -1479,6 +1489,8 @@ assert_post_stop_d1_counts() {
     const row = rows[0];
     if (
       rows.length !== 1 ||
+      baselines.length !== 1 ||
+      !Number.isSafeInteger(initialCursor) || initialCursor < 0 ||
       identities.length !== 1 ||
       JSON.stringify(Object.keys(identity ?? {}).sort()) !==
         JSON.stringify(["claim_id", "record", "seq", "session_id", "status", "suite", "workshop_id"]) ||
@@ -1523,9 +1535,9 @@ assert_post_stop_d1_counts() {
       row?.event_seq !== identity.seq ||
       row?.checkpoint_seq !== identity.seq ||
       row?.public_seq !== 1 ||
-      row?.public_cursor !== 1 ||
       row?.public_seq !== identity.seq ||
-      row?.public_cursor !== identity.seq
+      !Number.isSafeInteger(initialCursor + identity.seq) ||
+      row?.public_cursor !== initialCursor + identity.seq
     ) {
       process.exit(1);
     }

@@ -31,8 +31,15 @@ saved-draft loops and rejects skip-close/definition-only completion. It uses loc
 fixture screening and signed test sponsors, supplies no model telemetry, and
 deliberately cannot pass the hosted cohort score.
 
-Pinned Bun 1.4.4 serial typecheck and lint each pass all eight groups; the renderer
-passes 631 tests. Complete units are still pending. Earlier concurrent checks
+Pinned Bun 1.4.4 serial typecheck and lint each pass all eight groups; contracts
+pass 1,123 tests and the renderer passes 631. At exact candidate `6289ebf1`,
+complete units execute all eight groups: seven pass and Worker fails two of
+8,458 cases. Both failures reach the token-lifecycle harness's stale global
+cursor assertion: retained D1 rows have migration 0167's initial cursor plus
+exactly one promotion, with every replay and side-effect count correct. The
+follow-up captures the starting cursor and checks that exact delta. Both original
+native controls pass (2/2); the actual validator rejects extra or missing cursor
+movement and missing or duplicate baselines. A new complete run is pending. Earlier concurrent checks
 retain a typecheck deadline and interrupted outcomes. A later complete-unit
 attempt found the citation audit's exact source path still naming the moved web
 file; only that path changed, its execution/egress controls remain intact, and
@@ -43,8 +50,13 @@ Read-only provider reconciliation finds both environments at migration 0169.
 Every staged suffix digest matches source. Production's sole historical journal
 difference, migration 0016, matches its original `66a867ad` Git blob; `3e17f360`
 subsequently moved a SQL comment without changing logical DDL. Binding roles and
-configured variables match the retained deploy configurations. No provider state
-has changed in this follow-through yet. Readiness receipts and a real three-harness
+configured public variables match the active deployments. Selecting the latest
+deployment by its timestamp finds production `f3d1a601` at source `415f517b`
+and staging `4c71eaf6` at `5e422934`; their session-cleanup change is already
+integrated in main. A fresh sanctioned staging resolver replaces the stale local
+input, preserving both live Durable Object roles and the request-signal flag.
+An unaliased Vercel Preview at `6289ebf1` is READY and reports that same provider
+Git identity. No public alias or Worker has changed yet. Readiness receipts and a real three-harness
 cohort still require their original authorized evidence; no local result supplies
 those claims. `92x.9`, `zai.11`, `zai.12`, `tgu.2` and the root gate owner retain
 their independent/hosted acceptance conditions.
