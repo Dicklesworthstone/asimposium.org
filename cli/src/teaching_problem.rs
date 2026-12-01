@@ -170,6 +170,35 @@ fn checked_problem(status: u16, raw: &str, forbidden_echoes: &[&str]) -> Option<
     checked.valid.then_some(value)
 }
 
+/// Version negotiation also carries server-authored text. Preserve its typed
+/// upgrade guidance while preventing this earlier error path from echoing the
+/// bearer or replay key before the ordinary problem-body guard can run.
+fn guarded_protocol_mismatch(
+    mut mismatch: protocol::ProtocolMismatch,
+    token: Option<&str>,
+    write_key: Option<&str>,
+) -> FetchError {
+    let private_headers = [token.unwrap_or(""), write_key.unwrap_or("")];
+    let safe_version = |value: &str| {
+        !private_headers
+            .iter()
+            .filter(|secret| !secret.is_empty())
+            .any(|secret| value.contains(*secret))
+            && !scrub::has_credential_shape(value)
+    };
+    if mismatch
+        .server_version
+        .as_deref()
+        .is_some_and(|value| !safe_version(value))
+    {
+        mismatch.server_version = Some("<redacted>".to_owned());
+    }
+    mismatch
+        .supported_by_server
+        .retain(|version| safe_version(version));
+    FetchError::ProtocolMismatch(mismatch)
+}
+
 /// Common HTTP transport boundary. Reads retain their existing body-free
 /// failures. Explicit writes can carry a validated teaching problem; redirects
 /// are still refused and neither this function nor the renderer retries.
@@ -193,7 +222,7 @@ pub(crate) fn http_error(
             None,
         )
     {
-        return FetchError::ProtocolMismatch(mismatch);
+        return guarded_protocol_mismatch(mismatch, token, write_key);
     }
     let inspect_body = status == 400
         || (write_key.is_some()
@@ -218,7 +247,7 @@ pub(crate) fn http_error(
     if let Some(mismatch) =
         protocol::parse_unsupported_version_problem(requested_protocol, status, raw.as_deref())
     {
-        return FetchError::ProtocolMismatch(mismatch);
+        return guarded_protocol_mismatch(mismatch, token, write_key);
     }
     if let Some(key) = write_key
         && let Some(refusal) = WorkerRefusal::parse(
@@ -436,7 +465,7 @@ mod tests {
             &agent_with_timeout(Duration::from_secs(3)),
             &format!("http://{address}/v1/sessions/S-1/promote"),
             Some("active-bearer-canary"),
-            write.then_some(("private-replay-key", "{}")),
+            write.then_some(("1-private-replay-key", "{}")),
         );
         let listener = server.join().unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -479,6 +508,48 @@ mod tests {
             422, MEDIA_TYPE, "asimp-protocol-version: 2.0.0\r\n", MISSING_FALSIFIER.as_bytes(),
         ), true).unwrap_err();
         assert!(matches!(error, FetchError::ProtocolMismatch(_)));
+
+        // These strings pass the protocol parser's numeric-leading version
+        // grammar. They are nevertheless this request's private replay key,
+        // including after JSON Unicode decoding, and must never be rendered
+        // or retained in a Debug representation of the mismatch.
+        let private_key = "1-private-replay-key";
+        let encoded_key = private_key.replace('i', r"\u0069");
+        let unsupported = format!(
+            "{{\"code\":\"UNSUPPORTED_PROTOCOL_VERSION\",\"supported_versions\":[\"{encoded_key}\",\"0.3.0\"]}}",
+        );
+        for (response, header_case) in [
+            (
+                http_response(
+                    422,
+                    MEDIA_TYPE,
+                    "asimp-protocol-version: 1-private-replay-key\r\n",
+                    MISSING_FALSIFIER.as_bytes(),
+                ),
+                true,
+            ),
+            (
+                http_response(400, MEDIA_TYPE, "", unsupported.as_bytes()),
+                false,
+            ),
+        ] {
+            let error = once(response, true).unwrap_err();
+            let FetchError::ProtocolMismatch(mismatch) = error else {
+                panic!("private version text changed the mismatch classification");
+            };
+            assert!(!format!("{mismatch:?}").contains(private_key));
+            let diagnostic = mismatch.render_stderr();
+            assert!(!diagnostic.contains(private_key));
+            assert!(!diagnostic.contains(&encoded_key));
+            assert!(diagnostic.contains("Upgrade asimp"));
+            assert!(diagnostic.contains("0.2.0-draft"));
+            if header_case {
+                assert_eq!(mismatch.server_version.as_deref(), Some("<redacted>"));
+            } else {
+                assert_eq!(mismatch.supported_by_server, vec!["0.3.0"]);
+                assert!(diagnostic.contains("0.3.0"));
+            }
+        }
     }
 
     fn promote_cli(key: &str, json: bool) -> Cli {

@@ -808,7 +808,7 @@ test("the generated cursor schema names its runtime-only canonical-frame boundar
   expect(cursor.description).toContain("runtime additionally requires");
 });
 
-test("the decision acknowledgement is exactly one literal", async () => {
+test("legacy decision acknowledgements retain the literal success field", async () => {
   expect(
     SponsorEnrollmentDecisionResponseSchema.safeParse(
       await fixture(VALID_DECISION_RESPONSE_FIXTURE),

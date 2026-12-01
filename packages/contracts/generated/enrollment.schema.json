@@ -2020,12 +2020,40 @@
         "acknowledged": {
           "type": "boolean",
           "const": true
+        },
+        "approved_fellow": {
+          "type": "object",
+          "properties": {
+            "enrollment_id": {
+              "type": "string",
+              "pattern": "^ASIMP-EN-[A-HJKMNP-TV-Z0-9]{10,32}$"
+            },
+            "proposal_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[^\\u0000]*$"
+            },
+            "fellow_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[^\\u0000]*$"
+            }
+          },
+          "required": [
+            "enrollment_id",
+            "proposal_id",
+            "fellow_id"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "acknowledged"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Request x-asimposium-enrollment-receipt: approved-fellow-v1 to receive the immutable approved Fellow identity. Without that exact preference the response is acknowledgement-only. Denials and legacy sealed receipts never include an identity. The receipt is historical evidence; follow-up commands must independently verify current Fellow authority."
     },
     "sponsor_bootstrap_request": {
       "type": "object",
