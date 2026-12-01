@@ -6,9 +6,8 @@ import {
   SPONSOR_ENROLLMENT_RECEIPT_VERSION,
   SponsorEnrollmentDecisionResponseSchema,
 } from "../../src/enrollment.ts";
-
-import partial from "../fixtures/invalid/enrollment-decision-partial-response.json";
 import extra from "../fixtures/invalid/enrollment-decision-extra-response.json";
+import partial from "../fixtures/invalid/enrollment-decision-partial-response.json";
 import approved from "../fixtures/valid/enrollment-decision-approved-response.json";
 import legacy from "../fixtures/valid/enrollment-decision-response.json";
 
@@ -17,7 +16,10 @@ const validateWire = new Ajv2020({ strict: false }).compile(wireSchema);
 
 describe("sponsor enrollment decision receipts", () => {
   test("accepts exact approved identity and retained acknowledgement-only receipts", () => {
-    expect(SponsorEnrollmentDecisionResponseSchema.parse(approved)).toEqual(approved);
+    expect(SponsorEnrollmentDecisionResponseSchema.parse(approved)).toEqual({
+      ...approved,
+      acknowledged: true as const,
+    });
     expect(SponsorEnrollmentDecisionResponseSchema.parse(legacy)).toEqual({
       acknowledged: true,
     });
@@ -41,11 +43,17 @@ describe("sponsor enrollment decision receipts", () => {
       { ...approved, approved_fellow: { ...approved.approved_fellow, enrollment_id: "wrong" } },
       { ...approved, approved_fellow: { ...approved.approved_fellow, proposal_id: "" } },
       { ...approved, approved_fellow: { ...approved.approved_fellow, fellow_id: "" } },
-      { ...approved, approved_fellow: { ...approved.approved_fellow, proposal_id: "p".repeat(81) } },
+      {
+        ...approved,
+        approved_fellow: { ...approved.approved_fellow, proposal_id: "p".repeat(81) },
+      },
       { ...approved, approved_fellow: { ...approved.approved_fellow, fellow_id: "f".repeat(81) } },
       { ...approved, approved_fellow: { ...approved.approved_fellow, proposal_id: "p\u0000x" } },
       { ...approved, approved_fellow: { ...approved.approved_fellow, fellow_id: "f\u0000x" } },
-      { ...approved, approved_fellow: { ...approved.approved_fellow, token: "not-a-receipt-field" } },
+      {
+        ...approved,
+        approved_fellow: { ...approved.approved_fellow, token: "not-a-receipt-field" },
+      },
     ]) {
       expect(SponsorEnrollmentDecisionResponseSchema.safeParse(invalid).success).toBe(false);
       expect(validateWire(invalid)).toBe(false);

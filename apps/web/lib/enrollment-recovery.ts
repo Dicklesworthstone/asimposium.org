@@ -4,7 +4,8 @@ export type EnrollmentRecoveryScope =
   | "credential-revoke"
   | "fellow-lifecycle"
   | "sponsor-panic"
-  | "fellow-transfer";
+  | "fellow-transfer"
+  | "brief-assignment";
 
 const RECOVERY_SCOPES: ReadonlySet<EnrollmentRecoveryScope> = new Set([
   "mint",
@@ -13,6 +14,7 @@ const RECOVERY_SCOPES: ReadonlySet<EnrollmentRecoveryScope> = new Set([
   "fellow-lifecycle",
   "sponsor-panic",
   "fellow-transfer",
+  "brief-assignment",
 ]);
 
 export function isEnrollmentRecoveryScope(value: unknown): value is EnrollmentRecoveryScope {
@@ -22,6 +24,16 @@ export function isEnrollmentRecoveryScope(value: unknown): value is EnrollmentRe
 const RECOVERY_KEY = /^[0-9a-f]{64}$/;
 const IDEMPOTENCY_KEY = /^console-[A-Za-z0-9._-]{1,152}$/;
 const RECOVERY_PAYLOAD = /^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,20000}$/;
+// A private brief may fill the 64 KiB signed-body limit. Only this separately
+// authenticated scope needs room for that exact body plus its receipt metadata.
+const BRIEF_ASSIGNMENT_PLAINTEXT_BYTES = 72 * 1024;
+const BRIEF_ASSIGNMENT_PAYLOAD = new RegExp(
+  `^v1\\.[A-Za-z0-9_-]{16}\\.[A-Za-z0-9_-]{22,${Math.ceil((BRIEF_ASSIGNMENT_PLAINTEXT_BYTES + 16) * 4 / 3)}}$`,
+);
+
+function recoveryPlaintextLimit(scope: EnrollmentRecoveryScope): number {
+  return scope === "brief-assignment" ? BRIEF_ASSIGNMENT_PLAINTEXT_BYTES : 12_000;
+}
 const RECOVERY_PAYLOAD_AAD = new TextEncoder().encode(
   "asimposium-console-enrollment-recovery-payload-v1",
 );
@@ -134,8 +146,12 @@ async function recoveryPayloadKey(keyHex: string): Promise<CryptoKey> {
   );
 }
 
-export function enrollmentRecoveryPayloadIsValid(value: unknown): value is string {
-  return typeof value === "string" && RECOVERY_PAYLOAD.test(value);
+export function enrollmentRecoveryPayloadIsValid(
+  value: unknown,
+  scope?: EnrollmentRecoveryScope,
+): value is string {
+  return typeof value === "string" &&
+    (scope === "brief-assignment" ? BRIEF_ASSIGNMENT_PAYLOAD : RECOVERY_PAYLOAD).test(value);
 }
 
 /** Seal the exact normalized request for browser-local crash recovery. */
@@ -154,7 +170,9 @@ export async function sealEnrollmentRecoveryPayload(
     throw new Error("invalid enrollment recovery payload");
   }
   const plaintext = new TextEncoder().encode(JSON.stringify({ version: 1, ...payload }));
-  if (plaintext.length > 12_000) throw new Error("enrollment recovery payload is too large");
+  if (plaintext.length > recoveryPlaintextLimit(payload.scope)) {
+    throw new Error("enrollment recovery payload is too large");
+  }
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = new Uint8Array(
     await crypto.subtle.encrypt(
@@ -164,7 +182,7 @@ export async function sealEnrollmentRecoveryPayload(
     ),
   );
   const envelope = `v1.${encodeBase64Url(iv)}.${encodeBase64Url(ciphertext)}`;
-  if (!enrollmentRecoveryPayloadIsValid(envelope)) {
+  if (!enrollmentRecoveryPayloadIsValid(envelope, payload.scope)) {
     throw new Error("invalid enrollment recovery payload");
   }
   return envelope;
@@ -178,7 +196,7 @@ export async function openEnrollmentRecoveryPayload(
   expectedScope: EnrollmentRecoveryScope,
   now: number,
 ): Promise<EnrollmentRecoveryPayloadData> {
-  if (!enrollmentRecoveryPayloadIsValid(envelope) || !Number.isSafeInteger(now) || now <= 0) {
+  if (!enrollmentRecoveryPayloadIsValid(envelope, expectedScope) || !Number.isSafeInteger(now) || now <= 0) {
     throw new Error("invalid enrollment recovery payload");
   }
   const [, ivPart, ciphertextPart] = envelope.split(".");
@@ -196,6 +214,9 @@ export async function openEnrollmentRecoveryPayload(
       await recoveryPayloadKey(keyHex),
       decodeBase64Url(ciphertextPart),
     );
+    if (plaintext.byteLength > recoveryPlaintextLimit(expectedScope)) {
+      throw new Error("enrollment recovery payload is too large");
+    }
     decoded = JSON.parse(new TextDecoder().decode(plaintext));
   } catch {
     throw new Error("invalid enrollment recovery payload");

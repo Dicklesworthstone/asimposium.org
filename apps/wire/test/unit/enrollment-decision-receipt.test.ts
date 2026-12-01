@@ -2,17 +2,17 @@ import { describe, expect, test } from "bun:test";
 import {
   SPONSOR_ENROLLMENT_RECEIPT_HEADER,
   SPONSOR_ENROLLMENT_RECEIPT_VERSION,
-  SponsorEnrollmentDecisionResponseSchema,
   type SponsorEnrollmentDecision,
   type SponsorEnrollmentDecisionCommand,
+  SponsorEnrollmentDecisionResponseSchema,
 } from "@asimposium/contracts";
 import { createEnrollmentRouter } from "../../src/enrollment/router.ts";
 import {
   AesGcmEnrollmentReplayProtector,
   type DecisionAttempt,
   type EnrollmentApprovalCard,
-  type EnrollmentIdempotencyWrite,
   EnrollmentError,
+  type EnrollmentIdempotencyWrite,
   EnrollmentPersistenceError,
   EnrollmentReplayConfigurationError,
   EnrollmentService,
@@ -21,7 +21,9 @@ import {
 } from "../../src/enrollment/service.ts";
 
 const sponsor = { type: "sponsor" as const, sponsorId: "usr_receipt_owner" };
-const legacyResponseSchema = SponsorEnrollmentDecisionResponseSchema.omit({ approved_fellow: true }).strict();
+const legacyResponseSchema = SponsorEnrollmentDecisionResponseSchema.omit({
+  approved_fellow: true,
+}).strict();
 
 class ReceiptStore extends InMemoryEnrollmentStore {
   decisionCalls = 0;
@@ -120,10 +122,7 @@ function receiptFor(card: EnrollmentApprovalCard) {
   };
 }
 
-function command(
-  card: EnrollmentApprovalCard,
-  f: Fixture,
-): SponsorEnrollmentDecisionCommand {
+function command(card: EnrollmentApprovalCard, f: Fixture): SponsorEnrollmentDecisionCommand {
   return {
     enrollment_id: card.enrollmentId,
     decision: "approve",
@@ -187,7 +186,9 @@ describe("immutable enrollment decision receipts", () => {
     expect(fellows[0]?.fellowId).toBe(card.fellowId);
     expect(fellows[0]?.grantedScopes).toEqual(["propose-problems", "review"]);
     expect(fellows[0]?.grantedResources.problemBinding).toBeUndefined();
-    expect((await f.service.approvalCard(sponsor, card.enrollmentId)).proposalId).toBe(card.proposalId);
+    expect((await f.service.approvalCard(sponsor, card.enrollmentId)).proposalId).toBe(
+      card.proposalId,
+    );
   });
 
   test("old clients keep strict acknowledgement-only JSON; opted-in replay recovers the sealed identity", async () => {
@@ -411,11 +412,15 @@ describe("immutable enrollment decision receipts", () => {
     await httpDecision(f, decision, SPONSOR_ENROLLMENT_RECEIPT_VERSION);
     const changed = await httpDecision(
       f,
-      { enrollment_id: card.enrollmentId, decision: "deny", step_up_authenticated_at: decision.step_up_authenticated_at },
+      {
+        enrollment_id: card.enrollmentId,
+        decision: "deny",
+        step_up_authenticated_at: decision.step_up_authenticated_at,
+      },
       SPONSOR_ENROLLMENT_RECEIPT_VERSION,
     );
     expect(changed.status).toBe(409);
-    expect((await changed.json() as { code: string }).code).toBe("IDEMPOTENCY_CONFLICT");
+    expect(((await changed.json()) as { code: string }).code).toBe("IDEMPOTENCY_CONFLICT");
     expect(f.store.decisionCalls).toBe(1);
   });
 
@@ -428,9 +433,18 @@ describe("immutable enrollment decision receipts", () => {
         variant === "partial"
           ? { acknowledged: true, approved_fellow: { enrollment_id: card.enrollmentId } }
           : variant === "foreign"
-            ? { ...response, approved_fellow: { ...response.approved_fellow, enrollment_id: "ASIMP-EN-01JXYZ4K6Q" } }
+            ? {
+                ...response,
+                approved_fellow: {
+                  ...response.approved_fellow,
+                  enrollment_id: "ASIMP-EN-01JXYZ4K6Q",
+                },
+              }
             : variant === "extra"
-              ? { ...response, approved_fellow: { ...response.approved_fellow, token: "forbidden" } }
+              ? {
+                  ...response,
+                  approved_fellow: { ...response.approved_fellow, token: "forbidden" },
+                }
               : { ...response, acknowledged: false };
       await retainedDecision(
         f,

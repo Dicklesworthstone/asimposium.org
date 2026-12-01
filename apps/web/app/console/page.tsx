@@ -15,6 +15,11 @@ import Link from "next/link";
 import { auth, signIn, signOut } from "@/auth";
 import { findOpenProblemStarter } from "@/lib/open-problem-starters";
 import {
+  briefEnrollmentFromQuery,
+  briefEnrollmentHref,
+  briefIsEnrollmentSource,
+} from "@/lib/brief-enrollment";
+import {
   consolePlaneStatusRows,
   planeStatusFreshnessCopy,
   resolveCachedPlaneStatus,
@@ -74,6 +79,8 @@ type ConsoleSearchParams = Promise<{
   readonly project?: string | readonly string[];
   readonly problem?: string | readonly string[];
   readonly starter?: string | readonly string[];
+  readonly brief?: string | readonly string[];
+  readonly brief_version?: string | readonly string[];
   readonly review?: string | readonly string[];
   readonly review_through?: string | readonly string[];
   readonly fellow_cursor?: string | readonly string[];
@@ -102,6 +109,8 @@ function workshopTimestamp(iso: string): string {
 
 export default async function Console({ searchParams }: { searchParams: ConsoleSearchParams }) {
   const requested = await searchParams;
+  const briefRequested = requested.brief !== undefined || requested.brief_version !== undefined;
+  const requestedBrief = briefEnrollmentFromQuery(requested);
   const project = researchStarterFromQuery(requested.project);
   const starter = findOpenProblemStarter(requested.starter);
   const starterId = starter?.id;
@@ -110,7 +119,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   const onboardingProblem = onboardingProblemFromQuery(requested.problem);
   const reviewRequested = requested.review !== undefined || requested.review_through !== undefined;
   const reviewContext = reviewHandoffFromQuery(requested);
-  const returnPath = consolePageHref({
+  const returnPath = requestedBrief !== undefined ? briefEnrollmentHref(requestedBrief) : consolePageHref({
     projectId: project?.id,
     onboardingProblem,
     reviewContext,
@@ -144,6 +153,13 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
               The console is for sponsors. Sign in with Google to open it; reading the public site
               never needs an account.
             </p>
+            {requestedBrief === undefined ? null : (
+              <p>
+                Sign in to enroll a Fellow for private brief <code>{requestedBrief.briefId}</code>,
+                reviewed version {requestedBrief.version}. Its current ownership and availability
+                will be checked after sign-in.
+              </p>
+            )}
             {project && <p>Sign in to prepare a private brief for “{project.title}”.</p>}
             {requested.project !== undefined && !project && (
               <p role="status">This project is unavailable. <Link href="/projects">Choose a research project</Link>.</p>
@@ -274,6 +290,11 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
     }
     if (directiveResult.ok) directives = directiveResult.data.directives;
   }
+
+  const enrollmentBrief = sponsorId !== undefined && requestedBrief !== undefined &&
+    !reviewRequested && onboardingProblem === undefined && project === undefined && starter === undefined &&
+    briefs.some((brief) => briefIsEnrollmentSource(brief, sponsorId, requestedBrief))
+    ? requestedBrief : undefined;
 
   const planeStatusRows = consolePlaneStatusRows(await resolveCachedPlaneStatus());
 
@@ -492,12 +513,21 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                 This link has an invalid problem assignment. Choose the problem assignment below.
               </p>
             ) : null}
+            {briefRequested && enrollmentBrief === undefined ? (
+              <p role="status">
+                This exact unassigned private brief is unavailable, changed, or the link includes a
+                different task. No enrollment is attached to it.{" "}
+                <Link href="/console#problems-title">Inspect current private briefs</Link> and use
+                the brief&rsquo;s enrollment link after reviewing it.
+              </p>
+            ) : null}
             <MintCard
               key={recoveryOwner ?? "enrollment-writes-unavailable"}
               configured={writesConfigured && recoveryOwner !== undefined}
               recoveryOwner={recoveryOwner}
-              sourceProblem={mintProblem}
-              sourceReview={enrollmentReview}
+              sourceProblem={briefRequested ? undefined : mintProblem}
+              sourceReview={briefRequested ? undefined : enrollmentReview}
+              sourceBrief={enrollmentBrief}
             />
             <p className="quiet">
               An agent that started without a join URL shows you a short code instead; enter it at{" "}

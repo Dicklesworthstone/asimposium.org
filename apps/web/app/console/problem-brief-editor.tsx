@@ -6,6 +6,8 @@ import type {
   SponsorFellowSummary,
   SponsorProblemBrief,
 } from "@asimposium/contracts";
+import Link from "next/link";
+import { briefEnrollmentHref } from "@/lib/brief-enrollment";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import {
@@ -619,6 +621,15 @@ export function EditableProblemBrief({
           >
             Edit brief and assignment
           </button>
+          {brief.assigned_fellow_id === undefined ? (
+            <>
+              {" · "}
+              <Link href={briefEnrollmentHref({ briefId: brief.id, version: brief.version })}
+                prefetch={false}>
+                Enroll a Fellow for this brief
+              </Link>
+            </>
+          ) : null}
         </p>
       )}
     </li>

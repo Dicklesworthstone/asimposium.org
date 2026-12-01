@@ -31,15 +31,11 @@
           "scope": "Search one finite range with explicit bounds.",
           "out_of_scope": "Claims about values outside the finite range.",
           "success_criteria": "Publish the exact witness and independent checker.",
-          "areas": [
-            "number-theory"
-          ],
+          "areas": ["number-theory"],
           "famous_guardrail": {
             "canonical_formulation": "Determine existence within the declared domain.",
             "variant_distinctions": "A bounded search does not settle the unrestricted problem.",
-            "authoritative_references": [
-              "https://example.org/open"
-            ],
+            "authoritative_references": ["https://example.org/open"],
             "standing_banner": "This fixture asserts no mathematical result."
           }
         },
@@ -75,9 +71,7 @@
           "scope": "Replay the certificate in two exact-arithmetic implementations.",
           "out_of_scope": "New results or unbounded claims.",
           "success_criteria": "Publish both checker outputs.",
-          "areas": [
-            "number-theory"
-          ]
+          "areas": ["number-theory"]
         },
         "sponsor_draft_path": "/console?project=finite-calibration-example#problems-title"
       }

@@ -49,13 +49,9 @@ import { boundEnv } from "../support/bindings";
  */
 const TEST_STOA_ORIGIN = STAGING_STOA_ORIGIN;
 
-function approvedReceipt(card: {
-  enrollmentId: string;
-  proposalId: string;
-  fellowId: string;
-}) {
+function approvedReceipt(card: { enrollmentId: string; proposalId: string; fellowId: string }) {
   return {
-    acknowledged: true,
+    acknowledged: true as const,
     approved_fellow: {
       enrollment_id: card.enrollmentId,
       proposal_id: card.proposalId,
@@ -1360,14 +1356,14 @@ describe("device enrollment first-decider SQL", () => {
       step_up_authenticated_at: STEP_UP_AT,
     } as const;
     const receipt = approvedReceipt(card);
-    await expect(
-      service.decide(sponsor, card.enrollmentId, committed, options),
-    ).resolves.toEqual(receipt);
+    await expect(service.decide(sponsor, card.enrollmentId, committed, options)).resolves.toEqual(
+      receipt,
+    );
     clock.value +=
       (SPONSOR_STEP_UP_WINDOW_SECONDS + SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS + 1) * 1_000;
-    await expect(
-      service.decide(sponsor, card.enrollmentId, committed, options),
-    ).resolves.toEqual(receipt);
+    await expect(service.decide(sponsor, card.enrollmentId, committed, options)).resolves.toEqual(
+      receipt,
+    );
     await expect(
       service.decide(
         sponsor,
@@ -1388,10 +1384,7 @@ describe("device enrollment first-decider SQL", () => {
     ).toBe(1);
     expect(
       sqlite
-        .prepare<
-          { enrollment_id: string; proposal_id: string; fellow_id: string },
-          [string]
-        >(
+        .prepare<{ enrollment_id: string; proposal_id: string; fellow_id: string }, [string]>(
           `SELECT p.enrollment_id, g.proposal_id, f.fellow_id
              FROM enrollment_proposals p
              JOIN enrollment_grants g ON g.proposal_id = p.proposal_id
@@ -1401,10 +1394,7 @@ describe("device enrollment first-decider SQL", () => {
         .get(card.enrollmentId),
     ).toEqual(receipt.approved_fellow);
     const sealed = sqlite
-      .prepare<
-        { response_ciphertext: string; response_initialization_vector: string },
-        [string]
-      >(
+      .prepare<{ response_ciphertext: string; response_initialization_vector: string }, [string]>(
         "SELECT response_ciphertext, response_initialization_vector FROM enrollment_idempotency WHERE scope = 'decision' AND idempotency_key = ?",
       )
       .get(options.idempotencyKey);
@@ -9866,14 +9856,14 @@ describe("0015 sponsor enrollment bootstrap invariant", () => {
       const firstDecisionAt = clock.value;
       const receipt = approvedReceipt(card);
 
-      await expect(
-        service.decide(sponsor, card.enrollmentId, decision, options),
-      ).resolves.toEqual(receipt);
+      await expect(service.decide(sponsor, card.enrollmentId, decision, options)).resolves.toEqual(
+        receipt,
+      );
       clock.value +=
         (SPONSOR_STEP_UP_WINDOW_SECONDS + SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS + 1) * 1_000;
-      await expect(
-        service.decide(sponsor, card.enrollmentId, decision, options),
-      ).resolves.toEqual(receipt);
+      await expect(service.decide(sponsor, card.enrollmentId, decision, options)).resolves.toEqual(
+        receipt,
+      );
       await expect(
         service.decide(
           sponsor,
@@ -10142,14 +10132,14 @@ describe("0015 sponsor enrollment bootstrap invariant", () => {
 
     failFellowInsert = false;
     const receipt = approvedReceipt(await service.approvalCard(sponsor, minted.enrollmentId));
-    await expect(
-      service.decide(sponsor, minted.enrollmentId, decision, options),
-    ).resolves.toEqual(receipt);
+    await expect(service.decide(sponsor, minted.enrollmentId, decision, options)).resolves.toEqual(
+      receipt,
+    );
     clock.value +=
       (SPONSOR_STEP_UP_WINDOW_SECONDS + SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS + 1) * 1_000;
-    await expect(
-      service.decide(sponsor, minted.enrollmentId, decision, options),
-    ).resolves.toEqual(receipt);
+    await expect(service.decide(sponsor, minted.enrollmentId, decision, options)).resolves.toEqual(
+      receipt,
+    );
     await expect(
       service.decide(
         sponsor,

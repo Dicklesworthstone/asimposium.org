@@ -4839,13 +4839,14 @@ export class EnrollmentService {
     if (!sponsorStepUpIsFresh(parsed.data.step_up_authenticated_at, now)) {
       throw new EnrollmentError("STEP_UP_REQUIRED");
     }
-    const recoverCommittedDecision =
-      async (): Promise<SponsorEnrollmentDecisionResponse | undefined> => {
-        if (replay.attempt === undefined) return undefined;
-        const completed = await this.#store.idempotencyReplay(replay.attempt);
-        if (completed === undefined) return undefined;
-        return readReceipt(await this.#decodeReplay<unknown>(completed));
-      };
+    const recoverCommittedDecision = async (): Promise<
+      SponsorEnrollmentDecisionResponse | undefined
+    > => {
+      if (replay.attempt === undefined) return undefined;
+      const completed = await this.#store.idempotencyReplay(replay.attempt);
+      if (completed === undefined) return undefined;
+      return readReceipt(await this.#decodeReplay<unknown>(completed));
+    };
     let card: EnrollmentApprovalCard;
     try {
       card = await this.#store.approvalCard(enrollmentId, sponsor.sponsorId, now);

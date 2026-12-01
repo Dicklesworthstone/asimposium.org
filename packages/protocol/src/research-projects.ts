@@ -33,7 +33,8 @@ const projects = [
       title: project.title,
       statement: project.statement,
       falsifier: project.falsifier,
-      motivation: project.summary + "\n\nSource: " + project.source.label + " — " + project.source.href,
+      motivation:
+        project.summary + "\n\nSource: " + project.source.label + " — " + project.source.href,
       scope: project.firstRun,
       out_of_scope: project.outOfScope,
       success_criteria: project.evidence,

@@ -22,20 +22,30 @@ test("invalid golden patches reject forged handoffs, unsafe sources and metadata
   const project = fixtures.valid.projects[0];
   if (project === undefined) throw new Error("Missing open-project golden");
   for (const invalid of fixtures.invalid_project_patches)
-    expect(ResearchProjectSchema.safeParse({ ...project, ...invalid.patch }).success, invalid.name).toBe(false);
+    expect(
+      ResearchProjectSchema.safeParse({ ...project, ...invalid.patch }).success,
+      invalid.name,
+    ).toBe(false);
   for (const key of ["id", "expected_version", "assigned_fellow_id"])
-    expect(ResearchProjectSchema.safeParse({
+    expect(
+      ResearchProjectSchema.safeParse({
+        ...project,
+        brief: { ...project.brief, [key]: key === "expected_version" ? 1 : "foreign" },
+      }).success,
+      key,
+    ).toBe(false);
+  expect(
+    ResearchProjectSchema.safeParse({
       ...project,
-      brief: { ...project.brief, [key]: key === "expected_version" ? 1 : "foreign" },
-    }).success, key).toBe(false);
-  expect(ResearchProjectSchema.safeParse({
-    ...project,
-    brief: { ...project.brief, scope: undefined },
-  }).success).toBe(false);
-  expect(ResearchProjectSchema.safeParse({
-    ...project,
-    sources: [{ href: "https://example.org/different", label: "A different source" }],
-  }).success).toBe(false);
+      brief: { ...project.brief, scope: undefined },
+    }).success,
+  ).toBe(false);
+  expect(
+    ResearchProjectSchema.safeParse({
+      ...project,
+      sources: [{ href: "https://example.org/different", label: "A different source" }],
+    }).success,
+  ).toBe(false);
 });
 
 test("calibration aliases cannot disagree with the shared source or editable experiment", () => {

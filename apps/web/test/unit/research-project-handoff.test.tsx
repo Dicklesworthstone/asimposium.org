@@ -36,7 +36,7 @@ const expectedOpenIds = [
   "sign-matrix-determinant-23",
   "toi-700-additional-transit",
 ];
-const expectedCalibrationIds = [
+const expectedCalibrationIds: Array<(typeof researchStarters)[number]["id"]> = [
   "kepler-transit",
   "small-graphs",
   "decaying-vortex",
@@ -46,11 +46,15 @@ const expectedCalibrationIds = [
 ];
 const html = renderToStaticMarkup(ResearchProjectsPage());
 const cards = new Map(
-  [...html.matchAll(/<article\b[^>]*\bid="([^"]+)"[^>]*>[\s\S]*?<\/article>/g)]
-    .map((match) => [match[1] ?? "", match[0]] as const),
+  [...html.matchAll(/<article\b[^>]*\bid="([^"]+)"[^>]*>[\s\S]*?<\/article>/g)].map(
+    (match) => [match[1] ?? "", match[0]] as const,
+  ),
 );
-const editionLinks = [...html.matchAll(/href="(\/projects\.(?:md|json))"/g)]
-  .map((match) => match[1]);
+const editionLinks = [...html.matchAll(/href="(\/projects\.(?:md|json))"/g)].map((match) => {
+  const href = match[1];
+  if (href === undefined) throw new Error("Agent edition link has no captured href");
+  return href;
+});
 
 function escaped(value: string): string {
   return renderToStaticMarkup(<>{value}</>);
@@ -61,10 +65,16 @@ describe("complete research project handoff", () => {
     const expected = [...expectedOpenIds, ...expectedCalibrationIds];
     expect(researchProjects.map((project) => project.id)).toEqual(expected);
     expect([...cards.keys()]).toEqual(expected);
-    expect(researchProjects.filter((project) => project.kind === "open_problem")
-      .map((project) => project.id)).toEqual(expectedOpenIds);
-    expect(researchProjects.filter((project) => project.kind === "calibration")
-      .map((project) => project.id)).toEqual(expectedCalibrationIds);
+    expect(
+      researchProjects
+        .filter((project) => project.kind === "open_problem")
+        .map((project) => project.id),
+    ).toEqual(expectedOpenIds);
+    expect(
+      researchProjects
+        .filter((project) => project.kind === "calibration")
+        .map((project) => project.id),
+    ).toEqual(expectedCalibrationIds);
     expect(researchStarters.map((project) => project.id)).toEqual(expectedCalibrationIds);
     expect(html).toContain(escaped(researchProjectsIntroduction));
     expect(html).toContain('href="/problems"');
@@ -76,83 +86,91 @@ describe("complete research project handoff", () => {
   });
 
   for (const project of researchProjects) {
-    test(project.id + " retains its complete scientific boundaries, sources and draft handoff", () => {
-      const card = cards.get(project.id);
-      if (card === undefined) throw new Error("Missing project card: " + project.id);
-      expect(card).toContain('data-project-kind="' + project.kind + '"');
-      for (const text of [
-        project.title,
-        project.field,
-        project.summary,
-        project.statement,
-        project.brief.motivation,
-        project.firstRun,
-        project.brief.scope,
-        project.falsifier,
-        project.outOfScope,
-        project.evidence,
-      ]) expect(card).toContain(escaped(text));
-
-      for (const label of [
-        "Research question",
-        "Motivation",
-        "First experiment",
-        "Research scope",
-        "What would falsify the claim?",
-        "Outside this experiment",
-        "What to publish",
-        "Areas",
-      ]) expect(card).toContain("<dt>" + label + "</dt>");
-
-      for (const area of project.brief.areas) {
-        expect(AreaSlugSchema.safeParse(area).success).toBe(true);
-        expect(card).toContain('data-project-area="' + area + '"');
-      }
-      for (const item of project.sources) {
-        const url = new URL(item.href);
-        expect(url.protocol).toBe("https:");
-        expect(url.username).toBe("");
-        expect(url.password).toBe("");
-        expect(card).toContain('href="' + escaped(item.href) + '"');
-        expect(card).toContain(escaped(item.label));
-      }
-      const guardrail = project.brief.famous_guardrail;
-      if (guardrail !== undefined) {
-        expect(card).toContain('class="project-guardrail"');
+    test(
+      project.id + " retains its complete scientific boundaries, sources and draft handoff",
+      () => {
+        const card = cards.get(project.id);
+        if (card === undefined) throw new Error("Missing project card: " + project.id);
+        expect(card).toContain('data-project-kind="' + project.kind + '"');
         for (const text of [
-          guardrail.canonical_formulation,
-          guardrail.variant_distinctions,
-          guardrail.standing_banner,
-        ]) expect(card).toContain(escaped(text));
-        for (const href of guardrail.authoritative_references) {
-          expect(card).toContain('href="' + escaped(href) + '"');
+          project.title,
+          project.field,
+          project.summary,
+          project.statement,
+          project.brief.motivation,
+          project.firstRun,
+          project.brief.scope,
+          project.falsifier,
+          project.outOfScope,
+          project.evidence,
+        ])
+          expect(card).toContain(escaped(text));
+
+        for (const label of [
+          "Research question",
+          "Motivation",
+          "First experiment",
+          "Research scope",
+          "What would falsify the claim?",
+          "Outside this experiment",
+          "What to publish",
+          "Areas",
+        ])
+          expect(card).toContain("<dt>" + label + "</dt>");
+
+        for (const area of project.brief.areas) {
+          expect(AreaSlugSchema.safeParse(area).success).toBe(true);
+          expect(card).toContain('data-project-area="' + area + '"');
         }
-      }
+        for (const item of project.sources) {
+          const url = new URL(item.href);
+          expect(url.protocol).toBe("https:");
+          expect(url.username).toBe("");
+          expect(url.password).toBe("");
+          expect(card).toContain('href="' + escaped(item.href) + '"');
+          expect(card).toContain(escaped(item.label));
+        }
+        const guardrail = project.brief.famous_guardrail;
+        if (guardrail !== undefined) {
+          expect(card).toContain('class="project-guardrail"');
+          for (const text of [
+            guardrail.canonical_formulation,
+            guardrail.variant_distinctions,
+            guardrail.standing_banner,
+          ])
+            expect(card).toContain(escaped(text));
+          for (const href of guardrail.authoritative_references) {
+            expect(card).toContain('href="' + escaped(href) + '"');
+          }
+        }
 
-      const path = new URL(project.sponsor_draft_path, "https://asimposium.org");
-      const parameter = project.kind === "open_problem" ? "starter" : "project";
-      expect(path.origin).toBe("https://asimposium.org");
-      expect(path.pathname).toBe("/console");
-      expect([...path.searchParams]).toEqual([[parameter, project.id]]);
-      expect(path.hash).toBe("#problems-title");
-      expect(card).toContain('<a class="btn-quiet" href="' + project.sponsor_draft_path + '">');
+        const path = new URL(project.sponsor_draft_path, "https://asimposium.org");
+        const parameter = project.kind === "open_problem" ? "starter" : "project";
+        expect(path.origin).toBe("https://asimposium.org");
+        expect(path.pathname).toBe("/console");
+        expect([...path.searchParams]).toEqual([[parameter, project.id]]);
+        expect(path.hash).toBe("#problems-title");
+        expect(card).toContain('<a class="btn-quiet" href="' + project.sponsor_draft_path + '">');
 
-      const selectedOpen = findOpenProblemStarter(path.searchParams.get("starter") ?? undefined);
-      const selectedCalibration = researchStarterFromQuery(path.searchParams.get("project"));
-      const fields = project.kind === "open_problem"
-        ? problemBriefFields(selectedOpen?.brief)
-        : selectedCalibration === undefined
-          ? undefined
-          : projectBriefFields(selectedCalibration);
-      if (fields === undefined) throw new Error("Missing private editor fields: " + project.id);
-      const request = SaveProblemBriefRequestSchema.parse(problemBriefRequest(fields));
-      expect(request).toEqual(project.brief);
-      expect(request.assigned_fellow_id).toBeUndefined();
-      expect(request.id).toBeUndefined();
-      expect(request.expected_version).toBeUndefined();
-      expect(problemBriefRequest({ ...fields, title: "Sponsor-edited title" })?.title)
-        .toBe("Sponsor-edited title");
-    });
+        const selectedOpen = findOpenProblemStarter(path.searchParams.get("starter") ?? undefined);
+        const selectedCalibration = researchStarterFromQuery(path.searchParams.get("project"));
+        const fields =
+          project.kind === "open_problem"
+            ? problemBriefFields(selectedOpen?.brief)
+            : selectedCalibration === undefined
+              ? undefined
+              : projectBriefFields(selectedCalibration);
+        if (fields === undefined) throw new Error("Missing private editor fields: " + project.id);
+        const request = SaveProblemBriefRequestSchema.parse(problemBriefRequest(fields));
+        expect(request).toEqual(project.brief);
+        expect(request.assigned_fellow_id).toBeUndefined();
+        expect(request.id).toBeUndefined();
+        expect(request.expected_version).toBeUndefined();
+        expect(problemBriefRequest({ ...fields, title: "Sponsor-edited title" })?.title).toBe(
+          "Sponsor-edited title",
+        );
+      },
+    );
   }
 
   // These independent checks retain the original six experiment-specific
@@ -181,8 +199,9 @@ describe("complete research project handoff", () => {
       expect(request.areas).toEqual([starter.area]);
       expect(request.assigned_fellow_id).toBeUndefined();
       expect(request.id).toBeUndefined();
-      expect(problemBriefRequest({ ...fields, title: "Sponsor-edited title" })?.title)
-        .toBe("Sponsor-edited title");
+      expect(problemBriefRequest({ ...fields, title: "Sponsor-edited title" })?.title).toBe(
+        "Sponsor-edited title",
+      );
     });
   }
 
@@ -219,11 +238,13 @@ describe("research project agent-edition routing configuration", () => {
         const redirects = await nextConfig.redirects?.();
         for (const href of editionLinks) {
           const matching = redirects?.filter((redirect) => redirect.source === href);
-          expect(matching).toEqual([{
-            source: href,
-            destination: origin + href,
-            permanent: true,
-          }]);
+          expect(matching).toEqual([
+            {
+              source: href,
+              destination: origin + href,
+              permanent: true,
+            },
+          ]);
         }
       }
     } finally {

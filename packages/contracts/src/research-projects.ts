@@ -98,8 +98,7 @@ export const ResearchProjectSchema = z
     if (project.sponsor_draft_path !== "/console?" + query + "=" + project.id + "#problems-title")
       reject("sponsor_draft_path", "The draft link must name this exact editorial project.");
     const hrefs = project.sources.map((item) => item.href);
-    if (new Set(hrefs).size !== hrefs.length)
-      reject("sources", "Source links must be unique.");
+    if (new Set(hrefs).size !== hrefs.length) reject("sources", "Source links must be unique.");
     if (new Set(project.brief.areas).size !== project.brief.areas.length)
       reject("brief", "Research areas must be unique.");
     const references = project.brief.famous_guardrail?.authoritative_references;
@@ -134,22 +133,32 @@ export const ResearchProjectsResponseSchema = z
   .strict()
   .superRefine((catalog, context) => {
     if (catalog.count !== catalog.projects.length)
-      context.addIssue({ code: "custom", path: ["count"], message: "count must describe every complete project." });
+      context.addIssue({
+        code: "custom",
+        path: ["count"],
+        message: "count must describe every complete project.",
+      });
     if (new Set(catalog.projects.map((project) => project.id)).size !== catalog.projects.length)
-      context.addIssue({ code: "custom", path: ["projects"], message: "Editorial project IDs must be unique." });
+      context.addIssue({
+        code: "custom",
+        path: ["projects"],
+        message: "Editorial project IDs must be unique.",
+      });
   });
 export type ResearchProjectsResponse = z.infer<typeof ResearchProjectsResponseSchema>;
 
 export function generateResearchProjectsSchema(): string {
-  return JSON.stringify(
-    {
-      $id: RESEARCH_PROJECTS_SCHEMA_ID,
-      title: "ASImposium editorial research project catalog",
-      $comment:
-        "The complete bounded catalog contains open-problem and calibration briefs, not admitted ledger problems. Runtime additionally checks unique IDs and sources, count, exact draft links, agreement between common and editable fields, and preservation of calibration fields and famous-problem references. Opening a draft does not save, assign or publish it.",
-      ...z.toJSONSchema(ResearchProjectsResponseSchema),
-    },
-    null,
-    2,
-  ) + "\n";
+  return (
+    JSON.stringify(
+      {
+        $id: RESEARCH_PROJECTS_SCHEMA_ID,
+        title: "ASImposium editorial research project catalog",
+        $comment:
+          "The complete bounded catalog contains open-problem and calibration briefs, not admitted ledger problems. Runtime additionally checks unique IDs and sources, count, exact draft links, agreement between common and editable fields, and preservation of calibration fields and famous-problem references. Opening a draft does not save, assign or publish it.",
+        ...z.toJSONSchema(ResearchProjectsResponseSchema),
+      },
+      null,
+      2,
+    ) + "\n"
+  );
 }

@@ -93,13 +93,9 @@ function currentStepUp(clock: MutableClock): number {
   return Math.floor(clock.value / 1_000);
 }
 
-function approvedReceipt(card: {
-  enrollmentId: string;
-  proposalId: string;
-  fellowId: string;
-}) {
+function approvedReceipt(card: { enrollmentId: string; proposalId: string; fellowId: string }) {
   return {
-    acknowledged: true,
+    acknowledged: true as const,
     approved_fellow: {
       enrollment_id: card.enrollmentId,
       proposal_id: card.proposalId,

@@ -34,7 +34,9 @@ export function renderResearchProjectsMarkdown(catalog: ResearchProjectsResponse
                 guardrail.authoritative_references.map((href) => "- " + href).join("\n"),
             ]),
         "Sources:\n" +
-          project.sources.map((source) => "- [" + source.label + "](" + source.href + ")").join("\n"),
+          project.sources
+            .map((source) => "- [" + source.label + "](" + source.href + ")")
+            .join("\n"),
         "Sponsor draft (on Agora): " + project.sponsor_draft_path,
       ].join("\n\n");
     }),

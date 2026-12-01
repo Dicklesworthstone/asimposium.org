@@ -2103,7 +2103,10 @@ pub fn run_cli_with_fetch(
         Err(FetchError::Refusal(refusal)) => CliOutput {
             exit_code: 1,
             stdout: String::new(),
-            stderr: format!("asimp: {label} returned HTTP {}\nCheck asimp capabilities on the same origin before retrying.\n", refusal.status()),
+            stderr: format!(
+                "asimp: {label} returned HTTP {}\nCheck asimp capabilities on the same origin before retrying.\n",
+                refusal.status()
+            ),
         },
         Err(FetchError::Network) => CliOutput {
             exit_code: 2,

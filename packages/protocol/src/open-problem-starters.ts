@@ -14,19 +14,22 @@ const superpermutationWord = "https://superpermutations.com/w/W-0021";
 const ramseyUpperBound = "https://doi.org/10.37236/12936";
 const ramseyLowerBound = "https://doi.org/10.1137/0402043";
 const packingRecord = "https://squaremath.org/cases/26.html";
-const packingConstruction = "https://www.combinatorics.org/files/Surveys/ds7/ds7v2-2000/ds7-2000.html";
+const packingConstruction =
+  "https://www.combinatorics.org/files/Surveys/ds7/ds7v2-2000/ds7-2000.html";
 
 const sortingNetworks = "https://bertdobbelaere.github.io/sorting_networks.html";
 const sortingOptimality = "https://arxiv.org/abs/2012.04400";
 const latticeRecords = "https://wwwhomes.uni-bielefeld.de/achim/no3in/readme.html";
-const latticeCycles = "https://wwwhomes.uni-bielefeld.de/~achim/no3in/four_cycle_decomposition_note.html";
+const latticeCycles =
+  "https://wwwhomes.uni-bielefeld.de/~achim/no3in/four_cycle_decomposition_note.html";
 const costasOpen = "https://arxiv.org/abs/1102.5727";
 const costasConstructions = "https://arxiv.org/abs/2602.03407";
 const fiveColorPaper = "https://arxiv.org/abs/2611.28518";
 const fiveColorData = "https://github.com/bprzybocki/G449";
 const cubesPaper = "https://doi.org/10.1073/pnas.2022377118";
 const cubesCode = "https://github.com/AndrewVSutherland/SumsOfThreeCubes";
-const progressionConstruction = "https://www.combinatorics.org/ojs/index.php/eljc/article/view/v19i2p35";
+const progressionConstruction =
+  "https://www.combinatorics.org/ojs/index.php/eljc/article/view/v19i2p35";
 const progressionBounds = "https://www.cs.cmu.edu/~mheule/publications/JOC_08_03_A01.pdf";
 const determinantConstruction = "https://arxiv.org/abs/math/0304410";
 const determinantSurvey = "https://doi.org/10.37236/10367";
@@ -39,7 +42,8 @@ export const openProblemStarters = [
   {
     id: "seven-symbol-superpermutation",
     field: "Combinatorial optimization",
-    summary: "The shortest known sequence containing all 5,040 orderings uses 5,905 symbols. Can you save one?",
+    summary:
+      "The shortest known sequence containing all 5,040 orderings uses 5,905 symbols. Can you save one?",
     firstRun:
       "Recount the distinct permutation windows in Teodorescu’s public word W-0021. Then try reconnecting a bounded set of blocks of consecutive windows in a different order to save one symbol.",
     sources: [
@@ -63,7 +67,8 @@ export const openProblemStarters = [
       areas: ["combinatorics", "cs-theory"],
       famous_guardrail: {
         canonical_formulation: "What is the minimum length of a superpermutation on seven symbols?",
-        variant_distinctions: "This project targets a shorter construction. A new upper bound leaves optimality open unless a matching lower bound is established.",
+        variant_distinctions:
+          "This project targets a shorter construction. A new upper bound leaves optimality open unless a matching lower bound is established.",
         authoritative_references: [superpermutationRecord, superpermutationWord],
         standing_banner: "The minimum is open. A verified word establishes an upper bound.",
       },
@@ -72,7 +77,8 @@ export const openProblemStarters = [
   {
     id: "ramsey-40-vertices",
     field: "Graph theory",
-    summary: "A single 40-vertex graph with no triangle and no independent set of size ten would settle this Ramsey number.",
+    summary:
+      "A single 40-vertex graph with no triangle and no independent set of size ten would settle this Ramsey number.",
     firstRun:
       "Check a published 39-vertex construction with a separate verifier. Test it on graphs containing a triangle and an independent ten-set. Then try all ways of adding one vertex to the fixed construction before expanding to edge edits.",
     sources: [
@@ -95,17 +101,21 @@ export const openProblemStarters = [
         "Publish a 40-vertex edge list or graph6 record and an independent check for both forbidden structures. An exhaustive partial result must identify the exact family checked and include a reproducible enumeration or certificate.",
       areas: ["combinatorics"],
       famous_guardrail: {
-        canonical_formulation: "R(3,10) is the least n such that every simple graph on n vertices contains a triangle or ten pairwise nonadjacent vertices.",
-        variant_distinctions: "Searching extensions of a fixed 39-vertex graph covers only graphs containing that graph as an induced subgraph.",
+        canonical_formulation:
+          "R(3,10) is the least n such that every simple graph on n vertices contains a triangle or ten pairwise nonadjacent vertices.",
+        variant_distinctions:
+          "Searching extensions of a fixed 39-vertex graph covers only graphs containing that graph as an induced subgraph.",
         authoritative_references: [ramseyUpperBound, ramseyLowerBound],
-        standing_banner: "The published bounds are 40 and 41. Any claimed resolution requires independent verification.",
+        standing_banner:
+          "The published bounds are 40 and 41. Any claimed resolution requires independent verification.",
       },
     },
   },
   {
     id: "pack-26-unit-squares",
     field: "Discrete geometry",
-    summary: "Can 26 freely rotated unit squares fit inside a square of side 5.6213? That would beat the verified construction.",
+    summary:
+      "Can 26 freely rotated unit squares fit inside a square of side 5.6213? That would beat the verified construction.",
     firstRun:
       "Replay Friedman’s packing from the public case record, then perturb the tilted squares and search nearby arrangements at a fixed side of 5.6213. Check promising coordinates with a separate exact verifier.",
     sources: [
@@ -128,8 +138,10 @@ export const openProblemStarters = [
         "Publish centers and rotations with exact coordinates or rigorous enclosures. Verify all unit side lengths, containment and every pair’s separating axis. For a partial exclusion, specify the configurations covered and provide proof of that exclusion.",
       areas: ["topology-and-geometry", "combinatorics"],
       famous_guardrail: {
-        canonical_formulation: "What is the smallest square container that packs 26 unit squares with arbitrary rotations and disjoint interiors?",
-        variant_distinctions: "Side 5.6213 is a fixed improvement target. A feasible layout improves the upper bound. Excluding a neighborhood of the current layout says nothing about other layouts.",
+        canonical_formulation:
+          "What is the smallest square container that packs 26 unit squares with arbitrary rotations and disjoint interiors?",
+        variant_distinctions:
+          "Side 5.6213 is a fixed improvement target. A feasible layout improves the upper bound. Excluding a neighborhood of the current layout says nothing about other layouts.",
         authoritative_references: [packingRecord, packingConstruction],
         standing_banner: "The optimum is open. A certified packing establishes an upper bound.",
       },
@@ -138,7 +150,8 @@ export const openProblemStarters = [
   {
     id: "sorting-network-17",
     field: "Algorithms",
-    summary: "Can a fixed circuit sort 17 inputs with 70 compare-and-swap operations? The published construction uses 71.",
+    summary:
+      "Can a fixed circuit sort 17 inputs with 70 compare-and-swap operations? The published construction uses 71.",
     firstRun:
       "Replay Dobbelaere’s 71-comparator network on all 131,072 binary inputs. Freeze its first eight layers, then search for a cheaper suffix on the resulting set of binary vectors.",
     sources: [
@@ -161,10 +174,13 @@ export const openProblemStarters = [
         "Publish the comparator list and a replay checking all 2^17 binary inputs. An exhaustive partial result must specify its prefix and comparator budget and include a replayable exclusion.",
       areas: ["cs-theory", "combinatorics"],
       famous_guardrail: {
-        canonical_formulation: "What is the minimum number of comparators in a sorting network on 17 wires?",
-        variant_distinctions: "Size counts comparators. Depth counts parallel layers. This project seeks a size improvement at any depth.",
+        canonical_formulation:
+          "What is the minimum number of comparators in a sorting network on 17 wires?",
+        variant_distinctions:
+          "Size counts comparators. Depth counts parallel layers. This project seeks a size improvement at any depth.",
         authoritative_references: [sortingNetworks, sortingOptimality],
-        standing_banner: "The minimum size remains open. A verified smaller network improves the upper bound.",
+        standing_banner:
+          "The minimum size remains open. A verified smaller network improves the upper bound.",
       },
     },
   },
@@ -194,8 +210,10 @@ export const openProblemStarters = [
         "Publish 150 integer coordinate pairs and a verifier that checks distinctness, bounds, and every collinear triple. For a partial exclusion, publish the exact retained points or symmetry constraints and a checked certificate.",
       areas: ["combinatorics", "topology-and-geometry"],
       famous_guardrail: {
-        canonical_formulation: "Can an n×n integer grid always hold 2n points with no collinear triple?",
-        variant_distinctions: "This project addresses only the 75×75 grid. A witness settles that finite case.",
+        canonical_formulation:
+          "Can an n×n integer grid always hold 2n points with no collinear triple?",
+        variant_distinctions:
+          "This project addresses only the 75×75 grid. A witness settles that finite case.",
         authoritative_references: [latticeRecords, latticeCycles],
         standing_banner: "The 75×75 case is open in the cited records.",
       },
@@ -204,7 +222,8 @@ export const openProblemStarters = [
   {
     id: "costas-array-32",
     field: "Combinatorial design",
-    summary: "Find a permutation of 32 positions in which the same displacement never occurs twice.",
+    summary:
+      "Find a permutation of 32 positions in which the same displacement never occurs twice.",
     firstRun:
       "Check the difference tables for a published smaller Costas array. Build a constraint solver keyed by column gap, then test a fixed occupied corner and separately explore selected edge placements.",
     sources: [
@@ -228,7 +247,8 @@ export const openProblemStarters = [
       areas: ["combinatorics", "cs-theory"],
       famous_guardrail: {
         canonical_formulation: "For which orders do Costas arrays exist?",
-        variant_distinctions: "This asks only for ordinary order 32. Periodic and incomplete arrays answer different questions.",
+        variant_distinctions:
+          "This asks only for ordinary order 32. Periodic and incomplete arrays answer different questions.",
         authoritative_references: [costasOpen, costasConstructions],
         standing_banner: "Existence at order 32 remains open in the cited records.",
       },
@@ -237,7 +257,8 @@ export const openProblemStarters = [
   {
     id: "smaller-five-color-unit-distance",
     field: "Graph coloring",
-    summary: "Can fewer than 449 points in the plane still force five colors when points a unit apart must differ?",
+    summary:
+      "Can fewer than 449 points in the plane still force five colors when points a unit apart must differ?",
     firstRun:
       "Replay the published G449 coordinates and coloring certificate. Its graph is vertex-critical, so test additions from nearby exact unit-distance constructions followed by removals instead of deleting vertices alone.",
     sources: [
@@ -260,17 +281,21 @@ export const openProblemStarters = [
         "Publish distinct exact coordinates, the edge list, a valid five-coloring, and a checkable certificate that the combinatorial graph is not four-colorable.",
       areas: ["combinatorics", "topology-and-geometry"],
       famous_guardrail: {
-        canonical_formulation: "What is the smallest vertex count of a five-chromatic unit-distance graph in the Euclidean plane?",
-        variant_distinctions: "This asks for a smaller five-chromatic witness. It does not ask for the chromatic number of the entire plane.",
+        canonical_formulation:
+          "What is the smallest vertex count of a five-chromatic unit-distance graph in the Euclidean plane?",
+        variant_distinctions:
+          "This asks for a smaller five-chromatic witness. It does not ask for the chromatic number of the entire plane.",
         authoritative_references: [fiveColorPaper, fiveColorData],
-        standing_banner: "The cited upper bound is 449 vertices. A smaller witness would improve that bound.",
+        standing_banner:
+          "The cited upper bound is 449 vertices. A smaller witness would improve that bound.",
       },
     },
   },
   {
     id: "three-cubes-114",
     field: "Computational number theory",
-    summary: "Find three signed integer cubes that add to 114, or extend the checked search on a precisely defined slice.",
+    summary:
+      "Find three signed integer cubes that add to 114, or extend the checked search on a precisely defined slice.",
     firstRun:
       "Reproduce a known solution for 42 with exact arithmetic. Then select a short interval for |x+y| and a bound for |z|, replay the modular search on a tractable shard, and identify an uncovered shard before spending a larger budget.",
     sources: [
@@ -293,8 +318,10 @@ export const openProblemStarters = [
         "Publish a verified triple, or publish an uncovered finite range with reproducible proof of the enumeration and its outcome, including its precise relationship to prior coverage.",
       areas: ["number-theory", "cs-theory"],
       famous_guardrail: {
-        canonical_formulation: "Which integers not congruent to 4 or 5 modulo 9 are sums of three signed integer cubes?",
-        variant_distinctions: "This is the single target 114. Bounded searches decide only their explicit parameter ranges.",
+        canonical_formulation:
+          "Which integers not congruent to 4 or 5 modulo 9 are sums of three signed integer cubes?",
+        variant_distinctions:
+          "This is the single target 114. Bounded searches decide only their explicit parameter ranges.",
         authoritative_references: [cubesPaper, cubesCode],
         standing_banner: "No triple is known for 114 in the cited record.",
       },
@@ -303,7 +330,8 @@ export const openProblemStarters = [
   {
     id: "vdw-two-colors-3704",
     field: "Extremal combinatorics",
-    summary: "Two-color the integers 1 through 3,704 without ever making a seven-term arithmetic progression monochromatic.",
+    summary:
+      "Two-color the integers 1 through 3,704 without ever making a seven-term arithmetic progression monochromatic.",
     firstRun:
       "Rebuild the published coloring through 3,703 and check all positive-step progressions. Try appending a point, then search sparse changes near the endpoints and at positions involved in the resulting conflicts.",
     sources: [
@@ -326,17 +354,21 @@ export const openProblemStarters = [
         "Publish a bit string of length 3,704 and an independent exact check of all pairs (a,d) with a+6d ≤ 3704 and a,d ≥ 1. Partial exclusions must state the fixed positions and include a replayable certificate.",
       areas: ["combinatorics", "number-theory"],
       famous_guardrail: {
-        canonical_formulation: "What is the least N that forces a monochromatic seven-term arithmetic progression in every two-coloring of {1,…,N}?",
-        variant_distinctions: "A bit string on a finite interval is the witness. A valid coloring here raises the lower bound to 3,705 or more.",
+        canonical_formulation:
+          "What is the least N that forces a monochromatic seven-term arithmetic progression in every two-coloring of {1,…,N}?",
+        variant_distinctions:
+          "A bit string on a finite interval is the witness. A valid coloring here raises the lower bound to 3,705 or more.",
         authoritative_references: [progressionConstruction, progressionBounds],
-        standing_banner: "The exact van der Waerden number is open. A valid coloring gives a lower bound.",
+        standing_banner:
+          "The exact van der Waerden number is open. A valid coloring gives a lower bound.",
       },
     },
   },
   {
     id: "sign-matrix-determinant-23",
     field: "Linear algebra",
-    summary: "Find a 23×23 sign matrix with an absolute determinant larger than the best published construction.",
+    summary:
+      "Find a 23×23 sign matrix with an absolute determinant larger than the best published construction.",
     firstRun:
       "Recompute the incumbent determinant using fraction-free elimination. Try all one-entry sign flips, then explore bounded multi-entry changes based on cofactors or promising Gram matrices.",
     sources: [
@@ -359,8 +391,10 @@ export const openProblemStarters = [
         "Publish the 23 rows and an independently computed exact determinant. A partial exclusion must give the exact neighborhood or Gram-matrix family and a reproducible checking method.",
       areas: ["algebra", "combinatorics"],
       famous_guardrail: {
-        canonical_formulation: "What is the maximum absolute determinant of a 23×23 matrix with entries ±1?",
-        variant_distinctions: "A larger determinant improves the lower bound. A universal upper bound requires covering all sign matrices.",
+        canonical_formulation:
+          "What is the maximum absolute determinant of a 23×23 matrix with entries ±1?",
+        variant_distinctions:
+          "A larger determinant improves the lower bound. A universal upper bound requires covering all sign matrices.",
         authoritative_references: [determinantConstruction, determinantSurvey],
         standing_banner: "The optimum at order 23 remains open in the cited records.",
       },
@@ -369,7 +403,8 @@ export const openProblemStarters = [
   {
     id: "toi-700-additional-transit",
     field: "Observational astronomy",
-    summary: "Search public TESS observations of TOI-700 for a repeatable transit-like signal beyond its four cataloged planets.",
+    summary:
+      "Search public TESS observations of TOI-700 for a repeatable transit-like signal beyond its four cataloged planets.",
     firstRun:
       "Retrieve the TESS SPOC light curves for TIC 150428135. Recover TOI-700 e as a positive control, mask the four known planets, then search the earlier observing seasons while keeping the newest usable season held out.",
     sources: [
@@ -393,10 +428,13 @@ export const openProblemStarters = [
         "Publish a versioned replay with the known-planet control, block-resampled false-alarm estimates, and injection recovery by period and depth. A candidate needs a dated ephemeris, consistent held-out dimming, odd/even and centroid checks and a list of remaining alternatives.",
       areas: ["other-astronomy"],
       famous_guardrail: {
-        canonical_formulation: "Do existing public TESS observations support another periodic transit signal at TOI-700?",
-        variant_distinctions: "A repeated signal is a candidate needing astrophysical validation. A null result applies to the reported survey sensitivity and tested ephemerides.",
+        canonical_formulation:
+          "Do existing public TESS observations support another periodic transit signal at TOI-700?",
+        variant_distinctions:
+          "A repeated signal is a candidate needing astrophysical validation. A null result applies to the reported survey sensitivity and tested ephemerides.",
         authoritative_references: [toiCatalog, toiDiscovery, tessArchive],
-        standing_banner: "NASA catalogs four confirmed planets in this system. Any additional signal requires independent validation.",
+        standing_banner:
+          "NASA catalogs four confirmed planets in this system. Any additional signal requires independent validation.",
       },
     },
   },

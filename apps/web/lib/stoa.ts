@@ -79,12 +79,6 @@ import {
   ReportRequestSchema,
   type ReportResponse,
   ReportResponseSchema,
-  SPONSOR_REPORTS_MAX_RESPONSE_BYTES,
-  type SponsorReportsRequest,
-  SponsorReportsRequestSchema,
-  type SponsorReportsResponse,
-  SponsorReportsResponseSchema,
-  sponsorReportsMatchRequest,
   type SaveProblemBriefRequest,
   SaveProblemBriefRequestSchema,
   SaveProblemBriefResponseSchema,
@@ -92,16 +86,16 @@ import {
   ScreeningPromotionHoldResponseSchema,
   type ScreeningPromotionPolicyResponse,
   SPONSOR_ACTIVITY_MAX_RESPONSE_BYTES,
-  type SponsorActivityRequest,
-  SponsorActivityRequestSchema,
-  type SponsorActivityResponse,
-  SponsorActivityResponseSchema,
-  sponsorActivityMatchesRequest,
   SPONSOR_INBOX_MAX_RESPONSE_BYTES,
+  SPONSOR_REPORTS_MAX_RESPONSE_BYTES,
   SPONSOR_WORKSHOP_CURSOR_MAX_RESPONSE_BYTES,
   SPONSOR_WORKSHOP_INDEX_MAX_RESPONSE_BYTES,
   SPONSOR_WORKSHOP_MAX_RESPONSE_BYTES,
   SPONSOR_WORKSHOP_ROOM_TICKET_MAX_RESPONSE_BYTES,
+  type SponsorActivityRequest,
+  SponsorActivityRequestSchema,
+  type SponsorActivityResponse,
+  SponsorActivityResponseSchema,
   type SponsorBootstrapResponse,
   SponsorBootstrapResponseSchema,
   type SponsorCommentaryPostRequest,
@@ -173,6 +167,10 @@ import {
   SponsorProblemListResponseSchema,
   type SponsorProposalListResponse,
   SponsorProposalListResponseSchema,
+  type SponsorReportsRequest,
+  SponsorReportsRequestSchema,
+  type SponsorReportsResponse,
+  SponsorReportsResponseSchema,
   type SponsorScreeningPostureResponse,
   SponsorScreeningPostureResponseSchema,
   type SponsorSuspensionStatus,
@@ -197,7 +195,9 @@ import {
   SponsorWorkshopRoomTicketResponseSchema,
   type SponsorWorkshopView as SponsorWorkshopViewContract,
   SponsorWorkshopViewSchema,
+  sponsorActivityMatchesRequest,
   sponsorInboxPageIsValid,
+  sponsorReportsMatchRequest,
   sponsorWorkshopIndexPageIsValid,
   type WithdrawProblemBriefRequest,
   WithdrawProblemBriefRequestSchema,
@@ -594,6 +594,8 @@ export async function callStoa<T>(options: {
   /** The exact body bytes — signed and sent, never reserialized. */
   readonly body: string;
   readonly idempotencyKey?: string;
+  /** Opt in only on enrollment decision responses; older Workers may still return ack-only. */
+  readonly approvedFellowReceipt?: true;
   /** Contract-shaped ceiling for this response kind. */
   readonly responseMaxBytes?: number;
   /** Optional caller-owned monotonic millisecond deadline shared across phases. */
@@ -640,6 +642,7 @@ export async function callStoa<T>(options: {
       now: Math.floor(Date.now() / 1_000),
       timeoutMs: dispatchTimeoutMs,
       idempotencyKey: options.idempotencyKey,
+      ...(options.approvedFellowReceipt === true ? { approvedFellowReceipt: true as const } : {}),
     });
   } catch {
     return { ok: false, reason: "unreachable" };
@@ -1043,7 +1046,17 @@ export function stoaDecideProposal(
     principalId,
     body: JSON.stringify(decision),
     idempotencyKey,
-    parse: (value) => SponsorEnrollmentDecisionResponseSchema.parse(value),
+    approvedFellowReceipt: true,
+    parse: (value) => {
+      const receipt = SponsorEnrollmentDecisionResponseSchema.parse(value);
+      if (
+        receipt.approved_fellow !== undefined &&
+        (decision.decision === "deny" || receipt.approved_fellow.enrollment_id !== enrollmentId)
+      ) {
+        throw new TypeError("The approved Fellow receipt does not match this decision.");
+      }
+      return receipt;
+    },
   });
 }
 
