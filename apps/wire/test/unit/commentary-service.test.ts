@@ -823,6 +823,13 @@ test("all commentary read faces refuse malformed cursors and keep public visibil
       const conditional = await router.request(path, { headers: { "if-none-match": etag } }, env);
       assert.equal(conditional.status, 304);
       assert.match(conditional.headers.get("cache-control") ?? "", /must-revalidate/);
+      // A compressing proxy weakens the validator; GET comparison is weak (RFC 9110 §13.1.2).
+      const weakened = await router.request(
+        path,
+        { headers: { "if-none-match": `"stale", W/${etag}` } },
+        env,
+      );
+      assert.equal(weakened.status, 304);
     }
     f.sql.query("UPDATE problems SET status='private-draft' WHERE id=?").run(PROBLEM);
     const response = await router.request(

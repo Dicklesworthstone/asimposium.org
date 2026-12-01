@@ -9,6 +9,7 @@ import { renderCommentaryHtml, renderCommentaryMarkdown } from "@asimposium/rend
 import { Hono } from "hono";
 import { parseExactJsonBytes } from "../auth/http.ts";
 import type { Env } from "../env.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 import type { PublicCandidateScreener } from "../screening/public-candidate.ts";
 import { CommentaryService, commentaryContractProblem as problem, sha256Hex } from "./service.ts";
 
@@ -65,14 +66,6 @@ function commentaryNotFoundResponse(method: string): Response {
 async function computeEtag(face: string, body: string): Promise<string> {
   const hash = await sha256Hex(`${face}\n${body}`);
   return `"${hash}"`;
-}
-
-function ifNoneMatchMatches(header: string | null | undefined, etag: string): boolean {
-  if (!header) return false;
-  return header
-    .split(",")
-    .map((s) => s.trim())
-    .some((s) => s === "*" || s === etag);
 }
 
 function commentaryQuery(query: Record<string, string>): CommentaryListQuery | Response {
