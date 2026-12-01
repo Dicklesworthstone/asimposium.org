@@ -413,6 +413,9 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0163_problem_proposal_distinction.sql
   db/migrations/0164_herald_object_visibility_wake.sql
   db/migrations/0165_public_content_availability_cursor.sql
+  db/migrations/0166_herald_workshop_outbox.sql
+  db/migrations/0167_problem_open_needs.sql
+  db/migrations/0168_honors_settlement_index.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -820,9 +823,12 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/krater/artifact-recovery.ts
   apps/wire/src/problems/statement-revision-proposals.ts
   apps/wire/src/discovery/directive-disclosures-discovery.ts
+  apps/wire/src/discovery/honors-candidates.ts
   apps/wire/src/discovery/honors-context.ts
   apps/wire/src/discovery/honors-eligibility.ts
   apps/wire/src/discovery/honors-provenance.ts
+  apps/wire/src/discovery/problem-needs.ts
+  apps/wire/src/discovery/problem-needs-sql.ts
   apps/wire/src/enrollment/account-deletion.ts
   apps/wire/src/enrollment/account-export.ts
   apps/wire/src/inbox/hypothesis-notices.ts
@@ -1132,6 +1138,9 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0163_problem_proposal_distinction.sql
   0164_herald_object_visibility_wake.sql
   0165_public_content_availability_cursor.sql
+  0166_herald_workshop_outbox.sql
+  0167_problem_open_needs.sql
+  0168_honors_settlement_index.sql
 )
 
 

@@ -1843,10 +1843,11 @@ export const PLANTS = [
   {
     id: "hide-sweep-index-lists-hidden-problems",
     bead: "f3v1",
-    file: "apps/wire/src/ledger-face.ts",
-    // The problem index lists a hidden problem's title.
-    find: '\n    AND NOT ${hiddenByContentControlSql("problems.id", "\'problem\'")}\n)`;',
-    replace: "\n)`;",
+    file: "apps/wire/src/discovery/problem-needs-sql.ts",
+    // The index now consumes this shared scope predicate. Remove only its
+    // hide check; private, unlisted and off-scope exclusions remain intact.
+    find: '  AND NOT ${offScopeProblemSql("problems.id", "problems.public_seq")}\n  AND NOT ${hiddenByContentControlSql("problems.id", "\'problem\'")}`;',
+    replace: '  AND NOT ${offScopeProblemSql("problems.id", "problems.public_seq")}`;',
     command: LANE("content-hide-sweep"),
   },
   {
