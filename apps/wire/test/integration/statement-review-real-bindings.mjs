@@ -7,6 +7,7 @@ import {
   ProblemStatementReviewEventSchema,
   ScreeningPromotionDeniedResponseSchema,
   ScreeningPublicationProvenanceSchema,
+  SessionCloseResponseSchema,
   TriageResponseSchema,
 } from "@asimposium/contracts";
 import { EventTailResponseSchema } from "@asimposium/contracts/event-tail";
@@ -84,8 +85,8 @@ await runLocalWorkerJourney(
           );
     await govern({ action: "publish" }, "publish");
     let reviewerNumber = 0;
-    async function reviewer(actor = `usr_statement_reviewer_${reviewerNumber + 1}`) {
-      const token = await enroll(`statement-reviewer-${++reviewerNumber}`, actor);
+    async function reviewer(actor = `usr_statement_reviewer_${reviewerNumber + 1}`, declaration) {
+      const token = await enroll(`statement-reviewer-${++reviewerNumber}`, actor, declaration);
       const session = await call("/v1/sessions", { problem_id: id, intent: "review" }, token, 201);
       return { token, session: session.session_id, sponsor: actor };
     }
@@ -112,7 +113,10 @@ await runLocalWorkerJourney(
       result.cursor = await call("/cursor");
       return result;
     }
-    const unclearReviewer = await reviewer();
+    const unclearReviewer = await reviewer(undefined, {
+      requested_scopes: ["review"],
+      event_budget: 1,
+    });
     const before = await state();
     const unclear = await call(
       route,
@@ -121,6 +125,25 @@ await runLocalWorkerJourney(
     );
     assert.equal(unclear.status, "sharpening");
     assert.equal((await state()).events.length, before.events.length + 1);
+    assert.equal(await call("/cursor"), before.cursor + 1);
+    const exhausted = await call(
+      "/v1/sessions",
+      { problem_id: id, intent: "review" },
+      unclearReviewer.token,
+      403,
+    );
+    assert.equal(exhausted.code, "WRITE_REFUSED");
+    const cleanupPath = `/v1/sessions/${unclearReviewer.session}/close`;
+    const handback = { handback: "The formulation needs a distinct baseline for each variant." };
+    const closedAtLimit = SessionCloseResponseSchema.parse(
+      await call(cleanupPath, handback, unclearReviewer.token, 201, "budgeted-review-cleanup"),
+    );
+    assert.equal(closedAtLimit.session_id, unclearReviewer.session);
+    assert.deepEqual(closedAtLimit.promoted, []);
+    assert.deepEqual(
+      await call(cleanupPath, handback, unclearReviewer.token, 200, "budgeted-review-cleanup"),
+      closedAtLimit,
+    );
     assert.equal(await call("/cursor"), before.cursor + 1);
     const unclearFace = await call(`/p/${id}.json`);
     assert.equal(

@@ -19383,9 +19383,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           kind: "session-close",
           problemId: authorizationSession.problem_id,
           membershipRole: authorizationMembershipRole,
+          cleanupOnly:
+            parsed.data.shared_handoff === undefined &&
+            parsed.data.keep.length === 0 &&
+            parsed.data.discard.length === 0,
         },
-        // Durable credential-attributed accounting belongs to wqlf. This
-        // route only supplies the existing synthetic evaluator input.
         usage: {
           eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
           artifactBytesRecorded: 0,

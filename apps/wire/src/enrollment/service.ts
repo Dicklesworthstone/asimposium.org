@@ -676,6 +676,8 @@ export interface FellowSessionCloseTarget {
   readonly kind: "session-close";
   readonly problemId: string;
   readonly membershipRole?: FellowProblemMembershipRole;
+  /** An owned session closes with private handback and lease release only. */
+  readonly cleanupOnly?: boolean;
 }
 
 export type FellowWriteTarget =
@@ -883,11 +885,14 @@ function evaluateFellowWriteAuthorization(input: {
   }
 
   const eventBudget = credential.grantedResources.eventBudget;
-  // Recovering an accepted publication settles its existing consent/reservation;
-  // it does not append another scientific event or replenish consumed grant units.
+  const leavesEventCountUnchanged =
+    effect === "artifact.publication-retry" ||
+    (effect === "session.close" && target.kind === "session-close" && target.cleanupOnly === true);
+  // Recovery and a cleanup-only close can finish at the exact limit without
+  // appending an event or replenishing consumed grant units.
   if (
     eventBudget !== undefined &&
-    (effect === "artifact.publication-retry"
+    (leavesEventCountUnchanged
       ? usage.eventsRecorded > eventBudget
       : usage.eventsRecorded >= eventBudget)
   ) {

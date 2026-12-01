@@ -5677,6 +5677,10 @@ describe("session protocol routes", () => {
     const { call, db, binding, env } = await fixture({
       afterFirstRead: barrier.afterFirstRead,
     });
+    const cursorBefore = await db
+      .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
+      .first<{ cursor: number }>();
+    assert.ok(cursorBefore);
     const casBodies = new Map<string, string>();
     let casWrites = 0;
     env.ARTIFACTS = {
@@ -5815,7 +5819,7 @@ describe("session protocol routes", () => {
       await db.prepare("SELECT cursor FROM public_cursor WHERE singleton = 1").first<{
         cursor: number;
       }>(),
-    ).toEqual({ cursor: 1 });
+    ).toEqual({ cursor: cursorBefore.cursor + 1 });
     expect(
       await db.prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'").first<{
         public_seq: number;
@@ -6089,6 +6093,43 @@ describe("session protocol routes", () => {
         (action.url?.includes("/workshop") || action.url?.includes("/promote")),
     );
     expect(advertisedWrites).toEqual([]);
+
+    const closePath = `/v1/sessions/${sessionId}/close`;
+    const handback = "Resume with the two published witnesses.";
+    const workshop = await db
+      .prepare(
+        "SELECT workshop_id FROM workshop_objects WHERE fellow_id = ? AND session_id = ? LIMIT 1",
+      )
+      .bind(budgeted.fellowId, sessionId)
+      .first<{ workshop_id: string }>();
+    if (!workshop) throw new Error("Missing workshop object for the close-with-keep control");
+    const mutateOnClose = await callAs(closePath, "wqlf-close-with-workshop-change", {
+      handback,
+      keep: [workshop.workshop_id],
+    });
+    expect(mutateOnClose.status).toBe(403);
+    expect(OpaqueProblemSchema.parse(await mutateOnClose.json()).code).toBe("WRITE_REFUSED");
+
+    const closed = await callAs(closePath, "wqlf-cleanup-close", { handback });
+    expect(closed.status).toBe(201);
+    const receipt = SessionCloseResponseSchema.parse(await closed.json());
+    expect(receipt.session_id).toBe(sessionId);
+    expect(receipt.promoted).toEqual([]);
+    const replay = await callAs(closePath, "wqlf-cleanup-close", { handback });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual(receipt);
+    expect(
+      await db
+        .prepare("SELECT handback FROM sessions WHERE session_id = ? AND closed_at IS NOT NULL")
+        .bind(sessionId)
+        .first<{ handback: string }>(),
+    ).toEqual({ handback });
+    expect(
+      await db
+        .prepare("SELECT COUNT(*) AS n FROM events WHERE writer_credential_id = ?")
+        .bind(budgeted.credentialId)
+        .first<{ n: number }>(),
+    ).toEqual({ n: 2 });
   });
 
   for (const [state, change, refusalStatus, refusalCode] of [
@@ -6328,6 +6369,10 @@ describe("session protocol routes", () => {
         }
       },
     });
+    const cursorBefore = await db
+      .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
+      .first<{ cursor: number }>();
+    assert.ok(cursorBefore);
     const opened = await call("/v1/sessions", {
       method: "POST",
       headers: { "content-type": "application/json", "idempotency-key": "close-race-open" },
@@ -6393,7 +6438,7 @@ describe("session protocol routes", () => {
       await db.prepare("SELECT cursor FROM public_cursor WHERE singleton = 1").first<{
         cursor: number;
       }>(),
-    ).toEqual({ cursor: 0 });
+    ).toEqual(cursorBefore);
     expect(
       await db.prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'").first<{
         public_seq: number;
@@ -9808,6 +9853,10 @@ describe("session protocol routes", () => {
 
   test("open → pack → workshop → promote → close runs the loop with cursors correct", async () => {
     const { call, db, env, router } = await fixture();
+    const initialCursor = await db
+      .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
+      .first<{ cursor: number }>();
+    assert.ok(initialCursor);
 
     const opened = await call("/v1/sessions", {
       method: "POST",
@@ -9887,7 +9936,7 @@ describe("session protocol routes", () => {
     expect(cursorBefore.status).toBe(200);
     expect(cursorBefore.headers.get("cache-control")).toBe("public, max-age=5");
     expect(cursorBefore.headers.get("content-type")).toBe("text/plain; charset=utf-8");
-    expect(await cursorBefore.text()).toBe("0");
+    expect(await cursorBefore.text()).toBe(String(initialCursor.cursor));
     const cursorEtag = cursorBefore.headers.get("etag");
     expect(cursorEtag).not.toBeNull();
     const unchangedCursor = await router.fetch(
@@ -9951,7 +10000,7 @@ describe("session protocol routes", () => {
       env,
     );
     expect(cursorAfter.status).toBe(200);
-    expect(await cursorAfter.text()).toBe("1");
+    expect(await cursorAfter.text()).toBe(String(initialCursor.cursor + 1));
 
     // P11: the same statement normalized is a near-duplicate refusal naming
     // the existing claim.

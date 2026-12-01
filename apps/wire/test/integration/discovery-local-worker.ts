@@ -944,6 +944,7 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     sponsorId: string,
     requestedScopes: readonly RequestedScope[] = ["promote", "review", "propose-problems"],
     problemBinding?: string,
+    eventBudget?: number,
   ) {
     const principal = { type: "sponsor", sponsorId } as const;
     const service = this.service();
@@ -951,6 +952,7 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     return service.mint(principal, {
       requested_scopes: [...requestedScopes],
       ...(problemBinding === undefined ? {} : { problem_binding: problemBinding }),
+      ...(eventBudget === undefined ? {} : { event_budget: eventBudget }),
     });
   }
 

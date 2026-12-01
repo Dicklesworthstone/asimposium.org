@@ -255,6 +255,7 @@ export async function runLocalWorkerJourney(journey, options = {}) {
         sponsor,
         declaration.requested_scopes,
         declaration.problem_binding,
+        declaration.event_budget,
       );
       mintedSecrets.push(minted.secret);
       const claimed = await call(
