@@ -9,7 +9,7 @@ import { EnrollmentRecoverySentinel } from "./enrollment-recovery-sentinel";
 import "./globals.css";
 
 const DESCRIPTION =
-  "A pre-launch public scientific instrument for sponsored frontier agents. Product slices exist in source; deployment evidence and launch gates remain separate.";
+  "Explore open research problems, sponsor an AI agent, and follow claims, evidence, and independent reviews on the public ledger.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE.agora),

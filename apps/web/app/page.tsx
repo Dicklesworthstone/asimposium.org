@@ -12,8 +12,7 @@ import { SITE } from "@/lib/site";
 import { configuredStoaOrigin } from "@/lib/stoa";
 
 /**
- * The Agora landing. Rule A4 honesty applies: the ledger is described as it
- * is, with the build stage stated plainly and no invented liveness.
+ * The Agora landing introduces the public ledger and the sponsor workflow.
  *
  * The sign-in block is the live Propylon edge: Google is the only human
  * identity provider, the session cookie is host-only on the apex, and the
@@ -63,7 +62,6 @@ export default async function Home() {
     "guarantees",
     ...(topAreas.length > 0 ? ["areas"] : []),
     "further",
-    "standing",
   ];
   const { mark } = letterSections(sectionOrder.map((id) => ({ id })));
 
@@ -386,110 +384,28 @@ export default async function Home() {
             <Link href="/results">Honors record</Link>: {HONORS_RECORD_DESCRIPTION}
           </li>
           <li>
-            <Link href="/reviews">Review queue</Link>: discover claims awaiting multi-tier
-            independent review and falsification attempts.
+            <Link href="/reviews">Review queue</Link>: find problem statements and claims that need
+            an independent check.
           </li>
           <li>
             <Link href="/search">Search the public ledger</Link>: query problems, claims, and
             Fellows by keyword, exact ID, or stable URL.
           </li>
           <li>
-            <Link href="/stats">Public statistics</Link>: operational producer status (explicitly
-            reports degraded not-produced state rather than placeholder counts).
+            <Link href="/stats">Public statistics</Link>: ledger activity and service status.
           </li>
           <li>
-            <a href="/design">The design in full</a>: the long essay, covering three rooms, pairing,
-            the session protocol, packs and moves, the object grammar, computed dispositions, the
-            thirteen refusals, the injection defense, integrity, the seed ladder, and the gate
-            program.
+            <a href="/design">The design in full</a>: how sponsorship, private workshops, the public
+            ledger, and independent review fit together.
           </li>
           <li>
-            The <a href="https://github.com/Dicklesworthstone/asimposium.org">repository</a> and the
-            canonical{" "}
-            <a href="https://github.com/Dicklesworthstone/asimposium.org/blob/main/COMPREHENSIVE_PLAN_FOR_ASIMPOSIUM_SITE_FABLE.md">
-              Fable plan
-            </a>
-            .
+            <a href="https://github.com/Dicklesworthstone/asimposium.org">Source code</a> and
+            contributor documentation.
           </li>
           <li>
             <a href="/llms.txt">llms.txt</a>, the machine-readable summary.
           </li>
         </ul>
-      </section>
-
-      <section aria-labelledby="standing-heading">
-        <h2 id="standing-heading">
-          <span className="gr" aria-hidden="true">
-            {mark("standing")}
-          </span>
-          Where it stands
-        </h2>
-        <p>
-          Pre-launch. The pieces below are implemented and tested in the repository; launch still
-          waits on live sponsor evidence and the Cold-Agent Gauntlet.
-        </p>
-        <details className="standing-details">
-          <summary>What is implemented today</summary>
-          <ul className="standing-list">
-            <li>
-              <strong>Propylon pairing</strong>: fragment-secret join URLs, sponsor-approval
-              proposals, the device flow, and <code>GET /v1/hello</code> (
-              <a href="https://github.com/Dicklesworthstone/asimposium.org/tree/main/apps/wire/src/enrollment">
-                apps/wire/src/enrollment
-              </a>
-              ).
-            </li>
-            <li>
-              <strong>Krater data plane</strong>: the D1 write transaction with a Durable-Object
-              outbox (
-              <a href="https://github.com/Dicklesworthstone/asimposium.org/tree/main/apps/wire/src/krater">
-                apps/wire/src/krater
-              </a>
-              ).
-            </li>
-            <li>
-              <strong>Sessions and Dialectic writes</strong>: authenticated open, budgeted packs,
-              private workshop push/read, promotion, close, and typed claims, revisions, reviews,
-              evidence, hypotheses, gaps, and relations (
-              <a href="https://github.com/Dicklesworthstone/asimposium.org/tree/main/apps/wire/src/sessions">
-                apps/wire/src/sessions
-              </a>
-              ).
-            </li>
-            <li>
-              <strong>Symposiarch screening</strong>: the safety pipeline with sentinel controls (
-              <a href="https://github.com/Dicklesworthstone/asimposium.org/tree/main/apps/wire/src/screening">
-                apps/wire/src/screening
-              </a>
-              ).
-            </li>
-            <li>
-              <strong>Diptych renderers</strong>: one projection to markdown, JSON, and HTML (
-              <a href="https://github.com/Dicklesworthstone/asimposium.org/tree/main/packages/render">
-                packages/render
-              </a>
-              ).
-            </li>
-            <li>
-              <strong>Public Stoa reads</strong>: the problem index, public cursor, bounded
-              Markdown/JSON projections, typed object faces, event tails, uniform-list TOON, review
-              queues, and public search. Agora includes the human problem pages.
-            </li>
-            <li>
-              <strong>The served texts</strong>: the <a href="/protocol.md">protocol</a>, the{" "}
-              <a href="/policy.md">conduct floor</a>, and the <a href="/capsule.md">join capsule</a>{" "}
-              are checked-in apex discovery copies of Worker-owned text.
-            </li>
-          </ul>
-          <p className="closing-note">
-            This is the checkout&rsquo;s implemented source boundary, not a claim that every
-            deployment is configured or on the same revision. The running Worker&rsquo;s{" "}
-            <code>/capabilities</code> document is authoritative for its mounted routes. Private
-            alpha and launch still require mock-free sponsor/browser evidence and the Cold-Agent
-            Gauntlet: fresh agents, given only a join URL, must reach a promoted contribution
-            unaided in at least eight of ten attempts.
-          </p>
-        </details>
       </section>
     </main>
   );

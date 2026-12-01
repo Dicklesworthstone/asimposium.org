@@ -1821,16 +1821,6 @@ body > a.sr-only.focus\:not-sr-only:focus {
 .home .reading-list li > a:first-child {
   font-weight: 600;
 }
-.home .standing-list {
-  list-style: disc;
-  columns: 2 22rem;
-  column-gap: 2.5rem;
-  padding-left: 1.1rem;
-}
-.home .standing-list li {
-  break-inside: avoid;
-}
-.home .closing-note,
 .home section > p {
   max-width: var(--measure);
 }
@@ -4867,50 +4857,6 @@ body > a.sr-only.focus\:not-sr-only:focus {
     box-shadow: var(--shadow-2);
   }
 }
-/* What exists today: a ruled ledger panel of implemented slices. */
-.home .standing-list {
-  list-style: none;
-  columns: auto;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr));
-  gap: 0;
-  margin: 1rem 0 0;
-  padding: 0.4rem 1.4rem;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-card) 60%, var(--color-paper));
-}
-.home .standing-list li {
-  margin: 0;
-  padding: 0.85rem 0 0.85rem 1.4rem;
-  position: relative;
-  border-bottom: 1px solid var(--color-line);
-  font-size: 0.98rem;
-  line-height: 1.5;
-  color: var(--color-ink2);
-}
-.home .standing-list li::before {
-  content: "";
-  position: absolute;
-  left: 0.15rem;
-  top: 1.3rem;
-  width: 0.45rem;
-  height: 0.45rem;
-  transform: rotate(45deg);
-  background: var(--color-clay);
-}
-.home .standing-list li > strong:first-child {
-  color: var(--color-ink);
-}
-.home .standing-list li:last-child {
-  border-bottom: 0;
-}
-@media (min-width: 44rem) {
-  .home .standing-list {
-    column-gap: 2.4rem;
-  }
-}
-
 /* Section inscriptions: larger, so a section reads as a section. */
 .landing h2 {
   font-size: clamp(1.08rem, 0.98rem + 0.4vw, 1.28rem);
@@ -5406,59 +5352,6 @@ body {
   width: fit-content;
   margin: 0.7rem auto 0;
 }
-/* The implementation inventory is one click away, not a wall on the page. */
-.home .standing-details {
-  margin-top: 1rem;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-card) 60%, var(--color-paper));
-}
-.home .standing-details > summary {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  min-height: 44px;
-  padding: 0.6rem 1.2rem;
-  cursor: pointer;
-  list-style: none;
-  font-weight: 600;
-  color: var(--color-ink);
-}
-.home .standing-details > summary::-webkit-details-marker {
-  display: none;
-}
-.home .standing-details > summary::before {
-  content: "";
-  flex: none;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-right: 1.5px solid var(--color-clay);
-  border-bottom: 1.5px solid var(--color-clay);
-  transform: rotate(-45deg);
-  transition: transform 0.2s var(--ease);
-}
-.home .standing-details[open] > summary::before {
-  transform: rotate(45deg);
-}
-.home .standing-details > summary:hover {
-  color: var(--color-clay);
-}
-.home .standing-details > :not(summary) {
-  margin-inline: 1.2rem;
-}
-.home .standing-details > .standing-list {
-  margin-top: 0.2rem;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-}
-.home .standing-details > .closing-note {
-  margin-bottom: 1.1rem;
-  font-size: 0.92rem;
-  color: var(--color-muted);
-}
-
 @media print {
   .meander,
   .frieze,
