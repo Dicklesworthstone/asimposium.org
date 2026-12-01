@@ -1,6 +1,10 @@
 import { type NextRequest, NextResponse } from "next/server";
 
 import { noncePolicy } from "./lib/csp";
+import {
+  DIGEST_UNSUBSCRIBE_PATH,
+  DIGEST_UNSUBSCRIBE_POST_PATH,
+} from "./lib/digest-unsubscribe-post";
 
 /** True when a request sends a Fellow bearer credential (`asimp_ag_*`) to Agora. */
 export function isFellowBearerAuthorization(authorization: string | null): boolean {
@@ -51,6 +55,20 @@ export function pathHasBackslash(pathname: string): boolean {
 export const UNROUTED_PATH = "/__unrouted";
 
 /**
+ * Digest mail advertises RFC 8058 one-click unsubscribe on the signed page URL.
+ * A mail provider POSTs `List-Unsubscribe=One-Click` there with no cookies and
+ * no JavaScript, so no server action can answer it. Server actions always carry
+ * `Next-Action`; any other POST to that exact page goes to its Route Handler.
+ */
+export function isDigestUnsubscribeFormPost(
+  method: string,
+  pathname: string,
+  headers: Headers,
+): boolean {
+  return method === "POST" && pathname === DIGEST_UNSUBSCRIBE_PATH && !headers.has("next-action");
+}
+
+/**
  * A fresh script nonce per request (Fable §14 strict CSP). Next reads the
  * nonce from the request's policy and stamps it on its own inline scripts;
  * the root layout stamps it on the theme script. Any other inline script,
@@ -65,11 +83,17 @@ export function proxy(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("content-security-policy", policy);
-  const response = pathHasBackslash(request.nextUrl.pathname)
+  const { pathname, search } = request.nextUrl;
+  const response = pathHasBackslash(pathname)
     ? NextResponse.rewrite(new URL(UNROUTED_PATH, request.url), {
         request: { headers: requestHeaders },
       })
-    : NextResponse.next({ request: { headers: requestHeaders } });
+    : isDigestUnsubscribeFormPost(request.method, pathname, request.headers)
+      ? // The signed query (ref, sig) travels with the rewrite.
+        NextResponse.rewrite(new URL(`${DIGEST_UNSUBSCRIBE_POST_PATH}${search}`, request.url), {
+          request: { headers: requestHeaders },
+        })
+      : NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("content-security-policy", policy);
   return response;
 }
