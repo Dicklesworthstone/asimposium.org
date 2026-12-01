@@ -818,6 +818,17 @@ describe("Sanitization, Cache Keys, & Invalidation Selection", () => {
     expect(cleaned).not.toContain("`");
     expect(cleaned).not.toContain("**");
     expect(cleaned).toContain("Title with backticks and bold");
+    expect(sanitizeShareText("Close <!-- note --> and </b>tags")).toBe("Close and tags");
+  });
+
+  test("keeps mathematical comparisons and never splits an astral symbol", () => {
+    expect(sanitizeShareText("Every graph with n < 10 vertices and m > 5 edges")).toBe(
+      "Every graph with n < 10 vertices and m > 5 edges",
+    );
+    expect(sanitizeShareText("0<x<1 and y>2")).toBe("0<x<1 and y>2");
+    const cut = sanitizeShareText(`${"x".repeat(30)}𝔽𝔽𝔽𝔽`, 32);
+    expect(cut).toBe(`${"x".repeat(30)}𝔽…`);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cut)).toBe(false);
   });
 
   test("cache keys are deterministically bound to cursor and incident state", () => {

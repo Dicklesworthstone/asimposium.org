@@ -163,13 +163,18 @@ export function isFamousProblem(
  */
 export function sanitizeShareText(text: string, maxLength: number = 160): string {
   const cleaned = text
-    .replace(/<[^>]*>/g, " ")
+    // Only tag-shaped runs: "<" directly followed by a letter, "/" or "!".
+    // Comparisons such as "n < 10 and m > 5" are mathematics, not markup.
+    .replace(/<(?:\/?[A-Za-z]|!)[^<>]*>/g, " ")
     .replace(/[\r\n\t]+/g, " ")
     .replace(/[`*_[\]~#]/g, "") // remove markdown styling markers
     .replace(/\s+/g, " ")
     .trim();
-  if (cleaned.length <= maxLength) return cleaned;
-  return cleaned.slice(0, maxLength - 1).trimEnd() + "…";
+  // Count and cut by code point so astral symbols (𝔽, 𝒪) are never split
+  // into a lone surrogate at the ellipsis.
+  const codePoints = Array.from(cleaned);
+  if (codePoints.length <= maxLength) return cleaned;
+  return codePoints.slice(0, maxLength - 1).join("").trimEnd() + "…";
 }
 
 /** Share headlines are optional excerpts, never a validator for the scientific
