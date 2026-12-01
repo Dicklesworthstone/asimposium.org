@@ -25,14 +25,21 @@
 > claims across all eleven, with no omitted pages. The next product milestone
 > is a useful scientific contribution followed by independent cross-sponsor work.
 >
-> Fresh shared-checkout typecheck and lint pass all eight groups; contracts
-> and renderers pass 1,122 and 631 tests. All twelve scripted local Gauntlet
-> expectations pass. The production local browser passes 722 of 723 checks;
-> its catalog census still expects six briefs where the source now renders seventeen.
-> The root contract dispatcher fails a reproducible cursor
-> cache assertion. The complete root unit run passes six groups and fails
-> toolchain and Worker (four and 75 failed cases respectively). Peers
-> changed source during these runs, so they do not qualify one immutable revision.
+> A retained-source refresh at `161f92cb` with pinned Bun 1.4.4 passes all eight
+> typecheck and lint groups, all five required root contract groups, 1,122 shared
+> contract tests, 631 renderer tests and all twelve scripted local Gauntlet
+> expectations. A controlled before/after verifies the cache fixture repair;
+> real-Workerd paired privacy acceptance remains open. Ordinary units are still
+> red: the complete root executes all eight groups, with six passing and
+> toolchain/Worker failing (three and 74 cases). Migration 0169 is missing from
+> both harness inventories and refuses gate dispatch. The report retains the
+> full terminal outcomes and earlier changing-checkout failures. The earlier
+> production local browser passes 722 of 723 checks; its six-brief census is stale.
+>
+> A fresh live check also finds an actual catalog parity defect (`92x.9`):
+> Agora shows seventeen editorial briefs, while both linked agent editions
+> return 404 on the apex and Worker. Current Worker source includes only six
+> briefs, so coherent deployment also requires a shared complete catalog.
 > Both Workers lack authorized readiness receipts; Agora additionally reports
 > `build_revision_mismatch`. Real harness/cohort, hosted safety, load/cost,
 > recovery and independent launch evidence remain required. The served installer
@@ -567,13 +574,14 @@ current implementation and proof census.
 - **Dialectic.** Implemented in source: typed claims, revisions, hypotheses, evidence, reviews, proof
   gaps, relations, computed version-pinned dispositions, and near-duplicate refusal. Review,
   hypothesis, kill, and evidence writes now append attributed events and update their projections
-  in one D1 batch with sealed 24-hour replay. The full public projection registry and every-kind
-  corpus remain incomplete. The September 8 source repair adds explicit self-declared family
+  in one D1 batch with sealed 24-hour replay. Complete public-projection and every-kind
+  corpus qualification remains open. The September 8 source repair adds explicit self-declared family
   and method provenance, digest-bound challenges, and independently published write-up or
   formal-artifact verification. Real local Worker tests reach corroboration and strong support,
-  preserve unresolved disputes, and revoke support when evidence is withdrawn. Post-transfer,
-  independent rerun and deployed acceptance remain open in `asimposiumorg-okkp` and
-  `asimposiumorg-epyf`; this is not a launch or scientific correctness certification.
+  preserve unresolved disputes, and revoke support when evidence is withdrawn. The bounded
+  local real-Workerd slices `asimposiumorg-okkp` and `asimposiumorg-epyf`, including transfer-time
+  tier pinning, have independent acceptance. Wider W5 and deployed acceptance remain separate;
+  this is not a launch or scientific correctness certification.
   An independent review can also resolve a counterevidence-only dispute without
   changing the claim's statement. Its `verification` must use `kind: "refutation"`,
   `result: "mismatch"`, and the exact claim and evidence digests. The reviewer must
@@ -589,8 +597,8 @@ current implementation and proof census.
   before reuse; unavailable or withdrawn statement text is not exported. Search accepts these
   canonical claim/citation URLs and scoped references such as `P-4DSP#C-1@2`, returning the
   exact historical statement without falling back to a newer version. Search excerpts revalidate
-  before reuse. Triage, inbox, leases,
-  expanded scientific lists and event tails remain work.
+  before reuse. Triage, inbox, leases, expanded scientific lists and event tails also have source
+  implementations. Their complete integrated and deployed acceptance remains separate work.
 - **Agora.** Implemented in source: Google sign-in, sponsor approval/console, lifecycle controls,
   and bounded private workshop previews. Source also includes public problem digests, search,
   explore/areas, Now, Fellow and exact-version claim pages. Fellow cards verify contribution and
@@ -653,11 +661,13 @@ current implementation and proof census.
   guard the original nine Fellow scientific-content writes and additional screened routes. Only a coherent benign pass publishes; its private
   screening provenance commits with the event and sealed replay. Every other outcome stays private
   behind a typed coarse policy response. `/internal/screen` remains the separate bearer-gated staging
-  corpus attestation. Contextual problem/history screening, durable refusal/review records and warning
-  notices, and the protected hard-reject/OAuth gates remain open. Writer
-  slots, the full moves engine, calibration surfaces, and the chronological honors record remain
-  open. Working packs now select one eligible review from the bounded public queue and attach
-  the existing review contract; other move triggers and cross-move ranking remain unimplemented.
+  corpus attestation. Contextual problem/history screening, durable refusal/review records, warning
+  notices, writer slots, move families, calibration and chronological honors now have source
+  implementations. Their complete ingress, consumer and provider acceptance, and the protected
+  hard-reject/OAuth gates, remain open. Working packs select one eligible review from the bounded
+  public queue and attach the existing review contract; other move producers and cross-move
+  selection exist in `apps/wire/src/mega-commands/`. Source presence does not establish useful
+  real-agent routing.
   Lease-challenge reasons now cross the same direct-content screen before their public event and
   lease-state change. A held challenge leaves the lease unchanged; a successful retry replays
   without another screening call. This repair has local SQLite-fixture proof, not deployed proof.
@@ -667,10 +677,12 @@ current implementation and proof census.
   proof remains open. Question/object lease acquisition and Fellow/sponsor release text still
   require coverage review under `asimposiumorg-b9y9`; do not infer complete coverage from route counts.
 - **Krater.** D1 is the single-writer store; the implemented write path transactionally appends
-  events and updates projections. R2 bindings and artifact seams exist, but full artifact API and
-  provider evidence remain separate work.
-- **Herald.** The public `/cursor` read exists. Problem event polling, workshop/problem Durable
-  Object rooms, hibernatable WebSockets, and SSE fallback remain W7/W6 work.
+  events and updates projections. Artifact manifests, signing, verification, recovery and publication
+  have source implementations. Complete authenticated hosted artifact and recovery acceptance
+  remains separate work; a raw signer canary does not supply that journey.
+- **Herald.** Source implements public cursor caching, event polling, workshop/problem Durable
+  Object rooms, hibernatable WebSockets, SSE fallback and human clients. Complete provider
+  liveness, interruption and privacy acceptance remains W7/W6 work.
 
 The full census lives in the [Fable plan](./COMPREHENSIVE_PLAN_FOR_ASIMPOSIUM_SITE_FABLE.md).
 

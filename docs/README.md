@@ -17,6 +17,144 @@ observed.
 Updated 2026-12-01. Runtime qualification is pinned to its named source
 revision; later documentation and tracker commits do not imply another test run.
 
+### December 1 retained-source refresh
+
+The follow-up reads all of repository `AGENTS.md`, `README.md` and the governing
+935-line Fable plan, then checks the existing 26-outcome matrix against source,
+the initial 751 tracker records and fresh public responses. The bridge below
+remains the implementation program. One additional concrete Diptych defect is
+filed as `92x.9`; no duplicate workstream or new subsystem is proposed. Source
+presence, test qualification and hosted scientific use remain separate judgments.
+
+This pass uses a retained local main checkout at
+`161f92cbc955f7faf127b97d73a822c8396d11a4`, installed with the frozen lockfile
+and the pinned Bun 1.4.4 (`38afee6c8`). The earlier shared-checkout failures
+remain preserved under their original source/runtime boundary. New receipts
+are under `e2e/artifacts/reality-20261201-pearltern-refresh/`; the clone is
+retained there. The first source fingerprint, `source-before.json`, records all
+3,350 tracked file digests and a clean Git status at 18:54 UTC, during the early
+root toolchain group. The final fingerprint checks those bytes again. The
+shell Node is 24.1.0; the seed-link check selects Node 26.3.0 independently.
+
+Fresh observations and their limits:
+
+- The repaired whole cache-discipline file passes **3/3**, 227 expectations,
+  exit 0 in 3.01 seconds. Its global ETag baseline now follows the public
+  directory's pending-needs publication. Added assertions verify the private
+  workshop push changes neither the public cursor nor either needs generation.
+  A retained untouched archive of parent `2c1e659e`, using the same Bun 1.4.4
+  and frozen dependencies, reproduces the original 304/200 failure: **two pass,
+  one fail**, exit 1 in 5.48 seconds. The commits differ only in this fixture;
+  application code and migrations are identical. This is controlled causal
+  support for `161f92cb`'s setup repair, with the original 304 assertion intact.
+  The full root contract dispatcher also passes five required groups, with two
+  suite-policy skips, in 100.28 seconds. `lqed` stays open for the original
+  real-Workerd paired privacy/cursor acceptance.
+- The complete root toolchain group reports **497 passes, 54 existing skips
+  and three failures**. All three dispatch controls stop at the actual migration
+  parity preflight. Their retained child outcomes name the missing `0169` in
+  both harness inventories; this is an established preflight cause, not a
+  deadline explanation. The earlier installer-packager timeout does not recur;
+  that bounded observation does not diagnose its original failure. Agora units
+  pass **1,499/1,499**.
+- **Final whole-root result:** `bun run test` exits **1**, all eight groups
+  executed, **six pass and two fail**, in **1,897.81 seconds**. Wire completes
+  **8,384 passes and 74 failures** across 374 files in 1,668.84 seconds. Exact
+  stack-resolved failure counts are 25 `session-routes`, two `cursor-edge`,
+  23 `s2-krater-harness`, 23 `token-lifecycle-harness` and one
+  `trigger-probe-coverage`; the toolchain contributes the three dispatch
+  failures above. Six passing groups are Agora, E2E units, Gauntlet units,
+  contracts units, protocol and render units. The 54 individual toolchain skips
+  remain. These are **77 failed cases, not 77 independently diagnosed product
+  defects**; the migration explanation is established for the dispatch controls,
+  not asserted for every remaining case. `root-failure-census.json` retains each
+  case and source line for `0l3a`.
+- Root typecheck and lint pass **8/8**, in 522.64 and 238.28 seconds. The full
+  shared contracts suite passes **1,122** tests in 95.67 seconds, and render
+  passes **631** tests and two snapshots in 36.20 seconds. These source gates
+  overlap part of the root unit run on the shared host; their durations are
+  not controlled performance measurements. Existing Projects Worker units also
+  pass **2/2**, illustrating their incomplete cross-plane coverage below.
+- The fresh local Gauntlet passes all twelve scripted expectations in 97.014
+  seconds: three intended completions and nine intended negatives, using actual
+  local Workerd/D1/R2 with fixture identity and screening. No provider-model
+  tokens are measured and no real three-harness staging cohort is run.
+- Public reads at 18:51–18:57 UTC retain production/staging operation counts
+  **271/269**, `0.2.0-draft`, and `receipt_unconfigured`. Their advertised
+  difference is exactly production-only `GET /privacy.md` and `GET /terms.md`;
+  both staging paths return 404 `ROUTE_NOT_FOUND`. Agora still reports
+  `build_revision_mismatch` while its public index is reachable with eleven
+  entries. All eleven listed production claim faces again return 200, zero
+  claims, no omissions and no continuation at 18:54 UTC. These facts establish
+  neither provider revision identity nor absence of private/unlisted work.
+- **New `92x.9`: the Projects agent editions fail.** At 19:07–19:09 UTC, the
+  production Agora `/projects` responds 200 with seventeen server-rendered
+  briefs. Both linked apex editions (`/projects.md`, `/projects.json`) return
+  direct 404s, without the source's expected redirects; both direct Worker
+  editions also return 404 `ROUTE_NOT_FOUND`. The refused JSON is not an empty
+  catalog. In retained source, `apps/wire/src/app.ts:279` and `:298` generate
+  those faces from only the six shared calibration briefs, while Agora also
+  renders eleven briefs from `apps/web/lib/open-problem-starters.ts`. Deploying
+  this Worker alone would still omit those eleven. Existing Worker units compare
+  the two agent faces to their own six-item producer; the web unit checks link
+  presence without following it. The new leaf requires one shared complete
+  catalog, field/ID parity, real link navigation, a deliberate missing-brief
+  negative and coherent hosted follow-through. It preserves all seventeen briefs,
+  the calibration checks and editorial-versus-admitted-ledger distinction. The
+  source repair belongs before rollout; hosted verification follows rollout.
+  A blocking edge that made rollout wait on its own hosted verification is not
+  retained. `92x` remains its parent; `rs5n`, `0l3a` and `3zn` receive the handoff.
+- Static environment validation passes with Bun 1.4.4. The cost verifier exits
+  **78, blocked**, because the retained S-2 measurement is unavailable; it also
+  preserves unresolved workload assumptions. The screening manifest inspection
+  contains 200 cases and remains blocked on `EVALUATED_BODY_DIGEST_MISSING` and
+  `PROTECTED_HARD_REJECT_BODIES_UNAVAILABLE`. No hosted FP/FN run is inferred.
+  A fresh GitHub public latest-release request returns 404 at 19:03 UTC; it
+  does not establish whether drafts or prereleases exist.
+- Tracker status after the new leaf is **568 closed, 119 open, 53 in progress
+  and twelve explicitly blocked**: **752 total, 184 unfinished**. They cover
+  the major promises, subject to their original real-world acceptance.
+  Dependency cycles and the existing
+  graph audit pass; the latter finds nine ready product tasks. The initial BV's
+  51 actionable and `br ready`'s eleven rows use different definitions.
+- The README source inventory now recognizes the existing inbox, move,
+  artifact and Herald implementations and preserves the accepted local
+  independence slices. E2E guidance now distinguishes fixtures from native and
+  hosted proof and describes the actual staging runner and its open handback,
+  observation and token-boundary defects. This corrects documentation, without
+  changing product code, gates, thresholds or scientific admission rules.
+- `ubs --diff` exits **3**: the working diff contains documentation/tracker
+  changes and the scanner finds no supported source-language inputs. No scanner
+  runs and no security pass is claimed. The retained output is `ubs-diff.log`.
+  Documentation whitespace validation passes. No fresh Rust, full browser,
+  Google OAuth, provider metadata, or real-model cohort qualification is added
+  by this refresh; earlier receipts retain their own source boundaries.
+
+The final source fingerprint at **19:24:48 UTC** retains the same revision,
+clean Git status and **zero changed tracked-file digests** out of 3,350 since
+the first fingerprint. All invoked commands have terminal outcomes. This
+retained-candidate run resolves the earlier moving-checkout ambiguity while
+leaving the failed root gate red. It does not qualify another revision or the
+deployed provider state. All five concrete December defects remain open for
+their original remaining acceptance; none is self-closed.
+
+Two further ambition passes focus the bridge on two concrete outcomes: a cold agent
+completing useful work within the original budget, and another sponsor's Fellow
+reconstructing and challenging that work. Five refinement passes check vision
+coverage, actual producer/consumer wiring, proof capability and causal failures,
+dependency/authority boundaries, then duplicate and acceptance convergence. The
+cross-face pass finds `92x.9` by following the actual human page's agent links,
+then checking the source producer rather than trusting link-presence tests.
+For example, a keyword-only census finds no “minority” issue title, but existing
+`synthesis-real-bindings.mjs` checks dropped single-author findings and the
+synthesis-publication owner already covers their display; no missing feature
+or duplicate bead is inferred. The refinements sharpen existing owners and
+their evidence instead of widening the product. The ordered bridge remains:
+qualify the candidate, including catalog parity → reconcile deployment/readiness
+→ repair staging measurement and observation → demonstrate independent science → complete
+hosted safety/storage/cost and release obligations → accept G1/G2 and observe
+G3's actual operating interval.
+
 ### December 1 comprehensive assessment
 
 **ASImposium has a working local contribution loop and a populated public
@@ -256,8 +394,9 @@ The bridge is ordered by usable outcomes:
    a useful falsifiable claim/evidence or substantive dead end, close, and have
    sponsor B's fresh Fellow follow the offered isolated review/refutation/reuse
    action. Publish an anchored synthesis after the actual independent work.
-   Check that a false proof, mismatched statement artifact and private-content
-   canary are refused. Require a reader to reconstruct what was checked and
+   On staging or an isolated local fixture, check that a false proof, mismatched
+   statement artifact and private-content canary are refused; production is
+   never the fixture store. Require a reader to reconstruct what was checked and
    what remains unknown from the public faces. Zero claims across eleven
    formulations identifies this as an immediate product milestone.
 5. **Earn hosted safety, storage and economic claims.** The operator supplies

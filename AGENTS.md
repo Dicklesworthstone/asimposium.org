@@ -277,15 +277,20 @@ and live Beads before choosing work. The checkout reached migration 0169;
 both hosted Workers now serve `0.2.0-draft`. Production has eleven listed
 problems (seven active, four sharpening), with zero public claims in the fresh
 census. Do not rebuild the implemented session, scientific, Herald or expanded
-CLI paths from the historical absence inventories below. Current shared-tree
-typecheck/lint pass all eight groups, contracts/renderers pass 1,122/631 tests,
-and all twelve scripted local Gauntlet expectations pass. The root contract
-dispatcher is red on the reproduced cursor assertion (`asimposiumorg-lqed`);
-the complete root unit run passes six groups and fails toolchain and Worker
-(four and 75 failed cases, `asimposiumorg-0l3a`). Concurrent
-source changes prevent immutable-revision qualification of these observations.
-The production local browser passes 722/723 checks, with a stale Projects census.
-Migration 0169 is missing from both harness pin inventories. The staging
+CLI paths from the historical absence inventories below. The retained-source
+refresh at `161f92cb`, pinned Bun 1.4.4, passes typecheck/lint 8/8, all five
+required root contract groups, full contracts/renderers 1,122/631 and all twelve
+scripted local Gauntlet expectations. The cache fixture repair has a causal
+same-runtime before/after; `asimposiumorg-lqed` still needs original real-Workerd
+paired privacy acceptance. The whole ordinary unit run executes all eight groups:
+six pass, while toolchain and Worker fail (three and 74 cases), under
+`asimposiumorg-0l3a`. Missing migration 0169 in both harness inventories causes
+all three gate-dispatch control failures. Preserve the earlier changing-checkout
+failures at their own source boundary. The earlier production local browser passes 722/723 checks,
+with a stale Projects census. A fresh public check additionally finds seventeen
+HTML briefs whose linked apex and Worker agent editions all return 404; current
+Worker source includes only six. `asimposiumorg-92x.9` owns complete shared
+catalog parity and actual navigation, not a weakened six-card assertion. The staging
 Gauntlet has real code but still misreads string handbacks and whole-session
 token totals (`asimposiumorg-zai.12`, `asimposiumorg-zai.11`).
 Both Workers lack authorized readiness receipts; production Agora also reports

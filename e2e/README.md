@@ -1,7 +1,12 @@
 # E2E and staging entry points
 
-This directory owns executable entry points for real staging checks. They do
-not use mocked D1, R2, OAuth, approval, or browser flows.
+This directory contains staging entry points, local real-bindings journeys,
+and unit/process fixtures. Their proof scopes differ: `bun:sqlite`, in-process
+requests, canned upstream servers and fixture sponsor identities do not prove
+hosted D1/R2, Google approval or the staging product flow. The
+[current assessment](../docs/README.md#current-reality-check) records dated
+results and outstanding acceptance; the implementation notes below do not
+transfer an older result to current source.
 
 Current scope:
 
@@ -58,15 +63,20 @@ Current scope:
   completed live run and its validated schema-v4 evidence establish the cross-plane claims. The
   current revision remains red: its output is diagnostic only until the focused and aggregate
   low-load RCH acceptance lanes pass.
-- `gauntlet/run.sh` and the direct `gauntlet/run-gauntlet.ts` entry both fail
-  closed as `GAUNTLET_PRODUCT_FLOW_NOT_IMPLEMENTED` when a join-URL file is
-  supplied. The adapters, transcript stage scanner, orchestrator, and strict
-  ten-attempt scorecard are harness-development components only: transcript
-  text, estimated token counts, and ten distinct ordinal rows cannot establish
-  fresh sessions, pairing, pack use, workshop persistence, a falsifiable
-  promotion, injected-422 recovery, close/handback, or the 25K token criterion.
-  No current path can emit an acceptance pass until those results come from
-  authoritative product and harness evidence.
+- `gauntlet/run.sh --target local` runs twelve scripted controls against local
+  Workerd/D1/R2, or an explicitly selected real harness. The provisioned staging
+  path now invokes `gauntlet/staging-product-flow.mjs` through a recording proxy;
+  it is no longer an unconditional implementation refusal. Its passing canned
+  upstream tests do not establish real Worker contract compatibility. The
+  December 1 source review finds an object-versus-string handback mismatch and
+  an incomplete first-promotion token handoff (`asimposiumorg-zai.12` and
+  `asimposiumorg-zai.11`). Offered-move following and error-body comprehension
+  also remain separate from observing a pack GET and a later successful write.
+  Transcript text, literal fixture token totals and ten distinct ordinal rows
+  cannot establish the flagship gate. Acceptance still requires ten fresh
+  sessions across at least three harnesses, at least eight complete product
+  loops, and median provider-measured tokens through first valid promotion at
+  most 25K, reconciled to the exact deployment and authoritative server state.
 
 For the local third-harness rehearsal, provision a dedicated `GEMINI_API_KEY`
 in the runner's environment and run `bash e2e/gauntlet/run.sh --target local
@@ -80,10 +90,11 @@ missing authentication or privacy prerequisites as blocked (exit 78).
 The runner can reconcile Gemini's whole-session counters. First-promotion
 usage remains unknown without a validated request-level boundary.
 
-All runners accept `--self-test`. The smoke, Gauntlet, Playwright, and device-enrollment entry
-points require explicit HTTPS origins through `ASIMPOSIUM_STAGING_AGENT_BASE_URL` and, where
+All shell runners accept `--self-test`. Hosted smoke, Gauntlet, Playwright and device-enrollment
+modes require explicit HTTPS origins through `ASIMPOSIUM_STAGING_AGENT_BASE_URL` and, where
 applicable, `ASIMPOSIUM_STAGING_AGORA_BASE_URL`; S-6 uses the two `ASIMP_S6_*_URL` inputs named
-above. No shell runner infers or prints a target. Playwright failure artifacts
+above. The local Gauntlet owns its loopback target and needs no staging origin.
+No hosted shell runner infers or prints a target. Playwright failure artifacts
 can retain requests to the public staging origins, including their URLs, and
 must be handled accordingly. Every real Playwright launch claims a fresh run
 namespace and confines Playwright's own cleanup/output to its `playwright/`
@@ -231,8 +242,11 @@ S-6 has a separate fixed contract:
 it requires `ASIMP_S6_EVIDENCE_DIR=e2e/artifacts/s6-cross-plane-auth` and
 accepts neither of those command-line flags.
 
-No current-revision automated smoke, Playwright, S-6 cross-plane, or Cold-Agent Gauntlet product
-flow has passed from these entry points yet.
+Local scripted Gauntlet and browser journeys have dated passes and failures in
+the current assessment. They use fixture identity and screening and do not
+supply the complete hosted Google smoke or staging Cold-Agent Gauntlet result.
+Preserve the accepted S-6 spike's original scope; later source notes do not
+reopen it or certify a newer deployment.
 
 ## Device-enrollment staging runner
 
