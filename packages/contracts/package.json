@@ -38,7 +38,8 @@
     "./public-schemas": "./src/public-schemas.ts",
     "./workshop-directory": "./src/workshop-directory.ts",
     "./workshop-search": "./src/workshop-search.ts",
-    "./research-lists": "./src/research-lists.ts"
+    "./research-lists": "./src/research-lists.ts",
+    "./research-projects": "./src/research-projects.ts"
   },
   "scripts": {
     "generate": "bun run src/generate.ts",

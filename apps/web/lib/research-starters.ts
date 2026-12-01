@@ -1,5 +1,6 @@
+import { researchProjects } from "@asimposium/protocol/research-projects";
 import { researchStarters } from "@asimposium/protocol/research-starters";
-import type { ProblemBriefFields } from "./problem-briefs";
+import { problemBriefFields, type ProblemBriefFields } from "./problem-briefs";
 
 export { researchStarters };
 
@@ -10,16 +11,13 @@ export function researchStarterFromQuery(id: unknown): ResearchStarter | undefin
   return researchStarters.find((project) => project.id === id);
 }
 
+/** The editor opens the same complete brief served by both public editions. */
 export function projectBriefFields(project: ResearchStarter): ProblemBriefFields {
-  return {
-    title: project.title,
-    statement: project.statement,
-    falsifier: project.falsifier,
-    motivation: `${project.summary}\n\nSource: ${project.source.label} — ${project.source.href}`,
-    scope: project.firstRun,
-    outOfScope: project.outOfScope,
-    successCriteria: project.evidence,
-    areas: project.area,
-    assignedFellowId: "",
-  };
+  const canonical = researchProjects.find(
+    (entry) => entry.id === project.id && entry.kind === "calibration",
+  );
+  if (canonical === undefined) {
+    throw new Error("Published calibration project is missing from the shared catalog");
+  }
+  return problemBriefFields(canonical.brief);
 }

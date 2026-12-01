@@ -6,7 +6,11 @@
   "description": "Original served texts (protocol, policy, capsule, llms.txt) with digests and the gates that keep them honest.",
   "exports": {
     ".": "./src/index.ts",
-    "./research-starters": "./src/research-starters.ts"
+    "./research-starters": "./src/research-starters.ts",
+    "./research-projects": "./src/research-projects.ts"
+  },
+  "dependencies": {
+    "@asimposium/contracts": "workspace:*"
   },
   "files": [
     "src",

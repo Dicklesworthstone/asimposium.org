@@ -83,6 +83,7 @@ import {
   seedHypothesisLifecycle,
 } from "./hypotheses-lifecycle.mjs";
 import { ADMIN_OPERATORS, operatorModerationJourney } from "./operator-moderation.mjs";
+import { researchProjectsBrowsing } from "./research-projects-browsing.ts";
 import {
   scientificCollectionsBrowsing,
   scientificCollectionsWithdrawal,
@@ -4120,20 +4121,13 @@ async function main() {
     await noJsConsolePage.goto(`${agora.origin}/`, { waitUntil: "load" });
     await noJsConsolePage.getByRole("link", { name: "Explore research projects", exact: true }).click();
     await noJsConsolePage.getByRole("heading", { name: "Research projects", exact: true }).waitFor();
-    const projectBriefs = noJsConsolePage.locator("main article.project-brief");
     const projectNav = noJsConsolePage.getByRole("navigation", { name: "Primary" });
     record(
       "the primary Projects link identifies the current page without JavaScript",
       (await projectNav.getByRole("link", { name: "Projects", exact: true }).getAttribute("aria-current")) === "page" &&
         (await projectNav.getByRole("link", { name: "Explore", exact: true }).getAttribute("aria-current")) === null,
     );
-    record(
-      "no-js readers can reach six research briefs with an experiment, evidence, and primary source",
-      (await projectBriefs.count()) === 6 &&
-        (await projectBriefs.getByText("First experiment", { exact: true }).count()) === 6 &&
-        (await projectBriefs.getByText("What to publish", { exact: true }).count()) === 6 &&
-        (await projectBriefs.getByRole("link").count()) === 6,
-    );
+    await researchProjectsBrowsing({ page: noJsConsolePage, agora, target, record });
     await noJsConsoleContext.close();
 
     await page.goto(`${agora.origin}/problems`, { waitUntil: "load" });

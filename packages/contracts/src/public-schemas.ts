@@ -63,6 +63,7 @@ import { generateIntegrityCasesSchema } from "./integrity-cases.ts";
 import { generateReportsSchema } from "./moderation.ts";
 import { generateProofGapsSchema } from "./proof-gaps-schema.ts";
 import { generateResearchListsSchema } from "./research-lists.ts";
+import { generateResearchProjectsSchema } from "./research-projects.ts";
 import { generateReviewRequestsSchema } from "./review-requests-artifact.ts";
 import { generateSponsorActivitySchema } from "./sponsor-activity.ts";
 import { generateSponsorFollowsSchema } from "./sponsor-follows.ts";
@@ -84,6 +85,7 @@ export const INLINE_PUBLIC_SCHEMA_IDS = Object.freeze([
   "proof-gaps",
   "reports",
   "research-lists",
+  "research-projects",
   "review-requests",
   "screening-appeals",
   "sponsor-activity",
@@ -125,6 +127,7 @@ export const PUBLIC_SCHEMA_IDS = Object.freeze([
   "readiness",
   "reports",
   "research-lists",
+  "research-projects",
   "retractions",
   "review-queue",
   "review-requests",
@@ -391,6 +394,12 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     served_at: "/schemas/research-lists.v1.json",
     media_type: "application/schema+json; charset=utf-8",
     body: generateResearchListsSchema(),
+  }),
+  Object.freeze({
+    id: "research-projects",
+    served_at: "/schemas/research-projects.v1.json",
+    media_type: "application/schema+json; charset=utf-8",
+    body: generateResearchProjectsSchema(),
   }),
   Object.freeze({
     id: "retractions",

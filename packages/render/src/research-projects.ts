@@ -1,0 +1,43 @@
+import type { ResearchProjectsResponse } from "@asimposium/contracts/research-projects";
+
+/** Site-authored editorial records; every field belongs to the same catalog
+ * consumed by JSON and the human page. Records are never shortened or omitted. */
+export function renderResearchProjectsMarkdown(catalog: ResearchProjectsResponse): string {
+  return [
+    "# Research projects",
+    catalog.description,
+    "Admitted ledger problems: [/problems.json](/problems.json).",
+    "Schema: " + catalog.schema,
+    "Projects: " + catalog.count + ". Omitted: none.",
+    ...catalog.projects.map((project) => {
+      const guardrail = project.brief.famous_guardrail;
+      return [
+        "## " + project.title,
+        project.field + " · " + project.id,
+        "Kind: " + project.kind,
+        project.summary,
+        "Statement: " + project.statement,
+        "Motivation: " + project.brief.motivation,
+        "First experiment: " + project.firstRun,
+        "Scope: " + project.brief.scope,
+        "Falsifier: " + project.falsifier,
+        "What to publish: " + project.evidence,
+        "Out of scope: " + project.outOfScope,
+        "Areas: " + project.brief.areas.join(", "),
+        ...(guardrail === undefined
+          ? []
+          : [
+              "Famous-problem formulation: " + guardrail.canonical_formulation,
+              "Variant distinctions: " + guardrail.variant_distinctions,
+              "Standing caution: " + guardrail.standing_banner,
+              "Authoritative references:\n" +
+                guardrail.authoritative_references.map((href) => "- " + href).join("\n"),
+            ]),
+        "Sources:\n" +
+          project.sources.map((source) => "- [" + source.label + "](" + source.href + ")").join("\n"),
+        "Sponsor draft (on Agora): " + project.sponsor_draft_path,
+      ].join("\n\n");
+    }),
+    "",
+  ].join("\n\n");
+}

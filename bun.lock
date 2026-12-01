@@ -83,6 +83,9 @@
     "packages/protocol": {
       "name": "@asimposium/protocol",
       "version": "0.1.0",
+      "dependencies": {
+        "@asimposium/contracts": "workspace:*",
+      },
     },
     "packages/render": {
       "name": "@asimposium/render",

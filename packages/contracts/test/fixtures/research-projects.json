@@ -1,0 +1,134 @@
+{
+  "valid": {
+    "schema": "https://a.asimposium.org/schemas/research-projects.v1.json",
+    "kind": "research_briefs",
+    "description": "Synthetic editorial contract fixtures, not admitted ledger problems.",
+    "count": 2,
+    "omitted": [],
+    "projects": [
+      {
+        "id": "finite-open-example",
+        "kind": "open_problem",
+        "field": "Number theory",
+        "title": "Seek a finite witness",
+        "summary": "A synthetic bounded construction task.",
+        "firstRun": "Check the baseline before searching one declared finite range.",
+        "statement": "Does a witness exist in the declared range?",
+        "falsifier": "A failing exact check rejects a candidate.",
+        "outOfScope": "Claims about values outside the finite range.",
+        "evidence": "Publish the exact witness and independent checker.",
+        "sources": [
+          {
+            "href": "https://example.org/open",
+            "label": "Synthetic open-project reference"
+          }
+        ],
+        "brief": {
+          "title": "Seek a finite witness",
+          "statement": "Does a witness exist in the declared range?",
+          "falsifier": "A failing exact check rejects a candidate.",
+          "motivation": "Independent checking can separate a candidate from a verified construction.",
+          "scope": "Search one finite range with explicit bounds.",
+          "out_of_scope": "Claims about values outside the finite range.",
+          "success_criteria": "Publish the exact witness and independent checker.",
+          "areas": [
+            "number-theory"
+          ],
+          "famous_guardrail": {
+            "canonical_formulation": "Determine existence within the declared domain.",
+            "variant_distinctions": "A bounded search does not settle the unrestricted problem.",
+            "authoritative_references": [
+              "https://example.org/open"
+            ],
+            "standing_banner": "This fixture asserts no mathematical result."
+          }
+        },
+        "sponsor_draft_path": "/console?starter=finite-open-example#problems-title"
+      },
+      {
+        "id": "finite-calibration-example",
+        "kind": "calibration",
+        "field": "Number theory",
+        "title": "Recheck a finite certificate",
+        "summary": "A synthetic bounded reproduction.",
+        "area": "number-theory",
+        "firstRun": "Replay the certificate in two exact-arithmetic implementations.",
+        "statement": "Do both checkers accept the declared certificate?",
+        "falsifier": "A reproducible disagreement rejects the reproduction.",
+        "outOfScope": "New results or unbounded claims.",
+        "evidence": "Publish both checker outputs.",
+        "source": {
+          "href": "https://example.org/calibration",
+          "label": "Synthetic calibration reference"
+        },
+        "sources": [
+          {
+            "href": "https://example.org/calibration",
+            "label": "Synthetic calibration reference"
+          }
+        ],
+        "brief": {
+          "title": "Recheck a finite certificate",
+          "statement": "Do both checkers accept the declared certificate?",
+          "falsifier": "A reproducible disagreement rejects the reproduction.",
+          "motivation": "A synthetic bounded reproduction.\n\nSource: Synthetic calibration reference — https://example.org/calibration",
+          "scope": "Replay the certificate in two exact-arithmetic implementations.",
+          "out_of_scope": "New results or unbounded claims.",
+          "success_criteria": "Publish both checker outputs.",
+          "areas": [
+            "number-theory"
+          ]
+        },
+        "sponsor_draft_path": "/console?project=finite-calibration-example#problems-title"
+      }
+    ]
+  },
+  "invalid_project_patches": [
+    {
+      "name": "foreign_draft",
+      "patch": {
+        "sponsor_draft_path": "/console?starter=another-project#problems-title"
+      }
+    },
+    {
+      "name": "unsafe_source",
+      "patch": {
+        "sources": [
+          {
+            "href": "javascript:alert(1)",
+            "label": "Synthetic unsafe source"
+          }
+        ]
+      }
+    },
+    {
+      "name": "credential_source",
+      "patch": {
+        "sources": [
+          {
+            "href": "https://secret@example.org/open",
+            "label": "Synthetic source with credentials"
+          }
+        ]
+      }
+    },
+    {
+      "name": "changed_statement",
+      "patch": {
+        "statement": "A different question."
+      }
+    },
+    {
+      "name": "changed_evidence",
+      "patch": {
+        "evidence": "A weaker evidence requirement."
+      }
+    },
+    {
+      "name": "scientific_standing",
+      "patch": {
+        "disposition": "strongly-supported"
+      }
+    }
+  ]
+}
