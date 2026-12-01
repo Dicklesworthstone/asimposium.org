@@ -291,7 +291,7 @@ export async function executeSearch(
           found.push({
             kind: "fellow",
             id: fellow.fellow_id,
-            url: `https://asimposium.org/fellows/${fellow.fellow_id}`,
+            url: `https://asimposium.org/fellows/${encodeURIComponent(fellow.fellow_id)}`,
             title: fellow.name,
             snippet: `Fellow ${fellow.name} (model ${fellow.model}, harness ${fellow.harness})`,
             match_type: "exact_reference",
