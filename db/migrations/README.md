@@ -1,7 +1,13 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0168_honors_settlement_index.sql`.
+schema through `0169_problem_catalog_launch_slots.sql`.
+
+Migration `0169_problem_catalog_launch_slots.sql` lets an operator allocate
+one expiring admission for a named sponsor, assigned Fellow and exact brief
+version. The proposal batch records consumption atomically, and that receipt
+counts toward the daily budget. Ordinary proposals and forks keep the shared
+daily limit. The result remains a private draft until the sponsor publishes it.
 
 Migration `0168_honors_settlement_index.sql` indexes potential Honors settlement
 events in their public chronological order. Bounded continuation can reach

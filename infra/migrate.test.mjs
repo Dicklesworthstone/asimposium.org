@@ -2749,6 +2749,19 @@ const cases = [
         [],
       );
       assert.deepEqual(describeDestructiveStatements(CREATE_A), []);
+      assert.deepEqual(
+        describeDestructiveStatements(
+          "CREATE TRIGGER t AFTER UPDATE OF x ON a BEGIN " +
+            "INSERT INTO b (id, x) VALUES (NEW.id, NEW.x) ON CONFLICT (id) DO UPDATE SET x = NEW.x; END;",
+        ),
+        [],
+      );
+      for (const sql of [
+        "CREATE TRIGGER t AFTER UPDATE OF x ON a BEGIN UPDATE b SET x = NEW.x; END;",
+        "WITH source AS (SELECT 1 AS x) UPDATE b SET x = source.x FROM source;",
+      ]) {
+        assert.deepEqual(describeDestructiveStatements(sql), ["UPDATE without WHERE"]);
+      }
     },
   },
   {

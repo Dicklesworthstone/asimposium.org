@@ -450,7 +450,11 @@ const DESTRUCTIVE_RULES = [
   [/\bREPLACE\s+INTO\b/i, "REPLACE INTO"],
   [/\bINSERT\s+OR\s+REPLACE\b/i, "INSERT OR REPLACE"],
   [/\bDELETE\s+FROM\b(?![\s\S]*\bWHERE\b)/i, "DELETE without WHERE"],
-  [/\bUPDATE\b[\s\S]*\bSET\b(?![\s\S]*\bWHERE\b)/i, "UPDATE without WHERE"],
+  // UPSERT updates one conflicting row. Trigger event clauses are not writes.
+  [
+    /(?<!\bDO )(?<!\bBEFORE )(?<!\bAFTER )(?<!\bINSTEAD OF )\bUPDATE\b[\s\S]*\bSET\b(?![\s\S]*\bWHERE\b)/i,
+    "UPDATE without WHERE",
+  ],
 ];
 
 /** An explicit, reviewable opt-in that must appear as a real comment. */

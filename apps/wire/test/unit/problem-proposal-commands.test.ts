@@ -431,6 +431,90 @@ test("a concurrent final-slot winner rolls back the losing proposal and leaves i
   expect(f.sql.query("PRAGMA foreign_key_check").all()).toEqual([]);
 });
 
+test("a launch slot adds exactly one private draft for the assigned sponsor and pinned brief version", async () => {
+  const f = await fixture();
+  const brief = await saveBrief(f);
+  const now = Date.now();
+  const sponsor = f.principal.sponsorId;
+  const addAdmission = f.sql.query("INSERT INTO problem_creation_admissions VALUES(?, ?, ?)");
+  addAdmission.run("P-CATALOG-EXISTING1", sponsor, now - 2);
+  addAdmission.run("P-CATALOG-EXISTING2", sponsor, now - 1);
+  const insertSlot = f.sql.query(`INSERT INTO problem_catalog_launch_slots
+    (brief_id, brief_version, sponsor_id, fellow_id, expires_at) VALUES (?, ?, ?, ?, ?)`);
+  insertSlot.run(brief.id, brief.version, sponsor, f.binding.fellowId, now - 1);
+  const pinned = { ...formulation, brief_id: brief.id, expected_brief_version: brief.version };
+  expect((await f.propose(pinned, "catalog-expired")).status).toBe(429);
+  expect(drafts(f)).toEqual([]);
+  const prolong = f.sql.query(
+    "UPDATE problem_catalog_launch_slots SET expires_at=? WHERE brief_id=?",
+  );
+  prolong.run(now + 60_000, brief.id);
+  expect((await f.propose(formulation, "catalog-no-brief")).status).toBe(429);
+
+  const receipts = await Promise.all([
+    f.propose(pinned, "catalog-slot"),
+    f.propose(pinned, "catalog-slot"),
+  ]);
+  expect(receipts.map((r) => r.status)).toEqual([201, 201]);
+  const [first, second] = await Promise.all(
+    receipts.map(async (r) => ProposeProblemResponseSchema.parse(await r.json())),
+  );
+  expect(first).toEqual(second);
+  if (first === undefined) throw new Error("Missing launch proposal receipt.");
+  expect(drafts(f)).toEqual([{ id: first.problem.id }]);
+  expect(first.problem.status).toBe("private-draft");
+  expect(f.sql.query("SELECT id FROM events WHERE problem_id = ?").all(first.problem.id)).toEqual(
+    [],
+  );
+  expect(f.sql.query("SELECT admitted_problem_id FROM problem_catalog_launch_slots").all()).toEqual(
+    [{ admitted_problem_id: first.problem.id }],
+  );
+  expect(await getProblemCreationBudget(f.baseDb, sponsor)).toMatchObject({
+    limit: 2,
+    remaining: 0,
+  });
+  expect(f.sql.query("SELECT COUNT(*) AS n FROM problem_creation_admissions").get()).toEqual({
+    n: 2,
+  });
+  expect(() => addAdmission.run("P-CATALOG-ORDINARY-TOO-EARLY", sponsor, now + 86_399_998)).toThrow(
+    "PROBLEM_CREATION_RATE_LIMITED",
+  );
+  expect((await f.propose(pinned, "catalog-reuse")).status).toBe(404);
+});
+
+test("a reassignment during the proposal batch cannot spend the launch slot", async () => {
+  const f = await fixture();
+  const brief = await saveBrief(f);
+  const now = Date.now();
+  const sponsor = f.principal.sponsorId;
+  const addAdmission = f.sql.query("INSERT INTO problem_creation_admissions VALUES(?, ?, ?)");
+  addAdmission.run("P-CATALOG-RACE1", sponsor, now - 2);
+  addAdmission.run("P-CATALOG-RACE2", sponsor, now - 1);
+  f.sql
+    .query(`INSERT INTO problem_catalog_launch_slots
+    (brief_id, brief_version, sponsor_id, fellow_id, expires_at) VALUES (?, ?, ?, ?, ?)`)
+    .run(brief.id, brief.version, sponsor, f.binding.fellowId, now + 60_000);
+  f.beforeCommit(async () => {
+    f.sql
+      .query(`UPDATE sponsor_problem_briefs
+      SET assigned_fellow_id = NULL, version = version + 1 WHERE id = ?`)
+      .run(brief.id);
+  });
+  const reply = await f.propose(
+    { ...formulation, brief_id: brief.id, expected_brief_version: brief.version },
+    "catalog-changed-in-flight",
+  );
+  expect(reply.status).toBe(409);
+  expect(await reply.json()).toMatchObject({ code: "BRIEF_VERSION_CONFLICT" });
+  expect(drafts(f)).toEqual([]);
+  expect(
+    f.sql.query("SELECT admitted_problem_id, admitted_at FROM problem_catalog_launch_slots").all(),
+  ).toEqual([{ admitted_problem_id: null, admitted_at: null }]);
+  expect(f.sql.query("SELECT COUNT(*) AS n FROM problem_creation_admissions").get()).toEqual({
+    n: 2,
+  });
+});
+
 test("rolling capacity recovers exactly at expiry and backwards clocks remain conservative", async () => {
   const f = await fixture();
   const now = Date.now();

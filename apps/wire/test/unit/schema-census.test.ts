@@ -82,6 +82,7 @@ const CENSUS_TABLES = [
   "problem_follows",
   "screening_publications",
   "problem_creation_admissions",
+  "problem_catalog_launch_slots",
   "sponsor_problem_hide_receipts",
   "protocol_conflicts",
   "artifact_uploads",
@@ -108,6 +109,7 @@ const CENSUS_TRIGGERS = [
   "enrollment_credentials_no_delete",
   // Sponsor proposals and forks elect their two shared daily slots atomically.
   "problem_creation_admissions_capacity",
+  "problem_catalog_launch_slots_capacity",
   "sponsor_problem_hide_receipts_bound_control",
   "sponsor_problem_hide_receipts_append_only_update",
   "sponsor_problem_hide_receipts_append_only_delete",

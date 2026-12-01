@@ -406,6 +406,62 @@ await runLocalWorkerJourney(
         2,
       );
     }
+
+    const launchSponsor = "usr_problem_proposal_catalog";
+    const launchAuthor = await enroll("problem-proposal-catalog", launchSponsor);
+    const launchFellow = (await call("/v1/hello", undefined, launchAuthor)).fellow.fellow_id;
+    const launchBrief = SaveProblemBriefResponseSchema.parse(
+      await sponsorCall(
+        launchSponsor,
+        "POST",
+        BRIEFS,
+        "save-problem-brief",
+        { ...proposal, id: "brief-catalog-test", assigned_fellow_id: launchFellow },
+        201,
+        BRIEFS,
+        "catalog-brief",
+      ),
+    ).brief;
+    const launchBody = {
+      ...proposal,
+      statement: "Every finite forest with k components and n vertices has n minus k edges.",
+      brief_id: launchBrief.id,
+      expected_brief_version: launchBrief.version,
+    };
+    const now = Date.now();
+    for (const pid of ["P-CATALOG-ALREADY1", "P-CATALOG-ALREADY2"]) {
+      await env.DB.prepare("INSERT INTO problem_creation_admissions VALUES (?, ?, ?)")
+        .bind(pid, launchSponsor, now)
+        .run();
+    }
+    assert.equal(
+      (await propose(launchBody, "catalog-before-allocation", 429, launchAuthor)).code,
+      "RATE_LIMITED",
+    );
+    await env.DB.prepare(`INSERT INTO problem_catalog_launch_slots
+      (brief_id, brief_version, sponsor_id, fellow_id, expires_at) VALUES (?, ?, ?, ?, ?)`)
+      .bind(launchBrief.id, launchBrief.version, launchSponsor, launchFellow, now + 60_000)
+      .run();
+    const [firstLaunch, secondLaunch] = await Promise.all([
+      propose(launchBody, "catalog-adopt", 201, launchAuthor),
+      propose(launchBody, "catalog-adopt", 201, launchAuthor),
+    ]);
+    assert.deepEqual(firstLaunch, secondLaunch);
+    assert.equal(firstLaunch.problem.status, "private-draft");
+    assert.equal(
+      (
+        await env.DB.prepare(
+          "SELECT admitted_problem_id FROM problem_catalog_launch_slots WHERE brief_id = ?",
+        )
+          .bind(launchBrief.id)
+          .first()
+      ).admitted_problem_id,
+      firstLaunch.problem.id,
+    );
+    assert.equal(
+      (await call("/v1/hello", undefined, launchAuthor)).problem_creation_budget.remaining,
+      0,
+    );
     assert.equal(await call("/cursor"), initialCursor);
 
     const receipts = await env.DB.prepare(

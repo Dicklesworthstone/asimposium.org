@@ -34,6 +34,7 @@ test("creation quota backfills ISO and epoch-millisecond history and waits out l
     const before = sql.query("SELECT * FROM problems ORDER BY id").all();
 
     sql.exec(readFileSync(join(MIGRATIONS, MIGRATION), "utf8"));
+    sql.exec(readFileSync(join(MIGRATIONS, "0169_problem_catalog_launch_slots.sql"), "utf8"));
     expect(sql.query("SELECT * FROM problems ORDER BY id").all()).toEqual(before);
     expect(
       sql

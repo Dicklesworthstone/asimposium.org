@@ -20,6 +20,7 @@ import { privateBriefResponse } from "./brief-commands.ts";
 import {
   getProblemCreationBudget,
   isProblemCreationRateLimitError,
+  prepareCatalogLaunchSlot,
   problemCreationAccountingStatements,
   problemCreationRateLimitedProblem,
 } from "./creation-quota.ts";
@@ -349,10 +350,23 @@ export async function runProblemProposalCommand(
       return (await readReceipt()) ?? duplicateProposal(matches.id);
 
     const creationBudget = await getProblemCreationBudget(db, binding.sponsorId, now);
-    if (creationBudget.remaining === 0)
-      return (await readReceipt()) ?? problemCreationRateLimitedProblem(creationBudget);
-
     const problemId = `P-${crypto.randomUUID().replace(/-/g, "").slice(0, 26).toUpperCase()}`;
+    let catalogSlot = null;
+    if (creationBudget.remaining === 0) {
+      if (request.brief_id !== undefined && request.expected_brief_version !== undefined) {
+        catalogSlot = await prepareCatalogLaunchSlot(
+          db,
+          binding.sponsorId,
+          binding.fellowId,
+          request.brief_id,
+          request.expected_brief_version,
+          problemId,
+          now,
+        );
+      }
+      if (catalogSlot === null)
+        return (await readReceipt()) ?? problemCreationRateLimitedProblem(creationBudget);
+    }
     const timestamp = new Date(now).toISOString();
     const genesis = await genesisChainDigest(problemId);
     const statements = [
@@ -377,7 +391,13 @@ export async function runProblemProposalCommand(
           timestamp,
           JSON.stringify(areas),
         ),
-      ...problemCreationAccountingStatements(db, binding.sponsorId, problemId, now),
+      ...problemCreationAccountingStatements(
+        db,
+        binding.sponsorId,
+        problemId,
+        now,
+        catalogSlot ?? undefined,
+      ),
       // NOT NULL failure aborts every effect, including the draft above, when
       // grant authority, the exact brief, or a same-sponsor duplicate changed in flight.
       db

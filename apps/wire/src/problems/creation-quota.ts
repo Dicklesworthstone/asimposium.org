@@ -30,11 +30,17 @@ export async function getProblemCreationBudget(
 ): Promise<RateLimitBudget> {
   checkedNow(now);
   const row = await db
-    .prepare(`SELECT COUNT(*) AS used,
-      (SELECT created_at FROM problem_creation_admissions
-        WHERE sponsor_id = ?1 AND created_at > ?2
+    .prepare(`WITH usage AS (
+      SELECT problem_id, created_at FROM problem_creation_admissions
+      WHERE sponsor_id = ?1 AND created_at > ?2
+      UNION ALL
+      SELECT admitted_problem_id, admitted_at FROM problem_catalog_launch_slots
+      WHERE sponsor_id = ?1 AND admitted_at > ?2
+    )
+    SELECT COUNT(*) AS used,
+      (SELECT created_at FROM usage
         ORDER BY created_at DESC, problem_id DESC LIMIT 1 OFFSET 1) AS recovery_at
-      FROM problem_creation_admissions WHERE sponsor_id = ?1 AND created_at > ?2`)
+    FROM usage`)
     .bind(sponsorId, now - PROBLEM_CREATION_WINDOW_MS)
     .first<{ used: number; recovery_at: number | null }>();
   if (
@@ -75,17 +81,58 @@ export function problemCreationAccountingStatements(
   sponsorId: string,
   problemId: string,
   now = Date.now(),
+  catalogSlot?: D1PreparedStatement,
 ): D1PreparedStatement[] {
   checkedNow(now);
   return [
+    ...(catalogSlot === undefined ? [] : [catalogSlot]),
     db
       .prepare("DELETE FROM problem_creation_admissions WHERE sponsor_id = ? AND created_at <= ?")
       .bind(sponsorId, now - PROBLEM_CREATION_WINDOW_MS),
     db
       .prepare(`INSERT INTO problem_creation_admissions (problem_id, sponsor_id, created_at)
-        SELECT id, ?, CAST(? AS INTEGER) FROM problems WHERE id = ? AND sponsor_id = ?`)
-      .bind(sponsorId, now, problemId, sponsorId),
+      SELECT id, ?, CAST(? AS INTEGER) FROM problems WHERE id = ? AND sponsor_id = ?
+      AND NOT EXISTS (SELECT 1 FROM problem_catalog_launch_slots
+        WHERE admitted_problem_id = ? AND sponsor_id = ? AND admitted_at = ?)`)
+      .bind(sponsorId, now, problemId, sponsorId, problemId, sponsorId, now),
   ];
+}
+
+/** Prepare an operator-allocated slot for a single assigned brief version.
+ * The read allows an early 429. The batch update and admission trigger elect
+ * the actual winner. Callers must run this prepared update before accounting
+ * in the same atomic batch that creates the draft.
+ */
+export async function prepareCatalogLaunchSlot(
+  db: D1Database,
+  sponsorId: string,
+  fellowId: string,
+  briefId: string,
+  briefVersion: number,
+  problemId: string,
+  now: number,
+): Promise<D1PreparedStatement | null> {
+  checkedNow(now);
+  const eligible = `brief_id = ? AND brief_version = ? AND sponsor_id = ?
+    AND fellow_id = ? AND expires_at > ? AND admitted_problem_id IS NULL
+    AND EXISTS (SELECT 1 FROM sponsor_problem_briefs b
+      WHERE b.id = problem_catalog_launch_slots.brief_id
+        AND b.version = problem_catalog_launch_slots.brief_version
+        AND b.sponsor_id = problem_catalog_launch_slots.sponsor_id
+        AND b.assigned_fellow_id = problem_catalog_launch_slots.fellow_id
+        AND b.status = 'active')`;
+  const scope = [briefId, briefVersion, sponsorId, fellowId, now] as const;
+  const available = await db
+    .prepare(`SELECT 1 FROM problem_catalog_launch_slots WHERE ${eligible}`)
+    .bind(...scope)
+    .first();
+  if (available === null) return null;
+  return db
+    .prepare(`UPDATE problem_catalog_launch_slots SET admitted_problem_id = ?, admitted_at = ?
+      WHERE ${eligible}
+        AND EXISTS (SELECT 1 FROM problems
+          WHERE id = ? AND sponsor_id = ? AND created_by_fellow_id = ? AND status = 'private-draft')`)
+    .bind(problemId, now, ...scope, problemId, sponsorId, fellowId);
 }
 
 export function isProblemCreationRateLimitError(error: unknown): boolean {
