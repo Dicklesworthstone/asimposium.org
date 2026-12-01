@@ -170,12 +170,19 @@ describe("reported paths", () => {
 });
 
 describe("write-path exemptions", () => {
-  test("only OAuth and the exact body-only private read/ticket proxies are exempted", () => {
+  test("only OAuth and the exact private read/ticket/unsubscribe relays are exempted", () => {
     expect([...WRITE_PATH_EXEMPTIONS.keys()]).toEqual([
       "app/api/auth/[...nextauth]/route.ts",
       "app/console/account/export/route.ts",
       "app/console/workshop/[fellow]/[problem]/room-ticket/route.ts",
+      "app/console/email-preferences/unsubscribe/one-click/route.ts",
     ]);
+    const oneClick = "app/console/email-preferences/unsubscribe/one-click/route.ts";
+    expect(WRITE_PATH_EXEMPTIONS.get(oneClick)).toContain("never reaches D1");
+    expect(permitsRouteWrite(oneClick, "POST")).toBe(true);
+    for (const method of ["PUT", "PATCH", "DELETE"]) {
+      expect(permitsRouteWrite(oneClick, method)).toBe(false);
+    }
     const reason = WRITE_PATH_EXEMPTIONS.get("app/api/auth/[...nextauth]/route.ts");
     expect(reason).toContain("session cookie");
     expect(reason).toContain("never reaches D1");

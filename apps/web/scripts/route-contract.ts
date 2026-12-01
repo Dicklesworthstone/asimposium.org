@@ -135,13 +135,18 @@ export const WRITE_PATH_EXEMPTIONS: ReadonlyMap<string, string> = new Map([
     "app/console/workshop/[fellow]/[problem]/room-ticket/route.ts",
     "Authenticated same-origin workshop room-ticket relay. POST calls the signed Worker room-ticket minter on a.asimposium.org so the host-only session cookie never crosses the plane; Agora never reaches D1 or mutates Krater (Fable §11.1, §14.1).",
   ],
+  [
+    "app/console/email-preferences/unsubscribe/one-click/route.ts",
+    "RFC 8058 one-click digest unsubscribe relay. A mail provider's cookieless POST to the Stoa-signed unsubscribe link carries no server action, so proxy.ts routes it here; the handler forwards ref/sig to the Worker's public signed POST /v1/email/unsubscribe exactly as the page's server action does. Agora never reaches D1 or mutates Krater.",
+  ],
 ]);
 
 export function permitsRouteWrite(relative: string, method: string): boolean {
   if (!WRITE_PATH_EXEMPTIONS.has(relative)) return false;
   if (
     relative === "app/console/account/export/route.ts" ||
-    relative === "app/console/workshop/[fellow]/[problem]/room-ticket/route.ts"
+    relative === "app/console/workshop/[fellow]/[problem]/room-ticket/route.ts" ||
+    relative === "app/console/email-preferences/unsubscribe/one-click/route.ts"
   ) {
     return method === "POST";
   }
