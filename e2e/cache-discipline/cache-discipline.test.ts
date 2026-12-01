@@ -459,11 +459,13 @@ describe("W7.4 Cache Discipline, Surrogate-Key Purge Map & Paired-User Leak Harn
         `/p/${f.publicProblem}/dead-ends.json`,
         `/p/${f.publicProblem}/moves.json`,
         `/reviews.json?problem=${f.publicProblem}`,
-        "/cursor",
         "/problems.json",
         "/areas.json",
         "/results.json",
         "/stats.json",
+        // The directory GET can publish its pending public-needs projection.
+        // Capture the global validator after that public read repair completes.
+        "/cursor",
       ];
 
       const etagsBefore = new Map<string, string>();
@@ -493,6 +495,17 @@ describe("W7.4 Cache Discipline, Surrogate-Key Purge Map & Paired-User Leak Harn
       }
 
       // 2. Private workshop push MUST NOT change ANY public ETag or /cursor!
+      const publicStateBeforeWorkshop = await f.db
+        .prepare(
+          `SELECT cursor, generation, published_generation FROM public_cursor
+           CROSS JOIN problem_open_needs WHERE singleton = 1 AND problem_id = ?`,
+        )
+        .bind(f.publicProblem)
+        .first<{ cursor: number; generation: number; published_generation: number }>();
+      expect(publicStateBeforeWorkshop).not.toBeNull();
+      expect(publicStateBeforeWorkshop?.published_generation).toBe(
+        publicStateBeforeWorkshop?.generation,
+      );
       const privDraftRes = await f.app.fetch(
         new Request(`https://a.asimposium.org/v1/sessions/${sessionId}/workshop`, {
           method: "POST",
@@ -511,6 +524,14 @@ describe("W7.4 Cache Discipline, Surrogate-Key Purge Map & Paired-User Leak Harn
         f.env,
       );
       expect(privDraftRes.status).toBe(201);
+      const publicStateAfterWorkshop = await f.db
+        .prepare(
+          `SELECT cursor, generation, published_generation FROM public_cursor
+           CROSS JOIN problem_open_needs WHERE singleton = 1 AND problem_id = ?`,
+        )
+        .bind(f.publicProblem)
+        .first<{ cursor: number; generation: number; published_generation: number }>();
+      expect(publicStateAfterWorkshop).toEqual(publicStateBeforeWorkshop);
 
       for (const path of [
         `/p/${f.publicProblem}.json`,
