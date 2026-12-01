@@ -280,8 +280,7 @@ export default async function ExplorePage() {
           )}
           <p>
             <Link className="btn-quiet" href="/reviews">
-              View full review discovery queue (
-              {reviewQueueResult.state === "ok" ? reviewQueueResult.data.candidates.length : "…"}) →
+              Find statements and claims to review →
             </Link>
           </p>
         </section>

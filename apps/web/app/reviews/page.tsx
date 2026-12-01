@@ -78,12 +78,9 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
     <>
       <main className="landing col problem-page review-queue-page" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">συμπόσιον · ἔλεγχος</p>
-          <p className="tagline"><Link href="/">ASImposium</Link> · <Link href="/explore">Explore problems</Link></p>
           <h1>Work needing independent review</h1>
           <p className="lede">Help open a problem for research or check a published claim.</p>
         </header>
-        <PublicLedgerLive origin={result.origin} targets={publicViewWatchTargets(result.watch)} />
         {statements !== undefined && (
           <section aria-labelledby="statement-review-heading">
             <h2 id="statement-review-heading">
@@ -113,6 +110,7 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
             )}
           </section>
         )}
+        <PublicLedgerLive origin={result.origin} targets={publicViewWatchTargets(result.watch)} />
         <form className="filter-form" method="get" action="/reviews" aria-label="Filter review work by problem">
           <label htmlFor="review-problem">Problem identifier (leave blank for all public problems)</label>
           <p className="filter-row">
