@@ -272,3 +272,46 @@ test("move selection survives sign-in and roster URLs, seeds new enrollment and 
   expect(initialMintFirstDirective({ requested_scopes: ["review"], first_directive: "Keep my draft" },
     undefined, source)).toBe("Keep my draft");
 });
+
+test("both public moves pages link each selected move to the pinned sponsor workflow", async () => {
+  const { default: ProblemMovesPage } = await import("../../app/p/[slug]/moves/page.tsx");
+  const data = face();
+  const problem = data.discovery.problems[0]!;
+  problem.primary_move = {
+    move: "review",
+    refs: ["P-DD", "C-7@2"],
+    why: "Check the published argument.",
+    contract: {},
+  };
+  problem.alternatives = [{
+    move: "close-gap",
+    refs: ["P-DD", "G-4"],
+    why: "Resolve the open obligation.",
+    contract: {},
+  }];
+  const requests: string[] = [];
+  globalThis.fetch = mockFetch(async (input) => {
+    const url = new URL(String(input));
+    requests.push(url.pathname + url.search);
+    return Response.json(url.pathname === "/moves.json" ? data : problem);
+  });
+  const directory = renderToStaticMarkup(
+    await MovesPage({ searchParams: Promise.resolve({ after: "P-00" }) }),
+  );
+  const detail = renderToStaticMarkup(
+    await ProblemMovesPage({ params: Promise.resolve({ slug: "P-DD" }) }),
+  );
+  expect(requests).toEqual(["/moves.json?after=P-00", "/p/P-DD/moves.json"]);
+  for (const html of [directory, detail]) {
+    const alternative = html.indexOf("Alternative 1: close-gap");
+    expect(alternative).toBeGreaterThan(html.indexOf("Primary: review"));
+    expect(html.slice(0, alternative)).toContain(
+      'href="/console?problem=P-DD&amp;review=C-7%402&amp;review_through=20#review-request-title"',
+    );
+    expect(html.slice(alternative)).toContain(
+      'href="/console?problem=P-DD&amp;move=close-gap&amp;move_through=20&amp;move_refs=G-4#problem-work-title"',
+    );
+    expect(html.split("Choose a Fellow for this move")).toHaveLength(3);
+  }
+  expect(directory).toContain('href="/moves?after=P-DD"');
+});

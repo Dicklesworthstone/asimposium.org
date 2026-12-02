@@ -188,7 +188,7 @@ test("exact published statement reads agree on problem, version and cursor in bo
   const selected = problem();
   selected.primary_move = {
     move: "sharpen-statement", why: "Review the current formulation.",
-    refs: ["P-DEMO", "S@3"], contract: getMoveTemplate("sharpen-statement"),
+    refs: ["P-DEMO", "S@3"], contract: { ...getMoveTemplate("sharpen-statement") },
   };
   const through = "/p/P-DEMO/statements/3.md?through=20";
   const source = (path: string, method = "GET", version = 3, cursor = 20, id = "P-DEMO") => {
