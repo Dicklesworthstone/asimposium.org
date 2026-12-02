@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { once } from "node:events";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import {
   SessionCloseRequestSchema,
   WorkshopPushRequestSchema,
@@ -410,6 +410,39 @@ async function scriptedAgentLoop(
 }
 
 describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
+  test("malformed request targets are refused without crashing or reflecting a secret", async () => {
+    const server = await startLoopbackStagingServer();
+    const secret = "v1.private-malformed-target";
+    const proxy = await startStagingRecordingProxy({ upstreamOrigin: server.origin, enrollmentSecret: secret });
+    try {
+      const malformed = await new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+        const req = httpRequest(proxy.origin, {
+          path: `http://[${secret}`,
+          headers: { "user-agent": "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)" },
+        }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk) => chunks.push(chunk));
+          res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") }));
+          res.on("error", reject);
+        });
+        req.on("error", reject);
+        req.end();
+      });
+      expect(malformed.status).toBe(400);
+      expect(malformed.body).not.toContain(secret);
+      const valid = await fetch(`${proxy.origin}/join/ASIMP-EN-health`, {
+        headers: { "user-agent": "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)" },
+      });
+      expect(valid.status).toBe(200);
+      await valid.text();
+      expect(proxy.snapshot().secretSeenInPaths).toBe(true);
+      expect(JSON.stringify(proxy.snapshot())).not.toContain(secret);
+    } finally {
+      await proxy.close();
+      await server.close();
+    }
+  });
+
   test("transport remapping changes only authored envelope actions, preserving schemas and nested work products", async () => {
     const upstream = createServer((req, res) => {
       const origin = `http://${req.headers.host}`;

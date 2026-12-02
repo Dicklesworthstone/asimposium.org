@@ -289,7 +289,15 @@ export async function startStagingRecordingProxy({
     if (enrollmentSecret && rawUrl.includes(enrollmentSecret)) {
       secretSeenInPaths = true;
     }
-    const url = new URL(rawUrl, upstreamOrigin);
+    let url;
+    try {
+      url = new URL(rawUrl, upstreamOrigin);
+    } catch {
+      // URL exceptions include the input, which may contain a misplaced secret.
+      res.writeHead(400, { "content-type": "text/plain" });
+      res.end("staging proxy requires a valid request target");
+      return;
+    }
     if (url.origin !== upstreamOrigin || url.username || url.password) {
       res.writeHead(400, { "content-type": "text/plain" });
       res.end("staging proxy accepts only its configured upstream");
