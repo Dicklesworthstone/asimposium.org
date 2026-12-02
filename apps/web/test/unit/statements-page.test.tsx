@@ -7,6 +7,7 @@ import {
   type StatementResponse,
 } from "@asimposium/contracts/statements";
 import { renderToStaticMarkup } from "react-dom/server";
+import { formulationDiff } from "../../lib/formulation-diff";
 
 mock.module("server-only", () => ({}));
 const { stoaFetchStatementHistory, stoaFetchStatementVersion } = await import(
@@ -247,6 +248,9 @@ test("compare nonconsecutive formulations at one cut with complete changed field
   ]);
   expect(html).toContain("Compare S@3 with S@5");
   expect(html).toContain("5 formulation fields changed");
+  expect(html).toContain("Inspect changes in the Markdown and LaTeX source");
+  expect(html).toContain('<del><span class="sr-only">Removed: </span>3</del>');
+  expect(html).toContain('<ins><span class="sr-only">Added: </span>5</ins>');
   expect(html).toContain("This field was not recorded in this formulation.");
   expect(html).toContain("END-OF-CRITERIA");
   expect(html).toContain("Unchanged formulation fields: Statement, Motivation");
@@ -255,6 +259,24 @@ test("compare nonconsecutive formulations at one cut with complete changed field
   expect(html).toContain('href="/p/P-DEMO/history/compare?from=3&amp;to=5&amp;through=40"');
   expect(html).toContain('href="/p/P-DEMO/statements/3?through=40"');
   expect(html).toContain('href="/p/P-DEMO/statements/5?through=40"');
+});
+
+test("source comparison pinpoints symbols and preserves both complete authored texts", () => {
+  const before = "For α > 1, there exists n.\n\n";
+  const after = "For α ≥ 1, there exists m.\n\n";
+  const diff = formulationDiff(before, after);
+  expect(diff.grouped).toBe(false);
+  expect(diff.spans.filter(({ kind }) => kind === "removed").map(({ text }) => text)).toEqual([">", "n"]);
+  expect(diff.spans.filter(({ kind }) => kind === "added").map(({ text }) => text)).toEqual(["≥", "m"]);
+  for (const [left, right] of [
+    [before, after], ["", "added"], ["removed", ""], ["  ", "\n"], ["keep", "keep"],
+    [("x + ").repeat(1500), ("y - ").repeat(1500)],
+  ] as const) {
+    const { spans, grouped } = formulationDiff(left, right);
+    expect(spans.filter(({ kind }) => kind !== "added").map(({ text }) => text).join("")).toBe(left);
+    expect(spans.filter(({ kind }) => kind !== "removed").map(({ text }) => text).join("")).toBe(right);
+    expect(grouped).toBe(left.length > 5000);
+  }
 });
 
 test("comparison refuses ambiguous or reversed selectors before fetching", async () => {

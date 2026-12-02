@@ -10,6 +10,7 @@ import { ScientificBody } from "@/components/scientific-body";
 import { ScreeningNotice } from "@/components/screening-notice";
 import { StatementComparisonForm } from "@/components/statement-comparison-form";
 import { FORMULATION_FIELDS } from "@/components/statement-version";
+import { formulationDiff } from "@/lib/formulation-diff";
 import { stoaFetchStatementVersion } from "@/lib/public-statements";
 
 export const metadata = {
@@ -21,6 +22,24 @@ const comparisonQuery = StatementVersionQuerySchema.extend({
   from: StatementVersionSelectorSchema,
   to: StatementVersionSelectorSchema,
 }).refine(({ from, to }) => from < to);
+
+function SourceChanges({ before, after }: { readonly before: string; readonly after: string }) {
+  const { spans, grouped } = formulationDiff(before, after);
+  return (
+    <details>
+      <summary>Inspect changes in the Markdown and LaTeX source</summary>
+      <p className="quiet">Removed wording is struck through. Added wording is underlined.</p>
+      {grouped && <p className="quiet">The differing passage is shown as one replacement, including any matching wording inside it.</p>}
+      <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} data-untrusted="true">
+        <code>{spans.map(({ kind, text }, index) => kind === "removed"
+          ? <del key={index}><span className="sr-only">Removed: </span>{text}</del>
+          : kind === "added"
+            ? <ins key={index}><span className="sr-only">Added: </span>{text}</ins>
+            : text)}</code>
+      </pre>
+    </details>
+  );
+}
 
 export default async function StatementComparisonPage({ params, searchParams }: {
   readonly params: Promise<{ readonly slug: string }>;
@@ -86,6 +105,8 @@ export default async function StatementComparisonPage({ params, searchParams }: 
       {changed.map(([field, label]) => (
         <section key={field} className="claim-card" aria-labelledby={`comparison-${field}`}>
           <h2 id={`comparison-${field}`}>{label}</h2>
+          {before[field] !== undefined && after[field] !== undefined &&
+            <SourceChanges before={before[field]} after={after[field]} />}
           {([before, after] as const).map((version) => {
             const value = version[field];
             return <div key={version.version}>
