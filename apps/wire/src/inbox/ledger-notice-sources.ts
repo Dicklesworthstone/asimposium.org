@@ -1,4 +1,9 @@
-import { type SponsorInboxSourceRef, SponsorInboxSourceRefSchema } from "@asimposium/contracts";
+import {
+  type InboxItem,
+  InboxItemSchema,
+  type SponsorInboxSourceRef,
+  SponsorInboxSourceRefSchema,
+} from "@asimposium/contracts";
 import { eventContentHiddenSql } from "../krater/public-content.ts";
 import { ledgerNoticeActions } from "./ledger-notice-actions.ts";
 
@@ -8,10 +13,40 @@ export interface LedgerNoticeSources {
   source_answer_reference: string | null;
 }
 
+/** Select the actual revision event, independent of the current problem
+ * formulation. A revision can skip private draft versions. Never infer a
+ * source from a version mentioned in retained notice prose. */
+export function statementNoticeSourceSql(notice: string): string {
+  const payload = "CASE WHEN json_valid(c.payload_json) THEN c.payload_json ELSE '{}' END";
+  return `(SELECT json_object('version', e.object_version, 'through', e.seq)
+    FROM events e JOIN problems p ON p.id = e.problem_id
+    JOIN event_content c ON c.event_id = e.id
+    WHERE ${notice}.notice_type = 'statement_revision'
+      AND e.id = ${notice}.caused_by_event_id AND e.problem_id = ${notice}.problem_id
+      AND e.type = 'problem.statement-revised' AND e.object_kind = 'problem'
+      AND e.object_id = e.problem_id AND p.status <> 'private-draft'
+      AND e.seq BETWEEN 1 AND p.public_seq AND e.object_version BETWEEN 1 AND 9007199254740991
+      AND c.redacted_at IS NULL AND c.payload_sha256 = e.payload_sha256
+      AND json_extract(${payload}, '$.action') = 'revise-statement'
+      AND json_extract(${payload}, '$.problem.id') = e.problem_id
+      AND json_extract(${payload}, '$.problem.current_statement_version') = e.object_version
+      AND NOT ${eventContentHiddenSql("e")})`;
+}
+
+export function noticeStatementSource(
+  pin: string | null | undefined,
+): InboxItem["statement_source"] {
+  return pin == null
+    ? undefined
+    : InboxItemSchema.shape.statement_source.unwrap().parse(JSON.parse(pin));
+}
+
 /** Shared by Fellow actions and sponsor read references. The notice alias is
  * code-owned. A retained cause or matching projection is not enough: expose
  * only the exact same-problem, still-public, unwithdrawn publication. */
-export function ledgerNoticeSourceSql(notice: string): Record<keyof LedgerNoticeSources, string> {
+export function ledgerNoticeSourceSql(
+  notice: string,
+): Record<keyof LedgerNoticeSources | "source_statement_pin", string> {
   const source = `FROM events e JOIN event_content c ON c.event_id = e.id
     JOIN problems p ON p.id = e.problem_id
     WHERE ${notice}.notice_type = 'object_critique'
@@ -23,6 +58,7 @@ export function ledgerNoticeSourceSql(notice: string): Record<keyof LedgerNotice
       AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals retired WHERE retired.source_event_id = e.id)`;
   const payload = "CASE WHEN json_valid(c.payload_json) THEN c.payload_json ELSE '{}' END";
   return {
+    source_statement_pin: statementNoticeSourceSql(notice),
     source_evidence_id: `(SELECT e.object_id ${source}
       AND e.type = 'evidence.created' AND e.object_kind = 'evidence'
       AND ((json_extract(${payload}, '$.bears_on_kind') = 'claim'

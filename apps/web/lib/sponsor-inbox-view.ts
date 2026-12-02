@@ -11,6 +11,7 @@ import {
 import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
 import { citationPath, citationsListPath, PublicCitationTargetSchema } from "@asimposium/contracts/citations";
 import { ProofGapIdSchema } from "@asimposium/contracts/proof-gaps";
+import { statementVersionPath } from "@asimposium/contracts/statements";
 import { QuestionIdSchema } from "@asimposium/contracts/questions";
 import { isCanonicalSponsorId } from "./sponsor-id";
 import type { StoaCall } from "./stoa";
@@ -155,6 +156,13 @@ export function sponsorInboxNoticeLinks(
   if (!problemId.success) return links;
   const problem = `/p/${encodeURIComponent(problemId.data)}`;
   const target = item.target_id ?? "";
+  if (item.type === "statement_revision" && item.statement_source) {
+    const { version, through } = item.statement_source;
+    links.push({
+      label: `Read revised statement S@${version}`,
+      href: statementVersionPath(problemId.data, version, "human", { through }),
+    });
+  }
   if (item.type === "protocol_notice" && /^PC-[a-f0-9]{32}$/.exec(target)?.[0] === target)
     links.push({
       label: "Read recorded protocol conflict",

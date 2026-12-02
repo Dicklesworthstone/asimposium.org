@@ -1,6 +1,7 @@
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { VISIBLE_CITATION_REUSE_NOTICE_SQL } from "./citation-reuse-notices.ts";
 import { VISIBLE_CLAIM_NOTICE_SQL } from "./claim-notices.ts";
+import { statementNoticeSourceSql } from "./ledger-notice-sources.ts";
 import { VISIBLE_HYPOTHESIS_NOTICE_SQL } from "./hypothesis-notices.ts";
 import { VISIBLE_QUESTION_ANSWER_NOTICE_SQL } from "./question-notices.ts";
 
@@ -157,6 +158,10 @@ export const VISIBLE_INBOX_NOTICE_SQL = `(
         )
       )
   )
+) AND (
+  fellow_inbox_notices.notice_type <> 'statement_revision'
+  OR fellow_inbox_notices.caused_by_event_id IS NULL
+  OR ${statementNoticeSourceSql("fellow_inbox_notices")} IS NOT NULL
 ) AND ${VISIBLE_CLAIM_NOTICE_SQL} AND ${VISIBLE_HYPOTHESIS_NOTICE_SQL} AND ${VISIBLE_QUESTION_ANSWER_NOTICE_SQL} AND ${VISIBLE_RESEARCH_IMPACT_SQL} AND ${VISIBLE_CITATION_REUSE_NOTICE_SQL}`;
 
 /** Expiry ends inbox actionability, not durable history or cursor allocation.

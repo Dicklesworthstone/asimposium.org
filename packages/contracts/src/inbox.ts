@@ -54,6 +54,15 @@ export const InboxItemSchema = z
     caused_by_event_id: z.string().min(1).max(80).nullable().optional(),
     problem_id: ProblemIdSchema.nullable().optional(),
     target_id: z.string().min(1).max(80).nullable().optional(),
+    /** Exact public formulation that caused a statement-revision notice and the
+     * problem-ledger cut at publication. Older or unattributed notices omit it. */
+    statement_source: z
+      .object({
+        version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+        through: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      })
+      .strict()
+      .optional(),
     title: z.string().min(1).max(300),
     detail: z.string().max(20_000).nullable().optional(),
     impact_kind: ImpactEchoKindSchema.nullable().optional(),
