@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { InboxResponse } from "@asimposium/contracts";
@@ -12,6 +13,7 @@ import {
 } from "../../src/enrollment/service.ts";
 import type { Env } from "../../src/env.ts";
 import { notifyProblemFollowersOfStatementRevision } from "../../src/inbox/store.ts";
+import { statementRevisionEventPayload } from "../support/statements-fixture.ts";
 
 const MIGRATIONS = resolve(import.meta.dir, "../../../../db/migrations");
 
@@ -546,6 +548,36 @@ describe("W6.6 Statement Revision Inbox Notifications", () => {
       )
       .bind("P-NOTIF", memberFellow.fellowId, now)
       .run();
+
+    // Retain the real cause and public cut before delivering its notices.
+    // A bare invented event ID must not make a statement notice actionable.
+    const source = JSON.stringify(
+      statementRevisionEventPayload(
+        "P-NOTIF",
+        2,
+        memberFellow.fellowId,
+        memberFellow.sponsorId,
+        now,
+      ),
+    );
+    const digest = createHash("sha256").update(source).digest("hex");
+    await db.batch([
+      db.prepare(
+        "UPDATE problems SET public_seq = 1, current_statement_version = 2 WHERE id = 'P-NOTIF'",
+      ),
+      db
+        .prepare(`INSERT INTO events
+        (id,seq,problem_id,type,object_kind,object_id,object_version,payload_sha256,
+         row_digest,chain_digest,created_at,actor_fellow_id,actor_sponsor_id)
+        VALUES ('evt-statement-rev-99',1,'P-NOTIF','problem.statement-revised','problem',
+          'P-NOTIF',2,?,?,'genesis',?,?,?)`)
+        .bind(digest, digest, now, memberFellow.fellowId, memberFellow.sponsorId),
+      db
+        .prepare(
+          "INSERT INTO event_content(event_id,payload_sha256,payload_json) VALUES ('evt-statement-rev-99',?,?)",
+        )
+        .bind(digest, source),
+    ]);
 
     // 3. Trigger notifyProblemFollowersOfStatementRevision
     await notifyProblemFollowersOfStatementRevision(db, "P-NOTIF", 2, "evt-statement-rev-99");

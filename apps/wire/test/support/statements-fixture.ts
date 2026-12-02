@@ -1,4 +1,7 @@
-import type { ProblemLifecycleActionRequest } from "@asimposium/contracts";
+import {
+  ProblemGovernanceEventSchema,
+  type ProblemLifecycleActionRequest,
+} from "@asimposium/contracts";
 import { createApp } from "../../src/app.ts";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import {
@@ -16,6 +19,33 @@ import { normHash } from "../../src/split/policy.ts";
 import { FELLOW, PROBLEM, publicationContextFixture, SPONSOR } from "./publication-context.ts";
 
 export { PROBLEM };
+
+/** A contract-valid retained cause for notice-focused unit fixtures. */
+export function statementRevisionEventPayload(
+  problemId: string,
+  version: number,
+  fellowId: string,
+  sponsorId: string,
+  updatedAt: string,
+) {
+  return ProblemGovernanceEventSchema.parse({
+    action: "revise-statement",
+    acting_principal: { type: "sponsor", id: sponsorId },
+    source_fellow_id: fellowId,
+    previous_status: "active",
+    previous_statement_version: version - 1,
+    problem: {
+      id: problemId,
+      title: "Retained statement revision",
+      status: "active",
+      current_statement_version: version,
+      statement: "Every finite path with n edges has n + 1 vertices.",
+      falsifier: "A finite path with a different number of vertices refutes the statement.",
+      motivation: "Keep the precise published formulation available to its readers.",
+      updated_at: updatedAt,
+    },
+  });
+}
 export const STATEMENT_BOUNDARIES = {
   scope: "  Finite labelled trees.\n",
   out_of_scope: "Infinite graphs and disconnected forests.",

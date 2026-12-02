@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { InboxAckRequestSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -11,7 +12,32 @@ import {
   type NoticeCreateInput,
   notifyProblemFollowersOfStatementRevision,
 } from "../../src/inbox/store.ts";
+import { statementRevisionEventPayload } from "../support/statements-fixture.ts";
 import { installCitationReuseReadSchema } from "./citation-reuse-schema.ts";
+
+function retainRevisionSource(sql: Database, eventId: string, problemId = "P-DEMO") {
+  const head = sql
+    .query("SELECT COALESCE(MAX(seq), 0) AS seq FROM events WHERE problem_id = ?")
+    .get(problemId) as { seq: number };
+  const seq = head.seq + 1;
+  const payload = JSON.stringify(
+    statementRevisionEventPayload(
+      problemId,
+      seq + 1,
+      "fellow-a",
+      "usr_notice_fixture",
+      new Date(0).toISOString(),
+    ),
+  );
+  const digest = createHash("sha256").update(payload).digest("hex");
+  sql
+    .query(`INSERT INTO events
+    (id,problem_id,seq,type,object_kind,object_id,object_version,payload_sha256,actor_fellow_id)
+    VALUES (?, ?, ?, 'problem.statement-revised', 'problem', ?, ?, ?, 'fellow-a')`)
+    .run(eventId, problemId, seq, problemId, seq + 1, digest);
+  sql.query("INSERT INTO event_content VALUES (?, ?, ?, NULL)").run(eventId, digest, payload);
+  sql.query("UPDATE problems SET public_seq = ? WHERE id = ?").run(seq, problemId);
+}
 
 // Real SQLite SQL and the shipped notice schema; D1 transport is an adapter.
 async function fixture(
@@ -39,6 +65,8 @@ async function fixture(
     ),
   );
   installCitationReuseReadSchema(sql);
+  // Notice visibility requires the retained, same-problem publication it names.
+  retainRevisionSource(sql, "E-revision");
   let failure = -1;
   function prepare(text: string) {
     let values: (string | number | null)[] = [];
@@ -107,10 +135,36 @@ const count = (sql: Database) =>
   (sql.query("SELECT COUNT(*) AS n FROM fellow_inbox_notices").get() as { n: number }).n;
 
 describe("causal inbox delivery survives retries", () => {
+  test("an unretained statement cause cannot create actions or acknowledgment debt", async () => {
+    await fixture(async ({ db, sql }) => {
+      const notice = await createInboxNotice(db, {
+        ...input,
+        causedByEventId: "E-missing-source",
+        expiresAt: null,
+      });
+      const unavailable = await getInboxNotices(db, "fellow-a", { limit: 50 }, 200);
+      expect(unavailable.items).toEqual([]);
+      expect(unavailable.unacknowledged_count).toBe(0);
+      expect(await ackInboxNotices(db, "fellow-a", { notice_ids: [notice.id] }, 200)).toEqual({
+        acknowledged_count: 0,
+        unacknowledged_count: 0,
+      });
+      expect(count(sql)).toBe(1);
+      expect(
+        sql.query("SELECT acknowledged_at FROM fellow_inbox_notices WHERE id = ?").get(notice.id),
+      ).toEqual({ acknowledged_at: null });
+      retainRevisionSource(sql, "E-missing-source");
+      const available = await getInboxNotices(db, "fellow-a", { limit: 50 }, 200);
+      expect(available.items.map((item) => item.id)).toEqual([notice.id]);
+      expect(available.unacknowledged_count).toBe(1);
+    });
+  });
+
   test("acknowledges a complete 100-notice page within the native D1 parameter limit", async () => {
     await fixture(async ({ db, sql }) => {
       const notices = [];
-      for (let index = 0; index < 100; index++)
+      for (let index = 0; index < 100; index++) {
+        retainRevisionSource(sql, `E-page-${index}`);
         notices.push(
           await createInboxNotice(db, {
             ...input,
@@ -118,6 +172,8 @@ describe("causal inbox delivery survives retries", () => {
             expiresAt: null,
           }),
         );
+      }
+      retainRevisionSource(sql, "E-unselected");
       const unselected = await createInboxNotice(db, {
         ...input,
         causedByEventId: "E-unselected",
@@ -146,7 +202,8 @@ describe("causal inbox delivery survives retries", () => {
   test("maximum acknowledgments count only distinct, visible, unexpired owned notices", async () => {
     await fixture(async ({ db, sql }) => {
       const owned = [];
-      for (let index = 0; index < 90; index++)
+      for (let index = 0; index < 90; index++) {
+        retainRevisionSource(sql, `E-owned-${index}`);
         owned.push(
           await createInboxNotice(db, {
             ...input,
@@ -154,24 +211,34 @@ describe("causal inbox delivery survives retries", () => {
             expiresAt: null,
           }),
         );
+      }
       const foreign = await createInboxNotice(db, {
         ...input,
         fellowId: "fellow-b",
         expiresAt: null,
       });
       const expired = await createInboxNotice(db, input);
+      retainRevisionSource(sql, "E-hidden-other", "P-OTHER");
       const hidden = await createInboxNotice(db, {
         ...input,
         problemId: "P-OTHER",
+        causedByEventId: "E-hidden-other",
         expiresAt: null,
       });
+      expect(
+        (await getInboxNotices(db, "fellow-a", { limit: 100 }, 900)).items.some(
+          (notice) => notice.id === hidden.id,
+        ),
+      ).toBe(true);
       sql.run("UPDATE problems SET status = 'private-draft' WHERE id = 'P-OTHER'");
+      retainRevisionSource(sql, "E-already-read");
       const prior = await createInboxNotice(db, {
         ...input,
         causedByEventId: "E-already-read",
         expiresAt: null,
       });
       await ackInboxNotices(db, "fellow-a", { notice_ids: [prior.id] }, 900);
+      retainRevisionSource(sql, "E-unselected");
       const remaining = await createInboxNotice(db, {
         ...input,
         causedByEventId: "E-unselected",
@@ -205,6 +272,8 @@ describe("causal inbox delivery survives retries", () => {
 
   test("expiry alone removes actions and unread debt without erasing delivery history", async () => {
     await fixture(async ({ db, sql }) => {
+      retainRevisionSource(sql, "E-live");
+      retainRevisionSource(sql, "E-permanent");
       const expired = await createInboxNotice(db, input);
       const live = await createInboxNotice(db, {
         ...input,
@@ -243,6 +312,7 @@ describe("causal inbox delivery survives retries", () => {
         expired,
       );
       expect((await getInboxNotices(db, "fellow-a", { limit: 50 }, 1000)).items).toHaveLength(2);
+      retainRevisionSource(sql, "E-later");
       const later = await createInboxNotice(db, {
         ...input,
         causedByEventId: "E-later",

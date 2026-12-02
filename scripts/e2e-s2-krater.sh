@@ -439,6 +439,9 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/admin.ts
   packages/contracts/src/batch.ts
   packages/contracts/src/discovery.ts
+  packages/contracts/src/error-dictionary.ts
+  packages/contracts/src/error-documentation.ts
+  packages/contracts/generated/error-dictionary.schema.json
   packages/contracts/src/enrollment.ts
   packages/contracts/src/fellow-card.ts
   packages/contracts/src/honors.ts
@@ -535,6 +538,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/discovery/synthesis-draft-recovery-discovery.ts
   apps/wire/src/discovery/hypotheses-discovery.ts
   apps/wire/src/discovery/router.ts
+  apps/wire/src/discovery/error-dictionary-router.ts
   apps/wire/src/discovery/areas-service.ts
   apps/wire/src/discovery/fellow-service.ts
   apps/wire/src/discovery/fellow-calibration.ts
@@ -801,6 +805,8 @@ readonly -a S2_SOURCE_PATHS=(
   packages/protocol/assets/inoculation.md
   packages/render/package.json
   packages/render/src/index.ts
+  packages/render/src/error-dictionary.ts
+  packages/render/src/error-documentation.ts
   packages/render/src/research-projects.ts
   packages/render/src/claims-list.ts
   packages/render/src/hypotheses.ts

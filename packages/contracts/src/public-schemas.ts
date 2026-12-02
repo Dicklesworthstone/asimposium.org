@@ -2,8 +2,9 @@
  * Public, versioned JSON Schema documents.
  *
  * Zod is the source of truth. Generated artifacts are bundled as JSON objects,
- * then serialized in their existing canonical format. This omits source-file
- * indentation from the Worker bundle while preserving every served byte.
+ * then serialized in their existing canonical format. Some artifact-backed
+ * documents are regenerated once from already-loaded Zod declarations, avoiding
+ * a second bundled schema object while preserving every served byte.
  * Inline schemas are generated once from Zod without another checked-in copy;
  * both paths retain the independent artifact/generator byte-parity tests.
  */
@@ -20,13 +21,9 @@ import citationsSchemaModule from "../generated/citations.schema.json" with { ty
 import conflictsSchemaModule from "../generated/conflicts.schema.json" with { type: "json" };
 
 import deadEndsSchemaModule from "../generated/dead-ends.schema.json" with { type: "json" };
-import directivesSchemaModule from "../generated/directives.schema.json" with { type: "json" };
 import discoverySchemaModule from "../generated/discovery.schema.json" with { type: "json" };
 import enrollmentSchemaModule from "../generated/enrollment.schema.json" with { type: "json" };
 import enrollmentCapsuleSchemaModule from "../generated/enrollment-capsule.schema.json" with {
-  type: "json",
-};
-import errorDictionarySchemaModule from "../generated/error-dictionary.schema.json" with {
   type: "json",
 };
 import eventTailSchemaModule from "../generated/event-tail.schema.json" with { type: "json" };
@@ -39,7 +36,6 @@ import movesSchemaModule from "../generated/moves.schema.json" with { type: "jso
 import problemSchemaModule from "../generated/problem.schema.json" with { type: "json" };
 import problemsSchemaModule from "../generated/problems.schema.json" with { type: "json" };
 import questionsSchemaModule from "../generated/questions.schema.json" with { type: "json" };
-import readinessSchemaModule from "../generated/readiness.schema.json" with { type: "json" };
 import researchProjectsSchemaModule from "../generated/research-projects.schema.json" with {
   type: "json",
 };
@@ -61,13 +57,16 @@ import { generateScreeningAppealsSchema } from "./appeals.ts";
 import { generateClaimsListSchema } from "./claims-list.ts";
 import { generateCommentarySchema } from "./commentary.ts";
 import { generateDirectiveDisclosuresSchema } from "./directive-disclosures.ts";
+import { generateDirectivesSchema } from "./directives.ts";
 import { generateDiscriminationSchema } from "./discrimination.ts";
+import { generateErrorDictionarySchema } from "./error-dictionary.ts";
 import { generateFormalRecordsSchema } from "./formal-records.ts";
 import { generateFrictionSchema } from "./formalization-friction.ts";
 import { generateHypothesesSchema } from "./hypotheses-schema.ts";
 import { generateIntegrityCasesSchema } from "./integrity-cases.ts";
 import { generateReportsSchema } from "./moderation.ts";
 import { generateProofGapsSchema } from "./proof-gaps-schema.ts";
+import { generateReadinessSchema } from "./readiness.ts";
 import { generateResearchListsSchema } from "./research-lists.ts";
 import { generateReviewRequestsSchema } from "./review-requests-artifact.ts";
 import { generateSponsorActivitySchema } from "./sponsor-activity.ts";
@@ -275,7 +274,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "directives",
     served_at: "/schemas/directives.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(directivesSchemaModule, "generated/directives.schema.json"),
+    body: generateDirectivesSchema(),
   }),
   Object.freeze({
     id: "discrimination",
@@ -308,10 +307,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "error-dictionary",
     served_at: "/schemas/error-dictionary.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(
-      errorDictionarySchemaModule,
-      "generated/error-dictionary.schema.json",
-    ),
+    body: generateErrorDictionarySchema(),
   }),
   Object.freeze({
     id: "event-tail",
@@ -395,7 +391,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "readiness",
     served_at: "/schemas/readiness.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(readinessSchemaModule, "generated/readiness.schema.json"),
+    body: generateReadinessSchema(),
   }),
   Object.freeze({
     id: "reports",
