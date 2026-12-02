@@ -126,17 +126,29 @@ describe("digest unsubscribe POST handler", () => {
       unsubscribe,
     );
     expect(response.status).toBe(303);
-    const location = new URL(response.headers.get("location") ?? "");
-    expect(location.pathname).toBe(DIGEST_UNSUBSCRIBE_PATH);
-    expect(location.search).toBe("?status=done");
+    // Path only: the browser stays on the host it used, and ref/sig are dropped.
+    expect(response.headers.get("location")).toBe(`${DIGEST_UNSUBSCRIBE_PATH}?status=done`);
     expect(calls).toEqual([{ sponsor_id: SPONSOR, ref: `unsub-${SPONSOR}`, sig: SIG }]);
+
+    const refused = recorder({ ok: false, reason: "refused", status: 403 });
+    const denied = await handleDigestUnsubscribePost(
+      new Request(HANDLER, { method: "POST", body: form }),
+      refused.unsubscribe,
+    );
+    expect(denied.headers.get("location")).toBe(`${DIGEST_UNSUBSCRIBE_PATH}?status=invalid`);
+    const down = recorder({ ok: false, reason: "unreachable" });
+    const later = await handleDigestUnsubscribePost(
+      new Request(HANDLER, { method: "POST", body: form }),
+      down.unsubscribe,
+    );
+    expect(later.headers.get("location")).toBe(`${DIGEST_UNSUBSCRIBE_PATH}?status=unavailable`);
 
     const missing = recorder(DONE);
     const invalid = await handleDigestUnsubscribePost(
       new Request(HANDLER, { method: "POST", body: new FormData() }),
       missing.unsubscribe,
     );
-    expect(new URL(invalid.headers.get("location") ?? "").search).toBe("?status=invalid");
+    expect(invalid.headers.get("location")).toBe(`${DIGEST_UNSUBSCRIBE_PATH}?status=invalid`);
     expect(missing.calls).toHaveLength(0);
   });
 
@@ -151,6 +163,15 @@ describe("digest unsubscribe POST handler", () => {
       unsubscribe,
     );
     expect(large.status).toBe(413);
+    const malformed = await handleDigestUnsubscribePost(
+      new Request(HANDLER, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", "content-length": "1e3" },
+        body: "List-Unsubscribe=One-Click",
+      }),
+      unsubscribe,
+    );
+    expect(malformed.status).toBe(400);
     const json = await handleDigestUnsubscribePost(
       new Request(HANDLER, {
         method: "POST",

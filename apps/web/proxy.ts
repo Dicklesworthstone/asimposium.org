@@ -57,8 +57,10 @@ export const UNROUTED_PATH = "/__unrouted";
 /**
  * Digest mail advertises RFC 8058 one-click unsubscribe on the signed page URL.
  * A mail provider POSTs `List-Unsubscribe=One-Click` there with no cookies and
- * no JavaScript, so no server action can answer it. Server actions always carry
- * `Next-Action`; any other POST to that exact page goes to its Route Handler.
+ * no JavaScript, so no server action can answer it. Server-action calls made
+ * by client JavaScript carry `Next-Action` and stay on the page. Any other POST
+ * to that exact page goes to its Route Handler, which answers the provider and
+ * also the confirmation form submitted without JavaScript.
  */
 export function isDigestUnsubscribeFormPost(
   method: string,
