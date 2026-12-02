@@ -1,6 +1,21 @@
 import type { D1Database } from "@cloudflare/workers-types";
 
 /**
+ * Resume from authored work, not an automatic direct-append close marker.
+ * Migration 0085 leaves explicit and legacy sessions with a NULL count. An
+ * author can also explicitly close an implicit session; its two close lists
+ * are durable provenance for that authored handback, regardless of the count.
+ * Keep legacy rows whose close origin was not recorded. The alias is supplied
+ * only by the source query, never by a request or stored research content.
+ */
+export function authoredHandbackSql(sessionAlias: string): string {
+  return `${sessionAlias}.closed_at IS NOT NULL AND ${sessionAlias}.handback IS NOT NULL
+    AND (${sessionAlias}.implicit_inflight IS NULL OR (
+      ${sessionAlias}.close_keep_json IS NOT NULL
+      AND ${sessionAlias}.close_discard_json IS NOT NULL))`;
+}
+
+/**
  * A direct append gives back its count on the implicit session it used
  * (6svb, migration 0085). Bindings: closed_at, session_id, fellow_id. The
  * request that takes the count from 1 to 0 closes the session: 'Direct

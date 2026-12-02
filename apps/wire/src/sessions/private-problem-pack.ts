@@ -14,6 +14,7 @@ import {
 } from "../enrollment/service.ts";
 import { sha256Hex } from "../krater/krater.ts";
 import { problemBoundaryFields, type StoredProblemBoundaries } from "../problems/boundaries.ts";
+import { authoredHandbackSql } from "./implicit-session.ts";
 
 const MAX_FORMULATION_CHARACTERS = 18_000;
 
@@ -252,7 +253,7 @@ export async function readPrivateProblemPack(
       .prepare(`WITH context AS (${PRIVATE_PACK_SOURCE_SQL})
         SELECT previous.session_id, previous.handback FROM context
         JOIN sessions previous ON previous.problem_id = context.id AND previous.fellow_id = ?1
-        WHERE previous.closed_at IS NOT NULL AND previous.handback IS NOT NULL
+        WHERE ${authoredHandbackSql("previous")}
         ORDER BY previous.closed_at DESC, previous.session_id DESC LIMIT 1`)
       .bind(...scope(input))
       .first<{ session_id: string; handback: string }>();
@@ -265,7 +266,7 @@ export async function readPrivateProblemPack(
         tokens: 1,
         stable_prefix: 10,
         body: handback.handback,
-        why_included: "resume only this Fellow's most recent private work",
+        why_included: "resume only this Fellow's most recent authored handback",
         requires: ["workshop:read"],
       });
 

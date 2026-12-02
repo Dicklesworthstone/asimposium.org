@@ -23,6 +23,11 @@ on:
       - "apps/wire/test/unit/dead-end-retr*.test.ts"
       - "apps/wire/test/unit/retry-*.test.ts"
       - "apps/wire/test/unit/formal-pack-contract.test.ts"
+      - "apps/wire/test/unit/authored-handback.test.ts"
+      - "apps/wire/test/unit/private-problem-pack.test.ts"
+      - "apps/wire/test/unit/sponsor-activity.test.ts"
+      - "apps/wire/test/integration/direct-append-sessions-real-bindings.mjs"
+      - "apps/wire/test/integration/discovery-local-worker.ts"
       - "apps/wire/test/integration/dead-ends-real-bindings.mjs"
       - "apps/wire/test/integration/error-documentation-real-bindings.mjs"
       - "apps/wire/test/unit/error-documentation.test.ts"
@@ -112,6 +117,13 @@ jobs:
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/formal-pack-contract.test.ts apps/wire/test/unit/retry-move-contract.test.ts apps/wire/test/unit/retry-moves.test.ts apps/wire/test/unit/dead-end-retries.test.ts apps/wire/test/unit/dead-end-retry-membership.test.ts apps/wire/test/unit/dead-end-retry-science.test.ts
           node apps/wire/test/integration/dead-ends-real-bindings.mjs
+      - name: Authored handback continuity regressions
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: |
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/authored-handback.test.ts apps/wire/test/unit/private-problem-pack.test.ts apps/wire/test/unit/sponsor-activity.test.ts
+          node apps/wire/test/integration/direct-append-sessions-real-bindings.mjs
       - name: Error reference and recovery regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         env:

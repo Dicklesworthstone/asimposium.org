@@ -439,10 +439,9 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/admin.ts
   packages/contracts/src/batch.ts
   packages/contracts/src/discovery.ts
+  packages/contracts/src/enrollment.ts
   packages/contracts/src/error-dictionary.ts
   packages/contracts/src/error-documentation.ts
-  packages/contracts/generated/error-dictionary.schema.json
-  packages/contracts/src/enrollment.ts
   packages/contracts/src/fellow-card.ts
   packages/contracts/src/honors.ts
   packages/contracts/src/ledger.ts
@@ -776,6 +775,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/generated/enrollment-capsule.schema.json
   packages/contracts/generated/ledger.schema.json
   packages/contracts/generated/problem.schema.json
+  packages/contracts/generated/error-dictionary.schema.json
   packages/contracts/generated/screening.schema.json
   packages/contracts/generated/sessions.schema.json
   packages/contracts/generated/internal-health.schema.json

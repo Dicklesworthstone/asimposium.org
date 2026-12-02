@@ -24,7 +24,8 @@ function fixture() {
     CREATE TABLE problem_memberships(problem_id TEXT, fellow_id TEXT, role TEXT, PRIMARY KEY(problem_id,fellow_id));
     CREATE TABLE private_draft_erasures(problem_id TEXT PRIMARY KEY);
     CREATE TABLE sessions(session_id TEXT PRIMARY KEY, fellow_id TEXT, problem_id TEXT, intent TEXT,
-      opened_at TEXT, last_heartbeat_at TEXT, idle_close_at TEXT, closed_at TEXT, handback TEXT);
+      opened_at TEXT, last_heartbeat_at TEXT, idle_close_at TEXT, closed_at TEXT, handback TEXT,
+      implicit_inflight INTEGER, close_keep_json TEXT, close_discard_json TEXT);
     CREATE TABLE events(id TEXT PRIMARY KEY, problem_id TEXT, seq INTEGER, type TEXT, object_kind TEXT,
       object_id TEXT, object_version INTEGER, created_at TEXT, payload_sha256 TEXT, actor_fellow_id TEXT);
     CREATE TABLE event_content(event_id TEXT PRIMARY KEY, payload_sha256 TEXT, redacted_at TEXT, payload_json TEXT);
@@ -108,7 +109,9 @@ function fixture() {
       options: { problem?: string; fellow?: string; handback?: string; closedAt?: string } = {},
     ) {
       sql
-        .query("INSERT INTO sessions VALUES(?,?,?,'explore',?,?,?,?,?)")
+        .query(`INSERT INTO sessions (session_id, fellow_id, problem_id, intent,
+          opened_at, last_heartbeat_at, idle_close_at, closed_at, handback)
+          VALUES(?,?,?,'explore',?,?,?,?,?)`)
         .run(
           sessionId(id),
           options.fellow ?? SCOPE.fellow_id,
@@ -209,6 +212,11 @@ test("current sponsorship sees actual memberships, open sessions and its Fellow'
     f.session(5, { problem: "P-PRIVATE", handback: "PRIVATE_HANDBACK draft" });
     f.session(6, { problem: "P-ERASED", handback: "PRIVATE_HANDBACK erased" });
     f.session(7, { problem: "P-ERASED" });
+    f.session(8, { handback: "Direct append" });
+    f.session(9, { handback: "Direct append failed" });
+    f.sql
+      .query("UPDATE sessions SET implicit_inflight=0 WHERE session_id IN (?,?)")
+      .run(sessionId(8), sessionId(9));
     f.event(1);
     f.event(2, { type: "synthesis.created", kind: "synthesis" });
     const result = await page(await f.request());

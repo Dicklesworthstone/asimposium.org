@@ -23,6 +23,7 @@ import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { isObjectLevelEvent } from "../mega-commands/materiality.ts";
+import { authoredHandbackSql } from "./implicit-session.ts";
 
 export const SPONSOR_ACTIVITY_ROUTE = "/v1/sponsors/fellow-activity";
 const EVENT_SCAN_LIMIT = 50;
@@ -119,7 +120,7 @@ SELECT f.name, f.status,
   LEFT JOIN sessions hb ON hb.session_id = (
     SELECT previous.session_id FROM sessions previous
     WHERE previous.fellow_id = f.fellow_id AND previous.problem_id = a.problem_id
-      AND previous.closed_at IS NOT NULL AND previous.handback IS NOT NULL
+      AND ${authoredHandbackSql("previous")}
     ORDER BY previous.closed_at DESC, previous.session_id DESC LIMIT 1
   ) ORDER BY a.problem_id ASC
   )) AS assignments_json

@@ -286,12 +286,30 @@ test("private working packs recover prior-session work without disclosing anothe
     discard: [],
   });
   expect(closed.status, await closed.clone().text()).toBe(201);
+  // A newer automatic close is lifecycle metadata, not a replacement for
+  // this Fellow's deliberately authored private research handback.
+  for (const [index, marker] of ["Direct append", "Direct append failed"].entries()) {
+    await f.db
+      .prepare(`INSERT INTO sessions (
+        session_id, fellow_id, problem_id, intent, opened_at, last_heartbeat_at,
+        idle_close_at, closed_at, handback, implicit_inflight
+      ) SELECT ?, fellow_id, problem_id, intent, opened_at, last_heartbeat_at,
+        idle_close_at, ?, ?, 0 FROM sessions WHERE session_id = ?`)
+      .bind(
+        `S-${String(index + 1).padStart(26, "0")}`,
+        new Date(Date.now() + index + 1).toISOString(),
+        marker,
+        f.sessionId,
+      )
+      .run();
+  }
   const nextSession = await f.open();
   const resumed = PackResponseSchema.parse(
     await (await f.call(`/v1/sessions/${nextSession}/pack?profile=working&max_tokens=8000`)).json(),
   );
   expect(JSON.stringify(resumed)).toContain("AUTHOR_PRIVATE_WORK_CANARY");
   expect(JSON.stringify(resumed)).toContain("AUTHOR_PRIVATE_HANDBACK_CANARY");
+  expect(resumed.items.find((item) => item.kind === "handback")?.id).toBe(`HB-${f.sessionId}`);
   expect(
     await (await f.call(`/v1/sessions/${nextSession}/workshop/${pushed.workshop_id}`)).text(),
   ).toContain("AUTHOR_PRIVATE_BODY_CANARY");

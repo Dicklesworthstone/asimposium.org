@@ -219,18 +219,21 @@ test("orientation retry preserves the canonical private contract, exact pins and
   assert.equal(candidate.scope, "system");
   assert.equal(candidate.untrusted, false);
   assert.deepEqual(candidate.requires, ["workshop:write"]);
-  assert.ok(body.contract.preparation && typeof body.contract.preparation === "object");
+  const preparation = body.contract.preparation;
   assert.ok(
-    "dead_end_pin" in body.contract.preparation && "firing_pin" in body.contract.preparation,
+    preparation &&
+      typeof preparation === "object" &&
+      "dead_end_pin" in preparation &&
+      "firing_pin" in preparation,
   );
-  assert.ok(body.contract.request && typeof body.contract.request === "object");
-  assert.ok("path" in body.contract.request);
-  assert.deepEqual(body.contract.preparation.dead_end_pin, {
+  assert.deepEqual(preparation.dead_end_pin, {
     dead_end_id: "DE-1",
     ...fixture.verified.publication,
   });
-  assert.deepEqual(body.contract.preparation.firing_pin, fixture.verified.firing);
-  assert.equal(body.contract.request.path, "/v1/sessions/{id}/workshop");
+  assert.deepEqual(preparation.firing_pin, fixture.verified.firing);
+  const writeRequest = body.contract.request;
+  assert.ok(writeRequest && typeof writeRequest === "object" && "path" in writeRequest);
+  assert.equal(writeRequest.path, "/v1/sessions/{id}/workshop");
   assert.deepEqual(body.contract.prefilled_hints, { type: "scratch" });
   assert.ok(
     WorkshopPushRequestSchema.safeParse({

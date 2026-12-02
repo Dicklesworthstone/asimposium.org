@@ -25,8 +25,8 @@ describe("mounted public error documentation (unit HTTP)", () => {
       error_dictionary: unknown;
       error_definitions: unknown;
     };
-    expect(capability.error_dictionary).toBe(origin + "/errors.json");
-    expect(capability.error_definitions).toEqual(ERROR_DEFINITIONS);
+    expect(capability).toHaveProperty("error_dictionary", origin + "/errors.json");
+    expect(capability).toHaveProperty("error_definitions", ERROR_DEFINITIONS);
     for (const entry of ERROR_DICTIONARY.errors) {
       const response = await get("/errors/" + entry.code + ".json");
       expect(response.status, entry.code).toBe(200);
