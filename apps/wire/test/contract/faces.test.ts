@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
+  ERROR_DICTIONARY,
   ProblemDocumentSchema,
   ProblemFaceResponseSchema,
   ProblemGovernanceEventSchema,
@@ -673,7 +674,7 @@ describe("face wire format", () => {
       origin: string;
       operations: { method: string; path: string; auth: string }[];
       sponsor_surface: string;
-      error_dictionary: string;
+      error_dictionary: unknown;
       not_yet: string[];
       readiness: unknown;
     };
@@ -709,13 +710,18 @@ describe("face wire format", () => {
     // direction-neutral; `sponsor_writes` would name only half of what it
     // summarizes. The exact key list above reds if the old name returns.
     expect(body.sponsor_surface).toBe("signed service envelope only; minted in the Agora console");
-    expect(body.error_dictionary).toBe("https://a.asimposium.org/schemas/problem.v1.json");
+    expect(body.error_dictionary).toEqual(ERROR_DICTIONARY);
     const schemaReads = listPublicSchemas().map((document) => document.served_at);
     expect([...body.reads].sort()).toEqual(
       [
         "/",
         "/AGENTS.md",
         "/capabilities",
+        "/errors",
+        "/errors.json",
+        "/errors.md",
+        "/errors.html",
+        "/errors/{code}",
         "/.well-known/asimposium.json",
         "/openapi.json",
         "/schemas/index.json",

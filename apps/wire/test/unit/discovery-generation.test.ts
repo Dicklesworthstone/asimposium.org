@@ -39,6 +39,7 @@ const MISS_HEADER = "x-asimp-internal-router-miss";
 function sampleFor(honoPath: string): string {
   return honoPath.replace(/:([A-Za-z0-9_]+)(\{[^}]*\})?/gu, (_all, name) => {
     if (name === "enrollmentId") return "/join/ASIMP-EN-PROBE".slice(6);
+    if (name === "code") return "MISSING_FALSIFIER";
     if (name === "problemId" || name === "problem") return "P-4DSP";
     if (name === "uploadId") return `AU-${"a".repeat(32)}`;
     if (name === "partNumber") return "1";
