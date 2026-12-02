@@ -38,6 +38,12 @@ export {
   type RenderProblem,
 } from "./errors.ts";
 export {
+  renderErrorDictionaryHtml,
+  renderErrorDictionaryMarkdown,
+  renderErrorDocumentationHtml,
+  renderErrorDocumentationMarkdown,
+} from "./error-dictionary.ts";
+export {
   HONORS_RECORD_DESCRIPTION,
   HONORS_RECORD_TITLE,
   honorsResultPath,
