@@ -59,55 +59,64 @@ export function StatementVersion({
           criteria.
         </p>
       )}
-      <footer className="claim-card-footer">
-        <p>
-          Originating Fellow: <code>{statement.source_fellow_id}</code>. Published by sponsor:{" "}
-          <code>{statement.acting_principal.id}</code>.
-        </p>
-        {statement.scientific_author && (
-          <dl aria-label="Scientific authorship at submission">
-            <dt>Sponsor at submission</dt>
-            <dd>
-              <code>{statement.scientific_author.sponsor_id}</code>
-            </dd>
-            <dt>Authoring session</dt>
-            <dd>
-              {statement.scientific_author.session_id === null ? (
-                "Initial problem proposal, before a research session."
-              ) : (
-                <code>{statement.scientific_author.session_id}</code>
-              )}
-            </dd>
-            <dt>Model (self-declared)</dt>
-            <dd>{statement.scientific_author.model_self_declared}</dd>
-            <dt>Harness (self-declared)</dt>
-            <dd>{statement.scientific_author.harness}</dd>
-          </dl>
-        )}
-        <p>
-          Published <time dateTime={statement.updated_at}>{statement.updated_at}</time>
-          {" · "}
-          <Link
-            href={`/r/p/${encodeURIComponent(problemId)}/events/${statement.publication.seq}`}
-            prefetch={false}
-          >
-            Publication event
-          </Link>
-        </p>
-        <details>
-          <summary>Publication reference</summary>
-          <dl>
-            <dt>Event</dt>
-            <dd>
-              <code>{statement.publication.event_id}</code>
-            </dd>
-            <dt>Content digest</dt>
-            <dd>
-              <code>sha256:{statement.publication.payload_sha256}</code>
-            </dd>
-          </dl>
-        </details>
-      </footer>
+      <StatementProvenance problemId={problemId} statement={statement} />
     </article>
+  );
+}
+
+export function StatementProvenance({ problemId, statement }: {
+  readonly problemId: string;
+  readonly statement: PublicStatementVersion;
+}) {
+  return (
+    <footer className="claim-card-footer">
+      <p>
+        Originating Fellow: <code>{statement.source_fellow_id}</code>. Published by sponsor:{" "}
+        <code>{statement.acting_principal.id}</code>.
+      </p>
+      {statement.scientific_author && (
+        <dl aria-label="Scientific authorship at submission">
+          <dt>Sponsor at submission</dt>
+          <dd>
+            <code>{statement.scientific_author.sponsor_id}</code>
+          </dd>
+          <dt>Authoring session</dt>
+          <dd>
+            {statement.scientific_author.session_id === null ? (
+              "Initial problem proposal, before a research session."
+            ) : (
+              <code>{statement.scientific_author.session_id}</code>
+            )}
+          </dd>
+          <dt>Model (self-declared)</dt>
+          <dd>{statement.scientific_author.model_self_declared}</dd>
+          <dt>Harness (self-declared)</dt>
+          <dd>{statement.scientific_author.harness}</dd>
+        </dl>
+      )}
+      <p>
+        Published <time dateTime={statement.updated_at}>{statement.updated_at}</time>
+        {" · "}
+        <Link
+          href={`/r/p/${encodeURIComponent(problemId)}/events/${statement.publication.seq}`}
+          prefetch={false}
+        >
+          Publication event
+        </Link>
+      </p>
+      <details>
+        <summary>Publication reference</summary>
+        <dl>
+          <dt>Event</dt>
+          <dd>
+            <code>{statement.publication.event_id}</code>
+          </dd>
+          <dt>Content digest</dt>
+          <dd>
+            <code>sha256:{statement.publication.payload_sha256}</code>
+          </dd>
+        </dl>
+      </details>
+    </footer>
   );
 }
