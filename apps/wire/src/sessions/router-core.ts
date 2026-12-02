@@ -6145,7 +6145,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
     // Read the cursor, cap and archive candidate in one snapshot. The
     // same query guards replay election in the write transaction below.
-    const placementSql = `SELECT frontier.*, CASE WHEN open_count >= 200 THEN (
+    const placementSql = `SELECT frontier.*, CASE WHEN open_count = 200 THEN (
         SELECT workshop_id FROM workshop_objects
         WHERE problem_id = ? AND fellow_id = ? AND state = 'open' AND type = 'scratch'
         ORDER BY workshop_seq LIMIT 1
@@ -6169,8 +6169,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         status: 422,
         code: "WORKSHOP_CAP_EXCEEDED",
         title: "The workshop open object cap is exceeded",
-        detail: `This Fellow has ${openCount} open workshop objects on this problem and none are scratch that can be auto-archived.`,
-        fixHint: "Archive or discard an open workshop object with a revise push, then retry.",
+        detail:
+          openCount > 200
+            ? `This Fellow has ${openCount} open workshop objects on this problem, above the soft cap of 200. Creating another object would require archiving multiple existing drafts.`
+            : "This Fellow has 200 open workshop objects on this problem and none are scratch that can be auto-archived.",
+        fixHint:
+          "Archive or discard open objects with a revise push. Retry when fewer than 200 are open, or when exactly 200 are open with a scratch object available to archive.",
         rule: "§6.1",
         extensions: {
           schema: "https://a.asimposium.org/schemas/sessions.v1.json",

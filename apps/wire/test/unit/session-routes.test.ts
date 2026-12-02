@@ -16867,6 +16867,40 @@ describe("committed promotion outbox nudge", () => {
     expect(
       await f.db.prepare("SELECT COUNT(*) AS n FROM workshop_objects WHERE state='open'").first(),
     ).toEqual({ n: 200 });
+    // A prior writer or an explicit keep can leave 201 open, including scratch.
+    // A new create may never silently carry that excess forward.
+    const reopened = await post(path, "cap-reopen", {
+      workshop_id: original.workshop_id,
+      base_version: 2,
+      action: "keep",
+    });
+    expect(reopened.status).toBe(201);
+    const next = { type: "note", title: "Next observation", body_md: "Private observations." };
+    const above = await post(path, "cap-resume", next);
+    expect(above.status).toBe(422);
+    expect(await above.json()).toMatchObject({
+      code: "WORKSHOP_CAP_EXCEEDED",
+      open_workshop_count: 201,
+      detail: expect.stringContaining("above the soft cap"),
+    });
+    expect((await post(path, "cap-new", body)).status).toBe(200);
+    const edited = await post(path, "cap-edit", {
+      workshop_id: original.workshop_id,
+      base_version: 3,
+      title: "Retained boundary notes",
+    });
+    expect(edited.status).toBe(201);
+    const archivedByFellow = await post(path, "cap-archive", {
+      workshop_id: receipt.workshop_id,
+      base_version: 1,
+      action: "archive",
+    });
+    expect(archivedByFellow.status).toBe(201);
+    const resumed = await post(path, "cap-resume", next);
+    expect(resumed.status).toBe(201);
+    expect(
+      await f.db.prepare("SELECT COUNT(*) AS n FROM workshop_objects WHERE state='open'").first(),
+    ).toEqual({ n: 200 });
     expect((await f.db.prepare("SELECT * FROM public_cursor").all()).results).toEqual(
       publicBefore.results,
     );
