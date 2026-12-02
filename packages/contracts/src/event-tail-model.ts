@@ -114,7 +114,7 @@ export function parseEventTailQuery(params: URLSearchParams): EventTailQuery | u
 
 export function eventTailPath(
   problem: string,
-  format: "json" | "ndjson",
+  format: "json" | "ndjson" | "md",
   query: EventTailQuery,
 ): string {
   const params = new URLSearchParams({ since: String(query.since), limit: String(query.limit) });

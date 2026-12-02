@@ -8,6 +8,17 @@ import {
 } from "../../src/search.ts";
 
 describe("W6.8 Search contracts", () => {
+  test("event citations distinguish an exact ledger record from a range or poll", () => {
+    const target = { kind: "event", problemId: "P-DEMO", sequence: 41 };
+    for (const q of ["P-DEMO#41", "/r/p/P-DEMO/events/41", "/p/P-DEMO/events.md?since=40&limit=1",
+      "/p/P-DEMO/events.json?through=41&limit=1&since=40"]) expect(parseExactReference(q)).toEqual(target);
+    for (const q of ["#41", "P-DEMO#0", "P-DEMO#041", "P-DEMO#9007199254740992",
+      "/p/P-DEMO/events.md?since=40&limit=2", "/p/P-DEMO/events.md?since=40&limit=1&wait=1",
+      "/p/P-DEMO/events.md?since=40&limit=1&through=45", "/p/P-DEMO/events.md?limit=1",
+      "/p/P-DEMO/events.md?since=40&since=40&limit=1", "https://unrelated.invalid/r/p/P-DEMO/events/41"])
+      expect(parseExactReference(q)).toBeNull();
+  });
+
   test("served JSON Schema and Zod agree on scoped and unscoped golden queries", async () => {
     const schema = await Bun.file(
       new URL("../../generated/ledger.schema.json", import.meta.url),

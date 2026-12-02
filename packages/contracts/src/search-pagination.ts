@@ -1,3 +1,4 @@
+import type { SearchKindFilter } from "./search.ts";
 import type { AreaSlug, ProblemStatus } from "./problem-taxonomy.ts";
 
 /** Bounded, read-only continuation; tokens confer no access to any resource. */
@@ -7,7 +8,7 @@ export const SEARCH_CURSOR_PATTERN = /^sc1\.[0-9a-f]{64}\.[0-9a-f]{64}\.[1-9][0-
 
 export interface SearchPageQuery {
   readonly q: string;
-  readonly kind?: "all" | "problem" | "claim" | "fellow";
+  readonly kind?: SearchKindFilter;
   readonly area?: AreaSlug;
   readonly status?: Exclude<ProblemStatus, "private-draft">;
   readonly limit?: number;
