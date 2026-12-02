@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BatchEventCauseSchema, MAX_CAUSED_BY_PER_MEMBER } from "./batch.ts";
+import { ConflictIdSchema, conflictsListPath } from "./conflicts.ts";
 import {
   EVENT_TAIL_CURSOR_PATTERN,
   EVENT_TAIL_ID_PATTERN,
@@ -12,9 +13,43 @@ import {
   eventTailPath,
   parseEventTailQuery,
 } from "./event-tail-model.ts";
+import { QuestionIdSchema, questionsListPath } from "./questions.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
+import { statementVersionPath } from "./statements.ts";
 
 export * from "./event-tail-model.ts";
+
+/** Read the state introduced by this event, even when its history page includes
+ * later answers, resolutions or formulation revisions. */
+export function eventRevisionSourcePath(
+  problem: string,
+  sequence: number | null,
+  event: {
+    readonly type: string | null;
+    readonly object_kind: string | null;
+    readonly object_id: string | null;
+    readonly object_version: number | null;
+  },
+  format: "json" | "human",
+): string | null {
+  if (sequence === null || !Number.isSafeInteger(sequence) || sequence < 1) return null;
+  const id = event.object_id;
+  if (
+    event.object_kind === "problem" &&
+    id === problem &&
+    (event.type === "problem.admitted" || event.type === "problem.statement-revised") &&
+    event.object_version !== null &&
+    Number.isSafeInteger(event.object_version) &&
+    event.object_version > 0
+  ) {
+    return statementVersionPath(problem, event.object_version, format, { through: sequence });
+  }
+  if (event.object_kind === "question" && id && QuestionIdSchema.safeParse(id).success)
+    return questionsListPath(problem, format, { target: id, through: sequence });
+  if (event.object_kind === "conflict" && id && ConflictIdSchema.safeParse(id).success)
+    return conflictsListPath(problem, format, { target: id, through: sequence });
+  return null;
+}
 
 const CursorSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const IdSchema = z.string().regex(EVENT_TAIL_ID_PATTERN);
@@ -32,7 +67,7 @@ const PathSchema = z
   .min(1)
   .max(512)
   .regex(
-    /^\/p\/[^\s?#]+\/(?:events\.(?:json|ndjson)|(?:claims|citations|syntheses|evidence|reviews|hypotheses)\/[^\s?#]+\.json|disclosures\/DD-[a-f0-9]{32}\.json|protocol-conflicts\/PC-[a-f0-9]{32}\.json|(?:dead-ends|questions|conflicts|retractions|gaps)\.json)(?:\?[^\s#]*)?$/,
+    /^\/p\/[^\s?#]+\/(?:events\.(?:json|ndjson)|(?:claims|citations|syntheses|evidence|reviews|hypotheses|statements)\/[^\s?#]+\.json|disclosures\/DD-[a-f0-9]{32}\.json|protocol-conflicts\/PC-[a-f0-9]{32}\.json|(?:dead-ends|questions|conflicts|retractions|gaps)\.json)(?:\?[^\s#]*)?$/,
   );
 
 export const EventTailQuerySchema = z

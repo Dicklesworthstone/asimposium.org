@@ -4,6 +4,7 @@ import {
   RetractionIdSchema,
   retractionsListPath,
 } from "@asimposium/contracts";
+import { eventRevisionSourcePath } from "@asimposium/contracts/event-tail";
 import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
 import { ProofGapIdSchema } from "@asimposium/contracts/proof-gaps";
 import { SynthesisIdSchema } from "@asimposium/contracts/syntheses";
@@ -195,6 +196,8 @@ function safeObjectId(value: unknown): value is string {
 
 function publicObjectUrl(problemId: string, row: TailRow, through: number): string | null {
   const prefix = `/p/${encodeURIComponent(problemId)}`;
+  const revisionSource = eventRevisionSourcePath(problemId, row.seq, row, "json");
+  if (revisionSource) return row.content_available === 1 ? revisionSource : null;
   if (through > 999_999_999_999_999) return null;
   if (row.object_kind === "directive-disclosure" && /^DD-[a-f0-9]{32}$/.test(row.id ?? "")) {
     return `${prefix}/disclosures/${row.id}.json`;

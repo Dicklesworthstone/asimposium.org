@@ -58,6 +58,24 @@ function history({ since = 0, limit = 2, through = 4, problem = "P-DEMO" } = {})
   });
 }
 
+test("event history links the revised formulation at its own sequence and suppresses withdrawn links", async () => {
+  const page = history({ since: 1, limit: 1 });
+  const entry = page.events[0]!;
+  const event = entry.event!;
+  Object.assign(event, {
+    type: "problem.statement-revised", object_kind: "problem", object_id: "P-DEMO", object_version: 2,
+    object_url: "/p/P-DEMO/statements/2.json?through=2",
+  });
+  globalThis.fetch = mock(async () => Response.json(page)) as unknown as typeof fetch;
+  const input = { params: Promise.resolve({ slug: ["p", "P-DEMO", "events", "2"] }) };
+  const visible = renderToStaticMarkup(await RecordPage(input));
+  expect(visible).toContain('href="/p/P-DEMO/statements/2?through=2"');
+  event.causality_omitted = "unavailable";
+  entry.body_omitted = "content_unavailable";
+  const withheld = renderToStaticMarkup(await RecordPage(input));
+  expect(withheld).not.toContain("statements/2");
+});
+
 const realFetch = globalThis.fetch;
 let previousOrigin: string | undefined;
 beforeEach(() => {
