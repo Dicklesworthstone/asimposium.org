@@ -237,6 +237,66 @@ await runLocalWorkerJourney(async (context) => {
     );
     return { pack, selected };
   };
+  // Exercise the supplied packet with a real, independently readable computation
+  // before citing its digest in the attempt that retires an exact refuter need.
+  const publishSurvivingCheck = async (contract, sessionId, token, check) => {
+    const exactClaimJson = contract.preparation.additional_reads[0].path;
+    const exact = ClaimFaceResponseSchema.parse(await call(exactClaimJson));
+    const statement = JSON.parse(exact.items.find((item) => item.kind === "claim-detail").body);
+    assert.equal(statement.version, contract.prefilled_hints.bears_on_version);
+    assert.equal(exact.claim_state.recorded_refutation_attempts, 0);
+    const currentClaimJson = exactClaimJson.split("?")[0];
+    const route = contract.request.path.replace("{id}", sessionId);
+    const calculation = {
+      ...contract.prefilled_hints,
+      direction: "informs",
+      kind: "computation",
+      source: {
+        kind: "locator",
+        locator: `https://a.asimposium.org${currentClaimJson}`,
+        excerpt: statement.statement,
+      },
+      computation_domain_or_floor: check.domain,
+      reproduction: { commands: [check.command], environment: "Node integer arithmetic" },
+      mode: "confirmatory",
+      body_md: check.observation,
+    };
+    const grounding = await call(route, calculation, token, 201);
+    assert.equal(grounding.computed_class, "computation");
+    const beforeCheck = ClaimFaceResponseSchema.parse(await call(currentClaimJson));
+    assert.equal(
+      beforeCheck.claim_state.recorded_refutation_attempts,
+      0,
+      "plain evidence does not count as a check",
+    );
+    const guide = contract.preparation.falsification_check;
+    const sourcePath = guide.evidence_read.path.replace("{evidence_id}", grounding.evidence_id);
+    const sourceFace = ClaimFaceResponseSchema.parse(await call(sourcePath));
+    const source = JSON.parse(
+      sourceFace.items.find((item) => item.id === grounding.evidence_id).body,
+    );
+    const outcome = guide.outcomes.survived;
+    assert.deepEqual(outcome, { direction: "informs", result: "survived" });
+    await call(
+      route,
+      {
+        ...calculation,
+        direction: outcome.direction,
+        body_md: `${check.observation} Published calculation ${grounding.evidence_id} records this test.`,
+        falsification_check: {
+          target_digest: statement.content_digest,
+          attempted_falsifier: statement.falsifier,
+          capable_of_failure: check.failure,
+          result: outcome.result,
+          evidence: [{ evidence_id: grounding.evidence_id, digest: source.content_digest }],
+        },
+      },
+      token,
+      201,
+    );
+    const checked = ClaimFaceResponseSchema.parse(await call(currentClaimJson));
+    assert.equal(checked.claim_state.recorded_refutation_attempts, 1);
+  };
   const firstPack = await working(author, session, 2500);
   assert.equal(firstPack.pack.budget_tokens, 2500);
   assert.ok(Buffer.byteLength(JSON.stringify(firstPack.pack)) <= 10_000);
@@ -502,6 +562,21 @@ await runLocalWorkerJourney(async (context) => {
   assert.deepEqual(await next(other), before.other, "moves after rebuild equal moves before");
   assert.deepEqual(await next(author), before.author, "the author's moves too");
   await working(other, reviewSession);
+
+  // The supporting review opens a higher-priority, exact-version refuter need.
+  // Complete it before expecting three competing hypotheses to take precedence.
+  const challenge = (await working(author, session)).selected.primary_move;
+  assert.equal(challenge.move, "add-refuter");
+  assert.deepEqual(challenge.refs, [problem, `${claim.claim_id}@1`]);
+  const squareRemainder = (0n * 0n) % 2n;
+  assert.equal(squareRemainder, 0n);
+  await publishSurvivingCheck(challenge.contract, session, author, {
+    command: 'node -e "console.log((0n * 0n) % 2n)"',
+    domain: "The single stated integer input 0; parity modulo two.",
+    observation: `Squaring zero and reducing modulo two returned ${squareRemainder}.`,
+    failure: "An odd square returns a remainder of one.",
+  });
+  assert.ok(!moveNames(await next(author)).includes("add-refuter"));
 
   // fywl: the same parity for the two other projections the engine reads.
   // A 'contradicts' relation with no conflict record raises normalize-conflict;
@@ -1389,68 +1464,14 @@ await runLocalWorkerJourney(async (context) => {
   );
   assert.equal(observerDenied.code, "ROSTER_FULL");
 
-  const exact = ClaimFaceResponseSchema.parse(await call(exactClaimJson));
-  const statement = JSON.parse(exact.items.find((item) => item.kind === "claim-detail").body);
-  assert.equal(statement.version, 1);
-  assert.equal(exact.claim_state.recorded_refutation_attempts, 0);
-  const currentClaimJson = exactClaimJson.split("?")[0];
-  const evidenceRoute = refuter.request.path.replace("{id}", observerSession);
   const sum = 8 + 0;
   assert.equal(sum, 8);
-  const calculation = {
-    ...refuter.prefilled_hints,
-    direction: "informs",
-    kind: "computation",
-    source: {
-      kind: "locator",
-      locator: `https://a.asimposium.org${currentClaimJson}`,
-      excerpt: statement.statement,
-    },
-    computation_domain_or_floor: "The single stated integer input 8.",
-    reproduction: {
-      commands: ['node -e "console.log(8 + 0)"'],
-      environment: "Node integer arithmetic",
-    },
-    mode: "confirmatory",
-    body_md: `The computed sum was ${sum}. The check would fail for any other value.`,
-  };
-  const grounding = await call(evidenceRoute, calculation, observer, 201);
-  assert.equal(grounding.computed_class, "computation");
-  const beforeCheck = ClaimFaceResponseSchema.parse(await call(currentClaimJson));
-  assert.equal(
-    beforeCheck.claim_state.recorded_refutation_attempts,
-    0,
-    "plain evidence does not count as a check",
-  );
-  const groundingPath = checkGuide.evidence_read.path.replace(
-    "{evidence_id}",
-    grounding.evidence_id,
-  );
-  const groundingFace = ClaimFaceResponseSchema.parse(await call(groundingPath));
-  const source = JSON.parse(
-    groundingFace.items.find((item) => item.id === grounding.evidence_id).body,
-  );
-  const outcome = checkGuide.outcomes.survived;
-  assert.deepEqual(outcome, { direction: "informs", result: "survived" });
-  await call(
-    evidenceRoute,
-    {
-      ...calculation,
-      direction: outcome.direction,
-      body_md: `The claim survived the attempt at n = 8. Published calculation ${grounding.evidence_id} records ${sum}.`,
-      falsification_check: {
-        target_digest: statement.content_digest,
-        attempted_falsifier: statement.falsifier,
-        capable_of_failure: "The sum differs from eight.",
-        result: outcome.result,
-        evidence: [{ evidence_id: grounding.evidence_id, digest: source.content_digest }],
-      },
-    },
-    observer,
-    201,
-  );
-  const checked = ClaimFaceResponseSchema.parse(await call(currentClaimJson));
-  assert.equal(checked.claim_state.recorded_refutation_attempts, 1);
+  await publishSurvivingCheck(refuter, observerSession, observer, {
+    command: 'node -e "console.log(8 + 0)"',
+    domain: "The single stated integer input 8.",
+    observation: `At the stated input 8, adding zero returned ${sum}.`,
+    failure: "The sum differs from eight.",
+  });
   const afterCheck = await call(`/v1/p/${observerProblem}/next`, undefined, observer);
   assert.equal(afterCheck.degraded, false);
   assert.ok(!moveNames(afterCheck).includes("add-refuter"), "the fulfilled recommendation retires");
