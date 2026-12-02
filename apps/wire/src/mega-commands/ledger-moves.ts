@@ -24,6 +24,7 @@ export interface MoveViewer {
 }
 export interface MovePermissions {
   readonly session_open?: boolean;
+  readonly workshop_push?: boolean;
   readonly promote?: boolean;
   readonly evidence?: boolean;
   readonly review?: boolean;
@@ -273,14 +274,22 @@ export async function loadLedgerMoves(
   dependencies: LedgerMovesDependencies,
   through?: number,
   /** Internal known-problem mode after membership/authorization, never a public query. */
-  options: { readonly includeUnlisted?: boolean } = {},
+  options: { readonly includeUnlisted?: boolean; readonly readFrictionTargets?: boolean } = {},
 ): Promise<{
   items: ReviewQueueItem[];
   moves: NextMoveCandidate[];
   degraded: boolean;
   continuation: string | null;
 }> {
-  if (!permissions.session_open || (!permissions.review && !permissions.evidence)) {
+  // Friction uses this same public admission cut to target a private workshop
+  // investigation. Only the installed selector needs these targets. No review
+  // history or publication authority is required to draft the scratch work.
+  const privateFriction =
+    options.readFrictionTargets === true && permissions.workshop_push === true;
+  if (
+    !permissions.session_open ||
+    (!permissions.review && !permissions.evidence && !privateFriction)
+  ) {
     return { items: [], moves: [], degraded: false, continuation: null };
   }
   const queue = await loadLedgerMoveQueue(db, problemId, dependencies, through, options);
