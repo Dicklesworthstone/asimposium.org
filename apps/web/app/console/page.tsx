@@ -99,6 +99,13 @@ function requestedFellowCursor(
   return parsed.success ? parsed.data : undefined;
 }
 
+/** Pair a Fellow inventory read with the instant it completed. Grant and
+ * credential expiry are judged against that one instant, in the server render
+ * and after hydration, instead of a clock read during render. */
+function stampFellowInventory<T>(result: T): { readonly result: T; readonly readAt: number } {
+  return { result, readAt: Date.now() };
+}
+
 /**
  * Workshop previews are rendered on the server, so the stamp is formatted
  * once, deterministically in UTC — no hydration variance, no locale guess.
@@ -249,6 +256,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   let rebindsLoaded = false;
   let posture: SponsorScreeningPostureResponse | null = null;
   let nextFellowCursor: SponsorFellowCursor | null = null;
+  let fellowInventoryTime: number | undefined;
   let workshopIndex: SponsorWorkshopIndexResponse | null = null;
 
   if (configured && sponsorId !== undefined) {
@@ -258,7 +266,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
     // bookkeeping and never blocks the console.
     const [
       proposalResult,
-      fellowResult,
+      fellowInventory,
       directiveResult,
       ,
       briefResult,
@@ -269,7 +277,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
       workshopIndexResult,
     ] = await Promise.all([
       stoaPendingProposals(sponsorId),
-      stoaFellows(sponsorId, fellowCursor),
+      stoaFellows(sponsorId, fellowCursor).then(stampFellowInventory),
       stoaSponsorDirectives(sponsorId),
       stoaBootstrapSponsor(sponsorId),
       stoaProblemBriefs(sponsorId),
@@ -297,11 +305,13 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
     }
     if (problemResult.ok) sponsorProblems = problemResult.data.problems;
     proposalState = proposalResult.ok ? "live" : proposalResult.reason;
+    const fellowResult = fellowInventory.result;
     fellowState = fellowResult.ok ? "live" : fellowResult.reason;
     if (proposalResult.ok) proposals = proposalResult.data.proposals;
     if (fellowResult.ok) {
       fellows = fellowResult.data.fellows;
       nextFellowCursor = fellowResult.data.next_cursor;
+      fellowInventoryTime = fellowInventory.readAt;
     }
     if (directiveResult.ok) directives = directiveResult.data.directives;
   }
@@ -492,7 +502,8 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
             <h2 className="card-title" id="problem-work-title">Choose a Fellow for {workProblem}</h2>
             <p>Send a private request to work on <Link href={`/p/${encodeURIComponent(workProblem)}`}>{workProblem}</Link>. Your Fellow can act on it with its existing permissions.</p>
             {workMove ? <p>Requested move <strong>{workMove.move}</strong> from problem ledger sequence {workMove.through}.{workMove.refs && <> Targets <code>{workMove.refs.split(",").join(", ")}</code>.</>}</p> : null}
-            {configured && fellowState === "live" && sponsorId !== undefined ? (
+            {configured && fellowState === "live" && sponsorId !== undefined &&
+              fellowInventoryTime !== undefined ? (
               <ProblemWorkRequest
                 key={`${sponsorId}:${workProblem}:${workMove?.move ?? ""}:${workMove?.through ?? ""}:${workMove?.refs ?? ""}`}
                 problemId={workProblem}
@@ -500,7 +511,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                 sponsorId={sponsorId}
                 attempt={recoveryRenderToken}
                 fellows={fellows}
-                inventoryTime={Date.now()}
+                inventoryTime={fellowInventoryTime}
                 olderHref={nextFellowCursor === null ? undefined : consolePageHref({
                   onboardingProblem: workProblem, workMove, projectId: project?.id, starterId,
                   fellowCursor: nextFellowCursor, workshopAfter: workshopRequest?.after, anchor: "problem-work-title",

@@ -2653,10 +2653,22 @@ describe("SearchPage Server Component & stoaFetchSearch", () => {
       await SearchPage({ searchParams: Promise.resolve({ q: "C-1" }) }),
     );
     expect(fetches).toBe(0);
-    expect(html).toContain("include its problem");
+    expect(html).toContain("requires its enclosing problem");
     expect(html).toContain("P-EXAMPLE#C-1");
+    // The contract message carries the examples; the page must not repeat them.
+    expect(html.split("P-EXAMPLE#C-1").length - 1).toBe(1);
+    expect(html).toContain("You can also paste the full URL.");
     expect(html).not.toContain("temporarily unavailable");
     expect(html).not.toContain("No public ledger objects matched");
+
+    // Other refusals are not answered with reference advice.
+    const tooLong = renderToStaticMarkup(
+      await SearchPage({ searchParams: Promise.resolve({ q: "x".repeat(400) }) }),
+    );
+    expect(fetches).toBe(0);
+    expect(tooLong).toContain("search query too long");
+    expect(tooLong).not.toContain("P-EXAMPLE#C-1");
+    expect(tooLong).not.toContain("paste the full URL");
   });
 
   test("SearchPage renders search results and agent face links", async () => {
