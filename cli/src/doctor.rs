@@ -14,8 +14,8 @@ use crate::{
     Cli, CliOutput, Command, OUTBOUND_USER_AGENT, READ_TIMEOUT, build_url, enrollment, input_error,
     protocol::{
         DEFAULT_PROTOCOL_VERSION, DeprecationNotice, PROTOCOL_VERSION_HEADER,
-        SUPPORTED_PROTOCOL_VERSIONS, check_capabilities_compatibility, inspect_success_headers,
-        parse_unsupported_version_problem, resolve_protocol_version,
+        SUPPORTED_PROTOCOL_VERSIONS, inspect_success_headers, parse_unsupported_version_problem,
+        resolve_protocol_version,
     },
     resolve_origin, scrub,
     spool::{
@@ -360,28 +360,32 @@ pub fn run_with_io(
                             });
                         }
                         Ok(None) => {
-                            if let Err(mismatch) = check_capabilities_compatibility(&resp.body) {
-                                findings.push(DoctorFinding {
-                                    check: "protocol",
-                                    status: CheckStatus::Fail,
-                                    detail: format!(
-                                        "/capabilities advertises incompatible versions: {}.",
-                                        mismatch.supported_by_server.join(", ")
-                                    ),
-                                    remediation: Some("Upgrade `asimp` to match the deployed Worker protocol.".to_owned()),
-                                    meta: json!({ "server_supported": mismatch.supported_by_server }),
-                                });
-                            } else {
-                                findings.push(DoctorFinding {
+                            match resp
+                                .server_version
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|version| !version.is_empty())
+                            {
+                                Some(negotiated) => findings.push(DoctorFinding {
                                     check: "protocol",
                                     status: CheckStatus::Ok,
-                                    detail: format!("Protocol version '{proto}' matches server."),
+                                    detail: format!("Server negotiated protocol version '{negotiated}'."),
                                     remediation: None,
                                     meta: json!({
-                                        "negotiated": resp.server_version.as_deref().unwrap_or(proto),
+                                        "negotiated": negotiated,
                                         "client_supported": SUPPORTED_PROTOCOL_VERSIONS,
                                     }),
-                                });
+                                }),
+                                None => findings.push(DoctorFinding {
+                                    check: "protocol",
+                                    status: CheckStatus::Warn,
+                                    detail: "The response has no asimp-protocol-version header; compatibility is unverified.".to_owned(),
+                                    remediation: Some("Check the configured Worker and any proxy for the missing protocol response header.".to_owned()),
+                                    meta: json!({
+                                        "requested": proto,
+                                        "client_supported": SUPPORTED_PROTOCOL_VERSIONS,
+                                    }),
+                                }),
                             }
                         }
                     }
@@ -987,6 +991,120 @@ mod tests {
     use crate::spool::{SpoolItem, save_item};
     use clap::Parser;
 
+    fn protocol_finding(response: DoctorProbeResponse, version: &str) -> Value {
+        // The diagnostic only reads these unique, absent state directories.
+        let state = std::env::temp_dir().join(format!(
+            "asimp-doctor-protocol-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        let cli = Cli::try_parse_from([
+            "asimp",
+            "--origin",
+            "https://example.test",
+            "--protocol-version",
+            version,
+            "doctor",
+            "--spool-dir",
+            state.to_str().unwrap(),
+            "--snapshot-dir",
+            state.to_str().unwrap(),
+            "--json",
+        ])
+        .unwrap();
+        let mut response = Some(response);
+        let out = run_with_io(&cli, TokenSource::Absent, 1_000, |url, requested, _| {
+            assert_eq!(requested, version);
+            if url.ends_with("/capabilities") {
+                response.take()
+            } else {
+                None
+            }
+        });
+        let doc: Value = serde_json::from_str(&out.stdout).unwrap();
+        doc["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|finding| finding["check"] == "protocol")
+            .expect("the live protocol probe has a finding")
+            .clone()
+    }
+
+    fn capabilities_response(server_version: Option<&str>) -> DoctorProbeResponse {
+        DoctorProbeResponse {
+            status: 200,
+            // The served document has a version, not a supported-version list.
+            body: r#"{"version":"0.2.0-draft"}"#.into(),
+            server_version: server_version.map(str::to_owned),
+            deprecation: None,
+            sunset: None,
+            link: None,
+            server_epoch_s: Some(1_000),
+        }
+    }
+
+    #[test]
+    fn doctor_does_not_claim_compatibility_without_a_protocol_header() {
+        for header in [None, Some(" \t ")] {
+            let finding = protocol_finding(capabilities_response(header), DEFAULT_PROTOCOL_VERSION);
+            assert_eq!(finding["status"], "warn");
+            assert!(finding["meta"]["negotiated"].is_null());
+            assert!(finding["detail"].as_str().unwrap().contains("unverified"));
+        }
+    }
+
+    #[test]
+    fn doctor_uses_negotiated_headers_and_typed_version_refusals() {
+        for header in ["0.2.0-draft", " 0.2.0-draft "] {
+            let finding = protocol_finding(
+                capabilities_response(Some(header)),
+                DEFAULT_PROTOCOL_VERSION,
+            );
+            assert_eq!(finding["status"], "ok");
+            assert_eq!(finding["meta"]["negotiated"], DEFAULT_PROTOCOL_VERSION);
+        }
+        let unsupported = protocol_finding(
+            capabilities_response(Some("2.0.0")),
+            DEFAULT_PROTOCOL_VERSION,
+        );
+        assert_eq!(unsupported["status"], "fail");
+        assert_eq!(unsupported["meta"]["server_version"], "2.0.0");
+
+        let mut denial: Value = serde_json::from_str(include_str!(
+            "../../packages/contracts/test/fixtures/valid/problem-unsupported-protocol-version.json"
+        ))
+        .unwrap();
+        denial["supported_versions"] = json!(["0.3.0"]);
+        denial["requested_version"] = json!(DEFAULT_PROTOCOL_VERSION);
+        denial["fix_hint"] = json!("Upgrade asimp to a client that supports 0.3.0.");
+        denial["example"] = json!({ "headers": { "asimp-protocol-version": "0.3.0" } });
+        let refused = protocol_finding(
+            DoctorProbeResponse {
+                status: 400,
+                body: denial.to_string(),
+                ..capabilities_response(None)
+            },
+            DEFAULT_PROTOCOL_VERSION,
+        );
+        assert_eq!(refused["status"], "fail");
+        assert_eq!(refused["meta"]["server_supported"], json!(["0.3.0"]));
+
+        let deprecated = protocol_finding(
+            DoctorProbeResponse {
+                deprecation: Some("@1735689600".into()),
+                sunset: Some("Wed, 31 Dec 2026 23:59:59 GMT".into()),
+                ..capabilities_response(Some("0.1.0"))
+            },
+            "0.1.0",
+        );
+        assert_eq!(deprecated["status"], "warn");
+        assert_eq!(deprecated["meta"]["protocol_version"], "0.1.0");
+    }
+
     #[test]
     fn credential_slot_label_never_echoes_secret_tail() {
         let token = format!(
@@ -1194,14 +1312,14 @@ mod tests {
             |url, _, _| {
                 if url.ends_with("/capabilities") {
                     Some(DoctorProbeResponse {
-                    status: 200,
-                    body: r#"{"version":"0.2.0-draft","supported_protocol_versions":["0.2.0-draft","0.1.0"]}"#.into(),
-                    server_version: Some("0.2.0-draft".into()),
-                    deprecation: None,
-                    sunset: None,
-                    link: None,
-                    server_epoch_s: Some(101_000),
-                })
+                        status: 200,
+                        body: r#"{"version":"0.2.0-draft"}"#.into(),
+                        server_version: Some("0.2.0-draft".into()),
+                        deprecation: None,
+                        sunset: None,
+                        link: None,
+                        server_epoch_s: Some(101_000),
+                    })
                 } else if url.ends_with("/v1/hello") {
                     Some(DoctorProbeResponse {
                     status: 200,

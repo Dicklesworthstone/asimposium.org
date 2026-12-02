@@ -417,9 +417,7 @@ fn replay_window_expiry_freezes_unknown_commit_and_old_unsent_still_sends() {
             if url.ends_with("/capabilities") {
                 Some(DoctorProbeResponse {
                     status: 200,
-                    body:
-                        r#"{"version":"0.2.0-draft","supported_protocol_versions":["0.2.0-draft"]}"#
-                            .into(),
+                    body: r#"{"version":"0.2.0-draft"}"#.into(),
                     server_version: Some("0.2.0-draft".into()),
                     deprecation: None,
                     sunset: None,

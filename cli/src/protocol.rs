@@ -1,7 +1,8 @@
 //! Protocol-version negotiation and deprecation-header handling (W6.6 / W11.2,
 //! `asimposiumorg-l3b`).
 //!
-//! Mirrors `apps/wire/src/app.ts:1207-1253` and `discovery.ts:108-118`:
+//! Mirrors the Worker middleware in `apps/wire/src/app.ts` and the version
+//! constants in `apps/wire/src/discovery/discovery.ts`:
 //! - Every outbound request carries `asimp-protocol-version`.
 //! - If the Worker replies with an unsupported/future protocol version or
 //!   `400 UNSUPPORTED_PROTOCOL_VERSION`, `asimp` refuses the mismatch with a
@@ -17,10 +18,10 @@ use serde_json::Value;
 pub const DEFAULT_PROTOCOL_VERSION: &str = "0.2.0-draft";
 
 /// Protocol versions this build of `asimp` understands safely, matching
-/// `SUPPORTED_PROTOCOL_VERSIONS` in `apps/wire/src/discovery/discovery.ts:111`.
+/// `SUPPORTED_PROTOCOL_VERSIONS` in `apps/wire/src/discovery/discovery.ts`.
 pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["0.2.0-draft", "0.1.0"];
 
-/// Wire header name used by Stoa (`apps/wire/src/app.ts:1209`).
+/// Wire header name used by Stoa (`apps/wire/src/app.ts`).
 pub const PROTOCOL_VERSION_HEADER: &str = "asimp-protocol-version";
 
 /// Safe token shape for protocol versions so hostile headers are never echoed verbatim.
@@ -245,43 +246,6 @@ pub fn parse_unsupported_version_problem(
         server_version: None,
         supported_by_server,
     })
-}
-
-/// Validate a `/capabilities` JSON document's advertised `version` or
-/// `supported_protocol_versions` field against this client's supported set.
-pub fn check_capabilities_compatibility(body: &str) -> Result<(), ProtocolMismatch> {
-    let Ok(value) = serde_json::from_str::<Value>(body) else {
-        return Ok(());
-    };
-    let advertised_list: Vec<String> = value
-        .get("supported_protocol_versions")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|v| is_safe_version_token(v))
-                .take(8)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    if !advertised_list.is_empty()
-        && !advertised_list
-            .iter()
-            .any(|v| SUPPORTED_PROTOCOL_VERSIONS.contains(&v.as_str()))
-    {
-        return Err(ProtocolMismatch {
-            requested: DEFAULT_PROTOCOL_VERSION.to_owned(),
-            server_version: value
-                .get("version")
-                .and_then(Value::as_str)
-                .filter(|v| is_safe_version_token(v))
-                .map(str::to_owned),
-            supported_by_server: advertised_list,
-        });
-    }
-    Ok(())
 }
 
 #[cfg(test)]

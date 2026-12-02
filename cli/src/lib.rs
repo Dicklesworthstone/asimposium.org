@@ -1968,15 +1968,6 @@ pub fn run_cli_with_fetch(
             {
                 return input_error(message);
             }
-            if matches!(&cli.command, Command::Capabilities { .. })
-                && let Err(mismatch) = protocol::check_capabilities_compatibility(&fetched.body)
-            {
-                return CliOutput {
-                    exit_code: 2,
-                    stdout: String::new(),
-                    stderr: mismatch.render_stderr(),
-                };
-            }
             CliOutput {
                 exit_code: 0,
                 stdout: fetched.body,

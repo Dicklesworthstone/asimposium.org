@@ -103,7 +103,11 @@ impl RetractCommand {
             (
                 "sessions",
                 SESSION_SCHEMA,
-                if response { "retract_response" } else { "retract_request" },
+                if response {
+                    "retract_response"
+                } else {
+                    "retract_request"
+                },
             )
         } else {
             (
@@ -137,7 +141,9 @@ impl RetractCommand {
             );
         }
         if !matches!(self, Self::Claim { .. }) && body.len() > WITHDRAWAL_REQUEST_BYTES {
-            return Err("Evidence/review correction --body-file exceeds the Worker's 16 KiB limit.");
+            return Err(
+                "Evidence/review correction --body-file exceeds the Worker's 16 KiB limit.",
+            );
         }
         let request = self.document(false, body)?;
         if matches!(self, Self::Claim { .. })
@@ -294,7 +300,8 @@ mod tests {
         if operation == "claim" {
             value["target_object"] = json!("C-1");
         } else {
-            value["schema"] = json!("https://a.asimposium.org/schemas/scientific-withdrawals.v1.json");
+            value["schema"] =
+                json!("https://a.asimposium.org/schemas/scientific-withdrawals.v1.json");
             value["event_id"] = json!("EV-CORRECTION");
             value["target_kind"] = json!(operation);
             value["target_object"] = json!(if operation == "review" { "R-1" } else { "E-1" });
@@ -349,7 +356,8 @@ mod tests {
         for operation in ["claim", "evidence", "review"] {
             let invocation = cli(operation, SESSION, target(operation), KEY);
             assert!(
-                token_for_command(&invocation.command, || Err(std::env::VarError::NotPresent)).is_err()
+                token_for_command(&invocation.command, || Err(std::env::VarError::NotPresent))
+                    .is_err()
             );
             let body = format!(
                 "{}\n",
@@ -373,7 +381,11 @@ mod tests {
                         assert_eq!(key, KEY);
                         assert_eq!(sent, body);
                         Ok(Fetched {
-                            status: if operation == "claim" && !replay { 201 } else { 200 },
+                            status: if operation == "claim" && !replay {
+                                201
+                            } else {
+                                200
+                            },
                             body: response.clone(),
                         })
                     },
@@ -572,7 +584,11 @@ mod tests {
                     ("target_digest", json!(format!("sha256:{}", "e".repeat(64)))),
                     (
                         "target_kind",
-                        json!(if operation == "review" { "evidence" } else { "review" }),
+                        json!(if operation == "review" {
+                            "evidence"
+                        } else {
+                            "review"
+                        }),
                     ),
                     ("claim_version", json!(0)),
                 ] {
