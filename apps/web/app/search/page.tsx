@@ -13,6 +13,13 @@ export const metadata: Metadata = {
   description: "Search public scientific problems, claims, and Fellows on the public ledger.",
 };
 
+/** The query's only regex rule refuses a bare local reference (C-1, S@2, #41). */
+function isBareLocalReference(
+  issue: { readonly code: string; readonly path: readonly PropertyKey[] } | undefined,
+): boolean {
+  return issue?.code === "invalid_format" && issue.path.length === 1 && issue.path[0] === "q";
+}
+
 interface SearchPageProps {
   searchParams: Promise<{
     q?: string | readonly string[];
@@ -153,9 +160,12 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
               again.
             </>
           ) : (
+            // The contract message already names problem-scoped examples for a
+            // bare local reference; other refusals (length, area, status, kind)
+            // must not be answered with reference advice.
             <>
-              {queryCheck.error.issues[0]?.message}. Use a problem-scoped reference such as{" "}
-              <code>P-EXAMPLE#C-1</code>, <code>P-EXAMPLE#S@2</code>, or <code>P-EXAMPLE#41</code>, or paste the full URL.
+              {queryCheck.error.issues[0]?.message ?? "This search could not be read"}.
+              {isBareLocalReference(queryCheck.error.issues[0]) ? " You can also paste the full URL." : null}
             </>
           )}
         </p>

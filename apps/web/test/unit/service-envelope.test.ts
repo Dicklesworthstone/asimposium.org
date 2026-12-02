@@ -3308,7 +3308,10 @@ describe("PLANTED: the mounted sponsor console renders only bounded workshop ref
       const actions = signInActions(tree);
       expect(actions).toHaveLength(1);
       await actions[0]!();
-      expect(signInCalls).toEqual([["google", { redirectTo: "/console?problem=P-4DSP" }]]);
+      // A work problem returns to its "Choose a Fellow" section (44b79885).
+      expect(signInCalls).toEqual([
+        ["google", { redirectTo: "/console?problem=P-4DSP#problem-work-title" }],
+      ]);
     } finally {
       signedIn = true;
       signInCalls.length = 0;
@@ -3351,7 +3354,11 @@ describe("PLANTED: the mounted sponsor console renders only bounded workshop ref
         expect(actions).toHaveLength(1);
         await actions[0]!();
         expect(signInCalls).toEqual([
-          ["google", { redirectTo: "/console?problem=P-4DSP" }, { prompt: "select_account" }],
+          [
+            "google",
+            { redirectTo: "/console?problem=P-4DSP#problem-work-title" },
+            { prompt: "select_account" },
+          ],
         ]);
       });
     } finally {
