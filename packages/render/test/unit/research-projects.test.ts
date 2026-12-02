@@ -35,6 +35,7 @@ function labels(node: Root | RootContent): string[] {
 
 function withHostileHref(href: string) {
   const project = structuredClone(fixtures.valid.projects[0]);
+  if (!project) throw new Error("Missing project fixture");
   project.sources = [{ href, label: "Paper &copy; [source]" }];
   project.brief.famous_guardrail = {
     canonical_formulation: "The original question.",

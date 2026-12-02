@@ -114,7 +114,7 @@ test("canonical source URIs agree between Zod and the served schema", () => {
     ["https://localhost/", false],
   ] as const) {
     const project = structuredClone(fixtures.valid.projects[0]);
-    if (!project.brief.famous_guardrail) throw new Error("Missing guardrail fixture");
+    if (!project?.brief.famous_guardrail) throw new Error("Missing guardrail fixture");
     project.sources = [{ href, label: "Reference" }];
     project.brief.famous_guardrail.authoritative_references = [href];
     const candidate = { ...fixtures.valid, count: 1, projects: [project] };

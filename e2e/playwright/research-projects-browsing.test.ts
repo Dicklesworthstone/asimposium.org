@@ -58,7 +58,7 @@ function html(): ProjectHtmlObservation[] {
 describe("Projects parity failure detector (92x.9)", () => {
   test("the full shared catalog and actual Markdown renderer satisfy the seventeen-brief census", () => {
     const result = assertResearchProjectParity(researchProjectsCatalog, html(), markdown());
-    expect(result.projects.map((project) => project.id)).toEqual(EXPECTED_PROJECT_IDS);
+    expect(result.projects.map((project) => project.id)).toEqual([...EXPECTED_PROJECT_IDS]);
     expect(result.projects.filter((project) => project.kind === "open_problem")).toHaveLength(11);
     expect(result.projects.filter((project) => project.kind === "calibration")).toHaveLength(6);
   });
