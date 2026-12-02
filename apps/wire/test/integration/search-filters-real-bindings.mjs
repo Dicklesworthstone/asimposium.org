@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { ProblemCodeSchema, SearchResponseSchema } from "@asimposium/contracts";
-import { StatementResponseSchema } from "@asimposium/contracts/statements";
+import { StatementComparisonResponseSchema, StatementResponseSchema } from "@asimposium/contracts/statements";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 // Production proposal, publication, review and promotion routes on Workerd/D1.
@@ -361,12 +361,31 @@ async function searchFiltersJourney({
   const later = StatementResponseSchema.parse(await historicalJson.json());
   assert.ok(later.cursor > published.cursor);
   assert.deepEqual(later.statement, published.statement);
+  const compared = await read(`/p/${sharpening}/statements/compare.json?from=1&to=2&through=${later.cursor}`);
+  assert.equal(compared.status, 200);
+  const comparison = StatementComparisonResponseSchema.parse(await compared.json());
+  assert.deepEqual(comparison.before, published.statement);
+  assert.equal(comparison.after.statement, revised.statement);
+  assert.ok(comparison.changed_fields.includes("falsifier"));
+  const revision = comparison.after.publication;
+  const citation = await search({ q: `${sharpening}#${revision.seq}`, kind: "event" });
+  assert.equal(citation.items.length, 1);
+  assert.equal(citation.items[0].id, revision.event_id);
+  const record = await read(citation.items[0].read_url.replace("events.md", "events.json"));
+  assert.equal(record.status, 200);
+  const envelope = await record.json();
+  assert.equal(envelope.page_end.through, revision.seq);
+  const source = await read(envelope.events[0].event.object_url);
+  assert.equal(source.status, 200);
+  const exact = StatementResponseSchema.parse(await source.json());
+  assert.equal(exact.cursor, revision.seq);
+  assert.deepEqual(exact.statement, comparison.after);
   return {
     kind: "search-filters-real-bindings",
     status: "pass",
     claims: claims.length,
     undiscoverable_problems_checked: 2,
-    result_readers_checked: 6,
+    result_readers_checked: 7,
   };
 }
 

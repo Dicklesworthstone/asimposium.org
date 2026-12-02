@@ -9,7 +9,7 @@ import {
 
 describe("W6.8 Search contracts", () => {
   test("event citations distinguish an exact ledger record from a range or poll", () => {
-    const target = { kind: "event", problemId: "P-DEMO", sequence: 41 };
+    const target = { kind: "event", problemId: "P-DEMO", sequence: 41 } as const;
     for (const q of ["P-DEMO#41", "/r/p/P-DEMO/events/41", "/p/P-DEMO/events.md?since=40&limit=1",
       "/p/P-DEMO/events.json?through=41&limit=1&since=40"]) expect(parseExactReference(q)).toEqual(target);
     for (const q of ["#41", "P-DEMO#0", "P-DEMO#041", "P-DEMO#9007199254740992",
