@@ -70,7 +70,9 @@ import {
   publishDeletionJournal,
   readDeletionJournalRecords,
 } from "../../src/krater/retention.ts";
+import { loadDeadEndRetryPage } from "../../src/ledger/dead-end-retry-service.ts";
 import { computeDeadEndNormHash, loadFiredDeadEndTriggers } from "../../src/ledger/dead-ends.ts";
+import { SCIENTIFIC_INDEPENDENCE_POLICY } from "../../src/ledger/scientific-checks.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
 import { markDormantProblems } from "../../src/problems/dormancy.ts";
 import { applyPublicProblemGovernance } from "../../src/problems/lifecycle-ledger.ts";
@@ -869,6 +871,21 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     return JSON.stringify(await readDeadEndPack(this.env.DB, problemId, cursor, "graveyard"));
   }
 
+  /** Execute the production retry decoder and scientific evaluator inside
+   * Workerd. The existing read barrier changes timing only; its statements
+   * still execute against the genuine D1 binding. */
+  async deadEndRetriesAt(problemId: string, cursor: number, fellowId?: string) {
+    return JSON.stringify(
+      await loadDeadEndRetryPage(
+        heldRead === null ? this.env.DB : racingDb(this.env.DB),
+        problemId,
+        cursor,
+        undefined,
+        fellowId === undefined ? undefined : { fellowId },
+      ),
+    );
+  }
+
   async reviewQueueAt(problemId: string, cursor: number, fellowId: string, sponsorId: string) {
     return JSON.stringify(
       await readReviewQueuePack(this.env.DB, problemId, cursor, { fellowId, sponsorId }),
@@ -892,6 +909,28 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     // Same layering as src/index.ts: Herald rooms outside CORS rebuilding, and
     // committed writes nudge rooms through the production delivery hook.
     const raw = request as unknown as Request;
+    // Miniflare's Node RPC bridge waits synchronously for an exported method.
+    // Run held retry reads over HTTP so the controller can concurrently call
+    // readBlocked/releaseRead and commit a real signed governance request.
+    // This adapter exists only in this local test entrypoint.
+    if (raw.method === "POST" && new URL(raw.url).pathname === "/__fixtures/dead-end-retries") {
+      try {
+        const input = (await raw.json()) as {
+          problem_id: string;
+          cursor: number;
+          fellow_id?: string;
+        };
+        return new Response(
+          await this.deadEndRetriesAt(input.problem_id, input.cursor, input.fellow_id),
+          { headers: { "content-type": "application/json" } },
+        ) as unknown as WorkerResponse;
+      } catch (error) {
+        return Response.json(
+          { error: error instanceof Error ? error.message : "Retry fixture read failed" },
+          { status: 500 },
+        ) as unknown as WorkerResponse;
+      }
+    }
     const response = await heraldRoomFetch(raw, this.env, () =>
       publicWatchFetch(raw, () =>
         heraldSseFetch(raw, this.env, () =>
@@ -1422,12 +1461,39 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     evidenceSessionId: string;
     ageHours: number;
     statement: string;
+    earlyConfirmation?: {
+      reviewerToken: string;
+      reviewerSessionId: string;
+      afterHours: number;
+    };
   }) {
     if (!Number.isFinite(input.ageHours) || input.ageHours < 0 || input.ageHours > 168)
       throw new Error("Historical refutation fixture age is invalid");
+    if (
+      input.earlyConfirmation &&
+      (!Number.isFinite(input.earlyConfirmation.afterHours) ||
+        input.earlyConfirmation.afterHours < 0 ||
+        input.earlyConfirmation.afterHours >= 72 ||
+        input.earlyConfirmation.afterHours > input.ageHours)
+    )
+      throw new Error(
+        "Historical early confirmation must precede the due interval and present time",
+      );
     const author = await this.service().credentialBinding(input.authorToken);
     const witness = await this.service().credentialBinding(input.evidenceToken);
     if (!author || !witness) throw new Error("Historical fixture identities unavailable");
+    const verifier = input.earlyConfirmation
+      ? await this.service().credentialBinding(input.earlyConfirmation.reviewerToken)
+      : undefined;
+    if (
+      input.earlyConfirmation &&
+      (!verifier ||
+        verifier.fellowId === author.fellowId ||
+        verifier.sponsorId === author.sponsorId ||
+        verifier.fellowId === witness.fellowId ||
+        verifier.sponsorId === witness.sponsorId)
+    )
+      throw new Error("Historical confirmation requires independence from both sources");
     const db = this.env.DB;
     const serial = crypto.randomUUID().replaceAll("-", "");
     const evidenceTime = new Date(Date.now() - input.ageHours * 3_600_000).toISOString();
@@ -1484,7 +1550,7 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
         ],
       },
     );
-    const evidenceId = `E-${serial}`;
+    const evidenceId = `E-${serial.toUpperCase()}`;
     const payload = {
       bears_on_id: claim.claimId,
       bears_on_kind: "claim",
@@ -1557,11 +1623,102 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
         ],
       },
     );
+    let earlyConfirmation:
+      | { review_id: string; event_id: string; digest: string; created_at: string }
+      | undefined;
+    if (input.earlyConfirmation && verifier) {
+      const reviewId = `R-${serial.toUpperCase()}`;
+      const reviewEventId = `E-AGED-REVIEW-${serial}`;
+      const reviewTime = new Date(
+        Date.parse(evidenceTime) + input.earlyConfirmation.afterHours * 3_600_000,
+      ).toISOString();
+      const reviewPayload = {
+        target_claim_id: claim.claimId,
+        target_version: 1,
+        verdict: "refute",
+        basis:
+          "Independently enumerated the recorded witness's proper divisors and checked the exact hypotheses.",
+        capable_of_failure:
+          "The witness falls outside the quantified domain or has no proper divisors.",
+        body_md:
+          "The recorded witness satisfies the hypotheses and contradicts the asserted conclusion.",
+        rubric: [],
+        tier: "T1",
+        independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY,
+        verification: {
+          kind: "refutation",
+          target_digest: contentDigest,
+          evidence: { evidence_id: evidenceId, digest: `sha256:${published.payloadSha256}` },
+          coverage: [
+            "Six is in the quantified domain.",
+            "Two and three are proper divisors of six.",
+          ],
+          result: "verified",
+        },
+      };
+      const reviewJson = canonicalJson(reviewPayload);
+      const confirmed = await writeLedgerEvent(
+        db,
+        {
+          problemId: input.problemId,
+          eventId: reviewEventId,
+          idempotencyKey: `aged-review-${serial}`,
+          requestDigest: await sha256Hex(reviewJson),
+          eventType: "review.created",
+          objectKind: "review",
+          objectId: reviewId,
+          objectVersion: 1,
+          payloadJson: reviewJson,
+          createdAt: reviewTime,
+          attribution: {
+            fellowId: verifier.fellowId,
+            sponsorId: verifier.sponsorId,
+            sessionId: input.earlyConfirmation.reviewerSessionId,
+            modelSelfDeclared: verifier.model,
+            harness: verifier.harness,
+          },
+        },
+        {
+          statementsAfterEvent: ({ eventId, sequence }) => [
+            db
+              .prepare(`INSERT INTO reviews
+              (review_id, problem_id, target_claim_id, target_version, reviewer_fellow_id,
+               tier, verdict, basis, capable_of_failure, rubric_json, body_md, created_at,
+               source_event_id, source_seq)
+              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, e.id, e.seq
+              FROM events e WHERE e.id = ? AND e.seq = ?`)
+              .bind(
+                reviewId,
+                input.problemId,
+                claim.claimId,
+                1,
+                verifier.fellowId,
+                reviewPayload.tier,
+                reviewPayload.verdict,
+                reviewPayload.basis,
+                reviewPayload.capable_of_failure,
+                JSON.stringify(reviewPayload.rubric),
+                reviewPayload.body_md,
+                reviewTime,
+                eventId,
+                sequence,
+              ),
+          ],
+        },
+      );
+      earlyConfirmation = {
+        review_id: reviewId,
+        event_id: reviewEventId,
+        digest: `sha256:${confirmed.payloadSha256}`,
+        created_at: reviewTime,
+      };
+    }
     return {
       claim_id: claim.claimId,
       content_digest: contentDigest,
       evidence: { evidence_id: evidenceId, digest: `sha256:${published.payloadSha256}` },
       evidence_created_at: evidenceTime,
+      ...(earlyConfirmation ? { early_confirmation: earlyConfirmation } : {}),
     };
   }
 

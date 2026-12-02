@@ -8,11 +8,6 @@ import {
   ScreeningPromotionDeniedResponseSchema,
 } from "@asimposium/contracts";
 import Ajv from "ajv/dist/2020.js";
-import {
-  RETRY_MEMBER_AVAILABLE_SQL,
-  RETRY_MEMBER_PAGE_SQL,
-} from "../../src/ledger/dead-end-retries.ts";
-import { loadDeadEndRetryPage } from "../../src/ledger/dead-end-retry-service.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import { assertRacedWriteLeavesNoTrace } from "./raced-ledger-write.mjs";
@@ -1856,7 +1851,10 @@ await runLocalWorkerJourney(async (context) => {
 
   // Published unlisted work keeps its authenticated retry loop without
   // admitting those recommendations into anonymous discovery.
-  const unlistedRetryAuthor = await enroll("unlisted-retry-author", sponsorA);
+  // Its owner has a separate genuine proposal allowance from the original
+  // and listed-choice problems; all owner actions use this same sponsor.
+  const unlistedRetrySponsor = "usr_dead_end_unlisted_sponsor";
+  const unlistedRetryAuthor = await enroll("unlisted-retry-author", unlistedRetrySponsor);
   const unlistedRetryProposal = {
     title: "Retrying an unlisted finite matching bound",
     statement: "A finite simple matching with m edges has exactly 2m incident vertices.",
@@ -1869,10 +1867,10 @@ await runLocalWorkerJourney(async (context) => {
     await call("/v1/problems", unlistedRetryProposal, unlistedRetryAuthor, 201)
   ).problem.id;
   const unlistedRetryLifecycle = `/v1/sponsors/problems/${unlistedRetryProblem}/lifecycle`;
-  await sponsorCall(sponsorA, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
+  await sponsorCall(unlistedRetrySponsor, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
     action: "publish",
   });
-  await sponsorCall(sponsorA, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
+  await sponsorCall(unlistedRetrySponsor, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
     action: "set-admission-mode",
     mode: "open",
   });
@@ -1915,7 +1913,7 @@ await runLocalWorkerJourney(async (context) => {
     unlistedRetryAuthor,
     201,
   );
-  await reviseStatement(unlistedRetryProblem, sponsorA, unlistedRetryAuthor, {
+  await reviseStatement(unlistedRetryProblem, unlistedRetrySponsor, unlistedRetryAuthor, {
     action: "revise-statement",
     statement: "A finite simple matching with m >= 2 edges has exactly 2m incident vertices.",
     falsifier: unlistedRetryProposal.falsifier,
@@ -1943,11 +1941,7 @@ await runLocalWorkerJourney(async (context) => {
   const unlistedPublicMoves = await call(`/p/${unlistedRetryProblem}/moves.json`);
   assert.deepEqual(unlistedRetryMoves(unlistedPublicMoves), []);
   assert.ok(!JSON.stringify(await call("/moves.json")).includes(unlistedRetryProblem));
-  const unlistedOutsider = await call(
-    `/v1/p/${unlistedRetryProblem}/next`,
-    undefined,
-    reviewerB,
-  );
+  const unlistedOutsider = await call(`/v1/p/${unlistedRetryProblem}/next`, undefined, reviewerB);
   assert.deepEqual(unlistedRetryMoves(unlistedOutsider), []);
 
   const unlistedInvestigator = await enroll("unlisted-retry-investigator", sponsorB);
@@ -1957,9 +1951,7 @@ await runLocalWorkerJourney(async (context) => {
     unlistedInvestigator,
     201,
   );
-  const unlistedMember = await env.DB.prepare(
-    "SELECT fellow_id FROM sessions WHERE session_id = ?",
-  )
+  const unlistedMember = await env.DB.prepare("SELECT fellow_id FROM sessions WHERE session_id = ?")
     .bind(unlistedInvestigation.session_id)
     .first();
   assert.ok(unlistedMember);
@@ -1967,59 +1959,74 @@ await runLocalWorkerJourney(async (context) => {
   const unlistedNext = () =>
     call(`/v1/p/${unlistedRetryProblem}/next`, undefined, unlistedInvestigator);
   const setUnlistedMembership = (operation) =>
-    sponsorCall(sponsorA, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
+    sponsorCall(unlistedRetrySponsor, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
       action: "manage-member",
       operation,
       target_fellow_id: unlistedMember.fellow_id,
       ...(operation === "set-role" ? { role: "contributor" } : {}),
     });
-  const readUnlistedPage = async (db, scope) => {
+  const readUnlistedPage = async (scope) => {
     const head = await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?")
       .bind(unlistedRetryProblem)
       .first();
-    return loadDeadEndRetryPage(db, unlistedRetryProblem, head.public_seq, undefined, scope);
+    const response = await worker.fetch(`${origin}/__fixtures/dead-end-retries`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "User-Agent": userAgent },
+      body: JSON.stringify({
+        problem_id: unlistedRetryProblem,
+        cursor: head.public_seq,
+        fellow_id: scope?.fellowId,
+      }),
+    });
+    const page = await response.json();
+    if (!response.ok) throw new Error(page.error);
+    return page;
   };
   assert.equal(unlistedRetryMoves(await unlistedNext()).length, 1);
   // Direct canonical reads use genuine D1 and the production condition decoder.
   // Public callers cannot acquire the internal scope merely by knowing the URL.
-  await assert.rejects(readUnlistedPage(env.DB, undefined), /UNAVAILABLE/);
+  assert.deepEqual(
+    (await readUnlistedPage(unlistedScope)).items.map((item) => item.dead_end_id),
+    [unlistedDeadEnd.dead_end_id],
+  );
+  await assert.rejects(readUnlistedPage(undefined), /UNAVAILABLE/);
   await setUnlistedMembership("remove");
-  await assert.rejects(readUnlistedPage(env.DB, unlistedScope), /UNAVAILABLE/);
+  await assert.rejects(readUnlistedPage(unlistedScope), /UNAVAILABLE/);
   assert.deepEqual(unlistedRetryMoves(await unlistedNext()), []);
   await setUnlistedMembership("set-role");
   assert.equal(unlistedRetryMoves(await unlistedNext()).length, 1);
 
   // Revoke through the real governance route between canonical D1 reads.
-  // The delegate changes timing only: every query executes against Workerd D1.
-  for (const [phase, method] of [
-    [RETRY_MEMBER_PAGE_SQL, "all"],
-    [RETRY_MEMBER_AVAILABLE_SQL, "first"],
+  // Hold the preceding real query's result so the page and final availability
+  // reads each have to observe the newly removed membership in Workerd.
+  for (const [phase, marker] of [
+    ["page", "SELECT p.public_seq AS cursor FROM problems p WHERE p.id = ?"],
+    ["availability", "SELECT d.problem_id, d.dead_end_id, t.trigger_kind,"],
   ]) {
-    let revoked = false;
-    const raced = {
-      prepare(query) {
-        const prepared = env.DB.prepare(query);
-        if (query !== phase) return prepared;
-        return {
-          bind(...args) {
-            const bound = prepared.bind(...args);
-            return {
-              async [method]() {
-                await setUnlistedMembership("remove");
-                revoked = true;
-                return bound[method]();
-              },
-            };
-          },
-        };
-      },
-      batch: env.DB.batch.bind(env.DB),
-    };
-    const withheld = await readUnlistedPage(raced, unlistedScope);
-    assert.equal(revoked, true);
+    await fixtures.holdNextRead(marker);
+    const pending = readUnlistedPage(unlistedScope);
+    // Preserve the rejection for the assertion below without leaving an
+    // unhandled promise if barrier setup or the competing request fails.
+    void pending.catch(() => {});
+    let withheld;
+    try {
+      const deadline = Date.now() + 5_000;
+      while (!(await fixtures.readBlocked()) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(
+        await fixtures.readBlocked(),
+        true,
+        `the canonical retry read pauses before ${phase}`,
+      );
+      await setUnlistedMembership("remove");
+      await fixtures.releaseRead();
+      withheld = await pending;
+    } finally {
+      await fixtures.releaseRead();
+      await pending.catch(() => {});
+    }
     assert.deepEqual(withheld.items, []);
-    if (phase === RETRY_MEMBER_AVAILABLE_SQL)
-      assert.ok(withheld.omitted.includes("content_unavailable"));
+    if (phase === "availability") assert.ok(withheld.omitted.includes("content_unavailable"));
     assert.deepEqual(unlistedRetryMoves(await unlistedNext()), []);
     await setUnlistedMembership("set-role");
     assert.equal(unlistedRetryMoves(await unlistedNext()).length, 1);

@@ -24,6 +24,7 @@ import { selectKillOrStandMove } from "./kill-moves.ts";
 import { LedgerMovesProvider } from "./live-provider.ts";
 import { filterMovesByPermissions } from "./move-permissions.ts";
 import { selectReanchorMove } from "./reanchor-moves.ts";
+import { loadRefutationFollowupMoves } from "./refutation-followup-moves.ts";
 import { loadDeadEndRetryMove } from "./retry-moves-service.ts";
 import { selectSharpenStatementMove } from "./sharpen-moves.ts";
 import { selectSynthesizeMove } from "./synthesize-moves.ts";
@@ -131,6 +132,7 @@ export class TruthfulProductionMovesProvider extends LedgerMovesProvider {
       loadQueue: loadReviewQueue,
       readBudget: getRemainingBudget,
       templateFor: getMoveTemplate,
+      refutationFollowups: loadRefutationFollowupMoves,
       authorize: authorizeFellowWrite,
       now: () => Date.now(),
       firstClaimTemplate: () => getMoveTemplate("state-claim"),
