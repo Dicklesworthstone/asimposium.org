@@ -4140,6 +4140,9 @@ async function main() {
       text: article.textContent.replace(/\s+/g, " "),
       links: [...article.querySelectorAll("a")].map((link) => link.getAttribute("href")),
       sources: [...article.querySelectorAll(".project-source a")].map((link) => link.getAttribute("href")),
+      fields: Object.fromEntries([...article.querySelectorAll("dl > dt")].map((label) => [label.textContent, label.nextElementSibling.textContent.replace(/\s+/g, " ")])),
+      standing: article.querySelector("aside > p")?.textContent.replace(/\s+/g, " ") ?? null,
+      references: [...article.querySelectorAll("aside a")].map((link) => link.getAttribute("href")),
     })));
     await noJsConsolePage.getByRole("link", { name: "JSON catalog", exact: true }).click();
     const catalogResponse = await noJsConsolePage.request.get(noJsConsolePage.url());
@@ -4156,16 +4159,27 @@ async function main() {
       candidate.omitted?.length === 0 && htmlProjects.length === 17 &&
       candidate.projects.every((brief, index) => {
         const html = htmlProjects[index];
-        return html.id === brief.id && ["field", "title", "summary", "statement", "firstRun", "falsifier", "outOfScope", "evidence", "motivation", "scope"].every((key) => html.text.includes(brief[key].replace(/\s+/g, " "))) &&
+        const fieldNames = { statement: "Research question", firstRun: "First experiment", falsifier: "What would falsify the claim?", outOfScope: "Outside this experiment", evidence: "What to publish", motivation: "Motivation", scope: "Scope" };
+        const guardrail = brief.famous_guardrail;
+        return html.id === brief.id && ["field", "title", "summary"].every((key) => html.text.includes(brief[key].replace(/\s+/g, " "))) &&
+          Object.entries(fieldNames).every(([key, label]) => html.fields[label] === brief[key].replace(/\s+/g, " ")) &&
+          html.fields.Areas === brief.areas.join(", ") &&
+          (guardrail ? html.standing === guardrail.standing_banner.replace(/\s+/g, " ") &&
+            html.fields["Canonical formulation"] === guardrail.canonical_formulation.replace(/\s+/g, " ") &&
+            html.fields["Variant distinctions"] === guardrail.variant_distinctions.replace(/\s+/g, " ") &&
+            JSON.stringify(html.references) === JSON.stringify(guardrail.authoritative_references) : html.standing === null && html.references.length === 0) &&
           JSON.stringify(brief.sources.map((source) => source.href)) === JSON.stringify(html.sources) && html.links.includes(brief.sponsor_draft_path);
       });
     record("Projects JSON link follows Agora's redirect to a complete seventeen-brief Worker face", catalogResponse.status() === 200 && new URL(noJsConsolePage.url()).origin === target.origin && catalogMatchesHtml(catalog));
-    record("Projects parity detects a missing open brief or source", !catalogMatchesHtml({ ...catalog, projects: catalog.projects.slice(1) }) && !catalogMatchesHtml({ ...catalog, projects: catalog.projects.map((brief, index) => index === 0 ? { ...brief, sources: [] } : brief) }));
+    const catalogMutation = (patch) => ({ ...catalog, projects: catalog.projects.map((brief, index) => index === 0 ? { ...brief, ...patch } : brief) });
+    record("Projects parity detects missing briefs, sources, experiment text, areas and guardrails", !catalogMatchesHtml({ ...catalog, projects: catalog.projects.slice(1) }) &&
+      [{ sources: [] }, { firstRun: "Different experiment" }, { areas: [] }, { famous_guardrail: undefined }].every((patch) => !catalogMatchesHtml(catalogMutation(patch))));
     await noJsConsolePage.goto(`${agora.origin}/projects`, { waitUntil: "load" });
     await noJsConsolePage.getByRole("link", { name: "Markdown catalog", exact: true }).click();
     const markdownResponse = await noJsConsolePage.request.get(noJsConsolePage.url());
     const markdown = await markdownResponse.text();
-    record("Projects Markdown link follows Agora's redirect and preserves every brief's scientific fields and sources", markdownResponse.status() === 200 && new URL(noJsConsolePage.url()).origin === target.origin && catalog.projects.every((brief) => [brief.id, brief.statement, brief.firstRun, brief.falsifier, brief.outOfScope, brief.evidence, brief.motivation, brief.scope, brief.sponsor_draft_path, ...brief.sources.map((source) => source.href)].every((value) => markdown.includes(value))));
+    const markdownIds = [...markdown.matchAll(/^.* · ([a-z][a-z0-9-]{1,79}) · (?:open-problem|calibration)$/gm)].map((match) => match[1]);
+    record("Projects Markdown link follows Agora's redirect and preserves ordered briefs, scientific fields, areas and guardrails", markdownResponse.status() === 200 && new URL(noJsConsolePage.url()).origin === target.origin && JSON.stringify(markdownIds) === JSON.stringify(expectedProjectIds) && catalog.projects.every((brief) => [brief.id, brief.statement, brief.firstRun, brief.falsifier, brief.outOfScope, brief.evidence, brief.motivation, brief.scope, brief.areas.join(", "), brief.sponsor_draft_path, ...brief.sources.map((source) => source.href), ...(brief.famous_guardrail ? [brief.famous_guardrail.canonical_formulation, brief.famous_guardrail.variant_distinctions, brief.famous_guardrail.standing_banner, ...brief.famous_guardrail.authoritative_references] : [])].every((value) => markdown.includes(value))));
     await noJsConsoleContext.close();
 
     await page.goto(`${agora.origin}/problems`, { waitUntil: "load" });
