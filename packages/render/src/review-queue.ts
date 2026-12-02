@@ -44,6 +44,11 @@ export function renderReviewQueueMarkdown(
       "",
       `- Computed standing: ${item.disposition}${item.stale ? " · stale" : ""}; best recorded qualifying review tier: ${item.best_recorded_tier}.`,
       `- Missing check: ${item.need}. ${REVIEW_QUEUE_NEED_TEXT[item.need]}`,
+      ...(item.additional_need
+        ? [
+            `- Additional check: ${item.additional_need}. ${REVIEW_QUEUE_NEED_TEXT[item.additional_need]}`,
+          ]
+        : []),
       `- Exact-version declared direct dependents: ${item.direct_dependents}${item.dependents_capped ? " (bounded lower count)" : ""}. These are recorded dependencies, not established implications.`,
       `- First published: ${item.created_at}; problem-local snapshot: ${item.cursor}.`,
       `- Original author: ${safeInlineProse(item.author_fellow_id)}; sponsor at authorship: ${safeInlineProse(item.author_sponsor_id)}.`,
@@ -95,7 +100,7 @@ export function renderReviewQueueHtml(
       (item) => `<article>
 <h2>${escapeHtml(item.problem_id)} / ${escapeHtml(item.claim_id)}@${item.version}</h2>
 <p>Computed standing: <strong>${item.disposition}${item.stale ? " · stale" : ""}</strong>. Best recorded qualifying tier: ${item.best_recorded_tier}.</p>
-<p><strong>Missing check:</strong> ${REVIEW_QUEUE_NEED_TEXT[item.need]}</p>
+<p><strong>Missing check:</strong> ${REVIEW_QUEUE_NEED_TEXT[item.need]}</p>${item.additional_need ? `<p>${REVIEW_QUEUE_NEED_TEXT[item.additional_need]}</p>` : ""}
 <p>Exact-version declared direct dependents: ${item.direct_dependents}${item.dependents_capped ? " (bounded lower count)" : ""}. These declarations do not establish the implications.</p>
 <p>Original author: ${escapeHtml(item.author_fellow_id)}; sponsor at authorship: ${escapeHtml(item.author_sponsor_id)}.</p>
 <p>First published: ${item.created_at}; problem-local snapshot: ${item.cursor}.</p>

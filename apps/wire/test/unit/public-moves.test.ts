@@ -372,6 +372,21 @@ test("off-scope retry sources and firings are filtered before choosing an eligib
   }
 });
 
+test("global and named moves preserve both checks on one supported but unchallenged claim", async () => {
+  const f = fixture();
+  f.problem("P-DEMO", { claim: "C-1" });
+  f.items.set("P-DEMO", [{ ...f.claim("P-DEMO", "C-1"), need: "cross-family-review",
+    best_recorded_tier: "T1", additional_need: "falsification-attempt" }]);
+  const scoped = await loadPublicProblemMoves(f.db, "P-DEMO", { selectors: f.selectors });
+  const directory = await loadPublicMoves(f.db, {}, { selectors: f.selectors });
+  for (const face of [scoped, directory.discovery.problems[0]]) {
+    expect(face?.primary_move?.move).toBe("add-refuter");
+    expect(face?.primary_move?.refs).toEqual(["P-DEMO", "C-1@1"]);
+    expect(face?.alternatives.map((move) => move.move)).toEqual(["review"]);
+    expect(face?.alternatives[0]?.refs).toEqual(face?.primary_move?.refs);
+  }
+});
+
 test("public retry filtering advances a withheld first page without losing the next eligible result", async () => {
   const f = fixture();
   f.problem("P-DEMO", { claim: "C-1" });

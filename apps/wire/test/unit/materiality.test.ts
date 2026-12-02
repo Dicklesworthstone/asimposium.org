@@ -433,6 +433,25 @@ describe("Materiality and Ceremony Guard (Fable §9.6)", () => {
       });
     }
 
+    test("an author's unchallenged support remains a reachable evidence check during a process-only window", async () => {
+      const f = processWindow([
+        need("C-1", 1, {
+          need: "cross-family-review",
+          best_recorded_tier: "T1",
+          additional_need: "falsification-attempt",
+          author_fellow_id: context.viewer.fellowId,
+        }),
+      ]);
+      try {
+        const result = await f.read();
+        expect(result.oldestNeed?.kind).toBe("unchallenged-support");
+        expect(result.selectedMove?.move).toBe("add-refuter");
+        expect(result.selectedMove?.refs).toEqual(["P-TEST", "C-1@2"]);
+      } finally {
+        f.sqlite.close();
+      }
+    });
+
     test("selects the oldest eligible current need without author or same-sponsor self-review", async () => {
       const f = processWindow([
         need("C-4", 4, { direct_dependents: 10 }),

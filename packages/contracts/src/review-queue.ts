@@ -57,6 +57,7 @@ export const ReviewQueueItemSchema = z
     // Omitted for ordinary candidates; a stale recovery must disclose this limit.
     stale: z.literal(true).optional(),
     need: z.enum(REVIEW_QUEUE_NEEDS),
+    additional_need: z.literal("falsification-attempt").optional(),
     best_recorded_tier: z.enum(REVIEW_QUEUE_TIERS),
     direct_dependents: z.number().int().min(0).max(32),
     dependents_capped: z.boolean(),
@@ -67,6 +68,18 @@ export const ReviewQueueItemSchema = z
   })
   .strict()
   .superRefine((item, context) => {
+    if (item.additional_need) {
+      const awaitsReview =
+        (item.need === "independent-review" && item.best_recorded_tier === "T0") ||
+        (item.need === "cross-family-review" && item.best_recorded_tier === "T1");
+      if (!awaitsReview || !["open", "reduced-to"].includes(item.disposition))
+        context.addIssue({
+          code: "custom",
+          path: ["additional_need"],
+          message:
+            "a parallel falsification need requires unchallenged support and a pending review",
+        });
+    }
     const recovery = item.need === "recheck-stale-inputs";
     if (
       recovery !== (item.stale === true) ||

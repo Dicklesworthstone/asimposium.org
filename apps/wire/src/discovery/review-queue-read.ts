@@ -333,6 +333,7 @@ export async function readReviewQueue(
           disposition: fold.disposition as ReviewQueueItem["disposition"],
           ...(fold.stale ? { stale: true as const } : {}),
           need: need.need,
+          ...(need.additionalNeed ? { additional_need: need.additionalNeed } : {}),
           best_recorded_tier: need.bestRecordedTier,
           direct_dependents: dependents.count,
           dependents_capped: dependents.capped,

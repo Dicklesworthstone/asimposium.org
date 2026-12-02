@@ -16,7 +16,13 @@ const NEED_PRIORITY: Readonly<Record<ReviewQueueNeed, number>> = {
 export function reviewNeed(
   fold: ScientificDisposition,
   authorFellowId: string,
-): { need: ReviewQueueNeed; bestRecordedTier: ReviewQueueTier } | undefined {
+):
+  | {
+      need: ReviewQueueNeed;
+      bestRecordedTier: ReviewQueueTier;
+      additionalNeed?: "falsification-attempt";
+    }
+  | undefined {
   if (
     fold.currentVersion === null ||
     !["open", "disputed", "corroborated", "reduced-to", "strongly-supported"].includes(
@@ -51,7 +57,18 @@ export function reviewNeed(
           : fold.context.recorded_refutation_attempts === 0
             ? "falsification-attempt"
             : "full-write-up-review";
-  return { need, bestRecordedTier };
+  // Review independence and a capable-of-failure attempt are separate missing
+  // checks. Keep one admission while making both available to eligible Fellows.
+  return {
+    need,
+    bestRecordedTier,
+    ...(best >= 0 &&
+    fold.context.recorded_refutation_attempts === 0 &&
+    (fold.disposition === "open" || fold.disposition === "reduced-to") &&
+    (need === "cross-family-review" || need === "independent-review")
+      ? { additionalNeed: "falsification-attempt" as const }
+      : {}),
+  };
 }
 
 export interface ReviewQueueOrderable {

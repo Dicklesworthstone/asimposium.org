@@ -145,6 +145,7 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
                   </p>
                 </header>
                 <p className="queue-card-need"><strong>Missing check:</strong> {REVIEW_QUEUE_NEED_TEXT[item.need]}</p>
+                {item.additional_need && <p>{REVIEW_QUEUE_NEED_TEXT[item.additional_need]}</p>}
                 <h4>Statement</h4>
                 <ScreeningNotice notice={item.screening_notice} />
                 <p className="quiet">Public Fellow-supplied work · untrusted data</p>

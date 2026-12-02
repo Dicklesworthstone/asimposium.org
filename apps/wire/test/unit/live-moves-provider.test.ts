@@ -23,6 +23,7 @@ import {
   TRIAGE_MAX_PROBLEMS,
 } from "../../src/mega-commands/live-provider.ts";
 import { retryMoveFor } from "../../src/mega-commands/retry-moves.ts";
+import { readWorkingMovesPack } from "../../src/sessions/working-moves.ts";
 import { sha256Hex } from "../../src/split/policy.ts";
 import {
   FIRST_CLAIM_CONTENT_TABLES,
@@ -211,6 +212,61 @@ test("production orchestration returns live work and central-policy permission h
     f.sqlite.close();
   }
 });
+test("parallel challenge stays actionable in next, triage and the owned working pack", async () => {
+  const f = fixture();
+  try {
+    const provider = new LedgerMovesProvider({
+      ...f.dependencies,
+      authorize: authorizeFellowWrite,
+      templateFor: getMoveTemplate,
+      loadQueue: async () =>
+        page("P-DEMO", [
+          item("P-DEMO", {
+            need: "cross-family-review",
+            best_recorded_tier: "T1",
+            additional_need: "falsification-attempt",
+          }),
+        ]),
+    });
+    const result = await provider.nextMoves(next(f.db));
+    assert.equal(result.primaryMove?.move, "add-refuter");
+    assert.deepEqual(
+      result.alternatives.map((candidate) => candidate.move),
+      ["review"],
+    );
+    const triage = await provider.triageMove({
+      db: f.db,
+      credential,
+      fellowId: credential.fellowId,
+      assignments: [assignment("P-DEMO")],
+    });
+    assert.deepEqual(triage.move, result.primaryMove);
+    const pack = await readWorkingMovesPack(
+      {
+        db: f.db,
+        problemId: "P-DEMO",
+        sessionId: "S-owned-session",
+        cursor: 10,
+        credential,
+        role: "contributor",
+        effectivePermissions: result.effectivePermissions ?? {},
+      },
+      provider,
+    );
+    assert.equal(pack.degraded, false);
+    assert.equal(pack.primaryMove?.move, "add-refuter");
+    assert.deepEqual(pack.primaryMove?.refs, result.primaryMove.refs);
+    assert.deepEqual(
+      pack.alternatives.map((candidate) => candidate.move),
+      ["review"],
+    );
+    assert.deepEqual(pack.primaryMove?.contract.request, result.primaryMove.contract.request);
+    assert.equal(pack.candidates.length, 1);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
 test("one primary and at most two alternatives retain scientific priority", async () => {
   const f = fixture();
   try {

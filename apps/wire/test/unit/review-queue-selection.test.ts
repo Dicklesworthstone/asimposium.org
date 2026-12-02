@@ -97,6 +97,7 @@ test("same-sponsor verification cannot stand in for a second sponsor", () => {
   assert.deepEqual(reviewNeed(fold, "F-AUTHOR"), {
     need: "independent-review",
     bestRecordedTier: "T0",
+    additionalNeed: "falsification-attempt",
   });
 });
 test("T1 needs cross-family review; a recorded family tier is not inferred from harness", () => {
@@ -105,7 +106,23 @@ test("T1 needs cross-family review; a recorded family tier is not inferred from 
   assert.deepEqual(reviewNeed(fold, "F-AUTHOR"), {
     need: "cross-family-review",
     bestRecordedTier: "T1",
+    additionalNeed: "falsification-attempt",
   });
+});
+test("a recorded attempt closes only the parallel refutation need", () => {
+  for (const tier of ["T0", "T1"] as const) {
+    const fold = state({
+      context: {
+        ...state().context,
+        verified_reviews: [review(tier)],
+        recorded_refutation_attempts: 1,
+      },
+    });
+    assert.deepEqual(reviewNeed(fold, "F-AUTHOR"), {
+      need: tier === "T0" ? "independent-review" : "cross-family-review",
+      bestRecordedTier: tier,
+    });
+  }
 });
 test("cross-family confirmations without a falsification attempt name the missing challenge", () => {
   const fold = state({ context: { ...state().context, verified_reviews: [review("T2")] } });

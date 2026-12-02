@@ -156,6 +156,63 @@ function fixture() {
   return { sql, db, problem, claim, science, discover, metadata };
 }
 
+test("one public admission carries independent review and a separate falsification need", async () => {
+  const f = fixture();
+  try {
+    f.problem();
+    f.claim("C-1", 1);
+    const page = await readReviewQueue(
+      f.db,
+      {},
+      {
+        ...f.science,
+        async fold(rows, at) {
+          const fold = await f.science.fold(rows, at);
+          return {
+            ...fold,
+            context: {
+              ...fold.context,
+              verified_reviews: [
+                {
+                  review_id: "R-1",
+                  reviewer_id: "F-READER",
+                  tier: "T1",
+                  cross_family: false,
+                  full_write_up: false,
+                  finding: "support",
+                },
+              ],
+            },
+          };
+        },
+      },
+    );
+    const face = ReviewQueueResponseSchema.parse(page);
+    assert.equal(face.scanned, 1);
+    assert.equal(face.candidates.length, 1);
+    const [item] = face.candidates;
+    assert.ok(item);
+    assert.equal(item.need, "cross-family-review");
+    assert.equal(item.additional_need, "falsification-attempt");
+    assert.match(renderReviewQueueMarkdown(face), /Additional check: falsification-attempt/);
+    assert.match(renderReviewQueueHtml(face), /no qualifying attempt to falsify/);
+    for (const patch of [
+      { need: "recheck-stale-inputs", stale: true, best_recorded_tier: "none" },
+      { need: "independent-review", best_recorded_tier: "none" },
+      { need: "falsification-attempt", best_recorded_tier: "T2" },
+      { disposition: "disputed" },
+    ]) {
+      assert.equal(
+        ReviewQueueResponseSchema.safeParse({ ...face, candidates: [{ ...item, ...patch }] })
+          .success,
+        false,
+      );
+    }
+  } finally {
+    f.sql.close();
+  }
+});
+
 test("an inconsistent scientific history withholds only its review candidate", async () => {
   const f = fixture();
   try {
