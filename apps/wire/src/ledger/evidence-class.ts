@@ -80,7 +80,10 @@ function leanCommandText(source: string): string | null {
       if (!blocks.length) output.push("?");
     } else if (part === '"' || part === "«") {
       return null;
-    } else if (part.startsWith('"') || part.startsWith("«") || part.startsWith("'")) {
+    } else if (part.startsWith("«")) {
+      // Keep the delimiters so an escaped keyword can only be read as a name.
+      if (!blocks.length) output.push(/^«[A-Za-z_][A-Za-z0-9_']*»$/.test(part) ? part : "?");
+    } else if (part.startsWith('"') || part.startsWith("'")) {
       if (!blocks.length) output.push("?");
     } else if (part === "(" || part === "[" || part === "{") {
       if (!blocks.length) output.push(part);
@@ -95,24 +98,37 @@ function leanCommandText(source: string): string | null {
   return blocks.length ? null : output.join("");
 }
 
+function leanNameComponents(name: string): string {
+  // A dot inside guillemets belongs to one name component. Only unescape a
+  // spelling that the artifact contract can represent without ambiguity.
+  return name.replace(/«([A-Za-z_][A-Za-z0-9_']*)»/g, "$1");
+}
+
 /** Resolve explicit declaration heads and namespace/section scopes in the
  * submitted snippet. A macro-generated declaration has no such witness. */
 function declaresLeanConstant(source: string, declaration: string): boolean {
   const commands = leanCommandText(source);
   if (commands === null) return false;
   const headers =
-    /^[ \t]*(?:@\[\]\s*|(?:public|protected|private|noncomputable|unsafe|partial|nonrec|meta)\s+)*(?:(section|mutual|end)\b|(namespace|theorem|lemma|def|abbrev|opaque|instance|inductive|structure|class)\s+([^\s:([{]+))/gmu;
-  const scopes: string[] = [];
-  for (const [, block, command, name] of commands.matchAll(headers)) {
-    if (command === "namespace" && name) scopes.push(name);
-    else if (block === "section" || block === "mutual") scopes.push("");
+    /^[ \t]*((?:@\[\]\s*|(?:public|protected|private|noncomputable|unsafe|partial|nonrec|meta)\s+)*)(?:(module|section|mutual|end)\b|(namespace|theorem|lemma|def|abbrev|opaque|instance|inductive|structure|class)\s+([^\s:([{]+))/gmu;
+  const scopes: { name: string; isPrivate: boolean }[] = [];
+  // Private constants have a generated module-specific name. Their local
+  // spelling does not establish a public declaration with the same label.
+  let modulePrivate = false;
+  for (const [, modifiers, block, command, name] of commands.matchAll(headers)) {
+    const visibility = modifiers?.trim().split(/\s+/);
+    const inherited = scopes.at(-1)?.isPrivate ?? modulePrivate;
+    const isPrivate = visibility?.includes("private") || (inherited && !visibility?.includes("public"));
+    if (block === "module") modulePrivate = true;
     else if (block === "end") scopes.pop();
-    else if (name) {
+    else if (block === "section" || block === "mutual") scopes.push({ name: "", isPrivate });
+    else if (command === "namespace" && name) scopes.push({ name: leanNameComponents(name), isPrivate });
+    else if (name && !isPrivate) {
       // The dot before an explicit .{u} universe binder is not part of the name.
       const local = name.replace(/\.$/, "");
       const qualified = local.startsWith("_root_.")
-        ? local.slice(7)
-        : [...scopes.filter(Boolean), local].join(".");
+        ? leanNameComponents(local.slice(7))
+        : [...scopes.map((scope) => scope.name).filter(Boolean), leanNameComponents(local)].join(".");
       if (qualified === declaration) return true;
     }
   }
@@ -129,7 +145,7 @@ function reportsLeanAxioms(report: string, declaration: string): boolean {
   return new RegExp(
     `^(?:'${subject}'|${subject})(?:\\s+(?:does not depend on any axioms|depends on no axioms)|\\s+depends on axioms\\s*:\\s*${dependencies}|\\s*:\\s*(?:no (?:additional )?axioms(?: reported)?|${dependencies}))\\.?$`,
     "u",
-  ).test(report);
+  ).test(leanNameComponents(report));
 }
 
 /** The same conservative scan governs publication, source readers and

@@ -183,8 +183,24 @@ test("formal source scan identifies bytes and refuses holes; it never asserts co
     'def prose := "a string\ntheorem calibration : True := trivial\n"',
     'def prose := r#"an embedded " mark\ntheorem calibration : True := trivial\n"#',
     "def quoted := `(command|\ntheorem calibration : True := trivial\n)",
+    "example : Lean.Syntax := `(command|\n  theorem calibration : True := trivial\n)",
   ]) {
     expect(await inspectFormalArtifact({ ...artifact, source })).toBeNull();
+  }
+  for (const [source, axiom_report] of [
+    ["namespace «Geometry»\nprotected theorem «match» : True := trivial\nend Geometry", "'Geometry.«match»' does not depend on any axioms"],
+    ["module\npublic section\nnamespace Geometry\ntheorem «match» : True := trivial\nend Geometry", "Geometry.match: no axioms"],
+    ["module\nnamespace Geometry\npublic theorem «match» : True := trivial\nend Geometry", "Geometry.match: no axioms"],
+  ] as const) {
+    expect(await inspectFormalArtifact({ ...artifact, source, axiom_report, declaration: "Geometry.match" })).toMatch(/^sha256:[a-f0-9]{64}$/);
+  }
+  for (const [source, axiom_report] of [
+    ["theorem «Geometry.match» : True := trivial", "Geometry.match: no axioms"],
+    ["theorem Geometry.«match» : True := trivial", "'«Geometry.match»' does not depend on any axioms"],
+    ["namespace Geometry\nprivate theorem «match» : True := trivial\nend Geometry", "Geometry.match: no axioms"],
+    ["module\npublic section PublicSection\nend PublicSection\nnamespace Geometry\ntheorem «match» : True := trivial\nend Geometry", "Geometry.match: no axioms"],
+  ] as const) {
+    expect(await inspectFormalArtifact({ ...artifact, source, axiom_report, declaration: "Geometry.match" })).toBeNull();
   }
   for (const axiom_report of [
     "'calibration_aux' depends on axioms: []",
