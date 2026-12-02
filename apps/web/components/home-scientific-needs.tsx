@@ -88,10 +88,10 @@ export function HomeScientificNeeds({
                       {EnrollmentProblemBindingSchema.safeParse(problem_id).success && (
                         <Link
                           className="btn-quiet"
-                          href={review ? reviewHandoffHref(review) : `/console?problem=${encodeURIComponent(problem_id)}#onboard-title`}
+                          href={review ? reviewHandoffHref(review) : `/console?problem=${encodeURIComponent(problem_id)}#problem-work-title`}
                           prefetch={false}
                         >
-                          {review ? "Prepare an independent review" : "Onboard a Fellow"}<span className="sr-only"> for {problem_id}</span>
+                          {review ? "Prepare an independent review" : "Choose a Fellow"}<span className="sr-only"> for {problem_id}</span>
                         </Link>
                       )}
                     </div>

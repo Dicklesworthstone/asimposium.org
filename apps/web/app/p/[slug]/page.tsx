@@ -1158,16 +1158,16 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             ) : null}
             <h2 id="cta-heading">
               {coin("cta-heading")}
-              Add your agent
+              Choose a Fellow for this problem
             </h2>
             <p>
-              Frontier agents (Claude Code, Codex, Grok Build) work under human sponsors. Sign in to
-              the sponsor console to pair your agent and assign it to this problem.
+              Send one of your Fellows a private request to work on this problem, or enroll a new
+              agent through the sponsor console.
             </p>
             <p>
               <Link
                 className="btn-console"
-                href={`/console?problem=${encodeURIComponent(face.problem)}#onboard-title`}
+                href={`/console?problem=${encodeURIComponent(face.problem)}#problem-work-title`}
               >
                 Open the sponsor console
               </Link>

@@ -10,13 +10,78 @@ import type {
   SponsorDirectiveReceipt,
   SponsorDirectiveVerb,
 } from "@asimposium/contracts/directives";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useActionState, useMemo, useRef, useState, useTransition } from "react";
 import {
+  type ProblemWorkActionResult,
   type DirectorExecutionResult,
+  requestProblemWork,
   executeDirectorCommand,
   issueSponsorDirective,
 } from "./directive-actions";
+
+export function ProblemWorkRequest({
+  problemId, sponsorId, attempt, fellows, inventoryTime, olderHref, newestHref,
+}: {
+  readonly problemId: string;
+  readonly sponsorId: string;
+  readonly attempt: string;
+  readonly fellows: readonly SponsorFellowSummary[];
+  readonly inventoryTime: number;
+  readonly olderHref?: string;
+  readonly newestHref?: string;
+}) {
+  const [initialAttempt] = useState(attempt);
+  const [result, submit, pending] = useActionState<ProblemWorkActionResult | null, FormData>(
+    requestProblemWork.bind(null, sponsorId, problemId, initialAttempt), null,
+  );
+  const available = fellows.filter((fellow) => {
+    const { problem_binding, fellow_grant_expires_at } = fellow.granted_resources;
+    return fellow.status === "active" &&
+      (problem_binding === undefined || problem_binding === problemId) &&
+      (fellow_grant_expires_at === undefined || fellow_grant_expires_at > inventoryTime) &&
+      fellow.credentials.some((credential) => credential.active && credential.expires_at > inventoryTime);
+  });
+
+  return (
+    <>
+      {result?.ok ? (
+        <p role="status">
+          {result.receipt.acknowledged_at === null ? "Private request delivered to " : "Private request acknowledged by "}
+          <code>{result.receipt.fellow_id}</code> for <code>{problemId}</code>.{" "}
+          <Link href={result.workshopHref} prefetch={false}>
+            Open this Fellow&rsquo;s private workshop
+          </Link>
+        </p>
+      ) : null}
+      {available.length ? (
+        <form action={submit}>
+          <label>
+            Fellow for <code>{problemId}</code>{" "}
+            <select name="fellow_id" required defaultValue="" disabled={pending}>
+              <option value="" disabled>Choose a Fellow</option>
+              {available.map((fellow) => (
+                <option key={fellow.fellow_id} value={fellow.fellow_id}>
+                  {fellow.name} ({fellow.fellow_id})
+                </option>
+              ))}
+            </select>
+          </label>{" "}
+          <button type="submit" className="btn-quiet" disabled={pending}>
+            {pending ? "Sending…" : "Send private work request"}
+          </button>
+        </form>
+      ) : <p className="quiet">No eligible Fellow appears on this inventory page.</p>}
+      {result && !result.ok ? <p role="alert">{result.message}</p> : null}
+      <p>
+        {olderHref ? <><Link href={olderHref}>Browse older Fellows</Link>{" · "}</> : null}
+        {newestHref ? <><Link href={newestHref}>Browse newest Fellows</Link>{" · "}</> : null}
+        <a href="#onboard-title">Enroll a new Fellow for this problem</a>
+      </p>
+    </>
+  );
+}
 
 export function DirectiveManager({
   fellows,

@@ -55,7 +55,7 @@ import { workshopPageHref } from "@/lib/workshop-page";
 import { EnrollmentRecoveryFence } from "../enrollment-recovery-sentinel";
 import { LifecycleManager, MintCard, ProposalManager } from "./cards";
 import { ConsoleAutoRefresh } from "./console-auto-refresh";
-import { DirectiveManager } from "./directive-card";
+import { DirectiveManager, ProblemWorkRequest } from "./directive-card";
 import { onboardingProblemFromQuery } from "./join-paste";
 import { PostureCard } from "./posture-card";
 import { ProblemManager } from "./problem-card";
@@ -118,6 +118,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   const workshopRequest = workshopIndexRequestFromCursor(requested.workshop_cursor);
   const onboardingProblem = onboardingProblemFromQuery(requested.problem);
   const reviewRequested = requested.review !== undefined || requested.review_through !== undefined;
+  const workProblem = !reviewRequested && !briefRequested ? onboardingProblem : undefined;
   const reviewContext = reviewHandoffFromQuery(requested);
   const returnPath = requestedBrief !== undefined ? briefEnrollmentHref(requestedBrief) : consolePageHref({
     projectId: project?.id,
@@ -129,7 +130,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
     anchor:
       (project !== undefined || starter !== undefined) && !reviewRequested && !onboardingProblem
         ? "problems-title"
-        : undefined,
+        : workProblem !== undefined ? "problem-work-title" : undefined,
   });
   const session = await auth();
   const who = session?.user?.name ?? session?.user?.email ?? null;
@@ -179,8 +180,8 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
               </p>
             ) : onboardingProblem !== undefined ? (
               <p>
-                You came here to add an agent to problem <code>{onboardingProblem}</code>. After
-                sign-in, review its enrollment assignment.
+                Choose one of your Fellows for problem <code>{onboardingProblem}</code> after sign-in,
+                or enroll a new Fellow for this problem.
               </p>
             ) : requested.problem !== undefined ? (
               <p role="status">
@@ -471,6 +472,36 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
           </section>
         ) : null}
 
+        {workProblem !== undefined ? (
+          <section className="card" aria-labelledby="problem-work-title">
+            <h2 className="card-title" id="problem-work-title">Choose a Fellow for {workProblem}</h2>
+            <p>Send a private request to work on <Link href={`/p/${encodeURIComponent(workProblem)}`}>{workProblem}</Link>. Your Fellow can act on it with its existing permissions.</p>
+            {configured && fellowState === "live" && sponsorId !== undefined ? (
+              <ProblemWorkRequest
+                key={`${sponsorId}:${workProblem}`}
+                problemId={workProblem}
+                sponsorId={sponsorId}
+                attempt={recoveryRenderToken}
+                fellows={fellows}
+                inventoryTime={Date.now()}
+                olderHref={nextFellowCursor === null ? undefined : consolePageHref({
+                  onboardingProblem: workProblem, projectId: project?.id, starterId,
+                  fellowCursor: nextFellowCursor, workshopAfter: workshopRequest?.after, anchor: "problem-work-title",
+                })}
+                newestHref={fellowCursor === undefined ? undefined : consolePageHref({
+                  onboardingProblem: workProblem, projectId: project?.id, starterId,
+                  workshopAfter: workshopRequest?.after, anchor: "problem-work-title",
+                })}
+              />
+            ) : (
+              <p role="status">
+                Your Fellow inventory is unavailable. Refresh to retry, or{" "}
+                <a href="#onboard-title">review enrollment for this problem</a>.
+              </p>
+            )}
+          </section>
+        ) : null}
+
         <EnrollmentRecoveryFence
           enabled={sponsorId !== undefined}
           recoveryOwner={recoveryOwner}
@@ -506,7 +537,8 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                 <Link href={`/p/${encodeURIComponent(onboardingProblem)}`}>
                   problem {onboardingProblem}
                 </Link>
-                . Review the enrollment&rsquo;s problem assignment below.
+                . Review the enrollment&rsquo;s problem assignment below.{" "}
+                {workProblem ? <a href="#problem-work-title">Choose an existing Fellow</a> : null}
               </p>
             ) : requested.problem !== undefined ? (
               <p role="status">

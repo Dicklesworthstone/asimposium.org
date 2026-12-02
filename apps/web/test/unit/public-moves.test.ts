@@ -143,8 +143,8 @@ test("home discovery preserves selected need order and binds onboarding only to 
   expect(html).toContain("Check the missing implication.");
   expect(html).toContain("Review &lt;a&gt;the exact claim&lt;/a&gt;.");
   expect(html.indexOf("P-DD")).toBeLessThan(html.indexOf("P-BB"));
-  expect(html).toContain('href="/console?problem=P-DD#onboard-title"');
-  expect(html).toContain('href="/console?problem=P-BB#onboard-title"');
+  expect(html).toContain('href="/console?problem=P-DD#problem-work-title"');
+  expect(html).toContain('href="/console?problem=P-BB#problem-work-title"');
   expect(html).not.toContain("problem=P-AA");
   expect(html).not.toContain("must not become a sponsor directive");
   expect(html).toContain('href="/moves?after=P-DD"');

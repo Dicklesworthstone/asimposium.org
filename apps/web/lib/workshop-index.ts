@@ -38,7 +38,7 @@ export function consolePageHref({
   readonly fellowCursor?: string;
   readonly workshopAfter?: SponsorWorkshopIndexCursor;
   readonly starterId?: string;
-  readonly anchor?: "problems-title" | "workshops-title";
+  readonly anchor?: "problems-title" | "workshops-title" | "problem-work-title";
 } = {}): string {
   const query = new URLSearchParams();
   if (projectId !== undefined) query.set("project", projectId);

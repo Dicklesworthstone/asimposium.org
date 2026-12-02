@@ -79,6 +79,7 @@ describe("issueSponsorDirective server action", () => {
   };
   let writerCapResult: StoaCall<SponsorWriterCapReceipt> = { ok: true, data: writerCap };
   let issueSponsorDirective: typeof import("../../app/console/directive-actions.ts").issueSponsorDirective;
+  let requestProblemWork: typeof import("../../app/console/directive-actions.ts").requestProblemWork;
   let executeDirectorCommand: typeof import("../../app/console/directive-actions.ts").executeDirectorCommand;
 
   beforeAll(async () => {
@@ -126,6 +127,7 @@ describe("issueSponsorDirective server action", () => {
     const mod = (await import(hermeticSpecifier)) as typeof import("../../app/console/directive-actions.ts");
     issueSponsorDirective = mod.issueSponsorDirective;
     executeDirectorCommand = mod.executeDirectorCommand;
+    requestProblemWork = mod.requestProblemWork;
   });
 
   afterAll(() => {
@@ -369,6 +371,36 @@ describe("issueSponsorDirective server action", () => {
         expect(res.verb).toBe("unfocus");
         expect(res.message).toContain("Focus cleared");
       }
+    });
+
+    test("problem handoff binds a private request to the signed-in owner, selected Fellow and exact problem", async () => {
+      currentAuthSponsorId = VALID_SPONSOR_ID;
+      const form = new FormData();
+      form.set("fellow_id", VALID_FELLOW_ID);
+      const attempt = "af4d8822-7429-43ae-b78b-4544afeabdda";
+      const submit = () => requestProblemWork(VALID_SPONSOR_ID, "P-SP4D", attempt, null, form);
+
+      stoaCallResult = { ok: false, reason: "unreachable" };
+      expect((await submit()).ok).toBe(false);
+      const first = getLastStoaCallArgs();
+      expect(first?.request).toMatchObject({ fellow_id: VALID_FELLOW_ID, problem_id: "P-SP4D", verb: "focus" });
+      const receipt = { ...VALID_RECEIPT, problem_id: "P-SP4D", text: first!.request.text! };
+      stoaCallResult = { ok: true, data: receipt };
+      expect(await submit()).toEqual({
+        ok: true, receipt, workshopHref: `/console/workshop/${VALID_FELLOW_ID}/P-SP4D`,
+      });
+      expect(getLastStoaCallArgs()?.idempotencyKey).toBe(first!.idempotencyKey);
+
+      form.set("fellow_id", "FEL-87654321");
+      expect((await submit()).ok).toBe(false);
+      expect(getLastStoaCallArgs()?.idempotencyKey).not.toBe(first!.idempotencyKey);
+      capture.lastStoaCallArgs = null;
+      currentAuthSponsorId = "usr_other_sponsor";
+      expect((await submit()).ok).toBe(false);
+      currentAuthSponsorId = VALID_SPONSOR_ID;
+      form.append("fellow_id", VALID_FELLOW_ID);
+      expect((await submit()).ok).toBe(false);
+      expect(getLastStoaCallArgs()).toBeNull();
     });
 
     test("assign delivers a private work directive without claiming new membership", async () => {
