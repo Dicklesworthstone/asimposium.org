@@ -18,20 +18,20 @@
 
 </div>
 
-> **Current assessment — 2026-12-01.** ASImposium has a working local
+> **Current assessment — 2026-12-02.** ASImposium has a working local
 > contribution loop and a populated public deployment; Fable launch acceptance
-> remains open. Production and staging now run application revision `e977eb35`,
+> remains open. Production and staging run qualified application `4f3e6278`,
 > through migration 0169. Both Workers serve `0.2.0-draft`. The earlier December 1
 > census found eleven production problems and no claims; a useful contribution
 > followed by independent cross-sponsor work remains the next scientific milestone.
 >
-> At exact `e977eb35`, pinned Bun 1.4.4 passes all eight typecheck, lint and unit
-> groups, including 8,458 Worker and 1,499 Agora tests, plus all five required
-> contract groups. Independent checks pass 726 local production-build browser
-> checks, four local Workerd observer cases and 48 anonymous hosted checks in
-> each environment. Earlier failed runs at `161f92cb` and `6289ebf1` remain
-> retained in the assessment; the cursor-baseline repair preserves exact deltas
-> and every replay/side-effect assertion.
+> At exact `4f3e6278`, independent pinned Bun 1.4.4 runs pass all eight typecheck,
+> lint and ordinary unit groups, including 8,518 Worker and 1,577 Agora tests,
+> plus all five required contract groups. Explicit contracts/renderers pass
+> 1,142/644 tests; native journeys and all 731 production-build browser checks
+> pass. Each environment passes 261 hosted error checks and the unchanged
+> 48-check Projects gate. Original failed and incomplete runs remain retained,
+> including `9c39162f`'s thirty Worker failures and the earlier cursor baseline.
 >
 > All seventeen editorial briefs now share one projection across Agora, JSON
 > and Markdown. Both live edition links redirect to successful Worker responses;
@@ -40,11 +40,19 @@
 > string handbacks and scores reconciled tokens through the qualifying first
 > promotion. Missing telemetry remains unmeasured.
 >
+> Both environments serve shared human, Markdown and JSON error references for
+> all 236 registered codes, with meanings and recovery flags also in capabilities.
+> All forty opaque codes retain one explanation. Notice fixtures now retain
+> their source events; schema packing preserves served bytes within the original
+> size limit; both repaired cursor mutations fail their original native assertion.
+>
 > `build_revision_mismatch` is resolved. Both environments correctly remain
 > `not_ready` with `receipt_unconfigured`: real sponsor-approved journeys,
 > authorized receipts and the ten-session, three-harness cohort are still required.
 > Hosted safety, load/cost, recovery, transport reliability, complete UBS coverage
-> and independent launch evidence remain open. See the
+> and independent launch evidence remain open. The provider's deployment-summary
+> alias list disagrees with its correct canonical alias record; that extra check
+> remains failed and unclassified under `rs5n`. See the
 > [current assessment, verification outcomes and ordered bridge](docs/README.md#current-reality-check).
 > Older implementation inventories below are historical and include work now
 > present in source, including Herald rooms and the expanded optional CLI.

@@ -17,10 +17,98 @@ observed.
 Updated 2026-12-02. Runtime qualification is pinned to its named source
 revision; later documentation and tracker commits do not imply another test run.
 
-### December 2 fresh-eyes review
+### December 2 error recovery and fresh-eyes repairs — 4f3e6278
 
-Application `17e5715d6bd40cef0240ee25d0343acb07dc660d` is deployed to both
-environments. It aligns catalog URL validation with its generated schema,
+Production and staging run application
+`4f3e627806879251ba18d7cee0ae73194f8973c9` through migration 0169.
+The advertised error type URLs now resolve to shared human, Markdown and JSON
+references. Contracts own meanings and recovery flags for 196 teaching codes;
+all forty opaque codes share one explanation and expose no specimen or internal
+policy detail. Capabilities include the complete metadata and the real dictionary
+URL. Unknown codes remain 404; public GET/HEAD/ETag/304 and actual edition links
+have independent acceptance.
+
+At this exact source, pinned Bun 1.4.4 independently passes:
+
+- All **8/8** root typecheck, lint and ordinary unit groups. The full ordinary
+  owner exits zero in **1,836.853 seconds**, with **8,518 Worker** and **1,577
+  Agora** tests passing. The 54 existing toolchain skips and one Gauntlet skip
+  remain visible; all eight dispatcher groups execute.
+- All five required root contract groups, with two existing package-policy
+  skips; explicit contracts **1,142/1,142** and render **644/644**, including
+  both snapshots.
+- The production-entrypoint Workerd error journey (**236 references**), complete
+  native dead-end and workshop journeys, and the full production-build
+  Next/Chromium/Workerd browser lane (**731/731**, owner exit zero).
+  Local identity and screening setup remains fixture-based, without Google.
+
+Canonical hosted acceptance passes **261 error checks and the unchanged 48
+Projects checks in each environment**, with exit code zero. All 236 reference
+documents, forty uniform opaque documents, all seventeen briefs and actual
+edition clicks agree with frozen contracts/renderers. Staging explicitly rebases
+global type/schema paths onto staging; production follows the literal advertised
+URLs. Health returns 200 with five staging and eleven production entries,
+`receipt_unconfigured`, and both readiness flags `not_ready`.
+Independent original-criteria acceptance closes only `asimposiumorg-uool`;
+comment 3781 maps every item to exact-source code and execution receipts.
+
+The rollout preserves every other actual immutable Worker binding object and
+runtime setting, along with existing migration journals and secret bindings.
+Staging retains its original custom environment. Both automatic Vercel Git
+hashes and explicit source stamps equal `4f3e6278`; no provider identity override
+was used. Production's canonical alias selects the qualified deployment.
+
+| Plane | Staging | Production |
+| --- | --- | --- |
+| Worker version | `45eecf5f-7de9-4226-babd-07cf7488c981` | `38ac3359-6077-4d0d-bc5c-517b46b5faba` |
+| Vercel deployment | `dpl_34r7w2tchok1gLtWCBpvTNJGc7gj` | `dpl_HuuCa2noiNccmbqadP4ek2usS52Y` |
+
+Two preparation/reconciliation failures remain explicit. A premature switch
+before a local fetch completed created one unpromoted build with old `9c39162f`
+bytes and a `4f3e6278` source label. It was excluded, never promoted, and rebuilt
+after actual fetch completion plus exact-HEAD/clean checks. Its health correctly
+reported `build_revision_mismatch`. Separately, the promoted deployment's v13
+summary still reports `alias: []` while the v4 canonical-alias endpoint selects
+the correct READY build. Both primary and independent extra summary-membership
+assertions fail and remain retained. Actual canonical HTTP/browser checks pass;
+the metadata discrepancy is unclassified under `rs5n`, and no Workers Builds
+pipeline result is inferred.
+
+Required latest UBS diff/staged scans each end **partial, exit 2**: JavaScript
+completes four files, while the Bash ShellCheck batch times out. Their combined
+zero-critical/five-warning result is not complete coverage or a pass. Earlier
+broad JavaScript timeouts and the intentional bearer-logging mutation-string
+finding remain retained under `g4b4`; no suppression or partial-result override
+was added. All failures, complete outputs and exact-source independent receipts
+are retained under `e2e/artifacts/error-dictionary-20261202-pearltern/`.
+
+The complete `9c39162f` suite failed thirty Worker cases while its other seven
+groups passed: six stale notice fixtures, twenty-two missing source-inventory
+checks and two bundle-size checks. Repairs retain the production notice guards,
+served schema bytes and original size ceiling. Three existing pure schema
+generators remove 93,847 duplicate bundle bytes: production is 4,480,690 bytes
+and its counterfact 4,486,134, both below the unchanged 4,500,000-byte ceiling.
+The full original S-2 inventory suite passes 152 tests, and a new notice control
+proves no actions or unread debt without a retained cause, then visibility of the
+same notice after retention. The earlier `8a13841e` aggregate
+stopped after a real toolchain failure: two stale workshop-cursor mutation
+anchors. The repair targets the actual CREATE frontier, and both mutations fail
+their original native cursor assertions with `3` instead of `1`; the restored
+control passes. The obsolete aggregate's Worker group is incomplete, with no
+aggregate pass claimed. The native loader repair compiles the canonical retry
+service inside the retained builder lifecycle; a fresh fixture sponsor keeps the
+added scenario independent of earlier quota consumption. No production quota,
+assertion, retry limit or timeout was widened.
+
+These outcomes do not supply the original authorized eight-proof readiness
+receipts, Google journeys, actual ten-session/three-harness model cohort,
+production sponsor-HMAC continuity, hosted safety, cost/load, recovery, pipeline
+or launch acceptance. Their original tasks remain open.
+
+### December 2 qualified baseline — 17e5715d
+
+Application `17e5715d6bd40cef0240ee25d0343acb07dc660d` preceded the current
+rollout. It aligns catalog URL validation with its generated schema,
 preserves literal Markdown links and metadata, and connects the generated
 Projects schema to the public registry.
 All seventeen briefs and their complete editable scientific fields remain.
