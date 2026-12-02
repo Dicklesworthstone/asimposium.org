@@ -45,7 +45,10 @@ export default async function ScreeningAppealsPage({
           <form
             action={async () => {
               "use server";
-              await signIn("google", { redirectTo: "/console/appeals" });
+              // A validated QC id (from case= or a notice's ref=) survives sign-in.
+              await signIn("google", {
+                redirectTo: caseId === undefined ? "/console/appeals" : `/console/appeals?case=${caseId}`,
+              });
             }}
           >
             <button type="submit" className="btn-google">

@@ -40,13 +40,14 @@ function plain(status: number, text: string, extra: Record<string, string> = {})
   });
 }
 
-function statusPage(request: Request, status: "done" | "invalid" | "unavailable"): Response {
+function statusPage(status: "done" | "invalid" | "unavailable"): Response {
   // Like the server action: the signed ref/sig never survive into the next URL.
-  const location = new URL(`${DIGEST_UNSUBSCRIBE_PATH}?status=${status}`, request.url);
+  // A path-only Location (RFC 9110 §10.2.2) keeps the browser on the host it
+  // used; request.url can name an internal or differently spelled host.
   return new Response(null, {
     status: 303,
     headers: {
-      location: location.toString(),
+      location: `${DIGEST_UNSUBSCRIBE_PATH}?status=${status}`,
       "cache-control": "private, no-store",
       "referrer-policy": "no-referrer",
     },
@@ -72,10 +73,10 @@ export async function handleDigestUnsubscribePost(
   unsubscribe: Unsubscribe = stoaPublicEmailUnsubscribe,
 ): Promise<Response> {
   const declared = request.headers.get("content-length");
-  if (
-    declared !== null &&
-    (!/^\d+$/.test(declared) || Number(declared) > MAX_UNSUBSCRIBE_BODY_BYTES)
-  ) {
+  if (declared !== null && !/^\d{1,15}$/.test(declared)) {
+    return plain(400, "Content-Length must be a decimal byte count.");
+  }
+  if (declared !== null && Number(declared) > MAX_UNSUBSCRIBE_BODY_BYTES) {
     return plain(413, "Unsubscribe request body is too large.");
   }
   let form: FormData;
@@ -105,12 +106,12 @@ export async function handleDigestUnsubscribePost(
     ref.length === 1 && sig.length === 1 && typeof ref[0] === "string" && typeof sig[0] === "string"
       ? parseUnsubscribeQuery({ ref: ref[0], sig: sig[0] })
       : undefined;
-  if (token === undefined) return statusPage(request, "invalid");
+  if (token === undefined) return statusPage("invalid");
   const outcome = await unsubscribe({
     sponsor_id: token.sponsorId,
     ref: token.ref,
     sig: token.sig,
   });
-  if (outcome.ok) return statusPage(request, "done");
-  return statusPage(request, outcome.reason === "refused" ? "invalid" : "unavailable");
+  if (outcome.ok) return statusPage("done");
+  return statusPage(outcome.reason === "refused" ? "invalid" : "unavailable");
 }
