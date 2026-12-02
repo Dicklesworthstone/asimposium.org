@@ -826,6 +826,28 @@ describe("Sanitization, Cache Keys, & Invalidation Selection", () => {
       "Every graph with n < 10 vertices and m > 5 edges",
     );
     expect(sanitizeShareText("0<x<1 and y>2")).toBe("0<x<1 and y>2");
+    // Before: "#P" became "P", "[0,1]" became "0,1", "a_n" became "an", and
+    // the text between "<b" and the next ">" vanished.
+    for (const title of [
+      "Is #P = FP under randomized reductions?",
+      "Zeros of f on the interval [0,1]",
+      "Growth of a_n when a_{n+1} = 2a_n + 1",
+      "Bounds for x*y and x**2 + y**2 over the unit square",
+      "For all a<b, f(a)>f(b) on the cone",
+      "If $a<b$ and $c>d$ then the order is reversed",
+      "If a<b and c>d then the order is reversed",
+      "Erdős–Ko–Rado for t~n/2",
+    ]) {
+      expect(sanitizeShareText(title)).toBe(title);
+    }
+    expect(sanitizeShareText("**Bold** claim, __strong__ and ~~old~~ (**x**)")).toBe(
+      "Bold claim, strong and old (x)",
+    );
+    expect(sanitizeShareText("## Heading\nnext line")).toBe("Heading next line");
+    expect(sanitizeShareText('A <a href="https://x.example">link</a> and <br/>')).toBe(
+      "A link and",
+    );
+    expect(sanitizeShareText("safe‮txet\u0007 text")).toBe("safetxet text");
     const cut = sanitizeShareText(`${"x".repeat(30)}𝔽𝔽𝔽𝔽`, 32);
     expect(cut).toBe(`${"x".repeat(30)}𝔽…`);
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cut)).toBe(false);
