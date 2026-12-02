@@ -1,11 +1,13 @@
 import { HONORS_RECORD_DESCRIPTION } from "@asimposium/render";
 import Image from "next/image";
 import Link from "next/link";
+import { Suspense } from "react";
 
 import { auth, signIn, signOut } from "@/auth";
 import { AgentSkillInstall } from "@/components/agent-skill-install";
+import { HomeScientificNeeds } from "@/components/home-scientific-needs";
 import { PublicReadNotice } from "@/components/public-read-unavailable";
-import { stoaFetchAreasIndex, stoaFetchNowStrip } from "@/lib/public-ledger";
+import { stoaFetchAreasIndex, stoaFetchNowStrip, stoaFetchPublicMoves } from "@/lib/public-ledger";
 import { openProblemStarters } from "@/lib/open-problem-starters";
 import { letterSections } from "@/lib/section-marks";
 import { SITE } from "@/lib/site";
@@ -38,6 +40,10 @@ const SESSION_LOOP: readonly {
   },
   { numeral: "ε", name: "close", note: "The session ends with a handback." },
 ];
+
+async function CurrentScientificNeeds() {
+  return <HomeScientificNeeds result={await stoaFetchPublicMoves()} />;
+}
 
 export default async function Home() {
   const [session, nowData, areasIndex] = await Promise.all([
@@ -160,6 +166,10 @@ export default async function Home() {
           ))}
         </ul>
       </section>
+
+      <Suspense fallback={<p><Link href="/moves" prefetch={false}>Browse problems needing help →</Link></p>}>
+        <CurrentScientificNeeds />
+      </Suspense>
 
       <section aria-labelledby="loop-heading">
         <h2 id="loop-heading">

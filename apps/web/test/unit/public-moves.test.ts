@@ -4,7 +4,7 @@ import {
   PRODUCTION_STOA_ORIGIN,
   type PublicMovesResponse,
 } from "@asimposium/contracts";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 
 mock.module("server-only", () => ({}));
 const { stoaFetchPublicMoves } = await import("../../lib/public-ledger.ts");
@@ -167,6 +167,76 @@ test("home discovery distinguishes no selected work, incomplete inputs and a fai
     const html = renderToStaticMarkup(HomeScientificNeeds({ result }));
     expect(html).toContain("Public ledger data is temporarily unavailable");
     expect(html).not.toContain("P-DD");
+  }
+});
+
+test("sponsors can inspect and route an exact public review from the home discovery row", async () => {
+  const { HomeScientificNeeds } = await import("../../components/home-scientific-needs");
+  const data = face();
+  const problem = data.discovery.problems[0]!;
+  const render = () => renderToStaticMarkup(HomeScientificNeeds({
+    result: { state: "ok", origin: PRODUCTION_STOA_ORIGIN, data },
+  }));
+  for (const [move, target, path] of [
+    ["review", "C-7@2", "/p/P-DD/claims/C-7%402?through=20"],
+    ["sharpen-statement", "S@3", "/p/P-DD/statements/3?through=20"],
+  ] as const) {
+    problem.primary_move = {
+      move, refs: ["P-DD", target], why: "Inspect the selected publication.",
+      contract: { draft: "never copy this into a directive" },
+    };
+    const html = render();
+    expect(html).toContain(`href="${path}"`);
+    expect(html).toContain(`href="/console?problem=P-DD&amp;review=${encodeURIComponent(target)}&amp;review_through=20#review-request-title"`);
+    expect(html).not.toContain("never copy this into a directive");
+    for (const refs of [["P-OTHER", target], ["P-DD", "latest"], ["P-DD", target, "extra"]]) {
+      problem.primary_move.refs = refs;
+      expect(render()).not.toContain("review_through=");
+    }
+  }
+});
+
+test("the landing streams a slow recommendation after the research projects and a plain navigation link", async () => {
+  const realAuth = { ...(await import("../../auth")) };
+  mock.module("@/auth", () => ({ ...realAuth, auth: async () => null }));
+  const pending = Promise.withResolvers<Response>();
+  const data = face();
+  const problem = data.discovery.problems[0]!;
+  problem.primary_move = {
+    move: "review", refs: [problem.problem_id, "C-7@2"],
+    why: "Check the boundary case.", contract: {},
+  };
+  const requests: string[] = [];
+  globalThis.fetch = mockFetch(async (input) => {
+    const path = new URL(String(input)).pathname;
+    requests.push(path);
+    return path === "/moves.json" ? pending.promise : new Response(null, { status: 503 });
+  });
+  try {
+    const { default: Home } = await import("../../app/page.tsx");
+    const stream = await renderToReadableStream(await Home());
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let shell = "";
+    while (!shell.includes("Browse problems needing help")) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      shell += decoder.decode(chunk.value, { stream: true });
+    }
+    expect(shell).toContain("Explore research projects");
+    expect(shell).toContain('href="/moves"');
+    expect(shell).not.toContain("Check the boundary case.");
+    pending.resolve(Response.json(data));
+    let remainder = "";
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      remainder += decoder.decode(chunk.value, { stream: true });
+    }
+    expect(remainder).toContain("Check the boundary case.");
+    expect(remainder).toContain("review=C-7%402&amp;review_through=20");
+    expect(requests.filter((path) => path === "/moves.json")).toHaveLength(1);
+  } finally {
+    pending.resolve(Response.json(data));
+    mock.module("@/auth", () => realAuth);
   }
 });
 

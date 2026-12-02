@@ -1,8 +1,17 @@
-import { EnrollmentProblemBindingSchema, type PublicMovesResponse } from "@asimposium/contracts";
+import { EnrollmentProblemBindingSchema, type NextMoveCandidate, type PublicMovesResponse } from "@asimposium/contracts";
 import Link from "next/link";
 import type { PublicRead } from "@/lib/public-ledger";
+import { parseReviewHandoff, reviewHandoffHref, reviewSourceHref } from "@/lib/review-handoff";
 import { PublicReadNotice } from "./public-read-unavailable";
 import { SectionCoin } from "./section-coin";
+
+function reviewTarget(problem: string, cursor: number, move: NextMoveCandidate) {
+  const [sourceProblem, target] = move.refs;
+  if (sourceProblem !== problem || move.refs.length !== 2 || !target) return undefined;
+  if (move.move !== "review" && move.move !== "sharpen-statement") return undefined;
+  if ((move.move === "sharpen-statement") !== target.startsWith("S@")) return undefined;
+  return parseReviewHandoff({ problemId: problem, through: String(cursor), target });
+}
 
 /**
  * A home page section, so it uses the home section head: `mark` is the
@@ -53,6 +62,7 @@ export function HomeScientificNeeds({
             <ol className="claims-list needs-list">
               {needs.map(({ problem_id, primary_move, captured_cursor }) => {
                 const title = titles?.get(problem_id);
+                const review = reviewTarget(problem_id, captured_cursor, primary_move);
                 return (
                   <li className="claim-card need-card" key={problem_id}>
                     <p className="need-move">{face.moves[primary_move.move].title}</p>
@@ -67,15 +77,21 @@ export function HomeScientificNeeds({
                       </p>
                     )}
                     <p className="need-why">{primary_move.why}</p>
+                    <Link
+                      href={review ? reviewSourceHref(review) : `/p/${encodeURIComponent(problem_id)}/moves`}
+                      prefetch={false}
+                    >
+                      {review ? `Read ${review.target} at the selected snapshot` : "Inspect this problem’s recommended work"}
+                    </Link>
                     <div className="need-foot">
                       <span className="quiet">Selected at problem ledger seq {captured_cursor}</span>
                       {EnrollmentProblemBindingSchema.safeParse(problem_id).success && (
                         <Link
                           className="btn-quiet"
-                          href={`/console?problem=${encodeURIComponent(problem_id)}#onboard-title`}
+                          href={review ? reviewHandoffHref(review) : `/console?problem=${encodeURIComponent(problem_id)}#onboard-title`}
                           prefetch={false}
                         >
-                          Onboard a Fellow<span className="sr-only"> for {problem_id}</span>
+                          {review ? "Prepare an independent review" : "Onboard a Fellow"}<span className="sr-only"> for {problem_id}</span>
                         </Link>
                       )}
                     </div>
