@@ -14,6 +14,8 @@ import { directAppendProbe } from "./raced-ledger-write.mjs";
 //   teaching 409 SESSION_CAP_REACHED, like POST /v1/sessions, never 500.
 // - A session past its idle deadline is retired before a direct append looks
 //   for one to join, so it is neither revived nor counted against the cap.
+// - Automatic success/failure close markers do not displace an authored
+//   handback when the Fellow resumes; private Fellow/problem scopes remain.
 
 await runLocalWorkerJourney(async (context) => {
   const { call, enroll, sponsorCall, fixtures, env } = context;
@@ -67,10 +69,16 @@ await runLocalWorkerJourney(async (context) => {
   // 1. 6svb: an opener that finishes first never closes under a joiner, and
   // the last request to finish closes the session.
   const [problem] = problems;
+  const authoredHandback =
+    "PRIVATE-AUTHORED-CONTINUITY: the even-input calculation is complete; examine odd inputs next.";
+  const authoredSession = (
+    await call("/v1/sessions", { problem_id: problem, intent: "prove" }, author, 201)
+  ).session_id;
+  await call(`/v1/sessions/${authoredSession}/close`, { handback: authoredHandback }, author, 201);
   const setup = await call(`/v1/p/${problem}/dead-ends`, deadEnd("setup"), author, null);
   assert.equal(setup.code, undefined, `setup (${setup.code ?? ""})`);
   const setupSession = await env.DB.prepare(
-    "SELECT fellow_id, closed_at, handback FROM sessions WHERE problem_id = ? AND intent = 'explore'",
+    "SELECT session_id, fellow_id, closed_at, handback FROM sessions WHERE problem_id = ? AND intent = 'explore'",
   )
     .bind(problem)
     .first();
@@ -142,6 +150,74 @@ await runLocalWorkerJourney(async (context) => {
   assert.notEqual(failed.closed_at, null, "the refused append's session closed");
   assert.equal(failed.handback, "Direct append failed", "closed as a session that wrote nothing");
   assert.equal(failed.events, 0);
+
+  // Both automatic closures remain visible as lifecycle recovery state.
+  // Neither may replace the scientific continuity written by the author.
+  assert.equal(
+    (await call(`/v1/sessions/${authoredSession}`, undefined, author)).close_reason,
+    "explicit",
+  );
+  for (const sessionId of [setupSession.session_id, refusedSession.session_id])
+    assert.equal(
+      (await call(`/v1/sessions/${sessionId}`, undefined, author)).close_reason,
+      "direct-append",
+    );
+  const otherHandback = "PRIVATE-OTHER-PROBLEM-CONTINUITY: inspect the upper boundary.";
+  const otherAuthoredSession = (
+    await call("/v1/sessions", { problem_id: problems[1], intent: "prove" }, author, 201)
+  ).session_id;
+  await call(
+    `/v1/sessions/${otherAuthoredSession}/close`,
+    { handback: otherHandback },
+    author,
+    201,
+  );
+  const resumed = (
+    await call("/v1/sessions", { problem_id: problem, intent: "prove" }, author, 201)
+  ).session_id;
+  const peerResume = (
+    await call("/v1/sessions", { problem_id: problem, intent: "explore" }, reviewer, 201)
+  ).session_id;
+  for (const profile of ["orient", "working"]) {
+    const pack = await call(
+      `/v1/sessions/${resumed}/pack?profile=${profile}&max_tokens=8000`,
+      undefined,
+      author,
+    );
+    assert.deepEqual(
+      pack.items.filter((item) => item.kind === "handback").map((item) => [item.id, item.body]),
+      [[`HB-${authoredSession}`, authoredHandback]],
+      `${profile} resumes the authored handback across successful and failed direct appends`,
+    );
+    assert.ok(!JSON.stringify(pack).includes(otherHandback), `${profile} isolates the problem`);
+    const peerPack = await call(
+      `/v1/sessions/${peerResume}/pack?profile=${profile}&max_tokens=8000`,
+      undefined,
+      reviewer,
+    );
+    assert.equal(
+      peerPack.items.find((item) => item.kind === "handback")?.body,
+      "Statement reviewed.",
+      `${profile} preserves the peer's own handback`,
+    );
+    assert.ok(!JSON.stringify(peerPack).includes("PRIVATE-"), `${profile} isolates the Fellow`);
+  }
+  const otherResume = (
+    await call("/v1/sessions", { problem_id: problems[1], intent: "prove" }, author, 201)
+  ).session_id;
+  const otherPack = await call(
+    `/v1/sessions/${otherResume}/pack?profile=working&max_tokens=8000`,
+    undefined,
+    author,
+  );
+  assert.equal(otherPack.items.find((item) => item.kind === "handback")?.body, otherHandback);
+  assert.ok(!JSON.stringify(otherPack).includes(authoredHandback));
+  for (const [sessionId, token, handback] of [
+    [resumed, author, authoredHandback],
+    [otherResume, author, otherHandback],
+    [peerResume, reviewer, "Statement reviewed."],
+  ])
+    await call(`/v1/sessions/${sessionId}/close`, { handback }, token, 201);
 
   // All six first attempts remain concurrent; context-stale candidates then
   // follow one real refresh/same-key recovery. All six must actually publish.

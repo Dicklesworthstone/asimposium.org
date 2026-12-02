@@ -219,12 +219,21 @@ test("orientation retry preserves the canonical private contract, exact pins and
   assert.equal(candidate.scope, "system");
   assert.equal(candidate.untrusted, false);
   assert.deepEqual(candidate.requires, ["workshop:write"]);
-  assert.deepEqual(body.contract.preparation.dead_end_pin, {
+  const preparation = body.contract.preparation;
+  assert.ok(
+    preparation &&
+      typeof preparation === "object" &&
+      "dead_end_pin" in preparation &&
+      "firing_pin" in preparation,
+  );
+  assert.deepEqual(preparation.dead_end_pin, {
     dead_end_id: "DE-1",
     ...fixture.verified.publication,
   });
-  assert.deepEqual(body.contract.preparation.firing_pin, fixture.verified.firing);
-  assert.equal(body.contract.request.path, "/v1/sessions/{id}/workshop");
+  assert.deepEqual(preparation.firing_pin, fixture.verified.firing);
+  const writeRequest = body.contract.request;
+  assert.ok(writeRequest && typeof writeRequest === "object" && "path" in writeRequest);
+  assert.equal(writeRequest.path, "/v1/sessions/{id}/workshop");
   assert.deepEqual(body.contract.prefilled_hints, { type: "scratch" });
   assert.ok(
     WorkshopPushRequestSchema.safeParse({
@@ -253,7 +262,10 @@ test("orientation retry preserves the canonical private contract, exact pins and
       omitted: [],
       action_candidates: [],
     });
-    assert.equal(pack.items.some((item) => item.id === candidate.id), writable);
+    assert.equal(
+      pack.items.some((item) => item.id === candidate.id),
+      writable,
+    );
   }
 });
 
@@ -336,8 +348,7 @@ test("orientation retry rechecks the public head, controls, membership and curre
   ]) {
     const fixture = retryFixture();
     fixture.state.onLoad = () => {
-      fixture.state.snapshot =
-        changed === null ? null : { ...fixture.state.snapshot, ...changed };
+      fixture.state.snapshot = changed === null ? null : { ...fixture.state.snapshot, ...changed };
     };
     const result = await readOrientationRetryPack(fixture.input, fixture.source);
     assert.equal(result.candidates.length, 0, JSON.stringify(changed));

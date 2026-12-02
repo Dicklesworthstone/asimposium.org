@@ -208,10 +208,7 @@ import {
   validateConflictSubstance,
 } from "../ledger/conflicts";
 import { echoServedDeadEnds } from "../ledger/dead-end-served-echo";
-import {
-  prepareDeadEndTriggers,
-  validateDeadEndPreconditions,
-} from "../ledger/dead-ends";
+import { prepareDeadEndTriggers, validateDeadEndPreconditions } from "../ledger/dead-ends";
 import { displayClaimDisposition, reviewStateFromRecordedReviews } from "../ledger/dispositions";
 import { assessEvidenceClass, canDrivePromotion } from "../ledger/evidence-class";
 import { loadFormalRecords } from "../ledger/formal-records-service";
@@ -306,7 +303,11 @@ import {
   readableHypothesisTarget,
 } from "./hypothesis-lifecycle.ts";
 import { expireIdleSessions, idleSessionNoticeId } from "./idle";
-import { releaseDirectAppendSessions, trackDirectAppendSession } from "./implicit-session";
+import {
+  authoredHandbackSql,
+  releaseDirectAppendSessions,
+  trackDirectAppendSession,
+} from "./implicit-session";
 import {
   readDeadEndPack,
   readLedgerPackSection,
@@ -4910,10 +4911,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
       const handback = await db
         .prepare(
-          `SELECT session_id, handback FROM sessions
-           WHERE problem_id = ? AND fellow_id = ?
-             AND closed_at IS NOT NULL AND handback IS NOT NULL
-           ORDER BY closed_at DESC, session_id DESC LIMIT 1`,
+          `SELECT previous.session_id, previous.handback FROM sessions previous
+           WHERE previous.problem_id = ? AND previous.fellow_id = ?
+             AND ${authoredHandbackSql("previous")}
+           ORDER BY previous.closed_at DESC, previous.session_id DESC LIMIT 1`,
         )
         .bind(session.problem_id, auth.binding.fellowId)
         .first<{ session_id: string; handback: string }>();
@@ -4936,7 +4937,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               tokens: 1,
               untrusted: true,
               body: handback.handback,
-              why_included: "resume this Fellow's most recent closed session",
+              why_included: "resume this Fellow's most recent authored handback",
               stable_prefix: 10,
               requires: ["workshop:read"],
             },
