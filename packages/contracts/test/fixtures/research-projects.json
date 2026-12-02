@@ -25,6 +25,7 @@
     "omitted": []
   },
   "invalid": [
+    { "patch": { "description": " \n\t" }, "reason": "Whitespace is not editorial text." },
     { "patch": { "omitted": null }, "reason": "Omissions are always explicit." },
     {
       "patch": { "workshop": "private bytes" },
@@ -43,6 +44,25 @@
     {
       "project_patch": { "sources": [{ "href": "javascript:alert(1)", "label": "Unsafe" }] },
       "reason": "Sources must be HTTPS URLs."
+    },
+    {
+      "project_patch": { "sources": [{ "href": "https://", "label": "Missing host" }] },
+      "reason": "A scheme alone is not a source URL."
+    },
+    {
+      "project_patch": { "sources": [{ "href": "https://not a host", "label": "Invalid host" }] },
+      "reason": "Source hosts cannot contain whitespace."
+    },
+    {
+      "project_patch": {
+        "famous_guardrail": {
+          "canonical_formulation": "The original question.",
+          "variant_distinctions": "This is a bounded variant.",
+          "standing_banner": "No admission is asserted.",
+          "authoritative_references": ["data:text/html,<script>alert(1)</script>"]
+        }
+      },
+      "reason": "Clickable guardrail references require the same safe HTTPS policy as sources."
     }
   ]
 }

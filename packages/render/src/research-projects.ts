@@ -1,6 +1,11 @@
 import type { ResearchProjectsCatalog } from "@asimposium/contracts";
 import { safeInlineProse } from "./discovery.ts";
 
+function link(label: string, href: string): string {
+  // Angle destinations preserve parentheses; escape entities before Markdown parses them.
+  return `[${safeInlineProse(label)}](<${href.replaceAll("&", "&amp;")}>)`;
+}
+
 /** Render the same complete editorial projection Agora consumes. */
 export function renderResearchProjectsMarkdown(catalog: ResearchProjectsCatalog): string {
   return [
@@ -19,16 +24,14 @@ export function renderResearchProjectsMarkdown(catalog: ResearchProjectsCatalog)
         `Motivation: ${project.motivation}`,
         `Scope: ${project.scope}`,
         `Areas: ${project.areas.join(", ")}`,
-        ...project.sources.map(
-          (source) => `Source: [${safeInlineProse(source.label)}](${source.href})`,
-        ),
+        ...project.sources.map((source) => `Source: ${link(source.label, source.href)}`),
         ...(project.famous_guardrail
           ? [
               `Canonical formulation: ${project.famous_guardrail.canonical_formulation}`,
               `Variant distinctions: ${project.famous_guardrail.variant_distinctions}`,
               `Standing boundary: ${project.famous_guardrail.standing_banner}`,
               ...project.famous_guardrail.authoritative_references.map(
-                (reference) => `Reference: ${reference}`,
+                (reference) => `Reference: ${link(reference, reference)}`,
               ),
             ]
           : []),

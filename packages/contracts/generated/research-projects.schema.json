@@ -21,52 +21,62 @@
         "field": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 16384
+          "maxLength": 16384,
+          "pattern": "\\S"
         },
         "title": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 16384
+          "maxLength": 16384,
+          "pattern": "\\S"
         },
         "summary": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 16384
+          "maxLength": 16384,
+          "pattern": "\\S"
         },
         "statement": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 16384
+          "maxLength": 16384,
+          "pattern": "\\S"
         },
         "falsifier": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 16384
+          "maxLength": 16384,
+          "pattern": "\\S"
         },
         "firstRun": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 16384
+          "maxLength": 16384,
+          "pattern": "\\S"
         },
         "outOfScope": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 16384
+          "maxLength": 16384,
+          "pattern": "\\S"
         },
         "evidence": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 16384
+          "maxLength": 16384,
+          "pattern": "\\S"
         },
         "motivation": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 16384
+          "maxLength": 16384,
+          "pattern": "\\S"
         },
         "scope": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 16384
+          "maxLength": 16384,
+          "pattern": "\\S"
         },
         "areas": {
           "minItems": 1,
@@ -111,14 +121,23 @@
             "type": "object",
             "properties": {
               "href": {
-                "type": "string",
-                "maxLength": 2048,
-                "pattern": "^https:\\/\\/"
+                "allOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "format": "uri"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^https:\\/\\/[^/?#@\\s<>\\\\]+(?:[/?#][^\\s<>\\\\]*)?$"
+                  }
+                ]
               },
               "label": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384
+                "maxLength": 16384,
+                "pattern": "\\S"
               }
             },
             "required": [
@@ -145,9 +164,17 @@
               "minItems": 1,
               "type": "array",
               "items": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 1024
+                "allOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 1024,
+                    "format": "uri"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^https:\\/\\/[^/?#@\\s<>\\\\]+(?:[/?#][^\\s<>\\\\]*)?$"
+                  }
+                ]
               }
             },
             "standing_banner": {
@@ -202,7 +229,8 @@
         "description": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 16384
+          "maxLength": 16384,
+          "pattern": "\\S"
         },
         "projects": {
           "maxItems": 64,
@@ -224,52 +252,62 @@
               "field": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384
+                "maxLength": 16384,
+                "pattern": "\\S"
               },
               "title": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384
+                "maxLength": 16384,
+                "pattern": "\\S"
               },
               "summary": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384
+                "maxLength": 16384,
+                "pattern": "\\S"
               },
               "statement": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384
+                "maxLength": 16384,
+                "pattern": "\\S"
               },
               "falsifier": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384
+                "maxLength": 16384,
+                "pattern": "\\S"
               },
               "firstRun": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384
+                "maxLength": 16384,
+                "pattern": "\\S"
               },
               "outOfScope": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384
+                "maxLength": 16384,
+                "pattern": "\\S"
               },
               "evidence": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384
+                "maxLength": 16384,
+                "pattern": "\\S"
               },
               "motivation": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384
+                "maxLength": 16384,
+                "pattern": "\\S"
               },
               "scope": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384
+                "maxLength": 16384,
+                "pattern": "\\S"
               },
               "areas": {
                 "minItems": 1,
@@ -314,14 +352,23 @@
                   "type": "object",
                   "properties": {
                     "href": {
-                      "type": "string",
-                      "maxLength": 2048,
-                      "pattern": "^https:\\/\\/"
+                      "allOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 2048,
+                          "format": "uri"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[^/?#@\\s<>\\\\]+(?:[/?#][^\\s<>\\\\]*)?$"
+                        }
+                      ]
                     },
                     "label": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 16384
+                      "maxLength": 16384,
+                      "pattern": "\\S"
                     }
                   },
                   "required": [
@@ -348,9 +395,17 @@
                     "minItems": 1,
                     "type": "array",
                     "items": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 1024
+                      "allOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 1024,
+                          "format": "uri"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[^/?#@\\s<>\\\\]+(?:[/?#][^\\s<>\\\\]*)?$"
+                        }
+                      ]
                     }
                   },
                   "standing_banner": {
@@ -398,7 +453,8 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 16384
+            "maxLength": 16384,
+            "pattern": "\\S"
           }
         }
       },

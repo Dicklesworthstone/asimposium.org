@@ -5,7 +5,16 @@ import { ProblemFamousGuardrailSchema } from "./problems.ts";
 export const RESEARCH_PROJECTS_SCHEMA_ID =
   "https://a.asimposium.org/schemas/research-projects.v1.json";
 
-const text = z.string().trim().min(1).max(16384);
+const text = z.string().min(1).max(16384).regex(/\S/);
+// Keep URL format and lexical constraints separate so JSON Schema retains both.
+const httpsUrl = (maximum: number) =>
+  z
+    .url()
+    .max(maximum)
+    .and(z.string().regex(/^https:\/\/[^/?#@\s<>\\]+(?:[/?#][^\s<>\\]*)?$/));
+const guardrail = ProblemFamousGuardrailSchema.extend({
+  authoritative_references: z.array(httpsUrl(1024)).min(1),
+});
 export const ResearchProjectSchema = z
   .object({
     id: z.string().regex(/^[a-z][a-z0-9-]{1,79}$/),
@@ -25,18 +34,14 @@ export const ResearchProjectSchema = z
       .array(
         z
           .object({
-            href: z
-              .string()
-              .url()
-              .max(2048)
-              .regex(/^https:\/\//),
+            href: httpsUrl(2048),
             label: text,
           })
           .strict(),
       )
       .min(1)
       .max(16),
-    famous_guardrail: ProblemFamousGuardrailSchema.optional(),
+    famous_guardrail: guardrail.optional(),
     sponsor_draft_path: z
       .string()
       .regex(/^\/console\?(?:starter|project)=[a-z0-9-]+#problems-title$/),
