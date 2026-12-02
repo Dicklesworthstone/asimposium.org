@@ -2,10 +2,11 @@
  * W7.4 Cache Discipline, Surrogate-Key Invalidation, Stale-With-Warning, and
  * Paired-User Cache-Leak Verification Harness (bead asimposiumorg-mfw; reused by W10).
  *
- * Mounts the real Stoa Worker (`createApp`) over real migrated D1 with zero mocks
- * AND routes requests through a real RFC 9111 shared-cache proxy simulator that
+ * Unit fixture: mounts Stoa's createApp over migrated bun:sqlite through a D1
+ * adapter and routes requests through an RFC 9111 shared-cache proxy simulator that
  * ACTUALLY caches any response lacking `private`/`no-store` (or carrying `public`
  * / `s-maxage`) keyed on URL + `Vary` headers.
+ * Actual local Workerd/D1/R2 coverage: node e2e/cache-discipline/native-privacy.mjs.
  *
  * Proves:
  *   1. Public GET ETag / `If-None-Match` -> `304 Not Modified` + `HEAD` parity

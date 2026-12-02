@@ -1,7 +1,7 @@
 # ASImposium Cache Discipline & Surrogate-Key Purge Coverage Map (W7.4)
 
 > **Owner bead:** `asimposiumorg-mfw` (Fable Rev 3.1 §7.4, §10.4, §11, §13.3, §14.3, Rule A5, Rule A7).
-> **Executable verification gate:** [`scripts/e2e-cache-discipline.sh`](../scripts/e2e-cache-discipline.sh) -> [`e2e/cache-discipline/cache-discipline.test.ts`](../e2e/cache-discipline/cache-discipline.test.ts) + [`scripts/ops-cache-privacy-test.ts`](../scripts/ops-cache-privacy-test.ts).
+> **Executable verification gate:** [`scripts/e2e-cache-discipline.sh`](../scripts/e2e-cache-discipline.sh) runs the [unit cache fixtures](../e2e/cache-discipline/cache-discipline.test.ts), the [OPS privacy probe](../scripts/ops-cache-privacy-test.ts) through their simulated cache, cursor unit tests, and the [native privacy journey](../e2e/cache-discipline/native-privacy.mjs).
 
 Caching bugs on ASImposium are either **privacy bugs** (private workshop drafts or unlisted/authenticated bytes landing in a shared edge cache) or **honesty bugs** (stale scientific status served without visible staleness metadata). This document pins the exact cache policy, ETag contract, surrogate-key invalidation map, and stale-with-warning behavior enforced across Stoa (`a.asimposium.org`), Agora (`asimposium.org`), and Artifacts (`artifacts.asimposium.org`).
 
@@ -78,12 +78,13 @@ Whenever a cached or derived view lags behind the canonical ledger head, the res
 
 ## 5. Verification Boundary (Local CI vs Deployed Edge)
 
-- **Proven in CI (`bash scripts/e2e-cache-discipline.sh`):**
+- **Local unit fixtures (`bash scripts/e2e-cache-discipline.sh`), using migrated `bun:sqlite`, `createApp.fetch` and a shared-cache simulator:**
   - Strong `ETag` + `If-None-Match` -> `304` + `HEAD` parity across mounted public Stoa routes.
   - Write-to-ETag invalidation (public writes mutate ETags; private workshop pushes preserve public ETags and `/cursor` byte-for-byte).
   - Authenticated packs (`/v1/hello`, `/v1/sessions/:id/pack`) strictly emit `private, no-store`.
   - **Paired-user cache-leak harness** (Sponsor A + Sponsor B + Anonymous + unlisted problem + private workshop behind a real RFC 9111 shared-cache proxy simulator + non-vacuous negative control + unified `runCachePrivacyTest` from `scripts/ops-cache-privacy-test.ts`).
-  - **Stale-with-warning fixture** on real D1 + `applySynthesisStaleness` proving visible timestamped staleness on `.json` and `.md` faces.
+  - **Stale-with-warning fixture** using `applySynthesisStaleness`, checking visible timestamped staleness on `.json` and `.md` faces.
+- **Native journey in the same gate (`node e2e/cache-discipline/native-privacy.mjs`):** local Workerd with actual D1/R2 bindings, fixture screening and real signed sponsor envelopes. Enrolled Fellows and sponsors exercise owner/other-sponsor/anonymous workshop reads. A private push preserves exact public cursor/needs generations and four public ETags; an actual public promotion invalidates those validators without publishing the scratch canary. Public directory work finishes before the private-write baseline is captured.
 - **Does NOT prove (requires deployed Cloudflare edge + Vercel after `asimposiumorg-rs5n`):**
   - Live Cloudflare CDN `CF-Cache-Status` (`HIT`/`MISS`/`REVALIDATED`) behavior and Cloudflare Surrogate-Key purge API latency.
   - Deployed Vercel Agora HTML routes (`/` and `/api/health` observed without `ETag` on 2026-11-01 Preview baseline; evaluate after OPS.3 deploy reconciliation).

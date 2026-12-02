@@ -10,11 +10,14 @@ T0="$(bun -e 'console.log(Date.now())')"
 # 1. Verify documented surrogate-key coverage map exists
 [[ -f docs/cache-discipline.md ]] || { echo "ERROR: missing docs/cache-discipline.md" >&2; exit 1; }
 
-# 2. Run Stoa cache-discipline + paired-user leak + stale-with-warning E2E harness
+# 2. Run migrated SQLite unit fixtures and the shared-cache simulator.
 (cd e2e/cache-discipline && bun test --timeout=60000 ./cache-discipline.test.ts) >/dev/null
 
 # 3. Run existing cursor edge-cache unit tests
 (cd apps/wire && bun test --timeout=30000 ./test/unit/public-cursor-cache.test.ts) >/dev/null
+
+# 4. Exercise actual Workerd/D1/R2 with enrolled Fellows and signed sponsor reads.
+node e2e/cache-discipline/native-privacy.mjs
 
 T1="$(bun -e 'console.log(Date.now())')"
 DUR=$((T1 - T0))
