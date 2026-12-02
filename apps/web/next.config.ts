@@ -111,6 +111,28 @@ const nextConfig: AgoraNextConfig = {
       process.env.VERCEL_ENV,
     );
     return [
+      ...["md", "json", "html"].flatMap((suffix) => [
+        {
+          source: `/errors.${suffix}`,
+          destination: `${stoaOrigin}/errors.${suffix}`,
+          permanent: true,
+        },
+        {
+          source: `/errors/:code([A-Z][A-Z0-9_]*).${suffix}`,
+          destination: `${stoaOrigin}/errors/:code.${suffix}`,
+          permanent: true,
+        },
+      ]),
+      {
+        source: "/errors",
+        destination: `${stoaOrigin}/errors.html`,
+        permanent: true,
+      },
+      {
+        source: "/errors/:code([A-Z][A-Z0-9_]*)",
+        destination: `${stoaOrigin}/errors/:code.html`,
+        permanent: true,
+      },
       {
         source: "/protocol.md",
         destination: `${stoaOrigin}/protocol.md`,
