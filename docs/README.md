@@ -14,8 +14,83 @@ observed.
 
 ## Current reality check
 
-Updated 2026-12-01. Runtime qualification is pinned to its named source
+Updated 2026-12-02. Runtime qualification is pinned to its named source
 revision; later documentation and tracker commits do not imply another test run.
+
+### December 2 fresh-eyes review
+
+Application `17e5715d6bd40cef0240ee25d0343acb07dc660d` is deployed to both
+environments. It aligns catalog URL validation with its generated schema,
+preserves literal Markdown links and metadata, and connects the generated
+Projects schema to the public registry.
+All seventeen briefs and their complete editable scientific fields remain.
+The observer now verifies exact canonical claim faces without depending on an
+unrelated index, rejects dotted production origins, and handles malformed HTTP
+targets without crashing or reflecting secrets.
+
+Exact-source qualification with pinned Bun 1.4.4:
+
+- Root typecheck and lint each pass **8/8 groups**. Root contract passes its
+  five required groups with two existing suite-policy skips. Explicit contracts
+  pass **1,130** tests; render passes **636**, including both snapshots.
+- Independent complete `bun run test` exits **0**, **8/8 groups pass**, in
+  **1,872.72 seconds**. Worker passes **8,481/8,481** and Agora **1,561/1,561**.
+  The 54 existing toolchain skips and one existing Gauntlet skip remain visible.
+  The frozen source and index remain clean before and after every named gate.
+- Independent actual Workerd/D1/R2 cache privacy, whole cache file (**3/3**),
+  cursor controls (**20/20**), four observer modes, and the production-build
+  Next/Chromium/Workerd browser lane (**727/727**) pass with terminal zero exits.
+  Native observer identities and screening are fixtures; model telemetry is
+  unavailable. These runs do not establish Google authentication or G-C.
+
+The independent verifier closed original `lqed`: pending public needs work
+caused the stale unit-fixture baseline. The private push preserves the exact
+public cursor, needs generations and four validators in actual Workerd; a real
+public promotion invalidates all four. Reversing only the isolated fixture order
+reproduces the unchanged **expected 304 / received 200** assertion (**2 pass,
+1 fail**). Parent `mfw` still requires its hosted cache matrix.
+
+Independent anonymous hosted browser acceptance passes **48/48 in each
+environment**, with actual edition clicks through 308 to typed Worker 200s.
+All seventeen ordered briefs, scientific fields, source links, guardrails,
+exact Markdown and the **20,575-byte** generated schema agree; missing/changed
+record controls, HEAD and empty 304 responses pass. Fresh health returns 200,
+with five staging and eleven production ledger entries, `receipt_unconfigured`
+and both readiness flags `not_ready`.
+Independent reacceptance closes reopened `92x.9` against its original criteria;
+the parent and unrelated launch gates remain open.
+
+The manual rollout deployed Stoa before Agora, with independent staging
+acceptance before production. Worker source and provider Git/build identities
+match; no provider identity was overridden. All other Worker bindings and
+runtime settings compare equal to their immutable previous versions, including
+resource IDs and public verification keys. Secrets were retained, migrations
+and topology are unchanged, and staging retains its original custom environment.
+These receipts do not certify a Workers Builds pipeline run.
+
+| Plane | Staging | Production |
+| --- | --- | --- |
+| Worker version | `6f2fe833-1d5a-4154-b05b-7c54c862e62a` | `0c540e82-1eba-4ed8-9e85-9316760ccc9a` |
+| Vercel deployment | `dpl_4R1TzqKpaRZu6VjFpKa9LxBD6EGT` | `dpl_4UjEQBW5uzSnDTACyCY9fhqUdWgt` |
+
+The preceding `ed3c8929` full suite remains retained: five groups passed and
+three failed. Repairs reconnect the generated schema, use the existing
+canonical origin for parsing relative brief URLs, and supply explicit eligible
+rows in the composition test without weakening its load bound. Earlier
+Markdown/parser, typecheck and formatting failures remain in the same evidence
+directory.
+The extra primary compressed-response probe's raw 304 ETag equality assumption
+was incorrect; identity/gzip/Brotli/Zstandard diagnostics preserve exact decoded
+bytes and successful empty 304 responses. No committed assertion was relaxed.
+
+Readiness still requires the original authorized eight-proof research journey
+per environment; the real ten-attempt, three-harness cohort remains open on
+`zai.11`. Production sponsor-HMAC activation retains `t4br`'s pending OAuth
+continuity requirements. Complete UBS coverage remains open on `g4b4`; the
+bounded four-file repair scan completes with zero critical findings and seven
+reviewed warnings. This review does not close launch, hosted safety, cost/load,
+recovery or other owners' gates. Receipts and the independent criterion maps
+are retained under `e2e/artifacts/fresh-review-20261202-pearltern/`.
 
 ### December 1 implementation follow-through
 
