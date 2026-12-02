@@ -18,7 +18,7 @@ export function searchPaginationFixture() {
     CREATE TABLE claims(id TEXT,problem_id TEXT,source_seq INTEGER,payload_sha256 TEXT,statement TEXT,created_at TEXT,
       PRIMARY KEY(problem_id,id));
     CREATE TABLE events(id TEXT PRIMARY KEY,problem_id TEXT,object_id TEXT,object_kind TEXT,type TEXT,seq INTEGER,payload_sha256 TEXT,
-      object_version INTEGER NOT NULL DEFAULT 1);
+      object_version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT '2026-10-19T12:00:00.000Z');
     CREATE TABLE event_content(event_id TEXT PRIMARY KEY,payload_sha256 TEXT,payload_json TEXT,redacted_at TEXT);
     CREATE TABLE screening_publications(event_id TEXT PRIMARY KEY,provenance_json TEXT NOT NULL);
     CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,visibility TEXT,version INTEGER);
@@ -27,6 +27,9 @@ export function searchPaginationFixture() {
   const calls: { sql: string; bindings: unknown[] }[] = [];
   let hook: ((sql: string) => void) | undefined;
   const db = {
+    batch(statements: { all(): Promise<unknown> }[]) {
+      return Promise.all(statements.map((statement) => statement.all()));
+    },
     prepare(sql: string) {
       let bindings: unknown[] = [];
       return {

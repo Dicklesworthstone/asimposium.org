@@ -1,4 +1,4 @@
-import { AreaSlugSchema, ProblemStatusSchema } from "@asimposium/contracts";
+import { AreaSlugSchema, ProblemStatusSchema, SearchKindFilterSchema } from "@asimposium/contracts";
 import {
   SEARCH_CURSOR_PATTERN,
   SEARCH_WINDOW_MAX,
@@ -39,7 +39,7 @@ export async function readSearchContinuation(query: SearchPageQuery): Promise<Se
     !query.q.trim() ||
     query.q.length > 256 ||
     query.q.includes("\0") ||
-    !["all", "claim", "problem", "fellow"].includes(query.kind ?? "all") ||
+    !SearchKindFilterSchema.safeParse(query.kind ?? "all").success ||
     (query.area !== undefined && !AreaSlugSchema.safeParse(query.area).success) ||
     (query.status !== undefined &&
       !ProblemStatusSchema.exclude(["private-draft"]).safeParse(query.status).success) ||

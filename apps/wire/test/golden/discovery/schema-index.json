@@ -254,7 +254,7 @@
       "id": "event-tail",
       "url": "https://a.asimposium.org/schemas/event-tail.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 11609,
+      "body_bytes": 11675,
       "slice_url_template": "https://a.asimposium.org/schemas/event-tail.v1/{property}.json",
       "slices": [
         "query",
@@ -304,7 +304,7 @@
       "id": "inbox",
       "url": "https://a.asimposium.org/schemas/inbox.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 16250,
+      "body_bytes": 17556,
       "slice_url_template": "https://a.asimposium.org/schemas/inbox.v1/{property}.json",
       "slices": [
         "inbox",
@@ -353,7 +353,7 @@
       "id": "ledger",
       "url": "https://a.asimposium.org/schemas/ledger.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 183722,
+      "body_bytes": 184019,
       "slice_url_template": "https://a.asimposium.org/schemas/ledger.v1/{property}.json",
       "slices": [
         "problem_index_entry",
@@ -560,7 +560,7 @@
       "id": "review-queue",
       "url": "https://a.asimposium.org/schemas/review-queue.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 4581,
+      "body_bytes": 4782,
       "slice_url_template": "https://a.asimposium.org/schemas/review-queue.v1/{property}.json",
       "slices": [
         "query",
@@ -737,7 +737,7 @@
       "id": "sponsor-follows",
       "url": "https://a.asimposium.org/schemas/sponsor-follows.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 23864,
+      "body_bytes": 24034,
       "slice_url_template": "https://a.asimposium.org/schemas/sponsor-follows.v1/{property}.json",
       "slices": [
         "request",
@@ -763,12 +763,14 @@
       "id": "statements",
       "url": "https://a.asimposium.org/schemas/statements.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 18407,
+      "body_bytes": 34277,
       "slice_url_template": "https://a.asimposium.org/schemas/statements.v1/{property}.json",
       "slices": [
         "history_query",
         "version_query",
         "version_selector",
+        "comparison_query",
+        "comparison",
         "history",
         "response"
       ]

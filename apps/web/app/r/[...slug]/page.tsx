@@ -139,9 +139,10 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
             : target.kind === "dead-end" ? "An exact dead end accepts an optional history filter. A second target, historical cursors and other filters are not accepted on this exact link."
             : target.kind === "retraction" ? "An exact retraction accepts one nonnegative through cursor and an optional limit. A continuation or second target is not accepted on this exact link."
             : target.kind === "problem-statement" ? "An exact statement version accepts one non-negative through cursor."
+            : target.kind === "event" ? "The event sequence in the path fixes the ledger cutoff. Open the exact event without extra query parameters."
             : "This record has a current public face. Historical cursors and additional filters are not supported on this item page."}
         </p>
-        <p><Link href={target.humanPath}>Read the current record</Link></p>
+        <p><Link href={target.humanPath}>{target.kind === "event" ? "Read this exact event" : "Read the current record"}</Link></p>
       </main>
     );
   }
@@ -176,7 +177,7 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
         {record.kind === "event" ? (
           <>
             <p className="loop" role="note">
-              This is one exact event from the current public history through ledger sequence {record.face.page_end.through}.
+              This event is shown at its own ledger sequence {record.face.page_end.through}.
               An event does not establish scientific standing. Current visibility controls apply.
             </p>
             <section aria-labelledby="exact-event-heading">
@@ -184,9 +185,8 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
               {record.face.events.map((entry) => <EventHistoryEntry key={entry.seq} entry={entry} origin={result.origin} />)}
             </section>
             <p><Link href={eventHistoryPath(target.problemId, {
-              since: Math.max(0, Number(target.recordId) - 1), limit: 50,
-              through: record.face.page_end.through,
-            })} prefetch={false}>Read the history from this event</Link></p>
+              since: record.face.page_end.since, limit: 50,
+            })} prefetch={false}>Read the latest history from this event</Link></p>
             <p><Link href={target.humanPath} prefetch={false}>Refresh with current visibility</Link></p>
             <EventHistoryOmissions omitted={record.face.omitted} />
           </>

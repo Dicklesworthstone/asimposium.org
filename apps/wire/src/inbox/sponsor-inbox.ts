@@ -22,6 +22,7 @@ import {
   ledgerNoticeSourceColumnsSql,
   ledgerNoticeSourcePinsSql,
   ledgerNoticeSourceRefs,
+  noticeStatementSource,
 } from "./ledger-notice-sources.ts";
 
 export const SPONSOR_INBOX_ROUTE = "/v1/sponsors/inbox";
@@ -57,6 +58,7 @@ const selectedNoticeSchema = SponsorInboxItemSchema.safeExtend({
   source_evidence_id: z.string().max(80).nullable(),
   source_review_id: z.string().max(80).nullable(),
   source_answer_reference: z.string().max(128).nullable(),
+  source_statement_pin: z.string().max(128).nullable(),
 });
 
 /** Private read only: no acknowledgements, new credentials or session effects.
@@ -81,7 +83,7 @@ export async function readSponsorInbox(
       'caused_by_event_id', caused_by_event_id, 'problem_id', problem_id,
       'target_id', target_id, 'title', title, 'detail', detail, 'impact_kind', impact_kind,
       'source_evidence_id', source_evidence_id, 'source_review_id', source_review_id,
-      'source_answer_reference', source_answer_reference
+      'source_answer_reference', source_answer_reference, 'source_statement_pin', source_statement_pin
     )) FROM page) AS notices_json FROM owned_fellow`)
     .bind(
       sponsorId,
@@ -106,6 +108,7 @@ export async function readSponsorInbox(
       source_evidence_id,
       source_review_id,
       source_answer_reference,
+      source_statement_pin,
     }) => ({
       id,
       seq,
@@ -113,10 +116,18 @@ export async function readSponsorInbox(
       source_evidence_id,
       source_review_id,
       source_answer_reference,
+      source_statement_pin,
     }),
   );
   const items = rows.slice(0, request.limit).map((row) => {
-    const { source_evidence_id, source_review_id, source_answer_reference, ...item } = row;
+    const {
+      source_evidence_id,
+      source_review_id,
+      source_answer_reference,
+      source_statement_pin,
+      ...item
+    } = row;
+    const statement = noticeStatementSource(source_statement_pin);
     const sourceRefs = ledgerNoticeSourceRefs(
       item.type,
       item.problem_id ?? null,
@@ -125,6 +136,7 @@ export async function readSponsorInbox(
     );
     return SponsorInboxItemSchema.parse({
       ...item,
+      ...(statement === undefined ? {} : { statement_source: statement }),
       ...(sourceRefs.length ? { source_refs: sourceRefs } : {}),
     });
   });

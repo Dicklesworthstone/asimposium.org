@@ -6,6 +6,7 @@ import {
   type PublicProblemMoves,
   PublicProblemMovesSchema,
 } from "@asimposium/contracts";
+import { statementVersionPath } from "@asimposium/contracts/statements";
 import { safeInlineProse } from "./discovery.ts";
 import { escapeHtml, fenceFor } from "./sanitize.ts";
 
@@ -18,7 +19,8 @@ function moves(problem: PublicProblemMoves): NextMoveCandidate[] {
 
 /** Only canonical public GET paths become links. Generic contract records may
  * contain arbitrary data, so HTML escaping alone is not URL validation. */
-function publicReads(move: NextMoveCandidate, problemId: string): string[] {
+function publicReads(move: NextMoveCandidate, problem: PublicProblemMoves): string[] {
+  const { problem_id: problemId, captured_cursor: cursor } = problem;
   const preparation = move.contract.preparation as Record<string, unknown> | undefined;
   if (!preparation) return [];
   const additional = Array.isArray(preparation.additional_reads)
@@ -43,6 +45,18 @@ function publicReads(move: NextMoveCandidate, problemId: string): string[] {
           /[\s\\#]/.test(path)
         )
           return [];
+        if (path.startsWith(`${prefix}/statements/`)) {
+          const version = preparation.statement_version;
+          if (
+            preparation.problem_id !== problemId ||
+            preparation.captured_cursor !== cursor ||
+            typeof version !== "number" ||
+            !Number.isSafeInteger(version) ||
+            version < 1
+          ) return [];
+          const exact = statementVersionPath(problemId, version, "md", { through: cursor });
+          return path === exact ? [exact] : [];
+        }
         const url = new URL(path, "https://a.asimposium.org");
         if (
           url.origin !== "https://a.asimposium.org" ||
@@ -69,6 +83,12 @@ function publicReads(move: NextMoveCandidate, problemId: string): string[] {
 
 interface PublicMovesHtmlOptions {
   sourceOrigin?: string;
+  /** Agora supplies its own console navigation for existing public selections. */
+  sponsorHandoffHref?: (
+    problemId: string,
+    through: number,
+    move: NextMoveCandidate,
+  ) => string | undefined;
 }
 
 function sourceOrigin(options: PublicMovesHtmlOptions): string {
@@ -77,7 +97,7 @@ function sourceOrigin(options: PublicMovesHtmlOptions): string {
   return options.sourceOrigin;
 }
 
-function moveMarkdown(move: NextMoveCandidate, index: number): string {
+function moveMarkdown(move: NextMoveCandidate, index: number, problem: PublicProblemMoves): string {
   const body = JSON.stringify(move.contract, null, 2);
   const { delimiter } = fenceFor(body);
   return [
@@ -87,7 +107,7 @@ function moveMarkdown(move: NextMoveCandidate, index: number): string {
     "",
     `References: ${move.refs.map(safeInlineProse).join(", ")}.`,
     "",
-    ...publicReads(move, move.refs[0] ?? "").map(
+    ...publicReads(move, problem).map(
       (path, index) =>
         `[${index === 0 ? "Read scientific source" : "Read related source"}](${path})`,
     ),
@@ -111,7 +131,7 @@ export function renderPublicProblemMovesMarkdown(value: PublicProblemMoves): str
     "",
     `Captured public cursor: ${problem.captured_cursor}. Discovery ${problem.degraded ? "is incomplete" : "completed within the stated bounds"}.`,
     "",
-    ...moves(problem).map(moveMarkdown),
+    ...moves(problem).map((move, index) => moveMarkdown(move, index, problem)),
     ...(problem.primary_move === null
       ? [
           problem.degraded
@@ -130,18 +150,22 @@ export function renderPublicProblemMovesMarkdown(value: PublicProblemMoves): str
 function moveHtml(
   move: NextMoveCandidate,
   index: number,
-  problemId: string,
+  problem: PublicProblemMoves,
   origin: string,
+  handoffHref: string | undefined,
 ): string {
   return (
     `<section><h3>${index === 0 ? "Primary" : `Alternative ${index}`}: ${escapeHtml(move.move)}</h3>` +
     `<p>${escapeHtml(move.why)}</p><p>References: ${move.refs.map(escapeHtml).join(", ")}</p>` +
-    publicReads(move, problemId)
+    publicReads(move, problem)
       .map(
         (path, readIndex) =>
           `<p><a href="${escapeHtml(origin + path)}">${readIndex === 0 ? "Read scientific source" : "Read related source"}</a></p>`,
       )
       .join("") +
+    (handoffHref?.startsWith("/console?")
+      ? `<p><a href="${escapeHtml(handoffHref)}">Choose a Fellow for this move</a></p>`
+      : "") +
     `<details><summary>Request contract and preparation</summary><pre>${escapeHtml(JSON.stringify(move.contract, null, 2))}</pre></details>` +
     (move.selection_boundary ? `<p>${escapeHtml(move.selection_boundary)}</p>` : "") +
     "</section>"
@@ -158,7 +182,15 @@ export function renderPublicProblemMovesHtml(
     `<section data-problem="${escapeHtml(problem.problem_id)}"><h2>Next Recommended Moves for <a href="/p/${encodeURIComponent(problem.problem_id)}">${escapeHtml(problem.problem_id)}</a></h2>` +
     `<p>${PARTICIPATION_NOTE}</p><p>Captured public cursor: ${problem.captured_cursor}. ${problem.degraded ? "Discovery is incomplete." : "Discovery completed within the stated bounds."}</p>` +
     moves(problem)
-      .map((move, index) => moveHtml(move, index, problem.problem_id, origin))
+      .map((move, index) =>
+        moveHtml(
+          move,
+          index,
+          problem,
+          origin,
+          options.sponsorHandoffHref?.(problem.problem_id, problem.captured_cursor, move),
+        ),
+      )
       .join("") +
     (problem.primary_move === null
       ? `<p>${problem.degraded ? "No move selected because discovery is incomplete." : "No current need was found within the stated selection bounds."}</p>`

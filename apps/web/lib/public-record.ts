@@ -11,7 +11,7 @@ import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
 import { ProofGapIdSchema } from "@asimposium/contracts/proof-gaps";
 import { ConflictIdSchema } from "@asimposium/contracts/conflicts";
 import { QuestionIdSchema } from "@asimposium/contracts/questions";
-import { type EventTailPage, EventTailResponseSchema } from "@asimposium/contracts/event-tail";
+import { type EventTailPage, EventTailResponseSchema, eventTailCursor } from "@asimposium/contracts/event-tail";
 import {
   type NeutralizationFinding,
   type PreparedProjection,
@@ -78,6 +78,11 @@ export type PublicRecord =
   | { readonly kind: "hypothesis-evidence"; readonly face: HypothesisEvidenceItemResponse }
   | { readonly kind: "projection"; readonly face: PreparedProjection };
 
+export function exactEventQuery(recordId: string | undefined) {
+  const sequence = eventTailCursor(recordId ?? "");
+  return sequence === undefined || sequence === 0 ? null : { since: sequence - 1, limit: 1, through: sequence };
+}
+
 const FINDING_MARKERS = new Set(["asimp-control-comment", "envelope-key-forgery", "fence-extended", "active-html"]);
 
 function canonicalFindings(value: unknown): readonly NeutralizationFinding[] | null {
@@ -103,10 +108,10 @@ function canonicalFindings(value: unknown): readonly NeutralizationFinding[] | n
 export function parsePublicRecord(value: unknown, target: PublicRecordTarget): PublicRecord | null {
   if (target.kind === "event") {
     const page = EventTailResponseSchema.safeParse(value);
-    const sequence = Number(target.recordId);
-    if (!page.success || !Number.isSafeInteger(sequence) || sequence < 1) return null;
-    return page.data.events.length === 1 && page.data.events[0]?.seq === sequence &&
-      eventHistoryMatchesQuery(page.data, target.problemId, { since: sequence - 1, limit: 1 })
+    const query = exactEventQuery(target.recordId);
+    if (!page.success || !query) return null;
+    return page.data.events.length === 1 && page.data.events[0]?.seq === query.through &&
+      eventHistoryMatchesQuery(page.data, target.problemId, query)
       ? { kind: "event", face: page.data }
       : null;
   }

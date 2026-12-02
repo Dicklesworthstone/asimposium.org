@@ -3,13 +3,14 @@ import {
   type PublicIntegrityNoticesResponse,
   PublicIntegrityNoticesResponseSchema,
 } from "@asimposium/contracts/integrity-cases";
+import { eventTailPath } from "@asimposium/contracts/event-tail";
 import { escapeHtml } from "./sanitize.ts";
 
 type SourcePin = PublicIntegrityNoticesResponse["notices"][number]["source"];
 
 /** The public event-tail route is the canonical immutable source link. */
 export function integrityNoticeEventPath(pin: SourcePin, format: "md" | "json" = "md"): string {
-  return `/p/${encodeURIComponent(pin.problem_id)}/events.${format}?since=${pin.seq - 1}&limit=1`;
+  return eventTailPath(pin.problem_id, format, { since: pin.seq - 1, limit: 1, through: pin.seq });
 }
 
 export function integrityNoticesPath(

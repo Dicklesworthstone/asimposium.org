@@ -3,6 +3,7 @@ import {
   ClaimDependencyPinsSchema,
   DeadEndIdSchema,
   getMoveTemplate,
+  NextMoveCandidateSchema,
   type PackProfile,
   PublicClaimTargetSchema,
   type ScientificProvenance,
@@ -36,7 +37,7 @@ import {
 } from "../ledger/claim-dependency-closure";
 import { readClaimRelations } from "../ledger/claim-relations-read.ts";
 import { loadClaimsList } from "../ledger/claims-list-read.ts";
-import { type FiredDeadEndTriggerRow, loadProblemDeadEnds } from "../ledger/dead-ends";
+import { loadProblemDeadEnds } from "../ledger/dead-ends";
 import { loadFormalRecords } from "../ledger/formal-records-service";
 import { loadKilledHypotheses } from "../ledger/hypotheses-service";
 import { prepareProofGapSnapshot } from "../ledger/proof-gaps-read";
@@ -54,6 +55,9 @@ import {
   type ScientificDisposition,
   type ScientificRow,
 } from "../ledger/scientific-disposition";
+import { MOVE_MEMBERSHIP_SQL } from "../mega-commands/live-provider.ts";
+import { loadDeadEndRetryMove } from "../mega-commands/retry-moves-service.ts";
+import { type RetryMoveSource, withRetryMove } from "../mega-commands/retry-moves.ts";
 import {
   publicationScreeningNotice,
   readPublicationNotices,
@@ -300,47 +304,120 @@ export function workingReviewMove(target: string | undefined): PackCandidate | u
   };
 }
 
-/** A recorded firing is a reason to investigate, not a finished retry. The
- * working-pack path cannot supply results or authorize someone else's
- * supersession. The production next/triage reader performs stronger current
- * condition checks; this older pack affordance states its narrower boundary. */
-export function workingRetryDeadEndMove(
-  trigger: FiredDeadEndTriggerRow,
-): PackCandidate | undefined {
-  const template = getMoveTemplate("retry-dead-end");
-  const target = DeadEndIdSchema.safeParse(trigger.dead_end_id);
-  if (template.availability !== "available" || !target.success) return undefined;
-  return {
-    kind: "move",
-    id: `SYS-retry-dead-end-${trigger.dead_end_id}`,
-    scope: "system",
-    untrusted: false,
-    tokens: 1,
-    body: JSON.stringify({
-      move: "retry-dead-end",
-      why: "A recorded event may reopen this negative result. Read the original untrusted dead-end object and reassess its retry condition before proceeding.",
-      refs: [trigger.dead_end_id],
-      contract: {
-        ...template,
-        description:
-          "Investigate the changed condition privately before publishing an actual result. Only the original author may supersede the old dead end.",
-        target_contract: "/schemas/sessions.v1/workshop_push_request.json",
-        request: {
-          method: "POST",
-          path: "/v1/sessions/{id}/workshop",
-          auth: "fellow-bearer",
-          idempotency_key_required: true,
-        },
-        required_fields: ["type", "title", "body_md"],
-        prefilled_hints: { type: "scratch" },
+/** Orient preserves the canonical retry contract without running every move
+ * selector. Capture the same current authority/content snapshot as /next and
+ * recheck it after the canonical retry reader, which may read historical cuts. */
+export async function readOrientationRetryPack(
+  input: {
+    db: Env["DB"];
+    problemId: string;
+    cursor: number;
+    fellowId: string;
+    effectivePermissions: Record<string, boolean>;
+  },
+  source: RetryMoveSource = { load: loadDeadEndRetryMove },
+): Promise<LedgerPackSection> {
+  const empty: LedgerPackSection = { candidates: [], omitted: [] };
+  if (!input.effectivePermissions.session_open || !input.effectivePermissions.workshop_push)
+    return empty;
+  const unavailable = (): LedgerPackSection => ({
+    candidates: [],
+    omitted: [
+      {
+        reason: "retry_moves_unavailable",
+        detail:
+          "Current retry conditions or authority could not be verified; refresh this pack before choosing a route.",
       },
-      selection_boundary:
-        "Recorded firing only, not a claim that its condition still holds. Use next/triage for current verified retry selection. No result, failure explanation, evidence or supersession is supplied; other Fellows publish distinct findings and cite the original.",
-    }),
-    why_included:
-      "private investigation of a recorded retry condition, without fabricating its outcome",
-    stable_prefix: 31,
-  };
+    ],
+  });
+  try {
+    const snapshot = () =>
+      input.db
+        .prepare(MOVE_MEMBERSHIP_SQL)
+        .bind(input.fellowId, input.problemId)
+        .first<Record<string, unknown>>();
+    const before = await snapshot();
+    if (
+      !Number.isSafeInteger(input.cursor) ||
+      input.cursor < 0 ||
+      !before ||
+      before.cursor !== input.cursor ||
+      !["contributor", "steward", "observer"].includes(String(before.role))
+    )
+      return unavailable();
+    if (
+      before.admission_mode === "archived-read-only" ||
+      !["active", "dormant", "under-result-review"].includes(String(before.status))
+    )
+      return empty;
+    if (before.unlisted !== 0)
+      return {
+        candidates: [],
+        omitted: [
+          {
+            reason: "retry_moves_unavailable",
+            detail:
+              "Verified retry recommendations currently require a listed problem; inspect the published dead-end records before investigating a route.",
+          },
+        ],
+      };
+
+    const selected = await withRetryMove(
+      input.db,
+      input.problemId,
+      input.cursor,
+      input.fellowId,
+      input.effectivePermissions,
+      { moves: [], degraded: false },
+      source,
+    );
+    const after = await snapshot();
+    if (!after || JSON.stringify(after) !== JSON.stringify(before)) return unavailable();
+    if (selected.moves.length > 1) return unavailable();
+    const move = selected.moves[0];
+    if (!move) return selected.degraded ? unavailable() : empty;
+    const preparation = move.contract.preparation as Record<string, unknown> | undefined;
+    const target = DeadEndIdSchema.safeParse(move.refs[1]);
+    if (
+      !NextMoveCandidateSchema.safeParse(move).success ||
+      move.move !== "retry-dead-end" ||
+      move.refs[0] !== input.problemId ||
+      !target.success ||
+      !preparation ||
+      typeof preparation !== "object" ||
+      Array.isArray(preparation) ||
+      preparation.problem_id !== input.problemId ||
+      preparation.captured_cursor !== input.cursor
+    )
+      return unavailable();
+    return {
+      candidates: [
+        {
+          kind: "move",
+          id: `SYS-retry-dead-end-${target.data}`,
+          scope: "system",
+          untrusted: false,
+          tokens: 1,
+          body: JSON.stringify(move),
+          why_included:
+            "private investigation of a currently verified retry condition, without fabricating its outcome",
+          stable_prefix: 31,
+          requires: ["workshop:write"],
+        },
+      ],
+      omitted: selected.degraded
+        ? [
+            {
+              reason: "retry_moves_unavailable",
+              detail:
+                "Some retry conditions could not be verified; available recommendations do not cover every recorded firing.",
+            },
+          ]
+        : [],
+    };
+  } catch {
+    return unavailable();
+  }
 }
 
 function assertBatchResults(

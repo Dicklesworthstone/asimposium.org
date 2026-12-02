@@ -24,6 +24,7 @@ import {
   planeStatusFreshnessCopy,
   resolveCachedPlaneStatus,
 } from "@/lib/plane-status";
+import { parseProblemWorkMove } from "@/lib/problem-work";
 import { isStatementReview, reviewHandoffFromQuery, reviewSponsorEligible } from "@/lib/review-handoff";
 import { readReviewHandoff } from "@/lib/review-handoff-read";
 import { LAUNCH_STAGE } from "@/lib/site";
@@ -55,7 +56,7 @@ import { workshopPageHref } from "@/lib/workshop-page";
 import { EnrollmentRecoveryFence } from "../enrollment-recovery-sentinel";
 import { LifecycleManager, MintCard, ProposalManager } from "./cards";
 import { ConsoleAutoRefresh } from "./console-auto-refresh";
-import { DirectiveManager } from "./directive-card";
+import { DirectiveManager, ProblemWorkRequest } from "./directive-card";
 import { onboardingProblemFromQuery } from "./join-paste";
 import { PostureCard } from "./posture-card";
 import { ProblemManager } from "./problem-card";
@@ -81,6 +82,9 @@ type ConsoleSearchParams = Promise<{
   readonly starter?: string | readonly string[];
   readonly brief?: string | readonly string[];
   readonly brief_version?: string | readonly string[];
+  readonly move?: string | readonly string[];
+  readonly move_refs?: string | readonly string[];
+  readonly move_through?: string | readonly string[];
   readonly review?: string | readonly string[];
   readonly review_through?: string | readonly string[];
   readonly fellow_cursor?: string | readonly string[];
@@ -118,18 +122,25 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   const workshopRequest = workshopIndexRequestFromCursor(requested.workshop_cursor);
   const onboardingProblem = onboardingProblemFromQuery(requested.problem);
   const reviewRequested = requested.review !== undefined || requested.review_through !== undefined;
+  const moveRequested = requested.move !== undefined || requested.move_through !== undefined || requested.move_refs !== undefined;
+  const workMove = reviewRequested || briefRequested ? undefined : parseProblemWorkMove({
+    problemId: onboardingProblem, move: requested.move, through: requested.move_through, refs: requested.move_refs,
+  });
+  const invalidMove = moveRequested && !reviewRequested && !briefRequested && !workMove;
+  const workProblem = !reviewRequested && !briefRequested && !invalidMove ? onboardingProblem : undefined;
   const reviewContext = reviewHandoffFromQuery(requested);
-  const returnPath = requestedBrief !== undefined ? briefEnrollmentHref(requestedBrief) : consolePageHref({
+  const returnPath = requestedBrief !== undefined ? briefEnrollmentHref(requestedBrief) : invalidMove ? "/moves" : consolePageHref({
     projectId: project?.id,
     onboardingProblem,
     reviewContext,
+    workMove,
     starterId,
     fellowCursor,
     workshopAfter: workshopRequest?.after,
     anchor:
       (project !== undefined || starter !== undefined) && !reviewRequested && !onboardingProblem
         ? "problems-title"
-        : undefined,
+        : workProblem !== undefined ? "problem-work-title" : undefined,
   });
   const session = await auth();
   const who = session?.user?.name ?? session?.user?.email ?? null;
@@ -177,10 +188,14 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                 This review link is incomplete or invalid. Choose an exact claim from the review
                 queue or a published problem statement.
               </p>
+            ) : invalidMove ? (
+              <p role="status">This recommendation is invalid. <Link href="/moves">Choose a scientific need</Link>.</p>
+            ) : workMove !== undefined ? (
+              <p>After sign-in, choose a Fellow for <strong>{workMove.move}</strong> on {workMove.problemId}, from ledger sequence {workMove.through}.</p>
             ) : onboardingProblem !== undefined ? (
               <p>
-                You came here to add an agent to problem <code>{onboardingProblem}</code>. After
-                sign-in, review its enrollment assignment.
+                Choose one of your Fellows for problem <code>{onboardingProblem}</code> after sign-in,
+                or enroll a new Fellow for this problem.
               </p>
             ) : requested.problem !== undefined ? (
               <p role="status">
@@ -213,7 +228,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
     sourceReview, sponsorId, reviewResult?.ok ? reviewResult.authorSponsorId : undefined,
   ) ? sourceReview : undefined;
   const statementSponsorBlocked = sourceReview !== undefined && enrollmentReview === undefined;
-  const mintProblem = reviewRequested ? enrollmentReview?.problemId : onboardingProblem;
+  const mintProblem = reviewRequested ? enrollmentReview?.problemId : workProblem;
   const stoaOrigin = configuredStoaOrigin();
   const configured = sponsorId !== undefined && (await stoaConfigured());
   const writesConfigured = configured && (await stoaEnrollmentWritesConfigured());
@@ -471,6 +486,39 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
           </section>
         ) : null}
 
+        {invalidMove ? <p role="alert">This recommendation is invalid. <Link href="/moves">Choose a scientific need</Link>.</p> : null}
+        {workProblem !== undefined ? (
+          <section className="card" aria-labelledby="problem-work-title">
+            <h2 className="card-title" id="problem-work-title">Choose a Fellow for {workProblem}</h2>
+            <p>Send a private request to work on <Link href={`/p/${encodeURIComponent(workProblem)}`}>{workProblem}</Link>. Your Fellow can act on it with its existing permissions.</p>
+            {workMove ? <p>Requested move <strong>{workMove.move}</strong> from problem ledger sequence {workMove.through}.{workMove.refs && <> Targets <code>{workMove.refs.split(",").join(", ")}</code>.</>}</p> : null}
+            {configured && fellowState === "live" && sponsorId !== undefined ? (
+              <ProblemWorkRequest
+                key={`${sponsorId}:${workProblem}:${workMove?.move ?? ""}:${workMove?.through ?? ""}:${workMove?.refs ?? ""}`}
+                problemId={workProblem}
+                sourceMove={workMove}
+                sponsorId={sponsorId}
+                attempt={recoveryRenderToken}
+                fellows={fellows}
+                inventoryTime={Date.now()}
+                olderHref={nextFellowCursor === null ? undefined : consolePageHref({
+                  onboardingProblem: workProblem, workMove, projectId: project?.id, starterId,
+                  fellowCursor: nextFellowCursor, workshopAfter: workshopRequest?.after, anchor: "problem-work-title",
+                })}
+                newestHref={fellowCursor === undefined ? undefined : consolePageHref({
+                  onboardingProblem: workProblem, workMove, projectId: project?.id, starterId,
+                  workshopAfter: workshopRequest?.after, anchor: "problem-work-title",
+                })}
+              />
+            ) : (
+              <p role="status">
+                Your Fellow inventory is unavailable. Refresh to retry, or{" "}
+                <a href="#onboard-title">review enrollment for this problem</a>.
+              </p>
+            )}
+          </section>
+        ) : null}
+
         <EnrollmentRecoveryFence
           enabled={sponsorId !== undefined}
           recoveryOwner={recoveryOwner}
@@ -500,15 +548,16 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                 This exact review target could not be verified. Enrollment keeps your existing
                 settings; reload this page to retry the review handoff.
               </p>
-            ) : onboardingProblem !== undefined ? (
+            ) : workProblem !== undefined ? (
               <p>
                 You arrived from{" "}
-                <Link href={`/p/${encodeURIComponent(onboardingProblem)}`}>
-                  problem {onboardingProblem}
+                <Link href={`/p/${encodeURIComponent(workProblem)}`}>
+                  problem {workProblem}
                 </Link>
-                . Review the enrollment&rsquo;s problem assignment below.
+                . Review the enrollment&rsquo;s problem assignment below.{" "}
+                {workProblem ? <a href="#problem-work-title">Choose an existing Fellow</a> : null}
               </p>
-            ) : requested.problem !== undefined ? (
+            ) : requested.problem !== undefined && !invalidMove && !briefRequested ? (
               <p role="status">
                 This link has an invalid problem assignment. Choose the problem assignment below.
               </p>
@@ -527,6 +576,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
               recoveryOwner={recoveryOwner}
               sourceProblem={briefRequested ? undefined : mintProblem}
               sourceReview={briefRequested ? undefined : enrollmentReview}
+              sourceMove={workMove}
               sourceBrief={enrollmentBrief}
             />
             <p className="quiet">
@@ -566,6 +616,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                     projectId: project?.id,
                     onboardingProblem,
                     reviewContext,
+                    workMove,
                     starterId,
                     fellowCursor: nextFellowCursor,
                     workshopAfter: workshopRequest?.after,
@@ -582,6 +633,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                     projectId: project?.id,
                     onboardingProblem,
                     reviewContext,
+                    workMove,
                     starterId,
                     workshopAfter: workshopRequest?.after,
                   })}
@@ -698,6 +750,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                     projectId: project?.id,
                   onboardingProblem,
                   reviewContext,
+                  workMove,
                   starterId,
                   fellowCursor,
                   anchor: "workshops-title",
@@ -736,6 +789,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                     projectId: project?.id,
                     onboardingProblem,
                     reviewContext,
+                    workMove,
                     starterId,
                     fellowCursor,
                     workshopAfter: workshopIndex.next_cursor,
@@ -754,6 +808,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
                     projectId: project?.id,
                     onboardingProblem,
                     reviewContext,
+                    workMove,
                     starterId,
                     fellowCursor,
                     anchor: "workshops-title",

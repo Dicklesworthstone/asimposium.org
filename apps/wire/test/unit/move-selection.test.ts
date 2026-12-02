@@ -123,6 +123,25 @@ test("refuter ranking uses only falsification needs within the refuter tier", ()
   assert.equal(selectTriageMove([unrelated, first, second], rows), second);
 });
 
+test("triage ranks parallel falsification checks against other challenges on equal terms", () => {
+  const first = move("add-refuter");
+  const second = move("add-refuter", "P-TWO");
+  const challenge = item({ need: "falsification-attempt", direct_dependents: 3 });
+  const parallel = item({
+    problem_id: "P-TWO",
+    need: "cross-family-review",
+    additional_need: "falsification-attempt",
+    best_recorded_tier: "T1",
+    direct_dependents: 4,
+    created_at: "2026-11-01T00:00:00.000Z",
+  });
+  assert.equal(selectTriageMove([first, second], [challenge, parallel]), second);
+  assert.equal(
+    selectTriageMove([second, first], [parallel, { ...challenge, direct_dependents: 4 }]),
+    first,
+  );
+});
+
 test("queue metadata cannot float to another version, problem, or move kind", () => {
   const first = move("review");
   const second = move("review", "P-TWO", "C-2@2");

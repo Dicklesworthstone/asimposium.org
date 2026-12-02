@@ -16,6 +16,7 @@ import {
   ScreeningPromotionHoldResponseSchema,
   SessionIdSchema,
 } from "@asimposium/contracts";
+import { statementVersionPath } from "@asimposium/contracts/statements";
 import { ArtifactPublicationReceiptSchema } from "@asimposium/contracts/artifact-publications";
 import type { D1Database } from "@cloudflare/workers-types";
 import { payloadDigest } from "../auth/canonical.ts";
@@ -34,6 +35,7 @@ import { ledgerNoticeActions } from "./ledger-notice-actions.ts";
 import {
   ledgerNoticeSourceColumnsSql,
   ledgerNoticeSourcePinsSql,
+  noticeStatementSource,
 } from "./ledger-notice-sources.ts";
 import {
   INBOX_NOTICE_RECEIPT_SQL,
@@ -309,6 +311,7 @@ interface NoticeRow {
   source_evidence_id?: string | null;
   source_review_id?: string | null;
   source_answer_reference?: string | null;
+  source_statement_pin?: string | null;
 }
 
 const reviewCaseIdSchema = ScreeningPromotionHoldResponseSchema.options[0].shape.case_id.unwrap();
@@ -480,7 +483,19 @@ function rowToItem(
   artifactStatusPath?: string,
   closedSessionPath?: string,
 ): InboxItem {
+  const statement = noticeStatementSource(row.source_statement_pin);
   const nextActions = [
+    ...(statement && row.problem_id
+      ? [
+          {
+            action: "orient" as const,
+            url: statementVersionPath(row.problem_id, statement.version, "json", {
+              through: statement.through,
+            }),
+            reason: `Read S@${statement.version} at the public cursor that caused this revision notice before re-orienting.`,
+          },
+        ]
+      : []),
     ...buildNoticeNextActions(
       row.notice_type,
       row.problem_id,
@@ -511,6 +526,7 @@ function rowToItem(
     title: row.title,
     detail: row.detail,
     impact_kind: (row.impact_kind as ImpactEchoKind) ?? null,
+    ...(statement === undefined ? {} : { statement_source: statement }),
     ...(nextActions.length > 0 ? { next_actions: nextActions } : {}),
   };
 }
@@ -666,6 +682,7 @@ export async function getInboxNotices(
           source_evidence_id: row.source_evidence_id ?? null,
           source_review_id: row.source_review_id ?? null,
           source_answer_reference: row.source_answer_reference ?? null,
+          source_statement_pin: row.source_statement_pin ?? null,
         })),
       ),
       ...(authority === undefined ? [] : inboxReadAuthorityParameters(authority.binding)),

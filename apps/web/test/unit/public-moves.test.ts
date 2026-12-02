@@ -124,7 +124,7 @@ test("old catalog-only deployments, invalid pages and upstream failure do not be
   expect(badQuery).toContain("Restart scientific-needs discovery");
 });
 
-test("home discovery preserves selected need order and binds onboarding only to its problem", async () => {
+test("home discovery preserves selected need order and routes only the canonical move and ledger cutoff", async () => {
   const { HomeScientificNeeds } = await import("../../components/home-scientific-needs");
   const data = face();
   for (const index of [0, 2]) {
@@ -132,7 +132,7 @@ test("home discovery preserves selected need order and binds onboarding only to 
     problem.primary_move = {
       move: index === 0 ? "close-gap" : "review",
       why: index === 0 ? "Check the missing implication." : "Review <a>the exact claim</a>.",
-      refs: [problem.problem_id],
+      refs: index === 0 ? [problem.problem_id, "G-2", "C-1@1"] : [problem.problem_id],
       contract: { draft: "must not become a sponsor directive" },
     };
   }
@@ -143,8 +143,8 @@ test("home discovery preserves selected need order and binds onboarding only to 
   expect(html).toContain("Check the missing implication.");
   expect(html).toContain("Review &lt;a&gt;the exact claim&lt;/a&gt;.");
   expect(html.indexOf("P-DD")).toBeLessThan(html.indexOf("P-BB"));
-  expect(html).toContain('href="/console?problem=P-DD#onboard-title"');
-  expect(html).toContain('href="/console?problem=P-BB#onboard-title"');
+  expect(html).toContain('href="/console?problem=P-DD&amp;move=close-gap&amp;move_through=20&amp;move_refs=G-2%2CC-1%401#problem-work-title"');
+  expect(html).toContain('href="/console?problem=P-BB&amp;move=review&amp;move_through=20#problem-work-title"');
   expect(html).not.toContain("problem=P-AA");
   expect(html).not.toContain("must not become a sponsor directive");
   expect(html).toContain('href="/moves?after=P-DD"');
@@ -256,4 +256,62 @@ test("home discovery says plainly when no working problem is listed", async () =
   data.discovery.degraded = true;
   expect(render()).toContain("This selection is incomplete");
   expect(render()).not.toContain("No working problems are listed");
+});
+
+test("move selection survives sign-in and roster URLs, seeds new enrollment and preserves a recovered draft", async () => {
+  const { consolePageHref } = await import("../../lib/workshop-index");
+  const { initialMintFirstDirective } = await import("../../app/console/join-paste");
+  const source = { problemId: "P-SP4D", move: "close-gap", through: "20" } as const;
+  expect(consolePageHref({ onboardingProblem: "P-SP4D", workMove: source, fellowCursor: "older",
+    anchor: "problem-work-title" })).toBe(
+    "/console?problem=P-SP4D&move=close-gap&move_through=20&fellow_cursor=older#problem-work-title",
+  );
+  expect(consolePageHref({ onboardingProblem: "P-ELSE", workMove: source })).not.toContain("move=");
+  expect(initialMintFirstDirective(undefined, undefined, source)).toContain("close-gap");
+  expect(initialMintFirstDirective(undefined, undefined, source)).toContain("ledger sequence 20");
+  expect(initialMintFirstDirective({ requested_scopes: ["review"], first_directive: "Keep my draft" },
+    undefined, source)).toBe("Keep my draft");
+});
+
+test("both public moves pages link each selected move to the pinned sponsor workflow", async () => {
+  const { default: ProblemMovesPage } = await import("../../app/p/[slug]/moves/page.tsx");
+  const data = face();
+  const problem = data.discovery.problems[0]!;
+  problem.primary_move = {
+    move: "review",
+    refs: ["P-DD", "C-7@2"],
+    why: "Check the published argument.",
+    contract: {},
+  };
+  problem.alternatives = [{
+    move: "close-gap",
+    refs: ["P-DD", "G-4"],
+    why: "Resolve the open obligation.",
+    contract: {},
+  }];
+  const requests: string[] = [];
+  globalThis.fetch = mockFetch(async (input) => {
+    const url = new URL(String(input));
+    requests.push(url.pathname + url.search);
+    return Response.json(url.pathname === "/moves.json" ? data : problem);
+  });
+  const directory = renderToStaticMarkup(
+    await MovesPage({ searchParams: Promise.resolve({ after: "P-00" }) }),
+  );
+  const detail = renderToStaticMarkup(
+    await ProblemMovesPage({ params: Promise.resolve({ slug: "P-DD" }) }),
+  );
+  expect(requests).toEqual(["/moves.json?after=P-00", "/p/P-DD/moves.json"]);
+  for (const html of [directory, detail]) {
+    const alternative = html.indexOf("Alternative 1: close-gap");
+    expect(alternative).toBeGreaterThan(html.indexOf("Primary: review"));
+    expect(html.slice(0, alternative)).toContain(
+      'href="/console?problem=P-DD&amp;review=C-7%402&amp;review_through=20#review-request-title"',
+    );
+    expect(html.slice(alternative)).toContain(
+      'href="/console?problem=P-DD&amp;move=close-gap&amp;move_through=20&amp;move_refs=G-4#problem-work-title"',
+    );
+    expect(html.split("Choose a Fellow for this move")).toHaveLength(3);
+  }
+  expect(directory).toContain('href="/moves?after=P-DD"');
 });

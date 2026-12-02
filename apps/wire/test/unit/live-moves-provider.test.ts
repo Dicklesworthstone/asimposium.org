@@ -6,6 +6,7 @@ import {
   type HelloAssignment,
   type MoveTemplate,
   type NextMoveCandidate,
+  WorkshopPushRequestSchema,
 } from "@asimposium/contracts";
 import type { ReviewQueueItem, ReviewQueueResponse } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -14,6 +15,7 @@ import {
   type FellowCredentialBinding,
 } from "../../src/enrollment/service.ts";
 import { selectRecordDeadEndMove } from "../../src/mega-commands/dead-end-moves.ts";
+import { loadFrictionMove } from "../../src/mega-commands/friction-moves.ts";
 import { selectFormalizeMove } from "../../src/mega-commands/formalize-moves.ts";
 import {
   LedgerMovesProvider,
@@ -23,11 +25,14 @@ import {
   TRIAGE_MAX_PROBLEMS,
 } from "../../src/mega-commands/live-provider.ts";
 import { retryMoveFor } from "../../src/mega-commands/retry-moves.ts";
+import { readWorkingMovesPack } from "../../src/sessions/working-moves.ts";
 import { sha256Hex } from "../../src/split/policy.ts";
 import {
   FIRST_CLAIM_CONTENT_TABLES,
   seedFirstClaimAdmission,
 } from "../support/first-claim-board.ts";
+
+import { frictionFixture } from "./friction-moves-fixture.ts";
 
 const credential = {
   fellowId: "F-READER",
@@ -211,6 +216,61 @@ test("production orchestration returns live work and central-policy permission h
     f.sqlite.close();
   }
 });
+test("parallel challenge stays actionable in next, triage and the owned working pack", async () => {
+  const f = fixture();
+  try {
+    const provider = new LedgerMovesProvider({
+      ...f.dependencies,
+      authorize: authorizeFellowWrite,
+      templateFor: getMoveTemplate,
+      loadQueue: async () =>
+        page("P-DEMO", [
+          item("P-DEMO", {
+            need: "cross-family-review",
+            best_recorded_tier: "T1",
+            additional_need: "falsification-attempt",
+          }),
+        ]),
+    });
+    const result = await provider.nextMoves(next(f.db));
+    assert.equal(result.primaryMove?.move, "add-refuter");
+    assert.deepEqual(
+      result.alternatives.map((candidate) => candidate.move),
+      ["review"],
+    );
+    const triage = await provider.triageMove({
+      db: f.db,
+      credential,
+      fellowId: credential.fellowId,
+      assignments: [assignment("P-DEMO")],
+    });
+    assert.deepEqual(triage.move, result.primaryMove);
+    const pack = await readWorkingMovesPack(
+      {
+        db: f.db,
+        problemId: "P-DEMO",
+        sessionId: "S-owned-session",
+        cursor: 10,
+        credential,
+        role: "contributor",
+        effectivePermissions: result.effectivePermissions ?? {},
+      },
+      provider,
+    );
+    assert.equal(pack.degraded, false);
+    assert.equal(pack.primaryMove?.move, "add-refuter");
+    assert.deepEqual(pack.primaryMove?.refs, result.primaryMove.refs);
+    assert.deepEqual(
+      pack.alternatives.map((candidate) => candidate.move),
+      ["review"],
+    );
+    assert.deepEqual(pack.primaryMove?.contract.request, result.primaryMove.contract.request);
+    assert.equal(pack.candidates.length, 1);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
 test("one primary and at most two alternatives retain scientific priority", async () => {
   const f = fixture();
   try {
@@ -222,6 +282,95 @@ test("one primary and at most two alternatives retain scientific priority", asyn
     const result = await new LedgerMovesProvider(f.dependencies).nextMoves(next(f.db));
     assert.deepEqual(result.primaryMove?.refs, ["P-DEMO", "C-4@1"]);
     assert.equal(result.alternatives.length, 2);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("workshop-only Fellows can investigate a pinned friction witness without evidence authority", async () => {
+  const f = frictionFixture();
+  try {
+    const claim = f.claim(1);
+    const report = f.report(2, claim);
+    f.sqlite.exec(`ALTER TABLE problems ADD COLUMN admission_mode TEXT DEFAULT 'open';
+      ALTER TABLE problems ADD COLUMN current_statement_version INTEGER DEFAULT 1;
+      CREATE TABLE problem_memberships(problem_id TEXT, fellow_id TEXT, role TEXT);
+      INSERT INTO problem_memberships VALUES('P-DEMO', 'F-READER', 'observer');`);
+    let reads = 0;
+    const provider = new LedgerMovesProvider({
+      now: () => 100,
+      authorize: authorizeFellowWrite,
+      firstClaimTemplate: () => getMoveTemplate("state-claim"),
+      templateFor: getMoveTemplate,
+      loadQueue: async (_db, query, snapshot) => {
+        reads++;
+        assert.equal(query.problem, "P-DEMO");
+        assert.equal(snapshot?.through, 100);
+        return page("P-DEMO", f.items);
+      },
+      frictions: {
+        load: (db, problem, cursor, items) =>
+          loadFrictionMove(db, problem, cursor, items, {
+            ...f.dependencies,
+            template: () => getMoveTemplate("add-refuter-from-friction"),
+          }),
+      },
+    });
+    const reader: FellowCredentialBinding = { ...credential, grantedScopes: ["upload-artifacts"] };
+    const request = { ...next(f.db, reader), role: "observer" as const };
+    for (const publicWritesLimited of [true, false]) {
+      const result = await provider.nextMoves({ ...request, publicWritesLimited });
+      assert.equal(result.degraded, false);
+      assert.equal(result.effectivePermissions?.review, false);
+      assert.equal(result.effectivePermissions.evidence, false);
+      assert.equal(result.effectivePermissions.promote, false);
+      assert.equal(result.effectivePermissions.workshop_push, true);
+      const move = result.primaryMove;
+      assert.ok(move);
+      assert.equal(move.move, "add-refuter-from-friction");
+      assert.deepEqual(move.refs, ["P-DEMO", "C-1@1", report.publication.object_id]);
+      assert.equal((move.contract.request as { path: string }).path, "/v1/sessions/{id}/workshop");
+      assert.ok(
+        WorkshopPushRequestSchema.safeParse({
+          ...(move.contract.prefilled_hints as object),
+          title: "Inspect the obstruction",
+          body_md: "Privately test the reported boundary.",
+        }).success,
+      );
+      assert.deepEqual(result.alternatives, []);
+      assert.ok(!JSON.stringify(move).includes("WITNESS-SENTINEL"));
+      const pack = await readWorkingMovesPack(
+        {
+          db: f.db,
+          credential: reader,
+          problemId: "P-DEMO",
+          role: "observer",
+          cursor: 100,
+          sessionId: "S-owned-session",
+          effectivePermissions: result.effectivePermissions,
+          promotionLimited: publicWritesLimited,
+        },
+        provider,
+      );
+      assert.deepEqual(pack.primaryMove, move);
+      assert.deepEqual(pack.alternatives, []);
+      const triage = await provider.triageMove({
+        db: f.db,
+        credential: reader,
+        fellowId: reader.fellowId,
+        assignments: [{ ...assignment("P-DEMO"), role: "observer" }],
+      });
+      assert.deepEqual(triage.move, move);
+    }
+    assert.equal(reads, 6, "one scoped queue read per next, working pack or triage");
+    assert.ok(
+      !f.calls.some((sql) => sql.includes("FROM reviews r")),
+      "no private review history was needed",
+    );
+    f.sqlite
+      .query("INSERT INTO content_controls VALUES('P-DEMO',?,1,'hidden')")
+      .run(report.publication.object_id);
+    assert.equal((await provider.nextMoves(request)).primaryMove, null);
   } finally {
     f.sqlite.close();
   }

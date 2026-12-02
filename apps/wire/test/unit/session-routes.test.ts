@@ -16773,6 +16773,139 @@ describe("committed promotion outbox nudge", () => {
     expect(closeReplay.status).toBe(200);
   });
 
+  test("a create racing the workshop cap archives an immutable revision and publishes both changes to the private feed", async () => {
+    const f = await fixture();
+    const post = (path: string, key: string, body: unknown) =>
+      f.call(path, {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": key },
+        body: JSON.stringify(body),
+      });
+    const opened = await post("/v1/sessions", "cap-open", {
+      problem_id: "P-4DSP",
+      intent: "explore",
+    });
+    const session = SessionOpenResponseSchema.parse(await opened.json()).session_id;
+    const path = workshopDirectoryPath(session);
+    const created = await post(path, "cap-scratch", {
+      type: "scratch",
+      title: "Boundary notes",
+      body_md: "Private derivation to preserve.",
+    });
+    const original = WorkshopPushResponseSchema.parse(await created.json());
+    await f.db
+      .prepare(`WITH RECURSIVE n(i) AS (VALUES(2) UNION ALL SELECT i+1 FROM n WHERE i<199)
+      INSERT INTO workshop_objects (workshop_id,problem_id,fellow_id,session_id,workshop_seq,type,title,body_md,created_at)
+      SELECT 'W-cap-fill-'||i, problem_id, fellow_id, session_id, i, 'note', 'Working note', 'Private body', created_at
+      FROM workshop_objects, n WHERE workshop_id=?`)
+      .bind(original.workshop_id)
+      .run();
+    await f.db
+      .prepare(`INSERT INTO workshop_revisions
+      (workshop_id,version,problem_id,fellow_id,session_id,type,title,body_md,relates_to_json,created_at)
+      SELECT workshop_id,1,problem_id,fellow_id,session_id,type,title,body_md,relates_to_json,created_at
+      FROM workshop_objects WHERE workshop_id LIKE 'W-cap-fill-%'`)
+      .run();
+    const publicBefore = await f.db.prepare("SELECT * FROM public_cursor").all();
+    const body = {
+      type: "evidence-draft",
+      title: "Retained calculation",
+      body_md: "Private workbook rows. ".repeat(80),
+    };
+    let spilled = 0;
+    f.env.ARTIFACTS = {
+      put: async () => {
+        spilled++;
+        const rival = await post(path, "cap-rival", {
+          type: "note",
+          title: "Another note",
+          body_md: "Field notes.",
+        });
+        expect(rival.status, await rival.clone().text()).toBe(201);
+        expect(WorkshopPushResponseSchema.parse(await rival.json()).workshop_seq).toBe(200);
+        return {};
+      },
+    } as never;
+    const saved = await post(path, "cap-new", body);
+    expect(saved.status, await saved.clone().text()).toBe(201);
+    const receipt = WorkshopPushResponseSchema.parse(await saved.json());
+    expect(spilled).toBe(1);
+    expect(receipt.workshop_seq).toBe(202);
+    const archived = await f.db
+      .prepare(
+        "SELECT state,current_version,workshop_seq FROM workshop_objects WHERE workshop_id=?",
+      )
+      .bind(original.workshop_id)
+      .first();
+    expect(archived).toEqual({ state: "archived", current_version: 2, workshop_seq: 201 });
+    const revisions = await f.db
+      .prepare(
+        "SELECT version,revise_action,body_md FROM workshop_revisions WHERE workshop_id=? ORDER BY version",
+      )
+      .bind(original.workshop_id)
+      .all();
+    expect(revisions.results).toEqual([
+      { version: 1, revise_action: "create", body_md: "Private derivation to preserve." },
+      { version: 2, revise_action: "archive", body_md: "Private derivation to preserve." },
+    ]);
+    const retained = await f.call(`${path}/${original.workshop_id}?version=2`);
+    expect(retained.status).toBe(200);
+    expect(WorkshopObjectResponseSchema.parse(await retained.json()).object).toMatchObject({
+      version: 2,
+      state: "archived",
+      body_md: "Private derivation to preserve.",
+    });
+    const replay = await post(path, "cap-new", body);
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual(receipt);
+    const refused = await post(path, "cap-full", body);
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({
+      code: "WORKSHOP_CAP_EXCEEDED",
+      open_workshop_count: 200,
+    });
+    expect(
+      await f.db.prepare("SELECT COUNT(*) AS n FROM workshop_objects WHERE state='open'").first<{ n: number }>(),
+    ).toEqual({ n: 200 });
+    // A prior writer or an explicit keep can leave 201 open, including scratch.
+    // A new create may never silently carry that excess forward.
+    const reopened = await post(path, "cap-reopen", {
+      workshop_id: original.workshop_id,
+      base_version: 2,
+      action: "keep",
+    });
+    expect(reopened.status).toBe(201);
+    const next = { type: "note", title: "Next observation", body_md: "Private observations." };
+    const above = await post(path, "cap-resume", next);
+    expect(above.status).toBe(422);
+    expect(await above.json()).toMatchObject({
+      code: "WORKSHOP_CAP_EXCEEDED",
+      open_workshop_count: 201,
+      detail: expect.stringContaining("above the soft cap"),
+    });
+    expect((await post(path, "cap-new", body)).status).toBe(200);
+    const edited = await post(path, "cap-edit", {
+      workshop_id: original.workshop_id,
+      base_version: 3,
+      title: "Retained boundary notes",
+    });
+    expect(edited.status).toBe(201);
+    const archivedByFellow = await post(path, "cap-archive", {
+      workshop_id: receipt.workshop_id,
+      base_version: 1,
+      action: "archive",
+    });
+    expect(archivedByFellow.status).toBe(201);
+    const resumed = await post(path, "cap-resume", next);
+    expect(resumed.status).toBe(201);
+    expect(
+      await f.db.prepare("SELECT COUNT(*) AS n FROM workshop_objects WHERE state='open'").first<{ n: number }>(),
+    ).toEqual({ n: 200 });
+    expect((await f.db.prepare("SELECT * FROM public_cursor").all()).results).toEqual(
+      publicBefore.results,
+    );
+  });
+
   test.each(["fellow-edit", "sponsor-discard"] as const)(
     "resumed workshop edits recover from a %s committed during the CAS write",
     async (winner) => {

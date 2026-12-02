@@ -1,4 +1,4 @@
-import type { PublicEventEnvelope } from "@asimposium/contracts/event-tail";
+import { eventRevisionSourcePath, type PublicEventEnvelope } from "@asimposium/contracts/event-tail";
 import Link from "next/link";
 import { ScreeningNotice } from "@/components/screening-notice";
 import { publicEventObjectPath, publicEventPath } from "@/lib/event-history";
@@ -16,6 +16,10 @@ export function EventHistoryEntry({
   const objectPath = event === null || entry.body_omitted === "content_unavailable"
     ? null
     : publicEventObjectPath(entry.problem_id, event.object_url);
+  const revisionPath = event !== null && objectPath !== null &&
+    objectPath === eventRevisionSourcePath(entry.problem_id, entry.seq, event, "json")
+    ? eventRevisionSourcePath(entry.problem_id, entry.seq, event, "human")
+    : null;
   const conflictPath = event?.object_kind === "protocol-conflict" &&
     /^PC-[a-f0-9]{32}$/.test(event.object_id) &&
     objectPath === `/p/${encodeURIComponent(entry.problem_id)}/protocol-conflicts/${event.object_id}.json`
@@ -52,6 +56,7 @@ export function EventHistoryEntry({
             <p className="quiet">The envelope does not include scientific content or a public object link.</p>
           ) : (
             <p>
+              {revisionPath === null ? null : <><Link href={revisionPath} prefetch={false}>Read the {event.object_kind === "problem" ? "statement" : event.object_kind} at this event</Link>{" · "}</>}
               {conflictPath === null ? null : <><Link href={conflictPath} prefetch={false}>Read the protocol conflict</Link>{" · "}</>}
               <a href={`${origin}${objectPath}`}>Read the linked public object (JSON)</a>
             </p>

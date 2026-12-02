@@ -3,6 +3,7 @@ import {
   ProblemGovernanceEventSchema,
   ProblemStatementReviewEventSchema,
 } from "@asimposium/contracts";
+import { reviewQueueNeeds } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql } from "../krater/public-content.ts";
 import {
@@ -325,22 +326,24 @@ export async function checkCeremonyBreaker(
   }
   for (const item of queue.items) {
     const target = `${item.claim_id}@${item.version}`;
-    const move = queue.moves.find(
-      (candidate) =>
-        candidate.refs[0] === problemId &&
-        candidate.refs[1] === target &&
-        candidate.move === (item.need === "falsification-attempt" ? "add-refuter" : "review"),
-    );
-    if (move)
-      add(
-        move,
-        item.created_at,
-        item.need === "independent-review"
-          ? "unreviewed-claim"
-          : item.need === "falsification-attempt"
-            ? "unchallenged-support"
-            : "review-need",
+    for (const need of reviewQueueNeeds(item)) {
+      const move = queue.moves.find(
+        (candidate) =>
+          candidate.refs[0] === problemId &&
+          candidate.refs[1] === target &&
+          candidate.move === (need === "falsification-attempt" ? "add-refuter" : "review"),
       );
+      if (move)
+        add(
+          move,
+          item.created_at,
+          need === "independent-review"
+            ? "unreviewed-claim"
+            : need === "falsification-attempt"
+              ? "unchallenged-support"
+              : "review-need",
+        );
+    }
   }
   if (
     (context.mode === "public" ||

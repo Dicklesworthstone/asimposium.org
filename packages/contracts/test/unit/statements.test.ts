@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import {
+  buildStatementComparison,
   generateStatementsSchema,
+  StatementComparisonQuerySchema,
+  StatementComparisonResponseSchema,
+  statementComparisonPath,
   type PublicStatementVersion,
   PublicStatementVersionSchema,
   STATEMENTS_SCHEMA_ID,
@@ -132,4 +136,53 @@ test("source-generated schema exposes complete exact and bounded history contrac
   ]);
   expect(schema.properties.version_query.additionalProperties).toBe(false);
   expect(schema.properties.version_selector.type).toBe("string");
+});
+
+test("comparison binds both immutable publications and derives exact changed authored fields", () => {
+  const { scope, out_of_scope, success_criteria, ...legacy } = statement;
+  const before = {
+    ...legacy,
+    version: 1,
+    publication: { ...statement.publication, event_id: "PG-first", seq: 1 },
+  };
+  const after = {
+    ...statement,
+    title: statement.title + " ",
+    falsifier: "A finite tree violating the bound.",
+  };
+  const result = buildStatementComparison("P-TREES", 5, before, after);
+  expect(result.changed_fields).toEqual([
+    "title",
+    "falsifier",
+    "scope",
+    "out_of_scope",
+    "success_criteria",
+  ]);
+  for (const patch of [
+    { cursor: 3 },
+    { before: after },
+    { changed_fields: [] },
+    { changed_fields: [...result.changed_fields].reverse() },
+    {
+      after: {
+        ...after,
+        publication: { ...after.publication, event_id: before.publication.event_id },
+      },
+    },
+  ])
+    expect(StatementComparisonResponseSchema.safeParse({ ...result, ...patch }).success).toBe(
+      false,
+    );
+  const query = StatementComparisonQuerySchema.parse({ from: "1", to: "2", through: "5" });
+  expect(statementComparisonPath("P-TREES", "json", query)).toBe(
+    "/p/P-TREES/statements/compare.json?from=1&to=2&through=5",
+  );
+  for (const invalid of [
+    { from: "01", to: "2" },
+    { from: "2", to: "2" },
+    { from: "3", to: "2" },
+    { from: "1", to: "2", extra: "1" },
+  ]) {
+    expect(StatementComparisonQuerySchema.safeParse(invalid).success).toBe(false);
+  }
 });

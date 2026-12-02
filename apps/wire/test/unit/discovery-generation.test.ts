@@ -204,6 +204,20 @@ describe("discovery generators (W1.6)", () => {
     expect(fellows?.post).toBeDefined();
   });
 
+  test("comparison discovery requires the exact pair and supports pinning one cut", () => {
+    const doc = JSON.parse(generateOpenApiDocument());
+    const path = "/p/{id}/statements/compare";
+    const op = doc.paths[path + ".json"].get;
+    expect(op.parameters.filter((p: { in: string }) => p.in === "query").map(
+      (p: { name: string; required: boolean }) => [p.name, p.required],
+    )).toEqual([["from", true], ["to", true], ["through", false]]);
+    expect(op.responses[200].content["application/json"].schema.$ref)
+      .toBe(DISCOVERY_ORIGINS.agent + "/schemas/statements.v1.json#/properties/comparison");
+    expect(doc.paths[path].get.responses[308].headers.Vary.schema.const).toBe("Accept");
+    expect(doc.paths[path + ".md"].get.responses[200].content).toHaveProperty("text/markdown");
+    expect(doc.paths[path + ".html"].get.responses[200].content).toHaveProperty("text/html");
+  });
+
   test("public claim discovery identifies the canonical response and every served face", () => {
     const doc = JSON.parse(generateOpenApiDocument());
     const operation = doc.paths["/p/{id}/claims/{target}"].get;

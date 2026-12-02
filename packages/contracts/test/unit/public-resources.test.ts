@@ -16,6 +16,15 @@ import {
 } from "../../src/public-resources.ts";
 
 describe("Public Resource Face Registry (W6.1, bead 92x)", () => {
+  test("exact event faces end at the same sequence as the human item", () => {
+    expect(getPublicResourceEntry("event")).toMatchObject({
+      human_route_key: "/r/p/:id/events/:seq",
+      agent_markdown_url: "/p/:id/events.md?since=:since&limit=1&through=:seq",
+      json_url: "/p/:id/events.json?since=:since&limit=1&through=:seq",
+    });
+    expect(getPublicResourceEntry("events-tail")?.json_url).toBe("/p/:id/events.json");
+  });
+
   test("every public resource entry validates against PublicResourceEntrySchema", () => {
     const entries = listPublicResources();
     expect(entries.length).toBeGreaterThanOrEqual(PUBLIC_RESOURCE_KINDS.length);

@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { cache } from "react";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
+import { recommendedMoveHandoffHref } from "@/lib/problem-work";
 import { stoaFetchPublicMoves } from "@/lib/public-ledger";
 
 interface MovesPageProps {
@@ -17,9 +18,12 @@ const pageQuery = async (props: MovesPageProps) =>
   PublicMovesQuerySchema.safeParse((await props.searchParams) ?? {});
 
 function PublicNeeds({ face, origin }: { face: PublicMovesResponse; origin: string }) {
-  const html = renderPublicMovesHtml(face, { sourceOrigin: origin });
+  const html = renderPublicMovesHtml(face, {
+    sourceOrigin: origin,
+    sponsorHandoffHref: recommendedMoveHandoffHref,
+  });
   return (
-    // biome-ignore lint/security/noDangerouslySetInnerHtml: The shared serializer escapes dynamic HTML and permits only canonical public GET links.
+    // biome-ignore lint/security/noDangerouslySetInnerHtml: The shared serializer escapes source reads and same-site sponsor navigation.
     <div className="moves-face" dangerouslySetInnerHTML={{ __html: html }} />
   );
 }

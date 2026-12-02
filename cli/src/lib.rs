@@ -284,7 +284,7 @@ pub enum Command {
         /// Print the complete JSON face, including omissions and next actions.
         #[arg(long)]
         json: bool,
-        /// Filter by kind: all, problem, claim, or fellow (validated by the Worker).
+        /// Filter by kind: all, problem, claim, fellow, or event (exact ledger citation).
         #[arg(long)]
         kind: Option<String>,
         /// Requested page size; the Worker validates its supported bounds.

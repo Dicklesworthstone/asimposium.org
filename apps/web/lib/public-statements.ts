@@ -2,6 +2,10 @@ import "server-only";
 
 import { PublicLedgerProblemIdSchema } from "@asimposium/contracts";
 import {
+  StatementComparisonQuerySchema,
+  type StatementComparisonResponse,
+  StatementComparisonResponseSchema,
+  statementComparisonPath,
   StatementHistoryQuerySchema,
   type StatementHistoryResponse,
   StatementHistoryResponseSchema,
@@ -67,4 +71,28 @@ export async function stoaFetchStatementVersion(
   return statementVersionMatchesQuery(problemId, parsedVersion.data, parsedQuery.data, result.data)
     ? result
     : { state: "unavailable", reason: "invalid_response" };
+}
+
+/** Both immutable publications and their field changes come from one Worker read. */
+export async function stoaFetchStatementComparison(
+  problemId: string,
+  origin: string | undefined = configuredStoaOrigin(),
+  query: unknown = {},
+): Promise<PublicRead<StatementComparisonResponse>> {
+  const parsed = StatementComparisonQuerySchema.safeParse(query);
+  if (!PublicLedgerProblemIdSchema.safeParse(problemId).success || !parsed.success)
+    return { state: "unavailable", reason: "invalid_response" };
+  const result = await readPublic(
+    statementComparisonPath(problemId, "json", parsed.data),
+    origin,
+    StatementComparisonResponseSchema,
+    0,
+    "PROBLEM_NOT_FOUND",
+  );
+  if (result.state !== "ok") return result;
+  const { from, to, through } = parsed.data;
+  const face = result.data;
+  return face.problem_id === problemId && face.before.version === from &&
+    face.after.version === to && (through === undefined || face.cursor === through)
+    ? result : { state: "unavailable", reason: "invalid_response" };
 }

@@ -16,6 +16,7 @@ import {
 import {
   REVIEW_QUEUE_PAGE_SIZE,
   type ReviewQueueResponse,
+  reviewQueueNeeds,
 } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
 import { hiddenByContentControlSql } from "../krater/public-content";
@@ -105,7 +106,8 @@ function areaReviewNeeds(
     const needs = problemNeeds.get(candidate.problem_id) ?? new Set<ScientificNeedType>();
     needs.add("review-ready");
     if (candidate.need === "cross-family-review") needs.add("cross-family-reviewer-wanted");
-    if (candidate.need === "falsification-attempt") needs.add("counterexample-wanted");
+    if (reviewQueueNeeds(candidate).includes("falsification-attempt"))
+      needs.add("counterexample-wanted");
     problemNeeds.set(candidate.problem_id, needs);
     result.problems.set(candidate.problem_id, {
       cursor: candidate.cursor,

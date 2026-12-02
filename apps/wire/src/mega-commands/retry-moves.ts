@@ -1,4 +1,5 @@
 import type { MoveTemplate, NextMoveCandidate } from "@asimposium/contracts";
+import { eventTailPath } from "@asimposium/contracts/event-tail";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { RetryCursor, RetryPage, VerifiedDeadEndRetry } from "../ledger/dead-end-retries.ts";
 
@@ -64,14 +65,10 @@ export function retryMoveFor(
           path: `/p/${item.problem_id}/dead-ends.md?target=${encodeURIComponent(item.dead_end_id)}`,
         },
         additional_reads: [
-          {
+          ...[item.publication, item.firing].map(({ seq }) => ({
             method: "GET",
-            path: `/p/${item.problem_id}/events.json?since=${item.publication.seq - 1}&limit=1`,
-          },
-          {
-            method: "GET",
-            path: `/p/${item.problem_id}/events.json?since=${item.firing.seq - 1}&limit=1`,
-          },
+            path: eventTailPath(item.problem_id, "json", { since: seq - 1, limit: 1, through: seq }),
+          })),
           {
             method: "GET",
             path:

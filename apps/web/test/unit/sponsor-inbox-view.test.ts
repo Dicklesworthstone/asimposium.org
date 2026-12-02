@@ -146,6 +146,14 @@ test("notice links target mounted human routes and never turn prose into command
       { ...inboxNotice, impact_kind: "citation_reused" as const, target_id: "L-7" },
       `/p/${inboxProblem}/citations/L-7`,
     ],
+    [
+      {
+        ...inboxNotice,
+        type: "statement_revision" as const,
+        statement_source: { version: 4, through: 3 },
+      },
+      `/p/${inboxProblem}/statements/4?through=3`,
+    ],
     [{ ...inboxNotice, type: "sponsor_directive" as const }, "/console#directives-title"],
   ] as const) {
     expect(

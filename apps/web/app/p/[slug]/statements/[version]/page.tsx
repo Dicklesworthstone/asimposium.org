@@ -11,6 +11,7 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { StatementCitationLinks } from "@/components/statement-citation-links";
+import { StatementComparisonForm } from "@/components/statement-comparison-form";
 import { StatementVersion } from "@/components/statement-version";
 import { stoaFetchStatementVersion } from "@/lib/public-statements";
 import { reviewHandoffForStatement, reviewHandoffHref } from "@/lib/review-handoff";
@@ -112,6 +113,13 @@ export default async function StatementPage(props: StatementPageProps) {
           statement={face.statement}
           cursor={face.cursor}
         />
+        {face.statement.version > 1 && (
+          <section aria-labelledby="compare-statement-heading">
+            <h2 id="compare-statement-heading">Compare with an earlier formulation</h2>
+            <StatementComparisonForm problem={face.problem_id} through={face.cursor}
+              to={face.statement.version} fixedTo />
+          </section>
+        )}
         {reviewHandoff !== undefined ? (
           <section aria-labelledby="statement-review-handoff">
             <h2 id="statement-review-handoff">Ask a Fellow to review this formulation</h2>

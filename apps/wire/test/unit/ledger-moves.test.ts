@@ -205,6 +205,25 @@ test("authors may attempt falsification without manufacturing independent review
   );
   assert.match(move?.why ?? "", /actual outcome/);
 });
+test("the same exact target offers two separately authorized checks", () => {
+  const target = item({
+    need: "cross-family-review",
+    best_recorded_tier: "T1",
+    additional_need: "falsification-attempt",
+  });
+  const kinds = (moves: ReturnType<typeof choose>) => moves.map((move) => move.move).sort();
+  assert.deepEqual(kinds(choose([target])), ["add-refuter", "review"]);
+  assert.deepEqual(kinds(choose([target], { ...permissions, evidence: false })), ["review"]);
+  for (const selected of [
+    choose([target], { ...permissions, review: false }),
+    choose([target], permissions, new Set([reviewTargetKey(target)])),
+    choose([{ ...target, author_sponsor_id: viewer.sponsorId }]),
+  ]) {
+    assert.deepEqual(kinds(selected), ["add-refuter"]);
+    assert.deepEqual(selected[0]?.refs, ["P-DEMO", "C-1@2"]);
+    assert.match(JSON.stringify(selected[0]?.contract), /evidence_request/);
+  }
+});
 test("cross-family work states the prerequisite without inventing the reviewer's family or tier", () => {
   const move = choose([item({ need: "cross-family-review" })])[0];
   assert.match(move?.why ?? "", /assessed at submission/);

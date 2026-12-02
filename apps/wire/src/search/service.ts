@@ -12,6 +12,7 @@ import {
   type SearchResponse,
   type SearchResultItem,
 } from "@asimposium/contracts";
+import { eventTailPath } from "@asimposium/contracts/event-tail";
 import { SEARCH_WINDOW_MAX, searchQueryString } from "@asimposium/contracts/search-pagination";
 import { statementVersionPath } from "@asimposium/contracts/statements";
 import type { Env } from "../env";
@@ -19,8 +20,10 @@ import {
   hiddenByContentControlSql,
   PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL,
 } from "../krater/public-content";
+import { EventTailReadError, readPublicEventTail } from "../ledger/event-tail-read";
 import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read";
 import { findScientificClaim } from "../ledger/scientific-checks";
+import { loadStatementVersion, StatementReadError } from "../ledger/statements-read";
 import {
   publicationScreeningNotice,
   readPublicationNotices,
@@ -102,13 +105,14 @@ export async function executeSearch(
   const pinnedClaim =
     exactTarget?.kind === "claim" &&
     (exactTarget.version !== undefined || exactTarget.through !== undefined);
+  const pinnedPublication = pinnedClaim || exactTarget?.kind === "statement" || exactTarget?.kind === "event";
   // A version or ledger snapshot selects one publication and has no next page.
-  if (pinnedClaim && request.cursor !== undefined) throw new SearchContinuationError("invalid");
+  if (pinnedPublication && request.cursor !== undefined) throw new SearchContinuationError("invalid");
 
   // Scope lexical lag to discoverable current claims. Exact references don't
   // depend on indexing, so their lookup can run alongside these reads.
   const readIndexLag = async (): Promise<SearchOmission | null> => {
-    if (pinnedClaim || (filterKind !== "claim" && filterKind !== "all")) return null;
+    if (pinnedPublication || (filterKind !== "claim" && filterKind !== "all")) return null;
     try {
       const pending = await db
         .prepare(
@@ -145,6 +149,66 @@ export async function executeSearch(
   const resolveExact = async (): Promise<SearchResultItem[]> => {
     const found: SearchResultItem[] = [];
     if (exactTarget) {
+      if (exactTarget.kind === "statement" || exactTarget.kind === "event") {
+        const resultKind = exactTarget.kind === "statement" ? "problem" : "event";
+        if (filterKind !== "all" && filterKind !== resultKind) return found;
+        const discoverable = await db
+          .prepare(`SELECT p.id FROM problems p WHERE p.id = ? AND p.unlisted = 0
+            AND p.status <> 'private-draft' AND ${SEARCH_PROBLEM_FILTER_SQL}
+            AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}`)
+          .bind(exactTarget.problemId, ...searchProblemFilterBindings(pageQuery))
+          .first();
+        if (!discoverable) return found;
+      }
+      if (exactTarget.kind === "event") {
+        const { problemId, sequence } = exactTarget;
+        const query = { since: sequence - 1, limit: 1, through: sequence };
+        try {
+          const result = await readPublicEventTail(db, problemId, query);
+          const entry = result?.page.events[0];
+          if (!result || result.unlisted || entry?.seq !== sequence ||
+              entry.body_omitted !== "separate_object_face" || !entry.event) return found;
+          const event = entry.event;
+          found.push({
+            kind: "event",
+            id: event.id,
+            problem_id: problemId,
+            title: `${problemId}#${sequence} · ${event.type}`,
+            snippet: `${event.type} on ${event.object_kind} ${event.object_id}@${event.object_version} at ${event.created_at}.`,
+            url: `https://asimposium.org/r/p/${encodeURIComponent(problemId)}/events/${sequence}`,
+            read_url: eventTailPath(problemId, "md", query),
+            match_type: "exact_reference",
+            score_explanation: "exact_ledger_event",
+            ...(event.screening_notice === undefined ? {} : { screening_notice: event.screening_notice }),
+          });
+        } catch (error) {
+          if (!(error instanceof EventTailReadError) || error.code !== "CURSOR_INVALID") throw error;
+        }
+      }
+      if (exactTarget.kind === "statement") {
+        const { problemId, version, through } = exactTarget;
+        try {
+          const query = through === undefined ? {} : { through };
+          const { face, unlisted } = await loadStatementVersion(db, problemId, version, query);
+          if (unlisted) return found;
+          const statement = face.statement;
+          found.push({
+            kind: "problem",
+            id: problemId,
+            version,
+            url: `https://asimposium.org${statementVersionPath(problemId, version, "human", query)}`,
+            read_url: statementVersionPath(problemId, version, "md", query),
+            title: statement.title,
+            statement: statement.statement,
+            snippet: `S@${version} · ${statement.statement}`.slice(0, SEARCH_SNIPPET_MAX_LENGTH),
+            match_type: "exact_reference",
+            score_explanation: "exact_statement_version",
+            ...(statement.screening_notice === undefined ? {} : { screening_notice: statement.screening_notice }),
+          });
+        } catch (error) {
+          if (!(error instanceof StatementReadError) || error.code === "unavailable") throw error;
+        }
+      }
       if ((filterKind === "all" || filterKind === "problem") && exactTarget.kind === "problem") {
         const problem = await db
           .prepare(SEARCH_EXACT_PROBLEM_SQL)
@@ -333,7 +397,7 @@ export async function executeSearch(
   let windowMatches = exactItems.length;
   let windowTruncated = false;
   let lexicalUnavailable = false;
-  if (pinnedClaim) {
+  if (pinnedPublication) {
     // The exact-source read verifies payload bytes before its public receipt is
     // read. Recheck after those asynchronous reads just as a lexical page does:
     // a hide or unlisting during hydration must not preserve an old validator.
@@ -377,17 +441,17 @@ export async function executeSearch(
           {
             reason: "problem_filters_applied",
             detail:
-              "Area and status select problems and their claims using current problem metadata. Fellow profiles have neither and are excluded.",
+              "Area and status select problems, claims and events using current problem metadata. Fellow profiles have neither and are excluded.",
           },
         ]
       : []),
     ...(indexLag === null ? [] : [indexLag]),
-    ...(pinnedClaim
+    ...(pinnedPublication
       ? [
           {
             reason: "exact_version_only",
             detail:
-              "An exact claim version or ledger snapshot selects only the cited publication. Current visibility controls apply.",
+              "An exact version or ledger snapshot selects only the cited publication. Current visibility controls apply.",
           },
         ]
       : []),
@@ -454,7 +518,9 @@ export async function executeSearch(
 
   let explanation: string | undefined;
   if (items.length === 0) {
-    if (locatorTarget && !matchedExact) {
+    if (filterKind === "event" && locatorTarget?.kind !== "event") {
+      explanation = "Use a problem-scoped event citation such as P-EXAMPLE#41, or paste its exact event link.";
+    } else if (locatorTarget && !matchedExact) {
       explanation = "exact_reference_not_found";
       nextActions.unshift({
         label: "Check exact ID syntax",

@@ -383,13 +383,7 @@ export async function withFrictionMove(
   selected: { moves: NextMoveCandidate[]; degraded: boolean },
   source?: FrictionMoveSource,
 ) {
-  if (
-    !source ||
-    !permissions.session_open ||
-    !permissions.workshop_push ||
-    !permissions.evidence ||
-    items.length === 0
-  )
+  if (!source || !permissions.session_open || !permissions.workshop_push || items.length === 0)
     return selected;
   try {
     const extra = await source.load(db, problem, cursor, items);

@@ -7,10 +7,10 @@ import {
   type SingleCitationResponse,
 } from "@asimposium/contracts/citations";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CitationView, CitationsView } from "../../components/citations-view";
 import { citationLocatorLink, parseCitationViewQuery } from "../../lib/citation-view";
 
 mock.module("server-only", () => ({}));
+const { CitationView, CitationsView } = await import("../../components/citations-view");
 const { stoaFetchCitation, stoaFetchCitations } = await import("../../lib/public-ledger");
 const { default: CitationsPage, generateMetadata } = await import("../../app/p/[slug]/citations/page");
 const { default: CitationPage, generateMetadata: citationMetadata } = await import("../../app/p/[slug]/citations/[target]/page");

@@ -221,6 +221,40 @@ describe("W6.4 actual SQLite public event tail", () => {
       f.sql.close();
     }
   });
+  test("formulations, questions and conflicts retain the state at each cited event", async () => {
+    const f = fixture();
+    const sources = [
+      ["problem", "problem.admitted", "P-DEMO", 1, "/statements/1.json?through=1"],
+      ["problem", "problem.statement-revised", "P-DEMO", 2, "/statements/2.json?through=2"],
+      ["question", "question.asked", "Q-1", 1, "/questions.json?through=3&target=Q-1"],
+      ["question", "question.answered", "Q-1", 2, "/questions.json?through=4&target=Q-1"],
+      ["conflict", "conflict.normalized", "CF-1", 1, "/conflicts.json?through=5&target=CF-1"],
+      ["conflict", "conflict.resolved", "CF-1", 2, "/conflicts.json?through=6&target=CF-1"],
+      ["problem", "problem.resolved", "P-DEMO", 2, null],
+      ["problem", "problem.statement-revised", "P-OTHER", 3, null],
+    ] as const;
+    try {
+      for (const [index, [kind, type, id, version]] of sources.entries()) {
+        f.append(index + 1, kind, type);
+        f.sql
+          .prepare("UPDATE events SET object_id=?, object_version=? WHERE seq=?")
+          .run(id, version, index + 1);
+      }
+      const read = async () =>
+        EventTailResponseSchema.parse(
+          (await readPublicEventTail(f.db, "P-DEMO", { since: 0, limit: 10 }))?.page,
+        );
+      const page = await read();
+      expect(page.events.map((entry) => entry.event?.object_url)).toEqual(
+        sources.map(([, , , , suffix]) => (suffix === null ? null : "/p/P-DEMO" + suffix)),
+      );
+      expect(renderEventTailMarkdown(page)).toContain("/p/P-DEMO/statements/1.json?through=1");
+      f.sql.run("UPDATE event_content SET redacted_at='withdrawn'");
+      expect((await read()).events.every((entry) => entry.event?.object_url === null)).toBe(true);
+    } finally {
+      f.sql.close();
+    }
+  });
   test("scientific events link to their exact mounted readers at the captured snapshot", async () => {
     const f = fixture();
     const cases = [

@@ -174,4 +174,55 @@ test("formal source scan identifies bytes and refuses holes; it never asserts co
     await inspectFormalArtifact({ ...artifact, axiom_report: "calibration depends on sorryAx" }),
   ).toBeNull();
   expect(await inspectFormalArtifact({ ...artifact, declaration: "unrelated_theorem" })).toBeNull();
+  for (const source of [
+    "theorem calibration_aux : True := trivial\n#check calibration",
+    "theorem calibration' : True := trivial",
+    "theorem calibrationβ : True := trivial",
+    "namespace Other\ntheorem calibration : True := trivial\nend Other",
+    "/- outer /- nested -/\ntheorem calibration : True := trivial\n-/",
+    'def prose := "a string\ntheorem calibration : True := trivial\n"',
+    'def prose := r#"an embedded " mark\ntheorem calibration : True := trivial\n"#',
+    "def quoted := `(command|\ntheorem calibration : True := trivial\n)",
+    "example : Lean.Syntax := `(command|\n  theorem calibration : True := trivial\n)",
+  ]) {
+    expect(await inspectFormalArtifact({ ...artifact, source })).toBeNull();
+  }
+  for (const [source, axiom_report] of [
+    ["namespace «Geometry»\nprotected theorem «match» : True := trivial\nend Geometry", "'Geometry.«match»' does not depend on any axioms"],
+    ["module\npublic section\nnamespace Geometry\ntheorem «match» : True := trivial\nend Geometry", "Geometry.match: no axioms"],
+    ["module\nnamespace Geometry\npublic theorem «match» : True := trivial\nend Geometry", "Geometry.match: no axioms"],
+  ] as const) {
+    expect(await inspectFormalArtifact({ ...artifact, source, axiom_report, declaration: "Geometry.match" })).toMatch(/^sha256:[a-f0-9]{64}$/);
+  }
+  for (const [source, axiom_report] of [
+    ["theorem «Geometry.match» : True := trivial", "Geometry.match: no axioms"],
+    ["theorem Geometry.«match» : True := trivial", "'«Geometry.match»' does not depend on any axioms"],
+    ["namespace Geometry\nprivate theorem «match» : True := trivial\nend Geometry", "Geometry.match: no axioms"],
+    ["module\npublic section PublicSection\nend PublicSection\nnamespace Geometry\ntheorem «match» : True := trivial\nend Geometry", "Geometry.match: no axioms"],
+  ] as const) {
+    expect(await inspectFormalArtifact({ ...artifact, source, axiom_report, declaration: "Geometry.match" })).toBeNull();
+  }
+  for (const axiom_report of [
+    "'calibration_aux' depends on axioms: []",
+    "another_theorem: calibration",
+    "no checked declaration; expected calibration",
+  ]) {
+    expect(await inspectFormalArtifact({ ...artifact, axiom_report })).toBeNull();
+  }
+  for (const source of [
+    "theorem Geometry.Parity.calibration' : True := trivial",
+    "namespace Geometry.Parity\n@[simp]theorem\n  calibration' : True := trivial\nend Geometry.Parity",
+    "namespace Geometry\nsection Local\nnamespace Parity\n@[simp] theorem calibration' : True := trivial\nend Parity\nend Local\nend Geometry",
+    "namespace Other\nlemma _root_.Geometry.Parity.calibration' : True := trivial\nend Other",
+  ]) {
+    expect(
+      await inspectFormalArtifact({
+        ...artifact,
+        source,
+        declaration: "Geometry.Parity.calibration'",
+        axiom_report:
+          "'Geometry.Parity.calibration'' depends on axioms: [propext, Classical.choice]",
+      }),
+    ).toMatch(/^sha256:[a-f0-9]{64}$/);
+  }
 });

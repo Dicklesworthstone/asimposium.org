@@ -667,6 +667,52 @@ describe("W6.8 Public Search Routes", () => {
     expect(body).toContain('# ASImposium Search: "riemann"');
   });
 
+  test("a cited event resolves its exact public envelope across both faces and honors later withdrawal", async () => {
+    const { db, raw } = createMigratedDb();
+    const app = createApp();
+    const env = mockEnv(db);
+    raw.run(`INSERT INTO problems(id,public_seq,created_at,updated_at)
+      VALUES('P-EVENT',0,'2026-09-07','2026-09-07')`);
+    const eventId = seedProblemFormulation(raw, "P-EVENT");
+    const get = (q: string, format = "json", filter = "event", headers: Record<string,string> = {}) =>
+      app.request(`https://a.asimposium.org/search.${format}?${new URLSearchParams({ q, kind: filter })}`, { headers }, env);
+    const ref = "P-EVENT#1";
+    const url = "https://asimposium.org/r/p/P-EVENT/events/1";
+    const read = "/p/P-EVENT/events.md?since=0&limit=1&through=1";
+    const first = await get(ref);
+    expect(first.status).toBe(200);
+    const tag = first.headers.get("etag");
+    expect(tag).toBeTruthy();
+    const result = SearchResponseSchema.parse(await first.json());
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      id: eventId, kind: "event", problem_id: "P-EVENT", url, read_url: read,
+      match_type: "exact_reference", score_explanation: "exact_ledger_event",
+    });
+    for (const q of [url, read, read.replace("events.md", "events.json")]) {
+      expect(SearchResponseSchema.parse(await (await get(q, "json", "all")).json()).items)
+        .toEqual(result.items);
+    }
+    expect(await (await get(ref, "md")).text()).toContain(read);
+    expect(SearchResponseSchema.parse(await (await get(ref, "json", "claim")).json()).items).toEqual([]);
+    expect((await get("#1")).status).toBe(400);
+    const missing = SearchResponseSchema.parse(await (await get("P-EVENT#2")).json());
+    raw.run("UPDATE problems SET unlisted=1 WHERE id='P-EVENT'");
+    expect(SearchResponseSchema.parse(await (await get(ref)).json()).items).toEqual(missing.items);
+    raw.run("UPDATE problems SET unlisted=0 WHERE id='P-EVENT'");
+    raw.prepare(
+      `UPDATE event_content SET payload_json = '{"control":"redacted"}', redacted_at = ?,
+       redaction_reason = 'privacy' WHERE event_id = ?`,
+    ).run("2026-10-01T00:00:00.000Z", eventId);
+    const withdrawn = await get(ref, "json", "event", { "if-none-match": tag! });
+    expect(withdrawn.status).toBe(200);
+    const final = SearchResponseSchema.parse(await withdrawn.json());
+    expect(final.items).toEqual([]);
+    expect(final.explanation).toBe(missing.explanation);
+    expect(JSON.stringify(final)).not.toContain(eventId);
+    raw.close();
+  });
+
   test("resolves exact problem ID with exact_reference precedence", async () => {
     const { db, raw } = createMigratedDb();
     const app = createApp();

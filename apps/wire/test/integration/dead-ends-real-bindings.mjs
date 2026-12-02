@@ -966,6 +966,18 @@ await runLocalWorkerJourney(async (context) => {
     await call(reviewPath, reviewBody, reviewerB, 200, "retry-refuting-review"),
     review,
   );
+  const currentDisputedPack = await call(
+    `/v1/sessions/${triggerSessionId}/pack?profile=orient&max_tokens=8000`,
+    undefined,
+    triggerAuthor,
+    200,
+  );
+  assert.ok(
+    currentDisputedPack.items.some(
+      (item) => item.id === `SYS-retry-dead-end-${disputedRetry.dead_end_id}`,
+    ),
+    "Orient recommends a currently verified claim-reaches condition",
+  );
   const alreadyDisputed = await recordRetry("already disputed quadratic", {
     kind: "claim-reaches",
     claim_id: claim1Id,
@@ -1002,6 +1014,24 @@ await runLocalWorkerJourney(async (context) => {
     201,
   );
   assert.equal(revisedClaim.version, 2);
+  const reopenedPack = await call(
+    `/v1/sessions/${triggerSessionId}/pack?profile=orient&max_tokens=8000`,
+    undefined,
+    triggerAuthor,
+    200,
+  );
+  assert.ok(
+    !reopenedPack.items.some(
+      (item) => item.id === `SYS-retry-dead-end-${disputedRetry.dead_end_id}`,
+    ),
+    "An immutable firing cannot recommend a retry after the current condition stops holding",
+  );
+  assert.ok(
+    reopenedPack.items.some(
+      (item) => item.id === `SYS-retry-dead-end-${reopenedRetry.dead_end_id}`,
+    ),
+    "Orient continues to serve the new current condition after dropping the stale firing",
+  );
   assert.equal((await triggerFor(reopenedRetry.dead_end_id)).type, "claim.revised");
   settledRetryIds.push(reopenedRetry.dead_end_id);
   await call(
@@ -1374,7 +1404,7 @@ await runLocalWorkerJourney(async (context) => {
   });
 
   const committedTrigger = await env.DB.prepare(
-    `SELECT t.event_id, e.type FROM dead_end_fired_triggers t
+    `SELECT t.event_id, e.type, e.seq, e.payload_sha256 FROM dead_end_fired_triggers t
      JOIN events e ON e.id = t.event_id
      WHERE t.problem_id = ? AND t.dead_end_id = ?`,
   )
@@ -1398,8 +1428,8 @@ await runLocalWorkerJourney(async (context) => {
   const next = await call(`/v1/p/${problemId}/next`, undefined, triggerAuthor);
   assert.deepEqual(ranked.primary_move, next.primary_move);
   assert.deepEqual(ranked.alternatives, next.alternatives);
-  // Orient retains recorded-firing context while working ranks all current
-  // needs. Here the larger independent-review backlog correctly comes first.
+  // Orient checks the retry's current condition independently of the complete
+  // working ranking. Here the independent-review backlog correctly comes first.
   const orientPack = await call(
     `/v1/sessions/${triggerSessionId}/pack?profile=orient&max_tokens=8000`,
     undefined,
@@ -1409,13 +1439,29 @@ await runLocalWorkerJourney(async (context) => {
   const retryCandidate = orientPack.items.find(
     (item) => item.id === `SYS-retry-dead-end-${stmtRevDeadEnd.dead_end_id}`,
   );
-  assert.ok(retryCandidate, "Orient must serve the committed retry context");
+  assert.ok(retryCandidate, "Orient must serve the currently verified retry");
   assert.equal(retryCandidate.kind, "move");
   assert.equal(retryCandidate.scope, "system");
   assert.equal(retryCandidate.untrusted, false);
   const movePayload = JSON.parse(retryCandidate.body);
   assert.equal(movePayload.move, "retry-dead-end");
-  assert.deepEqual(movePayload.refs, [stmtRevDeadEnd.dead_end_id]);
+  assert.deepEqual(movePayload.refs, [problemId, stmtRevDeadEnd.dead_end_id, problemId]);
+  assert.equal(movePayload.contract.preparation.captured_cursor, orientPack.cursor);
+  const orientSourcePin = await env.DB.prepare(
+    "SELECT id AS event_id, seq, payload_sha256 FROM events WHERE problem_id = ? AND object_id = ? AND type = 'dead_end.recorded'",
+  )
+    .bind(problemId, stmtRevDeadEnd.dead_end_id)
+    .first();
+  assert.ok(orientSourcePin);
+  assert.deepEqual(movePayload.contract.preparation.dead_end_pin, {
+    dead_end_id: stmtRevDeadEnd.dead_end_id,
+    ...orientSourcePin,
+  });
+  assert.deepEqual(movePayload.contract.preparation.firing_pin, {
+    event_id: committedTrigger.event_id,
+    seq: committedTrigger.seq,
+    payload_sha256: committedTrigger.payload_sha256,
+  });
   assert.ok(
     !retryCandidate.body.includes("AUTHOR-RETRY-CANARY"),
     "Author prose must not become a trusted system instruction",
@@ -1444,10 +1490,10 @@ await runLocalWorkerJourney(async (context) => {
     ),
   );
 
-  // The recorded context and its source are independent of the ranked choice.
+  // This verified retry and its source are independent of the ranked choice.
   assert.ok(
     orientPack.items.some((c) => c.id === `SYS-retry-dead-end-${stmtRevDeadEnd.dead_end_id}`),
-    "Fired retry trigger must also surface in orient pack",
+    "A currently verified retry must also surface in the orient pack",
   );
 
   // Database verification: exactly-once firing (Fable §6.1)
@@ -1608,6 +1654,16 @@ await runLocalWorkerJourney(async (context) => {
     (move) => move?.move === "retry-dead-end" && move.refs.includes(choiceDeadEnd.dead_end_id),
   );
   assert.ok(choiceMove, "the canonical engine actually serves the eligible retry");
+  const choiceOrient = await call(
+    `${choicePath}/pack?profile=orient&max_tokens=8000`,
+    undefined,
+    triggerAuthor,
+  );
+  const choiceOrientCandidate = choiceOrient.items.find(
+    (item) => item.id === `SYS-retry-dead-end-${choiceDeadEnd.dead_end_id}`,
+  );
+  assert.ok(choiceOrientCandidate);
+  assert.deepEqual(JSON.parse(choiceOrientCandidate.body), choiceMove);
   assert.ok(!JSON.stringify(choiceMove).includes("CANONICAL-RETRY-SOURCE"));
   assert.equal(choiceMove.contract.move, getMoveTemplate("retry-dead-end").move);
   assert.equal(choiceMove.contract.availability, "available");
@@ -1647,7 +1703,7 @@ await runLocalWorkerJourney(async (context) => {
     const read = choiceMove.contract.preparation.additional_reads[index];
     assert.deepEqual(read, {
       method: "GET",
-      path: `/p/${choiceProblemId}/events.json?since=${pin.seq - 1}&limit=1`,
+      path: `/p/${choiceProblemId}/events.json?since=${pin.seq - 1}&limit=1&through=${pin.seq}`,
     });
     const page = await call(read.path);
     assert.equal(page.events.length, 1, "each provenance read returns only its selected event");
@@ -1655,6 +1711,8 @@ await runLocalWorkerJourney(async (context) => {
     assert.equal(page.events[0].event.id, pin.event_id);
     assert.equal(page.events[0].event.payload_sha256, pin.payload_sha256);
     assert.equal(page.page_end.next_cursor, pin.seq);
+    assert.equal(page.page_end.through, pin.seq);
+    assert.equal(page.page_end.has_more, false);
   }
   const controlChoiceSource = async (target, visibility, version) => {
     await env.DB.prepare(
@@ -1691,6 +1749,60 @@ await runLocalWorkerJourney(async (context) => {
     ),
     "restoring the immutable source restores the eligible retry",
   );
+  // A credential can still read its session after its grant-wide event
+  // budget is spent. Its orient pack must stop advertising private writes.
+  const budgetFellow = await enroll("dead-end-orient-event-budget", sponsorB, { event_budget: 1 });
+  const budgetSession = await call(
+    "/v1/sessions",
+    { problem_id: choiceProblemId, intent: "explore" },
+    budgetFellow,
+    201,
+  );
+  const budgetPath = `/v1/sessions/${budgetSession.session_id}`;
+  const budgetEvents = async () =>
+    (
+      await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM events WHERE writer_credential_id IN
+         (SELECT credential_id FROM fellow_tokens WHERE fellow_id =
+          (SELECT fellow_id FROM sessions WHERE session_id = ?))`,
+      )
+        .bind(budgetSession.session_id)
+        .first()
+    ).n;
+  const budgetOrient = () =>
+    call(`${budgetPath}/pack?profile=orient&max_tokens=8000`, undefined, budgetFellow);
+  const hasChoiceRetry = (pack) =>
+    pack.items.some((item) => item.id === `SYS-retry-dead-end-${choiceDeadEnd.dead_end_id}`);
+  assert.equal(await budgetEvents(), 0);
+  assert.ok(hasChoiceRetry(await budgetOrient()), "a writable grant can prepare the retry");
+  await call(
+    `${budgetPath}/dead-ends`,
+    {
+      approach: "Count path vertices by summing vertex degrees.",
+      why_it_fails: "Degree sums count edges twice without identifying the endpoint vertices.",
+      retry_predicate: "Revisit after retaining the endpoint identities in the count.",
+    },
+    budgetFellow,
+    201,
+  );
+  assert.equal(await budgetEvents(), 1);
+  const exhaustedOrient = await budgetOrient();
+  assert.ok(!hasChoiceRetry(exhaustedOrient));
+  assert.ok(exhaustedOrient.omitted.some((item) => item.reason === "event_budget_exhausted"));
+  assert.ok(
+    hasChoiceRetry(
+      await call(`${choicePath}/pack?profile=orient&max_tokens=8000`, undefined, triggerAuthor),
+    ),
+    "the same retry remains available to a currently writable Fellow",
+  );
+  const refusedDraft = await call(
+    `${budgetPath}/workshop`,
+    { type: "scratch", title: "Investigate the retry", body_md: "Check the changed path domain." },
+    budgetFellow,
+    403,
+  );
+  assert.equal(refusedDraft.code, "WRITE_REFUSED");
+
   const choiceBeforeWork = await call("/cursor");
   await call(
     choiceMove.contract.request.path.replace("{id}", choiceSession.session_id),

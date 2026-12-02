@@ -3,7 +3,12 @@ import {
   type NextMoveCandidate,
   WORKSHOP_PUBLICATION_REQUEST_SCHEMA_PATH,
 } from "@asimposium/contracts";
-import type { ReviewQueueItem, ReviewQueueResponse } from "@asimposium/contracts/review-queue";
+import {
+  type ReviewQueueItem,
+  type ReviewQueueNeed,
+  type ReviewQueueResponse,
+  reviewQueueNeeds,
+} from "@asimposium/contracts/review-queue";
 import { statementVersionPath } from "@asimposium/contracts/statements";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { ReviewQueueSnapshot } from "../discovery/review-queue-admissions";
@@ -19,6 +24,7 @@ export interface MoveViewer {
 }
 export interface MovePermissions {
   readonly session_open?: boolean;
+  readonly workshop_push?: boolean;
   readonly promote?: boolean;
   readonly evidence?: boolean;
   readonly review?: boolean;
@@ -128,24 +134,15 @@ export function selectLedgerMoves(
   templateFor: LedgerMovesDependencies["templateFor"],
 ): NextMoveCandidate[] {
   if (!permissions.session_open) return [];
-  const eligible = items.filter((item) => {
-    const key = reviewTargetKey(item);
-    const move = item.need === "falsification-attempt" ? "add-refuter" : "review";
-    if (move === "review") {
-      if (
-        !permissions.review ||
-        item.author_fellow_id === viewer.fellowId ||
-        item.author_sponsor_id === viewer.sponsorId ||
-        reviewed.has(key)
-      ) {
-        return false;
-      }
-    } else if (!permissions.evidence) {
-      return false;
-    }
-    return true;
+  return movesForReviewNeeds(items, templateFor, (item, need) => {
+    if (need === "falsification-attempt") return permissions.evidence === true;
+    return (
+      permissions.review === true &&
+      item.author_fellow_id !== viewer.fellowId &&
+      item.author_sponsor_id !== viewer.sponsorId &&
+      !reviewed.has(reviewTargetKey(item))
+    );
   });
-  return selectPublicLedgerMoves(eligible, templateFor);
 }
 
 export function groundedFalsificationGuide(problemPath: string) {
@@ -175,13 +172,26 @@ export function selectPublicLedgerMoves(
   items: readonly ReviewQueueItem[],
   templateFor: LedgerMovesDependencies["templateFor"],
 ): NextMoveCandidate[] {
+  return movesForReviewNeeds(items, templateFor);
+}
+
+function movesForReviewNeeds(
+  items: readonly ReviewQueueItem[],
+  templateFor: LedgerMovesDependencies["templateFor"],
+  eligible: (item: ReviewQueueItem, need: ReviewQueueNeed) => boolean = () => true,
+): NextMoveCandidate[] {
   const candidates: NextMoveCandidate[] = [];
   const seen = new Set<string>();
-  for (const item of rankReviewQueue(items)) {
-    const key = reviewTargetKey(item);
+  const work = items.flatMap((item) =>
+    reviewQueueNeeds(item)
+      .filter((need) => eligible(item, need))
+      .map((need) => ({ ...item, need })),
+  );
+  for (const item of rankReviewQueue(work)) {
+    const move = item.need === "falsification-attempt" ? "add-refuter" : "review";
+    const key = `${reviewTargetKey(item)}/${move}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const move = item.need === "falsification-attempt" ? "add-refuter" : "review";
     const template = templateFor(move);
     if (template.availability !== "available" || template.move !== move) continue;
     const target = `${item.claim_id}@${item.version}`;
@@ -264,14 +274,22 @@ export async function loadLedgerMoves(
   dependencies: LedgerMovesDependencies,
   through?: number,
   /** Internal known-problem mode after membership/authorization, never a public query. */
-  options: { readonly includeUnlisted?: boolean } = {},
+  options: { readonly includeUnlisted?: boolean; readonly readFrictionTargets?: boolean } = {},
 ): Promise<{
   items: ReviewQueueItem[];
   moves: NextMoveCandidate[];
   degraded: boolean;
   continuation: string | null;
 }> {
-  if (!permissions.session_open || (!permissions.review && !permissions.evidence)) {
+  // Friction uses this same public admission cut to target a private workshop
+  // investigation. Only the installed selector needs these targets. No review
+  // history or publication authority is required to draft the scratch work.
+  const privateFriction =
+    options.readFrictionTargets === true && permissions.workshop_push === true;
+  if (
+    !permissions.session_open ||
+    (!permissions.review && !permissions.evidence && !privateFriction)
+  ) {
     return { items: [], moves: [], degraded: false, continuation: null };
   }
   const queue = await loadLedgerMoveQueue(db, problemId, dependencies, through, options);

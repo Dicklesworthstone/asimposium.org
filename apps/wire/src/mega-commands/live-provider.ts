@@ -449,7 +449,7 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
       reads.push({
         // Preserve the existing required-ledger failure policy. Independent
         // gap/retry sources can keep a partially available selection useful.
-        fatal: !gaps && !retries,
+        fatal: (effectivePermissions.evidence || effectivePermissions.review) && !gaps && !retries,
         read: async () => {
           const result = await loadLedgerMoves(
             db,
@@ -458,7 +458,10 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
             effectivePermissions,
             { ...this.dependencies, loadQueue },
             row.cursor,
-            { includeUnlisted: row.unlisted === 1 },
+            {
+              includeUnlisted: row.unlisted === 1,
+              readFrictionTargets: this.dependencies.frictions !== undefined,
+            },
           );
           return async (selected) => {
             items = result.items;

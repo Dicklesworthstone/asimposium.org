@@ -1,9 +1,12 @@
 import { PublicLedgerProblemIdSchema } from "@asimposium/contracts";
 import {
+  buildStatementComparison,
   type PublicStatementVersion,
   PublicStatementVersionSchema,
   STATEMENT_HISTORY_PAGE_SIZE,
   STATEMENTS_SCHEMA_ID,
+  type StatementComparisonQuery,
+  type StatementComparisonResponse,
   type StatementHistoryQuery,
   type StatementHistoryResponse,
   StatementHistoryResponseSchema,
@@ -33,7 +36,7 @@ const HEAD_SQL = `SELECT id, public_seq, unlisted FROM problems WHERE id=?
   AND status <> 'private-draft' AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}
   AND NOT ${hiddenByContentControlSql("problems.id", "problems.id")}`;
 const SOURCE_WHERE_SQL = `e.problem_id=? AND e.object_id=e.problem_id AND e.object_kind='problem'
-  AND e.type IN ('problem.admitted','problem.statement-revised') AND e.seq<=?`;
+  AND e.type IN ('problem.admitted','problem.statement-revised')`;
 
 /** Body loading is bounded in SQL, including for corrupted/oversize records.
  * Selection precedes controls so withholding a version cannot substitute a
@@ -53,13 +56,13 @@ const SOURCE_JOINS_SQL = `JOIN problems p ON p.id=e.problem_id
   LEFT JOIN screening_publications screening ON screening.event_id=e.id`;
 const HISTORY_SQL = `WITH selected AS (
   SELECT e.id,e.problem_id,e.seq,e.type,e.object_id,e.object_version,e.payload_sha256
-  FROM events e WHERE ${SOURCE_WHERE_SQL} AND e.seq>?
+  FROM events e WHERE ${SOURCE_WHERE_SQL} AND e.seq<=? AND e.seq>?
   ORDER BY e.seq ASC LIMIT ${STATEMENT_HISTORY_PAGE_SIZE + 1}
 )
 SELECT ${sourceFieldsSql(`e.seq IN (SELECT seq FROM selected ORDER BY seq ASC LIMIT ${STATEMENT_HISTORY_PAGE_SIZE})`)}
 FROM selected e ${SOURCE_JOINS_SQL} ORDER BY e.seq ASC`;
 const EXACT_SQL = `SELECT e.created_at AS published_at, ${sourceFieldsSql("1=1")} FROM events e ${SOURCE_JOINS_SQL}
-  WHERE ${SOURCE_WHERE_SQL} AND e.object_version=? ORDER BY e.seq ASC LIMIT 2`;
+  WHERE ${SOURCE_WHERE_SQL} AND e.seq<=COALESCE(?,p.public_seq) AND e.object_version=? ORDER BY e.seq ASC LIMIT 2`;
 
 function checkedHead(value: Head | null | undefined, problem: string): Head {
   if (!value) throw new StatementReadError("not-found");
@@ -168,38 +171,88 @@ export async function loadStatementHistory(
   };
 }
 
-/** An exact public version can be unavailable, but can never become another
- * version. A duplicate source identity is corruption, not a tie to resolve. */
+type ExactRow = FormulationRow & { published_at: string };
+
+/** Read the head and each requested publication in one D1 snapshot. Without
+ * an explicit cut each lookup uses that snapshot's head. A duplicate source
+ * for an exact identity is corruption, never a tie to resolve. */
+async function readExactSnapshot(
+  db: D1Database,
+  problem: string,
+  versions: [number] | [number, number],
+  through?: number,
+) {
+  if (!PublicLedgerProblemIdSchema.safeParse(problem).success)
+    throw new StatementReadError("not-found");
+  if (
+    versions.some((version) => !Number.isSafeInteger(version) || version < 1) ||
+    (through !== undefined && (!Number.isSafeInteger(through) || through < 0))
+  )
+    throw new StatementReadError("query");
+  const snapshot = await db.batch([
+    db.prepare(HEAD_SQL).bind(problem),
+    ...versions.map((version) => db.prepare(EXACT_SQL).bind(problem, through ?? null, version)),
+  ]);
+  if (snapshot.length !== versions.length + 1 || snapshot.some((result) => !result.success))
+    throw new StatementReadError("unavailable");
+  const head = checkedHead(snapshot[0]?.results[0] as Head | undefined, problem);
+  const cursor = through ?? head.public_seq;
+  if (cursor > head.public_seq) throw new StatementReadError("query");
+  const publications = await Promise.all(
+    versions.map(async (version, index) => {
+      const rows = snapshot[index + 1]?.results as ExactRow[] | undefined;
+      if (!rows || rows.length > 1) throw new StatementReadError("unavailable");
+      const row = rows[0];
+      const statement =
+        row?.object_version === version ? await publicVersion(problem, cursor, row) : undefined;
+      if (!row || !statement) throw new StatementReadError("not-found");
+      return { statement, publishedAt: row.published_at };
+    }),
+  );
+  return { cursor, unlisted: head.unlisted === 1, publications };
+}
+
 export async function loadStatementVersion(
   db: D1Database,
   problem: string,
   version: number,
   query: StatementVersionQuery = {},
 ): Promise<{ face: StatementResponse; publishedAt: string; unlisted: boolean }> {
-  if (!Number.isSafeInteger(version) || version < 1) throw new StatementReadError("query");
-  const { cursor } = await capturedHead(db, problem, query.through);
-  const snapshot = await db.batch([
-    db.prepare(HEAD_SQL).bind(problem),
-    db.prepare(EXACT_SQL).bind(problem, cursor, version),
-  ]);
-  if (snapshot.length !== 2 || snapshot.some((result) => !result.success))
-    throw new StatementReadError("unavailable");
-  const head = checkedHead(snapshot[0]?.results[0] as Head | undefined, problem);
-  if (head.public_seq < cursor) throw new StatementReadError("unavailable");
-  const rows = snapshot[1]?.results as (FormulationRow & { published_at: string })[] | undefined;
-  if (!rows || rows.length > 1) throw new StatementReadError("unavailable");
-  const row = rows[0];
-  const statement =
-    row?.object_version === version ? await publicVersion(problem, cursor, row) : undefined;
-  if (!row || !statement) throw new StatementReadError("not-found");
+  const { cursor, publications, unlisted } = await readExactSnapshot(
+    db,
+    problem,
+    [version],
+    query.through,
+  );
+  const publication = publications[0];
+  if (!publication) throw new StatementReadError("unavailable");
   return {
-    publishedAt: row.published_at,
+    publishedAt: publication.publishedAt,
     face: StatementResponseSchema.parse({
       schema: STATEMENTS_SCHEMA_ID,
       problem_id: problem,
       cursor,
-      statement,
+      statement: publication.statement,
     }),
-    unlisted: head.unlisted === 1,
+    unlisted,
+  };
+}
+
+export async function loadStatementComparison(
+  db: D1Database,
+  problem: string,
+  query: StatementComparisonQuery,
+): Promise<{ face: StatementComparisonResponse; unlisted: boolean }> {
+  if (query.from >= query.to) throw new StatementReadError("query");
+  const {
+    cursor,
+    publications: [before, after],
+    unlisted,
+  } = await readExactSnapshot(db, problem, [query.from, query.to], query.through);
+  if (!before || !after || before.statement.publication.seq >= after.statement.publication.seq)
+    throw new StatementReadError("unavailable");
+  return {
+    face: buildStatementComparison(problem, cursor, before.statement, after.statement),
+    unlisted,
   };
 }

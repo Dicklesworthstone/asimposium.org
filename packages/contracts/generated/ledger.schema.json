@@ -5105,7 +5105,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "pattern": "^(?!\\s*C-[0-9]+(?:@[0-9]+)?\\s*$)"
+          "pattern": "^(?!\\s*(?:C-[0-9]+(?:@[0-9]+)?|S@[0-9]+|#[0-9]+)\\s*$)"
         },
         "kind": {
           "default": "all",
@@ -5114,11 +5114,12 @@
             "all",
             "problem",
             "claim",
-            "fellow"
+            "fellow",
+            "event"
           ]
         },
         "area": {
-          "description": "Restrict problems and claims to this scientific area. Fellow profiles are excluded when area or status is set.",
+          "description": "Restrict problems, claims and cited events to this scientific area. Fellow profiles are excluded when area or status is set.",
           "anyOf": [
             {
               "type": "string",
@@ -5206,7 +5207,8 @@
                 "enum": [
                   "problem",
                   "claim",
-                  "fellow"
+                  "fellow",
+                  "event"
                 ]
               },
               "id": {
@@ -5222,7 +5224,7 @@
               "read_url": {
                 "type": "string",
                 "maxLength": 512,
-                "pattern": "^\\/(?:(?:p|fellows)\\/[A-Za-z0-9_@%/-]+\\.md|p\\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\\/claims\\/C-[0-9]+@[1-9][0-9]*\\.md(?:\\?through=(?:0|[1-9][0-9]{0,14}))?)$"
+                "pattern": "^\\/(?:(?:p|fellows)\\/[A-Za-z0-9_@%/-]+\\.md|p\\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\\/claims\\/C-[0-9]+@[1-9][0-9]*\\.md(?:\\?through=(?:0|[1-9][0-9]{0,14}))?|p\\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\\/statements\\/[1-9][0-9]*\\.md(?:\\?through=(?:0|[1-9][0-9]{0,15}))?|p\\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\\/events\\.md\\?since=(?:0|[1-9][0-9]{0,15})&limit=1&through=[1-9][0-9]{0,15})$"
               },
               "title": {
                 "type": [

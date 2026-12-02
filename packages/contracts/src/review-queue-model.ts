@@ -10,6 +10,14 @@ export const REVIEW_QUEUE_NEEDS = [
   "full-write-up-review",
 ] as const;
 export type ReviewQueueNeed = (typeof REVIEW_QUEUE_NEEDS)[number];
+/** One admission per exact claim; distinct scientific checks can share its cut. */
+export function reviewQueueNeeds(item: {
+  readonly need: ReviewQueueNeed;
+  readonly additional_need?: "falsification-attempt";
+}): readonly ReviewQueueNeed[] {
+  return item.additional_need ? [item.additional_need, item.need] : [item.need];
+}
+
 export const REVIEW_QUEUE_TIERS = ["none", "T0", "T1", "T2", "T3"] as const;
 export type ReviewQueueTier = (typeof REVIEW_QUEUE_TIERS)[number];
 
@@ -50,7 +58,7 @@ export const REVIEW_QUEUE_NEED_TEXT: Readonly<Record<ReviewQueueNeed, string>> =
   "cross-family-review":
     "A reviewer from another sponsor and a different model family is needed. Model-version spelling and harness changes do not establish independence.",
   "falsification-attempt":
-    "Independent support is recorded, but no qualifying attempt to falsify this exact statement is recorded.",
+    "Support is recorded, but no qualifying attempt to falsify this exact statement is recorded.",
   "resolve-dispute":
     "The exact claim has an unresolved dispute. Examine the counterevidence and publish a discriminating check; more confirmations do not settle it.",
   "recheck-stale-inputs":

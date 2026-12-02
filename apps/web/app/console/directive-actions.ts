@@ -1,9 +1,12 @@
 "use server";
 
+import { createHash } from "node:crypto";
 import {
   AdminContentControlRequestSchema,
   AdminContentControlResponseSchema,
   DIRECTOR_GRAMMAR_VERBS,
+  type DirectorAssignCommand,
+  DirectorAssignCommandSchema,
   parseDirectorCommand,
   problemHideAuthIsRecent,
   type SponsorProblemHideReceipt,
@@ -16,7 +19,9 @@ import {
 } from "@asimposium/contracts/directives";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
+import { parseProblemWorkMove, problemWorkMoveText, type ProblemWorkMove } from "@/lib/problem-work";
 import { isCanonicalSponsorId } from "@/lib/sponsor-id";
+import { workshopPageHref } from "@/lib/workshop-page";
 import {
   operatorPrincipalIsAllowed,
   stoaAdminContentControl,
@@ -28,6 +33,10 @@ import {
 
 export type DirectiveActionResult =
   | { readonly ok: true; readonly receipt: SponsorDirectiveReceipt }
+  | { readonly ok: false; readonly message: string };
+
+export type ProblemWorkActionResult =
+  | { readonly ok: true; readonly receipt: SponsorDirectiveReceipt; readonly workshopHref: string }
   | { readonly ok: false; readonly message: string };
 
 export type DirectorExecutionResult =
@@ -59,11 +68,19 @@ export async function issueSponsorDirective(
   if (!session?.user || !isCanonicalSponsorId(session.user.id)) {
     return { ok: false, message: "Sign in again before issuing a directive." };
   }
+  return deliverDirective(session.user.id, request, idempotencyKey);
+}
+
+async function deliverDirective(
+  sponsorId: string,
+  request: SponsorDirectiveRequest,
+  idempotencyKey: string,
+): Promise<DirectiveActionResult> {
   const parsed = SponsorDirectiveRequestSchema.safeParse(request);
   if (!parsed.success || !/^[A-Za-z0-9._-]{1,160}$/.test(idempotencyKey)) {
     return { ok: false, message: "The directive draft is invalid." };
   }
-  const result = await stoaIssueDirective(session.user.id, parsed.data, idempotencyKey);
+  const result = await stoaIssueDirective(sponsorId, parsed.data, idempotencyKey);
   if (!result.ok) {
     return {
       ok: false,
@@ -87,6 +104,52 @@ export async function issueSponsorDirective(
     };
   }
   return { ok: true, receipt: result.data };
+}
+
+function assignmentRequest(cmd: DirectorAssignCommand): SponsorDirectiveRequest {
+  return {
+    fellow_id: cmd.fellow_id,
+    problem_id: cmd.problem_id,
+    verb: "focus",
+    text: `Work on problem ${cmd.problem_id}${cmd.role ? ` as ${cmd.role}` : ""}. Open or resume an authorized session and follow its working pack. This work request does not change your permissions or problem membership.`,
+  };
+}
+
+export async function requestProblemWork(
+  expectedSponsorId: string,
+  problemId: string,
+  attempt: string,
+  sourceMove: ProblemWorkMove | undefined,
+  _previous: ProblemWorkActionResult | null,
+  form: FormData,
+): Promise<ProblemWorkActionResult> {
+  const session = await auth();
+  if (!session?.user || !isCanonicalSponsorId(session.user.id) || session.user.id !== expectedSponsorId) {
+    return { ok: false, message: "Your signed-in account changed. Reopen this problem from the console." };
+  }
+  const selected = form instanceof FormData ? form.getAll("fellow_id") : [];
+  const parsed = DirectorAssignCommandSchema.safeParse({
+    verb: "assign", fellow_id: selected.length === 1 ? selected[0] : undefined, problem_id: problemId,
+  });
+  if (!parsed.success || typeof attempt !== "string" ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(attempt)) {
+    return { ok: false, message: "Choose a Fellow and reopen the problem link if its assignment is invalid." };
+  }
+  const move = parseProblemWorkMove(sourceMove);
+  if (sourceMove !== undefined && (!move || move.problemId !== problemId)) {
+    return { ok: false, message: "The selected scientific move is invalid. Reopen the recommendation." };
+  }
+  const request = assignmentRequest(parsed.data);
+  if (move) request.text = problemWorkMoveText(move);
+  const key = createHash("sha256").update(JSON.stringify([attempt, expectedSponsorId, request])).digest("hex");
+  try {
+    const result = await deliverDirective(session.user.id, request, `problem-work-${key}`);
+    return result.ok
+      ? { ...result, workshopHref: workshopPageHref(result.receipt.fellow_id, problemId) }
+      : result;
+  } catch {
+    return { ok: false, message: "Delivery could not be confirmed. Retry with the same Fellow." };
+  }
 }
 
 export async function executeDirectorCommand(
@@ -130,7 +193,7 @@ export async function executeDirectorCommand(
         verb: cmd.verb,
         ...(cmd.verb === "unfocus" ? {} : { text: cmd.text }),
       };
-      const issued = await issueSponsorDirective(dirReq, idempotencyKey);
+      const issued = await deliverDirective(session.user.id, dirReq, idempotencyKey);
       if (!issued.ok) {
         return { ok: false, message: issued.message };
       }
@@ -149,12 +212,7 @@ export async function executeDirectorCommand(
       // Work roles are requests, not permission grants. A sponsor directive is
       // the existing private steering channel; Stoa rechecks ownership and the
       // Fellow's access to this problem before delivering it.
-      const issued = await issueSponsorDirective({
-        fellow_id: cmd.fellow_id,
-        problem_id: cmd.problem_id,
-        verb: "focus",
-        text: `Work on problem ${cmd.problem_id}${cmd.role ? ` as ${cmd.role}` : ""}. Open or resume an authorized session and follow its working pack. This work request does not change your permissions or problem membership.`,
-      }, idempotencyKey);
+      const issued = await deliverDirective(session.user.id, assignmentRequest(cmd), idempotencyKey);
       if (!issued.ok) return issued;
       return {
         ok: true,

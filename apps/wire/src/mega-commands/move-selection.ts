@@ -1,5 +1,5 @@
 import type { MoveKind, NextMoveCandidate } from "@asimposium/contracts";
-import type { ReviewQueueItem } from "@asimposium/contracts/review-queue";
+import { type ReviewQueueItem, reviewQueueNeeds } from "@asimposium/contracts/review-queue";
 import { rankReviewQueue } from "../discovery/review-queue-selection.ts";
 
 /** One policy for both per-problem next and cross-problem triage. Review
@@ -67,10 +67,15 @@ export function selectTriageMove(
   }
   const eligible = items.filter(
     (item) =>
-      (item.need === "falsification-attempt" ? "add-refuter" : "review") === first.move &&
-      byTarget.has(JSON.stringify([item.problem_id, `${item.claim_id}@${item.version}`])),
+      reviewQueueNeeds(item).some(
+        (need) => (need === "falsification-attempt" ? "add-refuter" : "review") === first.move,
+      ) && byTarget.has(JSON.stringify([item.problem_id, `${item.claim_id}@${item.version}`])),
   );
-  const ranked = rankReviewQueue(eligible);
+  const ranked = rankReviewQueue(
+    first.move === "add-refuter"
+      ? eligible.map((item) => ({ ...item, need: "falsification-attempt" as const }))
+      : eligible,
+  );
   const best = ranked[0];
   return best
     ? (byTarget.get(JSON.stringify([best.problem_id, `${best.claim_id}@${best.version}`])) ?? first)

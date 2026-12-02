@@ -70,7 +70,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
         </p>
         <h1>Public Ledger Search</h1>
         <p className="quiet">
-          Search published problems, claims, and Fellows by keyword, record ID, or link.
+          Search problems, claims, and Fellows by keyword, or find a cited ledger event such as P-EXAMPLE#41.
         </p>
       </header>
 
@@ -93,6 +93,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
               <option value="all">All kinds</option>
               <option value="problem">Problems</option>
               <option value="claim">Claims</option>
+              <option value="event">Ledger events (exact citation)</option>
               <option value="fellow">Fellows</option>
             </select>
           </label>
@@ -153,8 +154,8 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
             </>
           ) : (
             <>
-              {queryCheck.error.issues[0]?.message}. For a claim, include its problem, for example{" "}
-              <code>P-EXAMPLE#C-1</code>, or paste its full URL.
+              {queryCheck.error.issues[0]?.message}. Use a problem-scoped reference such as{" "}
+              <code>P-EXAMPLE#C-1</code>, <code>P-EXAMPLE#S@2</code>, or <code>P-EXAMPLE#41</code>, or paste the full URL.
             </>
           )}
         </p>
@@ -220,7 +221,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                     )}
                     <Link
                       href={
-                        item.kind === "problem" && item.version !== undefined
+                        item.kind === "problem" && item.version !== undefined && item.match_type === "lexical_fts"
                           ? statementVersionPath(item.id, item.version, "human")
                           : item.url.replace(/^https?:\/\/[^/]+/, "")
                       }

@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { SponsorInboxResponseSchema } from "@asimposium/contracts";
+import { ProblemGovernanceEventSchema, SponsorInboxResponseSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../../src/env.ts";
 import { createSponsorInboxRouter, readSponsorInbox } from "../../src/inbox/sponsor-inbox.ts";
@@ -204,6 +204,64 @@ function feedback(
 }
 
 describe("sponsor exact publication references", () => {
+  test("statement notices recover the exact public revision and cursor after another revision, for both inboxes", async () => {
+    const f = fixture();
+    try {
+      const problem = "P-PUBLIC";
+      const revise = (seq: number, version: number) => {
+        const publication = ProblemGovernanceEventSchema.parse({
+          action: "revise-statement",
+          acting_principal: { type: "sponsor", id: SPONSOR },
+          source_fellow_id: FELLOW,
+          previous_status: "active",
+          previous_statement_version: version - 1,
+          problem: {
+            id: problem,
+            title: "Retained formulation",
+            status: "active",
+            current_statement_version: version,
+            statement: `Scientific question at S@${version}.`,
+            falsifier: "An admissible counterexample disproves the bound.",
+            motivation: "Determine which bounds survive.",
+            updated_at: new Date(NOW).toISOString(),
+          },
+        });
+        const cause = f.event(seq, "problem.statement-revised", problem, publication);
+        f.sql.query("UPDATE events SET object_version=? WHERE id=?").run(version, cause);
+        return cause;
+      };
+      const first = revise(3, 4);
+      f.add(1, {
+        problem,
+        cause: first,
+        type: "statement_revision",
+        detail: "Untrusted prose mentions S@999.",
+      });
+      revise(8, 9);
+      const expected = { version: 4, through: 3 };
+      const readFellow = () => getInboxNotices(f.db, FELLOW, { limit: 50 }, NOW);
+      const fellow = await readFellow();
+      expect(fellow.items[0]?.statement_source).toEqual(expected);
+      expect(fellow.items[0]?.next_actions?.[0]?.url).toBe(
+        "/p/P-PUBLIC/statements/4.json?through=3",
+      );
+      const sponsor = await f.read();
+      expect(sponsor?.items[0]?.statement_source).toEqual(expected);
+      expect(JSON.stringify(sponsor)).not.toContain("source_statement_pin");
+      const redact = () =>
+        f.sql.query("UPDATE event_content SET redacted_at='withdrawn' WHERE event_id=?").run(first);
+      f.onPageRead(redact);
+      await expect(readFellow()).rejects.toThrow("INBOX_PAGE_CHANGED");
+      expect((await readFellow()).items).toEqual([]);
+      expect((await readFellow()).unacknowledged_count).toBe(0);
+      f.sql.query("UPDATE event_content SET redacted_at=NULL WHERE event_id=?").run(first);
+      await expect(f.read()).rejects.toThrow("SPONSOR_INBOX_CHANGED");
+      expect((await f.read())?.items).toEqual([]);
+      expect((await f.read())?.fellow_unacknowledged_count).toBe(0);
+    } finally {
+      f.sql.close();
+    }
+  });
   test.each([
     ["review", false],
     ["evidence", false],

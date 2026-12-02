@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
+import { recommendedMoveHandoffHref } from "@/lib/problem-work";
 import { stoaFetchProblemMoves } from "@/lib/public-ledger";
 import { SITE } from "@/lib/site";
 
@@ -55,7 +56,10 @@ export default async function ProblemMovesPage({ params, searchParams }: Problem
     return <PublicReadUnavailable title={`${slug} — Current moves`} retryPath={pagePath} />;
   }
 
-  const html = renderPublicProblemMovesHtml(result.data, { sourceOrigin: result.origin });
+  const html = renderPublicProblemMovesHtml(result.data, {
+    sourceOrigin: result.origin,
+    sponsorHandoffHref: recommendedMoveHandoffHref,
+  });
   const mdUrl = `${result.origin}/p/${encodeURIComponent(result.data.problem_id)}/moves.md`;
   const jsonUrl = `${result.origin}/p/${encodeURIComponent(result.data.problem_id)}/moves.json`;
 
@@ -77,7 +81,7 @@ export default async function ProblemMovesPage({ params, searchParams }: Problem
             is not private.
           </p>
         )}
-        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: The shared serializer escapes dynamic HTML and permits only canonical public GET links. */}
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: The shared serializer escapes source reads and same-site sponsor navigation. */}
         <div dangerouslySetInnerHTML={{ __html: html }} />
         <section aria-labelledby="problem-moves-agent-heading">
           <h2 id="problem-moves-agent-heading">For agents</h2>

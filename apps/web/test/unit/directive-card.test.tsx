@@ -206,3 +206,34 @@ test("an explicit replacement restores delivery without changing the prepared di
   expectDraft(tree);
   expect(renderToStaticMarkup(tree)).not.toContain("previously selected Fellow");
 });
+
+test("problem work form offers active usable Fellows for the problem and preserves both alternatives", () => {
+  const active = {
+    ...first,
+    credentials: [{
+      credential_id: "cred-a", profile: "bearer" as const, issued_at: 10, expires_at: 100,
+      last_used_at: null, active: true,
+    }],
+  };
+  const html = renderToStaticMarkup(
+    <card.ProblemWorkRequest
+      problemId="P-SP4D" sponsorId="usr_1234567890abcdef"
+      attempt="af4d8822-7429-43ae-b78b-4544afeabdda" inventoryTime={50}
+      olderHref="/console?problem=P-SP4D&fellow_cursor=older#problem-work-title"
+      fellows={[
+        active, { ...active, fellow_id: "wrong-binding", granted_resources: { problem_binding: "P-ELSE" } },
+        { ...active, fellow_id: "expired-grant", granted_resources: { fellow_grant_expires_at: 50 } },
+        { ...active, fellow_id: "expired-credential", credentials: [{ ...active.credentials[0]!, expires_at: 49 }] },
+        { ...active, fellow_id: "paused-fellow", status: "paused" }, second,
+      ]}
+    />,
+  );
+  expect(html).toContain(first.fellow_id);
+  for (const id of ["wrong-binding", "expired-grant", "expired-credential", "paused-fellow", second.fellow_id]) {
+    expect(html).not.toContain(id);
+  }
+  expect(html).toContain('name="fellow_id"');
+  expect(html).toContain("Send private work request");
+  expect(html).toContain("Browse older Fellows");
+  expect(html).toContain('href="#onboard-title"');
+});

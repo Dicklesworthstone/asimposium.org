@@ -48,6 +48,106 @@ export interface EvidenceAssessment {
   readonly flags: readonly string[];
 }
 
+/** Expose command heads only. Text in comments, string literals, attributes,
+ * binders and syntax quotations cannot declare the artifact's constant. */
+function leanCommandText(source: string): string | null {
+  const tokens =
+    /--[^\r\n]*|\/-|r(#*)"|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»|'(?:\\.|[^'\\\r\n])'|[\p{L}_][\p{L}\p{N}\p{M}_'!?]*|[ \t]+|[\s\S]/gu;
+  const comments = /\/-|-\//g;
+  const blocks: string[] = [];
+  const output: string[] = [];
+  while (tokens.lastIndex < source.length) {
+    const token = tokens.exec(source);
+    if (!token) return null;
+    const part = token[0];
+    if (part === "/-") {
+      comments.lastIndex = tokens.lastIndex;
+      let depth = 1;
+      while (depth > 0) {
+        const delimiter = comments.exec(source);
+        if (!delimiter) return null;
+        depth += delimiter[0] === "/-" ? 1 : -1;
+      }
+      tokens.lastIndex = comments.lastIndex;
+      if (!blocks.length)
+        output.push(source.slice(token.index, tokens.lastIndex).includes("\n") ? "\n" : " ");
+    } else if (part.startsWith("--")) {
+      continue;
+    } else if (token[1] !== undefined) {
+      const end = source.indexOf(`"${token[1]}`, tokens.lastIndex);
+      if (end < 0) return null;
+      tokens.lastIndex = end + 1 + token[1].length;
+      if (!blocks.length) output.push("?");
+    } else if (part === '"' || part === "«") {
+      return null;
+    } else if (part.startsWith("«")) {
+      // Keep the delimiters so an escaped keyword can only be read as a name.
+      if (!blocks.length) output.push(/^«[A-Za-z_][A-Za-z0-9_']*»$/.test(part) ? part : "?");
+    } else if (part.startsWith('"') || part.startsWith("'")) {
+      if (!blocks.length) output.push("?");
+    } else if (part === "(" || part === "[" || part === "{") {
+      if (!blocks.length) output.push(part);
+      blocks.push(part === "(" ? ")" : part === "[" ? "]" : "}");
+    } else if (part === ")" || part === "]" || part === "}") {
+      if (blocks.pop() !== part) return null;
+      if (!blocks.length) output.push(part);
+    } else if (!blocks.length) {
+      output.push(part);
+    }
+  }
+  return blocks.length ? null : output.join("");
+}
+
+function leanNameComponents(name: string): string {
+  // A dot inside guillemets belongs to one name component. Only unescape a
+  // spelling that the artifact contract can represent without ambiguity.
+  return name.replace(/«([A-Za-z_][A-Za-z0-9_']*)»/g, "$1");
+}
+
+/** Resolve explicit declaration heads and namespace/section scopes in the
+ * submitted snippet. A macro-generated declaration has no such witness. */
+function declaresLeanConstant(source: string, declaration: string): boolean {
+  const commands = leanCommandText(source);
+  if (commands === null) return false;
+  const headers =
+    /^[ \t]*((?:@\[\]\s*|(?:public|protected|private|noncomputable|unsafe|partial|nonrec|meta)\s+)*)(?:(module|section|mutual|end)\b|(namespace|theorem|lemma|def|abbrev|opaque|instance|inductive|structure|class)\s+([^\s:([{]+))/gmu;
+  const scopes: { name: string; isPrivate: boolean }[] = [];
+  // Private constants have a generated module-specific name. Their local
+  // spelling does not establish a public declaration with the same label.
+  let modulePrivate = false;
+  for (const [, modifiers, block, command, name] of commands.matchAll(headers)) {
+    const visibility = modifiers?.trim().split(/\s+/);
+    const inherited = scopes.at(-1)?.isPrivate ?? modulePrivate;
+    const isPrivate = visibility?.includes("private") || (inherited && !visibility?.includes("public"));
+    if (block === "module") modulePrivate = true;
+    else if (block === "end") scopes.pop();
+    else if (block === "section" || block === "mutual") scopes.push({ name: "", isPrivate });
+    else if (command === "namespace" && name) scopes.push({ name: leanNameComponents(name), isPrivate });
+    else if (name && !isPrivate) {
+      // The dot before an explicit .{u} universe binder is not part of the name.
+      const local = name.replace(/\.$/, "");
+      const qualified = local.startsWith("_root_.")
+        ? leanNameComponents(local.slice(7))
+        : [...scopes.map((scope) => scope.name).filter(Boolean), leanNameComponents(local)].join(".");
+      if (qualified === declaration) return true;
+    }
+  }
+  return false;
+}
+
+/** Recognize Lean's #print axioms output and the compact "name: axioms"
+ * reports used by existing publications. The subject is an exact name. */
+function reportsLeanAxioms(report: string, declaration: string): boolean {
+  const subject = declaration.replaceAll(".", "\\.");
+  const name = "[\\p{L}_][\\p{L}\\p{M}\\p{N}_'.]*";
+  const list = `${name}(?:\\s*,\\s*${name})*`;
+  const dependencies = `(?:\\[\\s*(?:${list})?\\s*\\]|${list})`;
+  return new RegExp(
+    `^(?:'${subject}'|${subject})(?:\\s+(?:does not depend on any axioms|depends on no axioms)|\\s+depends on axioms\\s*:\\s*${dependencies}|\\s*:\\s*(?:no (?:additional )?axioms(?: reported)?|${dependencies}))\\.?$`,
+    "u",
+  ).test(leanNameComponents(report));
+}
+
 /** The same conservative scan governs publication, source readers and
  * verification. Passing it is only a shape check, never compilation or proof
  * that the declaration is equivalent to the claim (Fable §6.5). */
@@ -58,8 +158,8 @@ export function scanFormalArtifact(value: unknown): FormalArtifact | null {
   if (
     /\b(?:sorry|sorryAx|admit|axiom)\b/u.test(artifact.source) ||
     /\b(?:sorry|sorryAx|admit)\b/u.test(artifact.axiom_report) ||
-    !artifact.source.includes(artifact.declaration) ||
-    !artifact.axiom_report.includes(artifact.declaration)
+    !declaresLeanConstant(artifact.source, artifact.declaration) ||
+    !reportsLeanAxioms(artifact.axiom_report, artifact.declaration)
   )
     return null;
   return artifact;

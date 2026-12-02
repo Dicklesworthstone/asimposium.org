@@ -321,7 +321,7 @@ test("queue-empty and authority-filtered calls do not scan scientific bodies", a
       },
     };
     f.claim(1);
-    for (const denied of ["evidence", "workshop_push", "session_open"]) {
+    for (const denied of ["workshop_push", "session_open"]) {
       const result = await withFrictionMove(
         f.db,
         "P-DEMO",

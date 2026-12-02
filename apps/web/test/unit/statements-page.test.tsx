@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { PRODUCTION_STOA_ORIGIN } from "@asimposium/contracts";
 import {
+  buildStatementComparison,
   type PublicStatementVersion,
   STATEMENTS_SCHEMA_ID,
   type StatementHistoryResponse,
   type StatementResponse,
 } from "@asimposium/contracts/statements";
 import { renderToStaticMarkup } from "react-dom/server";
+import { formulationDiff } from "../../lib/formulation-diff";
 
 mock.module("server-only", () => ({}));
-const { stoaFetchStatementHistory, stoaFetchStatementVersion } = await import(
+const { stoaFetchStatementHistory, stoaFetchStatementVersion, stoaFetchStatementComparison } = await import(
   "../../lib/public-statements"
 );
 const { default: StatementHistoryPage, generateMetadata: historyMetadata } = await import(
@@ -18,6 +20,7 @@ const { default: StatementHistoryPage, generateMetadata: historyMetadata } = awa
 const { default: StatementPage, generateMetadata: statementMetadata } = await import(
   "../../app/p/[slug]/statements/[version]/page"
 );
+const { default: CompareStatements } = await import("../../app/p/[slug]/history/compare/page");
 const { default: AliasPage, generateMetadata: aliasMetadata } = await import(
   "../../app/r/[...slug]/page"
 );
@@ -113,6 +116,8 @@ test("published history renders complete immutable versions, safe mathematics an
     expect(html).toContain(text);
   expect(html).toContain('href="/p/P-DEMO/statements/3?through=40"');
   expect(html).toContain('href="/p/P-DEMO/statements/5?through=40"');
+  expect(html).toContain('action="/p/P-DEMO/history/compare"');
+  expect(html).toContain('name="through" value="40"');
   expect(html).toContain('href="/r/p/P-DEMO/events/20"');
   expect(html).toContain(
     `href="${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/statements.json?through=40&amp;after=0"`,
@@ -223,8 +228,120 @@ test("exact statement pages retain the requested version and cut with complete b
   expect(html).toContain("not a scientific result");
   expect(html).toContain('href="/console?problem=P-DEMO&amp;review=S%405&amp;review_through=40#review-request-title"');
   expect(html).toContain("Request a Fellow review of S@5");
+  expect(html).toContain('action="/p/P-DEMO/history/compare"');
+  expect(html).toContain('name="to" value="5"');
   expect(html).toContain("still current before sending");
   expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/statements/5.json?through=40`]);
+});
+
+test("compare nonconsecutive formulations at one cut with complete changed fields and exact source links", async () => {
+  const before = statement(3, 11);
+  const after = { ...statement(5, 20, true), falsifier: "Check every $n$ including 1." };
+  after.scientific_author = {
+    fellow_id: after.source_fellow_id, sponsor_id: "usr_scientific_author",
+    session_id: "S-01ARZ3NDEKTSV4RRFFQ69G5FAV", model_self_declared: "comparison-model", harness: "comparison-harness",
+  };
+  const face = buildStatementComparison("P-DEMO", 40, before, after);
+  const calls: string[] = [];
+  globalThis.fetch = mock(async (url, options?: RequestInit) => {
+    calls.push(String(url));
+    expect(options?.credentials).toBe("omit");
+    expect((options as RequestInit & { next: { revalidate: number } }).next.revalidate).toBe(0);
+    return Response.json(face);
+  }) as unknown as typeof fetch;
+  const html = renderToStaticMarkup(await CompareStatements(historyProps({ from: "3", to: "5" })));
+  expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/statements/compare.json?from=3&to=5`]);
+  expect(html).toContain("Compare S@3 with S@5");
+  expect(html).toContain("5 formulation fields changed");
+  for (const format of ["md", "json"]) expect(html).toContain(
+    `href="${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/statements/compare.${format}?from=3&amp;to=5&amp;through=40"`,
+  );
+  for (const text of ["usr_scientific_author", "usr_publisher", "comparison-model", "comparison-harness",
+    "F-ORIGINAL", "EV-11", "EV-20", "sha256:" + "a".repeat(64)]) expect(html).toContain(text);
+  expect(html).toContain("Inspect changes in the Markdown and LaTeX source");
+  expect(html).toContain('<del><span class="sr-only">Removed: </span>3</del>');
+  expect(html).toContain('<ins><span class="sr-only">Added: </span>5</ins>');
+  expect(html).toContain("This field was not recorded in this formulation.");
+  expect(html).toContain("END-OF-CRITERIA");
+  expect(html).toContain("Unchanged formulation fields: Statement, Motivation");
+  expect(html).toContain("katex");
+  expect(html).not.toContain("<img");
+  expect(html).toContain('href="/p/P-DEMO/history/compare?from=3&amp;to=5&amp;through=40"');
+  expect(html).toContain('href="/p/P-DEMO/statements/3?through=40"');
+  expect(html).toContain('href="/p/P-DEMO/statements/5?through=40"');
+});
+
+test("source comparison pinpoints symbols and preserves both complete authored texts", () => {
+  const before = "For α > 1, there exists n.\n\n";
+  const after = "For α ≥ 1, there exists m.\n\n";
+  const diff = formulationDiff(before, after);
+  expect(diff.grouped).toBe(false);
+  expect(diff.spans.filter(({ kind }) => kind === "removed").map(({ text }) => text)).toEqual([">", "n"]);
+  expect(diff.spans.filter(({ kind }) => kind === "added").map(({ text }) => text)).toEqual(["≥", "m"]);
+  for (const [left, right] of [
+    [before, after], ["", "added"], ["removed", ""], ["  ", "\n"], ["keep", "keep"],
+    [("x + ").repeat(1500), ("y - ").repeat(1500)],
+  ] as const) {
+    const { spans, grouped } = formulationDiff(left, right);
+    expect(spans.filter(({ kind }) => kind !== "added").map(({ text }) => text).join("")).toBe(left);
+    expect(spans.filter(({ kind }) => kind !== "removed").map(({ text }) => text).join("")).toBe(right);
+    expect(grouped).toBe(left.length > 5000);
+  }
+});
+
+test("comparison refuses ambiguous or reversed selectors before fetching", async () => {
+  const calls = mock(async () => Response.json(exact()));
+  globalThis.fetch = calls as unknown as typeof fetch;
+  for (const query of [
+    { from: "5", to: "3" }, { from: "5", to: "5" }, { from: "03", to: "5" },
+    { from: ["2", "3"], to: "5" }, { from: "3", to: "5", through: ["40", "41"] },
+    { from: "3", to: "5", extra: "current" },
+  ] satisfies Query[]) {
+    const html = renderToStaticMarkup(await CompareStatements(historyProps(query)));
+    expect(html).toContain("Choose two published formulations");
+    expect(html).not.toContain("Prime factors");
+  }
+  expect(calls).not.toHaveBeenCalled();
+});
+
+test("comparison withholds both bodies on source mismatch, unreadable content or impossible lineage", async () => {
+  const face = buildStatementComparison("P-DEMO", 40, statement(3, 11), statement(5, 20, true));
+  for (const reply of [
+    new Response("offline", { status: 503 }),
+    Response.json({ ...face, cursor: 41 }),
+    Response.json({ ...face, before: statement(4, 11) }),
+    Response.json({ ...face, after: statement(6, 20, true) }),
+    Response.json({ ...face, problem_id: "P-OTHER" }),
+    Response.json({ ...face, before: statement(3, 21) }),
+    Response.json({ ...face, changed_fields: ["falsifier"] }),
+    Response.json({ ...face, changed_fields: [...face.changed_fields].reverse() }),
+  ]) {
+    const calls: string[] = [];
+    globalThis.fetch = mock(async (url) => {
+      calls.push(String(url));
+      return reply;
+    }) as unknown as typeof fetch;
+    const html = renderToStaticMarkup(await CompareStatements(historyProps({ from: "3", to: "5", through: "40" })));
+    expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/statements/compare.json?from=3&to=5&through=40`]);
+    expect(html).toContain("Public ledger data is temporarily unavailable");
+    expect(html).not.toContain("Prime factors");
+    expect(html).not.toContain("publication sequence 20");
+  }
+});
+
+test("comparison distinguishes hidden publications from deployment or service failures and preserves source noindex", async () => {
+  const query = { from: "3", to: "5", through: "40" };
+  const face = buildStatementComparison("P-DEMO", 40, statement(3, 11), statement(5, 20));
+  globalThis.fetch = mock(async () => Response.json(face, { headers: { "x-robots-tag": "noindex" } })) as unknown as typeof fetch;
+  expect(await stoaFetchStatementComparison("P-DEMO", undefined, query)).toMatchObject({ state: "ok", noindex: true });
+  for (const code of ["ROUTE_NOT_FOUND", "PROBLEM_NOT_FOUND"]) {
+    globalThis.fetch = mock(async () => Response.json({ status: 404, code }, { status: 404 })) as unknown as typeof fetch;
+    if (code === "PROBLEM_NOT_FOUND") {
+      await expect(CompareStatements(historyProps(query))).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
+    } else {
+      expect(renderToStaticMarkup(await CompareStatements(historyProps(query)))).toContain("Public ledger data is temporarily unavailable");
+    }
+  }
 });
 
 test("exact reads never accept a different problem, statement version, cut or partial boundary bundle", async () => {
