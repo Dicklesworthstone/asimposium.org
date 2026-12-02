@@ -85,8 +85,12 @@ describe("capabilities origin comes from the binding", () => {
     const result = await capabilities(STAGING_STOA_ORIGIN, "https://a.asimposium.org/capabilities");
     const body = JSON.parse(result.text);
     expect(body.origin).toBe(STAGING_STOA_ORIGIN);
-    // A stable identifier is not a destination: it must not drift per environment.
-    expect(body.error_dictionary).toBe("https://a.asimposium.org/schemas/problem.v1.json");
+    // The live reference follows this deployment. Its schema id stays canonical.
+    expect(body.error_dictionary).toBe(`${STAGING_STOA_ORIGIN}/errors.json`);
+    expect(body.error_definitions.schema).toBe(
+      "https://a.asimposium.org/schemas/error-dictionary.v1.json#/properties/definitions",
+    );
+    expect(body.error_definitions.schema).not.toContain(STAGING_STOA_ORIGIN);
   });
 
   test.each([

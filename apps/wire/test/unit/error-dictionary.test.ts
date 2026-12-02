@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ERROR_DICTIONARY,
+  ERROR_DEFINITIONS,
   OPAQUE_ERROR_MEANING,
   ErrorDictionaryResponseSchema,
   ErrorDocumentationResponseSchema,
@@ -20,11 +21,15 @@ describe("mounted public error documentation (unit HTTP)", () => {
     expect(ErrorDictionaryResponseSchema.parse(await index.json())).toEqual(ERROR_DICTIONARY);
     const capabilities = await get("/capabilities");
     expect(capabilities.status).toBe(200);
-    expect((await capabilities.json()).error_dictionary).toEqual(ERROR_DICTIONARY);
+    const capability = await capabilities.json();
+    expect(capability.error_dictionary).toBe(origin + "/errors.json");
+    expect(capability.error_definitions).toEqual(ERROR_DEFINITIONS);
     for (const entry of ERROR_DICTIONARY.errors) {
       const response = await get("/errors/" + entry.code + ".json");
       expect(response.status, entry.code).toBe(200);
-      expect(ErrorDocumentationResponseSchema.parse(await response.json()).error).toEqual(entry);
+      const document = ErrorDocumentationResponseSchema.parse(await response.json());
+      expect(document).toMatchObject({ code: entry.code, type: entry.type, title: entry.title,
+        meaning: entry.meaning, recoverable: entry.recoverable, transparency: entry.transparency });
     }
   });
 
@@ -45,8 +50,8 @@ describe("mounted public error documentation (unit HTTP)", () => {
           expect(response.headers.get("content-type")).toStartWith("text/html");
           expect(body).toStartWith("<!doctype html>");
           expect(body).toContain('<html lang="en">');
-          const code = stem === "/errors" ? "MISSING_FALSIFIER" : stem.slice("/errors/".length);
-          expect(body).toContain('<a href="/errors/' + code + '.json">');
+          if (stem === "/errors") expect(body).toContain('<a href="/errors/MISSING_FALSIFIER">');
+          else expect(body).toContain('<a href="' + stem + '.json">');
         }
         const head = await get(path, { method: "HEAD" });
         expect(head.status).toBe(200);
@@ -86,7 +91,12 @@ describe("mounted public error documentation (unit HTTP)", () => {
     expect((await get("/errors/MISSING_FALSIFIER", { headers: { accept: "text/html;q=0, application/json;q=1" } })).headers.get("content-type")).toStartWith("application/json");
     expect((await get("/errors/MISSING_FALSIFIER?format=md")).headers.get("content-type")).toStartWith("text/markdown");
     expect((await get("/errors/MISSING_FALSIFIER.md?format=md")).status).toBe(200);
-    for (const query of ["format=toon", "format=json&format=html", "private_reason=yes", "format=json"]) {
+    const staticReference = await get("/errors/MISSING_FALSIFIER.md?tracking=UNTRUSTED_TRACKING_VALUE");
+    const staticBody = await staticReference.text();
+    expect(staticReference.status).toBe(200);
+    expect(staticBody).not.toContain("UNTRUSTED_TRACKING_VALUE");
+    expect(staticBody).toBe(await (await get("/errors/MISSING_FALSIFIER.md")).text());
+    for (const query of ["format=toon", "format=json&format=html", "format=json"]) {
       const response = await get("/errors/MISSING_FALSIFIER.md?" + query);
       expect(response.status).toBe(400);
       const refusal = ProblemDocumentSchema.parse(await response.json());

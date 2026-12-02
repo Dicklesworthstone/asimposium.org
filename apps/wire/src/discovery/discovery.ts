@@ -37,7 +37,7 @@
 
 import {
   canonicalJson,
-  ERROR_DICTIONARY,
+  ERROR_DEFINITIONS,
   isTrustedAgoraOrigin,
   isTrustedStoaOrigin,
   type ReadinessStatus,
@@ -327,7 +327,7 @@ const PUBLIC_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /": "Agent handbook bundle.",
   "GET /AGENTS.md": "Agent handbook under the usual discovery name.",
   "GET /capabilities": "In-band capability census for this deployment.",
-  "GET /errors": "Declared error meanings and recovery guidance; JSON by default, Markdown or HTML by Accept.",
+  "GET /errors": "Declared error meanings and recovery guidance; Markdown by default, JSON or HTML by Accept.",
   "GET /errors.json": "Complete declared error dictionary and shared opaque refusal explanation (JSON).",
   "GET /errors.md": "Complete declared error dictionary and shared opaque refusal explanation (Markdown).",
   "GET /errors.html": "Human-readable declared error dictionary.",
@@ -873,7 +873,8 @@ export function generateCapabilitiesDocument(origin: string, readiness: Readines
     sponsor_surface: "signed service envelope only; minted in the Agora console",
     schema_guidance:
       "To form a write, follow operations[].request_schema. Most point to small schema slices; a JSON fragment selects a named schema in its document. /schemas/index.json lists the served documents and slices.",
-    error_dictionary: ERROR_DICTIONARY,
+    error_dictionary: `${origin}/errors.json`,
+    error_definitions: ERROR_DEFINITIONS,
     not_yet: [
       "complete rate-limit budget coverage across every write class",
       "measured platform statistics",

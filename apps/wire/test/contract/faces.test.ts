@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
-  ERROR_DICTIONARY,
+  ERROR_DEFINITIONS,
   ProblemDocumentSchema,
   ProblemFaceResponseSchema,
   ProblemGovernanceEventSchema,
@@ -674,11 +674,13 @@ describe("face wire format", () => {
       origin: string;
       operations: { method: string; path: string; auth: string }[];
       sponsor_surface: string;
-      error_dictionary: unknown;
+      error_dictionary: string;
+      error_definitions: unknown;
       not_yet: string[];
       readiness: unknown;
     };
     expect(Object.keys(served).sort()).toEqual([
+      "error_definitions",
       "error_dictionary",
       "not_yet",
       "operations",
@@ -710,7 +712,17 @@ describe("face wire format", () => {
     // direction-neutral; `sponsor_writes` would name only half of what it
     // summarizes. The exact key list above reds if the old name returns.
     expect(body.sponsor_surface).toBe("signed service envelope only; minted in the Agora console");
-    expect(body.error_dictionary).toEqual(ERROR_DICTIONARY);
+    expect(body.error_dictionary).toBe("https://a.asimposium.org/errors.json");
+    expect(body.error_definitions).toEqual(ERROR_DEFINITIONS);
+    const errorReference = await callWorker(new URL(body.error_dictionary).pathname, {});
+    expect(errorReference.status).toBe(200);
+    expect(JSON.parse(errorReference.bodyText)).toMatchObject({
+      version: "1",
+      errors: expect.arrayContaining([
+        expect.objectContaining({ code: "MISSING_FALSIFIER", transparency: "contract" }),
+        expect.objectContaining({ code: "UNAUTHORIZED", transparency: "opaque" }),
+      ]),
+    });
     const schemaReads = listPublicSchemas().map((document) => document.served_at);
     expect([...body.reads].sort()).toEqual(
       [
@@ -783,6 +795,10 @@ describe("face wire format", () => {
         "/p/{id}/formal.md",
         "/p/{id}/full.md",
         "/p/{id}/statements",
+        "/p/{id}/statements/compare",
+        "/p/{id}/statements/compare.html",
+        "/p/{id}/statements/compare.json",
+        "/p/{id}/statements/compare.md",
         "/p/{id}/statements/{reference}",
         "/p/{id}/reviews/{target}",
         "/p/{id}/relations/{target}",

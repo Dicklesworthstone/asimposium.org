@@ -42,7 +42,8 @@ export {
   renderErrorDictionaryMarkdown,
   renderErrorDocumentationHtml,
   renderErrorDocumentationMarkdown,
-} from "./error-dictionary.ts";
+} from "./error-documentation.ts";
+export { renderErrorReferenceDocument } from "./error-dictionary.ts";
 export {
   HONORS_RECORD_DESCRIPTION,
   HONORS_RECORD_TITLE,

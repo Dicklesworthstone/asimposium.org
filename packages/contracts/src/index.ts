@@ -837,9 +837,12 @@ export {
   StaleRouteStateSchema,
 } from "./problem.ts";
 export {
-  ERROR_DICTIONARY,
+  ERROR_DEFINITIONS,
   ERROR_DICTIONARY_SCHEMA_ID,
   ERROR_RECOVERY_GUIDANCE,
+  ERROR_REFERENCE_SCOPE,
+  ERROR_SPECIMEN_NOTICE,
+  OPAQUE_ERROR_CODES,
   OPAQUE_ERROR_MEANING,
   ErrorDictionaryContractsSchema,
   type ErrorDictionaryEntry,
@@ -850,9 +853,17 @@ export {
   type ErrorDocumentationResponse,
   ErrorDocumentationResponseSchema,
   ErrorDocumentationTargetSchema,
-  errorDocumentation,
+  ErrorDefinitionsSchema,
   generateErrorDictionarySchema,
 } from "./error-dictionary.ts";
+export {
+  ERROR_DICTIONARY,
+  errorDictionary,
+  errorDocumentation,
+  type ErrorDictionary,
+  type ErrorDocumentation,
+  type ErrorDocumentationCode,
+} from "./error-documentation.ts";
 export {
   PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS,
   PROBLEM_HIDE_AUTH_WINDOW_SECONDS,

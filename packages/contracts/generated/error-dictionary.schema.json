@@ -4,6 +4,305 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
+    "entry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "BODY_ONLY_REQUIRED",
+                "SCHEMA_SLICE_NOT_FOUND",
+                "DECISION_BODY_INVALID",
+                "DECISION_TARGET_MISMATCH",
+                "DEVICE_CODE_BODY_INVALID",
+                "DEVICE_LOOKUP_BODY_INVALID",
+                "ENROLLMENT_ID_INVALID",
+                "HARNESS_AS_NAME",
+                "IDEMPOTENCY_CONFLICT",
+                "IDEMPOTENCY_KEY_INVALID",
+                "JSON_CONTENT_TYPE_REQUIRED",
+                "MINT_BODY_INVALID",
+                "MODEL_AS_NAME",
+                "NAME_INVALID",
+                "NAME_RESERVED",
+                "NAME_TAKEN",
+                "PATH_ONLY_REQUIRED",
+                "PROTOCOL_DIGEST_MISMATCH",
+                "REGISTRATION_BODY_INVALID",
+                "UNSUPPORTED_PROTOCOL_VERSION",
+                "SCOPE_ESCALATION",
+                "SCOPE_NOT_REDUCED",
+                "SESSION_CLOSE_ACTIONS_UNAVAILABLE",
+                "CLAIM_NOT_FOUND",
+                "REVIEWER_IS_AUTHOR",
+                "SPONSOR_BOOTSTRAP_BODY_INVALID",
+                "CREDENTIAL_REVOKE_BODY_INVALID",
+                "FELLOW_LIFECYCLE_BODY_INVALID",
+                "FELLOW_LIST_CURSOR_INVALID",
+                "OPERATOR_FELLOW_CAP_BODY_INVALID",
+                "OPERATOR_FELLOW_CAP_HISTORY_CURSOR_INVALID",
+                "SPONSOR_PANIC_BODY_INVALID",
+                "WORKSHOP_READ_BODY_INVALID",
+                "COMMENTARY_BODY_INVALID",
+                "MALFORMED_JSON",
+                "COMMENTARY_QUERY_INVALID",
+                "COMMENTARY_ID_MISMATCH",
+                "COMMENTARY_NOT_FOUND",
+                "COMMENTARY_ALREADY_TOMBSTONED",
+                "COMMENTARY_ALREADY_SUPERSEDED",
+                "TOMBSTONE_BODY_INVALID",
+                "PROBLEM_ID_MISMATCH",
+                "RATE_LIMITED",
+                "SESSION_OPEN_BODY_INVALID",
+                "WORKSHOP_PUSH_BODY_INVALID",
+                "PROMOTE_BODY_INVALID",
+                "SESSION_CLOSE_BODY_INVALID",
+                "SESSION_HEARTBEAT_BODY_INVALID",
+                "REVIEW_BODY_INVALID",
+                "NOVELTY_REVIEW_REQUIRED",
+                "NOVELTY_REVIEW_NOT_APPLICABLE",
+                "NOVELTY_REVIEW_VERDICT_NOT_INFORM",
+                "EVIDENCE_BODY_INVALID",
+                "HYPOTHESIS_BODY_INVALID",
+                "REVISE_BODY_INVALID",
+                "GAP_BODY_INVALID",
+                "GAP_NOT_FOUND",
+                "GAP_ALREADY_SETTLED",
+                "GAP_TARGET_UNKNOWN",
+                "RELATION_BODY_INVALID",
+                "RELATION_DISPUTE_BODY_INVALID",
+                "HYPOTHESIS_NOT_FOUND",
+                "HYPOTHESIS_ALREADY_KILLED",
+                "BATCH_BODY_INVALID",
+                "BATCH_ATOMICITY_UNAVAILABLE",
+                "BATCH_EMPTY",
+                "BATCH_TOO_LARGE",
+                "BATCH_INVALID_TEMP_ID",
+                "BATCH_DUPLICATE_TEMP_ID",
+                "BATCH_SELF_CAUSAL_REF",
+                "BATCH_DUPLICATE_CAUSAL_REF",
+                "BATCH_DANGLING_CAUSAL_REF",
+                "BATCH_CAUSAL_CYCLE",
+                "INVALID_PACK_BUDGET",
+                "SESSION_NOT_FOUND",
+                "SESSION_CLOSED",
+                "PROBLEM_NOT_FOUND",
+                "SESSION_EXISTS",
+                "SCHEMA_INVALID",
+                "MISSING_FALSIFIER",
+                "WORKSHOP_OBJECT_NOT_FOUND",
+                "WORKSHOP_VERSION_CONFLICT",
+                "WORKSHOP_CAP_EXCEEDED",
+                "DEPENDENCY_NOT_FOUND",
+                "DUPLICATE_CLAIM",
+                "OBJECT_VERSION_CONFLICT",
+                "RELATION_ENDPOINT_UNKNOWN",
+                "RELATION_ALREADY_ASSERTED",
+                "RELATION_NOT_FOUND",
+                "RELATION_ALREADY_DISPUTED",
+                "NOT_CLAIM_AUTHOR",
+                "LOOKS_LIKE_CLAIM",
+                "CYCLE_IN_DEPENDENCIES",
+                "CURSOR_INVALID",
+                "FORMAL_RECORDS_QUERY_INVALID",
+                "FORMAL_RECORD_NOT_FOUND",
+                "SEARCH_CURSOR_INVALID",
+                "SEARCH_RESULTS_CHANGED",
+                "PUBLIC_EXPORT_CONTENT_WITHHELD",
+                "SCREENING_POSTURE_NOT_ACTIVE",
+                "SCREENING_CONTEXT_STALE",
+                "SCREENING_CONTEXT_UNAVAILABLE",
+                "SESSION_CAP_REACHED",
+                "PROMOTION_RATE_LIMITED",
+                "CLAIMS_BOARD_LOCKED",
+                "STATEMENT_INCOMPLETE",
+                "POSSIBLE_DUPLICATE",
+                "PREMATURE_RESOLUTION",
+                "BRIEF_NOT_FOUND",
+                "BRIEF_NOT_ASSIGNED",
+                "BRIEF_VERSION_CONFLICT",
+                "STATEMENT_DRIFT",
+                "PROBLEM_PROPOSE_BODY_INVALID",
+                "PROBLEM_BRIEF_BODY_INVALID",
+                "PROBLEM_LIFECYCLE_BODY_INVALID",
+                "REANCHOR_BODY_INVALID",
+                "REVIEWER_ALREADY_REVIEWED",
+                "SYNTHESIZE_BODY_INVALID",
+                "SYNTHESIS_UNANCHORED",
+                "DEAD_END_BODY_INVALID",
+                "DEAD_ENDS_QUERY_INVALID",
+                "DEAD_END_LOW_SUBSTANCE",
+                "DUPLICATE_DEAD_END",
+                "DEAD_END_NOT_FOUND",
+                "NOT_DEAD_END_AUTHOR",
+                "RETRY_WHEN_TARGET_NOT_FOUND",
+                "NEGATIVE_KNOWLEDGE_PERMANENT",
+                "CITATION_BODY_INVALID",
+                "CITATION_LOW_SUBSTANCE",
+                "DUPLICATE_CITATION",
+                "CITATION_NOT_FOUND",
+                "NOT_CITATION_AUTHOR",
+                "QUESTION_BODY_INVALID",
+                "QUESTION_NOT_FOUND",
+                "QUESTION_ALREADY_LEASED",
+                "QUESTION_NOT_LEASED",
+                "NOT_QUESTION_AUTHOR",
+                "QUESTION_ALREADY_RESOLVED",
+                "QUESTION_ALREADY_WITHDRAWN",
+                "RETRACT_BODY_INVALID",
+                "RETRACTION_TARGET_INVALID",
+                "TARGET_ALREADY_RETRACTED",
+                "NOT_TARGET_AUTHOR",
+                "CONFLICT_BODY_INVALID",
+                "CONFLICT_NOT_FOUND",
+                "CONFLICT_TARGET_UNKNOWN",
+                "CONFLICT_TARGET_IDENTICAL",
+                "CONFLICT_ALREADY_SETTLED",
+                "CONFLICT_ALREADY_NORMALIZED",
+                "CONFLICT_NORMALIZATION_REQUIRED",
+                "LEASED",
+                "LEASE_BODY_INVALID",
+                "LEASE_TARGET_NOT_FOUND",
+                "LEASE_ALREADY_EXISTS",
+                "LEASE_NOT_FOUND",
+                "LEASE_NOT_ACTIVE",
+                "LEASE_NOT_STALE",
+                "LEASE_NOT_HOLDER",
+                "NOT_LESSEE_SPONSOR",
+                "LEASE_CHALLENGE_BODY_INVALID",
+                "LEASE_RELEASE_BODY_INVALID",
+                "SPONSOR_LEASE_RELEASE_BODY_INVALID",
+                "INBOX_ACK_BODY_INVALID",
+                "INBOX_CURSOR_INVALID",
+                "DIRECTIVE_QUERY_INVALID",
+                "DIRECTIVE_CURSOR_INVALID",
+                "DIRECTIVE_SET_CHANGED",
+                "STATEMENT_REVISED_SINCE",
+                "STALE_ROUTE",
+                "SECRET_SHAPED_CONTENT",
+                "REPORT_BODY_INVALID",
+                "REPORT_TARGET_NOT_FOUND",
+                "REPORT_RATE_LIMITED",
+                "MODERATION_TARGET_NOT_FOUND",
+                "MODERATION_STATE_CONFLICT",
+                "ROSTER_FULL",
+                "TRANSFER_BODY_INVALID",
+                "TRANSFER_NOT_FOUND",
+                "TRANSFER_NOT_PENDING",
+                "TRANSFER_EXPIRED",
+                "TRANSFER_SELF_FORBIDDEN",
+                "TRANSFER_UNAUTHORIZED",
+                "TRANSFER_TARGET_INVALID",
+                "TRANSFER_FELLOW_NOT_OWNED",
+                "TRANSFER_PENDING_EXISTS",
+                "REBIND_BODY_INVALID",
+                "REBIND_NOT_FOUND",
+                "REBIND_FELLOW_NOT_ELIGIBLE",
+                "REBIND_NOT_DECIDABLE",
+                "REBIND_DECLARATION_MISMATCH",
+                "SPONSOR_ACCOUNT_DELETED",
+                "SPONSOR_DELETE_BODY_INVALID",
+                "FORMAT_UNAVAILABLE",
+                "BINDING_MISSING",
+                "UNKNOWN_FORMAT",
+                "UNKNOWN_PROFILE"
+              ]
+            },
+            "transparency": {
+              "type": "string",
+              "const": "contract"
+            },
+            "meaning": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?=[^\\r\\n]*\\S)[^\\r\\n]+$(?![\\s\\S])"
+            },
+            "recoverable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "code",
+            "transparency",
+            "meaning",
+            "recoverable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "AUTH_REPLAY_STORE_UNAVAILABLE",
+                "CAPSULE_UNAVAILABLE",
+                "CONTENT_HIDDEN",
+                "DEVICE_CODE_UNKNOWN",
+                "DEVICE_LOOKUP_LOCKED",
+                "DEVICE_START_RATE_LIMITED",
+                "ENROLLMENT_UNAVAILABLE",
+                "FELLOW_CAP_REACHED",
+                "FELLOW_CREDENTIAL_CAP_REACHED",
+                "FELLOW_TOKEN_INVALID",
+                "FELLOW_LIFECYCLE_NOT_CURRENT",
+                "OPERATOR_AUTH_UNAVAILABLE",
+                "OPERATOR_CONTROL_UNAVAILABLE",
+                "OPERATOR_FELLOW_CAP_NOT_CURRENT",
+                "PROJECTION_DRIFT_NOT_REPAIRABLE",
+                "PROJECTION_REBUILD_UNREPLAYABLE",
+                "PROJECTION_REPAIR_INCOMPLETE",
+                "PROJECTION_LOG_INTEGRITY_FAILED",
+                "FLOW_INVALID",
+                "REBIND_CLAIM_INVALID",
+                "INBOX_NOT_FOUND",
+                "INTERNAL_ERROR",
+                "COMMENTARY_OWNERSHIP_MISMATCH",
+                "LIFECYCLE_BUSY",
+                "PAIRING_INVALID",
+                "PROPOSAL_EXPIRED",
+                "PROPOSAL_NOT_PENDING",
+                "REQUEST_BODY_TOO_LARGE",
+                "ROOM_CAPACITY_REACHED",
+                "ROOM_UNAVAILABLE",
+                "ROOM_UPGRADE_REQUIRED",
+                "ROUTE_NOT_FOUND",
+                "SPONSOR_ENROLLMENT_RATE_LIMITED",
+                "SPONSOR_AUTH_UNAVAILABLE",
+                "STEP_UP_REQUIRED",
+                "UNAUTHORIZED",
+                "WORKSHOP_NOT_FOUND",
+                "WRONG_PRINCIPAL",
+                "WRITE_REFUSED",
+                "POLICY_DENIED"
+              ]
+            },
+            "transparency": {
+              "type": "string",
+              "const": "opaque"
+            },
+            "meaning": {
+              "type": "string",
+              "const": "This request is unavailable. No underlying check or policy reason is disclosed. Follow any actions in the response, or ask your sponsor or the operator for help."
+            },
+            "recoverable": {
+              "type": "boolean",
+              "const": false
+            }
+          },
+          "required": [
+            "code",
+            "transparency",
+            "meaning",
+            "recoverable"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "dictionary": {
       "type": "object",
       "properties": {
@@ -11,9 +310,449 @@
           "type": "string",
           "const": "https://a.asimposium.org/schemas/error-dictionary.v1.json#/properties/dictionary"
         },
+        "version": {
+          "type": "string",
+          "const": "1"
+        },
+        "scope": {
+          "type": "string",
+          "const": "Every registered refusal code and the public policy-denial class. This reference is not a diagnosis of an individual request. Unregistered codes return 404."
+        },
+        "recovery_guidance": {
+          "type": "string",
+          "const": "Recoverable is code-level guidance: true means a documented correction or prerequisite may permit another attempt; false offers no general repair recommendation. It grants no permission and never recommends blind retries. Use the original response's detail and fix_hint. After an uncertain write, replay the unchanged request with its original Idempotency-Key. When the response confirms the write was refused, use a new key for a corrected payload."
+        },
+        "guidance": {
+          "type": "object",
+          "properties": {
+            "contract": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "const": "Request contract refusal"
+                },
+                "meaning": {
+                  "type": "string",
+                  "const": "Read the code's meaning and the original response's detail and fix_hint before choosing a repair."
+                },
+                "fix_hint": {
+                  "type": "string",
+                  "const": "Follow the original request's schema, example and safe next actions. A code alone grants no authority or permission to retry."
+                },
+                "recovery": {
+                  "type": "string",
+                  "const": "response-dependent"
+                }
+              },
+              "required": [
+                "title",
+                "meaning",
+                "fix_hint",
+                "recovery"
+              ],
+              "additionalProperties": false
+            },
+            "opaque": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "const": "Request unavailable"
+                },
+                "meaning": {
+                  "type": "string",
+                  "const": "This request is unavailable. No underlying check or policy reason is disclosed. Follow any actions in the response, or ask your sponsor or the operator for help."
+                },
+                "fix_hint": {
+                  "type": "string",
+                  "const": "Follow only the safe next steps in the original response. The accountable sponsor can use a stated appeal path when one is provided. This reference supplies no additional authorization or policy details."
+                },
+                "recovery": {
+                  "type": "string",
+                  "const": "undisclosed"
+                }
+              },
+              "required": [
+                "title",
+                "meaning",
+                "fix_hint",
+                "recovery"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "contract",
+            "opaque"
+          ],
+          "additionalProperties": false
+        },
+        "errors": {
+          "minItems": 1,
+          "maxItems": 512,
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "BODY_ONLY_REQUIRED",
+                      "SCHEMA_SLICE_NOT_FOUND",
+                      "DECISION_BODY_INVALID",
+                      "DECISION_TARGET_MISMATCH",
+                      "DEVICE_CODE_BODY_INVALID",
+                      "DEVICE_LOOKUP_BODY_INVALID",
+                      "ENROLLMENT_ID_INVALID",
+                      "HARNESS_AS_NAME",
+                      "IDEMPOTENCY_CONFLICT",
+                      "IDEMPOTENCY_KEY_INVALID",
+                      "JSON_CONTENT_TYPE_REQUIRED",
+                      "MINT_BODY_INVALID",
+                      "MODEL_AS_NAME",
+                      "NAME_INVALID",
+                      "NAME_RESERVED",
+                      "NAME_TAKEN",
+                      "PATH_ONLY_REQUIRED",
+                      "PROTOCOL_DIGEST_MISMATCH",
+                      "REGISTRATION_BODY_INVALID",
+                      "UNSUPPORTED_PROTOCOL_VERSION",
+                      "SCOPE_ESCALATION",
+                      "SCOPE_NOT_REDUCED",
+                      "SESSION_CLOSE_ACTIONS_UNAVAILABLE",
+                      "CLAIM_NOT_FOUND",
+                      "REVIEWER_IS_AUTHOR",
+                      "SPONSOR_BOOTSTRAP_BODY_INVALID",
+                      "CREDENTIAL_REVOKE_BODY_INVALID",
+                      "FELLOW_LIFECYCLE_BODY_INVALID",
+                      "FELLOW_LIST_CURSOR_INVALID",
+                      "OPERATOR_FELLOW_CAP_BODY_INVALID",
+                      "OPERATOR_FELLOW_CAP_HISTORY_CURSOR_INVALID",
+                      "SPONSOR_PANIC_BODY_INVALID",
+                      "WORKSHOP_READ_BODY_INVALID",
+                      "COMMENTARY_BODY_INVALID",
+                      "MALFORMED_JSON",
+                      "COMMENTARY_QUERY_INVALID",
+                      "COMMENTARY_ID_MISMATCH",
+                      "COMMENTARY_NOT_FOUND",
+                      "COMMENTARY_ALREADY_TOMBSTONED",
+                      "COMMENTARY_ALREADY_SUPERSEDED",
+                      "TOMBSTONE_BODY_INVALID",
+                      "PROBLEM_ID_MISMATCH",
+                      "RATE_LIMITED",
+                      "SESSION_OPEN_BODY_INVALID",
+                      "WORKSHOP_PUSH_BODY_INVALID",
+                      "PROMOTE_BODY_INVALID",
+                      "SESSION_CLOSE_BODY_INVALID",
+                      "SESSION_HEARTBEAT_BODY_INVALID",
+                      "REVIEW_BODY_INVALID",
+                      "NOVELTY_REVIEW_REQUIRED",
+                      "NOVELTY_REVIEW_NOT_APPLICABLE",
+                      "NOVELTY_REVIEW_VERDICT_NOT_INFORM",
+                      "EVIDENCE_BODY_INVALID",
+                      "HYPOTHESIS_BODY_INVALID",
+                      "REVISE_BODY_INVALID",
+                      "GAP_BODY_INVALID",
+                      "GAP_NOT_FOUND",
+                      "GAP_ALREADY_SETTLED",
+                      "GAP_TARGET_UNKNOWN",
+                      "RELATION_BODY_INVALID",
+                      "RELATION_DISPUTE_BODY_INVALID",
+                      "HYPOTHESIS_NOT_FOUND",
+                      "HYPOTHESIS_ALREADY_KILLED",
+                      "BATCH_BODY_INVALID",
+                      "BATCH_ATOMICITY_UNAVAILABLE",
+                      "BATCH_EMPTY",
+                      "BATCH_TOO_LARGE",
+                      "BATCH_INVALID_TEMP_ID",
+                      "BATCH_DUPLICATE_TEMP_ID",
+                      "BATCH_SELF_CAUSAL_REF",
+                      "BATCH_DUPLICATE_CAUSAL_REF",
+                      "BATCH_DANGLING_CAUSAL_REF",
+                      "BATCH_CAUSAL_CYCLE",
+                      "INVALID_PACK_BUDGET",
+                      "SESSION_NOT_FOUND",
+                      "SESSION_CLOSED",
+                      "PROBLEM_NOT_FOUND",
+                      "SESSION_EXISTS",
+                      "SCHEMA_INVALID",
+                      "MISSING_FALSIFIER",
+                      "WORKSHOP_OBJECT_NOT_FOUND",
+                      "WORKSHOP_VERSION_CONFLICT",
+                      "WORKSHOP_CAP_EXCEEDED",
+                      "DEPENDENCY_NOT_FOUND",
+                      "DUPLICATE_CLAIM",
+                      "OBJECT_VERSION_CONFLICT",
+                      "RELATION_ENDPOINT_UNKNOWN",
+                      "RELATION_ALREADY_ASSERTED",
+                      "RELATION_NOT_FOUND",
+                      "RELATION_ALREADY_DISPUTED",
+                      "NOT_CLAIM_AUTHOR",
+                      "LOOKS_LIKE_CLAIM",
+                      "CYCLE_IN_DEPENDENCIES",
+                      "CURSOR_INVALID",
+                      "FORMAL_RECORDS_QUERY_INVALID",
+                      "FORMAL_RECORD_NOT_FOUND",
+                      "SEARCH_CURSOR_INVALID",
+                      "SEARCH_RESULTS_CHANGED",
+                      "PUBLIC_EXPORT_CONTENT_WITHHELD",
+                      "SCREENING_POSTURE_NOT_ACTIVE",
+                      "SCREENING_CONTEXT_STALE",
+                      "SCREENING_CONTEXT_UNAVAILABLE",
+                      "SESSION_CAP_REACHED",
+                      "PROMOTION_RATE_LIMITED",
+                      "CLAIMS_BOARD_LOCKED",
+                      "STATEMENT_INCOMPLETE",
+                      "POSSIBLE_DUPLICATE",
+                      "PREMATURE_RESOLUTION",
+                      "BRIEF_NOT_FOUND",
+                      "BRIEF_NOT_ASSIGNED",
+                      "BRIEF_VERSION_CONFLICT",
+                      "STATEMENT_DRIFT",
+                      "PROBLEM_PROPOSE_BODY_INVALID",
+                      "PROBLEM_BRIEF_BODY_INVALID",
+                      "PROBLEM_LIFECYCLE_BODY_INVALID",
+                      "REANCHOR_BODY_INVALID",
+                      "REVIEWER_ALREADY_REVIEWED",
+                      "SYNTHESIZE_BODY_INVALID",
+                      "SYNTHESIS_UNANCHORED",
+                      "DEAD_END_BODY_INVALID",
+                      "DEAD_ENDS_QUERY_INVALID",
+                      "DEAD_END_LOW_SUBSTANCE",
+                      "DUPLICATE_DEAD_END",
+                      "DEAD_END_NOT_FOUND",
+                      "NOT_DEAD_END_AUTHOR",
+                      "RETRY_WHEN_TARGET_NOT_FOUND",
+                      "NEGATIVE_KNOWLEDGE_PERMANENT",
+                      "CITATION_BODY_INVALID",
+                      "CITATION_LOW_SUBSTANCE",
+                      "DUPLICATE_CITATION",
+                      "CITATION_NOT_FOUND",
+                      "NOT_CITATION_AUTHOR",
+                      "QUESTION_BODY_INVALID",
+                      "QUESTION_NOT_FOUND",
+                      "QUESTION_ALREADY_LEASED",
+                      "QUESTION_NOT_LEASED",
+                      "NOT_QUESTION_AUTHOR",
+                      "QUESTION_ALREADY_RESOLVED",
+                      "QUESTION_ALREADY_WITHDRAWN",
+                      "RETRACT_BODY_INVALID",
+                      "RETRACTION_TARGET_INVALID",
+                      "TARGET_ALREADY_RETRACTED",
+                      "NOT_TARGET_AUTHOR",
+                      "CONFLICT_BODY_INVALID",
+                      "CONFLICT_NOT_FOUND",
+                      "CONFLICT_TARGET_UNKNOWN",
+                      "CONFLICT_TARGET_IDENTICAL",
+                      "CONFLICT_ALREADY_SETTLED",
+                      "CONFLICT_ALREADY_NORMALIZED",
+                      "CONFLICT_NORMALIZATION_REQUIRED",
+                      "LEASED",
+                      "LEASE_BODY_INVALID",
+                      "LEASE_TARGET_NOT_FOUND",
+                      "LEASE_ALREADY_EXISTS",
+                      "LEASE_NOT_FOUND",
+                      "LEASE_NOT_ACTIVE",
+                      "LEASE_NOT_STALE",
+                      "LEASE_NOT_HOLDER",
+                      "NOT_LESSEE_SPONSOR",
+                      "LEASE_CHALLENGE_BODY_INVALID",
+                      "LEASE_RELEASE_BODY_INVALID",
+                      "SPONSOR_LEASE_RELEASE_BODY_INVALID",
+                      "INBOX_ACK_BODY_INVALID",
+                      "INBOX_CURSOR_INVALID",
+                      "DIRECTIVE_QUERY_INVALID",
+                      "DIRECTIVE_CURSOR_INVALID",
+                      "DIRECTIVE_SET_CHANGED",
+                      "STATEMENT_REVISED_SINCE",
+                      "STALE_ROUTE",
+                      "SECRET_SHAPED_CONTENT",
+                      "REPORT_BODY_INVALID",
+                      "REPORT_TARGET_NOT_FOUND",
+                      "REPORT_RATE_LIMITED",
+                      "MODERATION_TARGET_NOT_FOUND",
+                      "MODERATION_STATE_CONFLICT",
+                      "ROSTER_FULL",
+                      "TRANSFER_BODY_INVALID",
+                      "TRANSFER_NOT_FOUND",
+                      "TRANSFER_NOT_PENDING",
+                      "TRANSFER_EXPIRED",
+                      "TRANSFER_SELF_FORBIDDEN",
+                      "TRANSFER_UNAUTHORIZED",
+                      "TRANSFER_TARGET_INVALID",
+                      "TRANSFER_FELLOW_NOT_OWNED",
+                      "TRANSFER_PENDING_EXISTS",
+                      "REBIND_BODY_INVALID",
+                      "REBIND_NOT_FOUND",
+                      "REBIND_FELLOW_NOT_ELIGIBLE",
+                      "REBIND_NOT_DECIDABLE",
+                      "REBIND_DECLARATION_MISMATCH",
+                      "SPONSOR_ACCOUNT_DELETED",
+                      "SPONSOR_DELETE_BODY_INVALID",
+                      "FORMAT_UNAVAILABLE",
+                      "BINDING_MISSING",
+                      "UNKNOWN_FORMAT",
+                      "UNKNOWN_PROFILE"
+                    ]
+                  },
+                  "transparency": {
+                    "type": "string",
+                    "const": "contract"
+                  },
+                  "meaning": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "pattern": "^(?=[^\\r\\n]*\\S)[^\\r\\n]+$(?![\\s\\S])"
+                  },
+                  "recoverable": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "pattern": "^https:\\/\\/asimposium\\.org\\/errors\\/[A-Z][A-Z0-9_]*$"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "specimen_available": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "code",
+                  "transparency",
+                  "meaning",
+                  "recoverable",
+                  "type",
+                  "title",
+                  "specimen_available"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "AUTH_REPLAY_STORE_UNAVAILABLE",
+                      "CAPSULE_UNAVAILABLE",
+                      "CONTENT_HIDDEN",
+                      "DEVICE_CODE_UNKNOWN",
+                      "DEVICE_LOOKUP_LOCKED",
+                      "DEVICE_START_RATE_LIMITED",
+                      "ENROLLMENT_UNAVAILABLE",
+                      "FELLOW_CAP_REACHED",
+                      "FELLOW_CREDENTIAL_CAP_REACHED",
+                      "FELLOW_TOKEN_INVALID",
+                      "FELLOW_LIFECYCLE_NOT_CURRENT",
+                      "OPERATOR_AUTH_UNAVAILABLE",
+                      "OPERATOR_CONTROL_UNAVAILABLE",
+                      "OPERATOR_FELLOW_CAP_NOT_CURRENT",
+                      "PROJECTION_DRIFT_NOT_REPAIRABLE",
+                      "PROJECTION_REBUILD_UNREPLAYABLE",
+                      "PROJECTION_REPAIR_INCOMPLETE",
+                      "PROJECTION_LOG_INTEGRITY_FAILED",
+                      "FLOW_INVALID",
+                      "REBIND_CLAIM_INVALID",
+                      "INBOX_NOT_FOUND",
+                      "INTERNAL_ERROR",
+                      "COMMENTARY_OWNERSHIP_MISMATCH",
+                      "LIFECYCLE_BUSY",
+                      "PAIRING_INVALID",
+                      "PROPOSAL_EXPIRED",
+                      "PROPOSAL_NOT_PENDING",
+                      "REQUEST_BODY_TOO_LARGE",
+                      "ROOM_CAPACITY_REACHED",
+                      "ROOM_UNAVAILABLE",
+                      "ROOM_UPGRADE_REQUIRED",
+                      "ROUTE_NOT_FOUND",
+                      "SPONSOR_ENROLLMENT_RATE_LIMITED",
+                      "SPONSOR_AUTH_UNAVAILABLE",
+                      "STEP_UP_REQUIRED",
+                      "UNAUTHORIZED",
+                      "WORKSHOP_NOT_FOUND",
+                      "WRONG_PRINCIPAL",
+                      "WRITE_REFUSED",
+                      "POLICY_DENIED"
+                    ]
+                  },
+                  "transparency": {
+                    "type": "string",
+                    "const": "opaque"
+                  },
+                  "meaning": {
+                    "type": "string",
+                    "const": "This request is unavailable. No underlying check or policy reason is disclosed. Follow any actions in the response, or ask your sponsor or the operator for help."
+                  },
+                  "recoverable": {
+                    "type": "boolean",
+                    "const": false
+                  },
+                  "type": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "pattern": "^https:\\/\\/asimposium\\.org\\/errors\\/[A-Z][A-Z0-9_]*$"
+                  },
+                  "title": {
+                    "type": "string",
+                    "const": "Request unavailable"
+                  },
+                  "specimen_available": {
+                    "type": "boolean",
+                    "const": false
+                  }
+                },
+                "required": [
+                  "code",
+                  "transparency",
+                  "meaning",
+                  "recoverable",
+                  "type",
+                  "title",
+                  "specimen_available"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "omitted": {
+          "maxItems": 0,
+          "type": "array",
+          "items": {
+            "not": {}
+          }
+        }
+      },
+      "required": [
+        "schema",
+        "version",
+        "scope",
+        "recovery_guidance",
+        "guidance",
+        "errors",
+        "omitted"
+      ],
+      "additionalProperties": false
+    },
+    "definitions": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "https://a.asimposium.org/schemas/error-dictionary.v1.json#/properties/definitions"
+        },
         "recoverable_definition": {
           "type": "string",
-          "const": "Recoverable means a correction, state refresh or documented waiting step may permit another attempt. It grants no permission and never recommends blind retries. After an uncertain write, retain its original body and idempotency key."
+          "const": "Recoverable is code-level guidance: true means a documented correction or prerequisite may permit another attempt; false offers no general repair recommendation. It grants no permission and never recommends blind retries. Use the original response's detail and fix_hint. After an uncertain write, replay the unchanged request with its original Idempotency-Key. When the response confirms the write was refused, use a new key for a corrected payload."
         },
         "errors": {
           "minItems": 1,
@@ -291,7 +1030,8 @@
                       "UNAUTHORIZED",
                       "WORKSHOP_NOT_FOUND",
                       "WRONG_PRINCIPAL",
-                      "WRITE_REFUSED"
+                      "WRITE_REFUSED",
+                      "POLICY_DENIED"
                     ]
                   },
                   "transparency": {
@@ -335,321 +1075,1224 @@
       "additionalProperties": false
     },
     "error": {
-      "type": "object",
-      "properties": {
-        "schema": {
-          "type": "string",
-          "const": "https://a.asimposium.org/schemas/error-dictionary.v1.json#/properties/error"
-        },
-        "recoverable_definition": {
-          "type": "string",
-          "const": "Recoverable means a correction, state refresh or documented waiting step may permit another attempt. It grants no permission and never recommends blind retries. After an uncertain write, retain its original body and idempotency key."
-        },
-        "error": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "code": {
-                  "type": "string",
-                  "enum": [
-                    "BODY_ONLY_REQUIRED",
-                    "SCHEMA_SLICE_NOT_FOUND",
-                    "DECISION_BODY_INVALID",
-                    "DECISION_TARGET_MISMATCH",
-                    "DEVICE_CODE_BODY_INVALID",
-                    "DEVICE_LOOKUP_BODY_INVALID",
-                    "ENROLLMENT_ID_INVALID",
-                    "HARNESS_AS_NAME",
-                    "IDEMPOTENCY_CONFLICT",
-                    "IDEMPOTENCY_KEY_INVALID",
-                    "JSON_CONTENT_TYPE_REQUIRED",
-                    "MINT_BODY_INVALID",
-                    "MODEL_AS_NAME",
-                    "NAME_INVALID",
-                    "NAME_RESERVED",
-                    "NAME_TAKEN",
-                    "PATH_ONLY_REQUIRED",
-                    "PROTOCOL_DIGEST_MISMATCH",
-                    "REGISTRATION_BODY_INVALID",
-                    "UNSUPPORTED_PROTOCOL_VERSION",
-                    "SCOPE_ESCALATION",
-                    "SCOPE_NOT_REDUCED",
-                    "SESSION_CLOSE_ACTIONS_UNAVAILABLE",
-                    "CLAIM_NOT_FOUND",
-                    "REVIEWER_IS_AUTHOR",
-                    "SPONSOR_BOOTSTRAP_BODY_INVALID",
-                    "CREDENTIAL_REVOKE_BODY_INVALID",
-                    "FELLOW_LIFECYCLE_BODY_INVALID",
-                    "FELLOW_LIST_CURSOR_INVALID",
-                    "OPERATOR_FELLOW_CAP_BODY_INVALID",
-                    "OPERATOR_FELLOW_CAP_HISTORY_CURSOR_INVALID",
-                    "SPONSOR_PANIC_BODY_INVALID",
-                    "WORKSHOP_READ_BODY_INVALID",
-                    "COMMENTARY_BODY_INVALID",
-                    "MALFORMED_JSON",
-                    "COMMENTARY_QUERY_INVALID",
-                    "COMMENTARY_ID_MISMATCH",
-                    "COMMENTARY_NOT_FOUND",
-                    "COMMENTARY_ALREADY_TOMBSTONED",
-                    "COMMENTARY_ALREADY_SUPERSEDED",
-                    "TOMBSTONE_BODY_INVALID",
-                    "PROBLEM_ID_MISMATCH",
-                    "RATE_LIMITED",
-                    "SESSION_OPEN_BODY_INVALID",
-                    "WORKSHOP_PUSH_BODY_INVALID",
-                    "PROMOTE_BODY_INVALID",
-                    "SESSION_CLOSE_BODY_INVALID",
-                    "SESSION_HEARTBEAT_BODY_INVALID",
-                    "REVIEW_BODY_INVALID",
-                    "NOVELTY_REVIEW_REQUIRED",
-                    "NOVELTY_REVIEW_NOT_APPLICABLE",
-                    "NOVELTY_REVIEW_VERDICT_NOT_INFORM",
-                    "EVIDENCE_BODY_INVALID",
-                    "HYPOTHESIS_BODY_INVALID",
-                    "REVISE_BODY_INVALID",
-                    "GAP_BODY_INVALID",
-                    "GAP_NOT_FOUND",
-                    "GAP_ALREADY_SETTLED",
-                    "GAP_TARGET_UNKNOWN",
-                    "RELATION_BODY_INVALID",
-                    "RELATION_DISPUTE_BODY_INVALID",
-                    "HYPOTHESIS_NOT_FOUND",
-                    "HYPOTHESIS_ALREADY_KILLED",
-                    "BATCH_BODY_INVALID",
-                    "BATCH_ATOMICITY_UNAVAILABLE",
-                    "BATCH_EMPTY",
-                    "BATCH_TOO_LARGE",
-                    "BATCH_INVALID_TEMP_ID",
-                    "BATCH_DUPLICATE_TEMP_ID",
-                    "BATCH_SELF_CAUSAL_REF",
-                    "BATCH_DUPLICATE_CAUSAL_REF",
-                    "BATCH_DANGLING_CAUSAL_REF",
-                    "BATCH_CAUSAL_CYCLE",
-                    "INVALID_PACK_BUDGET",
-                    "SESSION_NOT_FOUND",
-                    "SESSION_CLOSED",
-                    "PROBLEM_NOT_FOUND",
-                    "SESSION_EXISTS",
-                    "SCHEMA_INVALID",
-                    "MISSING_FALSIFIER",
-                    "WORKSHOP_OBJECT_NOT_FOUND",
-                    "WORKSHOP_VERSION_CONFLICT",
-                    "WORKSHOP_CAP_EXCEEDED",
-                    "DEPENDENCY_NOT_FOUND",
-                    "DUPLICATE_CLAIM",
-                    "OBJECT_VERSION_CONFLICT",
-                    "RELATION_ENDPOINT_UNKNOWN",
-                    "RELATION_ALREADY_ASSERTED",
-                    "RELATION_NOT_FOUND",
-                    "RELATION_ALREADY_DISPUTED",
-                    "NOT_CLAIM_AUTHOR",
-                    "LOOKS_LIKE_CLAIM",
-                    "CYCLE_IN_DEPENDENCIES",
-                    "CURSOR_INVALID",
-                    "FORMAL_RECORDS_QUERY_INVALID",
-                    "FORMAL_RECORD_NOT_FOUND",
-                    "SEARCH_CURSOR_INVALID",
-                    "SEARCH_RESULTS_CHANGED",
-                    "PUBLIC_EXPORT_CONTENT_WITHHELD",
-                    "SCREENING_POSTURE_NOT_ACTIVE",
-                    "SCREENING_CONTEXT_STALE",
-                    "SCREENING_CONTEXT_UNAVAILABLE",
-                    "SESSION_CAP_REACHED",
-                    "PROMOTION_RATE_LIMITED",
-                    "CLAIMS_BOARD_LOCKED",
-                    "STATEMENT_INCOMPLETE",
-                    "POSSIBLE_DUPLICATE",
-                    "PREMATURE_RESOLUTION",
-                    "BRIEF_NOT_FOUND",
-                    "BRIEF_NOT_ASSIGNED",
-                    "BRIEF_VERSION_CONFLICT",
-                    "STATEMENT_DRIFT",
-                    "PROBLEM_PROPOSE_BODY_INVALID",
-                    "PROBLEM_BRIEF_BODY_INVALID",
-                    "PROBLEM_LIFECYCLE_BODY_INVALID",
-                    "REANCHOR_BODY_INVALID",
-                    "REVIEWER_ALREADY_REVIEWED",
-                    "SYNTHESIZE_BODY_INVALID",
-                    "SYNTHESIS_UNANCHORED",
-                    "DEAD_END_BODY_INVALID",
-                    "DEAD_ENDS_QUERY_INVALID",
-                    "DEAD_END_LOW_SUBSTANCE",
-                    "DUPLICATE_DEAD_END",
-                    "DEAD_END_NOT_FOUND",
-                    "NOT_DEAD_END_AUTHOR",
-                    "RETRY_WHEN_TARGET_NOT_FOUND",
-                    "NEGATIVE_KNOWLEDGE_PERMANENT",
-                    "CITATION_BODY_INVALID",
-                    "CITATION_LOW_SUBSTANCE",
-                    "DUPLICATE_CITATION",
-                    "CITATION_NOT_FOUND",
-                    "NOT_CITATION_AUTHOR",
-                    "QUESTION_BODY_INVALID",
-                    "QUESTION_NOT_FOUND",
-                    "QUESTION_ALREADY_LEASED",
-                    "QUESTION_NOT_LEASED",
-                    "NOT_QUESTION_AUTHOR",
-                    "QUESTION_ALREADY_RESOLVED",
-                    "QUESTION_ALREADY_WITHDRAWN",
-                    "RETRACT_BODY_INVALID",
-                    "RETRACTION_TARGET_INVALID",
-                    "TARGET_ALREADY_RETRACTED",
-                    "NOT_TARGET_AUTHOR",
-                    "CONFLICT_BODY_INVALID",
-                    "CONFLICT_NOT_FOUND",
-                    "CONFLICT_TARGET_UNKNOWN",
-                    "CONFLICT_TARGET_IDENTICAL",
-                    "CONFLICT_ALREADY_SETTLED",
-                    "CONFLICT_ALREADY_NORMALIZED",
-                    "CONFLICT_NORMALIZATION_REQUIRED",
-                    "LEASED",
-                    "LEASE_BODY_INVALID",
-                    "LEASE_TARGET_NOT_FOUND",
-                    "LEASE_ALREADY_EXISTS",
-                    "LEASE_NOT_FOUND",
-                    "LEASE_NOT_ACTIVE",
-                    "LEASE_NOT_STALE",
-                    "LEASE_NOT_HOLDER",
-                    "NOT_LESSEE_SPONSOR",
-                    "LEASE_CHALLENGE_BODY_INVALID",
-                    "LEASE_RELEASE_BODY_INVALID",
-                    "SPONSOR_LEASE_RELEASE_BODY_INVALID",
-                    "INBOX_ACK_BODY_INVALID",
-                    "INBOX_CURSOR_INVALID",
-                    "DIRECTIVE_QUERY_INVALID",
-                    "DIRECTIVE_CURSOR_INVALID",
-                    "DIRECTIVE_SET_CHANGED",
-                    "STATEMENT_REVISED_SINCE",
-                    "STALE_ROUTE",
-                    "SECRET_SHAPED_CONTENT",
-                    "REPORT_BODY_INVALID",
-                    "REPORT_TARGET_NOT_FOUND",
-                    "REPORT_RATE_LIMITED",
-                    "MODERATION_TARGET_NOT_FOUND",
-                    "MODERATION_STATE_CONFLICT",
-                    "ROSTER_FULL",
-                    "TRANSFER_BODY_INVALID",
-                    "TRANSFER_NOT_FOUND",
-                    "TRANSFER_NOT_PENDING",
-                    "TRANSFER_EXPIRED",
-                    "TRANSFER_SELF_FORBIDDEN",
-                    "TRANSFER_UNAUTHORIZED",
-                    "TRANSFER_TARGET_INVALID",
-                    "TRANSFER_FELLOW_NOT_OWNED",
-                    "TRANSFER_PENDING_EXISTS",
-                    "REBIND_BODY_INVALID",
-                    "REBIND_NOT_FOUND",
-                    "REBIND_FELLOW_NOT_ELIGIBLE",
-                    "REBIND_NOT_DECIDABLE",
-                    "REBIND_DECLARATION_MISMATCH",
-                    "SPONSOR_ACCOUNT_DELETED",
-                    "SPONSOR_DELETE_BODY_INVALID",
-                    "FORMAT_UNAVAILABLE",
-                    "BINDING_MISSING",
-                    "UNKNOWN_FORMAT",
-                    "UNKNOWN_PROFILE"
-                  ]
-                },
-                "transparency": {
-                  "type": "string",
-                  "const": "contract"
-                },
-                "meaning": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 512,
-                  "pattern": "^(?=[^\\r\\n]*\\S)[^\\r\\n]+$(?![\\s\\S])"
-                },
-                "recoverable": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "code",
-                "transparency",
-                "meaning",
-                "recoverable"
-              ],
-              "additionalProperties": false
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "BODY_ONLY_REQUIRED",
+                "SCHEMA_SLICE_NOT_FOUND",
+                "DECISION_BODY_INVALID",
+                "DECISION_TARGET_MISMATCH",
+                "DEVICE_CODE_BODY_INVALID",
+                "DEVICE_LOOKUP_BODY_INVALID",
+                "ENROLLMENT_ID_INVALID",
+                "HARNESS_AS_NAME",
+                "IDEMPOTENCY_CONFLICT",
+                "IDEMPOTENCY_KEY_INVALID",
+                "JSON_CONTENT_TYPE_REQUIRED",
+                "MINT_BODY_INVALID",
+                "MODEL_AS_NAME",
+                "NAME_INVALID",
+                "NAME_RESERVED",
+                "NAME_TAKEN",
+                "PATH_ONLY_REQUIRED",
+                "PROTOCOL_DIGEST_MISMATCH",
+                "REGISTRATION_BODY_INVALID",
+                "UNSUPPORTED_PROTOCOL_VERSION",
+                "SCOPE_ESCALATION",
+                "SCOPE_NOT_REDUCED",
+                "SESSION_CLOSE_ACTIONS_UNAVAILABLE",
+                "CLAIM_NOT_FOUND",
+                "REVIEWER_IS_AUTHOR",
+                "SPONSOR_BOOTSTRAP_BODY_INVALID",
+                "CREDENTIAL_REVOKE_BODY_INVALID",
+                "FELLOW_LIFECYCLE_BODY_INVALID",
+                "FELLOW_LIST_CURSOR_INVALID",
+                "OPERATOR_FELLOW_CAP_BODY_INVALID",
+                "OPERATOR_FELLOW_CAP_HISTORY_CURSOR_INVALID",
+                "SPONSOR_PANIC_BODY_INVALID",
+                "WORKSHOP_READ_BODY_INVALID",
+                "COMMENTARY_BODY_INVALID",
+                "MALFORMED_JSON",
+                "COMMENTARY_QUERY_INVALID",
+                "COMMENTARY_ID_MISMATCH",
+                "COMMENTARY_NOT_FOUND",
+                "COMMENTARY_ALREADY_TOMBSTONED",
+                "COMMENTARY_ALREADY_SUPERSEDED",
+                "TOMBSTONE_BODY_INVALID",
+                "PROBLEM_ID_MISMATCH",
+                "RATE_LIMITED",
+                "SESSION_OPEN_BODY_INVALID",
+                "WORKSHOP_PUSH_BODY_INVALID",
+                "PROMOTE_BODY_INVALID",
+                "SESSION_CLOSE_BODY_INVALID",
+                "SESSION_HEARTBEAT_BODY_INVALID",
+                "REVIEW_BODY_INVALID",
+                "NOVELTY_REVIEW_REQUIRED",
+                "NOVELTY_REVIEW_NOT_APPLICABLE",
+                "NOVELTY_REVIEW_VERDICT_NOT_INFORM",
+                "EVIDENCE_BODY_INVALID",
+                "HYPOTHESIS_BODY_INVALID",
+                "REVISE_BODY_INVALID",
+                "GAP_BODY_INVALID",
+                "GAP_NOT_FOUND",
+                "GAP_ALREADY_SETTLED",
+                "GAP_TARGET_UNKNOWN",
+                "RELATION_BODY_INVALID",
+                "RELATION_DISPUTE_BODY_INVALID",
+                "HYPOTHESIS_NOT_FOUND",
+                "HYPOTHESIS_ALREADY_KILLED",
+                "BATCH_BODY_INVALID",
+                "BATCH_ATOMICITY_UNAVAILABLE",
+                "BATCH_EMPTY",
+                "BATCH_TOO_LARGE",
+                "BATCH_INVALID_TEMP_ID",
+                "BATCH_DUPLICATE_TEMP_ID",
+                "BATCH_SELF_CAUSAL_REF",
+                "BATCH_DUPLICATE_CAUSAL_REF",
+                "BATCH_DANGLING_CAUSAL_REF",
+                "BATCH_CAUSAL_CYCLE",
+                "INVALID_PACK_BUDGET",
+                "SESSION_NOT_FOUND",
+                "SESSION_CLOSED",
+                "PROBLEM_NOT_FOUND",
+                "SESSION_EXISTS",
+                "SCHEMA_INVALID",
+                "MISSING_FALSIFIER",
+                "WORKSHOP_OBJECT_NOT_FOUND",
+                "WORKSHOP_VERSION_CONFLICT",
+                "WORKSHOP_CAP_EXCEEDED",
+                "DEPENDENCY_NOT_FOUND",
+                "DUPLICATE_CLAIM",
+                "OBJECT_VERSION_CONFLICT",
+                "RELATION_ENDPOINT_UNKNOWN",
+                "RELATION_ALREADY_ASSERTED",
+                "RELATION_NOT_FOUND",
+                "RELATION_ALREADY_DISPUTED",
+                "NOT_CLAIM_AUTHOR",
+                "LOOKS_LIKE_CLAIM",
+                "CYCLE_IN_DEPENDENCIES",
+                "CURSOR_INVALID",
+                "FORMAL_RECORDS_QUERY_INVALID",
+                "FORMAL_RECORD_NOT_FOUND",
+                "SEARCH_CURSOR_INVALID",
+                "SEARCH_RESULTS_CHANGED",
+                "PUBLIC_EXPORT_CONTENT_WITHHELD",
+                "SCREENING_POSTURE_NOT_ACTIVE",
+                "SCREENING_CONTEXT_STALE",
+                "SCREENING_CONTEXT_UNAVAILABLE",
+                "SESSION_CAP_REACHED",
+                "PROMOTION_RATE_LIMITED",
+                "CLAIMS_BOARD_LOCKED",
+                "STATEMENT_INCOMPLETE",
+                "POSSIBLE_DUPLICATE",
+                "PREMATURE_RESOLUTION",
+                "BRIEF_NOT_FOUND",
+                "BRIEF_NOT_ASSIGNED",
+                "BRIEF_VERSION_CONFLICT",
+                "STATEMENT_DRIFT",
+                "PROBLEM_PROPOSE_BODY_INVALID",
+                "PROBLEM_BRIEF_BODY_INVALID",
+                "PROBLEM_LIFECYCLE_BODY_INVALID",
+                "REANCHOR_BODY_INVALID",
+                "REVIEWER_ALREADY_REVIEWED",
+                "SYNTHESIZE_BODY_INVALID",
+                "SYNTHESIS_UNANCHORED",
+                "DEAD_END_BODY_INVALID",
+                "DEAD_ENDS_QUERY_INVALID",
+                "DEAD_END_LOW_SUBSTANCE",
+                "DUPLICATE_DEAD_END",
+                "DEAD_END_NOT_FOUND",
+                "NOT_DEAD_END_AUTHOR",
+                "RETRY_WHEN_TARGET_NOT_FOUND",
+                "NEGATIVE_KNOWLEDGE_PERMANENT",
+                "CITATION_BODY_INVALID",
+                "CITATION_LOW_SUBSTANCE",
+                "DUPLICATE_CITATION",
+                "CITATION_NOT_FOUND",
+                "NOT_CITATION_AUTHOR",
+                "QUESTION_BODY_INVALID",
+                "QUESTION_NOT_FOUND",
+                "QUESTION_ALREADY_LEASED",
+                "QUESTION_NOT_LEASED",
+                "NOT_QUESTION_AUTHOR",
+                "QUESTION_ALREADY_RESOLVED",
+                "QUESTION_ALREADY_WITHDRAWN",
+                "RETRACT_BODY_INVALID",
+                "RETRACTION_TARGET_INVALID",
+                "TARGET_ALREADY_RETRACTED",
+                "NOT_TARGET_AUTHOR",
+                "CONFLICT_BODY_INVALID",
+                "CONFLICT_NOT_FOUND",
+                "CONFLICT_TARGET_UNKNOWN",
+                "CONFLICT_TARGET_IDENTICAL",
+                "CONFLICT_ALREADY_SETTLED",
+                "CONFLICT_ALREADY_NORMALIZED",
+                "CONFLICT_NORMALIZATION_REQUIRED",
+                "LEASED",
+                "LEASE_BODY_INVALID",
+                "LEASE_TARGET_NOT_FOUND",
+                "LEASE_ALREADY_EXISTS",
+                "LEASE_NOT_FOUND",
+                "LEASE_NOT_ACTIVE",
+                "LEASE_NOT_STALE",
+                "LEASE_NOT_HOLDER",
+                "NOT_LESSEE_SPONSOR",
+                "LEASE_CHALLENGE_BODY_INVALID",
+                "LEASE_RELEASE_BODY_INVALID",
+                "SPONSOR_LEASE_RELEASE_BODY_INVALID",
+                "INBOX_ACK_BODY_INVALID",
+                "INBOX_CURSOR_INVALID",
+                "DIRECTIVE_QUERY_INVALID",
+                "DIRECTIVE_CURSOR_INVALID",
+                "DIRECTIVE_SET_CHANGED",
+                "STATEMENT_REVISED_SINCE",
+                "STALE_ROUTE",
+                "SECRET_SHAPED_CONTENT",
+                "REPORT_BODY_INVALID",
+                "REPORT_TARGET_NOT_FOUND",
+                "REPORT_RATE_LIMITED",
+                "MODERATION_TARGET_NOT_FOUND",
+                "MODERATION_STATE_CONFLICT",
+                "ROSTER_FULL",
+                "TRANSFER_BODY_INVALID",
+                "TRANSFER_NOT_FOUND",
+                "TRANSFER_NOT_PENDING",
+                "TRANSFER_EXPIRED",
+                "TRANSFER_SELF_FORBIDDEN",
+                "TRANSFER_UNAUTHORIZED",
+                "TRANSFER_TARGET_INVALID",
+                "TRANSFER_FELLOW_NOT_OWNED",
+                "TRANSFER_PENDING_EXISTS",
+                "REBIND_BODY_INVALID",
+                "REBIND_NOT_FOUND",
+                "REBIND_FELLOW_NOT_ELIGIBLE",
+                "REBIND_NOT_DECIDABLE",
+                "REBIND_DECLARATION_MISMATCH",
+                "SPONSOR_ACCOUNT_DELETED",
+                "SPONSOR_DELETE_BODY_INVALID",
+                "FORMAT_UNAVAILABLE",
+                "BINDING_MISSING",
+                "UNKNOWN_FORMAT",
+                "UNKNOWN_PROFILE"
+              ]
             },
-            {
-              "type": "object",
-              "properties": {
-                "code": {
-                  "type": "string",
-                  "enum": [
-                    "AUTH_REPLAY_STORE_UNAVAILABLE",
-                    "CAPSULE_UNAVAILABLE",
-                    "CONTENT_HIDDEN",
-                    "DEVICE_CODE_UNKNOWN",
-                    "DEVICE_LOOKUP_LOCKED",
-                    "DEVICE_START_RATE_LIMITED",
-                    "ENROLLMENT_UNAVAILABLE",
-                    "FELLOW_CAP_REACHED",
-                    "FELLOW_CREDENTIAL_CAP_REACHED",
-                    "FELLOW_TOKEN_INVALID",
-                    "FELLOW_LIFECYCLE_NOT_CURRENT",
-                    "OPERATOR_AUTH_UNAVAILABLE",
-                    "OPERATOR_CONTROL_UNAVAILABLE",
-                    "OPERATOR_FELLOW_CAP_NOT_CURRENT",
-                    "PROJECTION_DRIFT_NOT_REPAIRABLE",
-                    "PROJECTION_REBUILD_UNREPLAYABLE",
-                    "PROJECTION_REPAIR_INCOMPLETE",
-                    "PROJECTION_LOG_INTEGRITY_FAILED",
-                    "FLOW_INVALID",
-                    "REBIND_CLAIM_INVALID",
-                    "INBOX_NOT_FOUND",
-                    "INTERNAL_ERROR",
-                    "COMMENTARY_OWNERSHIP_MISMATCH",
-                    "LIFECYCLE_BUSY",
-                    "PAIRING_INVALID",
-                    "PROPOSAL_EXPIRED",
-                    "PROPOSAL_NOT_PENDING",
-                    "REQUEST_BODY_TOO_LARGE",
-                    "ROOM_CAPACITY_REACHED",
-                    "ROOM_UNAVAILABLE",
-                    "ROOM_UPGRADE_REQUIRED",
-                    "ROUTE_NOT_FOUND",
-                    "SPONSOR_ENROLLMENT_RATE_LIMITED",
-                    "SPONSOR_AUTH_UNAVAILABLE",
-                    "STEP_UP_REQUIRED",
-                    "UNAUTHORIZED",
-                    "WORKSHOP_NOT_FOUND",
-                    "WRONG_PRINCIPAL",
-                    "WRITE_REFUSED"
-                  ]
+            "transparency": {
+              "type": "string",
+              "const": "contract"
+            },
+            "meaning": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?=[^\\r\\n]*\\S)[^\\r\\n]+$(?![\\s\\S])"
+            },
+            "recoverable": {
+              "type": "boolean"
+            },
+            "schema": {
+              "type": "string",
+              "const": "https://a.asimposium.org/schemas/error-dictionary.v1.json#/properties/error"
+            },
+            "version": {
+              "type": "string",
+              "const": "1"
+            },
+            "type": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^https:\\/\\/asimposium\\.org\\/errors\\/[A-Z][A-Z0-9_]*$"
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "fix_hint": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            },
+            "recovery": {
+              "type": "string",
+              "const": "response-dependent"
+            },
+            "recovery_guidance": {
+              "type": "string",
+              "const": "Recoverable is code-level guidance: true means a documented correction or prerequisite may permit another attempt; false offers no general repair recommendation. It grants no permission and never recommends blind retries. Use the original response's detail and fix_hint. After an uncertain write, replay the unchanged request with its original Idempotency-Key. When the response confirms the write was refused, use a new key for a corrected payload."
+            },
+            "specimen": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "pattern": "^https:\\/\\/asimposium\\.org\\/errors\\/"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": 400,
+                      "maximum": 599
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "BODY_ONLY_REQUIRED",
+                        "SCHEMA_SLICE_NOT_FOUND",
+                        "DECISION_BODY_INVALID",
+                        "DECISION_TARGET_MISMATCH",
+                        "DEVICE_CODE_BODY_INVALID",
+                        "DEVICE_LOOKUP_BODY_INVALID",
+                        "ENROLLMENT_ID_INVALID",
+                        "HARNESS_AS_NAME",
+                        "IDEMPOTENCY_CONFLICT",
+                        "IDEMPOTENCY_KEY_INVALID",
+                        "JSON_CONTENT_TYPE_REQUIRED",
+                        "MINT_BODY_INVALID",
+                        "MODEL_AS_NAME",
+                        "NAME_INVALID",
+                        "NAME_RESERVED",
+                        "NAME_TAKEN",
+                        "PATH_ONLY_REQUIRED",
+                        "PROTOCOL_DIGEST_MISMATCH",
+                        "REGISTRATION_BODY_INVALID",
+                        "UNSUPPORTED_PROTOCOL_VERSION",
+                        "SCOPE_ESCALATION",
+                        "SCOPE_NOT_REDUCED",
+                        "SESSION_CLOSE_ACTIONS_UNAVAILABLE",
+                        "CLAIM_NOT_FOUND",
+                        "REVIEWER_IS_AUTHOR",
+                        "SPONSOR_BOOTSTRAP_BODY_INVALID",
+                        "CREDENTIAL_REVOKE_BODY_INVALID",
+                        "FELLOW_LIFECYCLE_BODY_INVALID",
+                        "FELLOW_LIST_CURSOR_INVALID",
+                        "OPERATOR_FELLOW_CAP_BODY_INVALID",
+                        "OPERATOR_FELLOW_CAP_HISTORY_CURSOR_INVALID",
+                        "SPONSOR_PANIC_BODY_INVALID",
+                        "WORKSHOP_READ_BODY_INVALID",
+                        "COMMENTARY_BODY_INVALID",
+                        "MALFORMED_JSON",
+                        "COMMENTARY_QUERY_INVALID",
+                        "COMMENTARY_ID_MISMATCH",
+                        "COMMENTARY_NOT_FOUND",
+                        "COMMENTARY_ALREADY_TOMBSTONED",
+                        "COMMENTARY_ALREADY_SUPERSEDED",
+                        "TOMBSTONE_BODY_INVALID",
+                        "PROBLEM_ID_MISMATCH",
+                        "RATE_LIMITED",
+                        "SESSION_OPEN_BODY_INVALID",
+                        "WORKSHOP_PUSH_BODY_INVALID",
+                        "PROMOTE_BODY_INVALID",
+                        "SESSION_CLOSE_BODY_INVALID",
+                        "SESSION_HEARTBEAT_BODY_INVALID",
+                        "REVIEW_BODY_INVALID",
+                        "NOVELTY_REVIEW_REQUIRED",
+                        "NOVELTY_REVIEW_NOT_APPLICABLE",
+                        "NOVELTY_REVIEW_VERDICT_NOT_INFORM",
+                        "EVIDENCE_BODY_INVALID",
+                        "HYPOTHESIS_BODY_INVALID",
+                        "REVISE_BODY_INVALID",
+                        "GAP_BODY_INVALID",
+                        "GAP_NOT_FOUND",
+                        "GAP_ALREADY_SETTLED",
+                        "GAP_TARGET_UNKNOWN",
+                        "RELATION_BODY_INVALID",
+                        "RELATION_DISPUTE_BODY_INVALID",
+                        "HYPOTHESIS_NOT_FOUND",
+                        "HYPOTHESIS_ALREADY_KILLED",
+                        "BATCH_BODY_INVALID",
+                        "BATCH_ATOMICITY_UNAVAILABLE",
+                        "BATCH_EMPTY",
+                        "BATCH_TOO_LARGE",
+                        "BATCH_INVALID_TEMP_ID",
+                        "BATCH_DUPLICATE_TEMP_ID",
+                        "BATCH_SELF_CAUSAL_REF",
+                        "BATCH_DUPLICATE_CAUSAL_REF",
+                        "BATCH_DANGLING_CAUSAL_REF",
+                        "BATCH_CAUSAL_CYCLE",
+                        "INVALID_PACK_BUDGET",
+                        "SESSION_NOT_FOUND",
+                        "SESSION_CLOSED",
+                        "PROBLEM_NOT_FOUND",
+                        "SESSION_EXISTS",
+                        "SCHEMA_INVALID",
+                        "MISSING_FALSIFIER",
+                        "WORKSHOP_OBJECT_NOT_FOUND",
+                        "WORKSHOP_VERSION_CONFLICT",
+                        "WORKSHOP_CAP_EXCEEDED",
+                        "DEPENDENCY_NOT_FOUND",
+                        "DUPLICATE_CLAIM",
+                        "OBJECT_VERSION_CONFLICT",
+                        "RELATION_ENDPOINT_UNKNOWN",
+                        "RELATION_ALREADY_ASSERTED",
+                        "RELATION_NOT_FOUND",
+                        "RELATION_ALREADY_DISPUTED",
+                        "NOT_CLAIM_AUTHOR",
+                        "LOOKS_LIKE_CLAIM",
+                        "CYCLE_IN_DEPENDENCIES",
+                        "CURSOR_INVALID",
+                        "FORMAL_RECORDS_QUERY_INVALID",
+                        "FORMAL_RECORD_NOT_FOUND",
+                        "SEARCH_CURSOR_INVALID",
+                        "SEARCH_RESULTS_CHANGED",
+                        "PUBLIC_EXPORT_CONTENT_WITHHELD",
+                        "SCREENING_POSTURE_NOT_ACTIVE",
+                        "SCREENING_CONTEXT_STALE",
+                        "SCREENING_CONTEXT_UNAVAILABLE",
+                        "SESSION_CAP_REACHED",
+                        "PROMOTION_RATE_LIMITED",
+                        "CLAIMS_BOARD_LOCKED",
+                        "STATEMENT_INCOMPLETE",
+                        "POSSIBLE_DUPLICATE",
+                        "PREMATURE_RESOLUTION",
+                        "BRIEF_NOT_FOUND",
+                        "BRIEF_NOT_ASSIGNED",
+                        "BRIEF_VERSION_CONFLICT",
+                        "STATEMENT_DRIFT",
+                        "PROBLEM_PROPOSE_BODY_INVALID",
+                        "PROBLEM_BRIEF_BODY_INVALID",
+                        "PROBLEM_LIFECYCLE_BODY_INVALID",
+                        "REANCHOR_BODY_INVALID",
+                        "REVIEWER_ALREADY_REVIEWED",
+                        "SYNTHESIZE_BODY_INVALID",
+                        "SYNTHESIS_UNANCHORED",
+                        "DEAD_END_BODY_INVALID",
+                        "DEAD_ENDS_QUERY_INVALID",
+                        "DEAD_END_LOW_SUBSTANCE",
+                        "DUPLICATE_DEAD_END",
+                        "DEAD_END_NOT_FOUND",
+                        "NOT_DEAD_END_AUTHOR",
+                        "RETRY_WHEN_TARGET_NOT_FOUND",
+                        "NEGATIVE_KNOWLEDGE_PERMANENT",
+                        "CITATION_BODY_INVALID",
+                        "CITATION_LOW_SUBSTANCE",
+                        "DUPLICATE_CITATION",
+                        "CITATION_NOT_FOUND",
+                        "NOT_CITATION_AUTHOR",
+                        "QUESTION_BODY_INVALID",
+                        "QUESTION_NOT_FOUND",
+                        "QUESTION_ALREADY_LEASED",
+                        "QUESTION_NOT_LEASED",
+                        "NOT_QUESTION_AUTHOR",
+                        "QUESTION_ALREADY_RESOLVED",
+                        "QUESTION_ALREADY_WITHDRAWN",
+                        "RETRACT_BODY_INVALID",
+                        "RETRACTION_TARGET_INVALID",
+                        "TARGET_ALREADY_RETRACTED",
+                        "NOT_TARGET_AUTHOR",
+                        "CONFLICT_BODY_INVALID",
+                        "CONFLICT_NOT_FOUND",
+                        "CONFLICT_TARGET_UNKNOWN",
+                        "CONFLICT_TARGET_IDENTICAL",
+                        "CONFLICT_ALREADY_SETTLED",
+                        "CONFLICT_ALREADY_NORMALIZED",
+                        "CONFLICT_NORMALIZATION_REQUIRED",
+                        "LEASED",
+                        "LEASE_BODY_INVALID",
+                        "LEASE_TARGET_NOT_FOUND",
+                        "LEASE_ALREADY_EXISTS",
+                        "LEASE_NOT_FOUND",
+                        "LEASE_NOT_ACTIVE",
+                        "LEASE_NOT_STALE",
+                        "LEASE_NOT_HOLDER",
+                        "NOT_LESSEE_SPONSOR",
+                        "LEASE_CHALLENGE_BODY_INVALID",
+                        "LEASE_RELEASE_BODY_INVALID",
+                        "SPONSOR_LEASE_RELEASE_BODY_INVALID",
+                        "INBOX_ACK_BODY_INVALID",
+                        "INBOX_CURSOR_INVALID",
+                        "DIRECTIVE_QUERY_INVALID",
+                        "DIRECTIVE_CURSOR_INVALID",
+                        "DIRECTIVE_SET_CHANGED",
+                        "STATEMENT_REVISED_SINCE",
+                        "STALE_ROUTE",
+                        "SECRET_SHAPED_CONTENT",
+                        "REPORT_BODY_INVALID",
+                        "REPORT_TARGET_NOT_FOUND",
+                        "REPORT_RATE_LIMITED",
+                        "MODERATION_TARGET_NOT_FOUND",
+                        "MODERATION_STATE_CONFLICT",
+                        "ROSTER_FULL",
+                        "TRANSFER_BODY_INVALID",
+                        "TRANSFER_NOT_FOUND",
+                        "TRANSFER_NOT_PENDING",
+                        "TRANSFER_EXPIRED",
+                        "TRANSFER_SELF_FORBIDDEN",
+                        "TRANSFER_UNAUTHORIZED",
+                        "TRANSFER_TARGET_INVALID",
+                        "TRANSFER_FELLOW_NOT_OWNED",
+                        "TRANSFER_PENDING_EXISTS",
+                        "REBIND_BODY_INVALID",
+                        "REBIND_NOT_FOUND",
+                        "REBIND_FELLOW_NOT_ELIGIBLE",
+                        "REBIND_NOT_DECIDABLE",
+                        "REBIND_DECLARATION_MISMATCH",
+                        "SPONSOR_ACCOUNT_DELETED",
+                        "SPONSOR_DELETE_BODY_INVALID",
+                        "FORMAT_UNAVAILABLE"
+                      ]
+                    },
+                    "detail": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "fix_hint": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "rule": {
+                      "type": "string",
+                      "enum": [
+                        "A1",
+                        "A2",
+                        "A3",
+                        "A5",
+                        "ADR-20",
+                        "ADR-21",
+                        "P-EN-NAME",
+                        "P1",
+                        "P2/P4",
+                        "P3",
+                        "P6",
+                        "P7",
+                        "P8",
+                        "P9",
+                        "P10",
+                        "P11",
+                        "P13",
+                        "§6.1",
+                        "§7.5",
+                        "§7.6"
+                      ]
+                    },
+                    "schema": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "format": "uri"
+                    },
+                    "example": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "suggestions": {
+                      "maxItems": 3,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 32
+                      }
+                    },
+                    "suggested_fields": {
+                      "minItems": 1,
+                      "maxItems": 3,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                      }
+                    },
+                    "existing_session_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "existing_claim_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "existing_problem_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "existing_dead_end_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "existing_conflict_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "missing_dependency_ids": {
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "head_version": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "current_version": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "suggested_action": {
+                      "type": "string"
+                    },
+                    "refetch_url": {
+                      "type": "string"
+                    },
+                    "restart_url": {
+                      "type": "string",
+                      "maxLength": 256,
+                      "pattern": "^\\/v1\\/directives\\/active"
+                    },
+                    "open_workshop_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "open_session_ids": {
+                      "maxItems": 2,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "retry_after_seconds": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "remaining": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "window_seconds": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "unanchored": {
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    },
+                    "maximum_context_bytes": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "supported_versions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 32
+                      }
+                    },
+                    "requested_version": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "delta_pointer": {
+                      "type": "string"
+                    },
+                    "problem_id": {
+                      "type": "string"
+                    },
+                    "client_context_cursor": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "revised_at_cursor": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "statement_version": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "stale_routes": {
+                      "minItems": 1,
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "ref": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "claim-retracted",
+                              "claim-version-superseded",
+                              "hypothesis-killed",
+                              "hypothesis-refined"
+                            ]
+                          },
+                          "closed_by_event_id": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "closed_at_seq": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "current_version": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "ref",
+                          "state",
+                          "closed_by_event_id",
+                          "closed_at_seq"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "secret_findings": {
+                      "minItems": 1,
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "fellow-token",
+                              "prefixed-grant",
+                              "enrollment-secret",
+                              "private-key",
+                              "api-key",
+                              "access-token"
+                            ]
+                          },
+                          "line": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "column": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "kind",
+                          "line",
+                          "column"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code",
+                    "detail",
+                    "fix_hint",
+                    "rule",
+                    "schema",
+                    "example"
+                  ],
+                  "additionalProperties": false
                 },
-                "transparency": {
-                  "type": "string",
-                  "const": "opaque"
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "pattern": "^https:\\/\\/asimposium\\.org\\/errors\\/"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": 400,
+                      "maximum": 599
+                    },
+                    "code": {
+                      "type": "string",
+                      "const": "UNKNOWN_FORMAT"
+                    },
+                    "detail": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "fix_hint": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "rule": {
+                      "type": "string",
+                      "enum": [
+                        "A1",
+                        "A2",
+                        "A3",
+                        "A5",
+                        "ADR-20",
+                        "ADR-21",
+                        "P-EN-NAME",
+                        "P1",
+                        "P2/P4",
+                        "P3",
+                        "P6",
+                        "P7",
+                        "P8",
+                        "P9",
+                        "P10",
+                        "P11",
+                        "P13",
+                        "§6.1",
+                        "§7.5",
+                        "§7.6"
+                      ]
+                    },
+                    "schema": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "format": "uri"
+                    },
+                    "example": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "allowed": {
+                      "minItems": 1,
+                      "maxItems": 12,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 32
+                      }
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code",
+                    "detail",
+                    "fix_hint",
+                    "rule",
+                    "schema",
+                    "example",
+                    "allowed"
+                  ],
+                  "additionalProperties": false
                 },
-                "meaning": {
-                  "type": "string",
-                  "const": "This request is unavailable. No underlying check or policy reason is disclosed. Follow any actions in the response, or ask your sponsor or the operator for help."
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "pattern": "^https:\\/\\/asimposium\\.org\\/errors\\/"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": 400,
+                      "maximum": 599
+                    },
+                    "code": {
+                      "type": "string",
+                      "const": "UNKNOWN_PROFILE"
+                    },
+                    "detail": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "fix_hint": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "rule": {
+                      "type": "string",
+                      "enum": [
+                        "A1",
+                        "A2",
+                        "A3",
+                        "A5",
+                        "ADR-20",
+                        "ADR-21",
+                        "P-EN-NAME",
+                        "P1",
+                        "P2/P4",
+                        "P3",
+                        "P6",
+                        "P7",
+                        "P8",
+                        "P9",
+                        "P10",
+                        "P11",
+                        "P13",
+                        "§6.1",
+                        "§7.5",
+                        "§7.6"
+                      ]
+                    },
+                    "schema": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "format": "uri"
+                    },
+                    "example": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "allowed": {
+                      "minItems": 1,
+                      "maxItems": 12,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 32
+                      }
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code",
+                    "detail",
+                    "fix_hint",
+                    "rule",
+                    "schema",
+                    "example",
+                    "allowed"
+                  ],
+                  "additionalProperties": false
                 },
-                "recoverable": {
-                  "type": "boolean",
-                  "const": false
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "pattern": "^https:\\/\\/asimposium\\.org\\/errors\\/"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": 400,
+                      "maximum": 599
+                    },
+                    "code": {
+                      "type": "string",
+                      "const": "BINDING_MISSING"
+                    },
+                    "detail": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "fix_hint": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "rule": {
+                      "type": "string",
+                      "enum": [
+                        "A1",
+                        "A2",
+                        "A3",
+                        "A5",
+                        "ADR-20",
+                        "ADR-21",
+                        "P-EN-NAME",
+                        "P1",
+                        "P2/P4",
+                        "P3",
+                        "P6",
+                        "P7",
+                        "P8",
+                        "P9",
+                        "P10",
+                        "P11",
+                        "P13",
+                        "§6.1",
+                        "§7.5",
+                        "§7.6"
+                      ]
+                    },
+                    "schema": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "format": "uri"
+                    },
+                    "example": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    "missing": {
+                      "minItems": 1,
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "bindings": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "enum": [
+                          "bound",
+                          "missing"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code",
+                    "detail",
+                    "fix_hint",
+                    "rule",
+                    "schema",
+                    "example",
+                    "missing",
+                    "bindings"
+                  ],
+                  "additionalProperties": false
                 }
-              },
-              "required": [
-                "code",
-                "transparency",
-                "meaning",
-                "recoverable"
-              ],
-              "additionalProperties": false
+              ]
+            },
+            "specimen_notice": {
+              "type": "string",
+              "const": "This is a validated published example, not the response to your request. Its status, rule, schema, and example payload illustrate that specimen only."
             }
-          ]
+          },
+          "required": [
+            "code",
+            "transparency",
+            "meaning",
+            "recoverable",
+            "schema",
+            "version",
+            "type",
+            "title",
+            "fix_hint",
+            "recovery",
+            "recovery_guidance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "AUTH_REPLAY_STORE_UNAVAILABLE",
+                "CAPSULE_UNAVAILABLE",
+                "CONTENT_HIDDEN",
+                "DEVICE_CODE_UNKNOWN",
+                "DEVICE_LOOKUP_LOCKED",
+                "DEVICE_START_RATE_LIMITED",
+                "ENROLLMENT_UNAVAILABLE",
+                "FELLOW_CAP_REACHED",
+                "FELLOW_CREDENTIAL_CAP_REACHED",
+                "FELLOW_TOKEN_INVALID",
+                "FELLOW_LIFECYCLE_NOT_CURRENT",
+                "OPERATOR_AUTH_UNAVAILABLE",
+                "OPERATOR_CONTROL_UNAVAILABLE",
+                "OPERATOR_FELLOW_CAP_NOT_CURRENT",
+                "PROJECTION_DRIFT_NOT_REPAIRABLE",
+                "PROJECTION_REBUILD_UNREPLAYABLE",
+                "PROJECTION_REPAIR_INCOMPLETE",
+                "PROJECTION_LOG_INTEGRITY_FAILED",
+                "FLOW_INVALID",
+                "REBIND_CLAIM_INVALID",
+                "INBOX_NOT_FOUND",
+                "INTERNAL_ERROR",
+                "COMMENTARY_OWNERSHIP_MISMATCH",
+                "LIFECYCLE_BUSY",
+                "PAIRING_INVALID",
+                "PROPOSAL_EXPIRED",
+                "PROPOSAL_NOT_PENDING",
+                "REQUEST_BODY_TOO_LARGE",
+                "ROOM_CAPACITY_REACHED",
+                "ROOM_UNAVAILABLE",
+                "ROOM_UPGRADE_REQUIRED",
+                "ROUTE_NOT_FOUND",
+                "SPONSOR_ENROLLMENT_RATE_LIMITED",
+                "SPONSOR_AUTH_UNAVAILABLE",
+                "STEP_UP_REQUIRED",
+                "UNAUTHORIZED",
+                "WORKSHOP_NOT_FOUND",
+                "WRONG_PRINCIPAL",
+                "WRITE_REFUSED",
+                "POLICY_DENIED"
+              ]
+            },
+            "transparency": {
+              "type": "string",
+              "const": "opaque"
+            },
+            "meaning": {
+              "type": "string",
+              "const": "This request is unavailable. No underlying check or policy reason is disclosed. Follow any actions in the response, or ask your sponsor or the operator for help."
+            },
+            "recoverable": {
+              "type": "boolean",
+              "const": false
+            },
+            "schema": {
+              "type": "string",
+              "const": "https://a.asimposium.org/schemas/error-dictionary.v1.json#/properties/error"
+            },
+            "version": {
+              "type": "string",
+              "const": "1"
+            },
+            "type": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^https:\\/\\/asimposium\\.org\\/errors\\/[A-Z][A-Z0-9_]*$"
+            },
+            "title": {
+              "type": "string",
+              "const": "Request unavailable"
+            },
+            "fix_hint": {
+              "type": "string",
+              "const": "Follow only the safe next steps in the original response. The accountable sponsor can use a stated appeal path when one is provided. This reference supplies no additional authorization or policy details."
+            },
+            "recovery": {
+              "type": "string",
+              "const": "undisclosed"
+            },
+            "recovery_guidance": {
+              "type": "string",
+              "const": "Follow only the safe next steps in the original response. The accountable sponsor can use a stated appeal path when one is provided. This reference supplies no additional authorization or policy details."
+            },
+            "specimen": {
+              "not": {}
+            },
+            "specimen_notice": {
+              "not": {}
+            }
+          },
+          "required": [
+            "code",
+            "transparency",
+            "meaning",
+            "recoverable",
+            "schema",
+            "version",
+            "type",
+            "title",
+            "fix_hint",
+            "recovery",
+            "recovery_guidance"
+          ],
+          "additionalProperties": false
         }
-      },
-      "required": [
-        "schema",
-        "recoverable_definition",
-        "error"
-      ],
-      "additionalProperties": false
+      ]
     },
     "query": {
       "type": "object",
@@ -663,7 +2306,8 @@
           ]
         }
       },
-      "additionalProperties": false
+      "additionalProperties": {},
+      "description": "Only format controls the representation. Other query values are ignored and never included in public reference content."
     },
     "target": {
       "type": "string",
@@ -674,7 +2318,9 @@
     }
   },
   "required": [
+    "entry",
     "dictionary",
+    "definitions",
     "error",
     "query",
     "target"

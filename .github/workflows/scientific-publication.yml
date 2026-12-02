@@ -18,6 +18,17 @@ on:
       - "apps/wire/src/app.ts"
       - "apps/wire/src/problems/**"
       - "apps/wire/src/sessions/**"
+      - "apps/wire/src/ledger/dead-end-retr*.ts"
+      - "apps/wire/src/mega-commands/*retry*.ts"
+      - "apps/wire/test/unit/dead-end-retr*.test.ts"
+      - "apps/wire/test/unit/retry-*.test.ts"
+      - "apps/wire/test/unit/formal-pack-contract.test.ts"
+      - "apps/wire/test/integration/dead-ends-real-bindings.mjs"
+      - "apps/wire/test/integration/error-documentation-real-bindings.mjs"
+      - "apps/wire/test/unit/error-documentation.test.ts"
+      - "apps/web/app/errors/**"
+      - "apps/web/test/unit/error-documentation.test.tsx"
+      - "apps/web/next.config.ts"
       - "apps/wire/src/herald/**"
       - "apps/wire/src/index.ts"
       - "apps/wire/test/unit/herald*.test.ts"
@@ -99,8 +110,15 @@ jobs:
         env:
           CLOUDFLARE_CF_FETCH_ENABLED: "false"
         run: |
-          bun test /dev/null --timeout=120000 apps/wire/test/unit/formal-pack-contract.test.ts apps/wire/test/unit/retry-move-contract.test.ts apps/wire/test/unit/retry-moves.test.ts apps/wire/test/unit/dead-end-retries.test.ts apps/wire/test/unit/dead-end-retry-science.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/formal-pack-contract.test.ts apps/wire/test/unit/retry-move-contract.test.ts apps/wire/test/unit/retry-moves.test.ts apps/wire/test/unit/dead-end-retries.test.ts apps/wire/test/unit/dead-end-retry-membership.test.ts apps/wire/test/unit/dead-end-retry-science.test.ts
           node apps/wire/test/integration/dead-ends-real-bindings.mjs
+      - name: Error reference and recovery regressions
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: |
+          bun test /dev/null --timeout=120000 packages/contracts/test/unit/error-documentation.test.ts packages/render/test/unit/error-documentation.test.ts apps/wire/test/unit/error-documentation.test.ts apps/web/test/unit/error-documentation.test.tsx apps/wire/test/unit/discovery-generation.test.ts apps/web/test/contract/surface-parity.test.ts
+          node apps/wire/test/integration/error-documentation-real-bindings.mjs
       - name: Typecheck contracts and Worker
         run: |
           bun run --filter @asimposium/contracts typecheck

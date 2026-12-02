@@ -25,6 +25,7 @@ import { loadFellowCard } from "./fellow-service";
 import { HonorsReadUnavailableError, loadHonorsRecord } from "./honors-service";
 import { loadNowStrip } from "./now-service";
 import { createReviewQueueRoutes } from "./review-queue-router";
+import { createErrorDictionaryRoutes } from "./error-dictionary-router";
 
 const DISCOVERY_CACHE_CONTROL = "public, max-age=60, s-maxage=60, stale-while-revalidate=120";
 // Cards and activity include withdrawable scientific work; a shared cache must revalidate
@@ -90,6 +91,8 @@ function resolveFace(c: Context<{ Bindings: Env }>, forceFace?: FaceType): FaceT
 export function createDiscoveryRoutes(): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
   app.route("/", createReviewQueueRoutes());
+
+  app.route("/", createErrorDictionaryRoutes());
 
   // 1. Areas index (/areas, /areas.json, /areas.md, /areas.html)
   async function handleAreas(c: Context<{ Bindings: Env }>, forceFace?: FaceType) {

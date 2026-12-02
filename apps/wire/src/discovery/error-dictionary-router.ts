@@ -1,5 +1,5 @@
 import {
-  ERROR_DICTIONARY,
+  errorDictionary,
   ErrorDocumentationQuerySchema,
   ErrorDocumentationTargetSchema,
   errorDocumentation,
@@ -10,6 +10,7 @@ import {
   renderErrorDictionaryMarkdown,
   renderErrorDocumentationHtml,
   renderErrorDocumentationMarkdown,
+  renderErrorReferenceDocument,
 } from "@asimposium/render";
 import { type Context, Hono } from "hono";
 import type { Env } from "../env";
@@ -65,13 +66,15 @@ export function createErrorDictionaryRoutes(): Hono<{ Bindings: Env }> {
       }));
     }
     const format = fixed ?? query.data.format ?? selectMediaFace(
-      c.req.header("accept") ?? "", media, "json",
+      c.req.header("accept") ?? "", media, "md",
     );
+    const dictionary = data === undefined ? errorDictionary() : undefined;
     const body = format === "json"
-      ? JSON.stringify(data ?? ERROR_DICTIONARY) + "\n"
+      ? JSON.stringify(data ?? dictionary) + "\n"
       : format === "md"
-        ? data ? renderErrorDocumentationMarkdown(data) : renderErrorDictionaryMarkdown(ERROR_DICTIONARY)
-        : data ? renderErrorDocumentationHtml(data) : renderErrorDictionaryHtml(ERROR_DICTIONARY);
+        ? data ? renderErrorDocumentationMarkdown(data) : renderErrorDictionaryMarkdown(dictionary!)
+        : renderErrorReferenceDocument(data?.code ?? "Error dictionary",
+          data ? renderErrorDocumentationHtml(data) : renderErrorDictionaryHtml(dictionary!));
     const etag = '"' + sha256Hex(media[format] + "\n" + body) + '"';
     const headers = {
       "content-type": media[format] + "; charset=utf-8",

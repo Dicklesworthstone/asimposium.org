@@ -350,18 +350,6 @@ export async function readOrientationRetryPack(
       !["active", "dormant", "under-result-review"].includes(String(before.status))
     )
       return empty;
-    if (before.unlisted !== 0)
-      return {
-        candidates: [],
-        omitted: [
-          {
-            reason: "retry_moves_unavailable",
-            detail:
-              "Verified retry recommendations currently require a listed problem; inspect the published dead-end records before investigating a route.",
-          },
-        ],
-      };
-
     const selected = await withRetryMove(
       input.db,
       input.problemId,

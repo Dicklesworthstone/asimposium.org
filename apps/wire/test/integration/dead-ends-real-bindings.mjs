@@ -8,6 +8,11 @@ import {
   ScreeningPromotionDeniedResponseSchema,
 } from "@asimposium/contracts";
 import Ajv from "ajv/dist/2020.js";
+import {
+  RETRY_MEMBER_AVAILABLE_SQL,
+  RETRY_MEMBER_PAGE_SQL,
+} from "../../src/ledger/dead-end-retries.ts";
+import { loadDeadEndRetryPage } from "../../src/ledger/dead-end-retry-service.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import { assertRacedWriteLeavesNoTrace } from "./raced-ledger-write.mjs";
@@ -1848,6 +1853,177 @@ await runLocalWorkerJourney(async (context) => {
     1,
     "completion preserves the append-only firing record",
   );
+
+  // Published unlisted work keeps its authenticated retry loop without
+  // admitting those recommendations into anonymous discovery.
+  const unlistedRetryAuthor = await enroll("unlisted-retry-author", sponsorA);
+  const unlistedRetryProposal = {
+    title: "Retrying an unlisted finite matching bound",
+    statement: "A finite simple matching with m edges has exactly 2m incident vertices.",
+    falsifier: "A finite simple matching with a different number of incident vertices.",
+    motivation: "Investigate the matching domain before broader discovery.",
+    areas: ["combinatorics"],
+    unlisted: true,
+  };
+  const unlistedRetryProblem = (
+    await call("/v1/problems", unlistedRetryProposal, unlistedRetryAuthor, 201)
+  ).problem.id;
+  const unlistedRetryLifecycle = `/v1/sponsors/problems/${unlistedRetryProblem}/lifecycle`;
+  await sponsorCall(sponsorA, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
+    action: "publish",
+  });
+  await sponsorCall(sponsorA, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
+    action: "set-admission-mode",
+    mode: "open",
+  });
+  const unlistedStatementReview = await call(
+    "/v1/sessions",
+    { problem_id: unlistedRetryProblem, intent: "review" },
+    authorD,
+    201,
+  );
+  await call(
+    `/v1/problems/${unlistedRetryProblem}/statement-review`,
+    {
+      session_id: unlistedStatementReview.session_id,
+      statement_version: 1,
+      verdict: "statement-clear",
+      basis: "The finite matching domain and incident-vertex count are explicit.",
+    },
+    authorD,
+  );
+  await call(
+    `/v1/sessions/${unlistedStatementReview.session_id}/close`,
+    { handback: "Reviewed the finite matching formulation." },
+    authorD,
+    201,
+  );
+  const unlistedRetrySession = await call(
+    "/v1/sessions",
+    { problem_id: unlistedRetryProblem, intent: "explore" },
+    unlistedRetryAuthor,
+    201,
+  );
+  const unlistedDeadEnd = await call(
+    `/v1/sessions/${unlistedRetrySession.session_id}/dead-ends`,
+    {
+      approach: "UNLISTED-RETRY-CANARY Transfer the matching count to arbitrary edge sets.",
+      why_it_fails: "Adjacent edges share vertices and invalidate the matching count.",
+      retry_predicate: "Reassess the route when the problem formulation changes.",
+      retry_when: { kind: "statement-revised" },
+    },
+    unlistedRetryAuthor,
+    201,
+  );
+  await reviseStatement(unlistedRetryProblem, sponsorA, unlistedRetryAuthor, {
+    action: "revise-statement",
+    statement: "A finite simple matching with m >= 2 edges has exactly 2m incident vertices.",
+    falsifier: unlistedRetryProposal.falsifier,
+    motivation: unlistedRetryProposal.motivation,
+  });
+  const unlistedRetryMoves = (face) =>
+    [face.primary_move, ...face.alternatives].filter((move) => move?.move === "retry-dead-end");
+  const unlistedAuthorNext = await call(
+    `/v1/p/${unlistedRetryProblem}/next`,
+    undefined,
+    unlistedRetryAuthor,
+  );
+  assert.equal(unlistedRetryMoves(unlistedAuthorNext).length, 1);
+  const unlistedOrient = await call(
+    `/v1/sessions/${unlistedRetrySession.session_id}/pack?profile=orient&max_tokens=8000`,
+    undefined,
+    unlistedRetryAuthor,
+  );
+  const unlistedCandidate = unlistedOrient.items.find(
+    (item) => item.id === `SYS-retry-dead-end-${unlistedDeadEnd.dead_end_id}`,
+  );
+  assert.ok(unlistedCandidate);
+  assert.deepEqual(JSON.parse(unlistedCandidate.body), unlistedRetryMoves(unlistedAuthorNext)[0]);
+  assert.ok(!unlistedCandidate.body.includes("UNLISTED-RETRY-CANARY"));
+  const unlistedPublicMoves = await call(`/p/${unlistedRetryProblem}/moves.json`);
+  assert.deepEqual(unlistedRetryMoves(unlistedPublicMoves), []);
+  assert.ok(!JSON.stringify(await call("/moves.json")).includes(unlistedRetryProblem));
+  const unlistedOutsider = await call(
+    `/v1/p/${unlistedRetryProblem}/next`,
+    undefined,
+    reviewerB,
+  );
+  assert.deepEqual(unlistedRetryMoves(unlistedOutsider), []);
+
+  const unlistedInvestigator = await enroll("unlisted-retry-investigator", sponsorB);
+  const unlistedInvestigation = await call(
+    "/v1/sessions",
+    { problem_id: unlistedRetryProblem, intent: "explore" },
+    unlistedInvestigator,
+    201,
+  );
+  const unlistedMember = await env.DB.prepare(
+    "SELECT fellow_id FROM sessions WHERE session_id = ?",
+  )
+    .bind(unlistedInvestigation.session_id)
+    .first();
+  assert.ok(unlistedMember);
+  const unlistedScope = { fellowId: unlistedMember.fellow_id };
+  const unlistedNext = () =>
+    call(`/v1/p/${unlistedRetryProblem}/next`, undefined, unlistedInvestigator);
+  const setUnlistedMembership = (operation) =>
+    sponsorCall(sponsorA, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
+      action: "manage-member",
+      operation,
+      target_fellow_id: unlistedMember.fellow_id,
+      ...(operation === "set-role" ? { role: "contributor" } : {}),
+    });
+  const readUnlistedPage = async (db, scope) => {
+    const head = await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?")
+      .bind(unlistedRetryProblem)
+      .first();
+    return loadDeadEndRetryPage(db, unlistedRetryProblem, head.public_seq, undefined, scope);
+  };
+  assert.equal(unlistedRetryMoves(await unlistedNext()).length, 1);
+  // Direct canonical reads use genuine D1 and the production condition decoder.
+  // Public callers cannot acquire the internal scope merely by knowing the URL.
+  await assert.rejects(readUnlistedPage(env.DB, undefined), /UNAVAILABLE/);
+  await setUnlistedMembership("remove");
+  await assert.rejects(readUnlistedPage(env.DB, unlistedScope), /UNAVAILABLE/);
+  assert.deepEqual(unlistedRetryMoves(await unlistedNext()), []);
+  await setUnlistedMembership("set-role");
+  assert.equal(unlistedRetryMoves(await unlistedNext()).length, 1);
+
+  // Revoke through the real governance route between canonical D1 reads.
+  // The delegate changes timing only: every query executes against Workerd D1.
+  for (const [phase, method] of [
+    [RETRY_MEMBER_PAGE_SQL, "all"],
+    [RETRY_MEMBER_AVAILABLE_SQL, "first"],
+  ]) {
+    let revoked = false;
+    const raced = {
+      prepare(query) {
+        const prepared = env.DB.prepare(query);
+        if (query !== phase) return prepared;
+        return {
+          bind(...args) {
+            const bound = prepared.bind(...args);
+            return {
+              async [method]() {
+                await setUnlistedMembership("remove");
+                revoked = true;
+                return bound[method]();
+              },
+            };
+          },
+        };
+      },
+      batch: env.DB.batch.bind(env.DB),
+    };
+    const withheld = await readUnlistedPage(raced, unlistedScope);
+    assert.equal(revoked, true);
+    assert.deepEqual(withheld.items, []);
+    if (phase === RETRY_MEMBER_AVAILABLE_SQL)
+      assert.ok(withheld.omitted.includes("content_unavailable"));
+    assert.deepEqual(unlistedRetryMoves(await unlistedNext()), []);
+    await setUnlistedMembership("set-role");
+    assert.equal(unlistedRetryMoves(await unlistedNext()).length, 1);
+  }
 
   // A classifier warning publishes negative knowledge with one durable receipt,
   // never a review hold. Every reading surface retains the platform context.

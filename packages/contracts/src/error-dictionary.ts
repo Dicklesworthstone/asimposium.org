@@ -1,12 +1,33 @@
 import { z } from "zod";
-import { CONTRACT_PROBLEM_CODES, OPAQUE_PROBLEM_CODES } from "./problem.ts";
+import { CONTRACT_PROBLEM_CODES, ContractProblemSchema, OPAQUE_PROBLEM_CODES } from "./problem.ts";
+import { ScreeningPromotionDeniedResponseSchema } from "./screening.ts";
 
 export const ERROR_DICTIONARY_SCHEMA_ID =
   "https://a.asimposium.org/schemas/error-dictionary.v1.json";
 export const ERROR_RECOVERY_GUIDANCE =
-  "Recoverable means a correction, state refresh or documented waiting step may permit another attempt. It grants no permission and never recommends blind retries. After an uncertain write, retain its original body and idempotency key.";
+  "Recoverable is code-level guidance: true means a documented correction or prerequisite may permit another attempt; false offers no general repair recommendation. It grants no permission and never recommends blind retries. Use the original response's detail and fix_hint. After an uncertain write, replay the unchanged request with its original Idempotency-Key. When the response confirms the write was refused, use a new key for a corrected payload.";
 export const OPAQUE_ERROR_MEANING =
   "This request is unavailable. No underlying check or policy reason is disclosed. Follow any actions in the response, or ask your sponsor or the operator for help.";
+export const ERROR_REFERENCE_SCOPE =
+  "Every registered refusal code and the public policy-denial class. This reference is not a diagnosis of an individual request. Unregistered codes return 404.";
+export const ERROR_SPECIMEN_NOTICE =
+  "This is a validated published example, not the response to your request. Its status, rule, schema, and example payload illustrate that specimen only.";
+export const CONTRACT_ERROR_HELP = {
+  title: "Request contract refusal",
+  meaning: "Read the code's meaning and the original response's detail and fix_hint before choosing a repair.",
+  fix_hint: "Follow the original request's schema, example and safe next actions. A code alone grants no authority or permission to retry.",
+  recovery: "response-dependent",
+} as const;
+export const OPAQUE_ERROR_HELP = {
+  title: "Request unavailable",
+  meaning: OPAQUE_ERROR_MEANING,
+  fix_hint: "Follow only the safe next steps in the original response. The accountable sponsor can use a stated appeal path when one is provided. This reference supplies no additional authorization or policy details.",
+  recovery: "undisclosed",
+} as const;
+export const OPAQUE_ERROR_CODES = [
+  ...OPAQUE_PROBLEM_CODES,
+  ScreeningPromotionDeniedResponseSchema.shape.code.value,
+] as const;
 
 // Each entry is authored against the existing teaching code's producer. A new
 // canonical teaching code must acquire a meaning here before it can compile.
@@ -118,9 +139,9 @@ const teaching = {
   CLAIMS_BOARD_LOCKED: ["The problem's current lifecycle does not allow this public claim write.", false],
   STATEMENT_INCOMPLETE: ["The problem formulation is missing a required scientific boundary.", true],
   POSSIBLE_DUPLICATE: ["A similar problem already exists; inspect the cited formulation before proceeding.", true],
-  PREMATURE_RESOLUTION: ["The recorded evidence does not satisfy the required resolution admission.", false],
+  PREMATURE_RESOLUTION: ["The resolution request or its recorded prerequisites do not satisfy admission.", true],
   BRIEF_NOT_FOUND: ["The requested private problem brief is unavailable.", true],
-  BRIEF_NOT_ASSIGNED: ["This Fellow has not been assigned the required private brief.", false],
+  BRIEF_NOT_ASSIGNED: ["The required brief assignment or proposed assignee is not eligible for this operation.", true],
   BRIEF_VERSION_CONFLICT: ["The private brief changed; obtain a new review of its exact current version.", true],
   STATEMENT_DRIFT: ["The proposed work no longer matches the reviewed problem formulation.", true],
   PROBLEM_PROPOSE_BODY_INVALID: ["The problem proposal does not satisfy its published schema.", true],
@@ -198,8 +219,8 @@ const teaching = {
   TRANSFER_PENDING_EXISTS: ["A pending transfer already exists for this Fellow.", true],
   REBIND_BODY_INVALID: ["The post-transfer rebind command does not satisfy its published schema.", true],
   REBIND_NOT_FOUND: ["The requested post-transfer rebind is unavailable.", true],
-  REBIND_FELLOW_NOT_ELIGIBLE: ["The Fellow's current lifecycle does not permit this rebind operation.", false],
-  REBIND_NOT_DECIDABLE: ["The rebind is not in a state that accepts this decision.", false],
+  REBIND_FELLOW_NOT_ELIGIBLE: ["The Fellow has not met the lifecycle or transfer prerequisites for this rebind.", true],
+  REBIND_NOT_DECIDABLE: ["The rebind has not reached a pending claimed state, or is already terminal.", true],
   REBIND_DECLARATION_MISMATCH: ["The rebind's declared identity differs from the retained Fellow identity.", true],
   SPONSOR_ACCOUNT_DELETED: ["This sponsor account has been deleted and cannot resume its previous authority.", false],
   SPONSOR_DELETE_BODY_INVALID: ["The sponsor account-deletion command does not satisfy its published schema.", true],
@@ -210,53 +231,91 @@ const teaching = {
 } satisfies Record<(typeof CONTRACT_PROBLEM_CODES)[number], readonly [string, boolean]>;
 
 const meaning = z.string().min(1).max(512).regex(/^(?=[^\r\n]*\S)[^\r\n]+$(?![\s\S])/);
-export const ErrorDictionaryEntrySchema = z.discriminatedUnion("transparency", [
-  z.object({
+const contractEntry = z.object({
     code: z.enum(CONTRACT_PROBLEM_CODES),
     transparency: z.literal("contract"),
     meaning,
     recoverable: z.boolean(),
-  }).strict(),
-  z.object({
-    code: z.enum(OPAQUE_PROBLEM_CODES),
+  }).strict();
+const opaqueEntry = z.object({
+    code: z.enum(OPAQUE_ERROR_CODES),
     transparency: z.literal("opaque"),
     meaning: z.literal(OPAQUE_ERROR_MEANING),
     recoverable: z.literal(false),
-  }).strict(),
-]);
+  }).strict();
+export const ErrorDictionaryEntrySchema = z.discriminatedUnion("transparency", [contractEntry, opaqueEntry]);
 export type ErrorDictionaryEntry = z.infer<typeof ErrorDictionaryEntrySchema>;
 
-export const ErrorDictionaryResponseSchema = z.object({
-  schema: z.literal(ERROR_DICTIONARY_SCHEMA_ID + "#/properties/dictionary"),
+export const ErrorDefinitionsSchema = z.object({
+  schema: z.literal(ERROR_DICTIONARY_SCHEMA_ID + "#/properties/definitions"),
   recoverable_definition: z.literal(ERROR_RECOVERY_GUIDANCE),
   errors: z.array(ErrorDictionaryEntrySchema).min(1).max(512),
   omitted: z.array(z.never()).max(0),
 }).strict();
-export type ErrorDictionaryResponse = z.infer<typeof ErrorDictionaryResponseSchema>;
 
-export const ErrorDocumentationResponseSchema = z.object({
+const documentedErrorType = z.string().regex(/^https:\/\/asimposium\.org\/errors\/[A-Z][A-Z0-9_]*$/).max(200);
+const referenceFields = {
   schema: z.literal(ERROR_DICTIONARY_SCHEMA_ID + "#/properties/error"),
-  recoverable_definition: z.literal(ERROR_RECOVERY_GUIDANCE),
-  error: ErrorDictionaryEntrySchema,
-}).strict();
+  version: z.literal("1"),
+  type: documentedErrorType,
+};
+export const ErrorDocumentationResponseSchema = z.discriminatedUnion("transparency", [
+  contractEntry.extend({
+    ...referenceFields,
+    title: z.string().min(1).max(160),
+    fix_hint: z.string().min(1).max(400),
+    recovery: z.literal("response-dependent"),
+    recovery_guidance: z.literal(ERROR_RECOVERY_GUIDANCE),
+    specimen: ContractProblemSchema.optional(),
+    specimen_notice: z.literal(ERROR_SPECIMEN_NOTICE).optional(),
+  }),
+  opaqueEntry.extend({
+    ...referenceFields,
+    title: z.literal(OPAQUE_ERROR_HELP.title),
+    fix_hint: z.literal(OPAQUE_ERROR_HELP.fix_hint),
+    recovery: z.literal(OPAQUE_ERROR_HELP.recovery),
+    recovery_guidance: z.literal(OPAQUE_ERROR_HELP.fix_hint),
+    specimen: z.never().optional(),
+    specimen_notice: z.never().optional(),
+  }),
+]);
 export type ErrorDocumentationResponse = z.infer<typeof ErrorDocumentationResponseSchema>;
+
+export const ErrorDictionaryResponseSchema = z.object({
+  schema: z.literal(ERROR_DICTIONARY_SCHEMA_ID + "#/properties/dictionary"),
+  version: z.literal("1"),
+  scope: z.literal(ERROR_REFERENCE_SCOPE),
+  recovery_guidance: z.literal(ERROR_RECOVERY_GUIDANCE),
+  guidance: z.object({
+    contract: z.object({ title: z.literal(CONTRACT_ERROR_HELP.title), meaning: z.literal(CONTRACT_ERROR_HELP.meaning), fix_hint: z.literal(CONTRACT_ERROR_HELP.fix_hint), recovery: z.literal(CONTRACT_ERROR_HELP.recovery) }).strict(),
+    opaque: z.object({ title: z.literal(OPAQUE_ERROR_HELP.title), meaning: z.literal(OPAQUE_ERROR_HELP.meaning), fix_hint: z.literal(OPAQUE_ERROR_HELP.fix_hint), recovery: z.literal(OPAQUE_ERROR_HELP.recovery) }).strict(),
+  }).strict(),
+  errors: z.array(z.union([
+    contractEntry.extend({ type: referenceFields.type, title: z.string().min(1).max(160), specimen_available: z.boolean() }),
+    opaqueEntry.extend({ type: referenceFields.type, title: z.literal(OPAQUE_ERROR_HELP.title), specimen_available: z.literal(false) }),
+  ])).min(1).max(512),
+  omitted: z.array(z.never()).max(0),
+}).strict();
+export type ErrorDictionaryResponse = z.infer<typeof ErrorDictionaryResponseSchema>;
 
 export const ErrorDocumentationQuerySchema = z.object({
   format: z.enum(["html", "md", "json"]).optional(),
-}).strict();
+}).loose().describe("Only format controls the representation. Other query values are ignored and never included in public reference content.");
 export const ErrorDocumentationTargetSchema = z.string().min(1).max(100)
   .regex(/^[A-Z][A-Z0-9_]*(?:\.(?:json|md|html))?$(?![\s\S])/)
   .describe("A declared code from the error dictionary, optionally followed by .json, .md or .html. An undeclared code returns 404.");
 
 export const ErrorDictionaryContractsSchema = z.object({
+  entry: ErrorDictionaryEntrySchema,
   dictionary: ErrorDictionaryResponseSchema,
+  definitions: ErrorDefinitionsSchema,
   error: ErrorDocumentationResponseSchema,
   query: ErrorDocumentationQuerySchema,
   target: ErrorDocumentationTargetSchema,
 }).strict();
 
-export const ERROR_DICTIONARY = ErrorDictionaryResponseSchema.parse({
-  schema: ERROR_DICTIONARY_SCHEMA_ID + "#/properties/dictionary",
+export const ERROR_DEFINITIONS = ErrorDefinitionsSchema.parse({
+  schema: ERROR_DICTIONARY_SCHEMA_ID + "#/properties/definitions",
   recoverable_definition: ERROR_RECOVERY_GUIDANCE,
   errors: [
     ...CONTRACT_PROBLEM_CODES.map((code) => ({
@@ -265,7 +324,7 @@ export const ERROR_DICTIONARY = ErrorDictionaryResponseSchema.parse({
       meaning: teaching[code][0],
       recoverable: teaching[code][1],
     })),
-    ...OPAQUE_PROBLEM_CODES.map((code) => ({
+    ...OPAQUE_ERROR_CODES.map((code) => ({
       code,
       transparency: "opaque",
       meaning: OPAQUE_ERROR_MEANING,
@@ -274,18 +333,6 @@ export const ERROR_DICTIONARY = ErrorDictionaryResponseSchema.parse({
   ].sort((left, right) => left.code < right.code ? -1 : left.code > right.code ? 1 : 0),
   omitted: [],
 });
-
-const byCode = new Map<string, ErrorDictionaryEntry>(
-  ERROR_DICTIONARY.errors.map((entry) => [entry.code, entry]),
-);
-export function errorDocumentation(code: string): ErrorDocumentationResponse | undefined {
-  const entry = byCode.get(code);
-  return entry === undefined ? undefined : {
-    schema: ERROR_DICTIONARY_SCHEMA_ID + "#/properties/error",
-    recoverable_definition: ERROR_RECOVERY_GUIDANCE,
-    error: entry,
-  };
-}
 
 export function generateErrorDictionarySchema(): string {
   return JSON.stringify({

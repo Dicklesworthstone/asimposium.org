@@ -38,6 +38,7 @@ const MISS_HEADER = "x-asimp-internal-router-miss";
 /** Deterministic sample values so parameterized routes reach their handlers. */
 function sampleFor(honoPath: string): string {
   return honoPath.replace(/:([A-Za-z0-9_]+)(\{[^}]*\})?/gu, (_all, name) => {
+    if (name === "code") return "MISSING_FALSIFIER";
     if (name === "enrollmentId") return "/join/ASIMP-EN-PROBE".slice(6);
     if (name === "code") return "MISSING_FALSIFIER";
     if (name === "problemId" || name === "problem") return "P-4DSP";

@@ -53,7 +53,6 @@ import {
   SUPPORTED_PROTOCOL_VERSIONS,
 } from "./discovery/discovery";
 import { createDiscoveryRoutes } from "./discovery/router";
-import { createErrorDictionaryRoutes } from "./discovery/error-dictionary-router";
 import { createPublicEmailUnsubscribeRouter, createTransactionalEmailApp } from "./email/router";
 import { D1EnrollmentStore } from "./enrollment/d1-store";
 import { createEnrollmentRouter } from "./enrollment/router";
@@ -1770,7 +1769,6 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
   app.route("/", createLedgerFaceRoutes());
   app.route("/", createSearchRoutes());
   app.route("/", createDiscoveryRoutes());
-  app.route("/", createErrorDictionaryRoutes());
   app.route("/", createModerationLogRoutes());
 
   // Report-don't-engage (Fable §9.1 L2, §14.4): Fellow reports.

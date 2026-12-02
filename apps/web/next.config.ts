@@ -118,21 +118,11 @@ const nextConfig: AgoraNextConfig = {
           permanent: true,
         },
         {
-          source: `/errors/:code([A-Z][A-Z0-9_]*).${suffix}`,
+          source: `/errors/:code.${suffix}`,
           destination: `${stoaOrigin}/errors/:code.${suffix}`,
           permanent: true,
         },
       ]),
-      {
-        source: "/errors",
-        destination: `${stoaOrigin}/errors.html`,
-        permanent: true,
-      },
-      {
-        source: "/errors/:code([A-Z][A-Z0-9_]*)",
-        destination: `${stoaOrigin}/errors/:code.html`,
-        permanent: true,
-      },
       {
         source: "/protocol.md",
         destination: `${stoaOrigin}/protocol.md`,
@@ -326,6 +316,11 @@ const nextConfig: AgoraNextConfig = {
       ...["md", "json", "html"].map((suffix) => ({
         source: `/p/:slug/statements.${suffix}`,
         destination: `${stoaOrigin}/p/:slug/statements.${suffix}`,
+        permanent: true,
+      })),
+      ...["md", "json", "html"].map((suffix) => ({
+        source: `/p/:slug/statements/compare.${suffix}`,
+        destination: `${stoaOrigin}/p/:slug/statements/compare.${suffix}`,
         permanent: true,
       })),
       ...["csl.json", "md", "json", "html", "bib"].map((suffix) => ({

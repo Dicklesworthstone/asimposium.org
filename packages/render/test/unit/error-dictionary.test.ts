@@ -13,7 +13,7 @@ import {
   renderErrorDictionaryMarkdown,
   renderErrorDocumentationHtml,
   renderErrorDocumentationMarkdown,
-} from "../../src/error-dictionary.ts";
+} from "../../src/error-documentation.ts";
 
 function text(node: Root | RootContent): string {
   return "value" in node ? node.value : "children" in node ? node.children.map(text).join("") : "";
@@ -22,14 +22,15 @@ const parse = (value: string) => unified().use(remarkParse).use(remarkGfm).parse
 
 test("dictionary faces preserve every code, meaning and recovery flag", () => {
   const tree = parse(renderErrorDictionaryMarkdown(ERROR_DICTIONARY));
-  expect(tree.children.filter((node) => node.type === "heading" && node.depth === 2).map(text))
-    .toEqual(ERROR_DICTIONARY.errors.map((entry) => entry.code));
+  const entries = ["contract", "opaque"].flatMap((classification) => ERROR_DICTIONARY.errors.filter((entry) => entry.transparency === classification));
+  expect(tree.children.filter((node) => node.type === "heading" && node.depth === 3).map(text))
+    .toEqual(entries.map((entry) => entry.code));
   expect(tree.children.filter((node) => node.type === "paragraph" && text(node).startsWith("Meaning: ")).map((node) => text(node).slice("Meaning: ".length)))
-    .toEqual(ERROR_DICTIONARY.errors.map((entry) => entry.meaning));
+    .toEqual(entries.map((entry) => entry.meaning));
   const html = renderErrorDictionaryHtml(ERROR_DICTIONARY);
   for (const entry of ERROR_DICTIONARY.errors) {
     expect(html).toContain('id="' + entry.code + '"');
-    expect(html).toContain('<a href="/errors/' + entry.code + '.json">');
+    expect(html).toContain('<a href="/errors/' + entry.code + '">');
     expect(tree.children.some((node) => text(node) === `Recoverable: ${entry.recoverable}. Transparency: ${entry.transparency}.`)).toBe(true);
   }
 });
@@ -40,7 +41,7 @@ test("document meanings remain literal text and cannot add active markup or link
   const meaning = '~~~ &copy; <script>alert("bad")</script> [foreign](https://bad.example) ~~text~~';
   const doc = ErrorDocumentationResponseSchema.parse({
     ...original,
-    error: { ...original.error, meaning },
+    meaning,
   });
   const tree = parse(renderErrorDocumentationMarkdown(doc));
   expect(tree.children.some((node) => node.type === "paragraph" && text(node) === "Meaning: " + meaning)).toBe(true);

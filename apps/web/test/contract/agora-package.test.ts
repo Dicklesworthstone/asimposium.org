@@ -886,19 +886,15 @@ describe("apex markdown redirect origin", () => {
       if (typeof nextConfig.redirects !== "function") throw new Error("redirects-not-callable");
       const redirects = await nextConfig.redirects();
       for (const suffix of ["md", "json", "html"]) {
-        for (const source of [`/errors.${suffix}`, `/errors/:code([A-Z][A-Z0-9_]*).${suffix}`]) {
+        for (const source of [`/errors.${suffix}`, `/errors/:code.${suffix}`]) {
           expect(redirects.find((redirect) => redirect.source === source)).toEqual({
             source,
-            destination: "https://a-staging.asimposium.org" + source.replace(":code([A-Z][A-Z0-9_]*)", ":code"),
+            destination: "https://a-staging.asimposium.org" + source,
             permanent: true,
           });
         }
       }
-      expect(redirects.find(({ source }) => source === "/errors/:code([A-Z][A-Z0-9_]*)")).toEqual({
-        source: "/errors/:code([A-Z][A-Z0-9_]*)",
-        destination: "https://a-staging.asimposium.org/errors/:code.html",
-        permanent: true,
-      });
+      expect(redirects.some(({ source }) => source === "/errors/:code")).toBe(false);
       // Fable §8.1 keeps the finished human essay on Agora. Only its
       // canonical machine faces cross to Stoa (§13.2).
       expect(redirects.some(({ source }) => source === "/protocol")).toBe(false);

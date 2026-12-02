@@ -10,7 +10,8 @@ export function loadDeadEndRetryMove(
   fellow: string,
 ) {
   return loadRetryMove(db, problem, cursor, fellow, {
-    page: loadDeadEndRetryPage,
+    page: (database, id, through, after) =>
+      loadDeadEndRetryPage(database, id, through, after, { fellowId: fellow }),
     template: () => getMoveTemplate("retry-dead-end"),
   });
 }

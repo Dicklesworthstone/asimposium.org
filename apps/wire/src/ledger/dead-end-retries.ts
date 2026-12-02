@@ -10,6 +10,10 @@ export interface RetryCursor {
   readonly seq: number;
   readonly id: string;
 }
+/** Internal authenticated selection only. Public readers never supply a scope. */
+export interface RetryMemberScope {
+  readonly fellowId: string;
+}
 export interface RetryEventPin {
   readonly event_id: string;
   readonly seq: number;
@@ -55,6 +59,7 @@ export interface RetryReadDependencies {
     trigger: DeadEndRetryWhen,
     payload: Record<string, unknown>,
     through: number,
+    scope?: RetryMemberScope,
   ): Promise<"holds" | "not-held" | "unavailable">;
 }
 export interface RetryPage {
@@ -134,6 +139,26 @@ WHERE e.payload_sha256 = json_extract(pin.value,'$.digest') AND e.seq <= ?
   AND EXISTS (SELECT 1 FROM dead_ends d WHERE d.problem_id = e.problem_id
     AND d.dead_end_id = ? AND d.superseded_by IS NULL)`;
 
+// Derive authenticated queries from the same fixed reader statements. Public
+// callers keep the original listed-only SQL, with no identity or scope hints.
+const RETRY_MEMBER_SCOPE_SQL = `(p.unlisted = 0 OR (p.unlisted = 1 AND EXISTS (
+  SELECT 1 FROM problem_memberships retry_member
+  WHERE retry_member.problem_id = p.id AND retry_member.fellow_id = ?
+    AND retry_member.role IN ('contributor','steward','observer')
+)))`;
+export const RETRY_MEMBER_HEAD_SQL = RETRY_HEAD_SQL.replace(
+  "p.unlisted = 0",
+  RETRY_MEMBER_SCOPE_SQL,
+);
+export const RETRY_MEMBER_PAGE_SQL = RETRY_PAGE_SQL.replace(
+  "p.unlisted = 0",
+  RETRY_MEMBER_SCOPE_SQL,
+);
+export const RETRY_MEMBER_AVAILABLE_SQL = RETRY_AVAILABLE_SQL.replace(
+  "p.unlisted = 0",
+  RETRY_MEMBER_SCOPE_SQL,
+);
+
 /** Internal problem-local pagination. Advance by scanned firings, including
  * withheld ones. Later events cannot change the captured cut; current privacy,
  * withdrawal and supersession can still remove an actionable recommendation. */
@@ -143,11 +168,13 @@ export async function readDeadEndRetries(
   through: number,
   dependencies: RetryReadDependencies,
   after?: RetryCursor,
+  scope?: RetryMemberScope,
 ): Promise<RetryPage> {
   if (
     !exact(/^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/, problem) ||
     !Number.isSafeInteger(through) ||
     through < 0 ||
+    (scope !== undefined && !exact(ID, scope.fellowId)) ||
     (after !== undefined &&
       (!Number.isSafeInteger(after.seq) ||
         after.seq < 1 ||
@@ -155,13 +182,17 @@ export async function readDeadEndRetries(
         !exact(/^(?!.*--)DE-[A-Z0-9][A-Z0-9-]{0,40}$/, after.id)))
   )
     throw new Error("RETRY_SNAPSHOT_INVALID");
-  const head = await db.prepare(RETRY_HEAD_SQL).bind(problem).first<{ cursor: number }>();
+  const member = scope === undefined ? [] : [scope.fellowId];
+  const head = await db
+    .prepare(scope === undefined ? RETRY_HEAD_SQL : RETRY_MEMBER_HEAD_SQL)
+    .bind(problem, ...member)
+    .first<{ cursor: number }>();
   if (!head || !Number.isSafeInteger(head.cursor) || head.cursor < through)
     throw new Error("RETRY_SNAPSHOT_UNAVAILABLE");
   const rows = (
     await db
-      .prepare(RETRY_PAGE_SQL)
-      .bind(problem, through, through, after?.seq ?? 0, after?.seq ?? 0, after?.id ?? "")
+      .prepare(scope === undefined ? RETRY_PAGE_SQL : RETRY_MEMBER_PAGE_SQL)
+      .bind(problem, ...member, through, through, after?.seq ?? 0, after?.seq ?? 0, after?.id ?? "")
       .all<RetryAdmission>()
   ).results;
   if (!Array.isArray(rows) || rows.length > RETRY_PAGE_SIZE + 1)
@@ -214,13 +245,14 @@ export async function readDeadEndRetries(
       source.retry_when,
       eventPayload,
       through,
+      scope,
     );
     if (condition !== "holds") {
       if (condition === "unavailable") omitted.add("condition_unavailable");
       continue;
     }
     const available = await db
-      .prepare(RETRY_AVAILABLE_SQL)
+      .prepare(scope === undefined ? RETRY_AVAILABLE_SQL : RETRY_MEMBER_AVAILABLE_SQL)
       .bind(
         JSON.stringify([
           {
@@ -231,6 +263,7 @@ export async function readDeadEndRetries(
           { event_id: row.event_id, digest: row.payload_sha256, payload_json: row.payload_json },
         ]),
         problem,
+        ...member,
         through,
         row.dead_end_id,
       )

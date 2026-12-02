@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import type { Page } from "@playwright/test";
 import {
-  ERROR_DICTIONARY,
+  ERROR_DEFINITIONS,
   ERROR_DICTIONARY_SCHEMA_ID,
   ErrorDictionaryResponseSchema,
   ErrorDocumentationResponseSchema,
 } from "../../packages/contracts/src/error-dictionary.ts";
+import { ERROR_DICTIONARY } from "../../packages/contracts/src/error-documentation.ts";
 import { PROBLEM_TYPE_PREFIX, ProblemDocumentSchema } from "../../packages/contracts/src/problem.ts";
 
 const USER_AGENT = "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
@@ -15,12 +16,17 @@ export async function errorDictionaryBrowsing({ page, agora, target, record }: {
   target: { origin: string };
   record: (name: string, pass: boolean, detail?: unknown) => void;
 }) {
-  const read = (path: string, init: RequestInit = {}) => fetch(target.origin + path, {
+  const read = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set("user-agent", USER_AGENT);
+    headers.set("accept-encoding", "identity");
+    return fetch(target.origin + path, {
     ...init,
-    headers: { "user-agent": USER_AGENT, "accept-encoding": "identity", ...init.headers },
+    headers,
     redirect: "error",
     signal: AbortSignal.timeout(15_000),
-  });
+    });
+  };
   // This actual mounted refusal names its documentation; no fixture supplies
   // the error code or a successful page in place of the running product.
   const rejected = await read("/projects.json?format=not-supported");
@@ -28,38 +34,53 @@ export async function errorDictionaryBrowsing({ page, agora, target, record }: {
   const refusal = ProblemDocumentSchema.parse(await rejected.json());
   assert.equal(refusal.code, "UNKNOWN_FORMAT");
   assert.equal(refusal.type, PROBLEM_TYPE_PREFIX + refusal.code);
-  const response = await page.goto(new URL(new URL(refusal.type).pathname, agora.origin).href);
+  const humanUrl = new URL(new URL(refusal.type).pathname, agora.origin).href;
+  const response = await page.goto(humanUrl);
   assert.ok(response);
   assert.equal(response.status(), 200);
-  const previous = response.request().redirectedFrom();
-  assert.ok(previous, "the advertised type path must actually traverse the Agora redirect");
-  assert.equal((await previous.response())?.status(), 308);
-  assert.equal(page.url(), target.origin + "/errors/UNKNOWN_FORMAT.html");
+  assert.equal(page.url(), humanUrl);
   const expected = ERROR_DICTIONARY.errors.find((entry) => entry.code === refusal.code);
   assert.ok(expected);
-  assert.equal(await page.locator("main section p").first().textContent(), expected.meaning);
-  assert.equal(await page.locator("dd").first().textContent(), String(expected.recoverable));
-  record("error type: a real refusal navigates through Agora308 to meaningful Worker HTML", true);
+  assert.equal(await page.locator("article.error-reference h2").filter({ hasText: /^Meaning$/ }).evaluate((element) => element.nextElementSibling?.textContent), expected.meaning);
+  assert.equal(await page.locator("article.error-reference dt").filter({ hasText: /^Recoverable$/ }).evaluate((element) => element.nextElementSibling?.textContent), String(expected.recoverable));
+  record("error type: a real refusal reaches the meaningful shared Agora human reference", true);
 
   const json = await read("/errors.json");
   assert.equal(json.status, 200);
   const dictionary = ErrorDictionaryResponseSchema.parse(await json.json());
+  assert.equal(dictionary.errors.length, 236, "canonical235 plus the existing public policy-denial contract");
   assert.deepEqual(dictionary, ERROR_DICTIONARY);
   const capabilities = await read("/capabilities");
   assert.equal(capabilities.status, 200);
-  assert.deepEqual((await capabilities.json()).error_dictionary, dictionary);
+  const capability = await capabilities.json();
+  assert.equal(capability.error_dictionary, target.origin + "/errors.json");
+  assert.deepEqual(capability.error_definitions, ERROR_DEFINITIONS);
   const schema = await read("/schemas/error-dictionary.v1.json");
   assert.equal(schema.status, 200);
   assert.equal((await schema.json()).$id, ERROR_DICTIONARY_SCHEMA_ID);
-  record("error dictionary: all235 declared codes and served schema agree with capabilities", true);
+  record("error dictionary: all236 registered codes and served schema agree with capabilities", true);
 
   for (const suffix of ["json", "md"]) {
+    await page.goto(humanUrl);
     const edition = await page.getByRole("link", { name: suffix === "json" ? "JSON" : "Markdown", exact: true }).getAttribute("href");
     assert.equal(edition, "/errors/UNKNOWN_FORMAT." + suffix);
+    const [navigated] = await Promise.all([
+      page.waitForNavigation({ waitUntil: "load" }),
+      page.getByRole("link", { name: suffix === "json" ? "JSON" : "Markdown", exact: true }).click(),
+    ]);
+    assert.ok(navigated);
+    assert.equal(navigated.status(), 200);
+    const redirected = navigated.request().redirectedFrom();
+    assert.ok(redirected);
+    assert.equal((await redirected.response())?.status(), 308);
+    assert.equal(page.url(), target.origin + edition);
     const result = await read(edition);
     assert.equal(result.status, 200);
     if (suffix === "json") {
-      assert.deepEqual(ErrorDocumentationResponseSchema.parse(await result.json()).error, expected);
+      const document = ErrorDocumentationResponseSchema.parse(await result.json());
+      assert.equal(document.code, expected.code);
+      assert.equal(document.meaning, expected.meaning);
+      assert.equal(document.recoverable, expected.recoverable);
     } else {
       const markdown = await result.text();
       assert.ok(markdown.includes(expected.meaning));
@@ -82,7 +103,7 @@ export async function errorDictionaryBrowsing({ page, agora, target, record }: {
     assert.equal(unknown.status, 404);
   }
   const opaque = dictionary.errors.filter((entry) => entry.transparency === "opaque");
-  assert.equal(opaque.length, 39);
+  assert.equal(opaque.length, 40);
   assert.equal(new Set(opaque.map((entry) => entry.meaning)).size, 1);
   assert.ok(opaque.every((entry) => entry.recoverable === false));
   record("error negatives: unknown codes stay404 and opaque codes share one explanation", true);
