@@ -6143,47 +6143,49 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         },
       });
     }
-    const openCountRow = await db
-      .prepare(
-        `SELECT COUNT(*) AS open_count FROM workshop_objects
-         WHERE problem_id = ? AND fellow_id = ? AND state = 'open'`,
-      )
-      .bind(session.problem_id, auth.binding.fellowId)
-      .first<{ open_count: number }>();
-    const openCount = openCountRow?.open_count ?? 0;
-    let autoArchiveWorkshopId: string | null = null;
-    if (openCount >= 200) {
-      const oldestScratch = await db
-        .prepare(
-          `SELECT workshop_id FROM workshop_objects
-           WHERE problem_id = ? AND fellow_id = ? AND type = 'scratch' AND state = 'open'
-           ORDER BY workshop_seq ASC LIMIT 1`,
-        )
-        .bind(session.problem_id, auth.binding.fellowId)
-        .first<{ workshop_id: string }>();
-      if (oldestScratch === null) {
-        return validatedProblem({
-          status: 422,
-          code: "WORKSHOP_CAP_EXCEEDED",
-          title: "The workshop open object cap is exceeded",
-          detail:
-            "This Fellow has 200 open workshop objects on this problem and none are scratch that can be auto-archived.",
-          fixHint:
-            "Archive or discard an open workshop object with a revise push, or close your session.",
-          rule: "§6.1",
-          extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
-            open_workshop_count: openCount,
-            example: {
-              workshop_id: "W-01JAAA",
-              base_version: 1,
-              action: "archive",
-            },
+    // Read the cursor, cap and archive candidate in one snapshot. The
+    // same query guards replay election in the write transaction below.
+    const placementSql = `SELECT frontier.*, CASE WHEN open_count >= 200 THEN (
+        SELECT workshop_id FROM workshop_objects
+        WHERE problem_id = ? AND fellow_id = ? AND state = 'open' AND type = 'scratch'
+        ORDER BY workshop_seq LIMIT 1
+      ) END AS archive_id FROM (SELECT
+        (SELECT COALESCE(MAX(workshop_seq), 0) FROM workshop_objects
+         WHERE problem_id = ? AND fellow_id = ?) AS prior_seq,
+        (SELECT COUNT(*) FROM workshop_objects
+         WHERE problem_id = ? AND fellow_id = ? AND state = 'open') AS open_count) frontier`;
+    const scope = [session.problem_id, auth.binding.fellowId] as const;
+    const placementBindings = [...scope, ...scope, ...scope];
+    const readPlacement = async () => {
+      const row = await db
+        .prepare(placementSql)
+        .bind(...placementBindings)
+        .first<{ prior_seq: number; open_count: number; archive_id: string | null }>();
+      if (!row) throw new Error("Workshop capacity is unavailable");
+      return row;
+    };
+    const capacityRefusal = (openCount: number) =>
+      validatedProblem({
+        status: 422,
+        code: "WORKSHOP_CAP_EXCEEDED",
+        title: "The workshop open object cap is exceeded",
+        detail: `This Fellow has ${openCount} open workshop objects on this problem and none are scratch that can be auto-archived.`,
+        fixHint: "Archive or discard an open workshop object with a revise push, then retry.",
+        rule: "§6.1",
+        extensions: {
+          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          open_workshop_count: openCount,
+          example: {
+            workshop_id: "W-01JAAA",
+            base_version: 1,
+            action: "archive",
           },
-        });
-      }
-      autoArchiveWorkshopId = oldestScratch.workshop_id;
-    }
+        },
+      });
+    let firstPlacement: Awaited<ReturnType<typeof readPlacement>> | undefined =
+      await readPlacement();
+    if (firstPlacement.open_count >= 200 && firstPlacement.archive_id === null)
+      return capacityRefusal(firstPlacement.open_count);
 
     const admissionRefusal = await admitWorkshopWrite();
     if (admissionRefusal !== undefined) return admissionRefusal;
@@ -6204,22 +6206,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         (raw) => WorkshopPushResponseSchema.parse(JSON.parse(raw)),
         async () => {
           const workshopId = mintId("W");
-          const head = await db
-            .prepare(
-              `SELECT COALESCE(MAX(workshop_seq), 0) AS workshop_seq
-               FROM workshop_objects WHERE problem_id = ? AND fellow_id = ?`,
-            )
-            .bind(session.problem_id, auth.binding.fellowId)
-            .first<{ workshop_seq: number }>();
-          const priorSequence = head?.workshop_seq ?? 0;
-          if (
-            !Number.isSafeInteger(priorSequence) ||
-            priorSequence < 0 ||
-            priorSequence >= Number.MAX_SAFE_INTEGER
-          ) {
+          const placement = firstPlacement ?? (await readPlacement());
+          firstPlacement = undefined;
+          const autoArchiveWorkshopId = placement.archive_id;
+          if (placement.open_count >= 200 && autoArchiveWorkshopId === null)
+            throw new SessionRouteRefusalError(capacityRefusal(placement.open_count));
+          const priorSequence = placement.prior_seq;
+          const workshopSequence = priorSequence + (autoArchiveWorkshopId === null ? 1 : 2);
+          if (priorSequence < 0 || !Number.isSafeInteger(workshopSequence)) {
             throw new Error("workshop sequence is not a safe nonnegative integer");
           }
-          const workshopSequence = priorSequence + 1;
           const createdAt = new Date().toISOString();
           const value = WorkshopPushResponseSchema.parse({
             workshop_id: workshopId,
@@ -6252,6 +6248,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                        SELECT 1 FROM fellow_tokens
                        WHERE credential_id = ? AND revoked_at IS NULL
                      )
+                     AND (SELECT CASE WHEN prior_seq = ? AND open_count = ? AND archive_id IS ?
+                       THEN 1 ELSE json_extract('[]', '$[WORKSHOP_CREATE_CHANGED') END
+                       FROM (${placementSql}))
                    ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`,
                 )
                 .bind(
@@ -6266,6 +6265,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   auth.binding.fellowId,
                   session.problem_id,
                   auth.binding.credentialId,
+                  priorSequence,
+                  placement.open_count,
+                  autoArchiveWorkshopId,
+                  ...placementBindings,
                 ),
               ...(autoArchiveWorkshopId === null
                 ? []
@@ -6273,7 +6276,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                     db
                       .prepare(
                         `UPDATE workshop_objects
-                         SET state = 'archived', updated_at = ?
+                         SET state = 'archived', updated_at = ?, current_version = current_version + 1,
+                             workshop_seq = ?
                          WHERE workshop_id = ?
                            AND EXISTS (
                              SELECT 1 FROM session_write_replays
@@ -6282,6 +6286,28 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                            )`,
                       )
                       .bind(
+                        createdAt,
+                        priorSequence + 1,
+                        autoArchiveWorkshopId,
+                        auth.binding.fellowId,
+                        key,
+                        digest,
+                        claimToken,
+                      ),
+                    db
+                      .prepare(`INSERT INTO workshop_revisions
+                      (workshop_id, version, problem_id, fellow_id, session_id, type, title,
+                       body_md, cas_hash, relates_to_json, ledger_intent_json, revision_json,
+                       publication_json, revise_action, created_at)
+                      SELECT workshop_id, current_version, problem_id, fellow_id, ?, type, title,
+                        body_md, cas_hash, relates_to_json, ledger_intent_json, revision_json,
+                        publication_json, 'archive', ?
+                      FROM workshop_objects WHERE workshop_id = ? AND EXISTS (
+                        SELECT 1 FROM session_write_replays WHERE scope = 'workshop_push'
+                        AND principal_scope = ? AND idempotency_key = ? AND request_digest = ?
+                        AND claim_token = ?)`)
+                      .bind(
+                        session.session_id,
                         createdAt,
                         autoArchiveWorkshopId,
                         auth.binding.fellowId,
@@ -6355,10 +6381,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             ],
           };
         },
-        isWorkshopSequenceConflict,
+        (error) => isWorkshopCreateChanged(error) || isWorkshopSequenceConflict(error),
       );
       return privateNoStore(c.json(result.value, result.replayed ? 200 : 201));
     } catch (error) {
+      if (error instanceof SessionRouteRefusalError) return error.response;
+      if (isWorkshopCreateChanged(error))
+        return privateNoStore(
+          validatedProblem({
+            status: 503,
+            code: "INTERNAL_ERROR",
+            title: "Workshop contents are changing",
+            detail: "The draft could not be saved against a stable workshop cursor.",
+            fixHint: "Retry the request with its original Idempotency-Key.",
+            headers: { "retry-after": "1" },
+          }),
+        );
       if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
       if (error instanceof ReplayClaimNotCommittedError) {
         const current = await openSessionOf(db, sessionId, auth.binding.fellowId);
@@ -23295,6 +23333,14 @@ class ReplayClaimNotCommittedError extends Error {
     super("session replay claim did not commit");
     this.name = "ReplayClaimNotCommittedError";
   }
+}
+
+function isWorkshopCreateChanged(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.message.includes("WORKSHOP_CREATE_CHANGED") ||
+      (error.cause !== undefined && isWorkshopCreateChanged(error.cause)))
+  );
 }
 
 function isWorkshopSequenceConflict(error: unknown): boolean {
