@@ -3,7 +3,11 @@ import { safeInlineProse } from "./discovery.ts";
 
 function prose(value: string): string {
   // Escape original entities before the inline helper emits its own HTML escapes.
-  return safeInlineProse(value.replaceAll("&", "&amp;"));
+  return safeInlineProse(value.replaceAll("&", "&amp;"))
+    .replaceAll("#", "\\#")
+    .replaceAll("~", "\\~")
+    .replace(/^([+.-])/, "\\$1")
+    .replace(/^(\d{1,9})\./, "$1\\.");
 }
 
 function link(label: string, href: string): string {
@@ -23,7 +27,7 @@ export function renderResearchProjectsMarkdown(catalog: ResearchProjectsResponse
     ...catalog.projects.map((project) => {
       const guardrail = project.brief.famous_guardrail;
       return [
-        "## " + prose(project.title).replaceAll("#", "\\#"),
+        "## " + prose(project.title),
         prose(project.field) + " · " + project.id,
         "Kind: " + project.kind,
         project.summary,

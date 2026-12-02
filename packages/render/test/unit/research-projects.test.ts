@@ -17,11 +17,18 @@ function destinations(node: Root | RootContent): string[] {
   ];
 }
 
+function plainText(node: Root | RootContent | undefined): string {
+  if (!node) return "";
+  return "value" in node
+    ? node.value
+    : "children" in node
+      ? node.children.map(plainText).join("")
+      : "";
+}
+
 function labels(node: Root | RootContent): string[] {
   return [
-    ...(node.type === "link"
-      ? [node.children.map((child) => ("value" in child ? child.value : "")).join("")]
-      : []),
+    ...(node.type === "link" ? [plainText(node)] : []),
     ...("children" in node ? node.children.flatMap(labels) : []),
   ];
 }
@@ -59,6 +66,61 @@ test("source destinations preserve punctuation and entities without creating ext
       href,
       "Paper &copy; [source]",
     ]);
+  }
+});
+
+test("leading metadata punctuation remains literal paragraph text", () => {
+  for (const prefix of ["#", "-", "+", "1.", "---", "~~~", "~~literal~~"]) {
+    const catalog = withHostileHref("https://safe.example/paper");
+    const project = catalog.projects[0];
+    if (!project) throw new Error("Missing project fixture");
+    catalog.description = `${prefix} Description &copy;`;
+    project.field = `${prefix} Foreign field`;
+    ResearchProjectsResponseSchema.parse(catalog);
+    const tree = unified()
+      .use(remarkParse)
+      .use(remarkGfm)
+      .parse(renderResearchProjectsMarkdown(catalog));
+    expect(
+      tree.children.filter((node) => node.type === "heading" && node.depth === 1),
+    ).toHaveLength(1);
+    expect(tree.children.find((node) => plainText(node) === catalog.description)?.type).toBe(
+      "paragraph",
+    );
+    expect(
+      tree.children.find((node) => plainText(node) === `${project.field} · ${project.id}`)?.type,
+    ).toBe("paragraph");
+  }
+});
+
+test("ASCII punctuation stays literal across editorial metadata and link labels", () => {
+  for (const marker of "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~") {
+    const text = `${marker.repeat(3)} literal ${marker.repeat(3)}`;
+    const catalog = withHostileHref("https://safe.example/paper");
+    const project = catalog.projects[0];
+    const source = project?.sources[0];
+    if (!project || !source) throw new Error("Missing project/source fixture");
+    catalog.description = text;
+    project.field = text;
+    project.title = text;
+    project.brief.title = text;
+    source.label = text;
+    ResearchProjectsResponseSchema.parse(catalog);
+    const tree = unified()
+      .use(remarkParse)
+      .use(remarkGfm)
+      .parse(renderResearchProjectsMarkdown(catalog));
+    expect(tree.children.find((node) => plainText(node) === text)?.type, marker).toBe("paragraph");
+    expect(
+      tree.children.find((node) => plainText(node) === `${text} · ${project.id}`)?.type,
+      marker,
+    ).toBe("paragraph");
+    expect(
+      tree.children.filter((node) => node.type === "heading" && node.depth === 2),
+    ).toHaveLength(1);
+    const heading = tree.children.find((node) => node.type === "heading" && node.depth === 2);
+    expect(plainText(heading), marker).toBe(text);
+    expect(labels(tree).at(-1), marker).toBe(text);
   }
 });
 
