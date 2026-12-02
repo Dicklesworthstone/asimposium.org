@@ -709,13 +709,26 @@ describe("face wire format", () => {
     // direction-neutral; `sponsor_writes` would name only half of what it
     // summarizes. The exact key list above reds if the old name returns.
     expect(body.sponsor_surface).toBe("signed service envelope only; minted in the Agora console");
-    expect(body.error_dictionary).toBe("https://a.asimposium.org/schemas/problem.v1.json");
+    expect(body.error_dictionary).toBe("https://a.asimposium.org/errors.json");
+    const errorReference = await callWorker(new URL(body.error_dictionary).pathname, {});
+    expect(errorReference.status).toBe(200);
+    expect(JSON.parse(errorReference.bodyText)).toMatchObject({
+      version: "1",
+      errors: expect.arrayContaining([
+        expect.objectContaining({ code: "MISSING_FALSIFIER", transparency: "contract" }),
+        expect.objectContaining({ code: "UNAUTHORIZED", transparency: "opaque" }),
+      ]),
+    });
     const schemaReads = listPublicSchemas().map((document) => document.served_at);
     expect([...body.reads].sort()).toEqual(
       [
         "/",
         "/AGENTS.md",
         "/capabilities",
+        "/errors",
+        "/errors.json",
+        "/errors.md",
+        "/errors/{code}",
         "/.well-known/asimposium.json",
         "/openapi.json",
         "/schemas/index.json",
@@ -777,6 +790,10 @@ describe("face wire format", () => {
         "/p/{id}/formal.md",
         "/p/{id}/full.md",
         "/p/{id}/statements",
+        "/p/{id}/statements/compare",
+        "/p/{id}/statements/compare.html",
+        "/p/{id}/statements/compare.json",
+        "/p/{id}/statements/compare.md",
         "/p/{id}/statements/{reference}",
         "/p/{id}/reviews/{target}",
         "/p/{id}/relations/{target}",
