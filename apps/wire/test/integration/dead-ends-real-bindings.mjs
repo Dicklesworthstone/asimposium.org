@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import {
   ContractProblemSchema,
   getMoveTemplate,
@@ -12,7 +15,6 @@ import {
   RETRY_MEMBER_AVAILABLE_SQL,
   RETRY_MEMBER_PAGE_SQL,
 } from "../../src/ledger/dead-end-retries.ts";
-import { loadDeadEndRetryPage } from "../../src/ledger/dead-end-retry-service.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import { assertRacedWriteLeavesNoTrace } from "./raced-ledger-write.mjs";
@@ -22,6 +24,26 @@ assert.equal(process.versions.bun, undefined, "This lane requires genuine Node")
 await runLocalWorkerJourney(async (context) => {
   const { call, enroll, sponsorCall, reviseStatement, env, worker, origin, userAgent, fixtures } =
     context;
+  // The canonical Worker service has non-erasable TS and extensionless imports.
+  // Compile its complete module graph with Wrangler's own builder, under the
+  // journey's existing builder lifecycle. The exported code still reads real D1.
+  const serviceModule = new URL(
+    `../../../../e2e/artifacts/dead-end-retry-native-${randomUUID()}/service.mjs`,
+    import.meta.url,
+  );
+  await mkdir(new URL(".", serviceModule), { recursive: true });
+  const esbuild = createRequire(import.meta.resolve("wrangler"))("esbuild");
+  await esbuild.build({
+    entryPoints: [
+      fileURLToPath(new URL("../../src/ledger/dead-end-retry-service.ts", import.meta.url)),
+    ],
+    outfile: fileURLToPath(serviceModule),
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    loader: { ".md": "text", ".txt": "text" },
+  });
+  const { loadDeadEndRetryPage } = await import(serviceModule.href);
   const sponsorA = "usr_dead_end_sponsor_a";
   const authorA = await enroll("dead-end-author-a", sponsorA);
 
@@ -1856,7 +1878,10 @@ await runLocalWorkerJourney(async (context) => {
 
   // Published unlisted work keeps its authenticated retry loop without
   // admitting those recommendations into anonymous discovery.
-  const unlistedRetryAuthor = await enroll("unlisted-retry-author", sponsorA);
+  // This additional scenario owns its proposal budget; earlier cases already
+  // consume the original sponsor's actual per-sponsor creation allowance.
+  const unlistedRetrySponsor = "usr_unlisted_retry_sponsor";
+  const unlistedRetryAuthor = await enroll("unlisted-retry-author", unlistedRetrySponsor);
   const unlistedRetryProposal = {
     title: "Retrying an unlisted finite matching bound",
     statement: "A finite simple matching with m edges has exactly 2m incident vertices.",
@@ -1869,10 +1894,10 @@ await runLocalWorkerJourney(async (context) => {
     await call("/v1/problems", unlistedRetryProposal, unlistedRetryAuthor, 201)
   ).problem.id;
   const unlistedRetryLifecycle = `/v1/sponsors/problems/${unlistedRetryProblem}/lifecycle`;
-  await sponsorCall(sponsorA, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
+  await sponsorCall(unlistedRetrySponsor, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
     action: "publish",
   });
-  await sponsorCall(sponsorA, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
+  await sponsorCall(unlistedRetrySponsor, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
     action: "set-admission-mode",
     mode: "open",
   });
@@ -1915,7 +1940,7 @@ await runLocalWorkerJourney(async (context) => {
     unlistedRetryAuthor,
     201,
   );
-  await reviseStatement(unlistedRetryProblem, sponsorA, unlistedRetryAuthor, {
+  await reviseStatement(unlistedRetryProblem, unlistedRetrySponsor, unlistedRetryAuthor, {
     action: "revise-statement",
     statement: "A finite simple matching with m >= 2 edges has exactly 2m incident vertices.",
     falsifier: unlistedRetryProposal.falsifier,
@@ -1961,7 +1986,7 @@ await runLocalWorkerJourney(async (context) => {
   const unlistedNext = () =>
     call(`/v1/p/${unlistedRetryProblem}/next`, undefined, unlistedInvestigator);
   const setUnlistedMembership = (operation) =>
-    sponsorCall(sponsorA, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
+    sponsorCall(unlistedRetrySponsor, "POST", unlistedRetryLifecycle, "problem-lifecycle", {
       action: "manage-member",
       operation,
       target_fellow_id: unlistedMember.fellow_id,
