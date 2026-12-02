@@ -79,6 +79,7 @@ function processWindow(items: ReviewQueueItem[] = [], reviewed = new Set<string>
       `Q-${seq}`,
     ]);
   let gapMove: NextMoveCandidate | null = null;
+  let counterevidence: NextMoveCandidate | null = null;
   let gapCalls = 0;
   const readers: CeremonyNeedReaders = {
     claims: async (_db, problemId, viewer, permissions, cursor) => {
@@ -94,8 +95,13 @@ function processWindow(items: ReviewQueueItem[] = [], reviewed = new Set<string>
     gap: async (_db, problemId, cursor, now) => {
       expect([problemId, cursor, now]).toEqual(["P-TEST", 30, context.now]);
       gapCalls++;
-      return { move: gapMove, degraded: false };
+      return { move: gapMove, degraded: false, openedAt: "2026-09-02T00:00:00.000Z" };
     },
+    counterevidence: async () => ({
+      move: counterevidence,
+      openedAt: "2026-09-03T00:00:00.000Z",
+      degraded: false,
+    }),
   };
   const db = createMockDb(sqlite);
   return {
@@ -105,6 +111,9 @@ function processWindow(items: ReviewQueueItem[] = [], reviewed = new Set<string>
     read: (viewerContext = context) =>
       checkCeremonyBreaker(db, "P-TEST", 30, "active", viewerContext, readers),
     gapCalls: () => gapCalls,
+    setCounterevidence: (move: NextMoveCandidate) => {
+      counterevidence = move;
+    },
     setGap: (move: NextMoveCandidate) => {
       gapMove = move;
     },
@@ -443,7 +452,7 @@ describe("Materiality and Ceremony Guard (Fable §9.6)", () => {
           target_version: 2,
         });
         expect(JSON.stringify(result)).not.toContain("AUTHORED-CONTENT");
-        expect(f.gapCalls()).toBe(0);
+        expect(f.gapCalls()).toBe(1);
       } finally {
         f.sqlite.close();
       }
@@ -453,6 +462,39 @@ describe("Materiality and Ceremony Guard (Fable §9.6)", () => {
       const f = processWindow([need("C-1", 1), need("C-2", 2)], new Set(["P-TEST/C-1@2"]));
       try {
         expect((await f.read()).oldestNeed?.ref).toBe("C-2@2");
+      } finally {
+        f.sqlite.close();
+      }
+    });
+
+    test("compares a counterevidence report with claim and gap publication ages under the same permissions", async () => {
+      const f = processWindow([need("C-4", 4)]);
+      const kill: NextMoveCandidate = {
+        move: "kill-or-stand",
+        why: "Examine the reported counterevidence.",
+        refs: ["P-TEST", "H-1", "E-2"],
+        contract: getMoveTemplate("kill-or-stand"),
+      };
+      try {
+        f.setCounterevidence(kill);
+        const selected = await f.read();
+        expect(selected.oldestNeed).toEqual({
+          ref: "H-1",
+          description: kill.why,
+          kind: "hypothesis-counterevidence",
+        });
+        expect(selected.selectedMove).toBe(kill);
+        expect(
+          (await f.read({ ...context, permissions: { session_open: true, review: true } }))
+            .oldestNeed?.ref,
+        ).toBe("C-4@2");
+        f.setGap({
+          move: "close-gap",
+          why: "Investigate the filed gap.",
+          refs: ["P-TEST", "G-1"],
+          contract: getMoveTemplate("close-gap"),
+        });
+        expect((await f.read()).oldestNeed?.ref).toBe("G-1");
       } finally {
         f.sqlite.close();
       }
@@ -526,6 +568,10 @@ describe("Materiality and Ceremony Guard (Fable §9.6)", () => {
       const permissions = { session_open: true, review: true, promote: false };
       expect(filterMovesByPermissions([focused("review")], permissions)).toHaveLength(1);
       expect(filterMovesByPermissions([focused("close-gap")], permissions)).toHaveLength(0);
+      expect(filterMovesByPermissions([focused("kill-or-stand")], permissions)).toHaveLength(0);
+      expect(
+        filterMovesByPermissions([focused("kill-or-stand")], { ...permissions, promote: true }),
+      ).toHaveLength(1);
       expect(filterMovesByPermissions([focused("add-refuter")], permissions)).toHaveLength(0);
       expect(
         filterMovesByPermissions([focused("add-refuter")], { ...permissions, evidence: true }),

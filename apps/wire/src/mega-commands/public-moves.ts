@@ -393,7 +393,7 @@ async function selectProblem(
 
   if (head.status !== "sharpening")
     await attempt("Hypothesis counterevidence", () =>
-      selectors.killOrStand(db, head.id, head.cursor),
+      selectors.killOrStand(db, head.id, head.cursor, { excludeOffScope: globalDiscovery }),
     );
 
   // Additional public-eligible scientific moves. Session-private idle-close

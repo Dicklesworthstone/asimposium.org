@@ -256,6 +256,32 @@ test("known lease coordination preserves elimination work without admitting unkn
     assert.equal((await f.next()).move, null);
   }));
 
+test("global discovery skips an off-scope report before selecting the oldest counterevidence", () =>
+  run(async (f) => {
+    f.evidence(3, "E-2");
+    const receipt = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../../packages/contracts/test/fixtures/valid/screening-publication-warning-provenance.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    receipt.public_action = {
+      category: "off-topic",
+      action: "published-with-warning",
+      notice: "off-scope",
+    };
+    f.sql
+      .query("INSERT INTO screening_publications VALUES (?, ?, ?)")
+      .run("event-2", "a".repeat(64), JSON.stringify(receipt));
+    const global = await selectKillOrStandMove(f.db, PROBLEM, 3, { excludeOffScope: true });
+    assert.deepEqual(global.move?.refs, [PROBLEM, "H-1", "E-2"]);
+    assert.equal(global.openedAt, TIME);
+    assert.deepEqual((await f.next()).move?.refs, [PROBLEM, "H-1", "E-1"]);
+  }));
+
 for (const target of ["problem", "H-1", "H-1@1", "#1", "E-1", "E-1@1", "#2"])
   test(`current ${target} control removes the move and an exact restore makes it usable`, () =>
     run(async (f) => {

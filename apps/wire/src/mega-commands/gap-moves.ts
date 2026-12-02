@@ -17,6 +17,8 @@ export const GAP_MOVES_BOUNDARY =
 export interface GapMoveSelection {
   move: NextMoveCandidate | null;
   degraded: boolean;
+  /** Publication time of the selected obligation, for comparing different needs. */
+  openedAt?: string;
 }
 export interface GapMoveSource {
   load(db: D1Database, problem: string, cursor: number, now: number): Promise<GapMoveSelection>;
@@ -319,7 +321,7 @@ export async function loadGapMove(
         continue;
       }
       const move = moveFor(problem, cursor, gap, target, dependencies.template());
-      return { move, degraded: degraded || move === null };
+      return { move, degraded: degraded || move === null, openedAt: gap.filing.created_at };
     }
     if (face.next_after === null) return { move: null, degraded };
     if (

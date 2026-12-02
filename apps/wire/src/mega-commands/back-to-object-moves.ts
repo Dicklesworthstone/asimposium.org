@@ -6,6 +6,7 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import { loadReviewQueue } from "../discovery/review-queue-service.ts";
 import { loadProofGapMove } from "./gap-moves-service.ts";
+import { selectKillOrStandMove } from "./kill-moves.ts";
 import { loadLedgerMoveQueue, loadLedgerMoves, selectPublicLedgerMoves } from "./ledger-moves.ts";
 import {
   type CeremonyMoveContext,
@@ -52,10 +53,11 @@ const ceremonyNeeds: CeremonyNeedReaders = {
     };
   },
   gap: loadProofGapMove,
+  counterevidence: selectKillOrStandMove,
 };
 
 export const BACK_TO_OBJECT_BOUNDARY =
-  "After 25 process events without an object-level increment, focus on the oldest eligible exact-version claim need among two canonical review pages, otherwise the canonical unowned proof-gap selection. Current content controls, withdrawals and reviewer eligibility still apply. Bounded selection is not an exhaustive search, an assignment or a scientific result.";
+  "After 25 process events without an object-level increment, focus on the oldest eligible need among the examined claim versions, unowned proof gaps and reports of hypothesis counterevidence. Compare publication times at the captured cursor. Current content controls, withdrawals and reviewer eligibility still apply. No assignment or scientific result is implied.";
 
 export interface BackToObjectMoveResult {
   readonly move: NextMoveCandidate | null;
@@ -89,7 +91,7 @@ export async function selectBackToObjectMove(
     const preparation = selected.contract.preparation as Record<string, unknown> | undefined;
     if (
       !NextMoveCandidateSchema.safeParse(selected).success ||
-      !["review", "add-refuter", "close-gap"].includes(selected.move) ||
+      !["review", "add-refuter", "close-gap", "kill-or-stand"].includes(selected.move) ||
       selected.contract.availability !== "available" ||
       selected.refs[0] !== problemId ||
       preparation?.problem_id !== problemId ||
