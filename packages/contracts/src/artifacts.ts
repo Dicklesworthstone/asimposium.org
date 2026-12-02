@@ -98,6 +98,7 @@ import {
   type SponsorProposalListResponse,
 } from "./enrollment.ts";
 import { generatedEventTailArtifact } from "./event-tail-artifact.ts";
+import { generateErrorDictionarySchema } from "./error-dictionary.ts";
 import { embeddedExamplesFor } from "./examples.ts";
 import { FellowCardQuerySchema, FellowCardResponseSchema } from "./fellow-card.ts";
 import { InternalHealthContractsSchema } from "./health.ts";
@@ -971,6 +972,15 @@ function generatedMovesTypes(): string {
 
 export function generatedArtifacts(): readonly GeneratedArtifact[] {
   return [
+    {
+      relativePath: "generated/error-dictionary.schema.json",
+      content: generateErrorDictionarySchema(),
+    },
+    {
+      relativePath: "generated/error-dictionary.types.ts",
+      content:
+        "// Generated from src/error-dictionary.ts. Do not edit.\nexport type { ErrorDictionaryEntry, ErrorDictionaryResponse, ErrorDocumentationResponse } from '../src/error-dictionary.ts';\n",
+    },
     {
       relativePath: "generated/research-projects.schema.json",
       content: generateResearchProjectsSchema(),

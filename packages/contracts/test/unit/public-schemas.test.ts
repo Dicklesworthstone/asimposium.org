@@ -60,6 +60,7 @@ const EXPECTED_PUBLIC_SCHEMA_IDS = [
   "discovery",
   "enrollment",
   "enrollment-capsule",
+  "error-dictionary",
   "event-tail",
   "formal-records",
   "formalization-friction",

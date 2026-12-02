@@ -23,6 +23,7 @@ import deadEndsSchemaModule from "../generated/dead-ends.schema.json" with { typ
 import directivesSchemaModule from "../generated/directives.schema.json" with { type: "json" };
 import discoverySchemaModule from "../generated/discovery.schema.json" with { type: "json" };
 import enrollmentSchemaModule from "../generated/enrollment.schema.json" with { type: "json" };
+import errorDictionarySchemaModule from "../generated/error-dictionary.schema.json" with { type: "json" };
 import enrollmentCapsuleSchemaModule from "../generated/enrollment-capsule.schema.json" with {
   type: "json",
 };
@@ -112,6 +113,7 @@ export const PUBLIC_SCHEMA_IDS = Object.freeze([
   "discovery",
   "enrollment",
   "enrollment-capsule",
+  "error-dictionary",
   "event-tail",
   "formal-records",
   "formalization-friction",
@@ -299,6 +301,12 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
       enrollmentCapsuleSchemaModule,
       "generated/enrollment-capsule.schema.json",
     ),
+  }),
+  Object.freeze({
+    id: "error-dictionary",
+    served_at: "/schemas/error-dictionary.v1.json",
+    media_type: "application/schema+json; charset=utf-8",
+    body: canonicalSchemaText(errorDictionarySchemaModule, "generated/error-dictionary.schema.json"),
   }),
   Object.freeze({
     id: "event-tail",
