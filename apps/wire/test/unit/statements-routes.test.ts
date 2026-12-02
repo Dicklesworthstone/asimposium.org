@@ -1,12 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  buildStatementComparison,
+  StatementComparisonResponseSchema,
   StatementHistoryResponseSchema,
   StatementResponseSchema,
 } from "@asimposium/contracts/statements";
+import { renderProjection } from "@asimposium/render";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { citationForStatement } from "../../src/krater/citation.ts";
 import { redactEventContent } from "../../src/krater/krater.ts";
-import { loadStatementHistory, loadStatementVersion } from "../../src/ledger/statements-read.ts";
+import { statementComparisonProjection } from "../../src/ledger/statements-face.ts";
+import {
+  loadStatementComparison,
+  loadStatementHistory,
+  loadStatementVersion,
+} from "../../src/ledger/statements-read.ts";
 import { PROBLEM, STATEMENT_BOUNDARIES, statementsFixture } from "../support/statements-fixture.ts";
 
 type Fixture = Awaited<ReturnType<typeof statementsFixture>>;
@@ -376,4 +384,134 @@ test("exact statement headers advertise downloadable citations only for a readab
   });
   expect(withheld.status).toBe(404);
   expect(withheld.headers.get("link")).toBeNull();
+});
+
+test("a comparison reads nonadjacent published statements at one fixed cut across all faces", async () => {
+  const f = await fixture();
+  await f.revise("Finite trees with a distinguished edge.");
+  const base = `/p/${PROBLEM}/statements/compare`;
+  const query = "?from=2&to=4";
+  const json = await f.read(base + ".json" + query);
+  expect(json.status).toBe(200);
+  const face = StatementComparisonResponseSchema.parse(await json.json());
+  expect(face.changed_fields).toContain("scope");
+  expect(face.changed_fields).not.toContain("falsifier");
+  expect(face.cursor).toBe(3);
+  expect(face.before).toEqual((await loadStatementVersion(f.db, PROBLEM, 2)).face.statement);
+  expect(face.after).toEqual((await loadStatementVersion(f.db, PROBLEM, 4)).face.statement);
+  await f.revise("A later change outside the comparison.");
+  const pinned = query + "&through=3";
+  const pinnedJson = await f.read(base + ".json" + pinned);
+  expect(await pinnedJson.json()).toEqual(face);
+  expect(pinnedJson.headers.get("etag")).toBe(json.headers.get("etag"));
+  for (const [format, accept] of [
+    ["md", "*/*"],
+    ["json", "application/json"],
+    ["html", "text/html"],
+  ] as const) {
+    const location = base + "." + format + pinned;
+    const redirect = await f.read(base + pinned, { method: "HEAD", headers: { accept } });
+    expect(redirect.status).toBe(308);
+    expect(redirect.headers.get("vary")).toBe("Accept");
+    expect(redirect.headers.get("location")).toBe(location);
+    const explicit = await f.read(location, { headers: { accept: "application/x-bibtex" } });
+    expect(explicit.status).toBe(200);
+    expect(explicit.headers.get("content-location")).toBe(location);
+    expect(explicit.headers.get("link")).toContain('rel="canonical"');
+    const body = await explicit.text();
+    expect(body).toContain("Finite labelled trees.");
+    expect(body).toContain("Finite trees with a distinguished edge.");
+    expect(body).not.toContain("A later change outside the comparison.");
+    if (format === "html") {
+      expect(explicit.headers.get("content-security-policy")).toContain("default-src 'none'");
+      expect(body).not.toContain("<script>");
+    }
+    const head = await f.read(location, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    expect(head.headers.get("etag")).toBe(explicit.headers.get("etag"));
+    expect(
+      (await f.read(location, { headers: { "if-none-match": head.headers.get("etag") ?? "" } }))
+        .status,
+    ).toBe(304);
+  }
+  f.sql.query("UPDATE problems SET unlisted=1 WHERE id=?").run(PROBLEM);
+  const unlisted = await f.read(base + ".json" + pinned);
+  expect(unlisted.headers.get("cache-control")).toBe("private, no-store");
+  expect(unlisted.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  const marker = "Previously recorded distinction between the two finite-tree problems.";
+  const missing = buildStatementComparison(
+    PROBLEM,
+    face.cursor,
+    { ...face.before, distinct_because: marker },
+    face.after,
+  );
+  const markdown = renderProjection(statementComparisonProjection(missing), "md").body;
+  expect(markdown).toContain(marker);
+  expect(markdown).toContain("No value recorded in this publication.");
+});
+
+test("a comparison withholds both sides when either publication is unavailable", async () => {
+  const f = await fixture();
+  const path = `/p/${PROBLEM}/statements/compare.json?from=2&to=3&through=2`;
+  const readable = await f.read(path);
+  expect(readable.status).toBe(200);
+  const face = StatementComparisonResponseSchema.parse(await readable.json());
+  const options = { headers: { "if-none-match": readable.headers.get("etag") ?? "" } };
+  for (const target of ["#1", `${PROBLEM}@3`]) {
+    control(f, target, "hidden", 1);
+    const hidden = await f.read(path, options);
+    expect(hidden.status).toBe(404);
+    expect(hidden.headers.get("etag")).toBeNull();
+    expect(hidden.headers.get("link")).toBeNull();
+    const body = await hidden.text();
+    expect(body).not.toContain(face.before.statement);
+    expect(body).not.toContain(face.after.publication.event_id);
+    control(f, target, "visible", 2);
+    expect((await f.read(path, options)).status).toBe(304);
+  }
+  let batches = 0;
+  const db = Object.assign(Object.create(f.db) as D1Database, {
+    async batch<T = unknown>(statements: D1PreparedStatement[]) {
+      batches++;
+      expect(statements).toHaveLength(3);
+      await redactEventContent(
+        f.db,
+        face.before.publication.event_id,
+        "privacy",
+        new Date().toISOString(),
+      );
+      return f.db.batch<T>(statements);
+    },
+  });
+  await expect(
+    loadStatementComparison(db, PROBLEM, { from: 2, to: 3, through: 2 }),
+  ).rejects.toMatchObject({ code: "not-found" });
+  expect(batches).toBe(1);
+  const redacted = await f.read(path, { ...options, method: "HEAD" });
+  expect(redacted.status).toBe(404);
+  expect(await redacted.text()).toBe("");
+});
+
+test("comparison selectors reject ambiguous, unpublished and outside-cut inputs", async () => {
+  const f = await fixture();
+  const base = `/p/${PROBLEM}/statements/compare.json?`;
+  for (const bad of [
+    "",
+    "from=2",
+    "from=3&to=2",
+    "from=2&to=2",
+    "from=02&to=3",
+    "from=2&to=3&through=3",
+    "from=2&to=3&through=1&through=2",
+    "from=2&from=1&to=3",
+    "from=2&to=3&after=1",
+  ]) {
+    expect((await f.read(base + bad)).status, bad).toBe(400);
+  }
+  for (const absent of ["from=1&to=3", "from=2&to=7", "from=2&to=3&through=1"]) {
+    const response = await f.read(base + absent);
+    expect(response.status, absent).toBe(404);
+    expect(await response.json()).toMatchObject({ code: "PROBLEM_NOT_FOUND" });
+  }
 });

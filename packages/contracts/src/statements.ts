@@ -32,6 +32,12 @@ export const StatementHistoryQuerySchema = z
   });
 export type StatementHistoryQuery = z.output<typeof StatementHistoryQuerySchema>;
 
+export const StatementComparisonQuerySchema = StatementVersionQuerySchema.extend({
+  from: StatementVersionSelectorSchema,
+  to: StatementVersionSelectorSchema,
+}).refine(({ from, to }) => from < to, { message: "Choose two versions in publication order." });
+export type StatementComparisonQuery = z.output<typeof StatementComparisonQuerySchema>;
+
 /** Complete immutable publication, never a retained prepublication draft.
  * Authorship is the originating Fellow plus the acting sponsor, not invented
  * model or harness attribution. Legacy publications retain an absent bundle. */
@@ -84,6 +90,91 @@ export const StatementResponseSchema = z
     message: "The statement must have been published at or before this cursor.",
   });
 export type StatementResponse = z.infer<typeof StatementResponseSchema>;
+
+/** Authored scientific fields only. Changes in authorship or publication metadata
+ * are visible in the two source records but do not count as formulation edits. */
+export const STATEMENT_COMPARISON_FIELDS = [
+  "title",
+  "statement",
+  "falsifier",
+  "motivation",
+  "scope",
+  "out_of_scope",
+  "success_criteria",
+  "distinct_because",
+] as const;
+export type StatementComparisonField = (typeof STATEMENT_COMPARISON_FIELDS)[number];
+
+function changedStatementFields(before: PublicStatementVersion, after: PublicStatementVersion) {
+  return STATEMENT_COMPARISON_FIELDS.filter((field) => before[field] !== after[field]);
+}
+
+export const StatementComparisonResponseSchema = z
+  .object({
+    schema: z.literal(STATEMENTS_SCHEMA_ID),
+    problem_id: PublicLedgerProblemIdSchema,
+    cursor: sequence,
+    before: PublicStatementVersionSchema,
+    after: PublicStatementVersionSchema,
+    changed_fields: z
+      .array(z.enum(STATEMENT_COMPARISON_FIELDS))
+      .max(STATEMENT_COMPARISON_FIELDS.length),
+  })
+  .strict()
+  .superRefine(({ cursor, before, after, changed_fields }, context) => {
+    if (
+      before.version >= after.version ||
+      before.publication.seq >= after.publication.seq ||
+      after.publication.seq > cursor ||
+      before.publication.event_id === after.publication.event_id
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["after"],
+        message:
+          "The two distinct publications must occur in version order within the captured snapshot.",
+      });
+    }
+    const changed = changedStatementFields(before, after);
+    if (
+      changed.length !== changed_fields.length ||
+      changed.some((field, i) => changed_fields[i] !== field)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["changed_fields"],
+        message: "Changed fields must match the exact sources in canonical field order.",
+      });
+    }
+  });
+export type StatementComparisonResponse = z.infer<typeof StatementComparisonResponseSchema>;
+
+export function buildStatementComparison(
+  problem: string,
+  cursor: number,
+  before: PublicStatementVersion,
+  after: PublicStatementVersion,
+): StatementComparisonResponse {
+  return StatementComparisonResponseSchema.parse({
+    schema: STATEMENTS_SCHEMA_ID,
+    problem_id: problem,
+    cursor,
+    before,
+    after,
+    changed_fields: changedStatementFields(before, after),
+  });
+}
+
+export function statementComparisonPath(
+  problem: string,
+  format: "human" | "md" | "json" | "html",
+  query: StatementComparisonQuery,
+): string {
+  const params = new URLSearchParams({ from: String(query.from), to: String(query.to) });
+  if (query.through !== undefined) params.set("through", String(query.through));
+  const path = format === "human" ? "history/compare" : `statements/compare.${format}`;
+  return `/p/${encodeURIComponent(problem)}/${path}?${params}`;
+}
 
 /** Withheld admissions still advance the bounded continuation. Their titles,
  * versions, identities and authored text are never disclosed by omission. */
@@ -192,6 +283,8 @@ export function generateStatementsSchema(): string {
             history_query: StatementHistoryQuerySchema,
             version_query: StatementVersionQuerySchema,
             version_selector: StatementVersionSelectorSchema,
+            comparison_query: StatementComparisonQuerySchema,
+            comparison: StatementComparisonResponseSchema,
             history: StatementHistoryResponseSchema,
             response: StatementResponseSchema,
           })

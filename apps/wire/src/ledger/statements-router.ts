@@ -1,9 +1,14 @@
 import { PublicLedgerProblemIdSchema } from "@asimposium/contracts";
 import {
   STATEMENTS_SCHEMA_ID,
+  StatementComparisonQuerySchema,
+  type StatementComparisonResponse,
   StatementHistoryQuerySchema,
+  type StatementHistoryResponse,
+  type StatementResponse,
   StatementVersionQuerySchema,
   StatementVersionSelectorSchema,
+  statementComparisonPath,
   statementHistoryPath,
   statementVersionPath,
 } from "@asimposium/contracts/statements";
@@ -16,10 +21,12 @@ import { citationForStatement } from "../krater/citation.ts";
 import {
   STATEMENT_FACE_MEDIA,
   type StatementFaceFormat,
+  statementComparisonProjection,
   statementFaceResponse,
   statementsProjection,
 } from "./statements-face.ts";
 import {
+  loadStatementComparison,
   loadStatementHistory,
   loadStatementVersion,
   StatementReadError,
@@ -33,7 +40,7 @@ function refusal(kind: StatementReadError["code"], method: string): Response {
           code: "CURSOR_INVALID",
           title: "Choose an exact published statement or history cursor",
           detail:
-            "Version must be a canonical positive safe integer. through and after must be canonical nonnegative safe integers at or before the current public cursor. Unknown and repeated parameters are refused.",
+            "Versions must be canonical positive safe integers. Comparisons require from < to. through and after must be canonical nonnegative safe integers at or before the current public cursor. Unknown and repeated parameters are refused.",
           fixHint:
             "Follow the history continuation unchanged, or choose one exact statement version.",
           rule: "A5",
@@ -106,6 +113,32 @@ export function legacyStatementRedirect(
   });
 }
 
+type ReadingFormat = "json" | "md" | "html";
+const comparisonMedia = {
+  md: STATEMENT_FACE_MEDIA.md,
+  json: STATEMENT_FACE_MEDIA.json,
+  html: STATEMENT_FACE_MEDIA.html,
+};
+
+function readingResponse(
+  request: Request,
+  format: ReadingFormat,
+  result: {
+    face: StatementHistoryResponse | StatementResponse | StatementComparisonResponse;
+    unlisted: boolean;
+  },
+) {
+  const { face, unlisted } = result;
+  const body =
+    format === "json"
+      ? JSON.stringify(face)
+      : renderProjection(
+          "before" in face ? statementComparisonProjection(face) : statementsProjection(face),
+          format === "md" ? "md" : "html-fragment",
+        ).body;
+  return statementFaceResponse(request, body, format, face, unlisted);
+}
+
 export function createStatementRoutes(): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
   for (const format of ["json", "md", "html"] as const) {
@@ -121,14 +154,45 @@ export function createStatementRoutes(): Hono<{ Bindings: Env }> {
         return refusal("query", c.req.method);
       try {
         const result = await loadStatementHistory(c.env.DB, problem, query.data);
-        const body =
-          format === "json"
-            ? JSON.stringify(result.face)
-            : renderProjection(
-                statementsProjection(result.face),
-                format === "md" ? "md" : "html-fragment",
-              ).body;
-        return await statementFaceResponse(c.req.raw, body, format, result.face, result.unlisted);
+        return await readingResponse(c.req.raw, format, result);
+      } catch (error) {
+        return refusal(
+          error instanceof StatementReadError ? error.code : "unavailable",
+          c.req.method,
+        );
+      }
+    });
+  }
+  for (const [path, format] of [
+    ["/p/:id/statements/compare", undefined],
+    ["/p/:id/statements/compare.json", "json"],
+    ["/p/:id/statements/compare.md", "md"],
+    ["/p/:id/statements/compare.html", "html"],
+  ] as const) {
+    app.on(["GET", "HEAD"], path, async (c) => {
+      const problem = c.req.param("id");
+      const params = new URL(c.req.url).searchParams;
+      const query = StatementComparisonQuerySchema.safeParse(Object.fromEntries(params));
+      if (
+        !PublicLedgerProblemIdSchema.safeParse(problem).success ||
+        !query.success ||
+        repeated(params)
+      )
+        return refusal("query", c.req.method);
+      if (!format) {
+        const selected = selectMediaFace(c.req.header("accept") ?? "", comparisonMedia, "md");
+        return new Response(null, {
+          status: 308,
+          headers: {
+            location: statementComparisonPath(problem, selected, query.data),
+            vary: "Accept",
+            "cache-control": "private, no-store",
+          },
+        });
+      }
+      try {
+        const result = await loadStatementComparison(c.env.DB, problem, query.data);
+        return await readingResponse(c.req.raw, format, result);
       } catch (error) {
         return refusal(
           error instanceof StatementReadError ? error.code : "unavailable",
@@ -181,14 +245,7 @@ export function createStatementRoutes(): Hono<{ Bindings: Env }> {
           citation.filename,
         );
       }
-      const body =
-        format === "json"
-          ? JSON.stringify(result.face)
-          : renderProjection(
-              statementsProjection(result.face),
-              format === "md" ? "md" : "html-fragment",
-            ).body;
-      return await statementFaceResponse(c.req.raw, body, format, result.face, result.unlisted);
+      return await readingResponse(c.req.raw, format, result);
     } catch (error) {
       return refusal(
         error instanceof StatementReadError ? error.code : "unavailable",

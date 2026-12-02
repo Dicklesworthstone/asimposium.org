@@ -1,7 +1,11 @@
 import {
   type PublicStatementVersion,
+  STATEMENT_COMPARISON_FIELDS,
+  type StatementComparisonField,
+  type StatementComparisonResponse,
   type StatementHistoryResponse,
   type StatementResponse,
+  statementComparisonPath,
   statementHistoryPath,
   statementVersionPath,
 } from "@asimposium/contracts/statements";
@@ -19,55 +23,98 @@ export const STATEMENT_FACE_MEDIA = {
 export type StatementFaceFormat = keyof typeof STATEMENT_FACE_MEDIA;
 export const STATEMENT_FACE_MAX_BYTES = 1024 * 1024;
 
-function statementItems(statement: PublicStatementVersion): ProjectionItem[] {
-  const fields = [
-    "title",
-    "statement",
-    "falsifier",
-    "motivation",
-    "scope",
-    "out_of_scope",
-    "success_criteria",
-    "distinct_because",
-  ] as const;
-  return [
-    {
-      kind: "problem-statement-publication",
-      id: `S@${statement.version}`,
-      scope: "ledger",
-      untrusted: true,
-      body: JSON.stringify({
-        version: statement.version,
-        source_fellow_id: statement.source_fellow_id,
-        ...(statement.scientific_author === undefined
-          ? {}
-          : { scientific_author: statement.scientific_author }),
-        acting_principal: statement.acting_principal,
-        updated_at: statement.updated_at,
-        publication: statement.publication,
-      }),
-      why_included: "Exact immutable publication and recorded authorship for this formulation.",
-      ...(statement.screening_notice === undefined
+function publicationItem(statement: PublicStatementVersion): ProjectionItem {
+  return {
+    kind: "problem-statement-publication",
+    id: `S@${statement.version}`,
+    scope: "ledger",
+    untrusted: true,
+    body: JSON.stringify({
+      version: statement.version,
+      source_fellow_id: statement.source_fellow_id,
+      ...(statement.scientific_author === undefined
         ? {}
-        : { screening_notice: statement.screening_notice }),
-    },
-    // Each bounded field is a separate provenance-fenced item, preserving the
-    // full formulation without exceeding the renderer's per-item body bound.
-    ...fields.flatMap((field): ProjectionItem[] =>
-      statement[field] === undefined
-        ? []
-        : [
-            {
-              kind: `problem-${field.replaceAll("_", "-")}`,
-              id: `S@${statement.version}.${field}`,
-              scope: "ledger",
-              untrusted: true,
-              body: statement[field],
-              why_included: `Recorded ${field.replaceAll("_", " ")} in this exact published formulation.`,
-            },
-          ],
+        : { scientific_author: statement.scientific_author }),
+      acting_principal: statement.acting_principal,
+      updated_at: statement.updated_at,
+      publication: statement.publication,
+    }),
+    why_included: "Exact immutable publication and recorded authorship for this formulation.",
+    ...(statement.screening_notice === undefined
+      ? {}
+      : { screening_notice: statement.screening_notice }),
+  };
+}
+
+function fieldItem(
+  statement: PublicStatementVersion,
+  field: StatementComparisonField,
+): ProjectionItem {
+  const value = statement[field];
+  return {
+    kind: `problem-${field.replaceAll("_", "-")}`,
+    id: `S@${statement.version}.${field}`,
+    scope: "ledger",
+    untrusted: true,
+    body: value ?? "No value recorded in this publication.",
+    why_included:
+      value === undefined
+        ? `The published formulation omits ${field.replaceAll("_", " ")}.`
+        : `Recorded ${field.replaceAll("_", " ")} in this exact published formulation.`,
+  };
+}
+
+function statementItems(statement: PublicStatementVersion): ProjectionItem[] {
+  return [
+    publicationItem(statement),
+    ...STATEMENT_COMPARISON_FIELDS.filter((field) => statement[field] !== undefined).map((field) =>
+      fieldItem(statement, field),
     ),
   ];
+}
+
+function exactReadAction(problem: string, cursor: number, version: number) {
+  return {
+    method: "GET" as const,
+    url: statementVersionPath(problem, version, "md", { through: cursor }),
+    why: `Read the exact published formulation S@${version}.`,
+  };
+}
+
+export function statementComparisonProjection(face: StatementComparisonResponse): Projection {
+  const { before, after, changed_fields: fields } = face;
+  return {
+    schema: "asimposium.statements.v1",
+    kind: "problem-statement-comparison",
+    profile: "statement-comparison",
+    problem: face.problem_id,
+    cursor: face.cursor,
+    title: `Published statements S@${before.version} and S@${after.version}`,
+    preamble:
+      fields.length === 0
+        ? "The two publications have identical formulation fields."
+        : `Changed formulation fields: ${fields.map((field) => field.replaceAll("_", " ")).join(", ")}. Each earlier value is followed by its later value.`,
+    items: [
+      publicationItem(before),
+      publicationItem(after),
+      ...fields.flatMap((field) => [fieldItem(before, field), fieldItem(after, field)]),
+    ],
+    omitted: [],
+    degraded: [],
+    next_actions: [
+      exactReadAction(face.problem_id, face.cursor, before.version),
+      exactReadAction(face.problem_id, face.cursor, after.version),
+      {
+        method: "GET",
+        url: statementComparisonPath(face.problem_id, "json", {
+          from: before.version,
+          to: after.version,
+          through: face.cursor,
+        }),
+        why: "Read both complete formulations and their changed fields as JSON.",
+      },
+    ],
+  };
 }
 
 export function statementsProjection(
@@ -127,13 +174,9 @@ export function statementsProjection(
             why: `Cite this published formulation as ${format === "bib" ? "BibTeX" : "CSL-JSON"}.`,
           }))
         : []),
-      ...versions.map((statement) => ({
-        method: "GET" as const,
-        url: statementVersionPath(face.problem_id, statement.version, "md", {
-          through: face.cursor,
-        }),
-        why: `Read the exact published formulation S@${statement.version}.`,
-      })),
+      ...versions.map((statement) =>
+        exactReadAction(face.problem_id, face.cursor, statement.version),
+      ),
       {
         method: "GET",
         url: history
@@ -162,7 +205,7 @@ export async function statementFaceResponse(
   request: Request,
   body: string,
   format: StatementFaceFormat,
-  face: StatementHistoryResponse | StatementResponse,
+  face: StatementHistoryResponse | StatementResponse | StatementComparisonResponse,
   unlisted: boolean,
   filename?: string,
 ): Promise<Response> {
@@ -187,6 +230,14 @@ export async function statementFaceResponse(
         through: face.cursor,
         after: face.next_after,
       });
+  } else if ("before" in face) {
+    if (format === "bib" || format === "csl.json")
+      throw new Error("Citations require an exact statement");
+    location = statementComparisonPath(face.problem_id, format, {
+      from: face.before.version,
+      to: face.after.version,
+      through: face.cursor,
+    });
   } else {
     location = statementVersionPath(face.problem_id, face.statement.version, format, {
       through: face.cursor,
