@@ -1555,9 +1555,10 @@ export const PLANTS = [
     // A new workshop object (POST /v1/sessions/:id/workshop) is numbered per
     // Fellow instead of per (Fellow, problem): the workshop-read lane's
     // other-problem cursor then jumps past 1.
-    find: "          const head = await db\n            .prepare(\n              `SELECT COALESCE(MAX(workshop_seq), 0) AS workshop_seq\n               FROM workshop_objects WHERE problem_id = ? AND fellow_id = ?`,\n            )\n            .bind(session.problem_id, auth.binding.fellowId)",
+    // CREATE uses this placement frontier for both its read and commit guard.
+    find: "(SELECT COALESCE(MAX(workshop_seq), 0) FROM workshop_objects\n         WHERE problem_id = ? AND fellow_id = ?) AS prior_seq,",
     replace:
-      "          const head = await db\n            .prepare(\n              `SELECT COALESCE(MAX(workshop_seq), 0) AS workshop_seq\n               FROM workshop_objects WHERE ? IS NOT NULL AND fellow_id = ?`,\n            )\n            .bind(session.problem_id, auth.binding.fellowId)",
+      "(SELECT COALESCE(MAX(workshop_seq), 0) FROM workshop_objects\n         WHERE ? IS NOT NULL AND fellow_id = ?) AS prior_seq,",
     command: LANE("workshop-read"),
   },
   {
@@ -1566,9 +1567,9 @@ export const PLANTS = [
     file: "apps/wire/src/sessions/router-core.ts",
     // New workshop objects numbered by one counter per problem, shared by all
     // Fellows (verifier at 4129ccf2): the peer Fellow's cursor then jumps.
-    find: "          const head = await db\n            .prepare(\n              `SELECT COALESCE(MAX(workshop_seq), 0) AS workshop_seq\n               FROM workshop_objects WHERE problem_id = ? AND fellow_id = ?`,\n            )\n            .bind(session.problem_id, auth.binding.fellowId)",
+    find: "(SELECT COALESCE(MAX(workshop_seq), 0) FROM workshop_objects\n         WHERE problem_id = ? AND fellow_id = ?) AS prior_seq,",
     replace:
-      "          const head = await db\n            .prepare(\n              `SELECT COALESCE(MAX(workshop_seq), 0) AS workshop_seq\n               FROM workshop_objects WHERE problem_id = ? AND ? IS NOT NULL`,\n            )\n            .bind(session.problem_id, auth.binding.fellowId)",
+      "(SELECT COALESCE(MAX(workshop_seq), 0) FROM workshop_objects\n         WHERE problem_id = ? AND ? IS NOT NULL) AS prior_seq,",
     command: LANE("workshop-read"),
   },
   {
