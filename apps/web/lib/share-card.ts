@@ -157,17 +157,37 @@ export function isFamousProblem(
   return false;
 }
 
+const SHARE_HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
+/** An element name, then only `name=value` attributes. Mathematics such as
+ * "n < 10 and m > 5", "a<b, f(a)>f(b)", "$a<b$ and $c>d$" or "a<b and c>d"
+ * is not tag-shaped and stays. */
+const SHARE_HTML_TAG =
+  /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))*\s*\/?>/g;
+/** Paired emphasis/strike markers delimiting a phrase at word boundaries. A
+ * single "*", "_", "~" or "#" is mathematics (x*y, a_n, t~n, #P) and stays,
+ * as does an intraword pair such as x**2 + y**2. */
+const SHARE_PAIRED_EMPHASIS = /(^|[\s(["'])(\*\*|__|~~)(?=\S)([\s\S]*?\S)\2(?=$|[\s.,;:!?)\]"'])/g;
+const SHARE_HEADING_MARKER = /^[ \t]{0,3}#{1,6}[ \t]+/gm;
+// C0/C1 controls other than the whitespace collapsed below, and bidi
+// embedding/override/isolate characters that could visually reorder a card.
+const SHARE_INVISIBLE_CONTROLS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F‪-‮⁦-⁩]/g;
+
 /**
- * Sanitizes untrusted user strings for safe rendering in images and share texts:
- * strips HTML tags, escapes control characters, collapses whitespace, bounds length.
+ * Sanitizes untrusted user strings for rendering in images and share texts
+ * (every sink escapes; this is presentation, not a security boundary): drops
+ * HTML comments and tags, markdown emphasis/code/heading markup and invisible
+ * controls, collapses whitespace, and bounds the length in code points. The
+ * scientific text itself is never rewritten: brackets, "#", "_", "*", "~",
+ * "<" and ">" in mathematics survive.
  */
 export function sanitizeShareText(text: string, maxLength: number = 160): string {
   const cleaned = text
-    // Only tag-shaped runs: "<" directly followed by a letter, "/" or "!".
-    // Comparisons such as "n < 10 and m > 5" are mathematics, not markup.
-    .replace(/<(?:\/?[A-Za-z]|!)[^<>]*>/g, " ")
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/[`*_[\]~#]/g, "") // remove markdown styling markers
+    .replace(SHARE_INVISIBLE_CONTROLS, "")
+    .replace(SHARE_HTML_COMMENT, " ")
+    .replace(SHARE_HTML_TAG, " ")
+    .replace(SHARE_HEADING_MARKER, "")
+    .replace(SHARE_PAIRED_EMPHASIS, "$1$3")
+    .replace(/`+/g, "")
     .replace(/\s+/g, " ")
     .trim();
   // Count and cut by code point so astral symbols (𝔽, 𝒪) are never split
