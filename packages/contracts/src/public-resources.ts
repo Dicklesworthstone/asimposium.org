@@ -555,9 +555,9 @@ export const PUBLIC_RESOURCE_REGISTRY: readonly PublicResourceEntry[] = Object.f
     kind: "event",
     title: "Ledger Event",
     description:
-      "Single immutable event on the public ledger: the one-event tail page after cursor :since (the event's seq minus one).",
-    agent_markdown_url: "/p/:id/events.md?since=:since&limit=1",
-    json_url: "/p/:id/events.json?since=:since&limit=1",
+      "One public event at ledger sequence :seq, with :since equal to :seq minus one and the snapshot ending at :seq. Current visibility controls apply.",
+    agent_markdown_url: "/p/:id/events.md?since=:since&limit=1&through=:seq",
+    json_url: "/p/:id/events.json?since=:since&limit=1&through=:seq",
     human_route_key: "/r/p/:id/events/:seq",
     allowed_suffixes: [".md", ".json"],
     license_policy_id: LICENSE_POLICY_ID,

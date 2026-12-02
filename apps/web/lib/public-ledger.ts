@@ -92,7 +92,7 @@ import { parseCitationViewQuery } from "./citation-view";
 import { deadEndsMatchView, deadEndsQueryString } from "./dead-end-view";
 import { eventHistoryMatchesQuery, parseEventHistoryQuery } from "./event-history";
 import { parseProofGapQuery, proofGapQueryString, proofGapsMatchQuery } from "./proof-gap-view";
-import { type PublicRecord, type PublicRecordTarget, parsePublicRecord } from "./public-record";
+import { type PublicRecord, type PublicRecordTarget, exactEventQuery, parsePublicRecord } from "./public-record";
 import { publicReadWatch } from "./public-watch-view";
 import { humanReviewQueuePath, reviewQueueMatchesQuery } from "./review-queue-view";
 import { configuredStoaOrigin } from "./stoa";
@@ -260,39 +260,16 @@ export async function stoaFetchPublicRecord(
   target: PublicRecordTarget,
   stoaOrigin: string | undefined = configuredStoaOrigin(),
 ): Promise<PublicRead<PublicRecord>> {
+  let path = target.jsonPath;
   if (target.kind === "event") {
-    const sequence = Number(target.recordId);
-    if (
-      !PublicLedgerProblemIdSchema.safeParse(target.problemId).success ||
-      !Number.isSafeInteger(sequence) ||
-      sequence < 1
-    ) {
+    const query = exactEventQuery(target.recordId);
+    if (query === null || !PublicLedgerProblemIdSchema.safeParse(target.problemId).success) {
       return { state: "unavailable", reason: "invalid_response" };
     }
-    const query = { since: sequence - 1, limit: 1 };
-    // This generated query has no through/wait and is already a safe integer.
-    // The canonical tail can reject its cursor only when it is beyond the head.
-    // Scope this missing-event interpretation to exact reads, never history input.
-    const result = await readPublic(
-      eventTailPath(target.problemId, "json", query),
-      stoaOrigin,
-      EventTailResponseSchema,
-      0,
-      "PROBLEM_NOT_FOUND",
-      "CURSOR_INVALID",
-    );
-    if (result.state !== "ok") return result;
-    if (!eventHistoryMatchesQuery(result.data, target.problemId, query)) {
-      return { state: "unavailable", reason: "invalid_response" };
-    }
-    if (result.data.events.length === 0) return { state: "not_found", origin: result.origin };
-    const record = parsePublicRecord(result.data, target);
-    return record === null
-      ? { state: "unavailable", reason: "invalid_response" }
-      : { ...result, data: record };
+    path = eventTailPath(target.problemId, "json", query);
   }
   return readPublic<PublicRecord>(
-    target.jsonPath,
+    path,
     stoaOrigin,
     {
       safeParse(value: unknown) {
@@ -302,6 +279,8 @@ export async function stoaFetchPublicRecord(
     },
     0,
     "PROBLEM_NOT_FOUND",
+    // An already validated exact range is missing when its cutoff exceeds the head.
+    target.kind === "event" ? "CURSOR_INVALID" : undefined,
   );
 }
 

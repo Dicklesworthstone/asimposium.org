@@ -19,7 +19,7 @@ import { parsePublicRecord, resolvePublicRecord } from "../../lib/public-record"
 mock.module("server-only", () => ({}));
 const { stoaFetchEventHistory, stoaFetchPublicRecord } = await import("../../lib/public-ledger");
 const { default: HistoryPage, generateMetadata } = await import("../../app/p/[slug]/events/page");
-const { default: RecordPage } = await import("../../app/r/[...slug]/page");
+const { default: RecordPage, generateMetadata: recordMetadata } = await import("../../app/r/[...slug]/page");
 
 /** Real event-tail contract, including sequence-only undisclosed records. */
 function history({ since = 0, limit = 2, through = 4, problem = "P-DEMO" } = {}) {
@@ -59,7 +59,7 @@ function history({ since = 0, limit = 2, through = 4, problem = "P-DEMO" } = {})
 }
 
 test("event history links the revised formulation at its own sequence and suppresses withdrawn links", async () => {
-  const page = history({ since: 1, limit: 1 });
+  const page = history({ since: 1, limit: 1, through: 2 });
   const entry = page.events[0]!;
   const event = entry.event!;
   Object.assign(event, {
@@ -194,7 +194,7 @@ test("history renders material content without JavaScript and pages through one 
 
 test("exact-event human pages use the event-tail contract and refuse a substitute event", async () => {
   const target = eventTarget();
-  const page = history({ since: 1, limit: 1 });
+  const page = history({ since: 1, limit: 1, through: 2 });
   expect(parsePublicRecord(page, target)?.kind).toBe("event");
   expect(parsePublicRecord(history({ since: 0, limit: 1 }), target)).toBeNull();
   expect(parsePublicRecord(history({ since: 1, limit: 1, problem: "P-OTHER" }), target)).toBeNull();
@@ -205,16 +205,34 @@ test("exact-event human pages use the event-tail contract and refuse a substitut
     return respondToHistory(input);
   }) as unknown as typeof fetch;
   const html = renderToStaticMarkup(await RecordPage({ params: Promise.resolve({ slug: ["p", "P-DEMO", "events", "2"] }) }));
-  expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/events.json?since=1&limit=1`]);
+  expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/events.json?since=1&limit=1&through=2`]);
   expect(html).toContain("Ledger event at sequence 2");
   expect(html).toContain("EV-2");
   expect(html).not.toContain("EV-1");
   expect(html).not.toContain("Public ledger data is temporarily unavailable");
-  expect(html).toContain("Read the history from this event");
+  expect(html).toContain('href="/p/P-DEMO/events?since=1&amp;limit=50"');
+  expect(html).toContain("Read the latest history from this event");
+  expect(target.jsonPath).toBe("/p/P-DEMO/events.json?since=1&limit=1&through=2");
+  expect(target.markdownPath).toBe("/p/P-DEMO/events.md?since=1&limit=1&through=2");
+  for (const path of [target.jsonPath, target.markdownPath]) {
+    expect(html).toContain(`href="${PRODUCTION_STOA_ORIGIN}${path.replaceAll("&", "&amp;")}"`);
+  }
+  const metadata = await recordMetadata({ params: Promise.resolve({ slug: ["p", "P-DEMO", "events", "2"] }) });
+  expect(metadata.alternates?.types).toEqual({
+    "application/json": PRODUCTION_STOA_ORIGIN + target.jsonPath,
+    "text/markdown": PRODUCTION_STOA_ORIGIN + target.markdownPath,
+  });
+  const laterHead = history({ since: 1, limit: 1, through: 4 });
+  expect(parsePublicRecord(laterHead, target)).toBeNull();
+  globalThis.fetch = mock(async () => Response.json(laterHead)) as unknown as typeof fetch;
+  expect(await stoaFetchPublicRecord(target)).toEqual({ state: "unavailable", reason: "invalid_response" });
+  const invalid = renderToStaticMarkup(await RecordPage({ params: Promise.resolve({ slug: ["p", "P-DEMO", "events", "2"] }) }));
+  expect(invalid).toContain("Public ledger data is temporarily unavailable");
+  expect(invalid).not.toContain("EV-2");
 });
 
 test("withdrawal and noindex apply to history and exact-event reads immediately", async () => {
-  let page = history({ since: 1, limit: 1 });
+  let page = history({ since: 1, limit: 1, through: 2 });
   globalThis.fetch = mock(async () => Response.json(page, { headers: { "x-robots-tag": "noindex, nofollow" } })) as unknown as typeof fetch;
   const input = props({ since: "1", limit: "1" });
   expect((await generateMetadata(input)).robots).toEqual({ index: false, follow: false });
@@ -229,7 +247,7 @@ test("withdrawal and noindex apply to history and exact-event reads immediately"
   expect(withdrawn).toContain("Content unavailable under current public visibility controls");
   expect(withdrawn).not.toContain("Read the linked public object");
   expect(withdrawn).not.toContain("claims/C-2@1.json");
-  page = history({ since: 2, limit: 1 });
+  page = history({ since: 2, limit: 1, through: 3 });
   const hidden = renderToStaticMarkup(await RecordPage({ params: Promise.resolve({ slug: ["p", "P-DEMO", "events", "3"] }) }));
   expect(hidden).toContain("Only its position in the public sequence is available");
   expect(hidden).not.toContain("usr_actor");
@@ -237,7 +255,7 @@ test("withdrawal and noindex apply to history and exact-event reads immediately"
 });
 
 test("history and exact-event pages display public screening context only while the source remains available", async () => {
-  const page = history({ since: 1, limit: 1 });
+  const page = history({ since: 1, limit: 1, through: 2 });
   const entry = page.events[0];
   const event = entry?.event;
   if (entry === undefined || event == null) throw new Error("Expected a disclosed fixture event");
@@ -269,7 +287,8 @@ test("empty ranges, missing events, missing problems and deployment failures rem
   globalThis.fetch = mock(async () => Response.json(history({ since: 4, limit: 1 }))) as unknown as typeof fetch;
   const empty = renderToStaticMarkup(await HistoryPage(props({ since: "4", limit: "1" })));
   expect(empty).toContain("No events were returned in this range");
-  expect((await stoaFetchPublicRecord(eventTarget(5))).state).toBe("not_found");
+  // An empty successful page for the old head cannot confirm the exact pinned read.
+  expect(await stoaFetchPublicRecord(eventTarget(5))).toEqual({ state: "unavailable", reason: "invalid_response" });
   globalThis.fetch = mock(async () => Response.json({ status: 404, code: "ROUTE_NOT_FOUND" }, { status: 404 })) as unknown as typeof fetch;
   expect((await stoaFetchEventHistory("P-DEMO")).state).toBe("unavailable");
   globalThis.fetch = mock(async () => Response.json({ status: 404, code: "PROBLEM_NOT_FOUND" }, { status: 404 })) as unknown as typeof fetch;
@@ -284,7 +303,7 @@ test("far-future exact events are missing only for the canonical beyond-head cur
     return Response.json({ status: 400, code: "CURSOR_INVALID" }, { status: 400 });
   }) as unknown as typeof fetch;
   expect((await stoaFetchPublicRecord(eventTarget(99))).state).toBe("not_found");
-  expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/events.json?since=98&limit=1`]);
+  expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/events.json?since=98&limit=1&through=99`]);
   await expect(RecordPage({ params: Promise.resolve({ slug: ["p", "P-DEMO", "events", "99"] }) }))
     .rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404");
   expect(await stoaFetchEventHistory("P-DEMO", undefined, { since: "98", limit: "1" }))
