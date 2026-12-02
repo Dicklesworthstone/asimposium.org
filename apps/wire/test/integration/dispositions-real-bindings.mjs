@@ -918,6 +918,115 @@ await runLocalWorkerJourney(async (context) => {
   });
   await call(`${reviewerSessionPathC}/review`, refutationRequest(fresh), reviewerC, 201);
   await assertStanding(fresh.claim_id, "disputed", "contested");
+
+  // A verifier who checked too early must be able to discover a later check.
+  // The test-only fixture appends the historical review through real Krater;
+  // next, isolated source reads and the eventual new review use mounted HTTP.
+  const pendingFollowup = await context.fixtures.seedAgedRefutation({
+    problemId,
+    authorToken: authorA,
+    authorSessionId: authorSession.session_id,
+    evidenceToken: reviewerB,
+    evidenceSessionId: reviewerSessionB.session_id,
+    ageHours: 144,
+    statement: "Every positive integer that is six times another positive integer is prime.",
+    earlyConfirmation: {
+      reviewerToken: reviewerC,
+      reviewerSessionId: reviewerSessionPathC.slice("/v1/sessions/".length),
+      afterHours: 1,
+    },
+  });
+  await assertStanding(pendingFollowup.claim_id, "disputed", "contested");
+  const nextFollowup = await call(`/v1/p/${problemId}/next`, undefined, reviewerC);
+  const nextCandidates = [nextFollowup.primary_move, ...nextFollowup.alternatives].filter(Boolean);
+  const followupMove = nextCandidates.find(
+    (move) =>
+      move.move === "review" &&
+      move.refs.includes(`${pendingFollowup.claim_id}@1`) &&
+      move.contract.preparation?.refutation_followup,
+  );
+  assert.ok(followupMove, "the original independent verifier discovers a due recheck");
+  const preparation = followupMove.contract.preparation;
+  const reference = preparation.refutation_followup;
+  assert.deepEqual(followupMove.contract.prefilled_hints, {
+    target_claim_id: pendingFollowup.claim_id,
+    target_version: 1,
+  });
+  assert.deepEqual(reference.verification_reference, {
+    kind: "refutation",
+    target_digest: pendingFollowup.content_digest,
+    evidence: pendingFollowup.evidence,
+  });
+  assert.deepEqual(reference.prior_confirmation, pendingFollowup.early_confirmation);
+  assert.equal(
+    Date.parse(reference.recheck_due_at) - Date.parse(reference.evidence_published_at),
+    72 * 3_600_000,
+  );
+  for (const field of ["verdict", "result", "coverage", "basis"])
+    assert.equal(Object.hasOwn(reference.verification_reference, field), false);
+  for (const read of preparation.additional_reads) {
+    const face = ClaimFaceResponseSchema.parse(await call(read.path));
+    assert.ok(face.items.length > 0, "every taught immutable source read is available");
+  }
+  for (const target of [fresh, answered])
+    assert.equal(
+      nextCandidates.some(
+        (move) =>
+          move.refs.includes(`${target.claim_id}@1`) &&
+          move.contract.preparation?.refutation_followup,
+      ),
+      false,
+      "recent or answered checks cannot inherit the due-only exception",
+    );
+
+  const frozenPath = `/p/${problemId}/claims/${pendingFollowup.claim_id}@1.json?through=${preparation.captured_cursor}`;
+  const frozenBefore = ClaimFaceResponseSchema.parse(await call(frozenPath));
+  assert.equal(frozenBefore.claim_state.disposition, "disputed");
+  await assertStanding(pendingFollowup.claim_id, "disputed", "contested");
+  await call(
+    `${reviewerSessionPathC}/review`,
+    {
+      ...refutationRequest(pendingFollowup),
+      verification: {
+        ...refutationRequest(pendingFollowup).verification,
+        ...reference.verification_reference,
+        result: "verified",
+      },
+    },
+    reviewerC,
+    201,
+  );
+  await assertStanding(pendingFollowup.claim_id, "refuted", "contested");
+  const frozenAfter = ClaimFaceResponseSchema.parse(await call(frozenPath));
+  assert.deepEqual(
+    frozenAfter.claim_state,
+    frozenBefore.claim_state,
+    "the new immutable review cannot rewrite the earlier disputed scientific state",
+  );
+  const afterFollowup = await call(`/v1/p/${problemId}/next`, undefined, reviewerC);
+  assert.equal(
+    [afterFollowup.primary_move, ...afterFollowup.alternatives]
+      .filter(Boolean)
+      .some(
+        (move) =>
+          move.refs.includes(`${pendingFollowup.claim_id}@1`) &&
+          move.contract.preparation?.refutation_followup,
+      ),
+    false,
+    "completed checks do not remain pending follow-up recommendations",
+  );
+  console.log(
+    JSON.stringify({
+      stage: "refutation-followup-discovery",
+      status: "pass",
+      original_verifier_reoffered_after_due: true,
+      pending_standing_unchanged_until_new_review: true,
+      prior_cut_unchanged: true,
+      boundary:
+        "Historical test-only publications; mounted production next, source reads and review.",
+    }),
+  );
+
   console.log(
     JSON.stringify({
       stage: "independent-refutation-settlement",

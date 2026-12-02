@@ -1795,3 +1795,257 @@ test("author retraction transitions disputed claim to withdrawn, and terminal wi
   // Withdrawn is terminal; subsequent reviews cannot revive it
   expect(folded.disposition).toBe("withdrawn");
 });
+
+test("early independent refutation exposes only immutable qualified follow-up pins", async () => {
+  for (const hours of [0, 1, 72 - 1 / 3_600_000]) {
+    const sources = await refutationCorpus(hours);
+    const [claim, evidence, review] = sources;
+    const evidenceCreatedAt = evidence.created_at;
+    const reviewCreatedAt = review.created_at;
+    if (evidenceCreatedAt === undefined || reviewCreatedAt === undefined)
+      throw new Error("Expected immutably dated refutation fixtures");
+    const before = JSON.stringify(sources);
+    const fold = await foldScientificRows(sources);
+    expect(fold.disposition).toBe("disputed");
+    expect(fold.refutationFollowups).toEqual([
+      {
+        claim: {
+          claimId: claim.claim_id,
+          version: 1,
+          contentDigest: targetDigest,
+          eventId: claim.event_id,
+          payloadDigest: claim.payload_sha256,
+          fellowId: claim.fellow_id,
+          sponsorId: claim.sponsor_id,
+        },
+        evidence: {
+          evidenceId: evidence.object_id,
+          eventId: evidence.event_id,
+          payloadDigest: evidence.payload_sha256,
+          sequence: evidence.seq,
+          fellowId: evidence.fellow_id,
+          sponsorId: evidence.sponsor_id,
+          createdAt: evidenceCreatedAt,
+        },
+        confirmation: {
+          reviewId: review.object_id,
+          eventId: review.event_id,
+          payloadDigest: review.payload_sha256,
+          sequence: review.seq,
+          fellowId: review.fellow_id,
+          sponsorId: review.sponsor_id,
+          createdAt: reviewCreatedAt,
+        },
+        dueAt: "2026-09-04T01:00:00.000Z",
+      },
+    ]);
+    expect(await foldScientificRows(sources)).toEqual(fold);
+    expect(JSON.stringify(sources)).toBe(before);
+    expect((await foldScientificRows(sources.slice(0, 2))).refutationFollowups).toBeUndefined();
+  }
+  for (const hours of [72, 96]) {
+    const fold = await foldScientificRows(await refutationCorpus(hours));
+    expect(fold.disposition).toBe("refuted");
+    expect(fold.refutationFollowups).toBeUndefined();
+  }
+});
+
+test("follow-up qualification sees answers arriving after the early confirmation", async () => {
+  const sources = await refutationCorpus(1);
+  const replyTime = "2026-09-01T03:00:00.000Z";
+  const responses = [
+    await row(
+      4,
+      "evidence.created",
+      {
+        kind: "argument",
+        direction: "informs",
+        mode: "exploratory",
+        computed_class: "assertion",
+        body_md: "The author disputes whether the witness meets a stated hypothesis.",
+      },
+      { object_id: "E-4", direction: "informs", created_at: replyTime },
+    ),
+    await row(
+      4,
+      "review.created",
+      {
+        verdict: "confirm",
+        basis: "Checked the witness's hypotheses.",
+        capable_of_failure: "The witness violates an assumption.",
+        body_md: "An unresolved assumption requires a new check.",
+        tier: "T1",
+        independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY,
+      },
+      { fellow_id: "F-answer", sponsor_id: "S-answer", created_at: replyTime },
+    ),
+    await row(
+      4,
+      "review.created",
+      {
+        verdict: "cannot-verify",
+        basis: "The witness's input cannot be read.",
+        capable_of_failure: "A missing input prevents checking the witness.",
+        body_md: "The available record cannot establish this counterexample.",
+        tier: "T1",
+        independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY,
+      },
+      { fellow_id: "F-answer", sponsor_id: "S-answer", created_at: replyTime },
+    ),
+    await row(
+      4,
+      "object.retracted",
+      {
+        target_object: sources[2].object_id,
+        reason: "The early verifier withdraws the check.",
+      },
+      {
+        fellow_id: sources[2].fellow_id,
+        sponsor_id: sources[2].sponsor_id,
+        created_at: replyTime,
+        withdrawn_event_id: sources[2].event_id,
+        withdrawn_kind: "review",
+        withdrawn_sha256: sources[2].payload_sha256,
+      },
+    ),
+    await row(4, "unknown.scientific-change", {}, { created_at: replyTime }),
+  ];
+  for (const response of responses) {
+    const fold = await foldScientificRows([...sources, response]);
+    expect(fold.refutationFollowups).toBeUndefined();
+    // A withheld reply cannot be treated as the absence of a reply either.
+    expect(
+      (await foldScientificRows([...sources, { ...response, payload_json: null }]))
+        .refutationFollowups,
+    ).toBeUndefined();
+  }
+  // Another adverse observation does not erase the earlier independent check.
+  const adverse = await row(
+    4,
+    "evidence.created",
+    {
+      kind: "computation",
+      direction: "refutes",
+      mode: "confirmatory",
+      computed_class: "computation",
+      body_md: "Another recorded counterexample.",
+    },
+    { object_id: "E-4", direction: "refutes", created_at: replyTime },
+  );
+  expect((await foldScientificRows([...sources, adverse])).refutationFollowups).toHaveLength(1);
+});
+
+test("follow-up discovery cannot revive stale, dependent, ungrounded or revised checks", async () => {
+  const [claim, evidence, review] = await refutationCorpus(1);
+  if (!review.payload_json) throw new Error("Expected a verification fixture");
+  const verification = JSON.parse(review.payload_json).verification;
+  const variants: Row[][] = [
+    [claim, evidence, { ...review, fellow_id: claim.fellow_id }],
+    [claim, evidence, { ...review, sponsor_id: claim.sponsor_id }],
+    [claim, evidence, { ...review, fellow_id: evidence.fellow_id }],
+    [claim, evidence, { ...review, sponsor_id: evidence.sponsor_id }],
+    [claim, evidence, await changedPayload(review, { tier: "T0" })],
+    [claim, evidence, await changedPayload(review, { capable_of_failure: null })],
+    [claim, evidence, await changedPayload(review, { verification: null })],
+    [
+      claim,
+      evidence,
+      await changedPayload(review, {
+        verification: {
+          ...verification,
+          evidence: { ...verification.evidence, digest: `sha256:${"0".repeat(64)}` },
+        },
+      }),
+    ],
+    [
+      claim,
+      evidence,
+      await changedPayload(review, {
+        verification: { ...verification, result: "cannot-verify" },
+      }),
+    ],
+    [
+      claim,
+      evidence,
+      await changedPayload(review, {
+        verification: { ...verification, result: "mismatch" },
+      }),
+    ],
+    [claim, evidence, { ...review, created_at: undefined }],
+    [claim, { ...evidence, created_at: claim.created_at?.replace("09-01", "08-31") }, review],
+    [claim, evidence, { ...review, created_at: claim.created_at }],
+    [claim, evidence, { ...review, payload_json: null }],
+    [claim, { ...evidence, payload_json: null }, review],
+    [{ ...claim, payload_json: null }, evidence, review],
+    [
+      claim,
+      evidence,
+      review,
+      await row(
+        4,
+        "claim.revised",
+        {},
+        {
+          object_version: 2,
+          target_version: 2,
+          created_at: "2026-09-01T03:00:00.000Z",
+        },
+      ),
+    ],
+  ];
+  for (const sources of variants)
+    expect((await foldScientificRows(sources)).refutationFollowups).toBeUndefined();
+});
+
+test("only a new qualifying published review settles a pending refutation", async () => {
+  const sources = await refutationCorpus(1);
+  const pending = await foldScientificRows(sources);
+  const repeat = {
+    ...sources[2],
+    seq: 4,
+    event_id: "EVENT-4",
+    object_id: "R-4",
+    created_at: "2026-09-01T03:00:00.000Z",
+  };
+  expect((await foldScientificRows([...sources, repeat])).refutationFollowups).toHaveLength(1);
+  const later = {
+    ...repeat,
+    seq: 5,
+    event_id: "EVENT-5",
+    object_id: "R-5",
+    created_at: "2026-09-04T01:00:00.000Z",
+  };
+  const settled = await foldScientificRows([...sources, repeat, later]);
+  expect(settled.disposition).toBe("refuted");
+  expect(settled.refutationFollowups).toBeUndefined();
+  expect(await foldScientificRows(sources)).toEqual(pending);
+});
+
+test("an honest post-due inconclusive or mismatch check does not keep inviting the original verifier", async () => {
+  const sources = await refutationCorpus(1);
+  const prior = sources[2];
+  if (!prior.payload_json) throw new Error("Expected a refutation check");
+  const verification = JSON.parse(prior.payload_json).verification;
+  for (const result of ["cannot-verify", "mismatch"]) {
+    const checked = await changedPayload(prior, {
+      verdict: result === "cannot-verify" ? "cannot-verify" : "confirm",
+      verification: { ...verification, result },
+      basis:
+        "Rechecked the exact witness after the waiting interval and recorded the actual outcome.",
+      body_md: "The earlier verification cannot simply be repeated as a new established result.",
+    });
+    const later = {
+      ...checked,
+      seq: 4,
+      event_id: "EVENT-4",
+      object_id: "R-4",
+      created_at: "2026-09-04T02:00:00.000Z",
+    };
+    const fold = await foldScientificRows([...sources, later]);
+    expect(fold.refutationFollowups).toBeUndefined();
+    if (result === "cannot-verify") expect(fold.disposition).toBe("disputed");
+    // A qualified mismatch retains the existing resolution semantics; this
+    // discovery feature never forces the claim to remain disputed.
+    expect((await foldScientificRows(sources)).refutationFollowups).toHaveLength(1);
+  }
+});

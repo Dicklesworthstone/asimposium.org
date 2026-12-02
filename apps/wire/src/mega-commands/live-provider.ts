@@ -38,13 +38,14 @@ import type {
   TriageMovesResult,
 } from "./provider.ts";
 import type { selectReanchorMove } from "./reanchor-moves.ts";
+import { REFUTATION_FOLLOWUP_BOUNDARY } from "./refutation-followup-moves.ts";
 import { RETRY_MOVES_BOUNDARY, type RetryMoveSource, withRetryMove } from "./retry-moves.ts";
 import type { selectSharpenStatementMove } from "./sharpen-moves.ts";
 import type { selectSynthesizeMove } from "./synthesize-moves.ts";
 
 export { compareMovePriority, MOVE_PRIORITY_TIER } from "./move-selection.ts";
 
-const LIVE_MOVES_BOUNDARY = `ledger-needs-v5: back-to-the-object ceremony breaker, idle-close, sharpen-statement, review, add-refuter, close-gap, retry-dead-end, third-alternative, discriminate, formalize, kill-or-stand, duplicate, re-anchor, conflict, synthesize, and first-claim moves. Review and integrity checks precede frontier expansion. Known unlisted memberships stay scoped; remaining unlisted queue admissions have no public discovery continuation. ${GAP_MOVES_BOUNDARY} ${RETRY_MOVES_BOUNDARY}`;
+const LIVE_MOVES_BOUNDARY = `ledger-needs-v6: back-to-the-object ceremony breaker, idle-close, sharpen-statement, review, add-refuter, close-gap, retry-dead-end, third-alternative, discriminate, formalize, kill-or-stand, duplicate, re-anchor, conflict, synthesize, and first-claim moves. Review and integrity checks precede frontier expansion. Known unlisted memberships stay scoped; remaining unlisted queue admissions have no public discovery continuation. ${GAP_MOVES_BOUNDARY} ${RETRY_MOVES_BOUNDARY} ${REFUTATION_FOLLOWUP_BOUNDARY}`;
 
 export const TRIAGE_MAX_PROBLEMS = 4;
 export const TRIAGE_CONCURRENCY = 2;
@@ -461,6 +462,7 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
             {
               includeUnlisted: row.unlisted === 1,
               readFrictionTargets: this.dependencies.frictions !== undefined,
+              now,
             },
           );
           return async (selected) => {

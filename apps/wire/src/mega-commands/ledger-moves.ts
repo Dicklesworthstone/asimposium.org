@@ -13,6 +13,7 @@ import { statementVersionPath } from "@asimposium/contracts/statements";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { ReviewQueueSnapshot } from "../discovery/review-queue-admissions";
 import { rankReviewQueue } from "../discovery/review-queue-selection.ts";
+import type { loadRefutationFollowupMoves } from "./refutation-followup-moves.ts";
 
 export const LEDGER_MOVES_BOUNDARY =
   "ledger-review-needs-v1: review and add-refuter only; consequence, missing check and age within bounded admissions, not a global optimum. No assignment or reservation. Submission rechecks authorization, version and scientific evidence.";
@@ -37,6 +38,9 @@ export interface LedgerMovesDependencies {
     snapshot?: ReviewQueueSnapshot,
   ): Promise<ReviewQueueResponse>;
   templateFor(move: "review" | "add-refuter"): MoveTemplate;
+  /** Optional bounded production source for a due recheck by an original
+   * independent verifier. It never relaxes ordinary review suppression. */
+  refutationFollowups?: typeof loadRefutationFollowupMoves;
 }
 
 export function reviewTargetKey(
@@ -132,17 +136,25 @@ export function selectLedgerMoves(
   permissions: MovePermissions,
   reviewed: ReadonlySet<string>,
   templateFor: LedgerMovesDependencies["templateFor"],
+  /** Only canonical, due follow-ups from the installed internal source. */
+  followups?: ReadonlyMap<string, NextMoveCandidate>,
 ): NextMoveCandidate[] {
   if (!permissions.session_open) return [];
-  return movesForReviewNeeds(items, templateFor, (item, need) => {
-    if (need === "falsification-attempt") return permissions.evidence === true;
-    return (
-      permissions.review === true &&
-      item.author_fellow_id !== viewer.fellowId &&
-      item.author_sponsor_id !== viewer.sponsorId &&
-      !reviewed.has(reviewTargetKey(item))
-    );
-  });
+  return movesForReviewNeeds(
+    items,
+    templateFor,
+    (item, need) => {
+      if (need === "falsification-attempt") return permissions.evidence === true;
+      return (
+        permissions.review === true &&
+        item.author_fellow_id !== viewer.fellowId &&
+        item.author_sponsor_id !== viewer.sponsorId &&
+        (!reviewed.has(reviewTargetKey(item)) ||
+          (need === "resolve-dispute" && followups?.has(reviewTargetKey(item)) === true))
+      );
+    },
+    followups,
+  );
 }
 
 export function groundedFalsificationGuide(problemPath: string) {
@@ -179,6 +191,7 @@ function movesForReviewNeeds(
   items: readonly ReviewQueueItem[],
   templateFor: LedgerMovesDependencies["templateFor"],
   eligible: (item: ReviewQueueItem, need: ReviewQueueNeed) => boolean = () => true,
+  followups?: ReadonlyMap<string, NextMoveCandidate>,
 ): NextMoveCandidate[] {
   const candidates: NextMoveCandidate[] = [];
   const seen = new Set<string>();
@@ -194,6 +207,14 @@ function movesForReviewNeeds(
     seen.add(key);
     const template = templateFor(move);
     if (template.availability !== "available" || template.move !== move) continue;
+    const followup =
+      item.need === "resolve-dispute" && move === "review"
+        ? followups?.get(reviewTargetKey(item))
+        : undefined;
+    if (followup) {
+      candidates.push(followup);
+      continue;
+    }
     const target = `${item.claim_id}@${item.version}`;
     const problemPath = `/p/${encodeURIComponent(item.problem_id)}`;
     const claimPath = `${problemPath}/claims/${target}`;
@@ -274,7 +295,12 @@ export async function loadLedgerMoves(
   dependencies: LedgerMovesDependencies,
   through?: number,
   /** Internal known-problem mode after membership/authorization, never a public query. */
-  options: { readonly includeUnlisted?: boolean; readonly readFrictionTargets?: boolean } = {},
+  options: {
+    readonly includeUnlisted?: boolean;
+    readonly readFrictionTargets?: boolean;
+    /** Captured server clock, used only to schedule an already qualified check. */
+    readonly now?: number;
+  } = {},
 ): Promise<{
   items: ReviewQueueItem[];
   moves: NextMoveCandidate[];
@@ -323,10 +349,45 @@ export async function loadLedgerMoves(
       reviewed.add(reviewTargetKey(item));
     }
   }
-  return {
-    ...queue,
-    moves: selectLedgerMoves(items, viewer, permissions, reviewed, dependencies.templateFor),
-  };
+  const moves = selectLedgerMoves(items, viewer, permissions, reviewed, dependencies.templateFor);
+  const followupItems = reviewItems.filter(
+    (item) => item.need === "resolve-dispute" && !item.stale && reviewed.has(reviewTargetKey(item)),
+  );
+  if (
+    permissions.review &&
+    dependencies.refutationFollowups &&
+    options.now !== undefined &&
+    followupItems.length > 0
+  ) {
+    const followups = await dependencies.refutationFollowups(
+      db,
+      followupItems,
+      viewer,
+      options.now,
+      dependencies.templateFor,
+    );
+    // Keep due rechecks in the same consequence/need/age ordering as other
+    // review work. Appending them could hide the useful exception behind the
+    // bounded next response; two-part refs also preserve triage's target match.
+    const byTarget = new Map(
+      followups.moves
+        .filter((move) => move.move === "review" && move.refs.length === 2)
+        .map((move) => [`${move.refs[0]}/${move.refs[1]}`, move]),
+    );
+    return {
+      ...queue,
+      degraded: queue.degraded || followups.degraded,
+      moves: selectLedgerMoves(
+        items,
+        viewer,
+        permissions,
+        reviewed,
+        dependencies.templateFor,
+        byTarget,
+      ),
+    };
+  }
+  return { ...queue, moves };
 }
 
 /** Shared bounded admission reader for public discovery and authenticated

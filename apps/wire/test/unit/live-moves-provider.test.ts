@@ -745,8 +745,11 @@ test("independent selectors overlap in bounded waves while source order decides 
       });
       while (!complete) {
         await new Promise((resolve) => setTimeout(resolve, 0));
+        // The real first-claim reader also occupies a lane while verifying
+        // its source digest. Wait for both controlled readers, not a timer
+        // turn that may observe only one of them ready for release.
+        if (waiting.length < MOVE_SELECTOR_CONCURRENCY) continue;
         const wave = waiting.splice(0);
-        if (wave.length === 0) continue;
         waves++;
         for (const release of reverse ? wave.reverse() : wave) release();
       }

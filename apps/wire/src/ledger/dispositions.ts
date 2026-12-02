@@ -255,12 +255,14 @@ function strongSupportUnmet(
   return unmet;
 }
 
+export const REFUTATION_UNANSWERED_HOURS = 72;
+
 function refutedUnmet(event: Extract<ClaimEvent, { kind: "evidence-refuted" }>): string[] {
   const unmet: string[] = [];
   if (!event.confirmed_by_independent_review) {
     unmet.push("requires the refuting evidence to be confirmed by an independent review");
   }
-  if (event.unanswered_hours < 72) {
+  if (event.unanswered_hours < REFUTATION_UNANSWERED_HOURS) {
     unmet.push(
       `requires the refuting evidence to stand unanswered for 72h, got ${event.unanswered_hours}h`,
     );

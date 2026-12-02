@@ -18,7 +18,11 @@ import {
   computeCurrentClaimDisposition,
   type VersionedClaimTimelineEvent,
 } from "./disposition-read.ts";
-import { hasStatementDefect, type IndependenceTier } from "./dispositions.ts";
+import {
+  hasStatementDefect,
+  type IndependenceTier,
+  REFUTATION_UNANSWERED_HOURS,
+} from "./dispositions.ts";
 import {
   type ScientificEvidenceUse,
   scientificEvidenceClassEligible,
@@ -118,6 +122,40 @@ export interface RecordedReviewFacet {
   readonly tier: IndependenceTier;
 }
 
+/** Internal discovery facts, never a verdict or a timer-driven transition.
+ * Every pin comes from the same verified, current scientific history. A later
+ * independent check must still be published through the ordinary review API. */
+export interface RefutationFollowup {
+  readonly claim: {
+    readonly claimId: string;
+    readonly version: number;
+    readonly contentDigest: string;
+    readonly eventId: string;
+    readonly payloadDigest: string;
+    readonly fellowId: string;
+    readonly sponsorId: string;
+  };
+  readonly evidence: {
+    readonly evidenceId: string;
+    readonly eventId: string;
+    readonly payloadDigest: string;
+    readonly sequence: number;
+    readonly fellowId: string;
+    readonly sponsorId: string;
+    readonly createdAt: string;
+  };
+  readonly confirmation: {
+    readonly reviewId: string;
+    readonly eventId: string;
+    readonly payloadDigest: string;
+    readonly sequence: number;
+    readonly fellowId: string;
+    readonly sponsorId: string;
+    readonly createdAt: string;
+  };
+  readonly dueAt: string;
+}
+
 export type ScientificDisposition = CurrentClaimDispositionFold & {
   stale: boolean;
   legacyReviews: number;
@@ -127,6 +165,10 @@ export type ScientificDisposition = CurrentClaimDispositionFold & {
   /** Exact-version novelty from the complete verified timeline, never a page
    * of display candidates. Correctness reviews cannot establish this facet. */
   novelty?: PublicClaimState["novelty"];
+  /** Qualified early confirmations still unanswered at this immutable cut.
+   * A consumer must also check premise staleness, current authorization and
+   * the due time. Merely passing that time changes no scientific standing. */
+  refutationFollowups?: readonly RefutationFollowup[];
 };
 
 type NoveltyVerdict = NonNullable<ReviewRequest["novelty"]>["verdict"];
@@ -486,6 +528,11 @@ export async function foldScientificRows(
   };
   const timeline: VersionedClaimTimelineEvent[] = [];
   const reviewFacets: RecordedReviewFacet[] = [];
+  const earlyRefutations: Array<{
+    review: ScientificRow;
+    material: ScientificEvidence & { sequence: number };
+    claim: ScientificClaim;
+  }> = [];
   for (const row of rows) {
     if (row.payload_json === null || (await sha256Hex(row.payload_json)) !== row.payload_sha256) {
       markStale(row);
@@ -665,6 +712,58 @@ export async function foldScientificRows(
     };
     return grounded(material);
   };
+  const time = (item: ScientificRow | undefined): number => {
+    if (typeof item?.created_at !== "string") return Number.NaN;
+    const parsed = Date.parse(item.created_at);
+    return Number.isSafeInteger(parsed) && new Date(parsed).toISOString() === item.created_at
+      ? parsed
+      : Number.NaN;
+  };
+  // Use one response test for settlement and for a later recheck invitation.
+  // The latter examines the complete cut, including responses that arrived
+  // after the early confirmation. An invitation cannot erase an answer.
+  const unansweredThrough = (
+    material: ScientificEvidence & { sequence: number },
+    targetVersion: number,
+    sourceTime: number,
+    beforeSequence: number,
+    throughTime: number,
+  ): boolean => {
+    for (const item of rows) {
+      if (
+        item.seq <= material.sequence ||
+        item.seq >= beforeSequence ||
+        item.target_version !== targetVersion
+      )
+        continue;
+      const payload = contents.get(item.event_id);
+      const itemTime = time(item);
+      if (!Number.isSafeInteger(itemTime) || itemTime < sourceTime || itemTime > throughTime)
+        return false;
+      if (item.type === "evidence.created") {
+        if (
+          !payload ||
+          (payload.direction !== "refutes" && payload.direction !== "fails-to-reproduce")
+        )
+          return false;
+      } else if (item.type === "review.created") {
+        if (!payload || !isNegativeReview(payload)) return false;
+        if (payload.verification !== undefined && payload.verification !== null) {
+          const check = ScientificVerificationSchema.safeParse(payload.verification);
+          if (
+            !check.success ||
+            (check.data.kind === "refutation" && check.data.result !== "verified")
+          )
+            return false;
+        }
+      } else {
+        // Revisions, withdrawals and unknown changes cannot manufacture an
+        // unanswered refutation. Their ordinary state-machine effects remain.
+        return false;
+      }
+    }
+    return true;
+  };
   const confirmedRefutation = (
     review: ScientificRow,
     material: ScientificEvidence & { sequence: number },
@@ -678,13 +777,6 @@ export async function foldScientificRows(
         (item.type === "claim.created" || item.type === "claim.revised") &&
         item.object_version === review.target_version,
     );
-    const time = (item: ScientificRow | undefined): number => {
-      if (typeof item?.created_at !== "string") return Number.NaN;
-      const parsed = Date.parse(item.created_at);
-      return Number.isSafeInteger(parsed) && new Date(parsed).toISOString() === item.created_at
-        ? parsed
-        : Number.NaN;
-    };
     const sourceTime = time(source);
     const reviewTime = time(review);
     const claimTime = time(claimSource);
@@ -700,39 +792,8 @@ export async function foldScientificRows(
     // There is no structured rebuttal-resolution contract yet. Any intervening
     // non-adverse scientific response prevents the unattended-clock inference;
     // a later confirmation cannot erase it by merely repeating its verdict.
-    for (const item of rows) {
-      if (
-        item.seq <= material.sequence ||
-        item.seq >= review.seq ||
-        item.target_version !== review.target_version
-      )
-        continue;
-      const payload = contents.get(item.event_id);
-      const itemTime = time(item);
-      if (!Number.isSafeInteger(itemTime) || itemTime < sourceTime || itemTime > reviewTime)
-        return undefined;
-      if (item.type === "evidence.created") {
-        if (
-          !payload ||
-          (payload.direction !== "refutes" && payload.direction !== "fails-to-reproduce")
-        )
-          return undefined;
-      } else if (item.type === "review.created") {
-        if (!payload || !isNegativeReview(payload)) return undefined;
-        if (payload.verification !== undefined && payload.verification !== null) {
-          const check = ScientificVerificationSchema.safeParse(payload.verification);
-          if (
-            !check.success ||
-            (check.data.kind === "refutation" && check.data.result !== "verified")
-          )
-            return undefined;
-        }
-      } else {
-        // Revisions, withdrawals and unknown changes cannot manufacture an
-        // unanswered refutation. Their ordinary state-machine effects remain.
-        return undefined;
-      }
-    }
+    if (!unansweredThrough(material, review.target_version, sourceTime, review.seq, reviewTime))
+      return undefined;
     return {
       evidenceId: material.evidenceId,
       unansweredHours: (reviewTime - sourceTime) / 3_600_000,
@@ -1024,8 +1085,14 @@ export async function foldScientificRows(
           !stale &&
           (tier === "T1" || tier === "T2" || tier === "T3") &&
           (payload.verdict === "refute" || payload.verdict === "fails-to-reproduce")
-        )
+        ) {
           settledRefutation = confirmedRefutation(row, material);
+          if (
+            settledRefutation !== undefined &&
+            settledRefutation.unansweredHours < REFUTATION_UNANSWERED_HOURS
+          )
+            earlyRefutations.push({ review: row, material, claim });
+        }
         if (
           verification.data.kind === "refutation" &&
           verification.data.result === "mismatch" &&
@@ -1125,6 +1192,61 @@ export async function foldScientificRows(
             : noveltyVerdicts.size > 0
               ? "unresolved"
               : "unreviewed";
+  const refutationFollowups: RefutationFollowup[] = [];
+  if (!stale && folded.disposition === "disputed") {
+    const seen = new Set<string>();
+    for (const { review, material, claim } of earlyRefutations) {
+      const source = rows.find((item) => item.event_id === material.eventId);
+      const sourceTime = time(source);
+      const dueTime = sourceTime + REFUTATION_UNANSWERED_HOURS * 3_600_000;
+      const key = `${claim.claimId}@${claim.version}/${material.evidenceId}/${review.fellow_id}`;
+      if (
+        claim.version !== folded.currentVersion ||
+        seen.has(key) ||
+        !Number.isSafeInteger(dueTime) ||
+        !Number.isFinite(new Date(dueTime).getTime()) ||
+        !unansweredThrough(
+          material,
+          review.target_version,
+          sourceTime,
+          Number.POSITIVE_INFINITY,
+          Number.POSITIVE_INFINITY,
+        )
+      )
+        continue;
+      seen.add(key);
+      refutationFollowups.push({
+        claim: {
+          claimId: claim.claimId,
+          version: claim.version,
+          contentDigest: claim.contentDigest,
+          eventId: claim.eventId,
+          payloadDigest: claim.payloadDigest,
+          fellowId: claim.fellowId,
+          sponsorId: claim.sponsorId,
+        },
+        evidence: {
+          evidenceId: material.evidenceId,
+          eventId: material.eventId,
+          payloadDigest: material.payloadDigest,
+          sequence: material.sequence,
+          fellowId: material.fellowId,
+          sponsorId: material.sponsorId,
+          createdAt: new Date(sourceTime).toISOString(),
+        },
+        confirmation: {
+          reviewId: review.object_id,
+          eventId: review.event_id,
+          payloadDigest: review.payload_sha256,
+          sequence: review.seq,
+          fellowId: review.fellow_id,
+          sponsorId: review.sponsor_id,
+          createdAt: new Date(time(review)).toISOString(),
+        },
+        dueAt: new Date(dueTime).toISOString(),
+      });
+    }
+  }
   return {
     ...folded,
     lastTransition: verifiedTransition,
@@ -1137,5 +1259,6 @@ export async function foldScientificRows(
     reviewFacets,
     directiveDisclosure,
     ...(noveltyClaim ? { novelty } : {}),
+    ...(refutationFollowups.length > 0 ? { refutationFollowups } : {}),
   };
 }

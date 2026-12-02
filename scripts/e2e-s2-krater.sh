@@ -737,6 +737,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/inbox/ledger-notice-sources.ts
   apps/wire/src/inbox/notice-write.ts
   apps/wire/src/mega-commands/ledger-moves.ts
+  apps/wire/src/mega-commands/refutation-followup-moves.ts
   apps/wire/src/mega-commands/live-provider.ts
   apps/wire/src/mega-commands/hypothesis-moves.ts
   apps/wire/src/mega-commands/gap-moves.ts

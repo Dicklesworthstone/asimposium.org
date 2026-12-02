@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
 import {
   ContractProblemSchema,
   getMoveTemplate,
@@ -11,10 +8,6 @@ import {
   ScreeningPromotionDeniedResponseSchema,
 } from "@asimposium/contracts";
 import Ajv from "ajv/dist/2020.js";
-import {
-  RETRY_MEMBER_AVAILABLE_SQL,
-  RETRY_MEMBER_PAGE_SQL,
-} from "../../src/ledger/dead-end-retries.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import { assertRacedWriteLeavesNoTrace } from "./raced-ledger-write.mjs";
@@ -24,26 +17,6 @@ assert.equal(process.versions.bun, undefined, "This lane requires genuine Node")
 await runLocalWorkerJourney(async (context) => {
   const { call, enroll, sponsorCall, reviseStatement, env, worker, origin, userAgent, fixtures } =
     context;
-  // The canonical Worker service has non-erasable TS and extensionless imports.
-  // Compile its complete module graph with Wrangler's own builder, under the
-  // journey's existing builder lifecycle. The exported code still reads real D1.
-  const serviceModule = new URL(
-    `../../../../e2e/artifacts/dead-end-retry-native-${randomUUID()}/service.mjs`,
-    import.meta.url,
-  );
-  await mkdir(new URL(".", serviceModule), { recursive: true });
-  const esbuild = createRequire(import.meta.resolve("wrangler"))("esbuild");
-  await esbuild.build({
-    entryPoints: [
-      fileURLToPath(new URL("../../src/ledger/dead-end-retry-service.ts", import.meta.url)),
-    ],
-    outfile: fileURLToPath(serviceModule),
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    loader: { ".md": "text", ".txt": "text" },
-  });
-  const { loadDeadEndRetryPage } = await import(serviceModule.href);
   const sponsorA = "usr_dead_end_sponsor_a";
   const authorA = await enroll("dead-end-author-a", sponsorA);
 
@@ -1878,9 +1851,10 @@ await runLocalWorkerJourney(async (context) => {
 
   // Published unlisted work keeps its authenticated retry loop without
   // admitting those recommendations into anonymous discovery.
-  // This additional scenario owns its proposal budget; earlier cases already
-  // consume the original sponsor's actual per-sponsor creation allowance.
-  const unlistedRetrySponsor = "usr_unlisted_retry_sponsor";
+  // This additional scenario owns its proposal budget. Earlier cases already
+  // consume the original sponsor's allowance, and the listed-choice problem
+  // is a separate allowance. Every owner action uses this same sponsor.
+  const unlistedRetrySponsor = "usr_dead_end_unlisted_sponsor";
   const unlistedRetryAuthor = await enroll("unlisted-retry-author", unlistedRetrySponsor);
   const unlistedRetryProposal = {
     title: "Retrying an unlisted finite matching bound",
@@ -1992,53 +1966,68 @@ await runLocalWorkerJourney(async (context) => {
       target_fellow_id: unlistedMember.fellow_id,
       ...(operation === "set-role" ? { role: "contributor" } : {}),
     });
-  const readUnlistedPage = async (db, scope) => {
+  const readUnlistedPage = async (scope) => {
     const head = await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?")
       .bind(unlistedRetryProblem)
       .first();
-    return loadDeadEndRetryPage(db, unlistedRetryProblem, head.public_seq, undefined, scope);
+    const response = await worker.fetch(`${origin}/__fixtures/dead-end-retries`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "User-Agent": userAgent },
+      body: JSON.stringify({
+        problem_id: unlistedRetryProblem,
+        cursor: head.public_seq,
+        fellow_id: scope?.fellowId,
+      }),
+    });
+    const page = await response.json();
+    if (!response.ok) throw new Error(page.error);
+    return page;
   };
   assert.equal(unlistedRetryMoves(await unlistedNext()).length, 1);
   // Direct canonical reads use genuine D1 and the production condition decoder.
   // Public callers cannot acquire the internal scope merely by knowing the URL.
-  await assert.rejects(readUnlistedPage(env.DB, undefined), /UNAVAILABLE/);
+  assert.deepEqual(
+    (await readUnlistedPage(unlistedScope)).items.map((item) => item.dead_end_id),
+    [unlistedDeadEnd.dead_end_id],
+  );
+  await assert.rejects(readUnlistedPage(undefined), /UNAVAILABLE/);
   await setUnlistedMembership("remove");
-  await assert.rejects(readUnlistedPage(env.DB, unlistedScope), /UNAVAILABLE/);
+  await assert.rejects(readUnlistedPage(unlistedScope), /UNAVAILABLE/);
   assert.deepEqual(unlistedRetryMoves(await unlistedNext()), []);
   await setUnlistedMembership("set-role");
   assert.equal(unlistedRetryMoves(await unlistedNext()).length, 1);
 
   // Revoke through the real governance route between canonical D1 reads.
-  // The delegate changes timing only: every query executes against Workerd D1.
-  for (const [phase, method] of [
-    [RETRY_MEMBER_PAGE_SQL, "all"],
-    [RETRY_MEMBER_AVAILABLE_SQL, "first"],
+  // Hold the preceding real query's result so the page and final availability
+  // reads each have to observe the newly removed membership in Workerd.
+  for (const [phase, marker] of [
+    ["page", "SELECT p.public_seq AS cursor FROM problems p WHERE p.id = ?"],
+    ["availability", "SELECT d.problem_id, d.dead_end_id, t.trigger_kind,"],
   ]) {
-    let revoked = false;
-    const raced = {
-      prepare(query) {
-        const prepared = env.DB.prepare(query);
-        if (query !== phase) return prepared;
-        return {
-          bind(...args) {
-            const bound = prepared.bind(...args);
-            return {
-              async [method]() {
-                await setUnlistedMembership("remove");
-                revoked = true;
-                return bound[method]();
-              },
-            };
-          },
-        };
-      },
-      batch: env.DB.batch.bind(env.DB),
-    };
-    const withheld = await readUnlistedPage(raced, unlistedScope);
-    assert.equal(revoked, true);
+    await fixtures.holdNextRead(marker);
+    const pending = readUnlistedPage(unlistedScope);
+    // Preserve the rejection for the assertion below without leaving an
+    // unhandled promise if barrier setup or the competing request fails.
+    void pending.catch(() => {});
+    let withheld;
+    try {
+      const deadline = Date.now() + 5_000;
+      while (!(await fixtures.readBlocked()) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(
+        await fixtures.readBlocked(),
+        true,
+        `the canonical retry read pauses before ${phase}`,
+      );
+      await setUnlistedMembership("remove");
+      await fixtures.releaseRead();
+      withheld = await pending;
+    } finally {
+      await fixtures.releaseRead();
+      await pending.catch(() => {});
+    }
     assert.deepEqual(withheld.items, []);
-    if (phase === RETRY_MEMBER_AVAILABLE_SQL)
-      assert.ok(withheld.omitted.includes("content_unavailable"));
+    if (phase === "availability") assert.ok(withheld.omitted.includes("content_unavailable"));
     assert.deepEqual(unlistedRetryMoves(await unlistedNext()), []);
     await setUnlistedMembership("set-role");
     assert.equal(unlistedRetryMoves(await unlistedNext()).length, 1);

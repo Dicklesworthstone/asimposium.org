@@ -423,3 +423,157 @@ test("excluded authors cannot consume the sponsor-diversity tie-break", () => {
     ["C-1@2", "C-2@2"],
   );
 });
+
+test("only reviewed fresh disputed targets reach the qualified follow-up source", async () => {
+  const due = item({ need: "resolve-dispute", disposition: "disputed" });
+  const other = item({ claim_id: "C-2" });
+  const newReviewer = item({ claim_id: "C-3", need: "resolve-dispute", disposition: "disputed" });
+  const stale = item({
+    claim_id: "C-4",
+    need: "recheck-stale-inputs",
+    disposition: "disputed",
+    stale: true,
+  });
+  const { db } = historyDb(
+    [due, other, stale].map(({ claim_id, version }) => ({ claim_id, version })),
+  );
+  let checks = 0;
+  const result = await loadLedgerMoves(
+    db,
+    "P-DEMO",
+    viewer,
+    permissions,
+    {
+      loadQueue: async () => queue([due, other, newReviewer, stale]),
+      templateFor,
+      refutationFollowups: async (database, targets, identity, now, templates) => {
+        checks++;
+        assert.equal(database, db);
+        assert.deepEqual(targets, [due]);
+        assert.deepEqual(identity, viewer);
+        assert.equal(now, 123456789);
+        assert.equal(templates, templateFor);
+        const candidate = choose([due])[0];
+        assert.ok(candidate);
+        return {
+          moves: [{ ...candidate, why: "Qualified due follow-up fixture" }],
+          degraded: true,
+        };
+      },
+    },
+    10,
+    { now: 123456789 },
+  );
+  assert.equal(checks, 1);
+  assert.equal(result.degraded, true);
+  assert.deepEqual(
+    result.moves.map((move) => move.refs[1]),
+    ["C-1@2", "C-3@2"],
+  );
+  // The general selector still suppresses the same review without that source.
+  assert.deepEqual(choose([due], permissions, new Set([reviewTargetKey(due)])), []);
+});
+
+test("follow-up source needs existing review authority and an explicitly captured server clock", async () => {
+  const due = item({ need: "resolve-dispute", disposition: "disputed" });
+  for (const allowed of [
+    permissions,
+    { ...permissions, review: false },
+    { ...permissions, session_open: false },
+  ]) {
+    for (const now of [undefined, 123456789]) {
+      const { db } = historyDb([{ claim_id: due.claim_id, version: due.version }]);
+      let checks = 0;
+      await loadLedgerMoves(
+        db,
+        "P-DEMO",
+        viewer,
+        allowed,
+        {
+          loadQueue: async () => queue([due]),
+          templateFor,
+          refutationFollowups: async () => {
+            checks++;
+            return { moves: [], degraded: false };
+          },
+        },
+        10,
+        { now },
+      );
+      assert.equal(checks, allowed.review && allowed.session_open && now !== undefined ? 1 : 0);
+    }
+  }
+});
+
+test("a due follow-up map only reopens the exact disputed target, preserving permissions and other needs", () => {
+  const target = item({ need: "resolve-dispute", disposition: "disputed" });
+  const replacement = choose([target])[0];
+  assert.ok(replacement);
+  const followups = new Map([[reviewTargetKey(target), replacement]]);
+  const reviewed = new Set([reviewTargetKey(target)]);
+  assert.deepEqual(
+    selectLedgerMoves([target], viewer, permissions, reviewed, templateFor, followups),
+    [replacement],
+  );
+  for (const need of [
+    "independent-review",
+    "cross-family-review",
+    "recheck-stale-inputs",
+    "full-write-up-review",
+  ] as const)
+    assert.deepEqual(
+      selectLedgerMoves(
+        [{ ...target, need }],
+        viewer,
+        permissions,
+        reviewed,
+        templateFor,
+        followups,
+      ),
+      [],
+    );
+  assert.deepEqual(
+    selectLedgerMoves(
+      [target],
+      viewer,
+      { ...permissions, review: false },
+      reviewed,
+      templateFor,
+      followups,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    selectLedgerMoves(
+      [target],
+      viewer,
+      { ...permissions, session_open: false },
+      reviewed,
+      templateFor,
+      followups,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    selectLedgerMoves(
+      [target],
+      viewer,
+      permissions,
+      reviewed,
+      templateFor,
+      new Map([["P-OTHER/C-1@2", replacement]]),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    selectLedgerMoves(
+      [target],
+      viewer,
+      permissions,
+      reviewed,
+      templateFor,
+      new Map([["P-DEMO/C-1@1", replacement]]),
+    ),
+    [],
+  );
+});
