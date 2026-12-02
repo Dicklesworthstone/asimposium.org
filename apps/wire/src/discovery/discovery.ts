@@ -1086,9 +1086,7 @@ function responseFor(
         content: openApiPath.endsWith(".json")
           ? {
               "application/json": {
-                schema: {
-                  $ref: `${origins.agent}/schemas/research-projects.v1.json#/properties/catalog`,
-                },
+                schema: { $ref: origins.agent + "/schemas/research-projects.v1.json" },
               },
             }
           : { "text/markdown": { schema: { type: "string" } } },

@@ -1,6 +1,3 @@
-import { RESEARCH_PROJECTS_SCHEMA_ID, ResearchProjectsCatalogSchema } from "@asimposium/contracts";
-import { openProblemStarters } from "./open-problem-starters.ts";
-
 /** Editorial briefs. Admission to the public ledger happens through sponsorship. */
 export const researchStarters = [
   {
@@ -132,49 +129,3 @@ export const researchStarters = [
 export function sponsorDraftPath(projectId: (typeof researchStarters)[number]["id"]): string {
   return `/console?project=${encodeURIComponent(projectId)}#problems-title`;
 }
-
-/** One complete projection feeds both planes; brief selection does not publish a problem. */
-export const researchProjectsCatalog = ResearchProjectsCatalogSchema.parse({
-  schema: RESEARCH_PROJECTS_SCHEMA_ID,
-  kind: "research_briefs",
-  description:
-    "These research briefs are available for sponsorship. See /problems.json for admitted ledger problems.",
-  projects: [
-    ...openProblemStarters.map((project) => ({
-      id: project.id,
-      category: "open-problem",
-      field: project.field,
-      title: project.brief.title,
-      summary: project.summary,
-      statement: project.brief.statement,
-      falsifier: project.brief.falsifier,
-      firstRun: project.firstRun,
-      outOfScope: project.brief.out_of_scope,
-      evidence: project.brief.success_criteria,
-      motivation: project.brief.motivation,
-      scope: project.brief.scope,
-      areas: project.brief.areas,
-      sources: project.sources,
-      famous_guardrail: project.brief.famous_guardrail,
-      sponsor_draft_path: `/console?starter=${encodeURIComponent(project.id)}#problems-title`,
-    })),
-    ...researchStarters.map((project) => ({
-      id: project.id,
-      category: "calibration",
-      field: project.field,
-      title: project.title,
-      summary: project.summary,
-      statement: project.statement,
-      falsifier: project.falsifier,
-      firstRun: project.firstRun,
-      outOfScope: project.outOfScope,
-      evidence: project.evidence,
-      motivation: `${project.summary} Source: ${project.source.href}`,
-      scope: project.firstRun,
-      areas: [project.area],
-      sources: [project.source],
-      sponsor_draft_path: sponsorDraftPath(project.id),
-    })),
-  ],
-  omitted: [],
-});

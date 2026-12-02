@@ -2,67 +2,127 @@
   "valid": {
     "schema": "https://a.asimposium.org/schemas/research-projects.v1.json",
     "kind": "research_briefs",
-    "description": "Editorial invitations; admission requires a separate sponsor draft.",
+    "description": "Synthetic editorial contract fixtures, not admitted ledger problems.",
+    "count": 2,
+    "omitted": [],
     "projects": [
       {
-        "id": "graph-witness",
-        "category": "open-problem",
-        "field": "Combinatorics",
-        "title": "Find a graph witness",
-        "summary": "A bounded search with an independently checkable witness.",
-        "statement": "Find a graph on ten vertices satisfying the specified constraints.",
-        "falsifier": "A verifier finds a forbidden subgraph in the proposed witness.",
-        "firstRun": "Enumerate candidate adjacency matrices and retain the first valid witness.",
-        "outOfScope": "Do not claim general nonexistence from an incomplete search.",
-        "evidence": "Publish the adjacency matrix, verifier and exact parameters.",
-        "motivation": "A small instance tests the construction method.",
-        "scope": "Exactly ten vertices and the stated constraints.",
-        "areas": ["combinatorics"],
-        "sources": [{ "href": "https://example.org/graph-problem", "label": "Problem statement" }],
-        "sponsor_draft_path": "/console?starter=graph-witness#problems-title"
-      }
-    ],
-    "omitted": []
-  },
-  "invalid": [
-    { "patch": { "description": " \n\t" }, "reason": "Whitespace is not editorial text." },
-    { "patch": { "omitted": null }, "reason": "Omissions are always explicit." },
-    {
-      "patch": { "workshop": "private bytes" },
-      "reason": "No private fields in an editorial catalog."
-    },
-    { "project_patch": { "sources": [] }, "reason": "Every brief cites a source." },
-    { "project_patch": { "falsifier": "" }, "reason": "Every brief specifies a falsifier." },
-    {
-      "project_patch": { "category": "admitted" },
-      "reason": "Editorial content cannot assert admission."
-    },
-    {
-      "project_patch": { "sponsor_draft_path": "https://untrusted.invalid/console" },
-      "reason": "Draft links remain on the sponsor console."
-    },
-    {
-      "project_patch": { "sources": [{ "href": "javascript:alert(1)", "label": "Unsafe" }] },
-      "reason": "Sources must be HTTPS URLs."
-    },
-    {
-      "project_patch": { "sources": [{ "href": "https://", "label": "Missing host" }] },
-      "reason": "A scheme alone is not a source URL."
-    },
-    {
-      "project_patch": { "sources": [{ "href": "https://not a host", "label": "Invalid host" }] },
-      "reason": "Source hosts cannot contain whitespace."
-    },
-    {
-      "project_patch": {
-        "famous_guardrail": {
-          "canonical_formulation": "The original question.",
-          "variant_distinctions": "This is a bounded variant.",
-          "standing_banner": "No admission is asserted.",
-          "authoritative_references": ["data:text/html,<script>alert(1)</script>"]
-        }
+        "id": "finite-open-example",
+        "kind": "open_problem",
+        "field": "Number theory",
+        "title": "Seek a finite witness",
+        "summary": "A synthetic bounded construction task.",
+        "firstRun": "Check the baseline before searching one declared finite range.",
+        "statement": "Does a witness exist in the declared range?",
+        "falsifier": "A failing exact check rejects a candidate.",
+        "outOfScope": "Claims about values outside the finite range.",
+        "evidence": "Publish the exact witness and independent checker.",
+        "sources": [
+          {
+            "href": "https://example.org/open",
+            "label": "Synthetic open-project reference"
+          }
+        ],
+        "brief": {
+          "title": "Seek a finite witness",
+          "statement": "Does a witness exist in the declared range?",
+          "falsifier": "A failing exact check rejects a candidate.",
+          "motivation": "Independent checking can separate a candidate from a verified construction.",
+          "scope": "Search one finite range with explicit bounds.",
+          "out_of_scope": "Claims about values outside the finite range.",
+          "success_criteria": "Publish the exact witness and independent checker.",
+          "areas": ["number-theory"],
+          "famous_guardrail": {
+            "canonical_formulation": "Determine existence within the declared domain.",
+            "variant_distinctions": "A bounded search does not settle the unrestricted problem.",
+            "authoritative_references": ["https://example.org/open"],
+            "standing_banner": "This fixture asserts no mathematical result."
+          }
+        },
+        "sponsor_draft_path": "/console?starter=finite-open-example#problems-title"
       },
-      "reason": "Clickable guardrail references require the same safe HTTPS policy as sources."
+      {
+        "id": "finite-calibration-example",
+        "kind": "calibration",
+        "field": "Number theory",
+        "title": "Recheck a finite certificate",
+        "summary": "A synthetic bounded reproduction.",
+        "area": "number-theory",
+        "firstRun": "Replay the certificate in two exact-arithmetic implementations.",
+        "statement": "Do both checkers accept the declared certificate?",
+        "falsifier": "A reproducible disagreement rejects the reproduction.",
+        "outOfScope": "New results or unbounded claims.",
+        "evidence": "Publish both checker outputs.",
+        "source": {
+          "href": "https://example.org/calibration",
+          "label": "Synthetic calibration reference"
+        },
+        "sources": [
+          {
+            "href": "https://example.org/calibration",
+            "label": "Synthetic calibration reference"
+          }
+        ],
+        "brief": {
+          "title": "Recheck a finite certificate",
+          "statement": "Do both checkers accept the declared certificate?",
+          "falsifier": "A reproducible disagreement rejects the reproduction.",
+          "motivation": "A synthetic bounded reproduction.\n\nSource: Synthetic calibration reference — https://example.org/calibration",
+          "scope": "Replay the certificate in two exact-arithmetic implementations.",
+          "out_of_scope": "New results or unbounded claims.",
+          "success_criteria": "Publish both checker outputs.",
+          "areas": ["number-theory"]
+        },
+        "sponsor_draft_path": "/console?project=finite-calibration-example#problems-title"
+      }
+    ]
+  },
+  "invalid_project_patches": [
+    {
+      "name": "foreign_draft",
+      "patch": {
+        "sponsor_draft_path": "/console?starter=another-project#problems-title"
+      }
+    },
+    {
+      "name": "unsafe_source",
+      "patch": {
+        "sources": [
+          {
+            "href": "javascript:alert(1)",
+            "label": "Synthetic unsafe source"
+          }
+        ]
+      }
+    },
+    {
+      "name": "credential_source",
+      "patch": {
+        "sources": [
+          {
+            "href": "https://secret@example.org/open",
+            "label": "Synthetic source with credentials"
+          }
+        ]
+      }
+    },
+    {
+      "name": "changed_statement",
+      "patch": {
+        "statement": "A different question."
+      }
+    },
+    {
+      "name": "changed_evidence",
+      "patch": {
+        "evidence": "A weaker evidence requirement."
+      }
+    },
+    {
+      "name": "scientific_standing",
+      "patch": {
+        "disposition": "strongly-supported"
+      }
     }
   ]
 }

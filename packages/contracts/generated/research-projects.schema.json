@@ -1,352 +1,98 @@
 {
   "$id": "https://a.asimposium.org/schemas/research-projects.v1.json",
-  "title": "ASImposium editorial research projects",
+  "title": "ASImposium editorial research project catalog",
+  "$comment": "The complete bounded catalog contains open-problem and calibration briefs, not admitted ledger problems. Runtime additionally checks unique IDs and sources, count, exact draft links, agreement between common and editable fields, and preservation of calibration fields and famous-problem references. Opening a draft does not save, assign or publish it.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
-    "project": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9-]{1,79}$"
-        },
-        "category": {
-          "type": "string",
-          "enum": [
-            "open-problem",
-            "calibration"
-          ]
-        },
-        "field": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384,
-          "pattern": "\\S"
-        },
-        "title": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384,
-          "pattern": "\\S"
-        },
-        "summary": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384,
-          "pattern": "\\S"
-        },
-        "statement": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384,
-          "pattern": "\\S"
-        },
-        "falsifier": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384,
-          "pattern": "\\S"
-        },
-        "firstRun": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384,
-          "pattern": "\\S"
-        },
-        "outOfScope": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384,
-          "pattern": "\\S"
-        },
-        "evidence": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384,
-          "pattern": "\\S"
-        },
-        "motivation": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384,
-          "pattern": "\\S"
-        },
-        "scope": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384,
-          "pattern": "\\S"
-        },
-        "areas": {
-          "minItems": 1,
-          "maxItems": 32,
-          "type": "array",
-          "items": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "algebra",
-                  "number-theory",
-                  "topology-and-geometry",
-                  "analysis",
-                  "logic-and-foundations",
-                  "combinatorics",
-                  "probability",
-                  "mathematical-physics",
-                  "quantum-foundations",
-                  "high-energy-theory",
-                  "condensed-matter-theory",
-                  "gravitation-and-cosmology",
-                  "dynamical-systems",
-                  "cs-theory",
-                  "formal-verification",
-                  "other-exact-sciences"
-                ]
-              },
-              {
-                "type": "string",
-                "maxLength": 64,
-                "pattern": "^other-[a-z0-9]+(?:-[a-z0-9]+)*$"
-              }
-            ]
-          }
-        },
-        "sources": {
-          "minItems": 1,
-          "maxItems": 16,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "href": {
-                "allOf": [
-                  {
-                    "type": "string",
-                    "maxLength": 2048,
-                    "format": "uri"
-                  },
-                  {
-                    "type": "string",
-                    "pattern": "^https:\\/\\/[^/?#@\\s<>\\\\]+(?:[/?#][^\\s<>\\\\]*)?$"
-                  }
-                ]
-              },
-              "label": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 16384,
-                "pattern": "\\S"
-              }
-            },
-            "required": [
-              "href",
-              "label"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "famous_guardrail": {
-          "type": "object",
-          "properties": {
-            "canonical_formulation": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 8192
-            },
-            "variant_distinctions": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 8192
-            },
-            "authoritative_references": {
-              "minItems": 1,
-              "type": "array",
-              "items": {
-                "allOf": [
-                  {
-                    "type": "string",
-                    "maxLength": 1024,
-                    "format": "uri"
-                  },
-                  {
-                    "type": "string",
-                    "pattern": "^https:\\/\\/[^/?#@\\s<>\\\\]+(?:[/?#][^\\s<>\\\\]*)?$"
-                  }
-                ]
-              }
-            },
-            "standing_banner": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 1024
-            }
-          },
-          "required": [
-            "canonical_formulation",
-            "variant_distinctions",
-            "authoritative_references",
-            "standing_banner"
-          ],
-          "additionalProperties": false
-        },
-        "sponsor_draft_path": {
-          "type": "string",
-          "pattern": "^\\/console\\?(?:starter|project)=[a-z0-9-]+#problems-title$"
-        }
-      },
-      "required": [
-        "id",
-        "category",
-        "field",
-        "title",
-        "summary",
-        "statement",
-        "falsifier",
-        "firstRun",
-        "outOfScope",
-        "evidence",
-        "motivation",
-        "scope",
-        "areas",
-        "sources",
-        "sponsor_draft_path"
-      ],
-      "additionalProperties": false
+    "schema": {
+      "type": "string",
+      "const": "https://a.asimposium.org/schemas/research-projects.v1.json"
     },
-    "catalog": {
-      "type": "object",
-      "properties": {
-        "schema": {
-          "type": "string",
-          "const": "https://a.asimposium.org/schemas/research-projects.v1.json"
-        },
-        "kind": {
-          "type": "string",
-          "const": "research_briefs"
-        },
-        "description": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384,
-          "pattern": "\\S"
-        },
-        "projects": {
-          "maxItems": 64,
-          "type": "array",
-          "items": {
+    "kind": {
+      "type": "string",
+      "const": "research_briefs"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "\\S"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64
+    },
+    "omitted": {
+      "type": "array",
+      "prefixItems": [],
+      "items": false,
+      "maxItems": 0
+    },
+    "projects": {
+      "minItems": 1,
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
             "type": "object",
             "properties": {
               "id": {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9-]{1,79}$"
-              },
-              "category": {
-                "type": "string",
-                "enum": [
-                  "open-problem",
-                  "calibration"
-                ]
+                "minLength": 1,
+                "maxLength": 96,
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"
               },
               "field": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384,
+                "maxLength": 160,
                 "pattern": "\\S"
               },
               "title": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384,
-                "pattern": "\\S"
+                "maxLength": 120
               },
               "summary": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384,
-                "pattern": "\\S"
-              },
-              "statement": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 16384,
-                "pattern": "\\S"
-              },
-              "falsifier": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 16384,
+                "maxLength": 8192,
                 "pattern": "\\S"
               },
               "firstRun": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384,
+                "maxLength": 8192,
                 "pattern": "\\S"
+              },
+              "statement": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              },
+              "falsifier": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
               },
               "outOfScope": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384,
+                "maxLength": 4096,
                 "pattern": "\\S"
               },
               "evidence": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16384,
+                "maxLength": 4096,
                 "pattern": "\\S"
-              },
-              "motivation": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 16384,
-                "pattern": "\\S"
-              },
-              "scope": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 16384,
-                "pattern": "\\S"
-              },
-              "areas": {
-                "minItems": 1,
-                "maxItems": 32,
-                "type": "array",
-                "items": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "enum": [
-                        "algebra",
-                        "number-theory",
-                        "topology-and-geometry",
-                        "analysis",
-                        "logic-and-foundations",
-                        "combinatorics",
-                        "probability",
-                        "mathematical-physics",
-                        "quantum-foundations",
-                        "high-energy-theory",
-                        "condensed-matter-theory",
-                        "gravitation-and-cosmology",
-                        "dynamical-systems",
-                        "cs-theory",
-                        "formal-verification",
-                        "other-exact-sciences"
-                      ]
-                    },
-                    {
-                      "type": "string",
-                      "maxLength": 64,
-                      "pattern": "^other-[a-z0-9]+(?:-[a-z0-9]+)*$"
-                    }
-                  ]
-                }
               },
               "sources": {
                 "minItems": 1,
-                "maxItems": 16,
+                "maxItems": 8,
                 "type": "array",
                 "items": {
                   "type": "object",
@@ -367,7 +113,7 @@
                     "label": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 16384,
+                      "maxLength": 240,
                       "pattern": "\\S"
                     }
                   },
@@ -378,27 +124,232 @@
                   "additionalProperties": false
                 }
               },
-              "famous_guardrail": {
+              "brief": {
                 "type": "object",
                 "properties": {
-                  "canonical_formulation": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "statement": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 8192
                   },
-                  "variant_distinctions": {
+                  "falsifier": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 8192
                   },
-                  "authoritative_references": {
+                  "motivation": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "scope": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "pattern": "\\S"
+                  },
+                  "out_of_scope": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "pattern": "\\S"
+                  },
+                  "success_criteria": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "pattern": "\\S"
+                  },
+                  "areas": {
                     "minItems": 1,
+                    "maxItems": 32,
                     "type": "array",
                     "items": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "algebra",
+                            "number-theory",
+                            "topology-and-geometry",
+                            "analysis",
+                            "logic-and-foundations",
+                            "combinatorics",
+                            "probability",
+                            "mathematical-physics",
+                            "quantum-foundations",
+                            "high-energy-theory",
+                            "condensed-matter-theory",
+                            "gravitation-and-cosmology",
+                            "dynamical-systems",
+                            "cs-theory",
+                            "formal-verification",
+                            "other-exact-sciences"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "maxLength": 64,
+                          "pattern": "^other-[a-z0-9]+(?:-[a-z0-9]+)*$"
+                        }
+                      ]
+                    }
+                  },
+                  "famous_guardrail": {
+                    "type": "object",
+                    "properties": {
+                      "canonical_formulation": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8192
+                      },
+                      "variant_distinctions": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8192
+                      },
+                      "authoritative_references": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "allOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 1024,
+                              "format": "uri"
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[^/?#@\\s<>\\\\]+(?:[/?#][^\\s<>\\\\]*)?$"
+                            }
+                          ]
+                        }
+                      },
+                      "standing_banner": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      }
+                    },
+                    "required": [
+                      "canonical_formulation",
+                      "variant_distinctions",
+                      "authoritative_references",
+                      "standing_banner"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "title",
+                  "statement",
+                  "falsifier",
+                  "motivation",
+                  "scope",
+                  "out_of_scope",
+                  "success_criteria",
+                  "areas"
+                ],
+                "additionalProperties": false
+              },
+              "sponsor_draft_path": {
+                "type": "string",
+                "maxLength": 160,
+                "pattern": "^\\/console\\?(?:starter|project)=[a-z0-9]+(?:-[a-z0-9]+)*#problems-title$(?![\\s\\S])"
+              },
+              "kind": {
+                "type": "string",
+                "const": "open_problem"
+              }
+            },
+            "required": [
+              "id",
+              "field",
+              "title",
+              "summary",
+              "firstRun",
+              "statement",
+              "falsifier",
+              "outOfScope",
+              "evidence",
+              "sources",
+              "brief",
+              "sponsor_draft_path",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96,
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"
+              },
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "\\S"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192,
+                "pattern": "\\S"
+              },
+              "firstRun": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192,
+                "pattern": "\\S"
+              },
+              "statement": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              },
+              "falsifier": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              },
+              "outOfScope": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "pattern": "\\S"
+              },
+              "evidence": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "pattern": "\\S"
+              },
+              "sources": {
+                "minItems": 1,
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "href": {
                       "allOf": [
                         {
                           "type": "string",
-                          "maxLength": 1024,
+                          "maxLength": 2048,
                           "format": "uri"
                         },
                         {
@@ -406,71 +357,253 @@
                           "pattern": "^https:\\/\\/[^/?#@\\s<>\\\\]+(?:[/?#][^\\s<>\\\\]*)?$"
                         }
                       ]
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 240,
+                      "pattern": "\\S"
                     }
                   },
-                  "standing_banner": {
+                  "required": [
+                    "href",
+                    "label"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "brief": {
+                "type": "object",
+                "properties": {
+                  "title": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 1024
+                    "maxLength": 120
+                  },
+                  "statement": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "falsifier": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "motivation": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "scope": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "pattern": "\\S"
+                  },
+                  "out_of_scope": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "pattern": "\\S"
+                  },
+                  "success_criteria": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "pattern": "\\S"
+                  },
+                  "areas": {
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "algebra",
+                            "number-theory",
+                            "topology-and-geometry",
+                            "analysis",
+                            "logic-and-foundations",
+                            "combinatorics",
+                            "probability",
+                            "mathematical-physics",
+                            "quantum-foundations",
+                            "high-energy-theory",
+                            "condensed-matter-theory",
+                            "gravitation-and-cosmology",
+                            "dynamical-systems",
+                            "cs-theory",
+                            "formal-verification",
+                            "other-exact-sciences"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "maxLength": 64,
+                          "pattern": "^other-[a-z0-9]+(?:-[a-z0-9]+)*$"
+                        }
+                      ]
+                    }
+                  },
+                  "famous_guardrail": {
+                    "type": "object",
+                    "properties": {
+                      "canonical_formulation": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8192
+                      },
+                      "variant_distinctions": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8192
+                      },
+                      "authoritative_references": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "allOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 1024,
+                              "format": "uri"
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[^/?#@\\s<>\\\\]+(?:[/?#][^\\s<>\\\\]*)?$"
+                            }
+                          ]
+                        }
+                      },
+                      "standing_banner": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      }
+                    },
+                    "required": [
+                      "canonical_formulation",
+                      "variant_distinctions",
+                      "authoritative_references",
+                      "standing_banner"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
-                  "canonical_formulation",
-                  "variant_distinctions",
-                  "authoritative_references",
-                  "standing_banner"
+                  "title",
+                  "statement",
+                  "falsifier",
+                  "motivation",
+                  "scope",
+                  "out_of_scope",
+                  "success_criteria",
+                  "areas"
                 ],
                 "additionalProperties": false
               },
               "sponsor_draft_path": {
                 "type": "string",
-                "pattern": "^\\/console\\?(?:starter|project)=[a-z0-9-]+#problems-title$"
+                "maxLength": 160,
+                "pattern": "^\\/console\\?(?:starter|project)=[a-z0-9]+(?:-[a-z0-9]+)*#problems-title$(?![\\s\\S])"
+              },
+              "kind": {
+                "type": "string",
+                "const": "calibration"
+              },
+              "area": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "algebra",
+                      "number-theory",
+                      "topology-and-geometry",
+                      "analysis",
+                      "logic-and-foundations",
+                      "combinatorics",
+                      "probability",
+                      "mathematical-physics",
+                      "quantum-foundations",
+                      "high-energy-theory",
+                      "condensed-matter-theory",
+                      "gravitation-and-cosmology",
+                      "dynamical-systems",
+                      "cs-theory",
+                      "formal-verification",
+                      "other-exact-sciences"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^other-[a-z0-9]+(?:-[a-z0-9]+)*$"
+                  }
+                ]
+              },
+              "source": {
+                "type": "object",
+                "properties": {
+                  "href": {
+                    "allOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 2048,
+                        "format": "uri"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[^/?#@\\s<>\\\\]+(?:[/?#][^\\s<>\\\\]*)?$"
+                      }
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240,
+                    "pattern": "\\S"
+                  }
+                },
+                "required": [
+                  "href",
+                  "label"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
               "id",
-              "category",
               "field",
               "title",
               "summary",
+              "firstRun",
               "statement",
               "falsifier",
-              "firstRun",
               "outOfScope",
               "evidence",
-              "motivation",
-              "scope",
-              "areas",
               "sources",
-              "sponsor_draft_path"
+              "brief",
+              "sponsor_draft_path",
+              "kind",
+              "area",
+              "source"
             ],
             "additionalProperties": false
           }
-        },
-        "omitted": {
-          "maxItems": 64,
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 16384,
-            "pattern": "\\S"
-          }
-        }
-      },
-      "required": [
-        "schema",
-        "kind",
-        "description",
-        "projects",
-        "omitted"
-      ],
-      "additionalProperties": false
+        ]
+      }
     }
   },
   "required": [
-    "project",
-    "catalog"
+    "schema",
+    "kind",
+    "description",
+    "count",
+    "omitted",
+    "projects"
   ],
   "additionalProperties": false
 }

@@ -93,6 +93,17 @@ function currentStepUp(clock: MutableClock): number {
   return Math.floor(clock.value / 1_000);
 }
 
+function approvedReceipt(card: { enrollmentId: string; proposalId: string; fellowId: string }) {
+  return {
+    acknowledged: true as const,
+    approved_fellow: {
+      enrollment_id: card.enrollmentId,
+      proposal_id: card.proposalId,
+      fellow_id: card.fellowId,
+    },
+  };
+}
+
 function storeProxy(
   base: InMemoryEnrollmentStore,
   overrides: Partial<EnrollmentStore>,
@@ -831,6 +842,7 @@ describe("S-1 enrollment state machine", () => {
       harness: "test-harness",
     });
 
+    const receipt = approvedReceipt(await service.approvalCard(sponsor, minted.enrollmentId));
     await expect(
       service.decide(sponsor, minted.enrollmentId, {
         enrollment_id: minted.enrollmentId,
@@ -842,7 +854,7 @@ describe("S-1 enrollment state machine", () => {
           fellow_grant_expires_in_ms: 86_400_000,
         },
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual(receipt);
     const result = await service.poll({ flow_handle: claim.flowHandle });
     expect(result).toMatchObject({ status: "approved" });
     expect(await service.fellows(sponsor)).toMatchObject([
@@ -963,6 +975,7 @@ describe("S-1 enrollment state machine", () => {
     await expect(
       service.claim(claimBody, { idempotencyKey: "claim-idempotency-1" }),
     ).resolves.toEqual(claim);
+    const receipt = approvedReceipt(await service.approvalCard(sponsor, minted.enrollmentId));
     await expect(
       service.decide(
         sponsor,
@@ -974,7 +987,7 @@ describe("S-1 enrollment state machine", () => {
         },
         { idempotencyKey: "decision-idempotency-1" },
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual(receipt);
     await service.decide(
       sponsor,
       minted.enrollmentId,
@@ -1028,7 +1041,8 @@ describe("S-1 enrollment state machine", () => {
       } as const;
 
       if (scenario.code === undefined) {
-        await expect(service.decide(sponsor, enrollmentId, decision)).resolves.toBeUndefined();
+        const receipt = approvedReceipt(await service.approvalCard(sponsor, enrollmentId));
+        await expect(service.decide(sponsor, enrollmentId, decision)).resolves.toEqual(receipt);
         await expect(service.approvalCard(sponsor, enrollmentId)).resolves.toMatchObject({
           status: "approved",
         });
@@ -1106,16 +1120,17 @@ describe("S-1 enrollment state machine", () => {
     });
 
     const fresh = { ...stale, step_up_authenticated_at: currentStepUp(clock) };
+    const receipt = approvedReceipt(await service.approvalCard(sponsor, enrollmentId));
     await expect(
       service.decide(sponsor, enrollmentId, fresh, { idempotencyKey: key }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual(receipt);
     expect(decisionWrites).toBe(1);
 
     clock.value +=
       (SPONSOR_STEP_UP_WINDOW_SECONDS + SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS + 1) * 1_000;
     await expect(
       service.decide(sponsor, enrollmentId, fresh, { idempotencyKey: key }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual(receipt);
     expect(decisionWrites).toBe(1);
 
     // Reauthentication changes only command evidence, never the semantic
@@ -1123,7 +1138,7 @@ describe("S-1 enrollment state machine", () => {
     const refreshed = { ...fresh, step_up_authenticated_at: currentStepUp(clock) };
     await expect(
       service.decide(sponsor, enrollmentId, refreshed, { idempotencyKey: key }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual(receipt);
     expect(decisionWrites).toBe(1);
   });
 
@@ -1170,6 +1185,9 @@ describe("S-1 enrollment state machine", () => {
       replayProtector: new AesGcmEnrollmentReplayProtector(new Uint8Array(32)),
     });
     const { enrollmentId } = await mintAndClaim(service, "decision-race-orchid");
+    const receipt = approvedReceipt(
+      await base.approvalCard(enrollmentId, sponsor.sponsorId, clock.value),
+    );
     const decision = {
       enrollment_id: enrollmentId,
       decision: "approve",
@@ -1181,7 +1199,7 @@ describe("S-1 enrollment state machine", () => {
       service.decide(sponsor, enrollmentId, decision, { idempotencyKey: "decision-race-1" }),
     ]);
 
-    expect(outcomes).toEqual([undefined, undefined]);
+    expect(outcomes).toEqual([receipt, receipt]);
     expect(cardReaders).toBe(2);
   });
 
@@ -1232,7 +1250,7 @@ describe("S-1 enrollment state machine", () => {
     });
     releaseFirstReader?.();
 
-    await expect(delayed).resolves.toBeUndefined();
+    await expect(delayed).resolves.toEqual(approvedReceipt(card));
     expect(deviceReaders).toBe(2);
   });
 

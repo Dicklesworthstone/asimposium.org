@@ -37,9 +37,6 @@ import problemSchemaModule from "../generated/problem.schema.json" with { type: 
 import problemsSchemaModule from "../generated/problems.schema.json" with { type: "json" };
 import questionsSchemaModule from "../generated/questions.schema.json" with { type: "json" };
 import readinessSchemaModule from "../generated/readiness.schema.json" with { type: "json" };
-import researchProjectsSchemaModule from "../generated/research-projects.schema.json" with {
-  type: "json",
-};
 import retractionsSchemaModule from "../generated/retractions.schema.json" with { type: "json" };
 import reviewQueueSchemaModule from "../generated/review-queue.schema.json" with { type: "json" };
 import rubricsSchemaModule from "../generated/rubrics.schema.json" with { type: "json" };
@@ -66,6 +63,7 @@ import { generateIntegrityCasesSchema } from "./integrity-cases.ts";
 import { generateReportsSchema } from "./moderation.ts";
 import { generateProofGapsSchema } from "./proof-gaps-schema.ts";
 import { generateResearchListsSchema } from "./research-lists.ts";
+import { generateResearchProjectsSchema } from "./research-projects.ts";
 import { generateReviewRequestsSchema } from "./review-requests-artifact.ts";
 import { generateSponsorActivitySchema } from "./sponsor-activity.ts";
 import { generateSponsorFollowsSchema } from "./sponsor-follows.ts";
@@ -87,6 +85,7 @@ export const INLINE_PUBLIC_SCHEMA_IDS = Object.freeze([
   "proof-gaps",
   "reports",
   "research-lists",
+  "research-projects",
   "review-requests",
   "screening-appeals",
   "sponsor-activity",
@@ -400,10 +399,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "research-projects",
     served_at: "/schemas/research-projects.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(
-      researchProjectsSchemaModule,
-      "generated/research-projects.schema.json",
-    ),
+    body: generateResearchProjectsSchema(),
   }),
   Object.freeze({
     id: "retractions",

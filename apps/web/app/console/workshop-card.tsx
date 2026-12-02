@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useActionState } from "react";
 import { workshopPromotionDestination } from "@/lib/workshop-page";
 import { applyWorkshopAction, type WorkshopActionState } from "./workshop-actions";
+import { WorkshopRevisionRequestForm } from "./workshop-revision-request";
 
 const INITIAL_STATE: WorkshopActionState = { status: "idle" };
 
@@ -139,6 +140,17 @@ export function WorkshopCardActions({
           )}
         </div>
       ) : null}
+      <WorkshopRevisionRequestForm
+        key={sponsorId + ":" + workshopId}
+        sponsorId={sponsorId}
+        target={{
+          problem_id: problemId,
+          fellow_id: fellowId,
+          workshop_id: workshopId,
+          expected_workshop_version: version,
+        }}
+        available={objectState === "open" && !pending && !promoted}
+      />
     </div>
   );
 }

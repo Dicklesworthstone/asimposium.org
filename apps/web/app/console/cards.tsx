@@ -10,12 +10,25 @@ import type {
   SponsorFellowSummary,
 } from "@asimposium/contracts";
 import { parseReviewHandoff, reviewDirectiveText, type ReviewHandoff } from "@/lib/review-handoff";
+import {
+  approvedBriefEnrollment,
+  type BriefEnrollmentPin,
+  briefEnrollmentDirective,
+  briefEnrollmentFromDirective,
+} from "@/lib/brief-enrollment";
+import {
+  BriefAssignmentCard,
+  briefHandoffsForOwner,
+  rememberBriefHandoff,
+  type ApprovedBriefHandoff,
+} from "./brief-assignment-card";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 
 import {
   decideProposal,
+  type DecideResult,
   fingerprintEnrollmentAttempt,
   fingerprintLifecycleAttempt,
   type LifecycleAttemptScope,
@@ -210,11 +223,13 @@ export function MintCard({
   recoveryOwner,
   sourceProblem,
   sourceReview,
+  sourceBrief,
 }: {
   readonly configured: boolean;
   readonly recoveryOwner?: string;
   readonly sourceProblem?: string;
   readonly sourceReview?: ReviewHandoff;
+  readonly sourceBrief?: BriefEnrollmentPin;
 }) {
   const reviewContext = parseReviewHandoff(sourceReview);
   const onboardingProblem = reviewContext?.problemId ?? onboardingProblemFromQuery(sourceProblem);
@@ -242,12 +257,17 @@ export function MintCard({
     return () => clearInterval(timer);
   }, [joinUrl, expiresAt]);
   const [requestedScopes, setRequestedScopes] = useState<readonly RequestedScope[]>(
-    recoveredDraft?.requested_scopes ?? ["promote", "review"],
+    recoveredDraft?.requested_scopes ?? (sourceBrief === undefined
+      ? ["promote", "review"] : ["promote", "review", "propose-problems"]),
   );
   const [problemBinding, setProblemBinding] = useState(
-    initialMintProblemBinding(recoveredDraft, onboardingProblem),
+    initialMintProblemBinding(recoveredDraft, sourceBrief === undefined ? onboardingProblem : undefined),
   );
-  const [firstDirective, setFirstDirective] = useState(initialMintFirstDirective(recoveredDraft, reviewContext));
+  const [firstDirective, setFirstDirective] = useState(
+    recoveredDraft === undefined && sourceBrief !== undefined
+      ? briefEnrollmentDirective(sourceBrief)
+      : initialMintFirstDirective(recoveredDraft, reviewContext),
+  );
   const [eventBudget, setEventBudget] = useState(
     recoveredDraft?.event_budget === undefined ? "" : String(recoveredDraft.event_budget),
   );
@@ -423,6 +443,32 @@ export function MintCard({
         the URL fragment: browsers never transmit it, and the agent submits it exactly once in its
         registration POST. The agent&rsquo;s proposal appears below for your approval.
       </p>
+      {sourceBrief === undefined ? null : (
+        <div className="quiet" role="status">
+          <p>
+            This enrollment is for private brief <code>{sourceBrief.briefId}</code>, reviewed
+            version {sourceBrief.version}. Review the requested scopes and first task below.
+            Approval creates the Fellow; a separate confirmation assigns the unchanged brief.
+          </p>
+          {mintDraftLocked || mintBodyUnavailable ? (
+            <p>
+              Finish the earlier enrollment with its original settings. This brief link cannot
+              replace an unresolved mint or attach its brief to that earlier enrollment.
+            </p>
+          ) : problemBinding !== "" || firstDirective !== briefEnrollmentDirective(sourceBrief) ||
+            !requestedScopes.includes("propose-problems") ? (
+            <button className="btn-quiet" type="button" disabled={pending}
+              onClick={() => {
+                setProblemBinding("");
+                setFirstDirective(briefEnrollmentDirective(sourceBrief));
+                setRequestedScopes((scopes) => scopes.includes("propose-problems")
+                  ? scopes : [...scopes, "propose-problems"]);
+              }}>
+              Use this exact brief and review its proposal permission
+            </button>
+          ) : null}
+        </div>
+      )}
       {reviewContext !== undefined &&
       (problemBinding !== reviewContext.problemId ||
         firstDirective !== reviewDirectiveText(reviewContext) ||
@@ -599,6 +645,13 @@ export function MintCard({
                     fellow_grant_expires_in_ms: grantLifetimeDays * 86_400_000,
                   }),
             };
+            if (briefEnrollmentFromDirective(request.first_directive) !== undefined &&
+              (!request.requested_scopes.includes("propose-problems") ||
+                request.problem_binding !== undefined)) {
+              throw new Error(
+                "Opening this private brief needs propose-problems permission and no existing problem assignment. Review those settings, or change the first task to make a different enrollment.",
+              );
+            }
           } catch (cause) {
             setError(cause instanceof Error ? cause.message : "Check the enrollment settings.");
             return;
@@ -710,7 +763,9 @@ export function MintCard({
           <fieldset>
             <legend>Requested scopes</legend>
             <p className="quiet">
-              The common promote + review pair is selected. Broader powers are opt-in.
+              {sourceBrief === undefined
+                ? "The common promote + review pair is selected. Broader powers are opt-in."
+                : "Opening this private brief needs propose-problems permission and no existing problem assignment. Review every checked scope before minting; the proposal still needs your separate approval."}
             </p>
             {MINT_SCOPES.map(({ scope, label }) => (
               <label key={scope} className="check">
@@ -831,10 +886,7 @@ interface ProposalManagerProps {
 }
 
 export type DecisionRecoveryResolution =
-  | {
-      readonly ok: true;
-      readonly decision: SponsorEnrollmentDecision["decision"];
-    }
+  | Extract<DecideResult, { readonly ok: true }>
   | { readonly ok: false; readonly message: string };
 
 function RetainedDecisionRecovery({
@@ -842,11 +894,17 @@ function RetainedDecisionRecovery({
   recoveryOwner,
   fallback,
   onResolved,
+  onDecisionCompleted,
 }: {
   readonly attempt: RetainedEnrollmentAttempt;
   readonly recoveryOwner: string;
   readonly fallback: EnrollmentAttemptFallback;
   readonly onResolved: (resolution: DecisionRecoveryResolution) => void;
+  readonly onDecisionCompleted?: (
+    card: EnrollmentApprovalCard,
+    decision: SponsorEnrollmentDecision,
+    result: Extract<DecideResult, { readonly ok: true }>,
+  ) => void;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -892,6 +950,12 @@ function RetainedDecisionRecovery({
               if (!result.ok && result.recovery === "retain") {
                 setError(result.message);
                 return;
+              }
+              if (result.ok) {
+                const draft = decisionDraftsForOwner(recoveryOwner).find(
+                  (entry) => entry.fingerprint === attempt.fingerprint,
+                );
+                if (draft !== undefined) onDecisionCompleted?.(draft.card, draft.decision, result);
               }
               const cleared = clearEnrollmentAttempt(
                 "decision",
@@ -998,6 +1062,42 @@ export function ProposalManager({
   const [recoveryResolution, setRecoveryResolution] = useState<DecisionRecoveryResolution | null>(
     null,
   );
+  const [briefHandoffs, setBriefHandoffs] = useState<readonly ApprovedBriefHandoff[]>(
+    () => briefHandoffsForOwner(recoveryOwner),
+  );
+  const completedDecision = (
+    card: EnrollmentApprovalCard,
+    decision: SponsorEnrollmentDecision,
+    result: Extract<DecideResult, { readonly ok: true }>,
+  ): void => {
+    if (recoveryOwner === undefined || decision.decision === "deny") return;
+    const originalPin = briefEnrollmentFromDirective(card.requested_resources.first_directive);
+    if (originalPin === undefined) return;
+    const fellow = result.approvedFellow;
+    const matched = fellow !== undefined && fellow.enrollment_id === card.enrollment_id &&
+      fellow.proposal_id === card.proposal_id;
+    const eligiblePin = approvedBriefEnrollment(card, decision, fellow);
+    const unavailable = !matched
+      ? "Approval is confirmed, but its receipt did not identify the Fellow for this exact enrollment and proposal. This flow has not assigned a brief. Inspect Your Fellows and the current brief; no identity is inferred from a name or this page's URL."
+      : eligiblePin === undefined
+        ? "Approval is confirmed, but the approved permissions or first task do not support this brief handoff. This flow has not assigned the brief. Review the Fellow's grant and current private brief before assigning it."
+        : result.approvalProof === undefined
+          ? "Approval is confirmed, but a recoverable handoff could not be prepared. This flow has not assigned the brief. Use the current brief's assignment editor after verifying the exact Fellow shown here."
+          : undefined;
+    setBriefHandoffs(rememberBriefHandoff(recoveryOwner, {
+      enrollmentId: card.enrollment_id,
+      proposalId: card.proposal_id,
+      pin: originalPin,
+      ...(matched && fellow !== undefined ? { fellow } : {}),
+      ...(unavailable === undefined && result.approvalProof !== undefined
+        ? { approvalProof: result.approvalProof }
+        : unavailable === undefined ? {} : { unavailable }),
+    }));
+  };
+  const assignmentControls = recoveryOwner === undefined ? null : briefHandoffs.map((handoff) => (
+    <BriefAssignmentCard key={`${handoff.enrollmentId}:${handoff.proposalId}`}
+      recoveryOwner={recoveryOwner} handoff={handoff} />
+  ));
   const decisionFallback = attemptFallbackForOwner(transientDecisionAttempts, recoveryOwner);
   const retainedDecisionState = retainedAttemptsForOwner(
     "decision",
@@ -1033,6 +1133,7 @@ export function ProposalManager({
             attempt={attempt}
             recoveryOwner={recoveryOwner}
             fallback={decisionFallback}
+            onDecisionCompleted={completedDecision}
             onResolved={(recovered) => {
               setRecoveryResolution(recovered);
               setRecoveryRevision((revision) => revision + 1);
@@ -1045,6 +1146,12 @@ export function ProposalManager({
         {recoveryResolution.ok
           ? "The exact decision was recovered and recorded."
           : recoveryResolution.message}
+        {recoveryResolution.ok && recoveryResolution.approvedFellow !== undefined ? (
+          <> Approved Fellow: <code>{recoveryResolution.approvedFellow.fellow_id}</code>.
+            If no retained brief handoff appears below, inspect the current private brief and assign
+            this Fellow explicitly. A recovered approval is never attached to the brief in this
+            page&rsquo;s URL.</>
+        ) : null}
       </p>
     );
   if (hostState !== "live") {
@@ -1064,6 +1171,7 @@ export function ProposalManager({
           </p>
         )}
         {recoveryNotice}
+        {assignmentControls}
         {retainedRecoveryControls}
       </>
     );
@@ -1083,6 +1191,7 @@ export function ProposalManager({
           </p>
         )}
         {recoveryNotice}
+        {assignmentControls}
         {retainedRecoveryControls}
       </>
     );
@@ -1096,6 +1205,7 @@ export function ProposalManager({
         </p>
       )}
       {recoveryNotice}
+        {assignmentControls}
       {retainedRecoveryControls}
       <ul className="proposal-list">
         {visibleCards.map((card) => (
@@ -1105,6 +1215,7 @@ export function ProposalManager({
             writesConfigured={effectiveWritesConfigured}
             otherRecoveryPending={anotherRecoveryIsPending}
             recoveryOwner={recoveryOwner}
+            onDecisionCompleted={(decision, result) => completedDecision(card, decision, result)}
           />
         ))}
       </ul>
@@ -1122,6 +1233,7 @@ const PROPOSAL_SCOPE_PLAIN: Record<string, string> = {
 export function ProposalCard({
   card,
   onDecided,
+  onDecisionCompleted,
   onRecoveryStateChange,
   writesConfigured,
   otherRecoveryPending = false,
@@ -1130,6 +1242,10 @@ export function ProposalCard({
 }: {
   readonly card: EnrollmentApprovalCard;
   readonly onDecided?: (decision: SponsorEnrollmentDecision["decision"]) => void;
+  readonly onDecisionCompleted?: (
+    decision: SponsorEnrollmentDecision,
+    result: Extract<DecideResult, { readonly ok: true }>,
+  ) => void;
   readonly onRecoveryStateChange?: (unresolved: boolean) => void;
   readonly writesConfigured: boolean;
   readonly otherRecoveryPending?: boolean;
@@ -1266,6 +1382,7 @@ export function ProposalCard({
             );
           }
         } else {
+          onDecisionCompleted?.(decision, result);
           const cleared = clearEnrollmentAttempt(
             "decision",
             fingerprintResult.fingerprint,

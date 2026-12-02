@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { startTransition, useEffect, useRef, useState } from "react";
-import { bindPublicWatchBrowser, deferPublicWatchRefresh } from "@/lib/public-watch-browser";
+import { bindPublicWatchBrowser } from "@/lib/public-watch-browser";
+import { deferWorkshopWatchRefresh } from "@/lib/workshop-watch-browser";
 import {
   WorkshopWatch,
   type WorkshopWatchState,
@@ -40,7 +41,7 @@ export function WorkshopLive({
       onState: setState,
       onRefresh: (reason) => {
         if (`${window.location.pathname}${window.location.search}` !== location) return false;
-        if (reason === "change" && deferPublicWatchRefresh(browser)) return false;
+        if (deferWorkshopWatchRefresh(reason, browser)) return false;
         startTransition(() => refreshRouter.current.refresh());
         return true;
       },

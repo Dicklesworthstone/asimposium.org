@@ -252,7 +252,11 @@ describe("sponsor console trust boundary", () => {
     expect(actions).not.toContain(
       'requested_scopes: ["promote", "review", "propose-problems", "upload-artifacts"]',
     );
-    expect(cards).toContain('recoveredDraft?.requested_scopes ?? ["promote", "review"]');
+    // Retained commands keep their exact authority. Only an explicitly chosen
+    // private brief suggests proposal permission; ordinary enrollment stays narrow.
+    expect(cards).toMatch(
+      /recoveredDraft\?\.requested_scopes\s*\?\?\s*\(sourceBrief === undefined\s*\? \["promote", "review"\]\s*:\s*\["promote", "review", "propose-problems"\]\)/,
+    );
     expect(cards).toContain("Broader powers are");
     expect(cards).toContain("opt-in.");
     expect(cards).toContain("problem_binding: problemBinding.trim().toUpperCase()");

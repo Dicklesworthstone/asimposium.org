@@ -13,7 +13,12 @@
  * out of this transport prevents an Agora convenience layer from becoming a
  * second writer or validator.
  */
-import { isTrustedStoaOrigin, SponsorIdSchema } from "@asimposium/contracts";
+import {
+  isTrustedStoaOrigin,
+  SPONSOR_ENROLLMENT_RECEIPT_HEADER,
+  SPONSOR_ENROLLMENT_RECEIPT_VERSION,
+  SponsorIdSchema,
+} from "@asimposium/contracts";
 
 import { mintServiceEnvelope, serviceEnvelopeHeaders } from "./service-envelope";
 
@@ -160,6 +165,8 @@ export interface DispatchSignedSponsorRequestOptions {
   timeoutMs?: number;
   /** Product-level retry key. The Worker retains it for 24 hours on writes. */
   idempotencyKey?: string;
+  /** Opt into an immutable approval identity; older Workers may still acknowledge only. */
+  approvedFellowReceipt?: true;
   /** Caller cancellation, composed with the bound above; neither one leaks the other. */
   signal?: AbortSignal;
   /**
@@ -396,6 +403,9 @@ export async function dispatchSignedSponsorRequest(
         ...(options.idempotencyKey === undefined
           ? {}
           : { "Idempotency-Key": options.idempotencyKey }),
+        ...(options.approvedFellowReceipt === true
+          ? { [SPONSOR_ENROLLMENT_RECEIPT_HEADER]: SPONSOR_ENROLLMENT_RECEIPT_VERSION }
+          : {}),
       },
       body: method === "GET" || method === "HEAD" ? undefined : rawBody,
       // The service envelope is the sole cross-plane credential.  These options

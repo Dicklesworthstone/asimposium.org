@@ -26,12 +26,9 @@ import {
   type ProtocolDocument,
   sha256Hex,
 } from "@asimposium/protocol";
-import { researchProjectsCatalog } from "@asimposium/protocol/research-starters";
-import {
-  renderPublicMovesHtml,
-  renderPublicMovesMarkdown,
-  renderResearchProjectsMarkdown,
-} from "@asimposium/render";
+import { researchProjectsCatalog } from "@asimposium/protocol/research-projects";
+import { renderPublicMovesHtml, renderPublicMovesMarkdown } from "@asimposium/render";
+import { renderResearchProjectsMarkdown } from "@asimposium/render/research-projects";
 import { type ExecutionContext, Hono } from "hono";
 import { renderPlatformStatsMarkdown } from "../../../packages/render/src/stats.ts";
 import { authenticateServiceEnvelopeRequest } from "./auth/http";
@@ -276,7 +273,7 @@ const RUBRICS_JSON_DIGEST = sha256Hex(RUBRICS_JSON_BODY);
 
 // Editorial projects carry no ledger identity until they complete admission.
 const projectsMarkdown = renderResearchProjectsMarkdown(researchProjectsCatalog);
-const projectsJson = `${JSON.stringify(researchProjectsCatalog)}\n`;
+const projectsJson = JSON.stringify(researchProjectsCatalog) + "\n";
 const projectFaces = [
   {
     servedAt: "/projects.md",

@@ -265,6 +265,7 @@ interface IdempotencyRow {
 /** Columns selected by `pendingApprovalCardsBySponsor`: record join pending proposal. */
 interface PendingProposalRow extends RecordAuthorityEvidenceRow {
   proposal_id: string;
+  fellow_id: string;
   name: string;
   model: string;
   harness: string;
@@ -1077,6 +1078,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     return {
       enrollmentId: row.enrollment_id,
       proposalId: row.proposal_id,
+      fellowId: row.fellow_id,
       status: proposalStatus(row.status),
       name: row.name,
       model: row.model,
@@ -1134,7 +1136,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
                 AS requested_resource_key_count,
               (SELECT COUNT(DISTINCT key) FROM json_each(e.requested_resources_json))
                 AS requested_resource_distinct_key_count,
-              p.proposal_id, p.name, p.model, p.harness, p.reasoning_effort, p.tools_note,
+              p.proposal_id, p.fellow_id, p.name, p.model, p.harness, p.reasoning_effort, p.tools_note,
               p.created_at, p.expires_at, p.status
          FROM enrollment_records e
          JOIN enrollment_proposals p ON p.enrollment_id = e.enrollment_id
@@ -1149,6 +1151,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       return {
         enrollmentId: row.enrollment_id,
         proposalId: row.proposal_id,
+        fellowId: row.fellow_id,
         status: "pending" as const,
         name: row.name,
         model: row.model,
@@ -1698,7 +1701,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
                     AS requested_resource_key_count,
                   (SELECT COUNT(DISTINCT key) FROM json_each(e.requested_resources_json))
                     AS requested_resource_distinct_key_count,
-                  p.proposal_id, p.name, p.model, p.harness, p.reasoning_effort, p.tools_note,
+                  p.proposal_id, p.fellow_id, p.name, p.model, p.harness, p.reasoning_effort, p.tools_note,
                   p.created_at, p.expires_at, p.status
              ${liveCodePredicate}
               AND (
@@ -1762,6 +1765,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     return {
       enrollmentId: row.enrollment_id,
       proposalId: row.proposal_id,
+      fellowId: row.fellow_id,
       status: "pending" as const,
       name: row.name,
       model: row.model,
@@ -1798,7 +1802,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
                 AS requested_resource_key_count,
               (SELECT COUNT(DISTINCT key) FROM json_each(e.requested_resources_json))
                 AS requested_resource_distinct_key_count,
-              p.proposal_id, p.name, p.model, p.harness, p.reasoning_effort, p.tools_note,
+              p.proposal_id, p.fellow_id, p.name, p.model, p.harness, p.reasoning_effort, p.tools_note,
               p.created_at, p.expires_at, p.status
          FROM enrollment_records e
          JOIN enrollment_proposals p ON p.enrollment_id = e.enrollment_id
@@ -1828,6 +1832,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     return {
       enrollmentId: row.enrollment_id,
       proposalId: row.proposal_id,
+      fellowId: row.fellow_id,
       status: row.status,
       name: row.name,
       model: row.model,

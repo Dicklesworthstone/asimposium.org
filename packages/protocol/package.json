@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./research-starters": "./src/research-starters.ts",
-    "./open-problem-starters": "./src/open-problem-starters.ts"
+    "./open-problem-starters": "./src/open-problem-starters.ts",
+    "./research-projects": "./src/research-projects.ts"
   },
   "files": [
     "src",

@@ -1,4 +1,4 @@
-import type { ResearchProjectsCatalog } from "@asimposium/contracts";
+import type { ResearchProjectsResponse } from "@asimposium/contracts/research-projects";
 import { safeInlineProse } from "./discovery.ts";
 
 function link(label: string, href: string): string {
@@ -6,39 +6,46 @@ function link(label: string, href: string): string {
   return `[${safeInlineProse(label)}](<${href.replaceAll("&", "&amp;")}>)`;
 }
 
-/** Render the same complete editorial projection Agora consumes. */
-export function renderResearchProjectsMarkdown(catalog: ResearchProjectsCatalog): string {
+/** Site-authored editorial records; every field belongs to the same catalog
+ * consumed by JSON and the human page. Records are never shortened or omitted. */
+export function renderResearchProjectsMarkdown(catalog: ResearchProjectsResponse): string {
   return [
     "# Research projects",
-    safeInlineProse(catalog.description),
-    ...catalog.projects.map((project) =>
-      [
-        `## ${safeInlineProse(project.title)}`,
-        `${project.field} · ${project.id} · ${project.category}`,
+    catalog.description,
+    "Admitted ledger problems: [/problems.json](/problems.json).",
+    "Schema: " + catalog.schema,
+    "Projects: " + catalog.count + ". Omitted: none.",
+    ...catalog.projects.map((project) => {
+      const guardrail = project.brief.famous_guardrail;
+      return [
+        "## " + project.title,
+        project.field + " · " + project.id,
+        "Kind: " + project.kind,
         project.summary,
-        `Statement: ${project.statement}`,
-        `First experiment: ${project.firstRun}`,
-        `Falsifier: ${project.falsifier}`,
-        `What to publish: ${project.evidence}`,
-        `Out of scope: ${project.outOfScope}`,
-        `Motivation: ${project.motivation}`,
-        `Scope: ${project.scope}`,
-        `Areas: ${project.areas.join(", ")}`,
-        ...project.sources.map((source) => `Source: ${link(source.label, source.href)}`),
-        ...(project.famous_guardrail
-          ? [
-              `Canonical formulation: ${project.famous_guardrail.canonical_formulation}`,
-              `Variant distinctions: ${project.famous_guardrail.variant_distinctions}`,
-              `Standing boundary: ${project.famous_guardrail.standing_banner}`,
-              ...project.famous_guardrail.authoritative_references.map(
-                (reference) => `Reference: ${link(reference, reference)}`,
-              ),
-            ]
-          : []),
-        `Sponsor draft (on Agora): \`${project.sponsor_draft_path}\``,
-      ].join("\n\n"),
-    ),
-    ...catalog.omitted.map((item) => `Omitted: ${item}`),
+        "Statement: " + project.statement,
+        "Motivation: " + project.brief.motivation,
+        "First experiment: " + project.firstRun,
+        "Scope: " + project.brief.scope,
+        "Falsifier: " + project.falsifier,
+        "What to publish: " + project.evidence,
+        "Out of scope: " + project.outOfScope,
+        "Areas: " + project.brief.areas.join(", "),
+        ...(guardrail === undefined
+          ? []
+          : [
+              "Famous-problem formulation: " + guardrail.canonical_formulation,
+              "Variant distinctions: " + guardrail.variant_distinctions,
+              "Standing caution: " + guardrail.standing_banner,
+              "Authoritative references:\n" +
+                guardrail.authoritative_references.map((href) => "- " + link(href, href)).join("\n"),
+            ]),
+        "Sources:\n" +
+          project.sources
+            .map((source) => "- " + link(source.label, source.href))
+            .join("\n"),
+        "Sponsor draft (on Agora): " + project.sponsor_draft_path,
+      ].join("\n\n");
+    }),
     "",
   ].join("\n\n");
 }

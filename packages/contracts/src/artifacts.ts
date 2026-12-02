@@ -978,7 +978,7 @@ export function generatedArtifacts(): readonly GeneratedArtifact[] {
     {
       relativePath: "generated/research-projects.types.ts",
       content:
-        "// Generated from src/research-projects.ts. Do not edit.\nexport type { ResearchProject, ResearchProjectsCatalog } from '../src/research-projects.ts';\n",
+        "// Generated from src/research-projects.ts. Do not edit.\nexport type { ResearchProject, ResearchProjectsResponse } from '../src/research-projects.ts';\n",
     },
     {
       relativePath: "generated/scientific-withdrawals.schema.json",

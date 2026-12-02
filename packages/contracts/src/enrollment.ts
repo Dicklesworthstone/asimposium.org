@@ -1307,12 +1307,40 @@ export const OperatorFellowCapAuditPageResponseSchema = z
   .strict();
 
 /**
- * Decision acknowledgement. Carries no proposal state: the card changed under
- * the decision, and a fresh proposal list is how the console sees it.
+ * Opt-in response projection for approval receipts. Older strict clients keep
+ * receiving acknowledgement-only JSON; the decision and its sealed replay are
+ * identical regardless of which representation the caller requests.
+ */
+export const SPONSOR_ENROLLMENT_RECEIPT_HEADER = "x-asimposium-enrollment-receipt";
+export const SPONSOR_ENROLLMENT_RECEIPT_VERSION = "approved-fellow-v1";
+
+/**
+ * The immutable identity created by this approval. It is not evidence of the
+ * Fellow's current owner, lifecycle state, or permission to act on a brief.
+ * Follow-up commands must check that authority independently.
+ */
+export const SponsorEnrollmentApprovedFellowSchema = z
+  .object({
+    enrollment_id: EnrollmentIdSchema,
+    proposal_id: EnrollmentSqlTextSchema.min(1).max(80),
+    fellow_id: FellowIdSchema,
+  })
+  .strict();
+
+/**
+ * Decision receipt. New approve/reduce decisions include their exact Fellow
+ * identity; denial never does. The optional field preserves acknowledgement-only
+ * receipts already sealed by older Workers: replay must not invent new facts.
  */
 export const SponsorEnrollmentDecisionResponseSchema = z
-  .object({ acknowledged: z.literal(true) })
-  .strict();
+  .object({
+    acknowledged: z.literal(true),
+    approved_fellow: SponsorEnrollmentApprovedFellowSchema.optional(),
+  })
+  .strict()
+  .describe(
+    `Request ${SPONSOR_ENROLLMENT_RECEIPT_HEADER}: ${SPONSOR_ENROLLMENT_RECEIPT_VERSION} to receive the immutable approved Fellow identity. Without that exact preference the response is acknowledgement-only. Denials and legacy sealed receipts never include an identity. The receipt is historical evidence; follow-up commands must independently verify current Fellow authority.`,
+  );
 
 /** Sponsor bootstrap has no caller-controlled fields, but it is still an exact JSON write. */
 export const SponsorBootstrapRequestSchema = z.object({}).strict();

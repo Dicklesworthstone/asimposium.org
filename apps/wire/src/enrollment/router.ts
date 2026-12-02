@@ -37,6 +37,8 @@ import {
   SearchIndexHealthResponseSchema,
   SearchIndexRebuildResponseSchema,
   SessionOpenRequestSchema,
+  SPONSOR_ENROLLMENT_RECEIPT_HEADER,
+  SPONSOR_ENROLLMENT_RECEIPT_VERSION,
   SponsorAccountDeletePreviewResponseSchema,
   SponsorAccountDeleteRequestSchema,
   SponsorAccountDeleteResponseSchema,
@@ -3686,9 +3688,22 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       }
       const idempotency = idempotencyOptions(c.req.raw);
       if (idempotency instanceof Response) return idempotency;
-      await options.service.decide(authenticated.principal, enrollmentId, parsed.data, idempotency);
-      return c.json(SponsorEnrollmentDecisionResponseSchema.parse({ acknowledged: true }), 200, {
+      const receipt = SponsorEnrollmentDecisionResponseSchema.parse(
+        await options.service.decide(
+          authenticated.principal,
+          enrollmentId,
+          parsed.data,
+          idempotency,
+        ),
+      );
+      // Old Agora deployments parse an acknowledgement-only strict schema.
+      // This preference changes presentation, never the signed decision intent
+      // or the receipt sealed atomically with its grant.
+      const includeApprovedFellow =
+        c.req.header(SPONSOR_ENROLLMENT_RECEIPT_HEADER) === SPONSOR_ENROLLMENT_RECEIPT_VERSION;
+      return c.json(includeApprovedFellow ? receipt : { acknowledged: true }, 200, {
         "cache-control": "private, no-store",
+        vary: SPONSOR_ENROLLMENT_RECEIPT_HEADER,
       });
     } catch (error) {
       const operational = enrollmentOperationalFailure(error);

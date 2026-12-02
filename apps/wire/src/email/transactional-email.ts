@@ -589,9 +589,10 @@ export async function setSponsorDigestPreference(
         .prepare(
           `UPDATE transactional_email_outbox
            SET state = 'suppressed_unsubscribed', updated_at = ?
-           WHERE sponsor_id = ? AND email_class = 'opt_in_digest' AND state = 'pending'`,
+           WHERE sponsor_id = ? AND email_class = 'opt_in_digest' AND state IN ('pending', 'deferred_spend_cap')
+             AND (last_error_code IS NOT 'DELIVERY_IN_FLIGHT' OR next_retry_at <= ?)`,
         )
-        .bind(opts.nowIso, opts.sponsorId)
+        .bind(opts.nowIso, opts.sponsorId, opts.nowIso)
         .run();
     }
     return { updated: false, tombstoned: true };
@@ -633,9 +634,10 @@ export async function setSponsorDigestPreference(
       .prepare(
         `UPDATE transactional_email_outbox
          SET state = 'suppressed_unsubscribed', updated_at = ?
-         WHERE sponsor_id = ? AND email_class = 'opt_in_digest' AND state = 'pending'`,
+         WHERE sponsor_id = ? AND email_class = 'opt_in_digest' AND state IN ('pending', 'deferred_spend_cap')
+             AND (last_error_code IS NOT 'DELIVERY_IN_FLIGHT' OR next_retry_at <= ?)`,
       )
-      .bind(opts.nowIso, opts.sponsorId)
+      .bind(opts.nowIso, opts.sponsorId, opts.nowIso)
       .run();
   }
   if ((upserted.meta?.changes ?? 0) === 0) {
@@ -751,6 +753,7 @@ interface OutboxRow {
   readonly idempotency_key: string;
   readonly sponsor_id: string;
   readonly email_class: TransactionalEmailClass;
+  readonly recipient_hash: string;
   readonly subject: string;
   readonly text_body: string;
   readonly html_body: string;
@@ -817,12 +820,29 @@ export async function drainTransactionalEmailOutbox(
     .first<{ sent_count: number }>();
   let sentCount = spendRow?.sent_count ?? 0;
 
+  // Previously capped rows become eligible again when the UTC month rolls
+  // over or the operator raises the cap. Resume only one bounded batch and
+  // pass it through the normal opt-in, recipient, and delivery checks.
+  if (sentCount < monthlyCap) {
+    await db
+      .prepare(
+        `UPDATE transactional_email_outbox
+         SET state = 'pending', last_error_code = NULL, next_retry_at = ?, updated_at = ?
+         WHERE id IN (
+           SELECT id FROM transactional_email_outbox WHERE state = 'deferred_spend_cap'
+           ORDER BY id ASC LIMIT ?
+         )`,
+      )
+      .bind(nowIso, nowIso, Math.min(limit, monthlyCap - sentCount))
+      .run();
+  }
+
   const { results } = await db
     .prepare(
-      `SELECT id, idempotency_key, sponsor_id, email_class, subject, text_body, html_body, action_url, list_unsubscribe_url, attempts, max_attempts
+      `SELECT id, idempotency_key, sponsor_id, email_class, recipient_hash, subject, text_body, html_body, action_url, list_unsubscribe_url, attempts, max_attempts
        FROM transactional_email_outbox
        WHERE state = 'pending' AND next_retry_at <= ?
-       ORDER BY id ASC
+       ORDER BY (last_error_code IS 'DELIVERY_IN_FLIGHT') DESC, id ASC
        LIMIT ?`,
     )
     .bind(nowIso, limit)
@@ -858,8 +878,8 @@ export async function drainTransactionalEmailOutbox(
       }
     }
 
-    // 2. Re-read live monthly spend counter right before dispatch so overlapping
-    //    drainers cannot rely on a stale pre-loop count and exceed monthlyCap.
+    // 2. Park mail when the settled monthly count reaches capacity. The
+    //    delivery lease below also accounts for sends still in flight.
     const liveSpendRow = await db
       .prepare(`SELECT sent_count FROM email_spend_counters WHERE month_utc = ?`)
       .bind(monthUtc)
@@ -966,7 +986,11 @@ export async function drainTransactionalEmailOutbox(
       }
       continue;
     }
-    if (!recipient || !isValidEmailAddress(recipient)) {
+    if (
+      !recipient ||
+      !isValidEmailAddress(recipient) ||
+      (await sha256Hex(recipient.trim().toLowerCase())) !== row.recipient_hash
+    ) {
       const dl = await db
         .prepare(
           `UPDATE transactional_email_outbox
@@ -981,15 +1005,22 @@ export async function drainTransactionalEmailOutbox(
       continue;
     }
 
-    // 5. Claim an atomic delivery lease BEFORE calling the external HTTP provider so
-    //    overlapping scheduled ticks cannot double-send or double-count spend.
+    // 5. Lease the row and reserve one monthly slot in the same write.
+    //    Two drainers must not use the same final slot for different rows.
+    //    An expired delivery lease can be reclaimed by this row, but its
+    //    reservation still counts against other messages until reconciliation.
     const claimed = await db
       .prepare(
         `UPDATE transactional_email_outbox
-         SET next_retry_at = ?, updated_at = ?
-         WHERE id = ? AND state = 'pending' AND next_retry_at <= ?`,
+         SET next_retry_at = ?1, updated_at = ?2, last_error_code = 'DELIVERY_IN_FLIGHT'
+         WHERE id = ?3 AND state = 'pending' AND next_retry_at <= ?2
+           AND (SELECT sent_count FROM email_spend_counters WHERE month_utc = ?4)
+             + (SELECT COUNT(*) FROM transactional_email_outbox
+                WHERE state = 'pending' AND id <> ?3
+                  AND last_error_code = 'DELIVERY_IN_FLIGHT'
+                  AND updated_at >= ?5) < ?6`,
       )
-      .bind(leaseUntilIso, nowIso, row.id, nowIso)
+      .bind(leaseUntilIso, nowIso, row.id, monthUtc, `${monthUtc}-01T00:00:00.000Z`, monthlyCap)
       .run();
     if ((claimed.meta?.changes ?? 0) !== 1) {
       continue;

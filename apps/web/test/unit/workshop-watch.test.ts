@@ -1,6 +1,10 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import {
+  deferWorkshopWatchRefresh,
+  type WorkshopWatchBrowser,
+} from "../../lib/workshop-watch-browser";
+import {
   WORKSHOP_WATCH_TIMEOUT_MS,
   WorkshopWatch,
   type WorkshopWatchRuntime,
@@ -57,7 +61,7 @@ function cursorResponse(cursor = 7, extra: Record<string, unknown> = {}) {
   );
 }
 
-function fixture(renderedCursor: number | undefined = 7) {
+function fixture(renderedCursor: number | undefined = 7, browser?: WorkshopWatchBrowser) {
   const clock = new Clock();
   const calls: { input: string; init: RequestInit }[] = [];
   const states: WorkshopWatchState[] = [];
@@ -82,6 +86,7 @@ function fixture(renderedCursor: number | undefined = 7) {
     runtime,
     onState: (state: WorkshopWatchState) => states.push(state),
     onRefresh: (reason: "access" | "change") => {
+      if (browser && deferWorkshopWatchRefresh(reason, browser)) return false;
       if (reason === "change" && !allow) return false;
       refreshes.push(reason);
       return true;
@@ -185,6 +190,69 @@ test("editing or selecting private work defers refresh without consuming the ret
   await f.clock.advance(3_000);
   assert.equal(f.refreshes.length, 1);
   f.watch.stop();
+});
+
+function revisionRequestBrowser() {
+  let pending = true;
+  let selected = false;
+  const marker = {} as Element;
+  const document = Object.assign(new EventTarget(), {
+    visibilityState: "visible" as DocumentVisibilityState,
+    activeElement: null as Element | null,
+    querySelector: (selector: string) =>
+      selector === "[data-workshop-revision-request-pending]" && pending ? marker : null,
+  });
+  const window = Object.assign(new EventTarget(), {
+    navigator: { onLine: true },
+    getSelection: () => ({ isCollapsed: !selected }) as Selection,
+  });
+  return {
+    browser: { document, window } as unknown as WorkshopWatchBrowser,
+    pending: (value: boolean) => { pending = value; },
+    select: (value: boolean) => { selected = value; },
+  };
+}
+
+test("a blurred private request survives new work until its delivery or draft is resolved", async () => {
+  const browser = revisionRequestBrowser();
+  const f = fixture(7, browser.browser);
+  f.cursor(8);
+  await f.start();
+  await f.clock.advance(30_000);
+  assert.equal(f.refreshes.length, 0);
+  assert.equal(f.last(), "update-available");
+
+  // Resolving the request preserves ordinary text-selection protection too.
+  browser.pending(false);
+  browser.select(true);
+  await f.clock.advance(3_000);
+  assert.equal(f.refreshes.length, 0);
+  browser.select(false);
+  await f.clock.advance(3_000);
+  assert.deepEqual(f.refreshes, ["change"]);
+  f.watch.stop();
+  assert.equal(f.clock.timers.size, 0);
+});
+
+test("an unresolved private request never prevents an authoritative access-loss refresh", async () => {
+  for (const response of [
+    () => new Response(null, { status: 401 }),
+    () => new Response(null, { status: 403 }),
+    () => new Response(null, { status: 404 }),
+    () => cursorResponse(7, { sponsor_id: "usr_other_owner" }),
+  ]) {
+    const browser = revisionRequestBrowser();
+    browser.select(true);
+    const f = fixture(7, browser.browser);
+    f.handler(response);
+    await f.start();
+    assert.equal(f.last(), "access-ended");
+    assert.deepEqual(f.refreshes, ["access"]);
+    await f.clock.advance(30_000);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.clock.timers.size, 0);
+    f.watch.stop();
+  }
 });
 
 test("an older workshop page announces later changes without replacing its selected page", async () => {

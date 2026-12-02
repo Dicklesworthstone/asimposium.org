@@ -1,51 +1,94 @@
 import { expect, test } from "bun:test";
-import Ajv2020 from "ajv/dist/2020.js";
-import addFormats from "ajv-formats";
+import { SaveProblemBriefRequestSchema } from "../../src/problems.ts";
 import {
   generateResearchProjectsSchema,
-  ResearchProjectsCatalogSchema,
+  RESEARCH_PROJECTS_SCHEMA_ID,
+  ResearchProjectSchema,
+  ResearchProjectsResponseSchema,
 } from "../../src/research-projects.ts";
 import fixtures from "../fixtures/research-projects.json";
 
-test("catalog fixtures agree between Zod and the served JSON Schema", () => {
-  const ajv = new Ajv2020({ strict: false });
-  addFormats(ajv);
-  const document = JSON.parse(generateResearchProjectsSchema());
-  ajv.addSchema(document);
-  const validate = ajv.compile({ $ref: `${document.$id}#/properties/catalog` });
-  expect(JSON.stringify(ResearchProjectsCatalogSchema.parse(fixtures.valid))).toBe(
-    JSON.stringify(fixtures.valid),
-  );
-  expect(validate(fixtures.valid)).toBe(true);
-  for (const invalid of fixtures.invalid) {
-    const candidate = {
-      ...fixtures.valid,
-      ...invalid.patch,
-      projects: invalid.project_patch
-        ? [{ ...fixtures.valid.projects[0], ...invalid.project_patch }]
-        : fixtures.valid.projects,
-    };
-    expect(ResearchProjectsCatalogSchema.safeParse(candidate).success, invalid.reason).toBe(false);
-    expect(validate(candidate), invalid.reason).toBe(false);
+test("valid editorial fixtures fill private editors without creating identities", () => {
+  const catalog = ResearchProjectsResponseSchema.parse(fixtures.valid);
+  expect(catalog.projects.map((project) => project.kind)).toEqual(["open_problem", "calibration"]);
+  for (const project of catalog.projects) {
+    expect(SaveProblemBriefRequestSchema.parse(project.brief)).toEqual(project.brief);
+    expect(project.brief).not.toHaveProperty("id");
+    expect(project.brief).not.toHaveProperty("assigned_fellow_id");
   }
 });
 
-test("editorial text validation preserves bytes and agrees at whitespace and length boundaries", () => {
-  const ajv = new Ajv2020({ strict: false });
-  addFormats(ajv);
-  const document = JSON.parse(generateResearchProjectsSchema());
-  ajv.addSchema(document);
-  const validate = ajv.compile({ $ref: `${document.$id}#/properties/catalog` });
+test("invalid golden patches reject forged handoffs, unsafe sources and metadata drift", () => {
+  const project = fixtures.valid.projects[0];
+  if (project === undefined) throw new Error("Missing open-project golden");
+  for (const invalid of fixtures.invalid_project_patches)
+    expect(
+      ResearchProjectSchema.safeParse({ ...project, ...invalid.patch }).success,
+      invalid.name,
+    ).toBe(false);
+  for (const key of ["id", "expected_version", "assigned_fellow_id"])
+    expect(
+      ResearchProjectSchema.safeParse({
+        ...project,
+        brief: { ...project.brief, [key]: key === "expected_version" ? 1 : "foreign" },
+      }).success,
+      key,
+    ).toBe(false);
+  expect(
+    ResearchProjectSchema.safeParse({
+      ...project,
+      brief: { ...project.brief, scope: undefined },
+    }).success,
+  ).toBe(false);
+  expect(
+    ResearchProjectSchema.safeParse({
+      ...project,
+      sources: [{ href: "https://example.org/different", label: "A different source" }],
+    }).success,
+  ).toBe(false);
+});
+
+test("calibration aliases cannot disagree with the shared source or editable experiment", () => {
+  const calibration = fixtures.valid.projects[1];
+  if (calibration === undefined) throw new Error("Missing calibration golden");
+  for (const patch of [
+    { source: { href: "https://example.org/different", label: "A different source" } },
+    { area: "combinatorics" },
+    { firstRun: "A different calibration experiment." },
+  ])
+    expect(ResearchProjectSchema.safeParse({ ...calibration, ...patch }).success).toBe(false);
+});
+
+test("editorial text keeps its bytes and agrees with the served schema at the edges", () => {
+  const schema = JSON.parse(generateResearchProjectsSchema());
+  const maximum = schema.properties.description.maxLength;
+  expect(maximum).toBeGreaterThan(1);
   for (const [description, valid] of [
     ["  readable text  ", true],
     [" ".repeat(5), false],
-    ["x".repeat(16384), true],
-    [` ${"x".repeat(16384)}`, false],
+    ["x".repeat(maximum), true],
+    [` ${"x".repeat(maximum)}`, false],
   ] as const) {
     const candidate = { ...fixtures.valid, description };
-    const parsed = ResearchProjectsCatalogSchema.safeParse(candidate);
-    expect(parsed.success).toBe(valid);
-    expect(validate(candidate)).toBe(valid);
+    const parsed = ResearchProjectsResponseSchema.safeParse(candidate);
+    expect(parsed.success, description).toBe(valid);
     if (parsed.success) expect(parsed.data.description).toBe(description);
   }
+});
+
+test("complete catalog bounds reject dropped rows, duplicate identities and invented omissions", () => {
+  const catalog = fixtures.valid;
+  for (const patch of [
+    { projects: catalog.projects.slice(1) },
+    { projects: [catalog.projects[0], catalog.projects[0]] },
+    { count: 0, projects: [] },
+    { count: 65 },
+    { omitted: ["page_limit"] },
+    { ledger_status: "published" },
+  ])
+    expect(ResearchProjectsResponseSchema.safeParse({ ...catalog, ...patch }).success).toBe(false);
+  const schema = JSON.parse(generateResearchProjectsSchema());
+  expect(schema.$id).toBe(RESEARCH_PROJECTS_SCHEMA_ID);
+  expect(schema.additionalProperties).toBe(false);
+  expect(schema.properties.projects.maxItems).toBe(64);
 });

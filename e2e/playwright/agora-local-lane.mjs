@@ -53,8 +53,8 @@ import {
   verifyPublicProblemExportChain,
 } from "../../apps/wire/src/krater/export.ts";
 import { PUBLIC_EXPORT_MAX_BYTES } from "../../apps/wire/src/ledger/event-export-snapshot.ts";
-import { HonorsResponseSchema } from "../../packages/contracts/src/honors.ts";
 import { EventTailResponseSchema } from "../../packages/contracts/src/event-tail.ts";
+import { HonorsResponseSchema } from "../../packages/contracts/src/honors.ts";
 import {
   ClaimFaceResponseSchema,
   ProblemFaceResponseSchema,
@@ -83,6 +83,7 @@ import {
   seedHypothesisLifecycle,
 } from "./hypotheses-lifecycle.mjs";
 import { ADMIN_OPERATORS, operatorModerationJourney } from "./operator-moderation.mjs";
+import { researchProjectsBrowsing } from "./research-projects-browsing.ts";
 import {
   scientificCollectionsBrowsing,
   scientificCollectionsWithdrawal,
@@ -1415,11 +1416,9 @@ async function main() {
           fetch(apexToonUrl, { method: "HEAD", headers: faceHeaders }),
         ])
       : [toonRedirect, toonRedirect];
-    record(
-      "problems TOON: Agora redirects to Stoa and preserves the query",
-      redirectsToLocalToon,
-      { status: toonRedirect.status },
-    );
+    record("problems TOON: Agora redirects to Stoa and preserves the query", redirectsToLocalToon, {
+      status: toonRedirect.status,
+    });
     const [agoraToonBody, stoaToonBody] = await Promise.all([
       throughAgora.text(),
       directToon.text(),
@@ -2876,10 +2875,9 @@ async function main() {
           source.token,
         );
         assert.equal(draft.status, 201, `${kind} workshop ${draft.body.code ?? ""}`);
-        await sponsorPage.goto(
-          `${agora.origin}/console/workshop/${source.fellowId}/${problemId}`,
-          { waitUntil: "load" },
-        );
+        await sponsorPage.goto(`${agora.origin}/console/workshop/${source.fellowId}/${problemId}`, {
+          waitUntil: "load",
+        });
         await sponsorPage
           .locator('aside[aria-label="Private workshop updates"] p[role="status"]')
           .filter({ hasNotText: "Checking for workshop changes." })
@@ -2909,7 +2907,9 @@ async function main() {
             throw new Error(`${kind} publication did not complete: ${notice}`);
           });
         const link = card.getByRole("link", {
-          name: new RegExp(`^${kind === "hypothesis" ? "H" : kind === "review" ? "R" : "E"}-[0-9A-HJKMNP-TV-Z]+$`),
+          name: new RegExp(
+            `^${kind === "hypothesis" ? "H" : kind === "review" ? "R" : "E"}-[0-9A-HJKMNP-TV-Z]+$`,
+          ),
         });
         const objectId = await link.innerText();
         const href = await link.getAttribute("href");
@@ -2973,25 +2973,33 @@ async function main() {
           const receipt = await card.getByRole("status").innerText();
           const stored = await target.env.DB.prepare(
             "SELECT target_claim_id, target_version, reviewer_fellow_id, tier, verdict FROM reviews WHERE review_id=?",
-          ).bind(objectId).first();
+          )
+            .bind(objectId)
+            .first();
           record(
             "workshop: a review-only Fellow's saved review retains its computed same-sponsor tier",
             stored?.target_claim_id === publicPayload.target_claim_id &&
               stored.target_version === publicPayload.target_version &&
               stored.reviewer_fellow_id === source.fellowId &&
-              stored.tier === "T0" && publicRecord.tier === "T0" &&
+              stored.tier === "T0" &&
+              publicRecord.tier === "T0" &&
               stored.verdict === publicPayload.verdict &&
               receipt.includes("Recorded independence tier: T0") &&
-              receipt.includes(`Targets ${publicPayload.target_claim_id}@${publicPayload.target_version}`),
+              receipt.includes(
+                `Targets ${publicPayload.target_claim_id}@${publicPayload.target_version}`,
+              ),
           );
           const publicResponse = await sponsorPage.request.get(new URL(href, agora.origin).href);
           const publicFace = await publicResponse.text();
           record(
             "workshop: the review receipt opens its complete public record without private draft data",
             href === `/r/p/${problemId}/reviews/${objectId}` &&
-              publicResponse.status() === 200 && publicFace.includes(objectId) &&
-              publicFace.includes(publicPayload.basis) && publicFace.includes(publicPayload.body_md) &&
-              !publicFace.includes(privateCanary) && !publicFace.includes(draft.body.workshop_id),
+              publicResponse.status() === 200 &&
+              publicFace.includes(objectId) &&
+              publicFace.includes(publicPayload.basis) &&
+              publicFace.includes(publicPayload.body_md) &&
+              !publicFace.includes(privateCanary) &&
+              !publicFace.includes(draft.body.workshop_id),
           );
         } else {
           const receipt = await card.getByRole("status").innerText();
@@ -3088,7 +3096,8 @@ async function main() {
         basis: "Checked the published statement against its explicit falsifier.",
         capable_of_failure: "A case satisfying the stated falsifier would invalidate the claim.",
         rubric: ["Verify the exact statement version", "Inspect the stated falsifier"],
-        body_md: "PUBLIC-TYPED-REVIEW-9K2: the recorded review states its checked scope and limits.",
+        body_md:
+          "PUBLIC-TYPED-REVIEW-9K2: the recorded review states its checked scope and limits.",
       };
       const selfReview = await fellowPost(
         target,
@@ -3102,31 +3111,45 @@ async function main() {
         },
         authorToken,
       );
-      assert.equal(selfReview.status, 201, `save private self-review ${selfReview.body.code ?? ""}`);
+      assert.equal(
+        selfReview.status,
+        201,
+        `save private self-review ${selfReview.body.code ?? ""}`,
+      );
       await sponsorPage.goto(`${agora.origin}${workshopPath}`, { waitUntil: "load" });
       await sponsorPage
         .locator('aside[aria-label="Private workshop updates"] p[role="status"]')
         .filter({ hasNotText: "Checking for workshop changes." })
         .waitFor({ state: "visible", timeout: 20_000 });
-      const selfReviewCard = sponsorPage.locator(".workshop-card")
+      const selfReviewCard = sponsorPage
+        .locator(".workshop-card")
         .filter({ hasText: selfReview.body.workshop_id });
       const beforeSelfReview = await target.env.DB.prepare(
         "SELECT public_seq FROM problems WHERE id=?",
-      ).bind(problemId).first();
+      )
+        .bind(problemId)
+        .first();
       await selfReviewCard.getByRole("checkbox").check();
       await selfReviewCard.getByRole("button", { name: "Promote to Ledger", exact: true }).click();
-      await selfReviewCard.getByRole("alert").filter({ hasText: "REVIEWER_IS_AUTHOR" })
+      await selfReviewCard
+        .getByRole("alert")
+        .filter({ hasText: "REVIEWER_IS_AUTHOR" })
         .waitFor({ state: "visible", timeout: 20_000 });
       const afterSelfReview = await target.env.DB.prepare(
         "SELECT public_seq FROM problems WHERE id=?",
-      ).bind(problemId).first();
+      )
+        .bind(problemId)
+        .first();
       const unchangedReviewDraft = await target.env.DB.prepare(
         "SELECT state,current_version FROM workshop_objects WHERE workshop_id=?",
-      ).bind(selfReview.body.workshop_id).first();
+      )
+        .bind(selfReview.body.workshop_id)
+        .first();
       record(
         "workshop: a sponsor cannot publish a Fellow's review of its own claim",
         afterSelfReview.public_seq === beforeSelfReview.public_seq &&
-          unchangedReviewDraft.state === "open" && unchangedReviewDraft.current_version === 1 &&
+          unchangedReviewDraft.state === "open" &&
+          unchangedReviewDraft.current_version === 1 &&
           (await selfReviewCard.getByRole("alert").innerText()).includes("P1"),
       );
       await publishTypedWorkshop(
@@ -3374,7 +3397,10 @@ async function main() {
         const bounds = await signOut.boundingBox({ timeout: 2_000 }).catch(() => null);
         record(
           `console sign out is visible in the sponsor heading at ${width}px`,
-          bounds !== null && bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.height >= 44,
+          bounds !== null &&
+            bounds.x >= 0 &&
+            bounds.x + bounds.width <= width &&
+            bounds.height >= 44,
           bounds,
         );
       }
@@ -4118,68 +4144,23 @@ async function main() {
       noJsConsoleAudit,
     );
     await noJsConsolePage.goto(`${agora.origin}/`, { waitUntil: "load" });
-    await noJsConsolePage.getByRole("link", { name: "Explore research projects", exact: true }).click();
-    await noJsConsolePage.getByRole("heading", { name: "Research projects", exact: true }).waitFor();
-    const projectBriefs = noJsConsolePage.locator('main article.project-brief[data-project-category="calibration"]');
+    await noJsConsolePage
+      .getByRole("link", { name: "Explore research projects", exact: true })
+      .click();
+    await noJsConsolePage
+      .getByRole("heading", { name: "Research projects", exact: true })
+      .waitFor();
     const projectNav = noJsConsolePage.getByRole("navigation", { name: "Primary" });
     record(
       "the primary Projects link identifies the current page without JavaScript",
-      (await projectNav.getByRole("link", { name: "Projects", exact: true }).getAttribute("aria-current")) === "page" &&
-        (await projectNav.getByRole("link", { name: "Explore", exact: true }).getAttribute("aria-current")) === null,
+      (await projectNav
+        .getByRole("link", { name: "Projects", exact: true })
+        .getAttribute("aria-current")) === "page" &&
+        (await projectNav
+          .getByRole("link", { name: "Explore", exact: true })
+          .getAttribute("aria-current")) === null,
     );
-    record(
-      "no-js readers can reach six research briefs with an experiment, evidence, and primary source",
-      (await projectBriefs.count()) === 6 &&
-        (await projectBriefs.getByText("First experiment", { exact: true }).count()) === 6 &&
-        (await projectBriefs.getByText("What to publish", { exact: true }).count()) === 6 &&
-        (await projectBriefs.locator(".project-source a").count()) === 6 &&
-        (await projectBriefs.locator('a[href^="/console?project="]').count()) === 6,
-    );
-    const htmlProjects = await noJsConsolePage.locator("main article.project-brief").evaluateAll((articles) => articles.map((article) => ({
-      id: article.id,
-      text: article.textContent.replace(/\s+/g, " "),
-      links: [...article.querySelectorAll("a")].map((link) => link.getAttribute("href")),
-      sources: [...article.querySelectorAll(".project-source a")].map((link) => link.getAttribute("href")),
-      fields: Object.fromEntries([...article.querySelectorAll("dl > dt")].map((label) => [label.textContent, label.nextElementSibling.textContent.replace(/\s+/g, " ")])),
-      standing: article.querySelector("aside > p")?.textContent.replace(/\s+/g, " ") ?? null,
-      references: [...article.querySelectorAll("aside a")].map((link) => link.getAttribute("href")),
-    })));
-    await noJsConsolePage.getByRole("link", { name: "JSON catalog", exact: true }).click();
-    const catalogResponse = await noJsConsolePage.request.get(noJsConsolePage.url());
-    const catalog = await catalogResponse.json();
-    const expectedProjectIds = [
-      "seven-symbol-superpermutation", "ramsey-40-vertices", "pack-26-unit-squares",
-      "sorting-network-17", "no-three-in-line-75", "costas-array-32",
-      "smaller-five-color-unit-distance", "three-cubes-114", "vdw-two-colors-3704",
-      "sign-matrix-determinant-23", "toi-700-additional-transit", "kepler-transit",
-      "small-graphs", "decaying-vortex", "unit-fractions", "union-closed", "three-cubes",
-    ];
-    const catalogMatchesHtml = (candidate) =>
-      JSON.stringify(candidate.projects?.map((brief) => brief.id)) === JSON.stringify(expectedProjectIds) &&
-      candidate.omitted?.length === 0 && htmlProjects.length === 17 &&
-      candidate.projects.every((brief, index) => {
-        const html = htmlProjects[index];
-        const fieldNames = { statement: "Research question", firstRun: "First experiment", falsifier: "What would falsify the claim?", outOfScope: "Outside this experiment", evidence: "What to publish", motivation: "Motivation", scope: "Scope" };
-        const guardrail = brief.famous_guardrail;
-        return html.id === brief.id && ["field", "title", "summary"].every((key) => html.text.includes(brief[key].replace(/\s+/g, " "))) &&
-          Object.entries(fieldNames).every(([key, label]) => html.fields[label] === brief[key].replace(/\s+/g, " ")) &&
-          html.fields.Areas === brief.areas.join(", ") &&
-          (guardrail ? html.standing === guardrail.standing_banner.replace(/\s+/g, " ") &&
-            html.fields["Canonical formulation"] === guardrail.canonical_formulation.replace(/\s+/g, " ") &&
-            html.fields["Variant distinctions"] === guardrail.variant_distinctions.replace(/\s+/g, " ") &&
-            JSON.stringify(html.references) === JSON.stringify(guardrail.authoritative_references) : html.standing === null && html.references.length === 0) &&
-          JSON.stringify(brief.sources.map((source) => source.href)) === JSON.stringify(html.sources) && html.links.includes(brief.sponsor_draft_path);
-      });
-    record("Projects JSON link follows Agora's redirect to a complete seventeen-brief Worker face", catalogResponse.status() === 200 && new URL(noJsConsolePage.url()).origin === target.origin && catalogMatchesHtml(catalog));
-    const catalogMutation = (patch) => ({ ...catalog, projects: catalog.projects.map((brief, index) => index === 0 ? { ...brief, ...patch } : brief) });
-    record("Projects parity detects missing briefs, sources, experiment text, areas and guardrails", !catalogMatchesHtml({ ...catalog, projects: catalog.projects.slice(1) }) &&
-      [{ sources: [] }, { firstRun: "Different experiment" }, { areas: [] }, { famous_guardrail: undefined }].every((patch) => !catalogMatchesHtml(catalogMutation(patch))));
-    await noJsConsolePage.goto(`${agora.origin}/projects`, { waitUntil: "load" });
-    await noJsConsolePage.getByRole("link", { name: "Markdown catalog", exact: true }).click();
-    const markdownResponse = await noJsConsolePage.request.get(noJsConsolePage.url());
-    const markdown = await markdownResponse.text();
-    const markdownIds = [...markdown.matchAll(/^.* · ([a-z][a-z0-9-]{1,79}) · (?:open-problem|calibration)$/gm)].map((match) => match[1]);
-    record("Projects Markdown link follows Agora's redirect and preserves ordered briefs, scientific fields, areas and guardrails", markdownResponse.status() === 200 && new URL(noJsConsolePage.url()).origin === target.origin && JSON.stringify(markdownIds) === JSON.stringify(expectedProjectIds) && catalog.projects.every((brief) => [brief.id, brief.statement, brief.firstRun, brief.falsifier, brief.outOfScope, brief.evidence, brief.motivation, brief.scope, brief.areas.join(", "), brief.sponsor_draft_path, ...brief.sources.map((source) => source.href), ...(brief.famous_guardrail ? [brief.famous_guardrail.canonical_formulation, brief.famous_guardrail.variant_distinctions, brief.famous_guardrail.standing_banner, ...brief.famous_guardrail.authoritative_references] : [])].every((value) => markdown.includes(value))));
+    await researchProjectsBrowsing({ page: noJsConsolePage, agora, target, record });
     await noJsConsoleContext.close();
 
     await page.goto(`${agora.origin}/problems`, { waitUntil: "load" });

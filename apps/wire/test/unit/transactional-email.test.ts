@@ -385,6 +385,39 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
         sqlite.prepare("SELECT * FROM transactional_email_outbox").all(),
       );
       expect(outboxDump).not.toContain(RECIPIENT);
+
+      const drainAt = (date: string, address: string) =>
+        drainTransactionalEmailOutbox(db, {
+          transport,
+          fromAddress: "ASImposium <notices@asimposium.org>",
+          agoraOrigin: AGORA,
+          resolveRecipientEmail: async () => address,
+          nowMs: Date.parse(date),
+          monthlyCap: 4,
+        });
+      const callsBeforeReset = receivedRequests.length;
+      expect((await drainAt("2026-11-30T23:59:59Z", RECIPIENT)).delivered).toBe(0);
+      expect(receivedRequests).toHaveLength(callsBeforeReset);
+      expect((await drainAt("2026-12-01T00:00:00Z", RECIPIENT)).delivered).toBe(1);
+      expect(receivedRequests.at(-1)?.idempotencyKey).toBe("email:cap:1");
+      expect((await drainAt("2026-12-01T00:00:01Z", RECIPIENT)).delivered).toBe(0);
+      expect(receivedRequests).toHaveLength(callsBeforeReset + 1);
+
+      await (
+        await prepareEnqueueTransactionalEmail(db, {
+          idempotencyKey: "email:address-change",
+          causalEventId: null,
+          sponsorId: SPONSOR_ID,
+          recipientEmail: RECIPIENT,
+          rendered: secMail,
+          agoraOrigin: AGORA,
+          nowIso,
+        })
+      ).run();
+      const changedAddress = await drainAt("2026-12-01T00:00:02Z", "replacement@example.org");
+      expect(changedAddress.deadLettered).toBe(1);
+      expect(changedAddress.delivered).toBe(0);
+      expect(receivedRequests).toHaveLength(callsBeforeReset + 1);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       sqlite.close();
@@ -570,6 +603,72 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
       expect(spend.sent_count).toBe(1);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      sqlite.close();
+    }
+  });
+
+  test("overlapping drains reserve the last monthly send for only one message", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const nowIso = "2026-12-31T23:50:00.000Z";
+      const rendered = await renderTransactionalEmail({
+        emailClass: "security_alert",
+        sponsorId: SPONSOR_ID,
+        agoraOrigin: AGORA,
+        actionPath: "/console",
+        linkSecret: LINK_SECRET,
+        summaryLabel: "Key rotation",
+        referenceId: "REF-LEASE",
+        occurredAtIso: nowIso,
+      });
+      for (const key of ["first", "second"]) {
+        await (
+          await prepareEnqueueTransactionalEmail(db, {
+            idempotencyKey: key,
+            causalEventId: null,
+            sponsorId: SPONSOR_ID,
+            recipientEmail: RECIPIENT,
+            rendered,
+            agoraOrigin: AGORA,
+            nowIso,
+          })
+        ).run();
+      }
+      const options = {
+        fromAddress: "notices@asimposium.org",
+        agoraOrigin: AGORA,
+        resolveRecipientEmail: async () => RECIPIENT,
+        monthlyCap: 1,
+        nowMs: Date.parse(nowIso),
+      };
+      const calls: string[] = [];
+      const drain = await drainTransactionalEmailOutbox(db, {
+        ...options,
+        transport: {
+          send: async ({ idempotencyKey }) => {
+            calls.push(idempotencyKey);
+            await drainTransactionalEmailOutbox(db, {
+              ...options,
+              transport: {
+                send: async ({ idempotencyKey: otherKey }) => {
+                  calls.push(otherKey);
+                  return { ok: true, providerMessageId: "unexpected" };
+                },
+              },
+            });
+            return { ok: true, providerMessageId: "sent" };
+          },
+        },
+      });
+      expect(calls).toEqual(["first"]);
+      expect(drain.delivered).toBe(1);
+      expect(drain.deferredSpendCap).toBe(1);
+      expect(
+        sqlite
+          .prepare("SELECT sent_count FROM email_spend_counters WHERE month_utc = '2026-12'")
+          .get(),
+      ).toEqual({ sent_count: 1 });
+    } finally {
       sqlite.close();
     }
   });

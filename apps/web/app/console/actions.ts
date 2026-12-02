@@ -24,6 +24,8 @@ import {
 import { revalidatePath } from "next/cache";
 
 import { auth } from "@/auth";
+import type { ApprovedEnrollmentFellow } from "@/lib/brief-enrollment";
+import { sealApprovedFellowProof } from "@/lib/brief-assignment-recovery";
 import {
   bestEffortEnrollmentCacheInvalidation,
   enrollmentRecoveryConfigurationIsValid,
@@ -89,6 +91,8 @@ export type DecideResult =
   | {
       readonly ok: true;
       readonly decision: SponsorEnrollmentDecision["decision"];
+      readonly approvedFellow?: ApprovedEnrollmentFellow;
+      readonly approvalProof?: string;
     }
   | {
       readonly ok: false;
@@ -896,8 +900,24 @@ async function dispatchDecision(
               : (result.detail ?? "The decision was not accepted."),
     };
   }
+  const approvedFellow = result.data.approved_fellow;
+  let approvalProof: string | undefined;
+  if (approvedFellow !== undefined && decision.decision !== "deny" &&
+    approvedFellow.enrollment_id === enrollmentId) {
+    try {
+      approvalProof = await sealApprovedFellowProof(sponsorId, approvedFellow, idempotencyKey);
+    } catch {
+      // Approval already committed. A follow-up preparation failure must never
+      // turn that success into a refusal or invite a replacement enrollment.
+    }
+  }
   bestEffortEnrollmentCacheInvalidation(() => revalidatePath("/console"));
-  return { ok: true, decision: decision.decision };
+  return {
+    ok: true,
+    decision: decision.decision,
+    ...(approvedFellow === undefined ? {} : { approvedFellow }),
+    ...(approvalProof === undefined ? {} : { approvalProof }),
+  };
 }
 
 /** Recover an exact prepared decision even when its pending card disappeared. */

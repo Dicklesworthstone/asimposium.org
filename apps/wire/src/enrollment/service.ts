@@ -54,6 +54,8 @@ import {
   type SponsorEnrollmentDecision,
   type SponsorEnrollmentDecisionCommand,
   SponsorEnrollmentDecisionCommandSchema,
+  type SponsorEnrollmentDecisionResponse,
+  SponsorEnrollmentDecisionResponseSchema,
   SponsorEnrollmentDecisionSchema,
   type SponsorFellowCursorKey,
   type SponsorFellowLifecycleRequest,
@@ -455,6 +457,8 @@ export interface MintedEnrollment {
 export interface EnrollmentApprovalCard {
   readonly enrollmentId: string;
   readonly proposalId: string;
+  /** Internal proposal identity; public pending cards do not expose it. */
+  readonly fellowId: string;
   readonly name: string;
   readonly model: string;
   readonly harness: string;
@@ -1928,6 +1932,7 @@ function cardFromRecord(record: EnrollmentRecord): EnrollmentApprovalCard {
   return {
     enrollmentId: record.enrollmentId,
     proposalId: proposal.proposalId,
+    fellowId: proposal.fellowId,
     name: proposal.name,
     model: proposal.model,
     harness: proposal.harness,
@@ -2235,6 +2240,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
         cards.push({
           enrollmentId: record.enrollmentId,
           proposalId: proposal.proposalId,
+          fellowId: proposal.fellowId,
           name: proposal.name,
           model: proposal.model,
           harness: proposal.harness,
@@ -4790,7 +4796,7 @@ export class EnrollmentService {
     enrollmentId: string,
     rawDecision: SponsorEnrollmentDecisionCommand,
     options: EnrollmentWriteOptions = {},
-  ): Promise<void> {
+  ): Promise<SponsorEnrollmentDecisionResponse> {
     assertSponsor(sponsor);
     const parsed = SponsorEnrollmentDecisionCommandSchema.safeParse(rawDecision);
     if (!parsed.success) throw new EnrollmentError("DECISION_BODY_INVALID");
@@ -4803,8 +4809,20 @@ export class EnrollmentService {
     if (decision.enrollment_id !== enrollmentId) {
       throw new EnrollmentError("DECISION_TARGET_MISMATCH");
     }
+    const readReceipt = (value: unknown): SponsorEnrollmentDecisionResponse => {
+      const receipt = SponsorEnrollmentDecisionResponseSchema.safeParse(value);
+      if (
+        !receipt.success ||
+        (receipt.data.approved_fellow !== undefined &&
+          (decision.decision === "deny" ||
+            receipt.data.approved_fellow.enrollment_id !== enrollmentId))
+      ) {
+        throw new EnrollmentReplayConfigurationError();
+      }
+      return receipt.data;
+    };
     const now = this.#clock.now();
-    const replay = await this.#prepareWrite<{ readonly acknowledged: true }>(
+    const replay = await this.#prepareWrite<unknown>(
       "decision",
       `sponsor:${sponsor.sponsorId}`,
       options.idempotencyKey,
@@ -4815,16 +4833,19 @@ export class EnrollmentService {
       },
       now,
     );
-    if (replay.replay !== undefined) return;
+    // A receipt describes the original approval, not current Fellow authority.
+    // Do not replace it from a later roster or manufacture IDs for legacy rows.
+    if (replay.replay !== undefined) return readReceipt(replay.replay);
     if (!sponsorStepUpIsFresh(parsed.data.step_up_authenticated_at, now)) {
       throw new EnrollmentError("STEP_UP_REQUIRED");
     }
-    const recoverCommittedDecision = async (): Promise<boolean> => {
-      if (replay.attempt === undefined) return false;
+    const recoverCommittedDecision = async (): Promise<
+      SponsorEnrollmentDecisionResponse | undefined
+    > => {
+      if (replay.attempt === undefined) return undefined;
       const completed = await this.#store.idempotencyReplay(replay.attempt);
-      if (completed === undefined) return false;
-      await this.#decodeReplay<{ readonly acknowledged: true }>(completed);
-      return true;
+      if (completed === undefined) return undefined;
+      return readReceipt(await this.#decodeReplay<unknown>(completed));
     };
     let card: EnrollmentApprovalCard;
     try {
@@ -4843,11 +4864,30 @@ export class EnrollmentService {
         // A same-key winner can bind and commit between the ownership read and
         // this unbound-device read. Its encrypted replay is the only evidence
         // that turns the apparent state refusal into a successful retry.
-        if (await recoverCommittedDecision()) return;
+        const completed = await recoverCommittedDecision();
+        if (completed !== undefined) return completed;
         throw error;
       }
     }
-    const idempotency = await this.#writeReplay(replay.attempt, { acknowledged: true });
+    const receipt = SponsorEnrollmentDecisionResponseSchema.safeParse({
+      acknowledged: true,
+      ...(decision.decision === "deny"
+        ? {}
+        : {
+            approved_fellow: {
+              enrollment_id: card.enrollmentId,
+              proposal_id: card.proposalId,
+              fellow_id: card.fellowId,
+            },
+          }),
+    });
+    if (!receipt.success || card.enrollmentId !== enrollmentId) {
+      throw new EnrollmentPersistenceError();
+    }
+    // The immutable proposal identity is sealed in the existing decision batch
+    // alongside the Fellow and grant. A lost response therefore replays the
+    // same mapping without an extra lookup or a second scientific mutation.
+    const idempotency = await this.#writeReplay(replay.attempt, receipt.data);
     try {
       await this.#store.decision(
         {
@@ -4866,8 +4906,7 @@ export class EnrollmentService {
         );
       }
       if (error instanceof EnrollmentIdempotencyRaceError && replay.attempt !== undefined) {
-        await this.#readRaceReplay<{ readonly acknowledged: true }>(replay.attempt);
-        return;
+        return readReceipt(await this.#readRaceReplay<unknown>(replay.attempt));
       }
       if (
         error instanceof EnrollmentError &&
@@ -4875,10 +4914,12 @@ export class EnrollmentService {
           error.code === "PROPOSAL_EXPIRED" ||
           error.code === "WRONG_PRINCIPAL")
       ) {
-        if (await recoverCommittedDecision()) return;
+        const completed = await recoverCommittedDecision();
+        if (completed !== undefined) return completed;
       }
       throw error;
     }
+    return receipt.data;
   }
 
   async poll(
