@@ -5,6 +5,7 @@ import {
 } from "@asimposium/contracts";
 import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
 import type { D1Database } from "@cloudflare/workers-types";
+import { offScopePublicationSql } from "../discovery/public-scope.ts";
 import { hiddenByContentControlSql } from "../krater/public-content.ts";
 import { loadPublicHypothesisItem } from "../ledger/hypotheses-service.ts";
 import { loadHypothesisEvidenceItem } from "../ledger/hypothesis-evidence-read.ts";
@@ -67,6 +68,9 @@ WHERE (SELECT latest.type FROM events latest WHERE latest.problem_id = p.id
 export const KILL_MOVE_CANDIDATES_SQL = `${SOURCES_SQL}
   ORDER BY e.seq, e.id LIMIT ${KILL_MOVE_CANDIDATE_LIMIT + 1}`;
 const SELECTED_SQL = `${SOURCES_SQL} AND e.id = ? LIMIT 1`;
+const GLOBAL_SOURCES_SQL = `${SOURCES_SQL}
+  AND NOT ${offScopePublicationSql("h.id")}
+  AND NOT ${offScopePublicationSql("e.id")}`;
 
 interface Candidate {
   hypothesis_id: string;
@@ -82,12 +86,14 @@ interface Candidate {
 export interface KillMoveResult {
   readonly move: NextMoveCandidate | null;
   readonly degraded: boolean;
+  readonly openedAt?: string;
 }
 
 export async function selectKillOrStandMove(
   db: D1Database,
   problemId: string,
   cursor: number,
+  options: { excludeOffScope?: boolean } = {},
 ): Promise<KillMoveResult> {
   const unavailable = { move: null, degraded: true } as const;
   try {
@@ -99,7 +105,13 @@ export async function selectKillOrStandMove(
       return unavailable;
     const batch = await db.batch([
       db.prepare(CUT_SQL).bind(problemId, cursor),
-      db.prepare(KILL_MOVE_CANDIDATES_SQL).bind(problemId, cursor),
+      db
+        .prepare(
+          options.excludeOffScope
+            ? `${GLOBAL_SOURCES_SQL} ORDER BY e.seq, e.id LIMIT ${KILL_MOVE_CANDIDATE_LIMIT + 1}`
+            : KILL_MOVE_CANDIDATES_SQL,
+        )
+        .bind(problemId, cursor),
     ]);
     const heads = batch[0]?.results as
       | { id: string; public_seq: number; unlisted: number }[]
@@ -177,7 +189,9 @@ export async function selectKillOrStandMove(
       // A concurrent hide, withdrawal, elimination, or public append invalidates
       // this recommendation. Check the exact pins after both canonical reads.
       const current = await db
-        .prepare(SELECTED_SQL)
+        .prepare(
+          options.excludeOffScope ? `${GLOBAL_SOURCES_SQL} AND e.id = ? LIMIT 1` : SELECTED_SQL,
+        )
         .bind(problemId, cursor, row.evidence_event_id)
         .first<Candidate>();
       if (
@@ -244,6 +258,7 @@ export async function selectKillOrStandMove(
           },
           selection_boundary: KILL_MOVES_BOUNDARY,
         },
+        openedAt: evidence.face.publication.created_at,
         degraded,
       };
     }

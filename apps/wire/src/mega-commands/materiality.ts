@@ -11,6 +11,7 @@ import {
   verifiedCitationContent,
 } from "../ledger/citation-read-integrity.ts";
 import type { loadProofGapMove } from "./gap-moves-service.ts";
+import type { selectKillOrStandMove } from "./kill-moves.ts";
 import type { loadLedgerMoves, MovePermissions, MoveViewer } from "./ledger-moves.ts";
 
 /**
@@ -98,7 +99,12 @@ export interface CeremonyBreakerResult {
   readonly oldestNeed: {
     readonly ref: string;
     readonly description: string;
-    readonly kind: "unreviewed-claim" | "unchallenged-support" | "review-need" | "unowned-gap";
+    readonly kind:
+      | "unreviewed-claim"
+      | "unchallenged-support"
+      | "review-need"
+      | "unowned-gap"
+      | "hypothesis-counterevidence";
   } | null;
 }
 
@@ -131,6 +137,7 @@ export interface CeremonyNeedReaders {
     options: { readonly includeUnlisted: boolean; readonly excludeOffScope: boolean },
   ) => ReturnType<typeof loadLedgerMoves>;
   readonly gap: typeof loadProofGapMove;
+  readonly counterevidence: typeof selectKillOrStandMove;
 }
 
 export interface SynthesisTriggerResult {
@@ -297,63 +304,76 @@ export async function checkCeremonyBreaker(
           excludeOffScope: context.excludeOffScope,
         })
       : await readers.claims(db, problemId, context.viewer, context.permissions, cursor);
-  const compare = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
-  const oldest = [...queue.items]
-    .sort(
-      (left, right) =>
-        compare(left.created_at, right.created_at) || compare(left.claim_id, right.claim_id),
-    )
-    .find((item) =>
-      queue.moves.some(
-        (move) =>
-          move.refs[0] === problemId &&
-          move.refs[1] === `${item.claim_id}@${item.version}` &&
-          move.move === (item.need === "falsification-attempt" ? "add-refuter" : "review"),
-      ),
-    );
-  if (oldest) {
-    const target = `${oldest.claim_id}@${oldest.version}`;
+  const candidates: {
+    move: NextMoveCandidate;
+    openedAt: number;
+    need: NonNullable<CeremonyBreakerResult["oldestNeed"]>;
+  }[] = [];
+  let degraded = queue.degraded;
+  function add(
+    move: NextMoveCandidate,
+    createdAt: string | undefined,
+    kind: NonNullable<CeremonyBreakerResult["oldestNeed"]>["kind"],
+  ) {
+    const openedAt = Date.parse(createdAt ?? "");
+    const ref = move.refs[1];
+    if (!Number.isFinite(openedAt) || move.refs[0] !== problemId || !ref) {
+      degraded = true;
+      return;
+    }
+    candidates.push({ move, openedAt, need: { ref, description: move.why, kind } });
+  }
+  for (const item of queue.items) {
+    const target = `${item.claim_id}@${item.version}`;
     const move = queue.moves.find(
-      (candidate) => candidate.refs[0] === problemId && candidate.refs[1] === target,
+      (candidate) =>
+        candidate.refs[0] === problemId &&
+        candidate.refs[1] === target &&
+        candidate.move === (item.need === "falsification-attempt" ? "add-refuter" : "review"),
     );
-    if (!move) throw new Error("CEREMONY_NEED_UNAVAILABLE");
-    return {
-      ...result,
-      degraded: queue.degraded,
-      selectedMove: move,
-      oldestNeed: {
-        ref: target,
-        description: move.why,
-        kind:
-          oldest.need === "independent-review"
-            ? "unreviewed-claim"
-            : oldest.need === "falsification-attempt"
-              ? "unchallenged-support"
-              : "review-need",
-      },
-    };
+    if (move)
+      add(
+        move,
+        item.created_at,
+        item.need === "independent-review"
+          ? "unreviewed-claim"
+          : item.need === "falsification-attempt"
+            ? "unchallenged-support"
+            : "review-need",
+      );
   }
   if (
-    (context.mode !== "public" &&
-      (!context.permissions.session_open || !context.permissions.promote)) ||
-    !["active", "dormant", "under-result-review"].includes(problemStatus)
-  )
-    return { ...result, degraded: queue.degraded };
-
-  const gap = await readers.gap(
-    db,
-    problemId,
-    cursor,
-    context.now,
-    context.mode === "public" ? { excludeOffScope: context.excludeOffScope } : undefined,
+    (context.mode === "public" ||
+      (context.permissions.session_open && context.permissions.promote)) &&
+    ["active", "dormant", "under-result-review"].includes(problemStatus)
+  ) {
+    const options =
+      context.mode === "public" ? { excludeOffScope: context.excludeOffScope } : undefined;
+    const results = await Promise.allSettled([
+      readers.gap(db, problemId, cursor, context.now, options),
+      readers.counterevidence(db, problemId, cursor, options),
+    ]);
+    for (const read of results) {
+      if (read.status === "rejected") {
+        degraded = true;
+        continue;
+      }
+      const { move, openedAt } = read.value;
+      degraded ||= read.value.degraded;
+      if (move?.move === "close-gap") add(move, openedAt, "unowned-gap");
+      else if (move?.move === "kill-or-stand") add(move, openedAt, "hypothesis-counterevidence");
+    }
+  }
+  candidates.sort(
+    (a, b) =>
+      a.openedAt - b.openedAt || (a.need.ref < b.need.ref ? -1 : a.need.ref > b.need.ref ? 1 : 0),
   );
-  const target = gap.move?.refs[1];
+  const oldest = candidates[0];
   return {
     ...result,
-    degraded: queue.degraded || gap.degraded,
-    selectedMove: gap.move,
-    oldestNeed:
-      gap.move && target ? { ref: target, description: gap.move.why, kind: "unowned-gap" } : null,
+    degraded,
+    selectedMove: oldest?.move ?? null,
+    oldestNeed: oldest?.need ?? null,
   };
 }
 

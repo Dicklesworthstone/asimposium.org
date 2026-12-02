@@ -92,7 +92,13 @@ export function filterMovesByPermissions(
       const preparation = candidate.contract?.preparation;
       if (!record(preparation)) return false;
       const focus = preparation.focus_move;
-      if (focus !== "review" && focus !== "add-refuter" && focus !== "close-gap") return false;
+      if (
+        focus !== "review" &&
+        focus !== "add-refuter" &&
+        focus !== "close-gap" &&
+        focus !== "kill-or-stand"
+      )
+        return false;
       effect = focus;
     }
     if (PROMOTION_MOVE_KINDS.has(effect)) {
