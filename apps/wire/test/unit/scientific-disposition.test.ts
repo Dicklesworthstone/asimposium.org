@@ -1097,6 +1097,34 @@ test("a confirming label cannot earn standing from an unsuccessful structured ve
   }
   expect((await fold(writeUp, "confirm")).disposition).toBe("corroborated");
   expect((await fold(formal, "confirm")).disposition).toBe("strongly-supported");
+  // Older receipts can consistently pin the exact bytes of the wrong theorem.
+  // Re-run the same declaration/axioms scan used at publication before giving
+  // a historical compilation report any positive standing.
+  const otherSource = "theorem two_eq_two_aux : 2 = 2 := rfl";
+  const unrelated = await changedPayload(certificate, {
+    formal_artifact: { ...artifact, source: otherSource },
+  });
+  const unrelatedVerification = {
+    ...formal,
+    artifact_digest: `sha256:${await sha256Hex(otherSource)}`,
+    evidence: { evidence_id: unrelated.object_id, digest: `sha256:${unrelated.payload_sha256}` },
+  };
+  const unverified = await foldScientificRows([
+    claim,
+    proof,
+    check,
+    unrelated,
+    await changedPayload(
+      { ...review, seq: 5, event_id: "EVENT-5" },
+      {
+        verdict: "confirm",
+        verification: unrelatedVerification,
+      },
+    ),
+  ]);
+  expect(unverified.context.has_certified_artifact).toBe(false);
+  expect(unverified.context.verified_reviews).toHaveLength(0);
+  expect(unverified.disposition).toBe("open");
   const objection = await fold({ ...writeUp, result: "mismatch" }, "refute");
   expect(objection.disposition).toBe("disputed");
   expect(reviewStateFromRecordedReviews(objection.reviewFacets)).toBe("contested");

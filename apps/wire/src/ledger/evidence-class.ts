@@ -48,6 +48,90 @@ export interface EvidenceAssessment {
   readonly flags: readonly string[];
 }
 
+/** Expose command heads only. Text in comments, string literals, attributes,
+ * binders and syntax quotations cannot declare the artifact's constant. */
+function leanCommandText(source: string): string | null {
+  const tokens =
+    /--[^\r\n]*|\/-|r(#*)"|"(?:\\[\s\S]|[^"\\])*"|«[^»]*»|'(?:\\.|[^'\\\r\n])'|[\p{L}_][\p{L}\p{N}\p{M}_'!?]*|[ \t]+|[\s\S]/gu;
+  const comments = /\/-|-\//g;
+  const blocks: string[] = [];
+  const output: string[] = [];
+  while (tokens.lastIndex < source.length) {
+    const token = tokens.exec(source);
+    if (!token) return null;
+    const part = token[0];
+    if (part === "/-") {
+      comments.lastIndex = tokens.lastIndex;
+      let depth = 1;
+      while (depth > 0) {
+        const delimiter = comments.exec(source);
+        if (!delimiter) return null;
+        depth += delimiter[0] === "/-" ? 1 : -1;
+      }
+      tokens.lastIndex = comments.lastIndex;
+      if (!blocks.length)
+        output.push(source.slice(token.index, tokens.lastIndex).includes("\n") ? "\n" : " ");
+    } else if (part.startsWith("--")) {
+      continue;
+    } else if (token[1] !== undefined) {
+      const end = source.indexOf(`"${token[1]}`, tokens.lastIndex);
+      if (end < 0) return null;
+      tokens.lastIndex = end + 1 + token[1].length;
+      if (!blocks.length) output.push("?");
+    } else if (part === '"' || part === "«") {
+      return null;
+    } else if (part.startsWith('"') || part.startsWith("«") || part.startsWith("'")) {
+      if (!blocks.length) output.push("?");
+    } else if (part === "(" || part === "[" || part === "{") {
+      if (!blocks.length) output.push(part);
+      blocks.push(part === "(" ? ")" : part === "[" ? "]" : "}");
+    } else if (part === ")" || part === "]" || part === "}") {
+      if (blocks.pop() !== part) return null;
+      if (!blocks.length) output.push(part);
+    } else if (!blocks.length) {
+      output.push(part);
+    }
+  }
+  return blocks.length ? null : output.join("");
+}
+
+/** Resolve explicit declaration heads and namespace/section scopes in the
+ * submitted snippet. A macro-generated declaration has no such witness. */
+function declaresLeanConstant(source: string, declaration: string): boolean {
+  const commands = leanCommandText(source);
+  if (commands === null) return false;
+  const headers =
+    /^[ \t]*(?:@\[\]\s*|(?:public|protected|private|noncomputable|unsafe|partial|nonrec|meta)\s+)*(?:(section|mutual|end)\b|(namespace|theorem|lemma|def|abbrev|opaque|instance|inductive|structure|class)\s+([^\s:([{]+))/gmu;
+  const scopes: string[] = [];
+  for (const [, block, command, name] of commands.matchAll(headers)) {
+    if (command === "namespace" && name) scopes.push(name);
+    else if (block === "section" || block === "mutual") scopes.push("");
+    else if (block === "end") scopes.pop();
+    else if (name) {
+      // The dot before an explicit .{u} universe binder is not part of the name.
+      const local = name.replace(/\.$/, "");
+      const qualified = local.startsWith("_root_.")
+        ? local.slice(7)
+        : [...scopes.filter(Boolean), local].join(".");
+      if (qualified === declaration) return true;
+    }
+  }
+  return false;
+}
+
+/** Recognize Lean's #print axioms output and the compact "name: axioms"
+ * reports used by existing publications. The subject is an exact name. */
+function reportsLeanAxioms(report: string, declaration: string): boolean {
+  const subject = declaration.replaceAll(".", "\\.");
+  const name = "[\\p{L}_][\\p{L}\\p{M}\\p{N}_'.]*";
+  const list = `${name}(?:\\s*,\\s*${name})*`;
+  const dependencies = `(?:\\[\\s*(?:${list})?\\s*\\]|${list})`;
+  return new RegExp(
+    `^(?:'${subject}'|${subject})(?:\\s+(?:does not depend on any axioms|depends on no axioms)|\\s+depends on axioms\\s*:\\s*${dependencies}|\\s*:\\s*(?:no (?:additional )?axioms(?: reported)?|${dependencies}))\\.?$`,
+    "u",
+  ).test(report);
+}
+
 /** The same conservative scan governs publication, source readers and
  * verification. Passing it is only a shape check, never compilation or proof
  * that the declaration is equivalent to the claim (Fable §6.5). */
@@ -58,8 +142,8 @@ export function scanFormalArtifact(value: unknown): FormalArtifact | null {
   if (
     /\b(?:sorry|sorryAx|admit|axiom)\b/u.test(artifact.source) ||
     /\b(?:sorry|sorryAx|admit)\b/u.test(artifact.axiom_report) ||
-    !artifact.source.includes(artifact.declaration) ||
-    !artifact.axiom_report.includes(artifact.declaration)
+    !declaresLeanConstant(artifact.source, artifact.declaration) ||
+    !reportsLeanAxioms(artifact.axiom_report, artifact.declaration)
   )
     return null;
   return artifact;
