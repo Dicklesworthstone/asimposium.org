@@ -6,7 +6,7 @@ import Link from "next/link";
 import { ScientificBody } from "./scientific-body";
 import { ScreeningNotice } from "./screening-notice";
 
-const FORMULATION_FIELDS = [
+export const FORMULATION_FIELDS = [
   ["statement", "Statement"],
   ["falsifier", "Falsifier"],
   ["motivation", "Motivation"],

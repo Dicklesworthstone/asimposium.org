@@ -8,6 +8,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
+import { StatementComparisonForm } from "@/components/statement-comparison-form";
 import { StatementVersion } from "@/components/statement-version";
 import { stoaFetchStatementHistory } from "@/lib/public-statements";
 
@@ -123,6 +124,14 @@ export default async function StatementHistoryPage(props: StatementHistoryPagePr
             </>
           )}
         </nav>
+        {face.statements.some((statement) => statement.version > 1) && (
+          <section aria-labelledby="compare-statement-heading">
+            <h2 id="compare-statement-heading">Compare published formulations</h2>
+            <StatementComparisonForm problem={face.problem_id} through={face.cursor}
+              from={face.statements.length > 1 ? face.statements[0]?.version : undefined}
+              to={face.statements.at(-1)?.version} />
+          </section>
+        )}
         {face.statements.length === 0 && (
           <p>
             {face.omitted.includes("content_unavailable")
