@@ -209,7 +209,6 @@ import {
 } from "../ledger/conflicts";
 import { echoServedDeadEnds } from "../ledger/dead-end-served-echo";
 import {
-  loadFiredDeadEndTriggers,
   prepareDeadEndTriggers,
   validateDeadEndPreconditions,
 } from "../ledger/dead-ends";
@@ -311,10 +310,10 @@ import { releaseDirectAppendSessions, trackDirectAppendSession } from "./implici
 import {
   readDeadEndPack,
   readLedgerPackSection,
+  readOrientationRetryPack,
   readPackClaimHeads,
   readReviewQueuePack,
   readTargetClaimPack,
-  workingRetryDeadEndMove,
 } from "./ledger-pack";
 import { readOrientationPack } from "./orientation-pack.ts";
 import {
@@ -5258,6 +5257,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         }).decision === "allow")
     )
       actionPermissions.push("protocol-conflict:write");
+    const sessionOpenAllowed =
+      publicWritesAvailable &&
+      authorizeFellowWrite({
+        effect: "session.open",
+        credential: auth.binding,
+        target: { kind: "session-admission", problemId: session.problem_id },
+        usage: authorizationUsage,
+        now: authorizationObservedAt,
+      }).decision === "allow";
     const workingMoves =
       profile === "working" && !claimStandingUnavailable
         ? await readWorkingMovesPack({
@@ -5270,15 +5278,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             promotionLimited,
             effectivePermissions: {
               read: true,
-              session_open:
-                publicWritesAvailable &&
-                authorizeFellowWrite({
-                  effect: "session.open",
-                  credential: auth.binding,
-                  target: { kind: "session-admission", problemId: session.problem_id },
-                  usage: authorizationUsage,
-                  now: authorizationObservedAt,
-                }).decision === "allow",
+              session_open: sessionOpenAllowed,
               workshop_push: actionPermissions.includes("workshop:write"),
               promote: actionPermissions.includes("promote:write"),
               evidence:
@@ -5331,13 +5331,20 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           : undefined
         : (reviewQueue.acceptedTarget ?? reviewQueue.targets[0]);
 
-    if (profile === "orient" && publicWritesAvailable) {
-      const firedTriggers = await loadFiredDeadEndTriggers(db, session.problem_id, 3, cursor);
-      for (const trigger of firedTriggers) {
-        const retryMove = workingRetryDeadEndMove(trigger);
-        if (retryMove) candidates.push(retryMove);
-      }
-    }
+    const orientationRetries =
+      profile === "orient" && publicWritesAvailable
+        ? await readOrientationRetryPack({
+            db,
+            problemId: session.problem_id,
+            cursor,
+            fellowId: auth.binding.fellowId,
+            effectivePermissions: {
+              session_open: sessionOpenAllowed,
+              workshop_push: actionPermissions.includes("workshop:write"),
+            },
+          })
+        : { candidates: [], omitted: [] };
+    candidates.push(...orientationRetries.candidates);
     const selection: Parameters<typeof composePack>[0] = {
       schema: "asimposium.pack.v1",
       session: session.session_id,
@@ -5354,6 +5361,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       degraded: [
         ...(workingMoves.degraded ? ["canonical-moves-incomplete"] : []),
         ...(promotionBudget === undefined ? ["promotion_budget_unavailable"] : []),
+        ...orientationRetries.omitted.map((item) => item.reason),
         ...orientation.omitted
           .filter((item) => item.reason.endsWith("_unavailable"))
           .map((item) => item.reason),
@@ -5557,6 +5565,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       ],
       omitted: [
         ...orientation.omitted,
+        ...orientationRetries.omitted,
         ...questions.omitted,
         ...frontier.omitted,
         ...sharedHandoff.omitted,
