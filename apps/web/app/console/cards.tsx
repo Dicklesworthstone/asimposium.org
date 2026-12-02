@@ -9,6 +9,7 @@ import type {
   SponsorFellowLifecycleTarget,
   SponsorFellowSummary,
 } from "@asimposium/contracts";
+import { parseProblemWorkMove, problemWorkMoveText, type ProblemWorkMove } from "@/lib/problem-work";
 import { parseReviewHandoff, reviewDirectiveText, type ReviewHandoff } from "@/lib/review-handoff";
 import {
   approvedBriefEnrollment,
@@ -223,16 +224,20 @@ export function MintCard({
   recoveryOwner,
   sourceProblem,
   sourceReview,
+  sourceMove,
   sourceBrief,
 }: {
   readonly configured: boolean;
   readonly recoveryOwner?: string;
   readonly sourceProblem?: string;
   readonly sourceReview?: ReviewHandoff;
+  readonly sourceMove?: ProblemWorkMove;
   readonly sourceBrief?: BriefEnrollmentPin;
 }) {
   const reviewContext = parseReviewHandoff(sourceReview);
   const onboardingProblem = reviewContext?.problemId ?? onboardingProblemFromQuery(sourceProblem);
+  const move = parseProblemWorkMove(sourceMove);
+  const workMove = !reviewContext && !sourceBrief && move?.problemId === onboardingProblem ? move : undefined;
   const recoveredResult =
     recoveryOwner === undefined ? null : (transientMintResults.get(recoveryOwner) ?? null);
   const recoveredDraftState = latestMintDraft(recoveryOwner);
@@ -266,7 +271,7 @@ export function MintCard({
   const [firstDirective, setFirstDirective] = useState(
     recoveredDraft === undefined && sourceBrief !== undefined
       ? briefEnrollmentDirective(sourceBrief)
-      : initialMintFirstDirective(recoveredDraft, reviewContext),
+      : initialMintFirstDirective(recoveredDraft, reviewContext, workMove),
   );
   const [eventBudget, setEventBudget] = useState(
     recoveredDraft?.event_budget === undefined ? "" : String(recoveredDraft.event_budget),
@@ -495,10 +500,11 @@ export function MintCard({
         </div>
       ) : null}
       {reviewContext === undefined && onboardingProblem !== undefined &&
-      (problemBinding !== onboardingProblem || mintRecoveryLocked || mintBodyUnavailable) ? (
+      (problemBinding !== onboardingProblem || (workMove && firstDirective !== problemWorkMoveText(workMove)) || mintRecoveryLocked || mintBodyUnavailable) ? (
         <div className="quiet" role="status">
           <p>
             This link suggests problem <code>{onboardingProblem}</code> for a new enrollment.
+            {workMove && <> Its first task is <strong>{workMove.move}</strong> from ledger sequence {workMove.through}.</>}
             Your existing enrollment settings are preserved.
           </p>
           {mintDraftLocked || mintBodyUnavailable ? (
@@ -511,7 +517,10 @@ export function MintCard({
               className="btn-quiet"
               type="button"
               disabled={pending}
-              onClick={() => setProblemBinding(onboardingProblem)}
+              onClick={() => {
+                setProblemBinding(onboardingProblem);
+                if (workMove) setFirstDirective(problemWorkMoveText(workMove));
+              }}
             >
               Use {onboardingProblem} for this enrollment
             </button>

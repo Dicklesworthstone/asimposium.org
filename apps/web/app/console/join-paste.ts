@@ -1,3 +1,4 @@
+import { parseProblemWorkMove, problemWorkMoveText, type ProblemWorkMove } from "@/lib/problem-work";
 import {
   EnrollmentProblemBindingSchema,
   type MintEnrollmentRequest,
@@ -30,10 +31,13 @@ export function initialMintProblemBinding(
 export function initialMintFirstDirective(
   recovered: MintEnrollmentRequest | undefined,
   sourceReview: ReviewHandoff | undefined,
+  sourceMove?: ProblemWorkMove,
 ): string {
   if (recovered !== undefined) return recovered.first_directive ?? "";
   const source = parseReviewHandoff(sourceReview);
-  return source === undefined ? "" : reviewDirectiveText(source);
+  if (source) return reviewDirectiveText(source);
+  const move = parseProblemWorkMove(sourceMove);
+  return move ? problemWorkMoveText(move) : "";
 }
 
 export const JOIN_HARNESS_PROFILES = [

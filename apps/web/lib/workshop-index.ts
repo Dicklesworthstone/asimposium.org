@@ -4,6 +4,7 @@ import {
   SponsorWorkshopIndexCursorSchema,
   type SponsorWorkshopIndexRequest,
 } from "@asimposium/contracts";
+import { parseProblemWorkMove, type ProblemWorkMove } from "./problem-work";
 import { parseReviewHandoff, type ReviewHandoff } from "./review-handoff";
 
 /** The cursor is navigation data, never authority. Its full tuple is signed
@@ -27,6 +28,7 @@ export function consolePageHref({
   onboardingProblem,
   projectId,
   reviewContext,
+  workMove,
   fellowCursor,
   workshopAfter,
   starterId,
@@ -34,6 +36,7 @@ export function consolePageHref({
 }: {
   readonly onboardingProblem?: string;
   readonly projectId?: string;
+  readonly workMove?: ProblemWorkMove;
   readonly reviewContext?: ReviewHandoff;
   readonly fellowCursor?: string;
   readonly workshopAfter?: SponsorWorkshopIndexCursor;
@@ -54,6 +57,13 @@ export function consolePageHref({
   if (review !== undefined && query.get("problem") === review.problemId) {
     query.set("review", review.target);
     query.set("review_through", review.through);
+  } else {
+    const move = parseProblemWorkMove(workMove);
+    if (move && query.get("problem") === move.problemId) {
+      query.set("move", move.move);
+      query.set("move_through", move.through);
+      if (move.refs) query.set("move_refs", move.refs);
+    }
   }
   if (fellowCursor !== undefined) query.set("fellow_cursor", fellowCursor);
   if (workshopAfter !== undefined) query.set("workshop_cursor", JSON.stringify(workshopAfter));

@@ -11,6 +11,7 @@ import type {
   SponsorDirectiveVerb,
 } from "@asimposium/contracts/directives";
 import Link from "next/link";
+import type { ProblemWorkMove } from "@/lib/problem-work";
 import { useRouter } from "next/navigation";
 import { useActionState, useMemo, useRef, useState, useTransition } from "react";
 import {
@@ -22,19 +23,20 @@ import {
 } from "./directive-actions";
 
 export function ProblemWorkRequest({
-  problemId, sponsorId, attempt, fellows, inventoryTime, olderHref, newestHref,
+  problemId, sponsorId, attempt, fellows, inventoryTime, olderHref, newestHref, sourceMove,
 }: {
   readonly problemId: string;
   readonly sponsorId: string;
   readonly attempt: string;
   readonly fellows: readonly SponsorFellowSummary[];
   readonly inventoryTime: number;
+  readonly sourceMove?: ProblemWorkMove;
   readonly olderHref?: string;
   readonly newestHref?: string;
 }) {
   const [initialAttempt] = useState(attempt);
   const [result, submit, pending] = useActionState<ProblemWorkActionResult | null, FormData>(
-    requestProblemWork.bind(null, sponsorId, problemId, initialAttempt), null,
+    requestProblemWork.bind(null, sponsorId, problemId, initialAttempt, sourceMove), null,
   );
   const available = fellows.filter((fellow) => {
     const { problem_binding, fellow_grant_expires_at } = fellow.granted_resources;

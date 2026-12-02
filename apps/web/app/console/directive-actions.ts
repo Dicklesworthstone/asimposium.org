@@ -19,6 +19,7 @@ import {
 } from "@asimposium/contracts/directives";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
+import { parseProblemWorkMove, problemWorkMoveText, type ProblemWorkMove } from "@/lib/problem-work";
 import { isCanonicalSponsorId } from "@/lib/sponsor-id";
 import { workshopPageHref } from "@/lib/workshop-page";
 import {
@@ -118,6 +119,7 @@ export async function requestProblemWork(
   expectedSponsorId: string,
   problemId: string,
   attempt: string,
+  sourceMove: ProblemWorkMove | undefined,
   _previous: ProblemWorkActionResult | null,
   form: FormData,
 ): Promise<ProblemWorkActionResult> {
@@ -133,7 +135,12 @@ export async function requestProblemWork(
       !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(attempt)) {
     return { ok: false, message: "Choose a Fellow and reopen the problem link if its assignment is invalid." };
   }
+  const move = parseProblemWorkMove(sourceMove);
+  if (sourceMove !== undefined && (!move || move.problemId !== problemId)) {
+    return { ok: false, message: "The selected scientific move is invalid. Reopen the recommendation." };
+  }
   const request = assignmentRequest(parsed.data);
+  if (move) request.text = problemWorkMoveText(move);
   const key = createHash("sha256").update(JSON.stringify([attempt, expectedSponsorId, request])).digest("hex");
   try {
     const result = await deliverDirective(session.user.id, request, `problem-work-${key}`);
