@@ -607,6 +607,72 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
     }
   });
 
+  test("overlapping drains reserve the last monthly send for only one message", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const nowIso = "2026-12-31T23:50:00.000Z";
+      const rendered = await renderTransactionalEmail({
+        emailClass: "security_alert",
+        sponsorId: SPONSOR_ID,
+        agoraOrigin: AGORA,
+        actionPath: "/console",
+        linkSecret: LINK_SECRET,
+        summaryLabel: "Key rotation",
+        referenceId: "REF-LEASE",
+        occurredAtIso: nowIso,
+      });
+      for (const key of ["first", "second"]) {
+        await (
+          await prepareEnqueueTransactionalEmail(db, {
+            idempotencyKey: key,
+            causalEventId: null,
+            sponsorId: SPONSOR_ID,
+            recipientEmail: RECIPIENT,
+            rendered,
+            agoraOrigin: AGORA,
+            nowIso,
+          })
+        ).run();
+      }
+      const options = {
+        fromAddress: "notices@asimposium.org",
+        agoraOrigin: AGORA,
+        resolveRecipientEmail: async () => RECIPIENT,
+        monthlyCap: 1,
+        nowMs: Date.parse(nowIso),
+      };
+      const calls: string[] = [];
+      const drain = await drainTransactionalEmailOutbox(db, {
+        ...options,
+        transport: {
+          send: async ({ idempotencyKey }) => {
+            calls.push(idempotencyKey);
+            await drainTransactionalEmailOutbox(db, {
+              ...options,
+              transport: {
+                send: async ({ idempotencyKey: otherKey }) => {
+                  calls.push(otherKey);
+                  return { ok: true, providerMessageId: "unexpected" };
+                },
+              },
+            });
+            return { ok: true, providerMessageId: "sent" };
+          },
+        },
+      });
+      expect(calls).toEqual(["first"]);
+      expect(drain.delivered).toBe(1);
+      expect(drain.deferredSpendCap).toBe(1);
+      expect(
+        sqlite
+          .prepare("SELECT sent_count FROM email_spend_counters WHERE month_utc = '2026-12'")
+          .get(),
+      ).toEqual({ sent_count: 1 });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   test("Wave 8 runtime wiring: mounted Stoa email routes, RFC 8058 signed unsubscribe, cron reconcile no-op, and atomic account-deletion purge", async () => {
     const { db, sqlite } = migratedSqliteD1();
     try {
