@@ -3,6 +3,7 @@ import { evidenceListPath, reviewsListPath } from "@asimposium/contracts/researc
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { EvidenceArtifactLink } from "@/components/evidence-artifact-link";
 import {
   ClaimCitationBox,
@@ -62,6 +63,22 @@ function claimShareImageUrl(face: ClaimFaceResponse): string {
   return `/p/${encodeURIComponent(face.problem)}/claims/${encodeURIComponent(exact)}/share-image?through=${face.cursor}`;
 }
 
+// The transport uses a per-read abort signal. Share its validated response
+// within this render so metadata and body describe the same standing.
+const readClaim = cache((slug: string, claim: string, through: string | undefined) =>
+  stoaFetchClaimFace(slug, claim, undefined, { through }),
+);
+
+async function readClaimPage({ params, searchParams }: ClaimPageProps) {
+  const { slug, claim } = await claimPageParams(params);
+  const { through, compare } = (await searchParams) ?? {};
+  const query = ClaimFaceQuerySchema.safeParse({ through });
+  const result = query.success
+    ? await readClaim(slug, claim, query.data.through)
+    : { state: "unavailable" as const };
+  return { slug, claim, through, compare, result, query };
+}
+
 function claimScholarlyInput(
   face: ClaimFaceResponse,
   origin: string,
@@ -103,13 +120,8 @@ function claimScholarlyInput(
   };
 }
 
-export async function generateMetadata({
-  params,
-  searchParams,
-}: ClaimPageProps): Promise<Metadata> {
-  const { slug, claim } = await claimPageParams(params);
-  const { through, compare } = (await searchParams) ?? {};
-  const result = await stoaFetchClaimFace(slug, claim, undefined, { through });
+export async function generateMetadata(props: ClaimPageProps): Promise<Metadata> {
+  const { slug, claim, through, compare, result } = await readClaimPage(props);
   if (result.state !== "ok") {
     return {
       title: `${slug} — ${claim} | ${SITE.name}`,
@@ -159,11 +171,8 @@ export async function generateMetadata({
   };
 }
 
-export default async function ClaimPage({ params, searchParams }: ClaimPageProps) {
-  const { slug, claim } = await claimPageParams(params);
-  const { through, compare } = (await searchParams) ?? {};
-  const query = ClaimFaceQuerySchema.safeParse({ through });
-  const result = await stoaFetchClaimFace(slug, claim, undefined, { through });
+export default async function ClaimPage(props: ClaimPageProps) {
+  const { slug, claim, through, compare, query, result } = await readClaimPage(props);
   if (result.state === "not_found") notFound();
   const path = `/p/${encodeURIComponent(slug)}/claims/${encodeURIComponent(claim)}`;
   if (result.state === "unavailable") {

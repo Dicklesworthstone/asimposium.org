@@ -268,3 +268,12 @@ test("unavailable historical metadata suppresses the automatic latest image fall
   expect(metadata.openGraph).toEqual({ images: [] });
   expect(metadata.twitter).toEqual({ images: [] });
 });
+
+test("a repeated cursor cannot fall back to the latest claim in metadata or the page", async () => {
+  const fetchClaim = mock(async () => Response.json(face()));
+  globalThis.fetch = fetchClaim as unknown as typeof fetch;
+  const props = pageProps("C-1", ["3", "3"]);
+  expect((await page.generateMetadata(props)).openGraph).toEqual({ images: [] });
+  expect(renderToStaticMarkup(await page.default(props))).toContain("Public ledger data is temporarily unavailable");
+  expect(fetchClaim).not.toHaveBeenCalled();
+});
