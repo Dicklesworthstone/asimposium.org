@@ -52,9 +52,12 @@ describe("neutral integrity notice faces", () => {
       expect(text).not.toContain("fabricated-source");
     }
     expect(integrityNoticeEventPath(firstNotice(face).source)).toBe(
-      "/p/P-INTEGRITY/events.md?since=40&limit=1",
+      "/p/P-INTEGRITY/events.md?since=40&limit=1&through=41",
     );
-    expect(renderIntegrityNoticesHtml(face)).toContain("since=40&amp;limit=1");
+    expect(renderIntegrityNoticesHtml(face)).toContain('since=40&amp;limit=1&amp;through=41"');
+    expect(integrityNoticeEventPath(firstNotice(face).source, "json")).toBe(
+      "/p/P-INTEGRITY/events.json?since=40&limit=1&through=41",
+    );
   });
 
   test("a concluded notice links corrections as separate publications without a scientific verdict", () => {
@@ -70,9 +73,10 @@ describe("neutral integrity notice faces", () => {
     for (const text of [renderIntegrityNoticesMarkdown(face), renderIntegrityNoticesHtml(face)]) {
       expect(text).toContain("Review is concluded");
       expect(text).toContain("C-12@4");
-      expect(text).toContain("since=51");
       expect(text).not.toContain("confirmed misconduct");
     }
+    expect(renderIntegrityNoticesMarkdown(face)).toContain("/p/P-INTEGRITY/events.md?since=51&limit=1&through=52)");
+    expect(renderIntegrityNoticesHtml(face)).toContain('/p/P-INTEGRITY/events.md?since=51&amp;limit=1&amp;through=52"');
   });
 
   test("withheld empty pages retain their continuation", () => {

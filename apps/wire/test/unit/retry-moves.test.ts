@@ -56,8 +56,8 @@ test("retry action is private investigation with no fabricated result or copied 
     path: "/p/P-DEMO/dead-ends.md?target=DE-1",
   });
   assert.deepEqual(prep.additional_reads.slice(0, 2), [
-    { method: "GET", path: "/p/P-DEMO/events.json?since=0&limit=1" },
-    { method: "GET", path: "/p/P-DEMO/events.json?since=9&limit=1" },
+    { method: "GET", path: "/p/P-DEMO/events.json?since=0&limit=1&through=1" },
+    { method: "GET", path: "/p/P-DEMO/events.json?since=9&limit=1&through=10" },
   ]);
   assert.ok(prep.note.includes("current views, not frozen history"));
   assert.ok(prep.note.includes("event/hash pins"));
@@ -120,7 +120,7 @@ test("typed condition reads distinguish exact gap, claim and current statement",
       preparation: { additional_reads: Array<{ path: string }> };
     };
     const paths = contract.preparation.additional_reads.map((x) => x.path);
-    assert.ok(paths.includes("/p/P-DEMO/events.json?since=9&limit=1"));
+    assert.ok(paths.includes("/p/P-DEMO/events.json?since=9&limit=1&through=10"));
     assert.ok(
       paths.includes(
         trigger.kind === "gap-closed"

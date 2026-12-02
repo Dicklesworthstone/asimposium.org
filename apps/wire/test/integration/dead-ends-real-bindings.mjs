@@ -1647,7 +1647,7 @@ await runLocalWorkerJourney(async (context) => {
     const read = choiceMove.contract.preparation.additional_reads[index];
     assert.deepEqual(read, {
       method: "GET",
-      path: `/p/${choiceProblemId}/events.json?since=${pin.seq - 1}&limit=1`,
+      path: `/p/${choiceProblemId}/events.json?since=${pin.seq - 1}&limit=1&through=${pin.seq}`,
     });
     const page = await call(read.path);
     assert.equal(page.events.length, 1, "each provenance read returns only its selected event");
@@ -1655,6 +1655,8 @@ await runLocalWorkerJourney(async (context) => {
     assert.equal(page.events[0].event.id, pin.event_id);
     assert.equal(page.events[0].event.payload_sha256, pin.payload_sha256);
     assert.equal(page.page_end.next_cursor, pin.seq);
+    assert.equal(page.page_end.through, pin.seq);
+    assert.equal(page.page_end.has_more, false);
   }
   const controlChoiceSource = async (target, visibility, version) => {
     await env.DB.prepare(
