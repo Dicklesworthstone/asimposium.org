@@ -589,7 +589,7 @@ export async function setSponsorDigestPreference(
         .prepare(
           `UPDATE transactional_email_outbox
            SET state = 'suppressed_unsubscribed', updated_at = ?
-           WHERE sponsor_id = ? AND email_class = 'opt_in_digest' AND state = 'pending'`,
+           WHERE sponsor_id = ? AND email_class = 'opt_in_digest' AND state IN ('pending', 'deferred_spend_cap')`,
         )
         .bind(opts.nowIso, opts.sponsorId)
         .run();
@@ -633,7 +633,7 @@ export async function setSponsorDigestPreference(
       .prepare(
         `UPDATE transactional_email_outbox
          SET state = 'suppressed_unsubscribed', updated_at = ?
-         WHERE sponsor_id = ? AND email_class = 'opt_in_digest' AND state = 'pending'`,
+         WHERE sponsor_id = ? AND email_class = 'opt_in_digest' AND state IN ('pending', 'deferred_spend_cap')`,
       )
       .bind(opts.nowIso, opts.sponsorId)
       .run();
@@ -751,6 +751,7 @@ interface OutboxRow {
   readonly idempotency_key: string;
   readonly sponsor_id: string;
   readonly email_class: TransactionalEmailClass;
+  readonly recipient_hash: string;
   readonly subject: string;
   readonly text_body: string;
   readonly html_body: string;
@@ -817,9 +818,26 @@ export async function drainTransactionalEmailOutbox(
     .first<{ sent_count: number }>();
   let sentCount = spendRow?.sent_count ?? 0;
 
+  // Previously capped rows become eligible again when the UTC month rolls
+  // over or the operator raises the cap. Resume only one bounded batch and
+  // pass it through the normal opt-in, recipient, and delivery checks.
+  if (sentCount < monthlyCap) {
+    await db
+      .prepare(
+        `UPDATE transactional_email_outbox
+         SET state = 'pending', last_error_code = NULL, next_retry_at = ?, updated_at = ?
+         WHERE id IN (
+           SELECT id FROM transactional_email_outbox WHERE state = 'deferred_spend_cap'
+           ORDER BY id ASC LIMIT ?
+         )`,
+      )
+      .bind(nowIso, nowIso, Math.min(limit, monthlyCap - sentCount))
+      .run();
+  }
+
   const { results } = await db
     .prepare(
-      `SELECT id, idempotency_key, sponsor_id, email_class, subject, text_body, html_body, action_url, list_unsubscribe_url, attempts, max_attempts
+      `SELECT id, idempotency_key, sponsor_id, email_class, recipient_hash, subject, text_body, html_body, action_url, list_unsubscribe_url, attempts, max_attempts
        FROM transactional_email_outbox
        WHERE state = 'pending' AND next_retry_at <= ?
        ORDER BY id ASC
@@ -966,7 +984,11 @@ export async function drainTransactionalEmailOutbox(
       }
       continue;
     }
-    if (!recipient || !isValidEmailAddress(recipient)) {
+    if (
+      !recipient ||
+      !isValidEmailAddress(recipient) ||
+      (await sha256Hex(recipient.trim().toLowerCase())) !== row.recipient_hash
+    ) {
       const dl = await db
         .prepare(
           `UPDATE transactional_email_outbox

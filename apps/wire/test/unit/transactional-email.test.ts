@@ -385,6 +385,39 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
         sqlite.prepare("SELECT * FROM transactional_email_outbox").all(),
       );
       expect(outboxDump).not.toContain(RECIPIENT);
+
+      const drainAt = (date: string, address: string) =>
+        drainTransactionalEmailOutbox(db, {
+          transport,
+          fromAddress: "ASImposium <notices@asimposium.org>",
+          agoraOrigin: AGORA,
+          resolveRecipientEmail: async () => address,
+          nowMs: Date.parse(date),
+          monthlyCap: 4,
+        });
+      const callsBeforeReset = receivedRequests.length;
+      expect((await drainAt("2026-11-30T23:59:59Z", RECIPIENT)).delivered).toBe(0);
+      expect(receivedRequests).toHaveLength(callsBeforeReset);
+      expect((await drainAt("2026-12-01T00:00:00Z", RECIPIENT)).delivered).toBe(1);
+      expect(receivedRequests.at(-1)?.idempotencyKey).toBe("email:cap:1");
+      expect((await drainAt("2026-12-01T00:00:01Z", RECIPIENT)).delivered).toBe(0);
+      expect(receivedRequests).toHaveLength(callsBeforeReset + 1);
+
+      await (
+        await prepareEnqueueTransactionalEmail(db, {
+          idempotencyKey: "email:address-change",
+          causalEventId: null,
+          sponsorId: SPONSOR_ID,
+          recipientEmail: RECIPIENT,
+          rendered: secMail,
+          agoraOrigin: AGORA,
+          nowIso,
+        })
+      ).run();
+      const changedAddress = await drainAt("2026-12-01T00:00:02Z", "replacement@example.org");
+      expect(changedAddress.deadLettered).toBe(1);
+      expect(changedAddress.delivered).toBe(0);
+      expect(receivedRequests).toHaveLength(callsBeforeReset + 1);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       sqlite.close();
