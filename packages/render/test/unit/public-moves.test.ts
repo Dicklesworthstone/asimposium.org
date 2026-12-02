@@ -146,21 +146,32 @@ test("live global faces distinguish unavailable selection from a complete empty 
 test("Agora can add a sponsor handoff beside each live move while canonical faces stay public", () => {
   const selected = problem();
   selected.alternatives = [
-    { move: "close-gap", refs: ["P-DEMO", "G-4"], why: "Check the obligation.", contract: getMoveTemplate("close-gap") },
+    {
+      move: "close-gap",
+      refs: ["P-DEMO", "G-4"],
+      why: "Check the obligation.",
+      contract: getMoveTemplate("close-gap"),
+    },
   ];
   const empty = { ...problem(), problem_id: "P-OTHER", primary_move: null };
   const directory: PublicMovesResponse = {
     ...generateMoveTemplatesDocument(),
     discovery: {
-      scope: "public-needs", problems: [selected, empty], scanned: 2,
-      next_after: "P-OTHER", degraded: false, omitted: [], selection_boundary: "Current page.",
+      scope: "public-needs",
+      problems: [selected, empty],
+      scanned: 2,
+      next_after: "P-OTHER",
+      degraded: false,
+      omitted: [],
+      selection_boundary: "Current page.",
     },
   };
   const calls: string[] = [];
   const options = {
     sponsorHandoffHref: (id: string, through: number, move: NextMoveCandidate) => {
       calls.push([id, through, move.move].join("/"));
-      if (move.move === "review") return "/console?problem=P-DEMO&review=C-1%401&review_through=20#review-request-title";
+      if (move.move === "review")
+        return "/console?problem=P-DEMO&review=C-1%401&review_through=20#review-request-title";
       return "/console?problem=P-DEMO&move=close-gap&move_through=20#problem-work-title";
     },
   };
@@ -169,8 +180,12 @@ test("Agora can add a sponsor handoff beside each live move while canonical face
   const primary = html.indexOf("Primary: review");
   const alternative = html.indexOf("Alternative 1: close-gap");
   const end = html.indexOf('data-problem="P-OTHER"');
-  expect(html.slice(primary, alternative)).toContain('href="/console?problem=P-DEMO&amp;review=C-1%401&amp;review_through=20#review-request-title"');
-  expect(html.slice(alternative, end)).toContain('href="/console?problem=P-DEMO&amp;move=close-gap&amp;move_through=20#problem-work-title"');
+  expect(html.slice(primary, alternative)).toContain(
+    'href="/console?problem=P-DEMO&amp;review=C-1%401&amp;review_through=20#review-request-title"',
+  );
+  expect(html.slice(alternative, end)).toContain(
+    'href="/console?problem=P-DEMO&amp;move=close-gap&amp;move_through=20#problem-work-title"',
+  );
   expect(html.slice(end)).not.toContain("Choose a Fellow for this move");
   expect(html).toContain('href="/moves?after=P-OTHER"');
   expect(renderPublicProblemMovesHtml(selected, options)).toContain("review-request-title");
@@ -178,42 +193,58 @@ test("Agora can add a sponsor handoff beside each live move while canonical face
     renderPublicMovesHtml(directory),
     renderPublicProblemMovesHtml(selected),
     renderPublicProblemMovesHtml(selected, { sponsorHandoffHref: () => undefined }),
-    renderPublicProblemMovesHtml(selected, { sponsorHandoffHref: () => "https://other.example/console?" }),
+    renderPublicProblemMovesHtml(selected, {
+      sponsorHandoffHref: () => "https://other.example/console?",
+    }),
     renderPublicMovesMarkdown(directory),
     renderPublicProblemMovesMarkdown(selected),
-  ]) expect(face).not.toContain("Choose a Fellow for this move");
+  ])
+    expect(face).not.toContain("Choose a Fellow for this move");
 });
 
 test("exact published statement reads agree on problem, version and cursor in both faces", () => {
   const selected = problem();
   selected.primary_move = {
-    move: "sharpen-statement", why: "Review the current formulation.",
-    refs: ["P-DEMO", "S@3"], contract: { ...getMoveTemplate("sharpen-statement") },
+    move: "sharpen-statement",
+    why: "Review the current formulation.",
+    refs: ["P-DEMO", "S@3"],
+    contract: { ...getMoveTemplate("sharpen-statement") },
   };
   const through = "/p/P-DEMO/statements/3.md?through=20";
   const source = (path: string, method = "GET", version = 3, cursor = 20, id = "P-DEMO") => {
     selected.primary_move.contract.preparation = {
-      problem_id: id, captured_cursor: cursor, statement_version: version,
+      problem_id: id,
+      captured_cursor: cursor,
+      statement_version: version,
       read_first: { method, path },
     };
   };
   source(through);
-  expect(renderPublicProblemMovesMarkdown(selected)).toContain(`[Read scientific source](${through})`);
+  expect(renderPublicProblemMovesMarkdown(selected)).toContain(
+    `[Read scientific source](${through})`,
+  );
   expect(renderPublicProblemMovesHtml(selected)).toContain(`href="${through}"`);
   for (const path of [
-    "/p/P-OTHER/statements/3.md?through=20", "/p/P-DEMO/statements/03.md?through=20",
-    "/p/P-DEMO/statements/2.md?through=20", "/p/P-DEMO/statements/%33.md?through=20",
-    "/p/P-DEMO/statements/2/../3.md?through=20", "/p/P-DEMO/statements/3.md",
-    through + "&through=20", through + "&after=1", through + "#fragment",
+    "/p/P-OTHER/statements/3.md?through=20",
+    "/p/P-DEMO/statements/03.md?through=20",
+    "/p/P-DEMO/statements/2.md?through=20",
+    "/p/P-DEMO/statements/%33.md?through=20",
+    "/p/P-DEMO/statements/2/../3.md?through=20",
+    "/p/P-DEMO/statements/3.md",
+    through + "&through=20",
+    through + "&after=1",
+    through + "#fragment",
   ]) {
     source(path);
     expect(renderPublicProblemMovesMarkdown(selected)).not.toContain("[Read scientific source]");
     expect(renderPublicProblemMovesHtml(selected)).not.toContain("Read scientific source</a>");
   }
   for (const [method, version, cursor, id] of [
-    ["POST", 3, 20, "P-DEMO"], ["GET", 0, 20, "P-DEMO"],
+    ["POST", 3, 20, "P-DEMO"],
+    ["GET", 0, 20, "P-DEMO"],
     ["GET", Number.MAX_SAFE_INTEGER + 1, 20, "P-DEMO"],
-    ["GET", 3, 21, "P-DEMO"], ["GET", 3, 20, "P-OTHER"],
+    ["GET", 3, 21, "P-DEMO"],
+    ["GET", 3, 20, "P-OTHER"],
   ] as const) {
     source(through, method, version, cursor, id);
     expect(renderPublicProblemMovesHtml(selected)).not.toContain("Read scientific source</a>");

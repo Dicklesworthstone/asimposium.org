@@ -21,11 +21,11 @@ import { type Context, Hono } from "hono";
 import type { Env } from "../env";
 import { problem as problemDocument } from "../http/envelope";
 import { loadAreaDetail, loadAreasIndex } from "./areas-service";
+import { createErrorDictionaryRoutes } from "./error-dictionary-router";
 import { loadFellowCard } from "./fellow-service";
 import { HonorsReadUnavailableError, loadHonorsRecord } from "./honors-service";
 import { loadNowStrip } from "./now-service";
 import { createReviewQueueRoutes } from "./review-queue-router";
-import { createErrorDictionaryRoutes } from "./error-dictionary-router";
 
 const DISCOVERY_CACHE_CONTROL = "public, max-age=60, s-maxage=60, stale-while-revalidate=120";
 // Cards and activity include withdrawable scientific work; a shared cache must revalidate

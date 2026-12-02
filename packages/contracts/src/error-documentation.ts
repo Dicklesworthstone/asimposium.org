@@ -12,11 +12,11 @@ import {
   ERROR_RECOVERY_GUIDANCE,
   ERROR_REFERENCE_SCOPE,
   ERROR_SPECIMEN_NOTICE,
-  OPAQUE_ERROR_HELP,
   type ErrorDictionaryResponse,
   ErrorDictionaryResponseSchema,
   type ErrorDocumentationResponse,
   ErrorDocumentationResponseSchema,
+  OPAQUE_ERROR_HELP,
 } from "./error-dictionary.ts";
 import {
   CONTRACT_PROBLEM_CODES,

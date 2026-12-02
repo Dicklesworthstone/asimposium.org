@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
-  readDeadEndRetries,
   RETRY_MEMBER_AVAILABLE_SQL,
   RETRY_MEMBER_HEAD_SQL,
   RETRY_MEMBER_PAGE_SQL,
   type RetryReadDependencies,
+  readDeadEndRetries,
 } from "../../src/ledger/dead-end-retries.ts";
 
 // Actual SQLite admission/content queries and hashes. The condition fixture
@@ -40,12 +40,29 @@ function fixture() {
     retry_when: { kind: "statement-revised" as const },
   };
   for (const [id, seq, kind, object, version, type, payload] of [
-    ["SOURCE-1", 2, "dead_end", "DE-1", 1, "dead_end.recorded", { ...request, dead_end_id: "DE-1" }],
-    ["TRIGGER-1", 3, "problem", "P-DEMO", 2, "problem.statement-revised", { action: "revise-statement" }],
+    [
+      "SOURCE-1",
+      2,
+      "dead_end",
+      "DE-1",
+      1,
+      "dead_end.recorded",
+      { ...request, dead_end_id: "DE-1" },
+    ],
+    [
+      "TRIGGER-1",
+      3,
+      "problem",
+      "P-DEMO",
+      2,
+      "problem.statement-revised",
+      { action: "revise-statement" },
+    ],
   ] as const) {
     const body = JSON.stringify(payload);
     const digest = createHash("sha256").update(body).digest("hex");
-    sql.query("INSERT INTO events VALUES(?, 'P-DEMO', ?, ?, ?, ?, ?, 'F-MEMBER', 'usr-member', ?)")
+    sql
+      .query("INSERT INTO events VALUES(?, 'P-DEMO', ?, ?, ?, ?, ?, 'F-MEMBER', 'usr-member', ?)")
       .run(id, seq, type, kind, object, version, digest);
     sql.query("INSERT INTO event_content VALUES(?,?,?,NULL)").run(id, digest, body);
   }
@@ -92,7 +109,10 @@ test("unlisted retries require a current member scope while public defaults rema
   const f = fixture();
   try {
     const page = await f.read("F-MEMBER");
-    assert.deepEqual(page.items.map((item) => item.dead_end_id), ["DE-1"]);
+    assert.deepEqual(
+      page.items.map((item) => item.dead_end_id),
+      ["DE-1"],
+    );
     assert.deepEqual(page.omitted, []);
     assert.equal(page.items[0]?.publication.event_id, "SOURCE-1");
     assert.equal(page.items[0]?.firing.event_id, "TRIGGER-1");
@@ -114,7 +134,9 @@ for (const phase of [RETRY_MEMBER_HEAD_SQL, RETRY_MEMBER_PAGE_SQL, RETRY_MEMBER_
       let revoked = false;
       f.state.beforeQuery = (query) => {
         if (query === phase) {
-          f.sql.exec("DELETE FROM problem_memberships WHERE problem_id='P-DEMO' AND fellow_id='F-MEMBER'");
+          f.sql.exec(
+            "DELETE FROM problem_memberships WHERE problem_id='P-DEMO' AND fellow_id='F-MEMBER'",
+          );
           revoked = true;
         }
       };

@@ -219,6 +219,12 @@ test("orientation retry preserves the canonical private contract, exact pins and
   assert.equal(candidate.scope, "system");
   assert.equal(candidate.untrusted, false);
   assert.deepEqual(candidate.requires, ["workshop:write"]);
+  assert.ok(body.contract.preparation && typeof body.contract.preparation === "object");
+  assert.ok(
+    "dead_end_pin" in body.contract.preparation && "firing_pin" in body.contract.preparation,
+  );
+  assert.ok(body.contract.request && typeof body.contract.request === "object");
+  assert.ok("path" in body.contract.request);
   assert.deepEqual(body.contract.preparation.dead_end_pin, {
     dead_end_id: "DE-1",
     ...fixture.verified.publication,
@@ -253,7 +259,10 @@ test("orientation retry preserves the canonical private contract, exact pins and
       omitted: [],
       action_candidates: [],
     });
-    assert.equal(pack.items.some((item) => item.id === candidate.id), writable);
+    assert.equal(
+      pack.items.some((item) => item.id === candidate.id),
+      writable,
+    );
   }
 });
 
@@ -336,8 +345,7 @@ test("orientation retry rechecks the public head, controls, membership and curre
   ]) {
     const fixture = retryFixture();
     fixture.state.onLoad = () => {
-      fixture.state.snapshot =
-        changed === null ? null : { ...fixture.state.snapshot, ...changed };
+      fixture.state.snapshot = changed === null ? null : { ...fixture.state.snapshot, ...changed };
     };
     const result = await readOrientationRetryPack(fixture.input, fixture.source);
     assert.equal(result.candidates.length, 0, JSON.stringify(changed));

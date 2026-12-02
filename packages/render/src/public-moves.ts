@@ -53,7 +53,8 @@ function publicReads(move: NextMoveCandidate, problem: PublicProblemMoves): stri
             typeof version !== "number" ||
             !Number.isSafeInteger(version) ||
             version < 1
-          ) return [];
+          )
+            return [];
           const exact = statementVersionPath(problemId, version, "md", { through: cursor });
           return path === exact ? [exact] : [];
         }

@@ -1,9 +1,9 @@
+import { eventTailPath } from "@asimposium/contracts/event-tail";
 import {
   INTEGRITY_CASE_PUBLIC_NOTICE,
   type PublicIntegrityNoticesResponse,
   PublicIntegrityNoticesResponseSchema,
 } from "@asimposium/contracts/integrity-cases";
-import { eventTailPath } from "@asimposium/contracts/event-tail";
 import { escapeHtml } from "./sanitize.ts";
 
 type SourcePin = PublicIntegrityNoticesResponse["notices"][number]["source"];

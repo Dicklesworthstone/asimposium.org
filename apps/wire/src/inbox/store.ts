@@ -16,8 +16,8 @@ import {
   ScreeningPromotionHoldResponseSchema,
   SessionIdSchema,
 } from "@asimposium/contracts";
-import { statementVersionPath } from "@asimposium/contracts/statements";
 import { ArtifactPublicationReceiptSchema } from "@asimposium/contracts/artifact-publications";
+import { statementVersionPath } from "@asimposium/contracts/statements";
 import type { D1Database } from "@cloudflare/workers-types";
 import { payloadDigest } from "../auth/canonical.ts";
 import { ACTIVE_DIRECTIVE_AUTHORITY_SQL } from "../directives/active-source.ts";

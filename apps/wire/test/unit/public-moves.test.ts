@@ -375,8 +375,14 @@ test("off-scope retry sources and firings are filtered before choosing an eligib
 test("global and named moves preserve both checks on one supported but unchallenged claim", async () => {
   const f = fixture();
   f.problem("P-DEMO", { claim: "C-1" });
-  f.items.set("P-DEMO", [{ ...f.claim("P-DEMO", "C-1"), need: "cross-family-review",
-    best_recorded_tier: "T1", additional_need: "falsification-attempt" }]);
+  f.items.set("P-DEMO", [
+    {
+      ...f.claim("P-DEMO", "C-1"),
+      need: "cross-family-review",
+      best_recorded_tier: "T1",
+      additional_need: "falsification-attempt",
+    },
+  ]);
   const scoped = await loadPublicProblemMoves(f.db, "P-DEMO", { selectors: f.selectors });
   const directory = await loadPublicMoves(f.db, {}, { selectors: f.selectors });
   for (const face of [scoped, directory.discovery.problems[0]]) {

@@ -15,8 +15,8 @@ import {
   type FellowCredentialBinding,
 } from "../../src/enrollment/service.ts";
 import { selectRecordDeadEndMove } from "../../src/mega-commands/dead-end-moves.ts";
-import { loadFrictionMove } from "../../src/mega-commands/friction-moves.ts";
 import { selectFormalizeMove } from "../../src/mega-commands/formalize-moves.ts";
+import { loadFrictionMove } from "../../src/mega-commands/friction-moves.ts";
 import {
   LedgerMovesProvider,
   type LiveMovesDependencies,

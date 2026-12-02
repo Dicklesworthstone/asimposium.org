@@ -168,7 +168,8 @@ export const PUBLIC_RESOURCE_REGISTRY: readonly PublicResourceEntry[] = Object.f
   {
     kind: "problem-statement-comparison",
     title: "Compare Published Formulations",
-    description: "Exact earlier and later formulations and the scientific fields that changed, at one public ledger cursor.",
+    description:
+      "Exact earlier and later formulations and the scientific fields that changed, at one public ledger cursor.",
     agent_markdown_url: "/p/:id/statements/compare.md?from=:from&to=:to",
     json_url: "/p/:id/statements/compare.json?from=:from&to=:to",
     html_url: "/p/:id/statements/compare.html?from=:from&to=:to",

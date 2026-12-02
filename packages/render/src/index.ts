@@ -31,19 +31,19 @@ export {
   safeCodeSpan,
   safeInlineProse,
 } from "./discovery.ts";
-export {
-  ERROR_TYPE_BASE,
-  RenderContractError,
-  type RenderErrorCode,
-  type RenderProblem,
-} from "./errors.ts";
+export { renderErrorReferenceDocument } from "./error-dictionary.ts";
 export {
   renderErrorDictionaryHtml,
   renderErrorDictionaryMarkdown,
   renderErrorDocumentationHtml,
   renderErrorDocumentationMarkdown,
 } from "./error-documentation.ts";
-export { renderErrorReferenceDocument } from "./error-dictionary.ts";
+export {
+  ERROR_TYPE_BASE,
+  RenderContractError,
+  type RenderErrorCode,
+  type RenderProblem,
+} from "./errors.ts";
 export {
   HONORS_RECORD_DESCRIPTION,
   HONORS_RECORD_TITLE,

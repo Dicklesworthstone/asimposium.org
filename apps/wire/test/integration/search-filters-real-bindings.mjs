@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { ProblemCodeSchema, SearchResponseSchema } from "@asimposium/contracts";
-import { StatementComparisonResponseSchema, StatementResponseSchema } from "@asimposium/contracts/statements";
+import {
+  StatementComparisonResponseSchema,
+  StatementResponseSchema,
+} from "@asimposium/contracts/statements";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 // Production proposal, publication, review and promotion routes on Workerd/D1.
@@ -361,7 +364,9 @@ async function searchFiltersJourney({
   const later = StatementResponseSchema.parse(await historicalJson.json());
   assert.ok(later.cursor > published.cursor);
   assert.deepEqual(later.statement, published.statement);
-  const compared = await read(`/p/${sharpening}/statements/compare.json?from=1&to=2&through=${later.cursor}`);
+  const compared = await read(
+    `/p/${sharpening}/statements/compare.json?from=1&to=2&through=${later.cursor}`,
+  );
   assert.equal(compared.status, 200);
   const comparison = StatementComparisonResponseSchema.parse(await compared.json());
   assert.deepEqual(comparison.before, published.statement);

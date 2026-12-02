@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
-  ERROR_DICTIONARY,
   ERROR_DEFINITIONS,
-  OPAQUE_ERROR_MEANING,
+  ERROR_DICTIONARY,
   ErrorDictionaryResponseSchema,
   ErrorDocumentationResponseSchema,
+  OPAQUE_ERROR_MEANING,
   ProblemDocumentSchema,
 } from "@asimposium/contracts";
 import { createApp } from "../../src/app.ts";
@@ -21,15 +21,24 @@ describe("mounted public error documentation (unit HTTP)", () => {
     expect(ErrorDictionaryResponseSchema.parse(await index.json())).toEqual(ERROR_DICTIONARY);
     const capabilities = await get("/capabilities");
     expect(capabilities.status).toBe(200);
-    const capability = await capabilities.json();
+    const capability = (await capabilities.json()) as {
+      error_dictionary: unknown;
+      error_definitions: unknown;
+    };
     expect(capability.error_dictionary).toBe(origin + "/errors.json");
     expect(capability.error_definitions).toEqual(ERROR_DEFINITIONS);
     for (const entry of ERROR_DICTIONARY.errors) {
       const response = await get("/errors/" + entry.code + ".json");
       expect(response.status, entry.code).toBe(200);
       const document = ErrorDocumentationResponseSchema.parse(await response.json());
-      expect(document).toMatchObject({ code: entry.code, type: entry.type, title: entry.title,
-        meaning: entry.meaning, recoverable: entry.recoverable, transparency: entry.transparency });
+      expect(document).toMatchObject({
+        code: entry.code,
+        type: entry.type,
+        title: entry.title,
+        meaning: entry.meaning,
+        recoverable: entry.recoverable,
+        transparency: entry.transparency,
+      });
     }
   });
 
@@ -41,7 +50,9 @@ describe("mounted public error documentation (unit HTTP)", () => {
         const response = await get(path);
         expect(response.status).toBe(200);
         const body = await response.text();
-        expect(body).toContain(stem === "/errors/WRITE_REFUSED" ? OPAQUE_ERROR_MEANING : "MISSING_FALSIFIER");
+        expect(body).toContain(
+          stem === "/errors/WRITE_REFUSED" ? OPAQUE_ERROR_MEANING : "MISSING_FALSIFIER",
+        );
         const etag = response.headers.get("etag");
         if (!etag) throw new Error("public error documentation needs a validator");
         tags.add(etag);
@@ -71,7 +82,15 @@ describe("mounted public error documentation (unit HTTP)", () => {
   });
 
   test("unknown codes and unsafe spellings remain 404 with no reflected input", async () => {
-    for (const code of ["UNDECLARED_CODE", "constructor", "__proto__", "missing_falsifier", "MISSING_FALSIFIER.js", "%3Cscript%3E", "WRITE_REFUSED%2Fother"]) {
+    for (const code of [
+      "UNDECLARED_CODE",
+      "constructor",
+      "__proto__",
+      "missing_falsifier",
+      "MISSING_FALSIFIER.js",
+      "%3Cscript%3E",
+      "WRITE_REFUSED%2Fother",
+    ]) {
       for (const method of ["GET", "HEAD"]) {
         const response = await get("/errors/" + code, { method });
         expect(response.status).toBe(404);
@@ -87,11 +106,25 @@ describe("mounted public error documentation (unit HTTP)", () => {
   });
 
   test("formats use the published query contract and explicit suffixes retain authority", async () => {
-    expect((await get("/errors/MISSING_FALSIFIER", { headers: { accept: "text/html" } })).headers.get("content-type")).toStartWith("text/html");
-    expect((await get("/errors/MISSING_FALSIFIER", { headers: { accept: "text/html;q=0, application/json;q=1" } })).headers.get("content-type")).toStartWith("application/json");
-    expect((await get("/errors/MISSING_FALSIFIER?format=md")).headers.get("content-type")).toStartWith("text/markdown");
+    expect(
+      (await get("/errors/MISSING_FALSIFIER", { headers: { accept: "text/html" } })).headers.get(
+        "content-type",
+      ),
+    ).toStartWith("text/html");
+    expect(
+      (
+        await get("/errors/MISSING_FALSIFIER", {
+          headers: { accept: "text/html;q=0, application/json;q=1" },
+        })
+      ).headers.get("content-type"),
+    ).toStartWith("application/json");
+    expect(
+      (await get("/errors/MISSING_FALSIFIER?format=md")).headers.get("content-type"),
+    ).toStartWith("text/markdown");
     expect((await get("/errors/MISSING_FALSIFIER.md?format=md")).status).toBe(200);
-    const staticReference = await get("/errors/MISSING_FALSIFIER.md?tracking=UNTRUSTED_TRACKING_VALUE");
+    const staticReference = await get(
+      "/errors/MISSING_FALSIFIER.md?tracking=UNTRUSTED_TRACKING_VALUE",
+    );
     const staticBody = await staticReference.text();
     expect(staticReference.status).toBe(200);
     expect(staticBody).not.toContain("UNTRUSTED_TRACKING_VALUE");

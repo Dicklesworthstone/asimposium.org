@@ -154,7 +154,12 @@ export type SearchResponse = z.infer<typeof SearchResponseSchema>;
 export type ExactReferenceTarget =
   | { readonly kind: "event"; readonly problemId: string; readonly sequence: number }
   | { readonly kind: "problem"; readonly id: string }
-  | { readonly kind: "statement"; readonly problemId: string; readonly version: number; readonly through?: number }
+  | {
+      readonly kind: "statement";
+      readonly problemId: string;
+      readonly version: number;
+      readonly through?: number;
+    }
   | {
       readonly kind: "claim";
       readonly id: string;
@@ -192,15 +197,25 @@ export function parseExactReference(rawQuery: string): ExactReferenceTarget | nu
       return null;
     }
   }
-  const statement = locator.match(CANONICAL_STATEMENT_URL_PATTERN) ?? query.match(SCOPED_STATEMENT_PATTERN);
+  const statement =
+    locator.match(CANONICAL_STATEMENT_URL_PATTERN) ?? query.match(SCOPED_STATEMENT_PATTERN);
   if (statement?.[1] && statement[2]) {
     try {
       const problemId = decodeURIComponent(statement[1]);
       const version = Number(statement[2]);
       const through = statement[3] === undefined ? undefined : Number(statement[3]);
-      if (!PUBLIC_LEDGER_PROBLEM_ID_PATTERN.test(problemId) || !Number.isSafeInteger(version) ||
-        (through !== undefined && !Number.isSafeInteger(through))) return null;
-      return { kind: "statement", problemId, version, ...(through === undefined ? {} : { through }) };
+      if (
+        !PUBLIC_LEDGER_PROBLEM_ID_PATTERN.test(problemId) ||
+        !Number.isSafeInteger(version) ||
+        (through !== undefined && !Number.isSafeInteger(through))
+      )
+        return null;
+      return {
+        kind: "statement",
+        problemId,
+        version,
+        ...(through === undefined ? {} : { through }),
+      };
     } catch {
       return null;
     }

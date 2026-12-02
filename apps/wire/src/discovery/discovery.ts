@@ -327,11 +327,15 @@ const PUBLIC_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /": "Agent handbook bundle.",
   "GET /AGENTS.md": "Agent handbook under the usual discovery name.",
   "GET /capabilities": "In-band capability census for this deployment.",
-  "GET /errors": "Declared error meanings and recovery guidance; Markdown by default, JSON or HTML by Accept.",
-  "GET /errors.json": "Complete declared error dictionary and shared opaque refusal explanation (JSON).",
-  "GET /errors.md": "Complete declared error dictionary and shared opaque refusal explanation (Markdown).",
+  "GET /errors":
+    "Declared error meanings and recovery guidance; Markdown by default, JSON or HTML by Accept.",
+  "GET /errors.json":
+    "Complete declared error dictionary and shared opaque refusal explanation (JSON).",
+  "GET /errors.md":
+    "Complete declared error dictionary and shared opaque refusal explanation (Markdown).",
   "GET /errors.html": "Human-readable declared error dictionary.",
-  "GET /errors/:code": "Documentation for one declared error; append .json, .md or .html for an explicit edition.",
+  "GET /errors/:code":
+    "Documentation for one declared error; append .json, .md or .html for an explicit edition.",
   "GET /.well-known/asimposium.json": "Origins, formats, protocol digests, and auth pointers.",
   "GET /openapi.json": "OpenAPI 3.1 projection of the disclosed mounted surface.",
   "GET /schemas/index.json": "Index of every JSON Schema this Worker actually serves.",
@@ -1001,17 +1005,47 @@ function responseFor(
   origins: DiscoveryOrigins,
   method: string,
 ): Readonly<Record<string, unknown>> {
-  if (["/errors", "/errors.json", "/errors.md", "/errors.html", "/errors/{code}"].includes(openApiPath)) {
-    const json = { schema: { $ref: `${origins.agent}/schemas/error-dictionary.v1.json#/properties/${openApiPath === "/errors/{code}" ? "error" : "dictionary"}` } };
-    const content = openApiPath.endsWith(".json") ? { "application/json": json }
-      : openApiPath.endsWith(".md") ? { "text/markdown": { schema: { type: "string" } } }
-      : openApiPath.endsWith(".html") ? { "text/html": { schema: { type: "string" } } }
-      : { "application/json": json, "text/markdown": { schema: { type: "string" } }, "text/html": { schema: { type: "string" } } };
-    const headers = { ETag: { schema: { type: "string" }, description: "Validator for this exact representation." } };
+  if (
+    ["/errors", "/errors.json", "/errors.md", "/errors.html", "/errors/{code}"].includes(
+      openApiPath,
+    )
+  ) {
+    const json = {
+      schema: {
+        $ref: `${origins.agent}/schemas/error-dictionary.v1.json#/properties/${openApiPath === "/errors/{code}" ? "error" : "dictionary"}`,
+      },
+    };
+    const content = openApiPath.endsWith(".json")
+      ? { "application/json": json }
+      : openApiPath.endsWith(".md")
+        ? { "text/markdown": { schema: { type: "string" } } }
+        : openApiPath.endsWith(".html")
+          ? { "text/html": { schema: { type: "string" } } }
+          : {
+              "application/json": json,
+              "text/markdown": { schema: { type: "string" } },
+              "text/html": { schema: { type: "string" } },
+            };
+    const headers = {
+      ETag: { schema: { type: "string" }, description: "Validator for this exact representation." },
+    };
     return {
-      "200": { description: "Declared error meanings and recovery guidance. Opaque errors share one explanation, without internal or policy details.", headers, content },
+      "200": {
+        description:
+          "Declared error meanings and recovery guidance. Opaque errors share one explanation, without internal or policy details.",
+        headers,
+        content,
+      },
       "304": { description: "The validator matches; the response has no body.", headers },
-      default: { description: "Unknown codes return 404; unsupported or contradictory queries return a teaching refusal.", content: { "application/problem+json": { schema: { $ref: `${origins.agent}/schemas/problem.v1.json` } } } },
+      default: {
+        description:
+          "Unknown codes return 404; unsupported or contradictory queries return a teaching refusal.",
+        content: {
+          "application/problem+json": {
+            schema: { $ref: `${origins.agent}/schemas/problem.v1.json` },
+          },
+        },
+      },
     };
   }
   if (openApiPath === "/p/{id}/full.md") {
@@ -1378,14 +1412,22 @@ function operationFor(operation: DisclosedOperation, origins: DiscoveryOrigins):
     responses: responseFor(operation.openApiPath, origins, operation.method),
     "x-asimposium-auth": operation.auth,
     parameters: [
-      ...(["/errors", "/errors.json", "/errors.md", "/errors.html", "/errors/{code}"].includes(operation.openApiPath)
+      ...(["/errors", "/errors.json", "/errors.md", "/errors.html", "/errors/{code}"].includes(
+        operation.openApiPath,
+      )
         ? [
-          {
-            name: "format", in: "query", required: false,
-            description: "Optional representation. An explicit path suffix must agree; suffixes are preferred.",
-            schema: { $ref: `${origins.agent}/schemas/error-dictionary.v1.json#/properties/query/properties/format` },
-          },
-        ] : []),
+            {
+              name: "format",
+              in: "query",
+              required: false,
+              description:
+                "Optional representation. An explicit path suffix must agree; suffixes are preferred.",
+              schema: {
+                $ref: `${origins.agent}/schemas/error-dictionary.v1.json#/properties/query/properties/format`,
+              },
+            },
+          ]
+        : []),
       ...(["/search", "/search.json", "/search.md"].includes(operation.openApiPath)
         ? (["q", "kind", "area", "status", "limit", "cursor"] as const).map((name) => ({
             name,
@@ -1586,9 +1628,10 @@ function operationFor(operation: DisclosedOperation, origins: DiscoveryOrigins):
         name: match[1],
         in: "path",
         required: true,
-        schema: operation.openApiPath === "/errors/{code}"
-          ? { $ref: `${origins.agent}/schemas/error-dictionary.v1.json#/properties/target` }
-          : { type: "string" },
+        schema:
+          operation.openApiPath === "/errors/{code}"
+            ? { $ref: `${origins.agent}/schemas/error-dictionary.v1.json#/properties/target` }
+            : { type: "string" },
       })),
       ...(operation.openApiPath === "/p/{id}/claims/{target}"
         ? [

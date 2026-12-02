@@ -72,7 +72,6 @@ function leanCommandText(source: string): string | null {
       if (!blocks.length)
         output.push(source.slice(token.index, tokens.lastIndex).includes("\n") ? "\n" : " ");
     } else if (part.startsWith("--")) {
-      continue;
     } else if (token[1] !== undefined) {
       const end = source.indexOf(`"${token[1]}`, tokens.lastIndex);
       if (end < 0) return null;
@@ -118,17 +117,21 @@ function declaresLeanConstant(source: string, declaration: string): boolean {
   for (const [, modifiers, block, command, name] of commands.matchAll(headers)) {
     const visibility = modifiers?.trim().split(/\s+/);
     const inherited = scopes.at(-1)?.isPrivate ?? modulePrivate;
-    const isPrivate = visibility?.includes("private") || (inherited && !visibility?.includes("public"));
+    const isPrivate =
+      visibility?.includes("private") || (inherited && !visibility?.includes("public"));
     if (block === "module") modulePrivate = true;
     else if (block === "end") scopes.pop();
     else if (block === "section" || block === "mutual") scopes.push({ name: "", isPrivate });
-    else if (command === "namespace" && name) scopes.push({ name: leanNameComponents(name), isPrivate });
+    else if (command === "namespace" && name)
+      scopes.push({ name: leanNameComponents(name), isPrivate });
     else if (name && !isPrivate) {
       // The dot before an explicit .{u} universe binder is not part of the name.
       const local = name.replace(/\.$/, "");
       const qualified = local.startsWith("_root_.")
         ? leanNameComponents(local.slice(7))
-        : [...scopes.map((scope) => scope.name).filter(Boolean), leanNameComponents(local)].join(".");
+        : [...scopes.map((scope) => scope.name).filter(Boolean), leanNameComponents(local)].join(
+            ".",
+          );
       if (qualified === declaration) return true;
     }
   }

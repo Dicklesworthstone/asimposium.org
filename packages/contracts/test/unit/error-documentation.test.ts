@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import problemSchema from "../../generated/problem.schema.json" with { type: "json" };
+import { ERROR_DEFINITIONS } from "../../src/error-dictionary.ts";
+import { errorDictionary, errorDocumentation } from "../../src/error-documentation.ts";
 import {
   CONTRACT_PROBLEM_CODES,
   ContractProblemSchema,
   OPAQUE_PROBLEM_CODES,
   PROBLEM_TYPE_PREFIX,
 } from "../../src/problem.ts";
-import { errorDictionary, errorDocumentation } from "../../src/error-documentation.ts";
 import { ScreeningPromotionDeniedResponseSchema } from "../../src/screening.ts";
-import { ERROR_DEFINITIONS } from "../../src/error-dictionary.ts";
 
 describe("public refusal references", () => {
   test("the index exactly covers the canonical public vocabulary without duplicates", () => {
@@ -38,7 +38,9 @@ describe("public refusal references", () => {
     });
     expect(reference.specimen?.detail).toBe(specimen.detail);
     expect(reference.specimen_notice).toContain("not the response to your request");
-    expect(reference.recovery_guidance).toContain("unchanged request with its original Idempotency-Key");
+    expect(reference.recovery_guidance).toContain(
+      "unchanged request with its original Idempotency-Key",
+    );
     expect(reference.recovery_guidance).toContain("new key for a corrected payload");
   });
 
@@ -56,7 +58,14 @@ describe("public refusal references", () => {
   });
 
   test("unknown names and prototype keys are not aliases for registered codes", () => {
-    for (const code of ["", "missing_falsifier", "MISSING_FALSIFIER.json", "__proto__", "constructor", "NOT_A_PUBLIC_CODE"]) {
+    for (const code of [
+      "",
+      "missing_falsifier",
+      "MISSING_FALSIFIER.json",
+      "__proto__",
+      "constructor",
+      "NOT_A_PUBLIC_CODE",
+    ]) {
       expect(errorDocumentation(code)).toBeUndefined();
     }
   });

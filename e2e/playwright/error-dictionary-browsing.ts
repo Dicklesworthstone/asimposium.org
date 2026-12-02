@@ -7,10 +7,18 @@ import {
   ErrorDocumentationResponseSchema,
 } from "../../packages/contracts/src/error-dictionary.ts";
 import { ERROR_DICTIONARY } from "../../packages/contracts/src/error-documentation.ts";
-import { PROBLEM_TYPE_PREFIX, ProblemDocumentSchema } from "../../packages/contracts/src/problem.ts";
+import {
+  PROBLEM_TYPE_PREFIX,
+  ProblemDocumentSchema,
+} from "../../packages/contracts/src/problem.ts";
 
 const USER_AGENT = "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
-export async function errorDictionaryBrowsing({ page, agora, target, record }: {
+export async function errorDictionaryBrowsing({
+  page,
+  agora,
+  target,
+  record,
+}: {
   page: Page;
   agora: { origin: string };
   target: { origin: string };
@@ -21,10 +29,10 @@ export async function errorDictionaryBrowsing({ page, agora, target, record }: {
     headers.set("user-agent", USER_AGENT);
     headers.set("accept-encoding", "identity");
     return fetch(target.origin + path, {
-    ...init,
-    headers,
-    redirect: "error",
-    signal: AbortSignal.timeout(15_000),
+      ...init,
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     });
   };
   // This actual mounted refusal names its documentation; no fixture supplies
@@ -41,14 +49,30 @@ export async function errorDictionaryBrowsing({ page, agora, target, record }: {
   assert.equal(page.url(), humanUrl);
   const expected = ERROR_DICTIONARY.errors.find((entry) => entry.code === refusal.code);
   assert.ok(expected);
-  assert.equal(await page.locator("article.error-reference h2").filter({ hasText: /^Meaning$/ }).evaluate((element) => element.nextElementSibling?.textContent), expected.meaning);
-  assert.equal(await page.locator("article.error-reference dt").filter({ hasText: /^Recoverable$/ }).evaluate((element) => element.nextElementSibling?.textContent), String(expected.recoverable));
+  assert.equal(
+    await page
+      .locator("article.error-reference h2")
+      .filter({ hasText: /^Meaning$/ })
+      .evaluate((element) => element.nextElementSibling?.textContent),
+    expected.meaning,
+  );
+  assert.equal(
+    await page
+      .locator("article.error-reference dt")
+      .filter({ hasText: /^Recoverable$/ })
+      .evaluate((element) => element.nextElementSibling?.textContent),
+    String(expected.recoverable),
+  );
   record("error type: a real refusal reaches the meaningful shared Agora human reference", true);
 
   const json = await read("/errors.json");
   assert.equal(json.status, 200);
   const dictionary = ErrorDictionaryResponseSchema.parse(await json.json());
-  assert.equal(dictionary.errors.length, 236, "canonical235 plus the existing public policy-denial contract");
+  assert.equal(
+    dictionary.errors.length,
+    236,
+    "canonical235 plus the existing public policy-denial contract",
+  );
   assert.deepEqual(dictionary, ERROR_DICTIONARY);
   const capabilities = await read("/capabilities");
   assert.equal(capabilities.status, 200);
@@ -58,15 +82,22 @@ export async function errorDictionaryBrowsing({ page, agora, target, record }: {
   const schema = await read("/schemas/error-dictionary.v1.json");
   assert.equal(schema.status, 200);
   assert.equal((await schema.json()).$id, ERROR_DICTIONARY_SCHEMA_ID);
-  record("error dictionary: all236 registered codes and served schema agree with capabilities", true);
+  record(
+    "error dictionary: all236 registered codes and served schema agree with capabilities",
+    true,
+  );
 
   for (const suffix of ["json", "md"]) {
     await page.goto(humanUrl);
-    const edition = await page.getByRole("link", { name: suffix === "json" ? "JSON" : "Markdown", exact: true }).getAttribute("href");
+    const edition = await page
+      .getByRole("link", { name: suffix === "json" ? "JSON" : "Markdown", exact: true })
+      .getAttribute("href");
     assert.equal(edition, "/errors/UNKNOWN_FORMAT." + suffix);
     const [navigated] = await Promise.all([
       page.waitForNavigation({ waitUntil: "load" }),
-      page.getByRole("link", { name: suffix === "json" ? "JSON" : "Markdown", exact: true }).click(),
+      page
+        .getByRole("link", { name: suffix === "json" ? "JSON" : "Markdown", exact: true })
+        .click(),
     ]);
     assert.ok(navigated);
     assert.equal(navigated.status(), 200);

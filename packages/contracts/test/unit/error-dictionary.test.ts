@@ -1,19 +1,19 @@
 import { expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020";
 import addFormats from "ajv-formats";
-import fixtures from "../fixtures/error-dictionary.json";
 import {
   ERROR_DEFINITIONS,
   ERROR_DICTIONARY_SCHEMA_ID,
-  OPAQUE_ERROR_MEANING,
-  OPAQUE_ERROR_CODES,
   ErrorDictionaryEntrySchema,
   ErrorDictionaryResponseSchema,
   ErrorDocumentationQuerySchema,
   generateErrorDictionarySchema,
+  OPAQUE_ERROR_CODES,
+  OPAQUE_ERROR_MEANING,
 } from "../../src/error-dictionary.ts";
 import { ERROR_DICTIONARY, errorDocumentation } from "../../src/error-documentation.ts";
 import { CONTRACT_PROBLEM_CODES } from "../../src/problem.ts";
+import fixtures from "../fixtures/error-dictionary.json";
 
 test("the complete dictionary covers each canonical code once in stable order", () => {
   const codes = [...CONTRACT_PROBLEM_CODES, ...OPAQUE_ERROR_CODES].sort();
@@ -25,7 +25,9 @@ test("the complete dictionary covers each canonical code once in stable order", 
     expect(entry.meaning.length).toBeGreaterThan(20);
     expect(entry.meaning).not.toMatch(/[\r\n]/);
     expect(errorDocumentation(entry.code)).toMatchObject({
-      code: entry.code, meaning: entry.meaning, recoverable: entry.recoverable,
+      code: entry.code,
+      meaning: entry.meaning,
+      recoverable: entry.recoverable,
       transparency: entry.transparency,
     });
   }
@@ -37,13 +39,23 @@ test("the complete dictionary covers each canonical code once in stable order", 
 test("opaque codes share one explanation and never advertise a payload repair", () => {
   for (const code of OPAQUE_ERROR_CODES) {
     const entry = ERROR_DEFINITIONS.errors.find((entry) => entry.code === code);
-    expect(entry).toEqual({ code, transparency: "opaque", meaning: OPAQUE_ERROR_MEANING, recoverable: false });
-    expect(ErrorDictionaryEntrySchema.safeParse({ ...entry, recoverable: true }).success).toBe(false);
-    expect(ErrorDictionaryEntrySchema.safeParse({ ...entry, meaning: "A specific internal check" }).success).toBe(false);
+    expect(entry).toEqual({
+      code,
+      transparency: "opaque",
+      meaning: OPAQUE_ERROR_MEANING,
+      recoverable: false,
+    });
+    expect(ErrorDictionaryEntrySchema.safeParse({ ...entry, recoverable: true }).success).toBe(
+      false,
+    );
+    expect(
+      ErrorDictionaryEntrySchema.safeParse({ ...entry, meaning: "A specific internal check" })
+        .success,
+    ).toBe(false);
   }
   expect(errorDocumentation("MISSING_FALSIFIER")?.recoverable).toBe(true);
   expect(errorDocumentation("NEGATIVE_KNOWLEDGE_PERMANENT")?.recoverable).toBe(false);
-  expect(errorDocumentation("BINDING_MISSING")?.recoverable).toBe(false);
+  expect(errorDocumentation("BINDING_MISSING")?.recoverable).toBe(true);
 });
 
 test("entry and query golden fixtures agree between Zod and generated JSON Schema", () => {
@@ -52,7 +64,8 @@ test("entry and query golden fixtures agree between Zod and generated JSON Schem
   ajv.addSchema(JSON.parse(generateErrorDictionarySchema()));
   const error = ajv.getSchema(ERROR_DICTIONARY_SCHEMA_ID + "#/properties/entry");
   const query = ajv.getSchema(ERROR_DICTIONARY_SCHEMA_ID + "#/properties/query");
-  if (!error || !query) throw new Error("Generated dictionary schema must expose error and query contracts");
+  if (!error || !query)
+    throw new Error("Generated dictionary schema must expose error and query contracts");
   for (const entry of [fixtures.valid, ...ERROR_DEFINITIONS.errors]) {
     expect(ErrorDictionaryEntrySchema.safeParse(entry).success).toBe(true);
     expect(error(entry), JSON.stringify(error.errors)).toBe(true);

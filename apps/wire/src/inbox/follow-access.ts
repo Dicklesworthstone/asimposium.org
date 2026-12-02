@@ -1,8 +1,8 @@
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { VISIBLE_CITATION_REUSE_NOTICE_SQL } from "./citation-reuse-notices.ts";
 import { VISIBLE_CLAIM_NOTICE_SQL } from "./claim-notices.ts";
-import { statementNoticeSourceSql } from "./ledger-notice-sources.ts";
 import { VISIBLE_HYPOTHESIS_NOTICE_SQL } from "./hypothesis-notices.ts";
+import { statementNoticeSourceSql } from "./ledger-notice-sources.ts";
 import { VISIBLE_QUESTION_ANSWER_NOTICE_SQL } from "./question-notices.ts";
 
 // Match public problem and sponsor-follow readers. An object-ID control and

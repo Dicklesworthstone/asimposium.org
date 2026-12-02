@@ -28,7 +28,9 @@ describe("public refusal reference HTTP faces", () => {
     const html = await request("/errors/MISSING_FALSIFIER", { headers: { accept: "text/html" } });
     expect(html.headers.get("content-type")).toContain("text/html");
     expect(await html.text()).toContain("Published specimen");
-    const json = await request("/errors/MISSING_FALSIFIER.json", { headers: { accept: "text/html" } });
+    const json = await request("/errors/MISSING_FALSIFIER.json", {
+      headers: { accept: "text/html" },
+    });
     expect(json.headers.get("content-type")).toContain("application/json");
     expect(await json.json()).toEqual(document);
   });
@@ -46,14 +48,17 @@ describe("public refusal reference HTTP faces", () => {
     for (const tag of [etag, `W/${etag}`, `"unrelated", W/${etag}`, "*"]) {
       for (const method of ["GET", "HEAD"]) {
         const response = await request("/errors/MISSING_FALSIFIER.json", {
-          method, headers: { "if-none-match": tag },
+          method,
+          headers: { "if-none-match": tag },
         });
         expect(response.status).toBe(304);
         expect(response.headers.get("etag")).toBe(etag);
         expect(await response.text()).toBe("");
       }
     }
-    const markdown = await request("/errors/MISSING_FALSIFIER.md", { headers: { "if-none-match": etag } });
+    const markdown = await request("/errors/MISSING_FALSIFIER.md", {
+      headers: { "if-none-match": etag },
+    });
     expect(markdown.status).toBe(200);
     expect(markdown.headers.get("etag")).not.toBe(etag);
   });

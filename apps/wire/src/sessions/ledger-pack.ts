@@ -56,8 +56,8 @@ import {
   type ScientificRow,
 } from "../ledger/scientific-disposition";
 import { MOVE_MEMBERSHIP_SQL } from "../mega-commands/live-provider.ts";
-import { loadDeadEndRetryMove } from "../mega-commands/retry-moves-service.ts";
 import { type RetryMoveSource, withRetryMove } from "../mega-commands/retry-moves.ts";
+import { loadDeadEndRetryMove } from "../mega-commands/retry-moves-service.ts";
 import {
   publicationScreeningNotice,
   readPublicationNotices,

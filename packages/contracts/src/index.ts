@@ -477,6 +477,34 @@ export {
   stoaRebindUrl,
 } from "./enrollment.ts";
 export {
+  ERROR_DEFINITIONS,
+  ERROR_DICTIONARY_SCHEMA_ID,
+  ERROR_RECOVERY_GUIDANCE,
+  ERROR_REFERENCE_SCOPE,
+  ERROR_SPECIMEN_NOTICE,
+  ErrorDefinitionsSchema,
+  ErrorDictionaryContractsSchema,
+  type ErrorDictionaryEntry,
+  ErrorDictionaryEntrySchema,
+  type ErrorDictionaryResponse,
+  ErrorDictionaryResponseSchema,
+  ErrorDocumentationQuerySchema,
+  type ErrorDocumentationResponse,
+  ErrorDocumentationResponseSchema,
+  ErrorDocumentationTargetSchema,
+  generateErrorDictionarySchema,
+  OPAQUE_ERROR_CODES,
+  OPAQUE_ERROR_MEANING,
+} from "./error-dictionary.ts";
+export {
+  ERROR_DICTIONARY,
+  type ErrorDictionary,
+  type ErrorDocumentation,
+  type ErrorDocumentationCode,
+  errorDictionary,
+  errorDocumentation,
+} from "./error-documentation.ts";
+export {
   FELLOW_NEGATIVE_HISTORY_PAGE_SIZE,
   type FellowCalibrationRecord,
   FellowCalibrationRecordSchema,
@@ -836,34 +864,6 @@ export {
   type StaleRouteState,
   StaleRouteStateSchema,
 } from "./problem.ts";
-export {
-  ERROR_DEFINITIONS,
-  ERROR_DICTIONARY_SCHEMA_ID,
-  ERROR_RECOVERY_GUIDANCE,
-  ERROR_REFERENCE_SCOPE,
-  ERROR_SPECIMEN_NOTICE,
-  OPAQUE_ERROR_CODES,
-  OPAQUE_ERROR_MEANING,
-  ErrorDictionaryContractsSchema,
-  type ErrorDictionaryEntry,
-  ErrorDictionaryEntrySchema,
-  type ErrorDictionaryResponse,
-  ErrorDictionaryResponseSchema,
-  ErrorDocumentationQuerySchema,
-  type ErrorDocumentationResponse,
-  ErrorDocumentationResponseSchema,
-  ErrorDocumentationTargetSchema,
-  ErrorDefinitionsSchema,
-  generateErrorDictionarySchema,
-} from "./error-dictionary.ts";
-export {
-  ERROR_DICTIONARY,
-  errorDictionary,
-  errorDocumentation,
-  type ErrorDictionary,
-  type ErrorDocumentation,
-  type ErrorDocumentationCode,
-} from "./error-documentation.ts";
 export {
   PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS,
   PROBLEM_HIDE_AUTH_WINDOW_SECONDS,

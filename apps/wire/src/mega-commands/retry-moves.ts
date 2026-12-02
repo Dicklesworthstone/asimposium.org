@@ -67,7 +67,11 @@ export function retryMoveFor(
         additional_reads: [
           ...[item.publication, item.firing].map(({ seq }) => ({
             method: "GET",
-            path: eventTailPath(item.problem_id, "json", { since: seq - 1, limit: 1, through: seq }),
+            path: eventTailPath(item.problem_id, "json", {
+              since: seq - 1,
+              limit: 1,
+              through: seq,
+            }),
           })),
           {
             method: "GET",

@@ -105,9 +105,11 @@ export async function executeSearch(
   const pinnedClaim =
     exactTarget?.kind === "claim" &&
     (exactTarget.version !== undefined || exactTarget.through !== undefined);
-  const pinnedPublication = pinnedClaim || exactTarget?.kind === "statement" || exactTarget?.kind === "event";
+  const pinnedPublication =
+    pinnedClaim || exactTarget?.kind === "statement" || exactTarget?.kind === "event";
   // A version or ledger snapshot selects one publication and has no next page.
-  if (pinnedPublication && request.cursor !== undefined) throw new SearchContinuationError("invalid");
+  if (pinnedPublication && request.cursor !== undefined)
+    throw new SearchContinuationError("invalid");
 
   // Scope lexical lag to discoverable current claims. Exact references don't
   // depend on indexing, so their lookup can run alongside these reads.
@@ -166,8 +168,14 @@ export async function executeSearch(
         try {
           const result = await readPublicEventTail(db, problemId, query);
           const entry = result?.page.events[0];
-          if (!result || result.unlisted || entry?.seq !== sequence ||
-              entry.body_omitted !== "separate_object_face" || !entry.event) return found;
+          if (
+            !result ||
+            result.unlisted ||
+            entry?.seq !== sequence ||
+            entry.body_omitted !== "separate_object_face" ||
+            !entry.event
+          )
+            return found;
           const event = entry.event;
           found.push({
             kind: "event",
@@ -179,10 +187,13 @@ export async function executeSearch(
             read_url: eventTailPath(problemId, "md", query),
             match_type: "exact_reference",
             score_explanation: "exact_ledger_event",
-            ...(event.screening_notice === undefined ? {} : { screening_notice: event.screening_notice }),
+            ...(event.screening_notice === undefined
+              ? {}
+              : { screening_notice: event.screening_notice }),
           });
         } catch (error) {
-          if (!(error instanceof EventTailReadError) || error.code !== "CURSOR_INVALID") throw error;
+          if (!(error instanceof EventTailReadError) || error.code !== "CURSOR_INVALID")
+            throw error;
         }
       }
       if (exactTarget.kind === "statement") {
@@ -203,7 +214,9 @@ export async function executeSearch(
             snippet: `S@${version} · ${statement.statement}`.slice(0, SEARCH_SNIPPET_MAX_LENGTH),
             match_type: "exact_reference",
             score_explanation: "exact_statement_version",
-            ...(statement.screening_notice === undefined ? {} : { screening_notice: statement.screening_notice }),
+            ...(statement.screening_notice === undefined
+              ? {}
+              : { screening_notice: statement.screening_notice }),
           });
         } catch (error) {
           if (!(error instanceof StatementReadError) || error.code === "unavailable") throw error;
@@ -519,7 +532,8 @@ export async function executeSearch(
   let explanation: string | undefined;
   if (items.length === 0) {
     if (filterKind === "event" && locatorTarget?.kind !== "event") {
-      explanation = "Use a problem-scoped event citation such as P-EXAMPLE#41, or paste its exact event link.";
+      explanation =
+        "Use a problem-scoped event citation such as P-EXAMPLE#41, or paste its exact event link.";
     } else if (locatorTarget && !matchedExact) {
       explanation = "exact_reference_not_found";
       nextActions.unshift({

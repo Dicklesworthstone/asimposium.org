@@ -1943,11 +1943,7 @@ await runLocalWorkerJourney(async (context) => {
   const unlistedPublicMoves = await call(`/p/${unlistedRetryProblem}/moves.json`);
   assert.deepEqual(unlistedRetryMoves(unlistedPublicMoves), []);
   assert.ok(!JSON.stringify(await call("/moves.json")).includes(unlistedRetryProblem));
-  const unlistedOutsider = await call(
-    `/v1/p/${unlistedRetryProblem}/next`,
-    undefined,
-    reviewerB,
-  );
+  const unlistedOutsider = await call(`/v1/p/${unlistedRetryProblem}/next`, undefined, reviewerB);
   assert.deepEqual(unlistedRetryMoves(unlistedOutsider), []);
 
   const unlistedInvestigator = await enroll("unlisted-retry-investigator", sponsorB);
@@ -1957,9 +1953,7 @@ await runLocalWorkerJourney(async (context) => {
     unlistedInvestigator,
     201,
   );
-  const unlistedMember = await env.DB.prepare(
-    "SELECT fellow_id FROM sessions WHERE session_id = ?",
-  )
+  const unlistedMember = await env.DB.prepare("SELECT fellow_id FROM sessions WHERE session_id = ?")
     .bind(unlistedInvestigation.session_id)
     .first();
   assert.ok(unlistedMember);

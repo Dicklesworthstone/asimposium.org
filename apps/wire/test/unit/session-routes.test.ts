@@ -16865,7 +16865,9 @@ describe("committed promotion outbox nudge", () => {
       open_workshop_count: 200,
     });
     expect(
-      await f.db.prepare("SELECT COUNT(*) AS n FROM workshop_objects WHERE state='open'").first<{ n: number }>(),
+      await f.db
+        .prepare("SELECT COUNT(*) AS n FROM workshop_objects WHERE state='open'")
+        .first<{ n: number }>(),
     ).toEqual({ n: 200 });
     // A prior writer or an explicit keep can leave 201 open, including scratch.
     // A new create may never silently carry that excess forward.
@@ -16899,7 +16901,9 @@ describe("committed promotion outbox nudge", () => {
     const resumed = await post(path, "cap-resume", next);
     expect(resumed.status).toBe(201);
     expect(
-      await f.db.prepare("SELECT COUNT(*) AS n FROM workshop_objects WHERE state='open'").first<{ n: number }>(),
+      await f.db
+        .prepare("SELECT COUNT(*) AS n FROM workshop_objects WHERE state='open'")
+        .first<{ n: number }>(),
     ).toEqual({ n: 200 });
     expect((await f.db.prepare("SELECT * FROM public_cursor").all()).results).toEqual(
       publicBefore.results,

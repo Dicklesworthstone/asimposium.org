@@ -75,8 +75,12 @@ describe("neutral integrity notice faces", () => {
       expect(text).toContain("C-12@4");
       expect(text).not.toContain("confirmed misconduct");
     }
-    expect(renderIntegrityNoticesMarkdown(face)).toContain("/p/P-INTEGRITY/events.md?since=51&limit=1&through=52)");
-    expect(renderIntegrityNoticesHtml(face)).toContain('/p/P-INTEGRITY/events.md?since=51&amp;limit=1&amp;through=52"');
+    expect(renderIntegrityNoticesMarkdown(face)).toContain(
+      "/p/P-INTEGRITY/events.md?since=51&limit=1&through=52)",
+    );
+    expect(renderIntegrityNoticesHtml(face)).toContain(
+      '/p/P-INTEGRITY/events.md?since=51&amp;limit=1&amp;through=52"',
+    );
   });
 
   test("withheld empty pages retain their continuation", () => {

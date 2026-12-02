@@ -1,5 +1,5 @@
-import type { SearchKindFilter } from "./search.ts";
 import type { AreaSlug, ProblemStatus } from "./problem-taxonomy.ts";
+import type { SearchKindFilter } from "./search.ts";
 
 /** Bounded, read-only continuation; tokens confer no access to any resource. */
 export const SEARCH_WINDOW_MAX = 500;

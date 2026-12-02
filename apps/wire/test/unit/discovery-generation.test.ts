@@ -40,7 +40,6 @@ function sampleFor(honoPath: string): string {
   return honoPath.replace(/:([A-Za-z0-9_]+)(\{[^}]*\})?/gu, (_all, name) => {
     if (name === "code") return "MISSING_FALSIFIER";
     if (name === "enrollmentId") return "/join/ASIMP-EN-PROBE".slice(6);
-    if (name === "code") return "MISSING_FALSIFIER";
     if (name === "problemId" || name === "problem") return "P-4DSP";
     if (name === "uploadId") return `AU-${"a".repeat(32)}`;
     if (name === "partNumber") return "1";
@@ -210,11 +209,18 @@ describe("discovery generators (W1.6)", () => {
     const doc = JSON.parse(generateOpenApiDocument());
     const path = "/p/{id}/statements/compare";
     const op = doc.paths[path + ".json"].get;
-    expect(op.parameters.filter((p: { in: string }) => p.in === "query").map(
-      (p: { name: string; required: boolean }) => [p.name, p.required],
-    )).toEqual([["from", true], ["to", true], ["through", false]]);
-    expect(op.responses[200].content["application/json"].schema.$ref)
-      .toBe(DISCOVERY_ORIGINS.agent + "/schemas/statements.v1.json#/properties/comparison");
+    expect(
+      op.parameters
+        .filter((p: { in: string }) => p.in === "query")
+        .map((p: { name: string; required: boolean }) => [p.name, p.required]),
+    ).toEqual([
+      ["from", true],
+      ["to", true],
+      ["through", false],
+    ]);
+    expect(op.responses[200].content["application/json"].schema.$ref).toBe(
+      DISCOVERY_ORIGINS.agent + "/schemas/statements.v1.json#/properties/comparison",
+    );
     expect(doc.paths[path].get.responses[308].headers.Vary.schema.const).toBe("Accept");
     expect(doc.paths[path + ".md"].get.responses[200].content).toHaveProperty("text/markdown");
     expect(doc.paths[path + ".html"].get.responses[200].content).toHaveProperty("text/html");

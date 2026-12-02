@@ -208,10 +208,7 @@ import {
   validateConflictSubstance,
 } from "../ledger/conflicts";
 import { echoServedDeadEnds } from "../ledger/dead-end-served-echo";
-import {
-  prepareDeadEndTriggers,
-  validateDeadEndPreconditions,
-} from "../ledger/dead-ends";
+import { prepareDeadEndTriggers, validateDeadEndPreconditions } from "../ledger/dead-ends";
 import { displayClaimDisposition, reviewStateFromRecordedReviews } from "../ledger/dispositions";
 import { assessEvidenceClass, canDrivePromotion } from "../ledger/evidence-class";
 import { loadFormalRecords } from "../ledger/formal-records-service";

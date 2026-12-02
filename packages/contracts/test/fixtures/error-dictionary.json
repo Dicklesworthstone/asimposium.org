@@ -6,16 +6,58 @@
     "recoverable": true
   },
   "invalid": [
-    { "code": "NOT_A_DECLARED_CODE", "transparency": "contract", "meaning": "Unknown code", "recoverable": true },
+    {
+      "code": "NOT_A_DECLARED_CODE",
+      "transparency": "contract",
+      "meaning": "Unknown code",
+      "recoverable": true
+    },
     { "code": "MISSING_FALSIFIER", "transparency": "contract", "meaning": "", "recoverable": true },
-    { "code": "MISSING_FALSIFIER", "transparency": "contract", "meaning": "   ", "recoverable": true },
-    { "code": "MISSING_FALSIFIER", "transparency": "contract", "meaning": "Multiple\nlines", "recoverable": true },
-    { "code": "WRITE_REFUSED", "transparency": "contract", "meaning": "Do not reclassify opaque codes", "recoverable": true },
-    { "code": "WRITE_REFUSED", "transparency": "opaque", "meaning": "Do not disclose a matched policy reason", "recoverable": false },
-    { "code": "MISSING_FALSIFIER", "transparency": "contract", "meaning": "A known error", "recoverable": "yes" },
-    { "code": "MISSING_FALSIFIER", "transparency": "contract", "meaning": "A known error", "recoverable": true, "trigger": "No extra fields" }
+    {
+      "code": "MISSING_FALSIFIER",
+      "transparency": "contract",
+      "meaning": "   ",
+      "recoverable": true
+    },
+    {
+      "code": "MISSING_FALSIFIER",
+      "transparency": "contract",
+      "meaning": "Multiple\nlines",
+      "recoverable": true
+    },
+    {
+      "code": "WRITE_REFUSED",
+      "transparency": "contract",
+      "meaning": "Do not reclassify opaque codes",
+      "recoverable": true
+    },
+    {
+      "code": "WRITE_REFUSED",
+      "transparency": "opaque",
+      "meaning": "Do not disclose a matched policy reason",
+      "recoverable": false
+    },
+    {
+      "code": "MISSING_FALSIFIER",
+      "transparency": "contract",
+      "meaning": "A known error",
+      "recoverable": "yes"
+    },
+    {
+      "code": "MISSING_FALSIFIER",
+      "transparency": "contract",
+      "meaning": "A known error",
+      "recoverable": true,
+      "trigger": "No extra fields"
+    }
   ],
-  "valid_queries": [{}, { "format": "json" }, { "format": "md" }, { "format": "html" }, { "tracking": "Ignored and never reflected" }],
+  "valid_queries": [
+    {},
+    { "format": "json" },
+    { "format": "md" },
+    { "format": "html" },
+    { "tracking": "Ignored and never reflected" }
+  ],
   "invalid_queries": [{ "format": "toon" }, { "format": "" }, { "format": ["json", "md"] }],
   "query_error_code": "UNKNOWN_FORMAT"
 }

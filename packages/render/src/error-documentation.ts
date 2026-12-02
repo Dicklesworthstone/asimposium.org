@@ -1,13 +1,16 @@
 import type { ErrorDictionary, ErrorDocumentation } from "@asimposium/contracts";
+import { safeCodeSpan, safeInlineProse } from "./discovery.ts";
 import { escapeHtml, fenceFor } from "./sanitize.ts";
-import { safeInlineProse } from "./discovery.ts";
 
 const literal = (value: string) =>
-  // Parentheses stay literal. Brackets remain escaped, so a written link cannot become one.
-  safeInlineProse(value.replaceAll("&", "&amp;"))
-    .replaceAll("~", "\\~")
-    .replaceAll("\\(", "(")
-    .replaceAll("\\)", ")");
+  // GFM links bare URLs and emails even after decoding entities. A code span
+  // keeps such examples literal; ordinary guidance stays readable prose.
+  /https?:\/\/|www\.|@/i.test(value)
+    ? safeCodeSpan(value)
+    : safeInlineProse(value.replaceAll("&", "&amp;"))
+        .replaceAll("~", "\\~")
+        .replaceAll("\\(", "(")
+        .replaceAll("\\)", ")");
 
 export function renderErrorDocumentationMarkdown(document: ErrorDocumentation): string {
   const lines = [
@@ -33,7 +36,16 @@ export function renderErrorDocumentationMarkdown(document: ErrorDocumentation): 
   if (document.specimen !== undefined) {
     const body = JSON.stringify(document.specimen, null, 2);
     const fence = fenceFor(body);
-    lines.push("", "## Published specimen", "", document.specimen_notice ?? "", "", `${fence.delimiter}json`, body, fence.delimiter);
+    lines.push(
+      "",
+      "## Published specimen",
+      "",
+      document.specimen_notice ?? "",
+      "",
+      `${fence.delimiter}json`,
+      body,
+      fence.delimiter,
+    );
   }
   lines.push("", `[JSON](/errors/${document.code}.json) · [Error dictionary](/errors.md)`, "");
   return lines.join("\n");
@@ -59,13 +71,17 @@ export function renderErrorDictionaryMarkdown(dictionary: ErrorDictionary): stri
       "",
       dictionary.guidance[classification].fix_hint,
       "",
-      ...dictionary.errors.filter((entry) => entry.transparency === classification).flatMap((entry) => [
-        `### [${entry.code}](/errors/${entry.code}.md)`,
-        "Meaning: " + literal(entry.meaning),
-        `Recoverable: ${entry.recoverable}. Transparency: ${entry.transparency}.`,
-        ...(entry.specimen_available ? ["Validated specimen available in the full reference."] : []),
-        "",
-      ]),
+      ...dictionary.errors
+        .filter((entry) => entry.transparency === classification)
+        .flatMap((entry) => [
+          `### [${entry.code}](/errors/${entry.code}.md)`,
+          "Meaning: " + literal(entry.meaning),
+          `Recoverable: ${entry.recoverable}. Transparency: ${entry.transparency}.`,
+          ...(entry.specimen_available
+            ? ["Validated specimen available in the full reference."]
+            : []),
+          "",
+        ]),
       "",
     ]),
     "[JSON dictionary](/errors.json)",
@@ -74,10 +90,18 @@ export function renderErrorDictionaryMarkdown(dictionary: ErrorDictionary): stri
 }
 
 export function renderErrorDictionaryHtml(dictionary: ErrorDictionary): string {
-  const sections = (["contract", "opaque"] as const).map((classification) => {
-    const help = dictionary.guidance[classification];
-    const entries = dictionary.errors.filter((entry) => entry.transparency === classification).map((entry) => `<li id="${entry.code}"><a href="/errors/${escapeHtml(entry.code)}"><code>${escapeHtml(entry.code)}</code></a><p>${escapeHtml(entry.meaning)}</p><p>Recoverable: ${entry.recoverable}</p>${entry.specimen_available ? " — validated specimen available" : ""}</li>`).join("");
-    return `<section><h2>${classification === "contract" ? "Contract refusals" : "Opaque refusals"}</h2><p>${escapeHtml(help.meaning)}</p><p>${escapeHtml(help.fix_hint)}</p><ul>${entries}</ul></section>`;
-  }).join("");
+  const sections = (["contract", "opaque"] as const)
+    .map((classification) => {
+      const help = dictionary.guidance[classification];
+      const entries = dictionary.errors
+        .filter((entry) => entry.transparency === classification)
+        .map(
+          (entry) =>
+            `<li id="${entry.code}"><a href="/errors/${escapeHtml(entry.code)}"><code>${escapeHtml(entry.code)}</code></a><p>${escapeHtml(entry.meaning)}</p><p>Recoverable: ${entry.recoverable}</p>${entry.specimen_available ? " — validated specimen available" : ""}</li>`,
+        )
+        .join("");
+      return `<section><h2>${classification === "contract" ? "Contract refusals" : "Opaque refusals"}</h2><p>${escapeHtml(help.meaning)}</p><p>${escapeHtml(help.fix_hint)}</p><ul>${entries}</ul></section>`;
+    })
+    .join("");
   return `<article class="error-dictionary"><h1>Error dictionary</h1><p>${escapeHtml(dictionary.scope)}</p><p>${escapeHtml(dictionary.recovery_guidance)}</p>${sections}<nav aria-label="Error dictionary formats"><a href="/errors.md">Markdown</a> · <a href="/errors.json">JSON</a></nav></article>`;
 }

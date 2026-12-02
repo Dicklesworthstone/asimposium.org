@@ -20,7 +20,13 @@ test("human and markdown references preserve the contract projection and specime
   const html = renderErrorDocumentationHtml(document);
   const markdown = renderErrorDocumentationMarkdown(document);
   const parsed = text(unified().use(remarkParse).use(remarkGfm).parse(markdown));
-  for (const value of [document.code, document.meaning, document.fix_hint, document.recovery_guidance, document.specimen_notice!]) {
+  for (const value of [
+    document.code,
+    document.meaning,
+    document.fix_hint,
+    document.recovery_guidance,
+    document.specimen_notice!,
+  ]) {
     expect(html).toContain(escapeHtml(value));
     expect(parsed).toContain(value);
   }
@@ -30,6 +36,7 @@ test("human and markdown references preserve the contract projection and specime
 
 test("HTML escapes scientific specimen content and teaching strings", () => {
   const document = errorDocumentation("MISSING_FALSIFIER")!;
+  if (document.transparency !== "contract") throw new Error("Expected teaching reference fixture");
   const injected = { ...document, meaning: '<script>alert("x")</script>' };
   const html = renderErrorDocumentationHtml(injected);
   expect(html).not.toContain("<script>");
