@@ -857,6 +857,9 @@ export const DISCLOSED_OPERATIONS: readonly DisclosedOperation[] = [
 export function generateCapabilitiesDocument(origin: string, readiness: ReadinessStatus) {
   return {
     version: DISCOVERY_VERSION,
+    // The values asimp-protocol-version accepts. Clients (asimp doctor) judge
+    // compatibility from this list before sending a versioned request.
+    supported_protocol_versions: [...SUPPORTED_PROTOCOL_VERSIONS],
     origin,
     readiness,
     operations: DISCLOSED_OPERATIONS.map((op) => {
@@ -1140,7 +1143,7 @@ function responseFor(
         content: openApiPath.endsWith(".json")
           ? {
               "application/json": {
-                schema: { $ref: origins.agent + "/schemas/research-projects.v1.json" },
+                schema: { $ref: `${origins.agent}/schemas/research-projects.v1.json` },
               },
             }
           : { "text/markdown": { schema: { type: "string" } } },

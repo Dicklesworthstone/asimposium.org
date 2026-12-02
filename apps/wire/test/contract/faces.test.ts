@@ -688,6 +688,7 @@ describe("face wire format", () => {
       "readiness",
       "schema_guidance",
       "sponsor_surface",
+      "supported_protocol_versions",
       "version",
     ]);
     expect(ReadinessStatusSchema.parse(served.readiness)).toMatchObject({ status: "unavailable" });
