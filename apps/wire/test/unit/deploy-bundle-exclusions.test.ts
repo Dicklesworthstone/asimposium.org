@@ -39,7 +39,7 @@ test("the deployable Worker bundle excludes the contract fixture moves provider"
     expect(bundle.length).toBeGreaterThan(1_000_000);
     // Booleans, not toContain: a failure must not print a 3 MB bundle.
     expect(bundle.includes("TruthfulProductionMovesProvider")).toBe(true);
-    expect(bundle.includes("ledger-needs-v5")).toBe(true);
+    expect(bundle.includes("ledger-needs-v6")).toBe(true);
     expect(bundle.includes("KraterOutboxDrainer")).toBe(true);
     expect(bundle.includes("HeraldRoom")).toBe(true);
 
