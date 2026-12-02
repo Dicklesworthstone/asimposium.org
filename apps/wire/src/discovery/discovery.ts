@@ -326,6 +326,10 @@ const PUBLIC_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /": "Agent handbook bundle.",
   "GET /AGENTS.md": "Agent handbook under the usual discovery name.",
   "GET /capabilities": "In-band capability census for this deployment.",
+  "GET /errors": "Registered refusal reference index (Markdown by default).",
+  "GET /errors.json": "Registered refusal reference index and shared recovery guidance (JSON).",
+  "GET /errors.md": "Registered refusal reference index and shared recovery guidance (Markdown).",
+  "GET /errors/:code": "Public reference for a registered refusal code; accepts .md and .json suffixes.",
   "GET /.well-known/asimposium.json": "Origins, formats, protocol digests, and auth pointers.",
   "GET /openapi.json": "OpenAPI 3.1 projection of the disclosed mounted surface.",
   "GET /schemas/index.json": "Index of every JSON Schema this Worker actually serves.",
@@ -867,7 +871,7 @@ export function generateCapabilitiesDocument(origin: string, readiness: Readines
     sponsor_surface: "signed service envelope only; minted in the Agora console",
     schema_guidance:
       "To form a write, follow operations[].request_schema. Most point to small schema slices; a JSON fragment selects a named schema in its document. /schemas/index.json lists the served documents and slices.",
-    error_dictionary: "https://a.asimposium.org/schemas/problem.v1.json",
+    error_dictionary: `${origin}/errors.json`,
     not_yet: [
       "complete rate-limit budget coverage across every write class",
       "measured platform statistics",

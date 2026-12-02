@@ -1,5 +1,9 @@
 import {
   AreaSlugSchema,
+  errorDictionary,
+  errorDocumentation,
+  type ErrorDictionary,
+  type ErrorDocumentation,
   FellowCardQuerySchema,
   HonorsQuerySchema,
   type HonorsResponse,
@@ -10,6 +14,10 @@ import {
   renderAreaDetailMarkdown,
   renderAreasIndexHtmlFragment,
   renderAreasIndexMarkdown,
+  renderErrorDictionaryHtml,
+  renderErrorDictionaryMarkdown,
+  renderErrorDocumentationHtml,
+  renderErrorDocumentationMarkdown,
   renderFellowCardHtmlFragment,
   renderFellowCardMarkdown,
   renderHonorsHtmlFragment,
@@ -90,6 +98,48 @@ function resolveFace(c: Context<{ Bindings: Env }>, forceFace?: FaceType): FaceT
 export function createDiscoveryRoutes(): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
   app.route("/", createReviewQueueRoutes());
+
+  async function handleErrorReference(
+    c: Context<{ Bindings: Env }>,
+    data: ErrorDictionary | ErrorDocumentation,
+    forceFace?: FaceType,
+  ) {
+    const face = resolveFace(c, forceFace);
+    const body = face === "json"
+      ? JSON.stringify(data)
+      : face === "html"
+        ? "code" in data ? renderErrorDocumentationHtml(data) : renderErrorDictionaryHtml(data)
+        : "code" in data ? renderErrorDocumentationMarkdown(data) : renderErrorDictionaryMarkdown(data);
+    const contentType = face === "json" ? "application/json" : face === "html" ? "text/html" : "text/markdown";
+    return serveRepresentation(c, body, `${contentType}; charset=utf-8`, await computeStrongEtag(face, body));
+  }
+
+  app.on(["GET", "HEAD"], "/errors", (c) => handleErrorReference(c, errorDictionary()));
+  app.on(["GET", "HEAD"], "/errors.json", (c) => handleErrorReference(c, errorDictionary(), "json"));
+  app.on(["GET", "HEAD"], "/errors.md", (c) => handleErrorReference(c, errorDictionary(), "markdown"));
+  app.on(["GET", "HEAD"], "/errors/:code", (c) => {
+    let code = c.req.param("code");
+    let face: FaceType | undefined;
+    if (code.endsWith(".json")) {
+      code = code.slice(0, -5);
+      face = "json";
+    } else if (code.endsWith(".md")) {
+      code = code.slice(0, -3);
+      face = "markdown";
+    }
+    const document = errorDocumentation(code);
+    if (document !== undefined) return handleErrorReference(c, document, face);
+    const response = problemDocument({
+      status: 404,
+      code: "ROUTE_NOT_FOUND",
+      title: "Error reference not found",
+      detail: "No reference exists for this code in the public error dictionary.",
+      fixHint: "Consult GET /errors.json for registered public references.",
+    });
+    return c.req.method === "HEAD"
+      ? new Response(null, { status: response.status, headers: response.headers })
+      : response;
+  });
 
   // 1. Areas index (/areas, /areas.json, /areas.md, /areas.html)
   async function handleAreas(c: Context<{ Bindings: Env }>, forceFace?: FaceType) {

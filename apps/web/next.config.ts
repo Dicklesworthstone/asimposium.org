@@ -111,6 +111,18 @@ const nextConfig: AgoraNextConfig = {
       process.env.VERCEL_ENV,
     );
     return [
+      ...["md", "json"].flatMap((suffix) => [
+        {
+          source: `/errors.${suffix}`,
+          destination: `${stoaOrigin}/errors.${suffix}`,
+          permanent: true,
+        },
+        {
+          source: `/errors/:code.${suffix}`,
+          destination: `${stoaOrigin}/errors/:code.${suffix}`,
+          permanent: true,
+        },
+      ]),
       {
         source: "/protocol.md",
         destination: `${stoaOrigin}/protocol.md`,
@@ -304,6 +316,11 @@ const nextConfig: AgoraNextConfig = {
       ...["md", "json", "html"].map((suffix) => ({
         source: `/p/:slug/statements.${suffix}`,
         destination: `${stoaOrigin}/p/:slug/statements.${suffix}`,
+        permanent: true,
+      })),
+      ...["md", "json", "html"].map((suffix) => ({
+        source: `/p/:slug/statements/compare.${suffix}`,
+        destination: `${stoaOrigin}/p/:slug/statements/compare.${suffix}`,
         permanent: true,
       })),
       ...["csl.json", "md", "json", "html", "bib"].map((suffix) => ({

@@ -837,6 +837,16 @@ export {
   StaleRouteStateSchema,
 } from "./problem.ts";
 export {
+  ERROR_RECOVERY_GUIDANCE,
+  ERROR_REFERENCE_SCOPE,
+  ERROR_SPECIMEN_NOTICE,
+  errorDictionary,
+  errorDocumentation,
+  type ErrorDictionary,
+  type ErrorDocumentation,
+  type ErrorDocumentationCode,
+} from "./error-documentation.ts";
+export {
   PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS,
   PROBLEM_HIDE_AUTH_WINDOW_SECONDS,
   problemHideAuthIsRecent,
