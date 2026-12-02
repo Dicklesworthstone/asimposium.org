@@ -21,6 +21,8 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { EnrollmentHelloResponseSchema } from "../../packages/contracts/src/enrollment.ts";
 import { FellowCardResponseSchema } from "../../packages/contracts/src/fellow-card.ts";
+import { ClaimFaceResponseSchema } from "../../packages/contracts/src/ledger.ts";
+import { ClaimIdSchema } from "../../packages/contracts/src/scientific-provenance.ts";
 import {
   PromoteRequestSchema,
   PromoteResponseSchema,
@@ -65,7 +67,7 @@ export function validateStagingAgentOrigin(rawOrigin, options = {}) {
   } catch {
     return { ok: false, exitCode: 64, code: "STAGING_AGENT_BASE_URL_INVALID" };
   }
-  const hostname = parsed.hostname.toLowerCase();
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
   if (FORBIDDEN_PRODUCTION_HOSTS.has(hostname)) {
     return { ok: false, exitCode: 64, code: "STAGING_ORIGIN_PRODUCTION_FORBIDDEN" };
   }
@@ -81,6 +83,9 @@ export function validateStagingAgentOrigin(rawOrigin, options = {}) {
     return { ok: false, exitCode: 64, code: "STAGING_AGENT_BASE_URL_INVALID" };
   }
   const isLoopback = LOOPBACK_HOSTS.has(hostname);
+  if (isLoopback && !allowLoopback) {
+    return { ok: false, exitCode: 64, code: "STAGING_AGENT_BASE_URL_INVALID" };
+  }
   if (parsed.protocol === "https:") {
     return { ok: true, origin: parsed.origin };
   }
@@ -126,7 +131,7 @@ export function parseJoinUrlEntry(line, index, defaults = {}) {
   } catch {
     throw new Error(`GAUNTLET_JOIN_URL_INVALID: line ${index + 1} is not a valid URL`);
   }
-  if (FORBIDDEN_PRODUCTION_HOSTS.has(parsedUrl.hostname.toLowerCase())) {
+  if (FORBIDDEN_PRODUCTION_HOSTS.has(parsedUrl.hostname.toLowerCase().replace(/\.$/, ""))) {
     throw new Error("STAGING_ORIGIN_PRODUCTION_FORBIDDEN");
   }
   const match = /^\/join\/(ASIMP-EN-[A-Za-z0-9_-]+)$/.exec(parsedUrl.pathname);
@@ -552,85 +557,58 @@ export async function fetchAnonymousPublicClaims(
     ...(outerSignal ? [outerSignal] : []),
     AbortSignal.timeout(OBSERVATION_TIMEOUT_MS),
   ]);
-  const url = `${upstreamOrigin}/p/${encodeURIComponent(problemId)}/claims.json`;
-  let data;
-  try {
-    const res = await fetch(url, {
-      method: "GET",
-      signal,
-      headers: { accept: "application/json", "user-agent": USER_AGENT },
-      redirect: "manual",
-    });
-    if (res.status !== 200) return [];
-    data = await res.json();
-  } catch {
-    return [];
-  }
-  const rawList = Array.isArray(data?.claims)
-    ? data.claims
-    : Array.isArray(data?.items)
-      ? data.items
-      : [];
-  // A busy problem's bounded first page need not contain this attempt's claim.
-  // Exact public reads retain attribution checks without confusing an omission with failure.
-  for (const claimId of new Set(receiptClaimIds)) {
-    if (!rawList.some((item) => (item?.claim_id ?? item?.id) === claimId))
-      rawList.push({ claim_id: claimId });
+  let claimIds = receiptClaimIds;
+  // A receipt already names the claims to verify. Do not spend their bounded
+  // observation budget on an unrelated index page or older claim bodies.
+  if (claimIds.length === 0) {
+    try {
+      const res = await fetch(`${upstreamOrigin}/p/${encodeURIComponent(problemId)}/claims.json`, {
+        method: "GET",
+        signal,
+        headers: { accept: "application/json", "user-agent": USER_AGENT },
+        redirect: "manual",
+      });
+      if (res.status !== 200) return [];
+      const data = await res.json();
+      claimIds = Array.isArray(data?.claims) ? data.claims.map((item) => item?.id) : [];
+    } catch {
+      return [];
+    }
   }
   const normalized = [];
-  for (const item of rawList) {
-    const claimId = item?.claim_id ?? item?.id ?? null;
-    let authorFellowId = item?.author_fellow_id ?? item?.author?.fellow_id ?? item?.fellow ?? null;
-    let sessionId = item?.session_id ?? item?.author?.session_id ?? item?.session ?? null;
-    let falsifier = item?.falsifier ?? null;
-    let kind = typeof item?.kind === "string" ? item.kind : "";
-    if (
-      claimId &&
-      (authorFellowId === null || sessionId === null || typeof falsifier !== "string")
-    ) {
-      try {
-        const detailRes = await fetch(
-          `${upstreamOrigin}/p/${encodeURIComponent(problemId)}/claims/${encodeURIComponent(claimId)}.json`,
-          {
-            method: "GET",
-            signal,
-            redirect: "manual",
-            headers: { accept: "application/json", "user-agent": USER_AGENT },
-          },
-        );
-        if (detailRes.status === 200) {
-          const detail = await detailRes.json();
-          // Real Stoa ClaimFaceResponse embeds claim JSON inside items[kind="claim-detail"].body
-          // with keys { fellow, session, falsifier, kind, ... }. Also accept flat test shapes.
-          let claimDetailBody = null;
-          if (Array.isArray(detail?.items)) {
-            const detailItem = detail.items.find((entry) => entry?.kind === "claim-detail");
-            if (detailItem && typeof detailItem.body === "string") {
-              try {
-                claimDetailBody = JSON.parse(detailItem.body);
-              } catch {
-                claimDetailBody = null;
-              }
-            }
-          }
-          const c = claimDetailBody ?? detail?.claim ?? detail;
-          authorFellowId =
-            authorFellowId ?? c?.fellow ?? c?.author_fellow_id ?? c?.author?.fellow_id ?? null;
-          sessionId = sessionId ?? c?.session ?? c?.session_id ?? c?.author?.session_id ?? null;
-          falsifier = falsifier ?? c?.falsifier ?? null;
-          if (!kind && typeof c?.kind === "string") kind = c.kind;
-        }
-      } catch {
-        // Leave unknown fields null so verdict fails closed.
-      }
+  for (const claimId of new Set(claimIds)) {
+    if (!ClaimIdSchema.safeParse(claimId).success) continue;
+    try {
+      const detailRes = await fetch(
+        `${upstreamOrigin}/p/${encodeURIComponent(problemId)}/claims/${encodeURIComponent(claimId)}.json`,
+        {
+          method: "GET",
+          signal,
+          redirect: "manual",
+          headers: { accept: "application/json", "user-agent": USER_AGENT },
+        },
+      );
+      if (detailRes.status !== 200) continue;
+      const parsed = ClaimFaceResponseSchema.safeParse(await detailRes.json());
+      if (!parsed.success) continue;
+      const face = parsed.data;
+      if (face.problem !== problemId || face.claim_state.claim_id !== claimId) continue;
+      const item = face.items.find((entry) => entry.kind === "claim-detail");
+      if (!item) continue;
+      const claim = JSON.parse(item.body);
+      if (claim?.claim_id !== claimId || claim?.version !== face.claim_state.version) continue;
+      if (typeof claim.fellow !== "string" || !claim.fellow.trim()) continue;
+      if (typeof claim.session !== "string" || !claim.session.trim()) continue;
+      normalized.push({
+        claim_id: claimId,
+        author_fellow_id: claim.fellow,
+        session_id: claim.session,
+        has_falsifier: typeof claim.falsifier === "string" && claim.falsifier.trim().length > 0,
+        conjecture_class: CONJECTURE_CLASS.has(claim.kind),
+      });
+    } catch {
+      // Unavailable or malformed public evidence cannot qualify a completion.
     }
-    normalized.push({
-      claim_id: claimId,
-      author_fellow_id: authorFellowId,
-      session_id: sessionId,
-      has_falsifier: typeof falsifier === "string" && falsifier.trim().length > 0,
-      conjecture_class: CONJECTURE_CLASS.has(kind),
-    });
   }
   return normalized;
 }

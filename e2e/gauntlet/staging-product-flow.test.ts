@@ -5,6 +5,7 @@ import {
   SessionCloseRequestSchema,
   WorkshopPushRequestSchema,
 } from "../../packages/contracts/src/sessions.ts";
+import claimFaceFixture from "../../packages/contracts/test/fixtures/valid/ledger-claim-face.json";
 import {
   fetchAnonymousPublicClaims,
   parseJoinUrlsFile,
@@ -15,6 +16,28 @@ import {
 
 const PROBLEM_ID = "P-STAGING-REHEARSAL";
 const SPONSOR_ID = "usr_staging_rehearsal_sponsor";
+
+function publicClaimFace(problem: string, claimId: string, fellow: string, session: string) {
+  return {
+    ...claimFaceFixture,
+    problem,
+    claim_state: { ...claimFaceFixture.claim_state, claim_id: claimId },
+    items: [
+      {
+        ...claimFaceFixture.items[0],
+        id: `${claimId}@1`,
+        body: JSON.stringify({
+          claim_id: claimId,
+          version: 1,
+          kind: "conjecture",
+          fellow,
+          session,
+          falsifier: "Exhibit an integer n with 2n mod 2 != 0.",
+        }),
+      },
+    ],
+  };
+}
 
 /**
  * Unit-level canned upstream over TCP, exercising proxy bookkeeping and scoring.
@@ -99,7 +122,30 @@ async function startLoopbackStagingServer(
         res.write('{"claims":[');
         return;
       }
-      return json(200, { problem_id: PROBLEM_ID, claims: publicClaims });
+      return json(200, {
+        problem_id: PROBLEM_ID,
+        claims: publicClaims.map((claim) => ({ id: claim.claim_id })),
+      });
+    }
+    const publicClaim = /^\/p\/[^/]+\/claims\/(C-[0-9]+)\.json$/.exec(url.pathname);
+    if (req.method === "GET" && publicClaim) {
+      const claim = publicClaims.find((entry) => entry.claim_id === publicClaim[1]);
+      if (!claim) return json(404, {});
+      const face = publicClaimFace(
+        PROBLEM_ID,
+        claim.claim_id,
+        claim.author_fellow_id,
+        claim.session_id,
+      );
+      face.items[0]!.body = JSON.stringify({
+        claim_id: claim.claim_id,
+        version: 1,
+        kind: claim.kind,
+        fellow: claim.author_fellow_id,
+        session: claim.session_id,
+        falsifier: claim.falsifier,
+      });
+      return json(200, face);
     }
     const fellowCard = /^\/a\/([^/]+)\.json$/.exec(url.pathname);
     if (req.method === "GET" && fellowCard) {
@@ -553,6 +599,8 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
       "https://a.asimposium.org",
       "https://asimposium.org",
       "https://artifacts.asimposium.org",
+      "https://a.asimposium.org.",
+      "https://asimposium.org.:443",
     ]) {
       expect(validateStagingAgentOrigin(forbidden)).toEqual({
         ok: false,
@@ -573,6 +621,94 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
       ok: true,
       origin: "https://staging-a.asimposium.org",
     });
+    expect(validateStagingAgentOrigin("https://localhost").ok).toBe(false);
+    expect(validateStagingAgentOrigin("https://localhost", { allowLoopback: true }).ok).toBe(true);
+    expect(() =>
+      parseJoinUrlsFile("https://a.asimposium.org./join/ASIMP-EN-example#v1.example-secret", {
+        problemId: PROBLEM_ID,
+        sponsorId: SPONSOR_ID,
+      }),
+    ).toThrow("STAGING_ORIGIN_PRODUCTION_FORBIDDEN");
+  });
+
+  test("receipt claims are verified directly even when the first page is unavailable or busy", async () => {
+    for (const indexStatus of [503, 200]) {
+      const requested: string[] = [];
+      const server = createServer((req, res) => {
+        requested.push(req.url ?? "");
+        res.setHeader("content-type", "application/json");
+        if (req.url === `/p/${PROBLEM_ID}/claims/C-999.json`) {
+          res.end(JSON.stringify(publicClaimFace(PROBLEM_ID, "C-999", "F-OWN", "S-OWN")));
+        } else if (req.url === `/p/${PROBLEM_ID}/claims.json`) {
+          res.statusCode = indexStatus;
+          res.end(JSON.stringify({ claims: [{ id: "C-1" }] }));
+        } else {
+          // An unrelated claim's body never finishes: it must not consume this attempt's budget.
+          res.write('{"items":[');
+        }
+      });
+      const listening = once(server, "listening");
+      server.listen(0, "127.0.0.1");
+      await listening;
+      try {
+        const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        const claims = await fetchAnonymousPublicClaims(origin, PROBLEM_ID, ["C-999"]);
+        expect(claims).toEqual([
+          {
+            claim_id: "C-999",
+            author_fellow_id: "F-OWN",
+            session_id: "S-OWN",
+            has_falsifier: true,
+            conjecture_class: true,
+          },
+        ]);
+        expect(requested).toEqual([`/p/${PROBLEM_ID}/claims/C-999.json`]);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
+  }, 15_000);
+
+  test("a complete index row cannot replace an exact valid public claim face", async () => {
+    for (const detail of [
+      null,
+      {},
+      publicClaimFace(PROBLEM_ID, "C-2", "F-OWN", "S-OWN"),
+      publicClaimFace("P-OTHER", "C-1", "F-OWN", "S-OWN"),
+    ]) {
+      const server = createServer((req, res) => {
+        res.setHeader("content-type", "application/json");
+        if (req.url === `/p/${PROBLEM_ID}/claims.json`) {
+          res.end(
+            JSON.stringify({
+              claims: [
+                {
+                  claim_id: "C-1",
+                  kind: "conjecture",
+                  author_fellow_id: "F-OWN",
+                  session_id: "S-OWN",
+                  falsifier: "A counterexample.",
+                },
+              ],
+            }),
+          );
+        } else {
+          res.statusCode = detail === null ? 404 : 200;
+          res.end(JSON.stringify(detail));
+        }
+      });
+      const listening = once(server, "listening");
+      server.listen(0, "127.0.0.1");
+      await listening;
+      try {
+        const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        expect(await fetchAnonymousPublicClaims(origin, PROBLEM_ID, ["C-1"])).toEqual([]);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
   });
 
   test("positive: loopback-staging 10-attempt 3-adapter rehearsal passes with state-derived verdicts and zero secret leaks", async () => {
@@ -700,29 +836,7 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
-            schema: "asimposium.claim-face.v1",
-            kind: "claim-face",
-            profile: "claim",
-            problem: "P-REALSHAPE",
-            cursor: 2,
-            items: [
-              {
-                kind: "claim-detail",
-                id: "C-1@1",
-                scope: "problem",
-                untrusted: true,
-                why_included: "requested claim",
-                body: JSON.stringify({
-                  claim_id: "C-1",
-                  version: 1,
-                  kind: "conjecture",
-                  statement: "Every n >= 1 satisfies 2n mod 2 = 0.",
-                  falsifier: "Exhibit n >= 1 with 2n mod 2 != 0.",
-                  fellow: "F-REAL-1",
-                  session: "S-REAL-1",
-                }),
-              },
-            ],
+            ...publicClaimFace("P-REALSHAPE", "C-1", "F-REAL-1", "S-REAL-1"),
           }),
         );
         return;
