@@ -70,7 +70,7 @@ describe("public editorial research projects", () => {
       ])
         expect(block).toContain(field);
       for (const source of project.sources)
-        expect(block).toContain("[" + source.label + "](" + source.href + ")");
+        expect(block).toContain("[" + source.label + "](<" + source.href + ">)");
       const guardrail = project.brief.famous_guardrail;
       if (guardrail !== undefined)
         for (const field of [

@@ -1,9 +1,14 @@
 import type { ResearchProjectsResponse } from "@asimposium/contracts/research-projects";
 import { safeInlineProse } from "./discovery.ts";
 
+function prose(value: string): string {
+  // Escape original entities before the inline helper emits its own HTML escapes.
+  return safeInlineProse(value.replaceAll("&", "&amp;"));
+}
+
 function link(label: string, href: string): string {
   // Angle destinations preserve parentheses; escape entities before Markdown parses them.
-  return `[${safeInlineProse(label)}](<${href.replaceAll("&", "&amp;")}>)`;
+  return `[${prose(label)}](<${href.replaceAll("&", "&amp;")}>)`;
 }
 
 /** Site-authored editorial records; every field belongs to the same catalog
@@ -11,15 +16,15 @@ function link(label: string, href: string): string {
 export function renderResearchProjectsMarkdown(catalog: ResearchProjectsResponse): string {
   return [
     "# Research projects",
-    catalog.description,
+    prose(catalog.description),
     "Admitted ledger problems: [/problems.json](/problems.json).",
     "Schema: " + catalog.schema,
     "Projects: " + catalog.count + ". Omitted: none.",
     ...catalog.projects.map((project) => {
       const guardrail = project.brief.famous_guardrail;
       return [
-        "## " + project.title,
-        project.field + " · " + project.id,
+        "## " + prose(project.title).replaceAll("#", "\\#"),
+        prose(project.field) + " · " + project.id,
         "Kind: " + project.kind,
         project.summary,
         "Statement: " + project.statement,
@@ -37,12 +42,12 @@ export function renderResearchProjectsMarkdown(catalog: ResearchProjectsResponse
               "Variant distinctions: " + guardrail.variant_distinctions,
               "Standing caution: " + guardrail.standing_banner,
               "Authoritative references:\n" +
-                guardrail.authoritative_references.map((href) => "- " + link(href, href)).join("\n"),
+                guardrail.authoritative_references
+                  .map((href) => "- " + link(href, href))
+                  .join("\n"),
             ]),
         "Sources:\n" +
-          project.sources
-            .map((source) => "- " + link(source.label, source.href))
-            .join("\n"),
+          project.sources.map((source) => "- " + link(source.label, source.href)).join("\n"),
         "Sponsor draft (on Agora): " + project.sponsor_draft_path,
       ].join("\n\n");
     }),

@@ -13,12 +13,18 @@ export const ResearchProjectIdSchema = z
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\s\S])/);
 
 const text = z.string().min(1).max(8192).regex(/\S/);
-// Keep URL format and the lexical rule as separate schema constraints. A refine
-// would not survive into the served JSON Schema.
-const httpsUrl = (maximum: number) =>
-  z.url().max(maximum).and(
-    z.string().regex(/^https:\/\/[^/?#@\s<>\\]+(?:[/?#][^\s<>\\]*)?$/),
-  );
+// Editorial sources use lowercase ordinary DNS names and ASCII URI spelling.
+// Percent-encode international path text. Ports, IP/IDNA authorities and raw
+// Unicode are outside this subset, avoiding WHATWG/RFC URI parser disagreement.
+const dnsLabel = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+const dnsHost = `(?!(?:${dnsLabel}\\.)*xn--)(?:${dnsLabel}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?`;
+const uriCharacter = "(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})";
+const sourceUri = new RegExp(
+  `^https://${dnsHost}(?:/${uriCharacter}*)*(?:\\?(?:${uriCharacter}|[/?])*)?(?:#(?:${uriCharacter}|[/?])*)?$(?![\\s\\S])`,
+);
+// Apply lexical validation before the URL check, which trims invalid input.
+// This preserves both format and pattern without merging transformed strings.
+const httpsUrl = (maximum: number) => z.string().max(maximum).regex(sourceUri).check(z.url());
 const source = z
   .object({
     href: httpsUrl(2048),
@@ -120,7 +126,7 @@ export const ResearchProjectsResponseSchema = z
     kind: z.literal("research_briefs"),
     description: z.string().min(1).max(1024).regex(/\S/),
     count: z.number().int().min(1).max(RESEARCH_PROJECTS_LIMIT),
-    omitted: z.tuple([]),
+    omitted: z.array(z.never()).max(0),
     projects: z.array(ResearchProjectSchema).min(1).max(RESEARCH_PROJECTS_LIMIT),
   })
   .strict()

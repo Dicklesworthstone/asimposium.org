@@ -17,9 +17,18 @@ function destinations(node: Root | RootContent): string[] {
   ];
 }
 
+function labels(node: Root | RootContent): string[] {
+  return [
+    ...(node.type === "link"
+      ? [node.children.map((child) => ("value" in child ? child.value : "")).join("")]
+      : []),
+    ...("children" in node ? node.children.flatMap(labels) : []),
+  ];
+}
+
 function withHostileHref(href: string) {
   const project = structuredClone(fixtures.valid.projects[0]);
-  project.sources = [{ href, label: "Paper [source]" }];
+  project.sources = [{ href, label: "Paper &copy; [source]" }];
   project.brief.famous_guardrail = {
     canonical_formulation: "The original question.",
     variant_distinctions: "This is a bounded variant.",
@@ -36,18 +45,19 @@ function withHostileHref(href: string) {
 test("source destinations preserve punctuation and entities without creating extra links", () => {
   for (const href of [
     "https://safe.example/paper)",
-    "https://safe.example/)[click](https://other.example)",
+    "https://safe.example/)%5Bclick%5D(https://other.example)",
     "https://safe.example/?x=&copy;&y=2",
   ]) {
     const tree = unified()
       .use(remarkParse)
       .use(remarkGfm)
       .parse(renderResearchProjectsMarkdown(withHostileHref(href)));
-    expect(destinations(tree)).toEqual([
+    expect(destinations(tree)).toEqual(["/problems.json", RESEARCH_PROJECTS_SCHEMA_ID, href, href]);
+    expect(labels(tree)).toEqual([
       "/problems.json",
       RESEARCH_PROJECTS_SCHEMA_ID,
       href,
-      href,
+      "Paper &copy; [source]",
     ]);
   }
 });
@@ -58,10 +68,38 @@ test("guardrail references are explicit links with the exact same destination as
     .use(remarkParse)
     .use(remarkGfm)
     .parse(renderResearchProjectsMarkdown(withHostileHref(href)));
-  expect(destinations(tree)).toEqual([
+  expect(destinations(tree)).toEqual(["/problems.json", RESEARCH_PROJECTS_SCHEMA_ID, href, href]);
+  expect(labels(tree)).toEqual([
     "/problems.json",
     RESEARCH_PROJECTS_SCHEMA_ID,
     href,
-    href,
+    "Paper &copy; [source]",
   ]);
+});
+
+test("metadata preserves literal entities and cannot introduce extra project headings", () => {
+  for (const title of [
+    "Safe title\n\n## Injected record",
+    "Literal &copy; ###",
+    "Literal <b> & words",
+  ]) {
+    const catalog = withHostileHref("https://safe.example/paper");
+    const project = catalog.projects[0];
+    if (!project) throw new Error("Missing project fixture");
+    project.title = title;
+    project.brief.title = title;
+    project.field = "Number theory\n\n## Foreign field";
+    ResearchProjectsResponseSchema.parse(catalog);
+    const tree = unified()
+      .use(remarkParse)
+      .use(remarkGfm)
+      .parse(renderResearchProjectsMarkdown(catalog));
+    const headings = tree.children.filter((node) => node.type === "heading" && node.depth === 2);
+    expect(headings).toHaveLength(1);
+    expect(
+      headings[0] && "children" in headings[0]
+        ? headings[0].children.map((node) => ("value" in node ? node.value : "")).join("")
+        : "",
+    ).toBe(title.replace(/[\r\n\t]+/g, " ").trim());
+  }
 });

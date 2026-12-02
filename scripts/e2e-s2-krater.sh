@@ -780,6 +780,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/protocol/package.json
   packages/protocol/src/index.ts
   packages/protocol/src/research-starters.ts
+  packages/protocol/src/research-projects.ts
   packages/protocol/src/open-problem-starters.ts
   packages/protocol/src/errors.ts
   packages/protocol/src/registry.ts

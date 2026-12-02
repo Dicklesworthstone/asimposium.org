@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
 import { SaveProblemBriefRequestSchema } from "../../src/problems.ts";
 import {
   generateResearchProjectsSchema,
@@ -61,18 +63,63 @@ test("calibration aliases cannot disagree with the shared source or editable exp
 
 test("editorial text keeps its bytes and agrees with the served schema at the edges", () => {
   const schema = JSON.parse(generateResearchProjectsSchema());
+  const ajv = new Ajv2020({ strict: false });
+  addFormats(ajv);
+  const validate = ajv.compile(schema);
   const maximum = schema.properties.description.maxLength;
   expect(maximum).toBeGreaterThan(1);
   for (const [description, valid] of [
     ["  readable text  ", true],
     [" ".repeat(5), false],
     ["x".repeat(maximum), true],
+    ["𝔽".repeat(maximum), true],
+    ["𝔽".repeat(maximum + 1), false],
     [` ${"x".repeat(maximum)}`, false],
   ] as const) {
     const candidate = { ...fixtures.valid, description };
     const parsed = ResearchProjectsResponseSchema.safeParse(candidate);
     expect(parsed.success, description).toBe(valid);
+    expect(validate(candidate)).toBe(valid);
     if (parsed.success) expect(parsed.data.description).toBe(description);
+  }
+});
+
+test("canonical source URIs agree between Zod and the served schema", () => {
+  const ajv = new Ajv2020({ strict: false });
+  addFormats(ajv);
+  const validate = ajv.compile(JSON.parse(generateResearchProjectsSchema()));
+  for (const [href, valid] of [
+    ["https://safe.example/paper)", true],
+    ["https://safe.example/?x=&copy;&y=2", true],
+    ["https://safe.example/caf%C3%A9", true],
+    ["https://safe.example/%5Bclick%5D", true],
+    ["https://", false],
+    ["https://safe.example/)[click](https://other.example)", false],
+    ["https://safe.example/café", false],
+    ["https://例え.テスト/", false],
+    ["https://safe.example/\u0000", false],
+    ["https://safe.example/\u007f", false],
+    ["https://safe.example/\n", false],
+    ["https://safe.example/%zz", false],
+    ["https://safe.example:99999/", false],
+    ["https://safe.example:443/", false],
+    ["https://256.256.256.256/", false],
+    ["https://0x100000000/", false],
+    ["https://example.123/", false],
+    ["https://%C0%AE/", false],
+    ["https://xn--a.example/", false],
+    ["https://xn--r8jz45g.xn--zckzah/", false],
+    ["https://Safe.example/", false],
+    ["https://safe.example./", false],
+    ["https://localhost/", false],
+  ] as const) {
+    const project = structuredClone(fixtures.valid.projects[0]);
+    if (!project.brief.famous_guardrail) throw new Error("Missing guardrail fixture");
+    project.sources = [{ href, label: "Reference" }];
+    project.brief.famous_guardrail.authoritative_references = [href];
+    const candidate = { ...fixtures.valid, count: 1, projects: [project] };
+    expect(ResearchProjectsResponseSchema.safeParse(candidate).success, href).toBe(valid);
+    expect(validate(candidate), href).toBe(valid);
   }
 });
 
