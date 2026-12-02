@@ -18,7 +18,9 @@ use serde_json::Value;
 pub const DEFAULT_PROTOCOL_VERSION: &str = "0.2.0-draft";
 
 /// Protocol versions this build of `asimp` understands safely, matching
-/// `SUPPORTED_PROTOCOL_VERSIONS` in `apps/wire/src/discovery/discovery.ts`.
+/// `SUPPORTED_PROTOCOL_VERSIONS` in `apps/wire/src/discovery/discovery.ts`,
+/// which `/capabilities` publishes as `supported_protocol_versions`. The Wire
+/// capabilities census test fails if the two lists diverge.
 pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["0.2.0-draft", "0.1.0"];
 
 /// Wire header name used by Stoa (`apps/wire/src/app.ts`).

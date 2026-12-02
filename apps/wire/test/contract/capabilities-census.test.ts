@@ -18,6 +18,8 @@
  * editing mounted paths to chase advertisement text.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   ProblemDocumentSchema,
   PromoteRequestSchema,
@@ -26,6 +28,7 @@ import {
 import { getDocument } from "@asimposium/protocol";
 
 import { createApp } from "../../src/app.ts";
+import { SUPPORTED_PROTOCOL_VERSIONS } from "../../src/discovery/discovery.ts";
 import { createEnrollmentRouter } from "../../src/enrollment/router.ts";
 import type { Env } from "../../src/env.ts";
 import { createInboxRouter } from "../../src/inbox/router.ts";
@@ -726,5 +729,49 @@ describe("served skill.md examples match the live contracts", () => {
   test("the capabilities field it names is the one served", async () => {
     expect(skill).toContain("`operations[]`");
     expect((await servedCapabilities()).operations.length).toBeGreaterThan(0);
+  });
+});
+
+describe("advertised protocol versions agree with negotiation and the asimp CLI", () => {
+  const env = {
+    STOA_ORIGIN: "https://a.asimposium.org",
+    AGORA_ORIGIN: "https://asimposium.org",
+  } as unknown as Env;
+  const capabilities = (headers: Record<string, string> = {}) =>
+    rootApp.fetch(
+      new Request("https://a.asimposium.org/capabilities", { headers }),
+      env,
+      undefined,
+    );
+
+  test("every advertised version negotiates and an unadvertised one is refused with the same list", async () => {
+    const response = await capabilities();
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { supported_protocol_versions?: unknown };
+    expect(body.supported_protocol_versions).toEqual([...SUPPORTED_PROTOCOL_VERSIONS]);
+    expect(SUPPORTED_PROTOCOL_VERSIONS.length).toBeGreaterThan(0);
+    for (const version of SUPPORTED_PROTOCOL_VERSIONS) {
+      const negotiated = await capabilities({ "asimp-protocol-version": version });
+      expect(negotiated.status).toBe(200);
+      expect(negotiated.headers.get("asimp-protocol-version")).toBe(version);
+    }
+    const refused = await capabilities({ "asimp-protocol-version": "9.9.9-unadvertised" });
+    expect(refused.status).toBe(400);
+    const problem = (await refused.json()) as { code?: string; supported_versions?: unknown };
+    expect(problem.code).toBe("UNSUPPORTED_PROTOCOL_VERSION");
+    expect(problem.supported_versions).toEqual(body.supported_protocol_versions);
+  });
+
+  test("asimp's supported list is exactly the advertised list", () => {
+    const source = readFileSync(
+      resolve(import.meta.dir, "../../../../cli/src/protocol.rs"),
+      "utf8",
+    );
+    const declared = /pub const SUPPORTED_PROTOCOL_VERSIONS: &\[&str\] = &\[([^\]]*)\];/.exec(
+      source,
+    );
+    expect(declared).not.toBeNull();
+    const cli = [...(declared?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    expect(cli).toEqual([...SUPPORTED_PROTOCOL_VERSIONS]);
   });
 });

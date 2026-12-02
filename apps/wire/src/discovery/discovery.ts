@@ -857,6 +857,9 @@ export const DISCLOSED_OPERATIONS: readonly DisclosedOperation[] = [
 export function generateCapabilitiesDocument(origin: string, readiness: ReadinessStatus) {
   return {
     version: DISCOVERY_VERSION,
+    // Discoverable accepted versions; response headers and typed refusals
+    // establish the protocol negotiated for an individual request.
+    supported_protocol_versions: [...SUPPORTED_PROTOCOL_VERSIONS],
     origin,
     readiness,
     operations: DISCLOSED_OPERATIONS.map((op) => {
@@ -1140,7 +1143,7 @@ function responseFor(
         content: openApiPath.endsWith(".json")
           ? {
               "application/json": {
-                schema: { $ref: origins.agent + "/schemas/research-projects.v1.json" },
+                schema: { $ref: `${origins.agent}/schemas/research-projects.v1.json` },
               },
             }
           : { "text/markdown": { schema: { type: "string" } } },
