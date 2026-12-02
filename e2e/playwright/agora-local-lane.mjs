@@ -84,6 +84,7 @@ import {
 } from "./hypotheses-lifecycle.mjs";
 import { ADMIN_OPERATORS, operatorModerationJourney } from "./operator-moderation.mjs";
 import { researchProjectsBrowsing } from "./research-projects-browsing.ts";
+import { errorDictionaryBrowsing } from "./error-dictionary-browsing.ts";
 import {
   scientificCollectionsBrowsing,
   scientificCollectionsWithdrawal,
@@ -4161,6 +4162,7 @@ async function main() {
           .getAttribute("aria-current")) === null,
     );
     await researchProjectsBrowsing({ page: noJsConsolePage, agora, target, record });
+    await errorDictionaryBrowsing({ page: noJsConsolePage, agora, target, record });
     await noJsConsoleContext.close();
 
     await page.goto(`${agora.origin}/problems`, { waitUntil: "load" });
