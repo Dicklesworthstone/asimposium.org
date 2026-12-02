@@ -12,6 +12,7 @@ export interface ScholarlyAttribution {
 
 export interface ScholarlyMetadataInput {
   readonly canonicalPath: string;
+  readonly through?: number;
   readonly title: string;
   readonly description: string;
   readonly version: number;
@@ -141,6 +142,11 @@ export function validateScholarlyHonesty(input: ScholarlyMetadataInput): void {
   }
 }
 
+function scholarlyPath(input: ScholarlyMetadataInput, suffix = ""): string {
+  const path = input.canonicalPath.startsWith("/") ? input.canonicalPath : "/" + input.canonicalPath;
+  return path + suffix + (input.through === undefined ? "" : `?through=${input.through}`);
+}
+
 /**
  * Build Next.js Metadata with canonical URLs, Diptych agent face alternates,
  * OpenGraph, Twitter, and scholarly citation tags.
@@ -148,10 +154,10 @@ export function validateScholarlyHonesty(input: ScholarlyMetadataInput): void {
 export function buildScholarlyMetadata(input: ScholarlyMetadataInput): Metadata {
   validateScholarlyHonesty(input);
 
-  const canonicalUrl = `${SITE.agora}${input.canonicalPath.startsWith("/") ? "" : "/"}${input.canonicalPath}`;
+  const canonicalUrl = SITE.agora + scholarlyPath(input);
   const stoaBase = input.stoaOrigin.replace(/\/+$/, "");
-  const jsonFaceUrl = `${stoaBase}${input.canonicalPath.startsWith("/") ? "" : "/"}${input.canonicalPath}.json`;
-  const mdFaceUrl = `${stoaBase}${input.canonicalPath.startsWith("/") ? "" : "/"}${input.canonicalPath}.md`;
+  const jsonFaceUrl = stoaBase + scholarlyPath(input, ".json");
+  const mdFaceUrl = stoaBase + scholarlyPath(input, ".md");
 
   const authorName = input.attribution?.fellowName ?? input.attribution?.fellowId;
   const createdAt = input.dates?.createdAt;
@@ -212,7 +218,7 @@ export function buildScholarlyMetadata(input: ScholarlyMetadataInput): Metadata 
 export function buildScholarlyJsonLd(input: ScholarlyMetadataInput): Record<string, unknown> {
   validateScholarlyHonesty(input);
 
-  const canonicalUrl = `${SITE.agora}${input.canonicalPath.startsWith("/") ? "" : "/"}${input.canonicalPath}`;
+  const canonicalUrl = SITE.agora + scholarlyPath(input);
   const authorName = input.attribution?.fellowName ?? input.attribution?.fellowId;
   const createdAt = input.dates?.createdAt;
   const modifiedAt = input.dates?.updatedAt ?? createdAt;

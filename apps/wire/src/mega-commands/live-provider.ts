@@ -49,7 +49,7 @@ const LIVE_MOVES_BOUNDARY = `ledger-needs-v5: back-to-the-object ceremony breake
 export const TRIAGE_MAX_PROBLEMS = 4;
 export const TRIAGE_CONCURRENCY = 2;
 export const MOVE_SELECTOR_CONCURRENCY = 2;
-const TRIAGE_BOUNDARY = `${LIVE_MOVES_BOUNDARY} Triage examines at most ${TRIAGE_MAX_PROBLEMS} assigned problems in ASCII ID order, two queue pages per problem; each problem has its own captured cursor.`;
+const TRIAGE_BOUNDARY = `${LIVE_MOVES_BOUNDARY} Triage examines at most ${TRIAGE_MAX_PROBLEMS} working, non-archived assignments in ASCII ID order, two queue pages per problem; each problem has its own captured cursor.`;
 
 type MoveSelection = { moves: NextMoveCandidate[]; degraded: boolean };
 type MoveUpdate = (selected: MoveSelection) => MoveSelection | Promise<MoveSelection>;
@@ -108,15 +108,17 @@ export interface LiveMovesDependencies extends LedgerMovesDependencies {
   readonly deadEnds?: { load: typeof selectRecordDeadEndMove };
 }
 
+const WORKING_PROBLEM_SQL = `p.unlisted IN (0, 1)
+    AND p.status IN ('active', 'dormant', 'under-result-review', 'sharpening')
+    AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}`;
+
 export const MOVE_MEMBERSHIP_SQL = `SELECT m.role, p.public_seq AS cursor, p.status AS status,
     p.unlisted, p.admission_mode, p.current_statement_version,
     COALESCE((SELECT MAX(cc.rowid) FROM content_controls cc WHERE cc.problem_id = p.id), 0) AS controls_revision,
     EXISTS (SELECT 1 FROM events e WHERE e.problem_id = p.id AND e.seq <= p.public_seq
       AND e.object_kind = 'claim' AND e.type IN ('claim.created', 'claim.revised')) AS has_claims
   FROM problems p JOIN problem_memberships m ON m.problem_id = p.id AND m.fellow_id = ?
-  WHERE p.id = ? AND p.unlisted IN (0, 1)
-    AND p.status IN ('active', 'dormant', 'under-result-review', 'sharpening')
-    AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}`;
+  WHERE p.id = ? AND ${WORKING_PROBLEM_SQL}`;
 export const MOVE_JOINABLE_SQL = `SELECT 1 AS joinable FROM problems
   WHERE id = ?1 AND unlisted = 0
     AND status IN ('active', 'dormant', 'under-result-review', 'sharpening')
@@ -794,7 +796,25 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
       if (problems.length === 0)
         return { move: null, degraded: false, selectionBoundary: TRIAGE_BOUNDARY };
       const eventsRecorded = await this.usage(db, fellowBinding);
-      const selected = problems.slice(0, TRIAGE_MAX_PROBLEMS);
+      // Hello retains historical memberships. When the assignment list exceeds
+      // our evaluation budget, they must not crowd out today's scientific work.
+      // Keep the credential-filtered input and recheck membership on this read.
+      const candidates =
+        problems.length <= TRIAGE_MAX_PROBLEMS
+          ? problems
+          : (
+              await db
+                .prepare(
+                  `SELECT p.id FROM problems p JOIN problem_memberships m ON m.problem_id = p.id
+                   WHERE m.fellow_id = ? AND p.id IN (SELECT value FROM json_each(?))
+                     AND ${WORKING_PROBLEM_SQL}
+                     AND COALESCE(p.admission_mode, 'open') <> 'archived-read-only'
+                   ORDER BY p.id COLLATE BINARY LIMIT ?`,
+                )
+                .bind(request.fellowId, JSON.stringify(problems), TRIAGE_MAX_PROBLEMS + 1)
+                .all<{ id: string }>()
+            ).results.map(({ id }) => id);
+      const selected = candidates.slice(0, TRIAGE_MAX_PROBLEMS);
       const results: Array<Awaited<ReturnType<LedgerMovesProvider["problem"]>> | null> =
         selected.map(() => null);
       let index = 0;
@@ -823,7 +843,7 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
       const moves: NextMoveCandidate[] = [];
       const items: ReviewQueueItem[] = [];
       const continuations: string[] = [];
-      let degraded = failed || problems.length > TRIAGE_MAX_PROBLEMS;
+      let degraded = failed || candidates.length > TRIAGE_MAX_PROBLEMS;
       for (const result of results) {
         if (result === null) continue;
         degraded ||= result.degraded;

@@ -141,7 +141,18 @@ test("Next raw and encoded citation selectors open the same pinned publication a
     expect(html).toContain('<h1 class="record-title">L-1@1</h1>');
     expect(html).toContain("Publication attribution for L-1@1");
     expect(html).toContain('href="/p/P-DEMO/citations/L-1%402?through=80"');
-    expect((await citationMetadata(input)).title).toBe("P-DEMO — L-1@1 | ASImposium");
+    const metadata = await citationMetadata(input);
+    const canonical = "https://asimposium.org/p/P-DEMO/citations/L-1%401?through=80";
+    expect(metadata.title).toBe("P-DEMO — L-1@1 | ASImposium");
+    expect(metadata.alternates).toMatchObject({
+      canonical,
+      types: {
+        "application/json": PRODUCTION_STOA_ORIGIN + "/p/P-DEMO/citations/L-1%401.json?through=80",
+        "text/markdown": PRODUCTION_STOA_ORIGIN + "/p/P-DEMO/citations/L-1%401.md?through=80",
+      },
+    });
+    expect(metadata.other?.["dc.identifier"]).toBe(canonical);
+    expect(html).toContain(`"url":"${canonical}"`);
   }
   expect(calls).toEqual(Array(4).fill(
     `${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/citations/L-1%401.json?through=80`,

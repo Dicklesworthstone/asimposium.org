@@ -869,6 +869,31 @@ test("triage chooses higher-consequence eligible work across assigned problems",
     f.sqlite.close();
   }
 });
+test("historical memberships do not starve working assignments out of triage", async () => {
+  const names = ["P-ARCHIVED", "P-DRAFT", "P-LEFT", "P-RESOLVED", "P-RETIRED", "P-WORK"];
+  const f = fixture(names);
+  try {
+    f.sqlite.exec(`
+      UPDATE problems SET admission_mode = 'archived-read-only' WHERE id = 'P-ARCHIVED';
+      UPDATE problems SET status = 'private-draft' WHERE id = 'P-DRAFT';
+      UPDATE problems SET status = 'resolved' WHERE id = 'P-RESOLVED';
+      UPDATE problems SET status = 'retired' WHERE id = 'P-RETIRED';
+      DELETE FROM problem_memberships WHERE problem_id = 'P-LEFT';
+      UPDATE problems SET status = 'dormant', unlisted = 1 WHERE id = 'P-WORK';
+    `);
+    const result = await new LedgerMovesProvider(f.dependencies).triageMove({
+      db: f.db,
+      credential,
+      fellowId: credential.fellowId,
+      assignments: names.map(assignment),
+    });
+    assert.deepEqual(result.move?.refs, ["P-WORK", "C-1@1"]);
+    assert.equal(result.degraded, false);
+    assert.equal(f.queueReads(), 1);
+  } finally {
+    f.sqlite.close();
+  }
+});
 test("triage has deterministic capped scope and at most two concurrent queue loads", async () => {
   const names = ["P-AAA", "P-BBB", "P-CCC", "P-DDD", "P-EEE", "P-FFF"];
   const f = fixture(names);

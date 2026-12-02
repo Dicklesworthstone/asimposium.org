@@ -65,6 +65,7 @@ function claimShareImageUrl(face: ClaimFaceResponse): string {
 function claimScholarlyInput(
   face: ClaimFaceResponse,
   origin: string,
+  historical: boolean,
   noindex?: true,
 ): ScholarlyMetadataInput {
   const state = face.claim_state;
@@ -79,6 +80,7 @@ function claimScholarlyInput(
   const fellowId = viewModel.author?.fellow;
   return {
     canonicalPath: `/p/${encodeURIComponent(face.problem)}/claims/${encodeURIComponent(exact)}`,
+    ...(historical ? { through: face.cursor } : {}),
     title: `${face.problem} · ${exact} — ${safeTitle}`,
     description: safeScholarlyText(
       `Computed standing: ${state.disposition}; review state: ${state.review_state}; ledger snapshot ${face.cursor}.`,
@@ -125,7 +127,7 @@ export async function generateMetadata({
     deriveShareCardIncidentOptions(result.data),
   );
   const scholarly = buildScholarlyMetadata(
-    claimScholarlyInput(result.data, result.origin, result.noindex),
+    claimScholarlyInput(result.data, result.origin, through !== undefined, result.noindex),
   );
   const ogImageUrl = claimShareImageUrl(result.data);
   return {
@@ -184,7 +186,7 @@ export default async function ClaimPage({ params, searchParams }: ClaimPageProps
   const viewModel = buildClaimPageViewModel(face, result.origin);
   const nonce = await readOptionalRequestNonce();
   const scholarlyJsonLd = buildScholarlyJsonLd(
-    claimScholarlyInput(face, result.origin, result.noindex),
+    claimScholarlyInput(face, result.origin, through !== undefined, result.noindex),
   );
   const revisionPath = (version: number) =>
     `/p/${encodeURIComponent(face.problem)}/claims/${state.claim_id}@${version}${cut}`;

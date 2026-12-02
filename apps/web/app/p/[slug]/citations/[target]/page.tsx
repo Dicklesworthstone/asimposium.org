@@ -46,12 +46,14 @@ async function pageInput({ params, searchParams }: CitationPageProps) {
 
 function citationScholarlyInput(
   result: Extract<Awaited<ReturnType<typeof stoaFetchCitation>>, { state: "ok" }>,
+  historical: boolean,
 ): ScholarlyMetadataInput {
   const item = result.data.citation;
   const exact = `${item.citation_id}@${item.version}`;
   const safeTitle = safeScholarlyText(item.title, `Citation ${exact}`);
   return {
     canonicalPath: citationPath(item.problem_id, exact, "human"),
+    ...(historical ? { through: result.data.cursor } : {}),
     title: `${item.problem_id} · ${exact} — ${safeTitle}`,
     description: "An exact published citation, its source provenance, version history and associated scientific work.",
     version: item.version,
@@ -74,7 +76,7 @@ export async function generateMetadata(props: CitationPageProps): Promise<Metada
   const result = validTarget && query.success
     ? await readCitation(slug, target, citationPath(slug, target, "json", query.data)) : undefined;
   if (result?.state === "ok") {
-    const scholarly = buildScholarlyMetadata(citationScholarlyInput(result));
+    const scholarly = buildScholarlyMetadata(citationScholarlyInput(result, query.data?.through !== undefined));
     return {
       ...scholarly,
       title: `${slug} — ${target} | ASImposium`,
@@ -103,7 +105,7 @@ export default async function CitationPage(props: CitationPageProps) {
     title={`${slug} — ${target}`} retryPath={citationPath(slug, target, "human", query.data)} />;
   const nonce = await readOptionalRequestNonce();
   return <>
-    <ScholarlyJsonLd data={buildScholarlyJsonLd(citationScholarlyInput(result))} nonce={nonce} />
+    <ScholarlyJsonLd data={buildScholarlyJsonLd(citationScholarlyInput(result, query.data.through !== undefined))} nonce={nonce} />
     <CitationView result={result} />
   </>;
 }

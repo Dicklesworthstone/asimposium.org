@@ -237,7 +237,19 @@ test("claim metadata and previews pin both authoritative version and cursor, inc
       images: [{ url: imagePath(cursor, version), width: 1200, height: 630 }],
     });
     expect(metadata.twitter).toMatchObject({ images: [imagePath(cursor, version)] });
+    const path = `/p/P-CALIBRATION/claims/C-1%40${version}`;
+    const cut = through === undefined ? "" : `?through=${cursor}`;
+    const canonical = "https://asimposium.org" + path + cut;
+    expect(metadata.alternates).toMatchObject({
+      canonical,
+      types: {
+        "application/json": PRODUCTION_STOA_ORIGIN + path + ".json" + cut,
+        "text/markdown": PRODUCTION_STOA_ORIGIN + path + ".md" + cut,
+      },
+    });
+    expect(metadata.other?.["dc.identifier"]).toBe(canonical);
     const html = renderToStaticMarkup(await page.default(props));
+    expect(html).toContain(`"url":"${canonical}"`);
     expect(html).toContain(`href="${imagePath(cursor, version)}"`);
     for (const kind of ["evidence", "reviews"]) {
       expect(html).toContain(`href="/p/P-CALIBRATION/${kind}?through=${cursor}&amp;target=C-1%40${version}"`);
