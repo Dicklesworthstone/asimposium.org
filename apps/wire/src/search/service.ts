@@ -21,6 +21,7 @@ import {
 } from "../krater/public-content";
 import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read";
 import { findScientificClaim } from "../ledger/scientific-checks";
+import { loadStatementVersion, StatementReadError } from "../ledger/statements-read";
 import {
   publicationScreeningNotice,
   readPublicationNotices,
@@ -102,13 +103,14 @@ export async function executeSearch(
   const pinnedClaim =
     exactTarget?.kind === "claim" &&
     (exactTarget.version !== undefined || exactTarget.through !== undefined);
+  const pinnedPublication = pinnedClaim || exactTarget?.kind === "statement";
   // A version or ledger snapshot selects one publication and has no next page.
-  if (pinnedClaim && request.cursor !== undefined) throw new SearchContinuationError("invalid");
+  if (pinnedPublication && request.cursor !== undefined) throw new SearchContinuationError("invalid");
 
   // Scope lexical lag to discoverable current claims. Exact references don't
   // depend on indexing, so their lookup can run alongside these reads.
   const readIndexLag = async (): Promise<SearchOmission | null> => {
-    if (pinnedClaim || (filterKind !== "claim" && filterKind !== "all")) return null;
+    if (pinnedPublication || (filterKind !== "claim" && filterKind !== "all")) return null;
     try {
       const pending = await db
         .prepare(
@@ -145,6 +147,37 @@ export async function executeSearch(
   const resolveExact = async (): Promise<SearchResultItem[]> => {
     const found: SearchResultItem[] = [];
     if (exactTarget) {
+      if ((filterKind === "all" || filterKind === "problem") && exactTarget.kind === "statement") {
+        const { problemId, version, through } = exactTarget;
+        const discoverable = await db
+          .prepare(`SELECT p.id FROM problems p WHERE p.id = ? AND p.unlisted = 0
+            AND p.status <> 'private-draft' AND ${SEARCH_PROBLEM_FILTER_SQL}
+            AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}`)
+          .bind(problemId, ...searchProblemFilterBindings(pageQuery))
+          .first();
+        if (!discoverable) return found;
+        try {
+          const query = through === undefined ? {} : { through };
+          const { face, unlisted } = await loadStatementVersion(db, problemId, version, query);
+          if (unlisted) return found;
+          const statement = face.statement;
+          found.push({
+            kind: "problem",
+            id: problemId,
+            version,
+            url: `https://asimposium.org${statementVersionPath(problemId, version, "human", query)}`,
+            read_url: statementVersionPath(problemId, version, "md", query),
+            title: statement.title,
+            statement: statement.statement,
+            snippet: `S@${version} · ${statement.statement}`.slice(0, SEARCH_SNIPPET_MAX_LENGTH),
+            match_type: "exact_reference",
+            score_explanation: "exact_statement_version",
+            ...(statement.screening_notice === undefined ? {} : { screening_notice: statement.screening_notice }),
+          });
+        } catch (error) {
+          if (!(error instanceof StatementReadError) || error.code === "unavailable") throw error;
+        }
+      }
       if ((filterKind === "all" || filterKind === "problem") && exactTarget.kind === "problem") {
         const problem = await db
           .prepare(SEARCH_EXACT_PROBLEM_SQL)
@@ -333,7 +366,7 @@ export async function executeSearch(
   let windowMatches = exactItems.length;
   let windowTruncated = false;
   let lexicalUnavailable = false;
-  if (pinnedClaim) {
+  if (pinnedPublication) {
     // The exact-source read verifies payload bytes before its public receipt is
     // read. Recheck after those asynchronous reads just as a lexical page does:
     // a hide or unlisting during hydration must not preserve an old validator.
@@ -382,12 +415,12 @@ export async function executeSearch(
         ]
       : []),
     ...(indexLag === null ? [] : [indexLag]),
-    ...(pinnedClaim
+    ...(pinnedPublication
       ? [
           {
             reason: "exact_version_only",
             detail:
-              "An exact claim version or ledger snapshot selects only the cited publication. Current visibility controls apply.",
+              "An exact version or ledger snapshot selects only the cited publication. Current visibility controls apply.",
           },
         ]
       : []),

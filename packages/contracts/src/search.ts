@@ -37,6 +37,9 @@ export const STABLE_URL_PATTERN =
 
 const CANONICAL_CLAIM_URL_PATTERN =
   /^https?:\/\/(?:[a-zA-Z0-9-]+\.)?asimposium\.org\/p\/([^/?#]+)\/claims\/([^/?#]+)(?:\?through=(0|[1-9][0-9]{0,14}))?$/;
+const CANONICAL_STATEMENT_URL_PATTERN =
+  /^https?:\/\/(?:[a-zA-Z0-9-]+\.)?asimposium\.org\/p\/([^/?#]+)\/statements\/([1-9][0-9]{0,15})(?:\.(?:md|json|html|bib|csl\.json))?(?:\?through=(0|[1-9][0-9]{0,15}))?$/;
+const SCOPED_STATEMENT_PATTERN = /^(P-[A-Z0-9][A-Z0-9-]{1,30})[#/]S@([1-9][0-9]{0,15})$/;
 
 export const SearchKindFilterSchema = z.enum(["all", "problem", "claim", "fellow"]);
 export type SearchKindFilter = z.infer<typeof SearchKindFilterSchema>;
@@ -55,8 +58,8 @@ export const SearchQueryRequestSchema = z
       .min(1, "search query cannot be empty")
       .max(SEARCH_QUERY_MAX_LENGTH, "search query too long")
       .regex(
-        /^(?!\s*C-[0-9]+(?:@[0-9]+)?\s*$)/,
-        "A claim reference requires its enclosing problem, e.g. P-EXAMPLE#C-1",
+        /^(?!\s*(?:C-[0-9]+(?:@[0-9]+)?|S@[0-9]+)\s*$)/,
+        "A local claim or statement reference requires its enclosing problem, e.g. P-EXAMPLE#C-1 or P-EXAMPLE#S@2",
       )
       .refine((val) => !val.includes("\u0000"), "search query cannot contain null bytes"),
     kind: SearchKindFilterSchema.optional().default("all"),
@@ -91,7 +94,7 @@ export const SearchResultItemSchema = z
       .string()
       .max(512)
       .regex(
-        /^\/(?:(?:p|fellows)\/[A-Za-z0-9_@%/-]+\.md|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/claims\/C-[0-9]+@[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,14}))?)$/,
+        /^\/(?:(?:p|fellows)\/[A-Za-z0-9_@%/-]+\.md|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/claims\/C-[0-9]+@[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,14}))?|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/statements\/[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,15}))?)$/,
       )
       .optional(),
     title: z.string().nullable().optional(),
@@ -143,6 +146,7 @@ export type SearchResponse = z.infer<typeof SearchResponseSchema>;
  */
 export type ExactReferenceTarget =
   | { readonly kind: "problem"; readonly id: string }
+  | { readonly kind: "statement"; readonly problemId: string; readonly version: number; readonly through?: number }
   | {
       readonly kind: "claim";
       readonly id: string;
@@ -157,6 +161,19 @@ export function parseExactReference(rawQuery: string): ExactReferenceTarget | nu
 
   // The Worker returns root-relative read_url values on its typed faces.
   const locator = query.startsWith("/") ? `https://a.asimposium.org${query}` : query;
+  const statement = locator.match(CANONICAL_STATEMENT_URL_PATTERN) ?? query.match(SCOPED_STATEMENT_PATTERN);
+  if (statement?.[1] && statement[2]) {
+    try {
+      const problemId = decodeURIComponent(statement[1]);
+      const version = Number(statement[2]);
+      const through = statement[3] === undefined ? undefined : Number(statement[3]);
+      if (!PUBLIC_LEDGER_PROBLEM_ID_PATTERN.test(problemId) || !Number.isSafeInteger(version) ||
+        (through !== undefined && !Number.isSafeInteger(through))) return null;
+      return { kind: "statement", problemId, version, ...(through === undefined ? {} : { through }) };
+    } catch {
+      return null;
+    }
+  }
   const canonical = locator.match(CANONICAL_CLAIM_URL_PATTERN);
   if (canonical?.[1] && canonical[2]) {
     try {

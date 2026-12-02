@@ -18,6 +18,8 @@ describe("W6.8 Search contracts", () => {
       ["valid/search-scoped-claim.json", true],
       ["invalid/search-unscoped-claim.json", false],
       ["valid/search-versioned-claim.json", true],
+      ["valid/search-versioned-statement.json", true],
+      ["invalid/search-unscoped-statement.json", false],
       ["invalid/search-unscoped-version.json", false],
       ["invalid/search-unsupported-cursor.json", false],
       ["valid/search-continuation-cursor.json", true],
@@ -71,6 +73,22 @@ describe("W6.8 Search contracts", () => {
   });
 
   describe("parseExactReference", () => {
+    test("resolves scoped formulation references and canonical citation URLs", () => {
+      for (const q of ["P-ALPHA#S@2", "P-ALPHA/S@2", "/p/P-ALPHA/statements/2.csl.json"]) {
+        expect(parseExactReference(q)).toEqual({ kind: "statement", problemId: "P-ALPHA", version: 2 });
+      }
+      for (const suffix of ["", ".md", ".json", ".bib", ".csl.json"]) {
+        expect(parseExactReference(`https://a.asimposium.org/p/P-ALPHA/statements/2${suffix}?through=10`)).toEqual({
+          kind: "statement", problemId: "P-ALPHA", version: 2, through: 10,
+        });
+      }
+      for (const q of ["/p/P-ALPHA/statements/0", "/p/P-ALPHA/statements/1?through=-1",
+        "/p/P-ALPHA/statements/9007199254740992", "/p/P-ALPHA/statements/1?through=2&through=1",
+        "https://example.org/p/P-ALPHA/statements/2"]) {
+        expect(parseExactReference(q)).toBeNull();
+      }
+    });
+
     test("detects exact problem IDs", () => {
       expect(parseExactReference("P-RIEMANN-01")).toEqual({
         kind: "problem",

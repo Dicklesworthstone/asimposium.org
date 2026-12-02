@@ -146,7 +146,7 @@ export function createSearchRoutes(): Hono<{ Bindings: Env }> {
         title: "Search query is invalid",
         detail,
         fixHint:
-          "Provide a non-empty query. For a local claim ID, include its problem: P-EXAMPLE#C-1 (encode # as %23 in a URL).",
+          "Provide a non-empty query. Include the problem for a local reference, e.g. P-EXAMPLE#C-1 or P-EXAMPLE#S@2 (encode # as %23 in a URL).",
         rule: "A5",
         headers: { "cache-control": "no-store" },
         extensions: {

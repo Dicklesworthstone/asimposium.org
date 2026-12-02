@@ -18,6 +18,32 @@ describe("exact search visibility and outage recovery", () => {
   });
   const request = (q: string) => ({ q, kind: "all" as const, limit: 20 });
 
+  test("a cited statement resolves the original formulation on both faces after revision", async () => {
+    const f = fixture();
+    const first = f.formulation("P-A17", "The original scientific question.");
+    f.formulation("P-A17", "The revised scientific question.", 2);
+    const base = "/p/P-A17/statements/1";
+    const cut = `?through=${first.seq}`;
+    for (const q of [base + ".json" + cut, base + ".md" + cut, "https://asimposium.org" + base + cut]) {
+      const response = await executeSearch(f.db, request(q));
+      assert.equal(response.total_matches, 1);
+      const result = response.items[0];
+      assert.equal(result?.statement, "The original scientific question.");
+      assert.equal(result?.url, "https://asimposium.org" + base + cut);
+      assert.equal(result?.read_url, base + ".md" + cut);
+      assert.equal(result?.version, 1);
+    }
+    assert.equal((await executeSearch(f.db, request("P-A17#S@2"))).items[0]?.statement, "The revised scientific question.");
+    for (const q of [base + "?through=0", base + "?through=1001", "P-A17#S@3"]) {
+      assert.equal((await executeSearch(f.db, request(q))).total_matches, 0);
+    }
+    assert.equal((await executeSearch(f.db, { ...request(base), status: "retired" })).total_matches, 0);
+    f.sqlite.query("UPDATE event_content SET redacted_at='withdrawn' WHERE event_id=?").run(first.eventId);
+    assert.equal((await executeSearch(f.db, request(base))).total_matches, 0);
+    f.sqlite.exec("UPDATE problems SET unlisted=1");
+    assert.equal((await executeSearch(f.db, request("P-A17#S@2"))).total_matches, 0);
+  });
+
   test("exact ID and canonical URL retain the public title, without duplicates", async () => {
     const f = fixture();
     f.publishedProblem("P-A17", "active", 0, "P-A17 graph coloring bounds");
