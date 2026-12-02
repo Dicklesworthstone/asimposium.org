@@ -3,6 +3,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import type { ReviewQueueScience } from "../discovery/review-queue-read.ts";
 import {
   type RetryCursor,
+  type RetryMemberScope,
   type RetryReadDependencies,
   readDeadEndRetries,
 } from "./dead-end-retries.ts";
@@ -45,7 +46,7 @@ const dependencies: RetryReadDependencies = {
     const parsed = RecordDeadEndRequestSchema.safeParse(value);
     return parsed.success ? parsed.data : null;
   },
-  async condition(db, row, trigger, payload, through) {
+  async condition(db, row, trigger, payload, through, scope) {
     if (trigger.kind === "statement-revised") {
       const parsed = ProblemGovernanceEventSchema.safeParse(payload);
       if (!parsed.success) return "unavailable";
@@ -61,7 +62,7 @@ const dependencies: RetryReadDependencies = {
       const result = await loadProofGaps(db, row.problem_id, { through, target: trigger.gap_id });
       const gap = result.face.gaps[0];
       if (
-        result.unlisted ||
+        (result.unlisted && scope === undefined) ||
         result.face.problem_id !== row.problem_id ||
         result.face.cursor !== through ||
         result.face.target !== trigger.gap_id ||
@@ -92,6 +93,7 @@ export function loadDeadEndRetryPage(
   problem: string,
   through: number,
   after?: RetryCursor,
+  scope?: RetryMemberScope,
 ) {
-  return readDeadEndRetries(db, problem, through, dependencies, after);
+  return readDeadEndRetries(db, problem, through, dependencies, after, scope);
 }

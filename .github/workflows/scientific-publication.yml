@@ -99,7 +99,7 @@ jobs:
         env:
           CLOUDFLARE_CF_FETCH_ENABLED: "false"
         run: |
-          bun test /dev/null --timeout=120000 apps/wire/test/unit/formal-pack-contract.test.ts apps/wire/test/unit/retry-move-contract.test.ts apps/wire/test/unit/retry-moves.test.ts apps/wire/test/unit/dead-end-retries.test.ts apps/wire/test/unit/dead-end-retry-science.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/formal-pack-contract.test.ts apps/wire/test/unit/retry-move-contract.test.ts apps/wire/test/unit/retry-moves.test.ts apps/wire/test/unit/dead-end-retries.test.ts apps/wire/test/unit/dead-end-retry-membership.test.ts apps/wire/test/unit/dead-end-retry-science.test.ts
           node apps/wire/test/integration/dead-ends-real-bindings.mjs
       - name: Typecheck contracts and Worker
         run: |

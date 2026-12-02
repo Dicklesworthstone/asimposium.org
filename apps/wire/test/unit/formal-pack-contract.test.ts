@@ -316,10 +316,10 @@ test("orientation retry rejects an unavailable initial cut and skips archived or
   const unlisted = retryFixture();
   unlisted.state.snapshot = { ...unlisted.state.snapshot, unlisted: 1 };
   const result = await readOrientationRetryPack(unlisted.input, unlisted.source);
-  assert.equal(result.candidates.length, 0);
-  assert.equal(result.omitted[0]?.reason, "retry_moves_unavailable");
-  assert.match(result.omitted[0]!.detail, /listed problem/);
-  assert.equal(unlisted.state.loads, 0);
+  assert.deepEqual(JSON.parse(result.candidates[0]!.body), unlisted.move);
+  assert.deepEqual(result.omitted, []);
+  assert.equal(unlisted.state.loads, 1);
+  assert.equal(unlisted.state.reads, 2);
 });
 
 test("orientation retry rechecks the public head, controls, membership and current formulation after selection", async () => {
