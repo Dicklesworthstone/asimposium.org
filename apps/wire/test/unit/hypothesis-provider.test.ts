@@ -30,6 +30,7 @@ function fixture(
     mismatch?: boolean;
     queue?: Record<string, boolean>;
     counts?: Record<string, number>;
+    eligible?: readonly string[];
   } = {},
 ) {
   const calls: string[] = [];
@@ -58,9 +59,11 @@ function fixture(
                   };
             },
             all: async () => ({
-              results: query.includes("problem.admitted")
-                ? [firstClaimAdmission(String(values[1]))]
-                : [],
+              results: query.includes("SELECT p.id FROM problems p JOIN problem_memberships")
+                ? (options.eligible ?? []).map((id) => ({ id }))
+                : query.includes("problem.admitted")
+                  ? [firstClaimAdmission(String(values[1]))]
+                  : [],
             }),
           };
         },
@@ -217,12 +220,25 @@ test("triage chooses an exact two-route need before an empty board with determin
   assert.ok(f.peak() <= 2);
 });
 test("triage does not exceed its bounded problem and concurrency limits", async () => {
-  const f = fixture();
+  // The eligibility query returns its bounded five working rows; historical
+  // memberships outside that result must not consume the four-problem budget.
+  const f = fixture({ eligible: ["P-A", "P-B", "P-C", "P-D", "P-E"] });
   const r = await f.triage(["P-F", "P-E", "P-D", "P-C", "P-B", "P-A"]);
   assert.equal(r.degraded, true);
   assert.equal(r.move?.refs[0], "P-A");
   assert.deepEqual(f.calls.filter((c) => c !== "membership").sort(), ["P-A", "P-B", "P-C", "P-D"]);
   assert.equal(f.peak(), 2);
+});
+test("triage with no working assignments is empty rather than a truncated result", async () => {
+  const f = fixture({ eligible: [] });
+  const r = await f.triage(["P-F", "P-E", "P-D", "P-C", "P-B", "P-A"]);
+  assert.equal(r.degraded, false);
+  assert.equal(r.move, null);
+  assert.deepEqual(
+    f.calls.filter((c) => c !== "membership"),
+    [],
+  );
+  assert.equal(f.peak(), 0);
 });
 test("three surviving routes leave the first-claim workflow without a false alternative recommendation", async () => {
   const f = fixture({ counts: { "P-DEMO": 3 } });

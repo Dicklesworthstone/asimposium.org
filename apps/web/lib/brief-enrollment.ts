@@ -1,5 +1,6 @@
 import {
   type EnrollmentApprovalCard,
+  PRODUCTION_STOA_ORIGIN,
   type SaveProblemBriefRequest,
   SaveProblemBriefRequestSchema,
   type SponsorEnrollmentDecision,
@@ -76,7 +77,7 @@ export function briefEnrollmentFromDirective(value: unknown): BriefEnrollmentPin
     return undefined;
   }
   try {
-    const url = new URL(middle.slice(0, split), "https://brief.invalid");
+    const url = new URL(middle.slice(0, split), PRODUCTION_STOA_ORIGIN);
     const pin = parseBriefEnrollmentPin({
       briefId: url.searchParams.get("brief_id"),
       version: Number(version),
