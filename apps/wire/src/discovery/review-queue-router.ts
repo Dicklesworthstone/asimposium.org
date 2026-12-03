@@ -1,4 +1,5 @@
 import {
+  isStatementReviewQueueQuery,
   REVIEW_QUEUE_SCHEMA_ID,
   ReviewQueueQuerySchema,
   StatementReviewQueueQuerySchema,
@@ -62,7 +63,7 @@ export function createReviewQueueRoutes(): Hono<{ Bindings: Env }> {
       if (!parsed.success || [...params.keys()].some((key) => params.getAll(key).length > 1))
         return refusal("query", c.req.method);
       try {
-        if ("kind" in parsed.data) {
+        if (isStatementReviewQueueQuery(parsed.data)) {
           const data = await loadStatementReviewQueue(c.env.DB, parsed.data);
           const body =
             format === "json"

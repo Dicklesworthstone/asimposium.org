@@ -172,6 +172,13 @@ export const StatementReviewQueueQuerySchema = z
   .strict();
 export type StatementReviewQueueQuery = z.infer<typeof StatementReviewQueueQuerySchema>;
 
+/** Distinguish the lanes after schema validation, including their cursor types. */
+export function isStatementReviewQueueQuery(
+  query: ReviewQueueQuery | StatementReviewQueueQuery,
+): query is StatementReviewQueueQuery {
+  return "kind" in query && query.kind === "statements";
+}
+
 export const StatementReviewQueueItemSchema = z
   .object({
     problem_id: StatementReviewProblemIdSchema,

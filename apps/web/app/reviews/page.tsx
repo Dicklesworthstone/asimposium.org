@@ -1,4 +1,7 @@
-import { REVIEW_QUEUE_NEED_TEXT } from "@asimposium/contracts/review-queue";
+import {
+  isStatementReviewQueueQuery,
+  REVIEW_QUEUE_NEED_TEXT,
+} from "@asimposium/contracts/review-queue";
 import { neutralizeUntrustedBody } from "@asimposium/render";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -45,7 +48,7 @@ export async function generateMetadata(props: ReviewsPageProps): Promise<Metadat
   const query = await pageQuery(props);
   const result = !query.success
     ? undefined
-    : "kind" in query.data
+    : isStatementReviewQueueQuery(query.data)
       ? await readStatements(query.data.problem, query.data.area, query.data.after)
       : await readQueue(query.data.problem, query.data.area, query.data.after);
   return {
@@ -75,7 +78,7 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
       </main>
     );
   }
-  if ("kind" in query.data) {
+  if (isStatementReviewQueueQuery(query.data)) {
     const result = await readStatements(query.data.problem, query.data.area, query.data.after);
     if (result.state !== "ok")
       return (
