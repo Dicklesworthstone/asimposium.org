@@ -6,7 +6,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { ArtifactStatusResponseSchema } from "@asimposium/contracts/artifact-uploads";
+import {
+  ArtifactPartsMissingProblemSchema,
+  ArtifactStatusResponseSchema,
+} from "@asimposium/contracts/artifact-uploads";
 
 const execute = promisify(execFile);
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -42,6 +45,9 @@ export async function runCliArtifactTransfers({
   let lostCompletion = false;
   let lostRecovery = false;
   let interruptedUpload;
+  let storageFaults = 0;
+  let repairBefore;
+  const repairProblems = [];
   let bridgeError;
   const requests = [];
   const bridge = createServer(async (request, response) => {
@@ -86,12 +92,62 @@ export async function runCliArtifactTransfers({
       ]) {
         if (typeof request.headers[name] === "string") headers[name] = request.headers[name];
       }
+      if (
+        request.url.endsWith("/complete") &&
+        ["missing-acknowledged", "missing-again", "corrupt-acknowledged"].includes(mode) &&
+        (storageFaults === 0 || mode === "missing-again")
+      ) {
+        const uploadId = request.url.split("/")[3];
+        const observed = await ownerStatus(uploadId);
+        const part = observed.resumable.uploaded_parts.at(-1);
+        assert.ok(part, "the fault follows a real immutable part acknowledgment");
+        const key = `incoming/artifacts/${uploadId}/parts/${part.part_number}/${part.sha256}`;
+        if (storageFaults === 0) {
+          repairBefore = {
+            uploadId,
+            key,
+            partNumber: part.part_number,
+            status: observed,
+            parts: await env.DB.prepare(
+              "SELECT * FROM artifact_upload_parts WHERE upload_id=? ORDER BY part_number",
+            )
+              .bind(uploadId)
+              .all(),
+            accounting: await uploadAccounting(),
+          };
+        }
+        if (mode === "corrupt-acknowledged") {
+          const corrupt = Buffer.from(textBytes);
+          corrupt[0] ^= 1;
+          await env.ARTIFACTS.put(key, corrupt);
+        } else {
+          await env.ARTIFACTS.delete(key);
+          assert.equal(await env.ARTIFACTS.head(key), null);
+        }
+        storageFaults += 1;
+      }
       const result = await worker.fetch(`${origin}${request.url}`, {
         method: request.method,
         headers,
         ...(request.method === "GET" ? {} : { body: new Uint8Array(body) }),
       });
       const bytes = Buffer.from(await result.arrayBuffer());
+      if (request.url.endsWith("/complete") && result.status === 503 && storageFaults > 0) {
+        const problem = JSON.parse(bytes);
+        if (mode === "corrupt-acknowledged") {
+          assert.equal(problem.code, "INTERNAL_ERROR");
+          assert.equal(problem.artifact_part_repair, undefined);
+        } else {
+          const repair = ArtifactPartsMissingProblemSchema.parse(problem).artifact_part_repair;
+          assert.deepEqual(repair, {
+            upload_id: repairBefore.uploadId,
+            sha256: repairBefore.status.sha256,
+            authorization_generation: repairBefore.status.authorization.generation,
+            missing_parts: [repairBefore.partNumber],
+          });
+          repairProblems.push(repair);
+        }
+      }
       if (
         mode === "lost-resume-receipt" &&
         request.url.endsWith("/resume") &&
@@ -203,6 +259,26 @@ export async function runCliArtifactTransfers({
     });
     assert.equal(response.status, 200);
     return ArtifactStatusResponseSchema.parse(await response.json());
+  }
+  async function uploadAccounting() {
+    return env.DB.prepare(`SELECT COUNT(*) AS manifests, COALESCE(SUM(size_bytes),0) AS reserved_bytes,
+      (SELECT COUNT(*) FROM artifact_put_renewals) AS renewals,
+      (SELECT COUNT(*) FROM artifact_upload_authorizations) AS authorizations
+      FROM artifact_uploads`).first();
+  }
+  async function assertRepairReceiptsUnchanged() {
+    assert.deepEqual(await uploadAccounting(), repairBefore.accounting);
+    assert.deepEqual(
+      (
+        await env.DB.prepare(
+          "SELECT * FROM artifact_upload_parts WHERE upload_id=? ORDER BY part_number",
+        )
+          .bind(repairBefore.uploadId)
+          .all()
+      ).results,
+      repairBefore.parts.results,
+      "repair retains the original part receipts and never charges another reservation",
+    );
   }
   try {
     const text = await run([
@@ -374,6 +450,84 @@ export async function runCliArtifactTransfers({
       verified.requests.map((request) => request.method),
       ["GET"],
     );
+
+    mode = "missing-acknowledged";
+    storageFaults = 0;
+    const repaired = await run([
+      "upload",
+      replacement.session_id,
+      "--file",
+      archivePath,
+      "--encoding",
+      "lake-archive",
+      "--idempotency-key",
+      "cli-artifact-missing-acknowledged",
+    ]);
+    assert.equal(storageFaults, 1);
+    assert.equal(repairProblems.length, 1);
+    assert.deepEqual(
+      repaired.requests
+        .filter((request) => request.method === "PUT")
+        .map((request) => request.path),
+      [1, 2, 2].map((number) => `/v1/artifacts/${repairBefore.uploadId}/parts/${number}`),
+      "only the confirmed missing slice is resent after the original two parts",
+    );
+    assert.equal(
+      repaired.requests.filter((request) => request.path.endsWith("/complete")).length,
+      2,
+    );
+    await assertRepairReceiptsUnchanged();
+    await assertBytes(repaired.receipt, archiveBytes);
+
+    mode = "missing-again";
+    storageFaults = 0;
+    const repeated = await run(
+      [
+        "upload",
+        replacement.session_id,
+        "--file",
+        textPath,
+        "--encoding",
+        "text",
+        "--idempotency-key",
+        "cli-artifact-missing-again",
+      ],
+      1,
+    );
+    assert.equal(storageFaults, 2);
+    assert.equal(repeated.requests.filter((request) => request.method === "PUT").length, 2);
+    assert.equal(
+      repeated.requests.filter((request) => request.path.endsWith("/complete")).length,
+      2,
+    );
+    assert.equal((await ownerStatus(repairBefore.uploadId)).state, "presigned");
+    await assertRepairReceiptsUnchanged();
+
+    mode = "corrupt-acknowledged";
+    storageFaults = 0;
+    const corrupt = await run(
+      [
+        "upload",
+        replacement.session_id,
+        "--file",
+        textPath,
+        "--encoding",
+        "text",
+        "--idempotency-key",
+        "cli-artifact-corrupt-acknowledged",
+      ],
+      1,
+    );
+    assert.equal(corrupt.requests.filter((request) => request.method === "PUT").length, 1);
+    assert.equal(
+      corrupt.requests.filter((request) => request.path.endsWith("/complete")).length,
+      1,
+    );
+    assert.equal((await ownerStatus(repairBefore.uploadId)).state, "presigned");
+    const preserved = await env.ARTIFACTS.get(repairBefore.key);
+    assert.ok(preserved);
+    assert.notEqual(digest(Buffer.from(await preserved.arrayBuffer())), digest(textBytes));
+    await assertRepairReceiptsUnchanged();
     const after = await env.DB.prepare(
       "SELECT COUNT(*) AS n FROM events WHERE object_kind IN ('claim', 'evidence', 'review', 'synthesis')",
     ).first();
@@ -386,7 +540,7 @@ export async function runCliArtifactTransfers({
       JSON.stringify({
         stage: "cli-artifact-transfer",
         pass: true,
-        cases: 7,
+        cases: 10,
         boundary:
           "Rust CLI transport to local Workerd/D1/R2; no deployed or provider-presigned-PUT claim",
       }),

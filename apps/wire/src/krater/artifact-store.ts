@@ -1,5 +1,6 @@
 import {
   ARTIFACT_PART_SIZE_BYTES,
+  type ArtifactPartRepair,
   ArtifactResumableProgressSchema,
 } from "@asimposium/contracts/artifact-uploads";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
@@ -27,6 +28,7 @@ export type ArtifactFailure =
   | "RECOVERY_LIMIT"
   | "BUSY"
   | "NOT_UPLOADED"
+  | "PARTS_MISSING"
   | "MISMATCH"
   | "CONTENT_REFUSED"
   | "UNAVAILABLE";
@@ -36,6 +38,11 @@ export class ArtifactUploadError extends Error {
     super(code);
     this.name = "ArtifactUploadError";
     this.code = code;
+  }
+}
+export class ArtifactPartsMissingError extends ArtifactUploadError {
+  constructor(readonly repair: ArtifactPartRepair) {
+    super("PARTS_MISSING");
   }
 }
 export interface ArtifactActor {
@@ -866,9 +873,25 @@ async function readStagedArtifactBytes(db: D1Database, bucket: R2Bucket, row: Ar
       bytes.set(chunk, part.offset);
     }),
   );
-  // An acknowledged object's disappearance or corruption is recoverable
-  // storage failure, not a reason to quarantine the author's manifest.
-  if (reads.some((read) => read.status === "rejected")) return fail("UNAVAILABLE");
+  // Only a definite missing object permits targeted repair. Corruption,
+  // timeouts and mixed failures stay unavailable, never an instruction to
+  // overwrite existing storage or blindly resend the entire artifact.
+  const missing: number[] = [];
+  for (const [index, read] of reads.entries()) {
+    if (read.status !== "rejected") continue;
+    if (!(read.reason instanceof ArtifactUploadError) || read.reason.code !== "NOT_UPLOADED")
+      return fail("UNAVAILABLE");
+    const part = progress.uploaded_parts[index];
+    if (!part) return fail("UNAVAILABLE");
+    missing.push(part.part_number);
+  }
+  if (missing.length > 0)
+    throw new ArtifactPartsMissingError({
+      upload_id: row.upload_id,
+      sha256: row.sha256,
+      authorization_generation: row.authorization_generation,
+      missing_parts: missing,
+    });
   return bytes;
 }
 
@@ -892,6 +915,7 @@ export async function completeArtifact(
   if (row.authorization_credential_id !== actor.credentialId) return fail("NOT_ALLOWED");
   await authorizeNew?.(row);
   const token = crypto.randomUUID().replaceAll("-", "");
+  let leaseSettled = false;
   try {
     const leased = await db
       .prepare(`UPDATE artifact_uploads SET lease_token = ?, lease_until = ?, updated_at = ?
@@ -952,6 +976,41 @@ export async function completeArtifact(
       authorization_session_id: row.authorization_session_id,
     };
   } catch (error) {
+    if (error instanceof ArtifactPartsMissingError) {
+      // The storage reads yielded. Do not disclose a private repair pin after
+      // ownership/grant loss, session expiry or replacement of this verifier.
+      // The existing manifest trigger repeats current write authority while
+      // the lease is still held. Release that lease in the same transaction:
+      // a separate awaited cleanup would reopen an authority-loss boundary.
+      try {
+        const current = await readArtifactManifest(db, actor, uploadId, clock());
+        await authorizeNew?.(current);
+        const at = clock();
+        const settled = await db.batch<{ upload_id: string }>([
+          db
+            .prepare(`UPDATE artifact_uploads SET updated_at = ?
+            WHERE upload_id = ? AND state = 'presigned' AND lease_token = ?
+              AND lease_until > ? AND expires_at > ? RETURNING upload_id`)
+            .bind(at, uploadId, token, at, at),
+          db
+            .prepare(`UPDATE artifact_uploads SET lease_token = NULL, lease_until = NULL, updated_at = ?
+            WHERE upload_id = ? AND state = 'presigned' AND lease_token = ?
+              AND lease_until > ? AND expires_at > ? RETURNING upload_id`)
+            .bind(at, uploadId, token, at, at),
+        ]);
+        if (settled.some((result) => !result.success)) return fail("UNAVAILABLE");
+        if (
+          settled.length !== 2 ||
+          settled.some(
+            (result) => result.results.length !== 1 || result.results[0]?.upload_id !== uploadId,
+          )
+        )
+          return fail("BUSY");
+        leaseSettled = true;
+      } catch (refusal) {
+        return translate(refusal);
+      }
+    }
     if (
       error instanceof ArtifactInspectionError ||
       (error instanceof ArtifactUploadError && error.code === "MISMATCH")
@@ -973,14 +1032,16 @@ export async function completeArtifact(
   } finally {
     // A crashed request's lease is reclaimable; a slow old request cannot
     // clear another verifier's lease or alter a terminal manifest.
-    try {
-      await db
-        .prepare(`UPDATE artifact_uploads SET lease_token = NULL, lease_until = NULL, updated_at = ?
-        WHERE upload_id = ? AND state = 'presigned' AND lease_token = ?`)
-        .bind(clock(), uploadId, token)
-        .run();
-    } catch {
-      /* The durable lease expires; never mask the original outcome. */
+    if (!leaseSettled) {
+      try {
+        await db
+          .prepare(`UPDATE artifact_uploads SET lease_token = NULL, lease_until = NULL, updated_at = ?
+          WHERE upload_id = ? AND state = 'presigned' AND lease_token = ?`)
+          .bind(clock(), uploadId, token)
+          .run();
+      } catch {
+        /* The durable lease expires; never mask the original outcome. */
+      }
     }
   }
 }

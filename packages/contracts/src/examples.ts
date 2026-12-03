@@ -103,7 +103,11 @@ const SPECS: readonly ExampleSpec[] = Object.freeze([
   },
   {
     kind: "problem",
-    fixtures: ["problem-missing-falsifier.json", "problem-unauthorized.json"],
+    fixtures: [
+      "problem-missing-falsifier.json",
+      "problem-unauthorized.json",
+      "problem-artifact-parts-missing.json",
+    ],
     schema: ProblemDocumentSchema,
     build: ({ bodies }: BuilderInput): unknown => [...bodies],
   },

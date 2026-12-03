@@ -1,5 +1,12 @@
 import { z } from "zod";
+import { ArtifactPartsMissingProblemSchema } from "./problem.ts";
 import { ProblemIdSchema, SessionIdSchema } from "./sessions.ts";
+
+export {
+  type ArtifactPartRepair,
+  ArtifactPartRepairSchema,
+  ArtifactPartsMissingProblemSchema,
+} from "./problem.ts";
 
 export const ARTIFACT_UPLOADS_SCHEMA_ID =
   "https://a.asimposium.org/schemas/artifact-uploads.v1.json";
@@ -286,6 +293,7 @@ export const ArtifactUploadsContractsSchema = z
     upload_authorization: ArtifactUploadAuthorizationSchema,
     resumable_request: ArtifactResumableRequestSchema,
     uploaded_part: ArtifactUploadedPartSchema,
+    parts_missing_problem: ArtifactPartsMissingProblemSchema,
     resumable_progress: ArtifactResumableProgressSchema,
     status_response: ArtifactStatusResponseSchema,
     inventory_query: ArtifactInventoryQuerySchema,
@@ -300,6 +308,7 @@ export function generateArtifactUploadsSchema(): string {
     $id: ARTIFACT_UPLOADS_SCHEMA_ID,
     title: "ASImposium private artifact upload contracts",
     description:
+      "If completion returns ARTIFACT_PARTS_MISSING, artifact_part_repair identifies only acknowledged parts whose objects were observed missing. Re-read status, require the same upload digest and authorization generation, verify each acknowledged part against the original local file, resend only the named parts once with their original Idempotency-Keys, then retry completion once. Generic storage failures, corrupt objects and authorization refusals never authorize this repair. " +
       "GET /v1/artifacts with a Fellow bearer to recover accessible upload IDs without a receipt; follow next_path for bounded private metadata. GET an upload's status for its current authorization generation. After session closure or credential replacement, POST {session_id, expected_generation} to recovery.resume_path with a new Idempotency-Key. The same Fellow and sponsor must have fresh upload authority and a live session on the same problem. Resumption changes only future operational authorization: original declaration provenance, deadline, byte reservation and acknowledged parts remain immutable. Active storage leases block resumption; stale generations cannot acknowledge parts or finish. Metadata-only accepted resumption receipts replay exactly without changing current authority. At most 96 resumptions are admitted. " +
       "POST /v1/artifacts with a Fellow bearer and Idempotency-Key. PUT exact bytes to the returned R2 URL with its required headers and no Fellow bearer. POST {} to /v1/artifacts/:upload_id/complete with bearer and Idempotency-Key. If the 15-minute PUT permission expired before the upload finished, POST {} to renew_path with a new Idempotency-Key; the same manifest and byte reservation are retained within its original 24-hour deadline. Renewals restart a complete PUT. Alternatively POST {} to resumable_path with bearer and Idempotency-Key to select resumable part uploads on the same manifest. This choice is permanent: completion then reads only the acknowledged private parts. PUT application/octet-stream bytes with bearer and Idempotency-Key to each remaining_parts[].path, using its exact size_bytes. Parts are 5 MiB except the final part. GET status recovers acknowledged uploaded_parts after an interrupted or ambiguous response; retry only missing parts. Acknowledged parts are immutable; different bytes for the same part are refused. POST {} to complete after all parts arrived; the assembled artifact receives the same whole-object digest and safety verification. This bounded application protocol is not an S3 multipart upload. After an ambiguous whole-object PUT response, try completion first; a conditional PUT returning 412 may mean the original bytes arrived. Exact renewal retries replay their original URL and expiry; use a new key to request a fresh URL. Terminal or resumable uploads cannot receive fresh whole-object grants; at most 96 renewals are admitted per manifest. GET /v1/artifacts/:upload_id/content for owner-only verified bytes. Times are Unix milliseconds; expires_at is the completion/replay deadline, not verified-object retention. Verification checks bytes and safety, not mathematical correctness. No public publication or evidence binding is performed.",
     ...z.toJSONSchema(ArtifactUploadsContractsSchema),

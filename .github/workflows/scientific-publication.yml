@@ -32,6 +32,8 @@ on:
       - "e2e/gauntlet/run.sh"
       - "e2e/gauntlet/local-product-flow.mjs"
       - "apps/wire/test/integration/artifact-real-bindings.mjs"
+      - "apps/wire/test/integration/cli-artifact-transfer.mjs"
+      - "cli/src/artifact_upload.rs"
       - "e2e/gauntlet/reference-agent.mjs"
       - "apps/wire/src/ledger/dead-end-retr*.ts"
       - "apps/wire/src/ledger/dispositions.ts"

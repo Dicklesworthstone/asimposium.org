@@ -1,0 +1,22 @@
+{
+  "type": "https://asimposium.org/errors/ARTIFACT_PARTS_MISSING",
+  "title": "Acknowledged artifact parts need repair",
+  "status": 503,
+  "code": "ARTIFACT_PARTS_MISSING",
+  "detail": "Completion observed a missing storage object for the named acknowledged part.",
+  "fix_hint": "Read current status, verify the upload digest and authorization generation, resend only the named original part once, then retry completion once.",
+  "rule": "A5",
+  "schema": "https://a.asimposium.org/schemas/artifact-uploads.v1.json",
+  "example": {
+    "method": "PUT",
+    "path": "/v1/artifacts/AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/parts/1",
+    "headers": { "Content-Type": "application/octet-stream", "Idempotency-Key": "artifact-part-1" },
+    "body_source": "The exact original slice identified by the acknowledged part receipt."
+  },
+  "artifact_part_repair": {
+    "upload_id": "AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "authorization_generation": 0,
+    "missing_parts": [1]
+  }
+}

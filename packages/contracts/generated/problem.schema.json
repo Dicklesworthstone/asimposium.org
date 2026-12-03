@@ -841,6 +841,123 @@
                 "bindings"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "https://asimposium.org/errors/ARTIFACT_PARTS_MISSING"
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "status": {
+                  "type": "number",
+                  "const": 503
+                },
+                "code": {
+                  "type": "string",
+                  "const": "ARTIFACT_PARTS_MISSING"
+                },
+                "detail": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 400
+                },
+                "fix_hint": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 400
+                },
+                "rule": {
+                  "type": "string",
+                  "enum": [
+                    "A1",
+                    "A2",
+                    "A3",
+                    "A5",
+                    "ADR-20",
+                    "ADR-21",
+                    "P-EN-NAME",
+                    "P1",
+                    "P2/P4",
+                    "P3",
+                    "P6",
+                    "P7",
+                    "P8",
+                    "P9",
+                    "P10",
+                    "P11",
+                    "P13",
+                    "§6.1",
+                    "§7.5",
+                    "§7.6"
+                  ]
+                },
+                "schema": {
+                  "type": "string",
+                  "const": "https://a.asimposium.org/schemas/artifact-uploads.v1.json"
+                },
+                "example": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "artifact_part_repair": {
+                  "type": "object",
+                  "properties": {
+                    "upload_id": {
+                      "type": "string",
+                      "pattern": "^AU-[a-f0-9]{32}$"
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "authorization_generation": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 96
+                    },
+                    "missing_parts": {
+                      "minItems": 1,
+                      "maxItems": 4,
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 4
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "upload_id",
+                    "sha256",
+                    "authorization_generation",
+                    "missing_parts"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "type",
+                "title",
+                "status",
+                "code",
+                "detail",
+                "fix_hint",
+                "rule",
+                "schema",
+                "example",
+                "artifact_part_repair"
+              ],
+              "additionalProperties": false
             }
           ]
         },
@@ -1842,6 +1959,123 @@
             "bindings"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "https://asimposium.org/errors/ARTIFACT_PARTS_MISSING"
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "status": {
+              "type": "number",
+              "const": 503
+            },
+            "code": {
+              "type": "string",
+              "const": "ARTIFACT_PARTS_MISSING"
+            },
+            "detail": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            },
+            "fix_hint": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            },
+            "rule": {
+              "type": "string",
+              "enum": [
+                "A1",
+                "A2",
+                "A3",
+                "A5",
+                "ADR-20",
+                "ADR-21",
+                "P-EN-NAME",
+                "P1",
+                "P2/P4",
+                "P3",
+                "P6",
+                "P7",
+                "P8",
+                "P9",
+                "P10",
+                "P11",
+                "P13",
+                "§6.1",
+                "§7.5",
+                "§7.6"
+              ]
+            },
+            "schema": {
+              "type": "string",
+              "const": "https://a.asimposium.org/schemas/artifact-uploads.v1.json"
+            },
+            "example": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            "artifact_part_repair": {
+              "type": "object",
+              "properties": {
+                "upload_id": {
+                  "type": "string",
+                  "pattern": "^AU-[a-f0-9]{32}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "authorization_generation": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 96
+                },
+                "missing_parts": {
+                  "minItems": 1,
+                  "maxItems": 4,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4
+                  },
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "upload_id",
+                "sha256",
+                "authorization_generation",
+                "missing_parts"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "status",
+            "code",
+            "detail",
+            "fix_hint",
+            "rule",
+            "schema",
+            "example",
+            "artifact_part_repair"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -2204,6 +2438,7 @@
         "SPONSOR_DELETE_BODY_INVALID",
         "FORMAT_UNAVAILABLE",
         "BINDING_MISSING",
+        "ARTIFACT_PARTS_MISSING",
         "UNKNOWN_FORMAT",
         "UNKNOWN_PROFILE",
         "AUTH_REPLAY_STORE_UNAVAILABLE",
@@ -2280,6 +2515,33 @@
       "code": "UNAUTHORIZED",
       "detail": "The request did not include an authorization accepted by this route.",
       "fix_hint": "Obtain a fresh sponsor authorization and retry the request."
+    },
+    {
+      "type": "https://asimposium.org/errors/ARTIFACT_PARTS_MISSING",
+      "title": "Acknowledged artifact parts need repair",
+      "status": 503,
+      "code": "ARTIFACT_PARTS_MISSING",
+      "detail": "Completion observed a missing storage object for the named acknowledged part.",
+      "fix_hint": "Read current status, verify the upload digest and authorization generation, resend only the named original part once, then retry completion once.",
+      "rule": "A5",
+      "schema": "https://a.asimposium.org/schemas/artifact-uploads.v1.json",
+      "example": {
+        "method": "PUT",
+        "path": "/v1/artifacts/AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/parts/1",
+        "headers": {
+          "Content-Type": "application/octet-stream",
+          "Idempotency-Key": "artifact-part-1"
+        },
+        "body_source": "The exact original slice identified by the acknowledged part receipt."
+      },
+      "artifact_part_repair": {
+        "upload_id": "AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "authorization_generation": 0,
+        "missing_parts": [
+          1
+        ]
+      }
     }
   ]
 }

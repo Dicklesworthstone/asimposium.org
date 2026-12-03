@@ -52,7 +52,7 @@
       "id": "artifact-uploads",
       "url": "https://a.asimposium.org/schemas/artifact-uploads.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 25538,
+      "body_bytes": 27417,
       "slice_url_template": "https://a.asimposium.org/schemas/artifact-uploads.v1/{property}.json",
       "slices": [
         "declare_request",
@@ -65,6 +65,7 @@
         "upload_authorization",
         "resumable_request",
         "uploaded_part",
+        "parts_missing_problem",
         "resumable_progress",
         "status_response",
         "inventory_query",
@@ -254,7 +255,7 @@
       "id": "error-dictionary",
       "url": "https://a.asimposium.org/schemas/error-dictionary.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 92110,
+      "body_bytes": 96436,
       "slice_url_template": "https://a.asimposium.org/schemas/error-dictionary.v1/{property}.json",
       "slices": [
         "entry",
@@ -408,7 +409,7 @@
       "id": "problem",
       "url": "https://a.asimposium.org/schemas/problem.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 74098,
+      "body_bytes": 82215,
       "slice_url_template": "https://a.asimposium.org/schemas/problem.v1/{property}.json",
       "slices": [
         "problem_document",

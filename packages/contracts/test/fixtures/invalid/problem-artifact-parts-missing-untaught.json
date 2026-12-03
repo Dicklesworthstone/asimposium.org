@@ -1,0 +1,13 @@
+{
+  "type": "https://asimposium.org/errors/ARTIFACT_PARTS_MISSING",
+  "title": "Acknowledged artifact parts need repair",
+  "status": 503,
+  "code": "ARTIFACT_PARTS_MISSING",
+  "detail": "Completion observed a missing storage object for the named acknowledged part.",
+  "artifact_part_repair": {
+    "upload_id": "AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "authorization_generation": 0,
+    "missing_parts": [1]
+  }
+}

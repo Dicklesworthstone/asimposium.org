@@ -6,6 +6,7 @@ import { gzipSync } from "node:zlib";
 import {
   ARTIFACT_PART_SIZE_BYTES,
   ArtifactInventoryResponseSchema,
+  ArtifactPartsMissingProblemSchema,
   ArtifactResumeResponseSchema,
   ArtifactStatusResponseSchema,
 } from "@asimposium/contracts/artifact-uploads";
@@ -137,6 +138,8 @@ async function fixture(withRetention = true) {
   // trigger runs against every migration in private-draft-erasure.test.ts.
   sql.exec("DROP TRIGGER private_draft_erase_content");
   let before: ((text: string) => void) | undefined;
+  let beforeBatch: (() => void) | undefined;
+  let batching = false;
   const prepare = (text: string) => {
     let binds: unknown[] = [];
     const execute = () => {
@@ -150,6 +153,7 @@ async function fixture(withRetention = true) {
       };
     };
     return {
+      execute,
       bind(...values: unknown[]) {
         binds = values;
         return this;
@@ -165,7 +169,18 @@ async function fixture(withRetention = true) {
       },
     };
   };
-  const db = { prepare } as unknown as D1Database;
+  const db = {
+    prepare,
+    async batch(statements: ReturnType<typeof prepare>[]) {
+      beforeBatch?.();
+      batching = true;
+      try {
+        return sql.transaction(() => statements.map((statement) => statement.execute()))();
+      } finally {
+        batching = false;
+      }
+    },
+  } as unknown as D1Database;
   const key = await crypto.subtle.importKey("raw", new Uint8Array(32).fill(19), "AES-GCM", false, [
     "encrypt",
     "decrypt",
@@ -291,6 +306,10 @@ async function fixture(withRetention = true) {
     before: (hook: ((text: string) => void) | undefined) => {
       before = hook;
     },
+    beforeBatch: (hook: (() => void) | undefined) => {
+      beforeBatch = hook;
+    },
+    batching: () => batching,
     onGet: (hook: ((key: string) => void) | undefined) => {
       onGet = hook;
     },
@@ -451,7 +470,7 @@ test("exact part replay repairs missing acknowledged bytes without changing rece
     const immutableParts = f.sql.query("SELECT * FROM artifact_upload_parts").all();
     const originalManifest = f.rows();
     f.objects.delete(key);
-    await assert.rejects(f.complete(original.upload_id), failure("UNAVAILABLE"));
+    await assert.rejects(f.complete(original.upload_id), failure("PARTS_MISSING"));
     const changed = bytes.slice();
     changed[0] = changed[0]! ^ 1;
     await assert.rejects(
@@ -506,6 +525,225 @@ test("acknowledged part recovery never overwrites corrupt existing bytes", async
     assert.equal(f.rows()[0]!.state, "presigned");
   });
 });
+
+test("completion teaches only the observed missing acknowledged parts with current private pins", async () => {
+  await withArtifactFixture(async (f) => {
+    const archive = resumableArchive();
+    const original = await f.create("missing-part-repair", {
+      ...f.declaration,
+      sha256: await artifactSha256(archive),
+      size: archive.length,
+      encoding: "lake-archive",
+    });
+    await startArtifactResumable(f.db, f.bucket, actor, original.upload_id, f.clock);
+    const receipts = [];
+    for (const number of [1, 2]) {
+      receipts.push(
+        await putArtifactPart(
+          f.db,
+          f.bucket,
+          actor,
+          original.upload_id,
+          number,
+          archive.slice((number - 1) * ARTIFACT_PART_SIZE_BYTES, number * ARTIFACT_PART_SIZE_BYTES),
+          f.clock,
+        ),
+      );
+    }
+    const partRows = f.sql.query("SELECT * FROM artifact_upload_parts ORDER BY part_number").all();
+    const manifest = f.rows();
+    f.objects.delete(`${artifactStagingKey(original.upload_id)}/parts/2/${receipts[1]!.sha256}`);
+    const path = `/v1/artifacts/${original.upload_id}/complete`;
+    const refused = await http(f, "valid-test-token", other).call(path, "POST", {});
+    assert.equal(refused.status, 401);
+    assert.equal(
+      ((await refused.json()) as Record<string, unknown>).artifact_part_repair,
+      undefined,
+    );
+    const response = await http(f).call(path, "POST", {});
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    const problem = ArtifactPartsMissingProblemSchema.parse(await response.json());
+    assert.deepEqual(problem.artifact_part_repair, {
+      upload_id: original.upload_id,
+      sha256: original.sha256,
+      authorization_generation: 0,
+      missing_parts: [2],
+    });
+    assert.deepEqual(
+      f.sql.query("SELECT * FROM artifact_upload_parts ORDER BY part_number").all(),
+      partRows,
+    );
+    assert.deepEqual(f.rows(), manifest);
+    assert.deepEqual(f.audit(), [{ state: "presigned" }]);
+    const corrupt = archive.slice(0, ARTIFACT_PART_SIZE_BYTES);
+    corrupt[0] = corrupt[0]! ^ 1;
+    f.objects.set(
+      `${artifactStagingKey(original.upload_id)}/parts/1/${receipts[0]!.sha256}`,
+      corrupt,
+    );
+    const mixed = await http(f).call(path, "POST", {});
+    assert.equal(mixed.status, 503);
+    const unavailable = (await mixed.json()) as Record<string, unknown>;
+    assert.equal(unavailable.code, "INTERNAL_ERROR");
+    assert.equal(
+      unavailable.artifact_part_repair,
+      undefined,
+      "a mixed corrupt/missing read is not a repair instruction",
+    );
+    assert.equal(f.rows()[0]!.state, "presigned");
+  });
+});
+
+test("missing-part repair settles authority and cleanup at one atomic boundary", async () => {
+  await withArtifactFixture(async (f) => {
+    const original = await f.create();
+    await startArtifactResumable(f.db, f.bucket, actor, original.upload_id, f.clock);
+    const receipt = await putArtifactPart(
+      f.db,
+      f.bucket,
+      actor,
+      original.upload_id,
+      1,
+      bytes,
+      f.clock,
+    );
+    f.objects.delete(`${artifactStagingKey(original.upload_id)}/parts/1/${receipt.sha256}`);
+    let standaloneCleanup = false;
+    let atomicCleanup = 0;
+    f.before((statement) => {
+      if (!statement.includes("UPDATE artifact_uploads SET lease_token = NULL")) return;
+      if (f.batching()) {
+        atomicCleanup += 1;
+      } else {
+        standaloneCleanup = true;
+        // This was the old last asynchronous boundary, after the guarded
+        // authority read. A private repair hint must not cross it.
+        f.sql
+          .query("UPDATE fellow_tokens SET revoked_at=? WHERE credential_id=?")
+          .run(NOW, actor.credentialId);
+      }
+    });
+    const response = await http(f).call(`/v1/artifacts/${original.upload_id}/complete`, "POST", {});
+    assert.equal(response.status, 503);
+    ArtifactPartsMissingProblemSchema.parse(await response.json());
+    assert.equal(standaloneCleanup, false);
+    assert.equal(atomicCleanup, 1);
+    assert.equal(f.rows()[0]!.lease_token, null);
+    assert.equal(f.rows()[0]!.lease_until, null);
+  });
+});
+
+for (const mode of ["revoked", "panic", "closed-session", "lost-grant"] as const)
+  test(`missing-part repair withholds pins after final-boundary ${mode}`, async () => {
+    await withArtifactFixture(async (f) => {
+      const original = await f.create();
+      await startArtifactResumable(f.db, f.bucket, actor, original.upload_id, f.clock);
+      const receipt = await putArtifactPart(
+        f.db,
+        f.bucket,
+        actor,
+        original.upload_id,
+        1,
+        bytes,
+        f.clock,
+      );
+      f.objects.delete(`${artifactStagingKey(original.upload_id)}/parts/1/${receipt.sha256}`);
+      let planted = false;
+      f.beforeBatch(() => {
+        planted = true;
+        f.beforeBatch(undefined);
+        if (mode === "revoked")
+          f.sql
+            .query("UPDATE fellow_tokens SET revoked_at=? WHERE credential_id=?")
+            .run(NOW, actor.credentialId);
+        if (mode === "panic")
+          f.sql.query("INSERT INTO enrollment_sponsor_security VALUES (?, ?)").run("usr_a", NOW);
+        if (mode === "closed-session")
+          f.sql
+            .query("UPDATE sessions SET closed_at=? WHERE session_id=?")
+            .run(iso(), f.declaration.sessionId);
+        if (mode === "lost-grant")
+          f.sql
+            .query("UPDATE enrollment_grants SET granted_scopes_json='[]' WHERE fellow_id=?")
+            .run(actor.fellowId);
+      });
+      const response = await http(f).call(
+        `/v1/artifacts/${original.upload_id}/complete`,
+        "POST",
+        {},
+      );
+      assert.ok(planted);
+      assert.equal(response.status, 401);
+      const problem = (await response.json()) as Record<string, unknown>;
+      assert.equal(problem.artifact_part_repair, undefined);
+      assert.notEqual(problem.code, "ARTIFACT_PARTS_MISSING");
+      assert.equal(f.rows()[0]!.state, "presigned");
+      assert.equal(f.rows()[0]!.lease_token, null);
+      assert.equal(f.writes.length, 1);
+    });
+  });
+
+for (const mode of [
+  "corrupt",
+  "storage-error",
+  "revoked",
+  "closed-session",
+  "expired-lease",
+] as const)
+  test(`completion never exposes part repair for ${mode}`, async () => {
+    await withArtifactFixture(async (f) => {
+      const original = await f.create();
+      await startArtifactResumable(f.db, f.bucket, actor, original.upload_id, f.clock);
+      const receipt = await putArtifactPart(
+        f.db,
+        f.bucket,
+        actor,
+        original.upload_id,
+        1,
+        bytes,
+        f.clock,
+      );
+      const key = `${artifactStagingKey(original.upload_id)}/parts/1/${receipt.sha256}`;
+      if (mode === "corrupt") {
+        const changed = bytes.slice();
+        changed[0] = changed[0]! ^ 1;
+        f.objects.set(key, changed);
+      } else {
+        f.objects.delete(key);
+        f.onGet(() => {
+          if (mode === "storage-error") throw new Error("fixture-storage-unavailable");
+          if (mode === "revoked")
+            f.sql
+              .query("UPDATE fellow_tokens SET revoked_at=? WHERE credential_id=?")
+              .run(NOW, actor.credentialId);
+          if (mode === "closed-session")
+            f.sql
+              .query("UPDATE sessions SET closed_at=? WHERE session_id=?")
+              .run(iso(), f.declaration.sessionId);
+          if (mode === "expired-lease") f.now(NOW + ARTIFACT_VERIFY_LEASE_MS + 1);
+        });
+      }
+      const response = await http(f).call(
+        `/v1/artifacts/${original.upload_id}/complete`,
+        "POST",
+        {},
+      );
+      assert.equal(
+        response.status,
+        mode === "revoked" || mode === "closed-session"
+          ? 401
+          : mode === "expired-lease"
+            ? 409
+            : 503,
+      );
+      const problem = (await response.json()) as Record<string, unknown>;
+      assert.notEqual(problem.code, "ARTIFACT_PARTS_MISSING");
+      assert.equal(problem.artifact_part_repair, undefined);
+      assert.equal(f.rows()[0]!.state, "presigned");
+      assert.equal(f.writes.length, 1);
+    });
+  });
 
 for (const state of ["verified", "quarantined", "expired"] as const)
   test(`${state} part replays return the original receipt without restoring staging`, async () => {
