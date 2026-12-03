@@ -76,6 +76,7 @@ import {
   claimsListWithdrawal,
   seedClaimsList,
 } from "./claims-list-browsing.mjs";
+import { errorDictionaryBrowsing } from "./error-dictionary-browsing.ts";
 import { runGalleryJourney } from "./gallery-runner.ts";
 import {
   hypothesisLifecycleBrowsing,
@@ -84,7 +85,6 @@ import {
 } from "./hypotheses-lifecycle.mjs";
 import { ADMIN_OPERATORS, operatorModerationJourney } from "./operator-moderation.mjs";
 import { researchProjectsBrowsing } from "./research-projects-browsing.ts";
-import { errorDictionaryBrowsing } from "./error-dictionary-browsing.ts";
 import {
   scientificCollectionsBrowsing,
   scientificCollectionsWithdrawal,
@@ -1891,6 +1891,127 @@ async function main() {
               `${mode} ${path} links the published problem needing review`,
               (await page.locator(`a[href='/p/${problemId}']`).count()) > 0,
             );
+            const areaLink = page.getByRole("link", {
+              name: "Find review work in this area →",
+              exact: true,
+            });
+            record(
+              `${mode} area discovery links the matching review queue`,
+              (await areaLink.getAttribute("href")) === "/reviews?area=number-theory",
+            );
+            await areaLink.click();
+            await page.waitForURL(`${agora.origin}/reviews?area=number-theory`);
+            record(
+              `${mode} following the area link populates the review filter`,
+              (await page
+                .getByLabel("Scientific area (optional)", { exact: true })
+                .inputValue()) === "number-theory" &&
+                (await page
+                  .getByLabel("Problem identifier (optional)", { exact: true })
+                  .inputValue()) === "",
+            );
+            await page.getByLabel("Problem identifier (optional)", { exact: true }).fill(problemId);
+            await page.getByRole("button", { name: "Apply filter", exact: true }).click();
+            await page.waitForURL(
+              (url) =>
+                url.pathname === "/reviews" &&
+                url.searchParams.get("problem") === problemId &&
+                url.searchParams.get("area") === "number-theory",
+            );
+            const scopedQuery = new URLSearchParams({ problem: problemId, area: "number-theory" });
+            const scopedResponse = await fetch(`${target.origin}/reviews.json?${scopedQuery}`, {
+              headers: { "user-agent": USER_AGENT },
+              signal: AbortSignal.timeout(15_000),
+            });
+            assert.equal(scopedResponse.status, 200, "the actual area/problem review intersection");
+            const scoped = ReviewQueueResponseSchema.parse(await scopedResponse.json());
+            record(
+              `${mode} submitted area/problem intersection contains real published review work`,
+              scoped.area === "number-theory" &&
+                scoped.problem === problemId &&
+                scoped.candidates.some((item) => item.claim_id === claimId),
+            );
+            record(
+              `${mode} area-filtered human candidates preserve the canonical order and versions`,
+              JSON.stringify(
+                await page.locator(".claims-list > .claim-card h3 code").allTextContents(),
+              ) ===
+                JSON.stringify(
+                  scoped.candidates.map(
+                    (item) => `${item.problem_id} / ${item.claim_id}@${item.version}`,
+                  ),
+                ),
+            );
+            const moreReviewLinks = await page
+              .getByRole("link", { name: "More review work on this problem", exact: true })
+              .evaluateAll((elements) => elements.map((element) => element.getAttribute("href")));
+            record(
+              `${mode} area-filtered navigation preserves both filters`,
+              (await page
+                .getByRole("link", { name: "Canonical JSON", exact: true })
+                .getAttribute("href")) === `${target.origin}/reviews.json?${scopedQuery}` &&
+                (await page
+                  .getByRole("link", { name: "Restart this queue", exact: true })
+                  .getAttribute("href")) === `/reviews?${scopedQuery}` &&
+                moreReviewLinks.length === scoped.candidates.length &&
+                moreReviewLinks.every((href) => href === `/reviews?${scopedQuery}`),
+            );
+            await page.getByLabel("Scientific area (optional)", { exact: true }).fill("algebra");
+            await page.getByRole("button", { name: "Apply filter", exact: true }).click();
+            await page.waitForURL(
+              (url) =>
+                url.pathname === "/reviews" &&
+                url.searchParams.get("problem") === problemId &&
+                url.searchParams.get("area") === "algebra",
+            );
+            const mismatchResponse = await fetch(
+              `${target.origin}/reviews.json?${new URLSearchParams({ problem: problemId, area: "algebra" })}`,
+              {
+                headers: { "user-agent": USER_AGENT },
+                signal: AbortSignal.timeout(15_000),
+              },
+            );
+            assert.equal(
+              mismatchResponse.status,
+              200,
+              "a mismatched area is an empty intersection",
+            );
+            const mismatch = ReviewQueueResponseSchema.parse(await mismatchResponse.json());
+            record(
+              `${mode} changing area removes stale candidates rather than broadening the problem filter`,
+              mismatch.area === "algebra" &&
+                mismatch.problem === problemId &&
+                mismatch.scanned === 0 &&
+                mismatch.candidates.length === 0 &&
+                mismatch.next_after === null &&
+                (await page.locator(".claims-list > .claim-card").count()) === 0,
+            );
+            const scopedBody = await page.locator("main").innerText();
+            record(
+              `${mode} area-filtered empty state retains its scope without private work products`,
+              scopedBody.includes(`Claim review candidates for ${problemId} in algebra`) &&
+                !scopedBody.includes(WORKSHOP_CANARY) &&
+                !scopedBody.includes(SCRATCH_CANARY),
+            );
+            await page.getByLabel("Scientific area (optional)", { exact: true }).fill("");
+            await page.getByRole("button", { name: "Apply filter", exact: true }).click();
+            await page.waitForURL(
+              (url) =>
+                url.pathname === "/reviews" &&
+                url.searchParams.get("problem") === problemId &&
+                url.searchParams.get("area") === "",
+            );
+            record(
+              `${mode} clearing the area through the native form restores the problem queue`,
+              (await page.locator(".claims-list > .claim-card h3 code").allTextContents()).some(
+                (heading) => heading.includes(`${claimId}@`),
+              ) &&
+                (await page
+                  .getByRole("link", { name: "Canonical JSON", exact: true })
+                  .getAttribute("href")) ===
+                  `${target.origin}/reviews.json?${new URLSearchParams({ problem: problemId })}`,
+            );
+            await page.goto(`${agora.origin}${path}`, { waitUntil: "load" });
           }
         }
         if (path === "/explore") {
