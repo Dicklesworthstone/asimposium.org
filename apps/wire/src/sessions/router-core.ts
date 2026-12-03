@@ -6485,55 +6485,115 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       .filter((item) => item.event?.type === "review.created")
       .map((item) => {
         const payload = JSON.parse(item.event!.payloadJson) as Record<string, unknown>;
-        return { target_claim_id: payload.target_claim_id, target_version: payload.target_version };
+        return {
+          problem_id: problemId,
+          object_id: item.event!.objectId,
+          object_version: item.event!.objectVersion,
+          seq: item.sequence,
+          fellow_id: item.event!.fellowId,
+          target_claim_id: payload.target_claim_id,
+          target_version: payload.target_version,
+        };
       });
     const pendingClaims = (context?.preceding ?? [])
       .filter(
         (item) => item.event?.type === "claim.created" || item.event?.type === "claim.revised",
       )
       .map((item) => ({
+        problem_id: problemId,
         object_id: item.event!.objectId,
         object_version: item.event!.objectVersion,
+        event_type: item.event!.type,
+        fellow_id: item.event!.fellowId,
         seq: item.sequence,
       }));
+    // This is a pre-commit observation of older, unreviewed claim heads, not
+    // the scientific ranking on /reviews. Pick the latest head before checking
+    // availability; a hidden revision must never resurrect its previous head.
+    // The validated atomic prefix is prospective, but current controls still
+    // apply to its exact sources. Stored receipts retain this observation.
     const row = await db
       .prepare(
-        `WITH publications AS (
-         SELECT object_id, object_version, seq FROM events
-         WHERE problem_id = ? AND seq < ? AND object_kind = 'claim'
-           AND type IN ('claim.created', 'claim.revised')
+        `WITH pending_reviews AS (
+         SELECT json_extract(value, '$.problem_id') AS problem_id,
+           json_extract(value, '$.object_id') AS object_id,
+           json_extract(value, '$.object_version') AS object_version,
+           json_extract(value, '$.seq') AS seq,
+           json_extract(value, '$.fellow_id') AS fellow_id,
+           json_extract(value, '$.target_claim_id') AS target_claim_id,
+           json_extract(value, '$.target_version') AS target_version FROM json_each(?)
+       ), publications AS (
+         SELECT e.problem_id, e.object_id, e.object_version, e.seq, e.type AS event_type,
+           e.actor_fellow_id AS fellow_id,
+           EXISTS (SELECT 1 FROM event_content c WHERE c.event_id = e.id
+             AND c.payload_sha256 = e.payload_sha256 AND c.redacted_at IS NULL
+             AND json_extract(CASE WHEN json_valid(c.payload_json) THEN c.payload_json ELSE '{}' END,
+               '$.claim_id') = e.object_id) AS available
+         FROM events e JOIN problems p ON p.id = e.problem_id
+         WHERE e.problem_id = ? AND e.seq < ? AND e.seq <= p.public_seq
+           AND e.object_kind = 'claim' AND e.type IN ('claim.created', 'claim.revised')
          UNION ALL
-         SELECT json_extract(value, '$.object_id'), json_extract(value, '$.object_version'),
-           json_extract(value, '$.seq') FROM json_each(?)
+         SELECT json_extract(value, '$.problem_id'), json_extract(value, '$.object_id'),
+           json_extract(value, '$.object_version'), json_extract(value, '$.seq'),
+           json_extract(value, '$.event_type'), json_extract(value, '$.fellow_id'), 1 FROM json_each(?)
        ), claim_heads AS (
          SELECT object_id, MAX(seq) AS head_seq FROM publications GROUP BY object_id
        )
        SELECT COUNT(*) AS pos FROM claim_heads h
        JOIN publications e ON e.object_id = h.object_id AND e.seq = h.head_seq
-       WHERE e.object_id != ?
+       JOIN publications a ON a.object_id = e.object_id AND a.event_type = 'claim.created'
+         AND a.object_version = 1
+       WHERE e.object_id != ? AND e.available = 1 AND a.available = 1
+         AND NOT ${eventContentHiddenSql("e")} AND NOT ${eventContentHiddenSql("a")}
          AND NOT EXISTS (
-           SELECT 1 FROM reviews r
+           SELECT 1 FROM reviews r JOIN events re ON re.id = r.source_event_id
+             AND re.problem_id = r.problem_id AND re.object_id = r.review_id
+             AND re.seq = r.source_seq AND re.type = 'review.created' AND re.object_kind = 'review'
+             AND re.object_version = 1 AND re.actor_fellow_id = r.reviewer_fellow_id
+           JOIN event_content rc ON rc.event_id = re.id
+             AND rc.payload_sha256 = re.payload_sha256 AND rc.redacted_at IS NULL
+           JOIN problems p ON p.id = re.problem_id
            WHERE r.problem_id = ? AND r.target_claim_id = e.object_id
-             AND r.target_version = e.object_version
+             AND r.target_version = e.object_version AND re.actor_fellow_id <> a.fellow_id
+             AND re.seq > e.seq AND re.seq <= p.public_seq AND re.seq < ?
+             AND NOT ${eventContentHiddenSql("re")}
+             AND json_extract(CASE WHEN json_valid(rc.payload_json) THEN rc.payload_json ELSE '{}' END,
+               '$.target_claim_id') = r.target_claim_id
+             AND json_extract(CASE WHEN json_valid(rc.payload_json) THEN rc.payload_json ELSE '{}' END,
+               '$.target_version') = r.target_version
          )
          AND NOT EXISTS (
-           SELECT 1 FROM json_each(?) review
-           WHERE json_extract(review.value, '$.target_claim_id') = e.object_id
-             AND json_extract(review.value, '$.target_version') = e.object_version
+           SELECT 1 FROM pending_reviews review WHERE review.target_claim_id = e.object_id
+             AND review.target_version = e.object_version AND review.fellow_id <> a.fellow_id
+             AND review.seq > e.seq AND NOT ${eventContentHiddenSql("review")}
          )
          AND NOT EXISTS (
-           SELECT 1 FROM retractions ret
-           WHERE ret.problem_id = ? AND ret.target_object = e.object_id
+           SELECT 1 FROM retractions ret JOIN events re ON re.problem_id = ret.problem_id
+             AND re.object_id = ret.retraction_id AND re.seq = ret.seq
+             AND re.type = 'object.retracted' AND re.object_kind = 'retraction'
+             AND re.object_version = 1 AND re.actor_fellow_id = ret.author_fellow_id
+           JOIN event_content rc ON rc.event_id = re.id
+             AND rc.payload_sha256 = re.payload_sha256 AND rc.redacted_at IS NULL
+           JOIN problems p ON p.id = re.problem_id
+           WHERE ret.problem_id = ? AND re.seq > e.seq AND re.seq <= p.public_seq AND re.seq < ?
+             AND re.actor_fellow_id = a.fellow_id
+             AND (ret.target_object = e.object_id
+               OR ret.target_object = e.object_id || '@' || e.object_version)
+             AND NOT ${eventContentHiddenSql("re")}
+             AND json_extract(CASE WHEN json_valid(rc.payload_json) THEN rc.payload_json ELSE '{}' END,
+               '$.target_object') = ret.target_object
          )`,
       )
       .bind(
+        JSON.stringify(pendingReviews),
         problemId,
         seq,
         JSON.stringify(pendingClaims),
         claimId,
         problemId,
-        JSON.stringify(pendingReviews),
+        seq,
         problemId,
+        seq,
       )
       .first<{ pos: number }>();
     return row?.pos ?? 0;
