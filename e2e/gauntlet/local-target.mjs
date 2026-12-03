@@ -16,6 +16,8 @@
  * (apps/wire/test/integration/discovery-local-worker.ts), because the local
  * topology deliberately has no Workers AI binding. Nothing here proves hosted
  * screening, Google OAuth, deployment, or cost.
+ * A browser test may opt into bounded history transport latency; those timings
+ * are a controlled fault, not default Gauntlet or hosted performance evidence.
  */
 
 import { once } from "node:events";
@@ -67,7 +69,14 @@ export async function startLocalTarget({
   sponsorRateLimit = "100",
   injectPromoteRefusal = true,
   operatorPrincipalIds = [],
+  publicHistoryDelayMs = 0,
 } = {}) {
+  if (
+    !Number.isSafeInteger(publicHistoryDelayMs) ||
+    publicHistoryDelayMs < 0 ||
+    publicHistoryDelayMs > 1_000
+  )
+    throw new RangeError("Local public history transport delay must be 0 to 1000 milliseconds.");
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   const signingKeys = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
@@ -213,6 +222,14 @@ export async function startLocalTarget({
           ...(body && req.method !== "GET" && req.method !== "HEAD" ? { body } : {}),
         });
         bytes = Buffer.from(await response.arrayBuffer());
+        // Browser recovery tests can delay actual history delivery past the
+        // first-render budget. Default Gauntlet traffic is never delayed.
+        if (
+          publicHistoryDelayMs > 0 &&
+          req.method === "GET" &&
+          /^\/p\/[^/]+\/events\.json$/.test(url.pathname)
+        )
+          await new Promise((resolve) => setTimeout(resolve, publicHistoryDelayMs));
       } catch {
         publishObservation({
           started_order: startedOrder,

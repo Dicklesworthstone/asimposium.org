@@ -1276,7 +1276,9 @@ async function main() {
   const target = await startLocalTarget({
     injectPromoteRefusal: false,
     operatorPrincipalIds: ADMIN_OPERATORS,
+    publicHistoryDelayMs: 300,
   });
+  console.log(JSON.stringify({ stage: "public-history-transport-delay", milliseconds: 300 }));
   let agora;
   let browser;
   try {
@@ -2255,12 +2257,18 @@ async function main() {
       );
 
       const recentResearch = page.locator('section[data-recent-research-state="ok"]');
+      if (javaScriptEnabled) await recentResearch.waitFor({ state: "visible" });
       const inlineResearchVisible = await recentResearch.isVisible();
       const researchFallback = page.getByRole("link", {
         name: "Browse recent events at this snapshot",
         exact: true,
       });
       const fallbackVisible = await researchFallback.isVisible();
+      if (!javaScriptEnabled)
+        record(
+          "no-js controlled history latency exercises the visible pinned fallback",
+          fallbackVisible && !inlineResearchVisible,
+        );
       const ledgerLabel = await page.getByText(/^ledger seq [0-9]+$/).innerText();
       const ledgerCursor = Number(ledgerLabel.slice("ledger seq ".length));
       // A late Suspense segment stays hidden without scripts. Use the visible
