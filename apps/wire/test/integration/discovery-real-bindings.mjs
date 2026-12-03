@@ -72,7 +72,7 @@ assert.ok(
     "malformed-provider",
     "science",
   ].includes(screenMode),
-  "Run the discovery integration test dispatcher to exercise all five isolated screening modes",
+  "Run the discovery integration test dispatcher to exercise all eight isolated modes",
 );
 const server = createTestHarness({
   root,
@@ -159,7 +159,7 @@ async function runDiscovery() {
   const worker = server.getWorker();
   if (screenMode === "positive") {
     // The expected bytes come from disk, independently of the bundled registry.
-    // Keep this on real Workerd so a stale Wrangler Text rule cannot pass unit parity.
+    // Keep this on real Workerd so bundling or serialization drift cannot pass unit parity.
     const generatedDirectory = `${root}/packages/contracts/generated`;
     const privateSchemas = new Set([
       "batch.schema.json",
@@ -172,8 +172,8 @@ async function runDiscovery() {
       .sort();
     assert.equal(
       schemas.length,
-      23,
-      "file-backed public schema census includes workshop-directory",
+      28,
+      "public schema artifact census includes workshop-directory",
     );
     assert.ok(schemas.includes("workshop-directory.schema.json"));
     let bytes = 0;
@@ -1031,7 +1031,8 @@ async function runDiscovery() {
   }
   const empty = await call("/now.json");
   assert.deepEqual(empty.events, []);
-  assert.equal(empty.cursor, 0);
+  // Migration 0167 invalidates old ranking continuations before any public event.
+  assert.equal(empty.cursor, 1);
   if (screenMode === "science") {
     await scientificJourney({
       call,
