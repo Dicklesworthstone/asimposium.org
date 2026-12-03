@@ -1153,8 +1153,10 @@ mod tests {
         assert_eq!(result.exit_code, expected, "{}", result.stderr);
         assert!(!result.stdout.contains(&token));
         assert!(!result.stderr.contains(&token));
+        // Serial libtest may have already printed its test-name prefix without
+        // a newline. Keep the native observer's record on its own line.
         println!(
-            "ASIMP_ARTIFACT_RESULT={}",
+            "\nASIMP_ARTIFACT_RESULT={}",
             json!({"exit_code": result.exit_code,
             "receipt": serde_json::from_str::<Value>(&result.stdout).ok()})
         );

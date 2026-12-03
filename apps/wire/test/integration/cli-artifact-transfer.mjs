@@ -166,7 +166,19 @@ export async function runCliArtifactTransfers({
       assert.ok(!output.includes("cli_artifact_transfer"));
     }
     const match = stdout.match(/^ASIMP_ARTIFACT_RESULT=(.+)$/m);
-    assert.ok(match, "the Rust test must report the actual transfer result");
+    assert.ok(
+      match,
+      JSON.stringify({
+        message: "the Rust test must report the actual transfer result",
+        marker_present: stdout.includes("ASIMP_ARTIFACT_RESULT="),
+        marker_after_serial_test_prefix: stdout.includes(
+          "test artifact_upload::tests::artifact_transfer_real_http ... ASIMP_ARTIFACT_RESULT=",
+        ),
+        running_one_test: /^running 1 test$/m.test(stdout),
+        one_test_passed: /^test result: ok\. 1 passed; 0 failed; 0 ignored;/m.test(stdout),
+        stdout_sha256: digest(stdout),
+      }),
+    );
     const result = JSON.parse(match[1]);
     assert.equal(result.exit_code, expected);
     if (expected === 0) ArtifactStatusResponseSchema.parse(result.receipt);
