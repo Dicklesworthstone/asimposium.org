@@ -89,7 +89,6 @@ export const INLINE_PUBLIC_SCHEMA_IDS = Object.freeze([
   "proof-gaps",
   "reports",
   "research-lists",
-  "review-requests",
   "screening-appeals",
   "sponsor-activity",
   "sponsor-follows",

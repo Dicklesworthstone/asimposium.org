@@ -39,7 +39,14 @@ const pages = [
             : publicViewWatchTargets(result.watch, previous.state === "ok" ? previous.watch : undefined)`,
   ],
   ["app/now/page.tsx", "nowData.origin", "publicViewWatchTargets(nowData.watch)"],
-  ["app/reviews/page.tsx", "result.origin", "publicViewWatchTargets(result.watch)"],
+  [
+    "app/reviews/page.tsx",
+    "result.origin",
+    `publicViewWatchTargets(
+            result.watch,
+            ...(statements?.state === "ok" ? [statements.watch] : []),
+          )`,
+  ],
   ["app/p/[slug]/dead-ends/page.tsx", "result.origin", "publicViewWatchTargets(result.watch)"],
 ] as const;
 
