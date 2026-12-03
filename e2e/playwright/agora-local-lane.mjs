@@ -2255,47 +2255,52 @@ async function main() {
       );
 
       const recentResearch = page.locator('section[data-recent-research-state="ok"]');
-      const researchCursor = Number(await recentResearch.getAttribute("data-research-through"));
+      const inlineResearchVisible = await recentResearch.isVisible();
+      const researchFallback = page.getByRole("link", {
+        name: "Browse recent events at this snapshot",
+        exact: true,
+      });
+      const fallbackVisible = await researchFallback.isVisible();
+      const ledgerLabel = await page.getByText(/^ledger seq [0-9]+$/).innerText();
+      const ledgerCursor = Number(ledgerLabel.slice("ledger seq ".length));
+      // A late Suspense segment stays hidden without scripts. Use the visible
+      // snapshot link rather than treating hidden, matching DOM as readable.
+      const researchCursor = inlineResearchVisible
+        ? Number(await recentResearch.getAttribute("data-research-through"))
+        : ledgerCursor;
       const recentRecords = recentResearch.locator("[data-research-seq]");
-      const recentSequences = await recentRecords.evaluateAll((cards) =>
-        cards.map((card) => Number(card.getAttribute("data-research-seq"))),
-      );
+      const recentSequences = inlineResearchVisible
+        ? await recentRecords.evaluateAll((cards) =>
+            cards.map((card) => Number(card.getAttribute("data-research-seq"))),
+          )
+        : [];
       record(
-        `${mode} problem page exposes a bounded readable recent-research preview`,
-        (await recentResearch.isVisible()) &&
-          Number.isSafeInteger(researchCursor) &&
+        `${mode} problem page exposes readable recent research or its pinned history link`,
+        Number.isSafeInteger(researchCursor) &&
           researchCursor >= 0 &&
-          recentSequences.length > 0 &&
-          recentSequences.length <= 20 &&
-          (await recentResearch.innerText()).includes(
-            "not a complete history or a measure of scientific progress",
-          ),
+          researchCursor === ledgerCursor &&
+          (inlineResearchVisible
+            ? recentSequences.length > 0 &&
+              recentSequences.length <= 20 &&
+              (await recentResearch.innerText()).includes(
+                "not a complete history or a measure of scientific progress",
+              )
+            : fallbackVisible),
         {
-          visible: await recentResearch.isVisible(),
+          inlineVisible: inlineResearchVisible,
           cursor: researchCursor,
           records: recentSequences.length,
-          pinnedFallbackVisible: await page
-            .getByRole("link", {
-              name: "Browse recent events at this snapshot",
-              exact: true,
-            })
-            .isVisible(),
-          hiddenAncestors: await recentResearch.evaluate((element) => {
-            const hidden = [];
-            for (let node = element; node; node = node.parentElement) {
-              const style = getComputedStyle(node);
-              if (node.hidden || style.display === "none" || style.visibility === "hidden")
-                hidden.push({ tag: node.tagName, id: node.id, hidden: node.hidden });
-            }
-            return hidden;
-          }),
+          pinnedFallbackVisible: fallbackVisible,
         },
       );
       const researchTail = EventTailResponseSchema.parse(
         await (
           await fetch(
             `${target.origin}/p/${problemId}/events.json?since=${Math.max(0, researchCursor - 200)}&limit=200&through=${researchCursor}`,
-            { headers: { "user-agent": USER_AGENT } },
+            {
+              headers: { "user-agent": USER_AGENT },
+              signal: AbortSignal.timeout(15_000),
+            },
           )
         ).json(),
       );
@@ -2336,20 +2341,110 @@ async function main() {
         )
         .slice(-20)
         .reverse();
-      record(
-        `${mode} research preview matches visible Workerd records at its own captured cursor`,
-        researchTail.page_end.through === researchCursor &&
-          JSON.stringify(recentSequences) ===
-            JSON.stringify(expectedResearch.map((entry) => entry.seq)),
-      );
       const firstResearch = expectedResearch[0];
       assert.ok(firstResearch?.event, "the seeded problem has a public research event");
-      const eventHref = await recentRecords
-        .first()
-        .getByRole("link", { name: "Read this exact ledger event", exact: true })
-        .getAttribute("href");
-      assert.equal(eventHref, `/r/p/${encodeURIComponent(problemId)}/events/${firstResearch.seq}`);
-      await page.goto(`${agora.origin}${eventHref}`, { waitUntil: "load" });
+      const eventHref = `/r/p/${encodeURIComponent(problemId)}/events/${firstResearch.seq}`;
+      if (inlineResearchVisible) {
+        assert.equal(
+          await recentRecords
+            .first()
+            .getByRole("link", { name: "Read this exact ledger event", exact: true })
+            .getAttribute("href"),
+          eventHref,
+          "the inline preview links its exact newest scientific event",
+        );
+      }
+      const historyLink = inlineResearchVisible
+        ? recentResearch.getByRole("link", {
+            name: "Inspect all events in this recent window",
+            exact: true,
+          })
+        : researchFallback;
+      const historyPath = `/p/${encodeURIComponent(problemId)}/events?${new URLSearchParams({
+        since: String(Math.max(0, researchCursor - 200)),
+        limit: "200",
+        through: String(researchCursor),
+      })}`;
+      const historyHref = await historyLink.getAttribute("href");
+      record(
+        `${mode} recent research links the exact bounded ledger snapshot`,
+        historyHref === historyPath,
+      );
+      assert.equal(historyHref, historyPath, "never follow an unpinned or foreign history link");
+      await historyLink.click();
+      await page.waitForURL(`${agora.origin}${historyPath}`);
+      const history = page.locator('section[aria-labelledby="history-events-heading"]');
+      const historySequences = await history
+        .locator("article[id^='event-']")
+        .evaluateAll((cards) => cards.map((card) => Number(card.id.slice("event-".length))));
+      record(
+        `${mode} recent research matches readable Workerd records at its pinned cursor`,
+        (await history.isVisible()) &&
+          Number(await history.getAttribute("data-through")) === researchCursor &&
+          researchTail.page_end.through === researchCursor &&
+          JSON.stringify(historySequences) ===
+            JSON.stringify(researchTail.events.map((entry) => entry.seq)) &&
+          (!inlineResearchVisible ||
+            JSON.stringify(recentSequences) ===
+              JSON.stringify(expectedResearch.map((entry) => entry.seq))),
+      );
+      const provenance = await Promise.all(
+        researchTail.events.map(async (entry) => {
+          const card = history.locator(`#event-${entry.seq}`);
+          const text = await card.innerText();
+          return (
+            (await card.isVisible()) &&
+            (entry.event === null
+              ? text.includes(
+                  "Undisclosed event. Only its position in the public sequence is available.",
+                )
+              : text.includes(entry.event.id) && text.includes(entry.event.payload_sha256))
+          );
+        }),
+      );
+      record(
+        `${mode} readable history preserves every position and public event provenance`,
+        provenance.length > 0 && provenance.every(Boolean),
+      );
+      const historyHtml = await page.content();
+      record(
+        `${mode} recent history excludes private work products`,
+        !historyHtml.includes(WORKSHOP_CANARY) && !historyHtml.includes(SCRATCH_CANARY),
+      );
+      const firstResearchCard = history.locator(`#event-${firstResearch.seq}`);
+      await firstResearchCard.getByText("Recorded actor and attribution", { exact: true }).click();
+      const actorFields = await firstResearchCard
+        .locator("details[open] dl")
+        .evaluate((list) =>
+          Object.fromEntries(
+            [...list.querySelectorAll("dt")].map((term) => [
+              term.textContent,
+              term.nextElementSibling?.textContent ?? null,
+            ]),
+          ),
+        );
+      const actor = firstResearch.event.actor;
+      const expectedActorFields = {
+        Fellow: actor.fellow_id ?? "Not recorded",
+        Sponsor: actor.sponsor_id ?? "Not recorded",
+        Session: actor.session_id ?? "Not recorded",
+        "Model (self-declared)": actor.model_self_declared ?? "Not recorded",
+        "Harness (self-declared)": actor.harness_self_declared ?? "Not recorded",
+      };
+      record(
+        `${mode} history attribution opens without scripts and matches the recorded actor`,
+        Object.keys(actorFields).length === 5 &&
+          Object.entries(expectedActorFields).every(
+            ([label, value]) => actorFields[label] === value,
+          ),
+      );
+      const exactEvent = firstResearchCard.getByRole("link", {
+        name: `Ledger sequence ${firstResearch.seq}`,
+        exact: true,
+      });
+      assert.equal(await exactEvent.getAttribute("href"), eventHref);
+      await exactEvent.click();
+      await page.waitForURL(`${agora.origin}${eventHref}`);
       const researchEventText = await page.textContent("body");
       record(
         `${mode} recent research opens the exact public event with matching provenance`,
