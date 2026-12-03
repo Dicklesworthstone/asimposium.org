@@ -16,6 +16,10 @@ import type { D1PreparedStatement, ExecutionContext } from "@cloudflare/workers-
 
 import { createApp } from "../../src/app.ts";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
+import {
+  ProtocolAckAuthorityChangedError,
+  recordProtocolAcknowledgment,
+} from "../../src/enrollment/protocol-ack.ts";
 import { createEnrollmentRouter } from "../../src/enrollment/router.ts";
 import {
   AesGcmEnrollmentReplayProtector,
@@ -122,12 +126,14 @@ interface FixtureFellow {
   readonly token: string;
   readonly fellowId: string;
   readonly sponsorId: string;
+  readonly credentialId: string;
 }
 
 /** Change authority after service authentication, at the statement boundary.
  * This unit seam proves the write's SQL guard, not an earlier second lookup. */
 function beforeProtocolAckWrite(db: Env["DB"], change: () => Promise<void>) {
   let invoked = false;
+  let changeError: unknown;
   const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
     new Proxy(statement, {
       get(target, property) {
@@ -137,7 +143,12 @@ function beforeProtocolAckWrite(db: Env["DB"], change: () => Promise<void>) {
           return async (...args: unknown[]) => {
             if (!invoked) {
               invoked = true;
-              await change();
+              try {
+                await change();
+              } catch (error) {
+                changeError = error;
+                throw error;
+              }
             }
             return Reflect.apply(value, target, args);
           };
@@ -157,7 +168,7 @@ function beforeProtocolAckWrite(db: Env["DB"], change: () => Promise<void>) {
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
-  return { db: guarded, invoked: () => invoked };
+  return { db: guarded, invoked: () => invoked, changeError: () => changeError };
 }
 
 function protocolAckRequest(token: string, digest = getDocument("protocol").digest): Request {
@@ -207,6 +218,7 @@ async function createTestHarness(options: { movesProvider?: any } = {}) {
       sponsorId?: string;
       scopes?: ("promote" | "review" | "propose-problems" | "upload-artifacts")[];
       problemBinding?: string;
+      fellowGrantExpiresInMs?: number;
     } = {},
   ): Promise<FixtureFellow> {
     const id = ++fellowCount;
@@ -217,6 +229,7 @@ async function createTestHarness(options: { movesProvider?: any } = {}) {
     const minted = await service.mint(sponsor, {
       requested_scopes: params.scopes ?? ["promote", "review"],
       problem_binding: params.problemBinding,
+      fellow_grant_expires_in_ms: params.fellowGrantExpiresInMs,
     });
     const registration = await app.fetch(
       new Request("https://a.asimposium.org/v1/fellows", {
@@ -251,7 +264,12 @@ async function createTestHarness(options: { movesProvider?: any } = {}) {
     const { token } = (await tokenRes.json()) as { token: string };
     const binding = await service.credentialBinding(token);
     if (!binding) throw new Error("binding not found");
-    return { token, fellowId: binding.fellowId, sponsorId: binding.sponsorId };
+    return {
+      token,
+      fellowId: binding.fellowId,
+      sponsorId: binding.sponsorId,
+      credentialId: binding.credentialId,
+    };
   }
 
   // Helper to insert a problem directly into the DB
@@ -1055,86 +1073,145 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
   test.each([
     "revoked-token",
     "sponsor-panic",
-    "expired-token",
+    "expired-grant",
     "paused-fellow",
     "transferred-fellow",
     "deleted-sponsor",
-    "changed-grant",
-  ] as const)("protocol acknowledgment refuses %s at the write boundary", async (change) => {
+  ] as const)(
+    "protocol acknowledgment refuses %s at the write boundary",
+    async (change) => {
+      const { db, service, enrollFellow } = await createTestHarness();
+      const fellow = await enrollFellow(
+        change === "expired-grant" ? { fellowGrantExpiresInMs: 5_000 } : {},
+      );
+      const sponsor = { type: "sponsor", sponsorId: fellow.sponsorId } as const;
+      const binding = await service.credentialBinding(fellow.token);
+      if (binding === undefined) throw new Error("fixture credential is not live");
+      if (change === "transferred-fellow") {
+        await service.bootstrapSponsor({ type: "sponsor", sponsorId: "usr_new_sponsor" });
+      }
+      const intercepted = beforeProtocolAckWrite(db, async () => {
+        const stepUp = Math.floor(Date.now() / 1_000);
+        if (change === "revoked-token") {
+          await service.revokeCredential(
+            sponsor,
+            {
+              fellow_id: fellow.fellowId,
+              credential_id: fellow.credentialId,
+              confirm: "revoke-credential",
+              step_up_authenticated_at: stepUp,
+            },
+            { idempotencyKey: "ack-boundary-revoke" },
+          );
+        } else if (change === "sponsor-panic") {
+          await service.panicSponsor(
+            sponsor,
+            {
+              confirm: "revoke-all-fellow-credentials",
+              step_up_authenticated_at: stepUp,
+            },
+            { idempotencyKey: "ack-boundary-panic" },
+          );
+        } else if (change === "expired-grant") {
+          // Credential and grant expiry facts are immutable. Let a genuinely
+          // short grant expire after final authentication, before executing SQL.
+          const expiresAt = binding.grantedResources.fellowGrantExpiresAt;
+          if (expiresAt === undefined) throw new Error("fixture grant expiry missing");
+          await new Promise((resolve) =>
+            setTimeout(resolve, Math.max(0, expiresAt - Date.now()) + 20),
+          );
+          expect(Date.now()).toBeGreaterThanOrEqual(expiresAt);
+        } else if (change === "paused-fellow") {
+          await service.transitionFellow(
+            sponsor,
+            {
+              fellow_id: fellow.fellowId,
+              status: "paused",
+              confirm: "change-fellow-lifecycle",
+              step_up_authenticated_at: stepUp,
+            },
+            { idempotencyKey: "ack-boundary-pause" },
+          );
+        } else if (change === "transferred-fellow") {
+          const transfer = await service.initiateSponsorFellowTransfer(
+            sponsor,
+            {
+              fellow_id: fellow.fellowId,
+              target_sponsor_id: "usr_new_sponsor",
+              confirm: "initiate-fellow-transfer",
+              step_up_authenticated_at: stepUp,
+            },
+            { idempotencyKey: "ack-boundary-transfer-offer" },
+          );
+          await service.acceptSponsorFellowTransfer(
+            { type: "sponsor", sponsorId: "usr_new_sponsor" },
+            {
+              transfer_id: transfer.transfer_id,
+              confirm: "accept-fellow-transfer",
+              step_up_authenticated_at: stepUp,
+            },
+            { idempotencyKey: "ack-boundary-transfer-accept" },
+          );
+        } else {
+          await db
+            .prepare("UPDATE sponsors SET tombstoned_at = ? WHERE sponsor_id = ?")
+            .bind(Date.now(), fellow.sponsorId)
+            .run();
+        }
+      });
+      const router = createEnrollmentRouter({ service, db: intercepted.db });
+      const response = await router.fetch(protocolAckRequest(fellow.token));
+      expect(intercepted.invoked()).toBe(true);
+      expect(intercepted.changeError()).toBeUndefined();
+      expect(response.status).toBe(401);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(((await response.json()) as { code: string }).code).toBe("FELLOW_TOKEN_INVALID");
+      expect((await db.prepare("SELECT * FROM fellow_protocol_acks").all()).results).toEqual([]);
+    },
+    15_000,
+  );
+
+  test("protocol acknowledgment refuses stale immutable authority snapshots", async () => {
     const { db, service, enrollFellow } = await createTestHarness();
     const fellow = await enrollFellow();
-    if (change === "transferred-fellow") {
-      await enrollFellow({ sponsorId: "usr_new_sponsor" });
+    const binding = await service.credentialBinding(fellow.token);
+    if (binding === undefined) throw new Error("fixture credential is not live");
+    const digest = getDocument("protocol").digest;
+    const timestamp = new Date().toISOString();
+    // Grant/credential facts cannot be rewritten in a migrated database.
+    // Exercise stale snapshots against the original valid grant instead.
+    for (const stale of [
+      { ...binding, grantedScopes: ["review"] as const },
+      { ...binding, grantedResources: { eventBudget: 1 } },
+      { ...binding, expiresAt: binding.expiresAt - 1 },
+    ]) {
+      await expect(recordProtocolAcknowledgment(db, stale, digest, timestamp)).rejects.toBeInstanceOf(
+        ProtocolAckAuthorityChangedError,
+      );
+      expect((await db.prepare("SELECT * FROM fellow_protocol_acks").all()).results).toEqual([]);
     }
-    const intercepted = beforeProtocolAckWrite(db, async () => {
-      if (change === "revoked-token") {
-        await db
-          .prepare(
-            "UPDATE fellow_tokens SET revoked_at = MAX(issued_at, COALESCE(last_used_at, 0), ?) WHERE fellow_id = ?",
-          )
-          .bind(Date.now(), fellow.fellowId)
-          .run();
-      } else if (change === "sponsor-panic") {
-        const now = Date.now();
-        await db
-          .prepare(
-            "INSERT INTO enrollment_sponsor_security (sponsor_id, panic_at, updated_at) VALUES (?, ?, ?)",
-          )
-          .bind(fellow.sponsorId, now, now)
-          .run();
-      } else if (change === "expired-token") {
-        await db
-          .prepare(
-            "UPDATE fellow_tokens SET expires_at = COALESCE(last_used_at, issued_at) + 1 WHERE fellow_id = ?",
-          )
-          .bind(fellow.fellowId)
-          .run();
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      } else if (change === "paused-fellow") {
-        await db
-          .prepare("UPDATE enrollment_fellows SET status = 'paused' WHERE fellow_id = ?")
-          .bind(fellow.fellowId)
-          .run();
-      } else if (change === "transferred-fellow") {
-        await db
-          .prepare(
-            "UPDATE enrollment_fellows SET sponsor_id = 'usr_new_sponsor' WHERE fellow_id = ?",
-          )
-          .bind(fellow.fellowId)
-          .run();
-      } else if (change === "deleted-sponsor") {
-        await db
-          .prepare("UPDATE sponsors SET tombstoned_at = ? WHERE sponsor_id = ?")
-          .bind(Date.now(), fellow.sponsorId)
-          .run();
-      } else {
-        await db
-          .prepare("UPDATE fellow_tokens SET granted_scopes_json = '[]' WHERE fellow_id = ?")
-          .bind(fellow.fellowId)
-          .run();
-      }
-    });
-    const router = createEnrollmentRouter({ service, db: intercepted.db });
-    const response = await router.fetch(protocolAckRequest(fellow.token));
-    expect(intercepted.invoked()).toBe(true);
-    expect(response.status).toBe(401);
-    expect(response.headers.get("cache-control")).toBe("private, no-store");
-    expect(((await response.json()) as { code: string }).code).toBe("FELLOW_TOKEN_INVALID");
-    expect((await db.prepare("SELECT * FROM fellow_protocol_acks").all()).results).toEqual([]);
+    // The actual canonical binding remains usable; the source itself is healthy.
+    const receipt = await recordProtocolAcknowledgment(db, binding, digest, timestamp);
+    expect(receipt.fellow_id).toBe(fellow.fellowId);
+    expect(receipt.acknowledged_at).toBe(timestamp);
   });
 
   test("a revoked token cannot recover an earlier protocol acknowledgment", async () => {
-    const { app, env, db, enrollFellow } = await createTestHarness();
+    const { app, env, db, service, enrollFellow } = await createTestHarness();
     const fellow = await enrollFellow();
     const initial = await app.fetch(protocolAckRequest(fellow.token), env);
     expect(initial.status).toBe(200);
     const receipt = ProtocolAckResponseSchema.parse(await initial.json());
-    await db
-      .prepare(
-        "UPDATE fellow_tokens SET revoked_at = MAX(issued_at, COALESCE(last_used_at, 0), ?) WHERE fellow_id = ?",
-      )
-      .bind(Date.now(), fellow.fellowId)
-      .run();
+    await service.revokeCredential(
+      { type: "sponsor", sponsorId: fellow.sponsorId },
+      {
+        fellow_id: fellow.fellowId,
+        credential_id: fellow.credentialId,
+        confirm: "revoke-credential",
+        step_up_authenticated_at: Math.floor(Date.now() / 1_000),
+      },
+      { idempotencyKey: "ack-existing-receipt-revoke" },
+    );
     const replay = await app.fetch(protocolAckRequest(fellow.token), env);
     expect(replay.status).toBe(401);
     expect(((await replay.json()) as { code: string }).code).toBe("FELLOW_TOKEN_INVALID");

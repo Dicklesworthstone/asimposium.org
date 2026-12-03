@@ -10,7 +10,7 @@ await runLocalWorkerJourney(async (context) => {
   // Retain the complete original session lifecycle proof before the standalone
   // recovery path. Fixture enrollment is local; no Google/hosted claim follows.
   const lifecycleReceipt = await sessionLifecycleJourney(context);
-  const { call, enroll, env, worker, origin, userAgent } = context;
+  const { call, enroll, env, worker, origin, userAgent, sponsorCall } = context;
   const token = await enroll("protocol-ack-recovery", "usr_protocol_ack_recovery");
   const hello = EnrollmentHelloResponseSchema.parse(await call("/v1/hello", undefined, token));
   assert.equal(hello.protocol_acknowledged, false);
@@ -71,11 +71,26 @@ await runLocalWorkerJourney(async (context) => {
   const after = EnrollmentHelloResponseSchema.parse(await call("/v1/hello", undefined, token));
   assert.equal(after.protocol_acknowledged, true);
 
-  await env.DB.prepare(
-    "UPDATE fellow_tokens SET revoked_at = MAX(issued_at, COALESCE(last_used_at, 0), ?) WHERE fellow_id = ?",
+  const credential = await env.DB.prepare(
+    "SELECT credential_id FROM fellow_tokens WHERE fellow_id = ? AND revoked_at IS NULL",
   )
-    .bind(Date.now(), fellowId)
-    .run();
+    .bind(fellowId)
+    .first();
+  assert.ok(credential?.credential_id, "the ACK recovery Fellow has a live credential");
+  const revocation = await sponsorCall(
+    "usr_protocol_ack_recovery",
+    "POST",
+    "/v1/fellows/credentials/revoke",
+    "fellow.credential.revoke",
+    {
+      fellow_id: fellowId,
+      credential_id: credential.credential_id,
+      confirm: "revoke-credential",
+      step_up_authenticated_at: Math.floor(Date.now() / 1_000),
+    },
+  );
+  assert.equal(revocation.acknowledged, true);
+  assert.equal(revocation.credential_id, credential.credential_id);
   const revoked = await call("/v1/protocol/ack", body, token, 401);
   assert.equal(revoked.code, "FELLOW_TOKEN_INVALID");
   assert.deepEqual(await readReceipts(), stored, "revocation cannot refresh an existing receipt");
