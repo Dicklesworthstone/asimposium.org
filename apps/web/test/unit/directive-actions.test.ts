@@ -435,6 +435,44 @@ describe("issueSponsorDirective server action", () => {
       expect(getLastStoaCallArgs()).toBeNull();
     });
 
+    test("minted scientific references reach the signed directive and remain bound to its retry key", async () => {
+      currentAuthSponsorId = VALID_SPONSOR_ID;
+      const form = new FormData();
+      form.set("fellow_id", VALID_FELLOW_ID);
+      const hypothesis = "H-01K0JQ7PXBN96KQ0F8YQ6T5MZW";
+      const evidence = "E-01K0JQ7PXBN96KQ0F8YQ6T5MZY";
+      const source = {
+        problemId: "P-SP4D", move: "kill-or-stand", through: "20",
+        refs: `${hypothesis},${evidence}`,
+      } as const;
+      const submit = (move: Parameters<typeof requestProblemWork>[3]) =>
+        requestProblemWork(VALID_SPONSOR_ID, "P-SP4D", "af4d8822-7429-43ae-b78b-4544afeabdda", move, null, form);
+
+      capture.lastStoaCallArgs = null;
+      stoaCallResult = { ok: false, reason: "unreachable" };
+      expect((await submit(source)).ok).toBe(false);
+      const first = getLastStoaCallArgs();
+      expect(first).not.toBeNull();
+      expect(first?.request.text).toContain(`${hypothesis}, ${evidence}`);
+      expect(first?.request).toMatchObject({
+        fellow_id: VALID_FELLOW_ID, problem_id: "P-SP4D", verb: "focus",
+      });
+      stoaCallResult = {
+        ok: true, data: { ...VALID_RECEIPT, problem_id: "P-SP4D", text: first!.request.text! },
+      };
+      expect((await submit(source)).ok).toBe(true);
+      expect(getLastStoaCallArgs()?.idempotencyKey).toBe(first?.idempotencyKey);
+      expect((await submit({ ...source, refs: `${hypothesis},E-2` })).ok).toBe(false);
+      expect(getLastStoaCallArgs()?.idempotencyKey).not.toBe(first?.idempotencyKey);
+
+      capture.lastStoaCallArgs = null;
+      expect((await submit({ ...source, refs: `${hypothesis},P-OTHER` })).ok).toBe(false);
+      expect((await submit({
+        ...source, refs: ["A", "B", "C", "D"].map((letter) => "E-" + letter.repeat(78)).join(","),
+      })).ok).toBe(false);
+      expect(getLastStoaCallArgs()).toBeNull();
+    });
+
     test("assign delivers a private work directive without claiming new membership", async () => {
       currentAuthSponsorId = VALID_SPONSOR_ID;
       const text = "Work on problem P-SP4D as critic. Open or resume an authorized session and follow its working pack. This work request does not change your permissions or problem membership.";

@@ -273,6 +273,90 @@ test("move selection survives sign-in and roster URLs, seeds new enrollment and 
     undefined, source)).toBe("Keep my draft");
 });
 
+test("scientific work handoffs preserve minted object IDs through navigation and enrollment", async () => {
+  const { parseProblemWorkMove, problemWorkMoveText, recommendedMoveHandoffHref } = await import(
+    "../../lib/problem-work"
+  );
+  const { consolePageHref } = await import("../../lib/workshop-index");
+  const { initialMintFirstDirective } = await import("../../app/console/join-paste");
+  const { SponsorDirectiveRequestSchema } = await import("@asimposium/contracts/directives");
+  const hypothesis = "H-01K0JQ7PXBN96KQ0F8YQ6T5MZW";
+  const evidence = "E-01K0JQ7PXBN96KQ0F8YQ6T5MZY";
+  const deadEnd = "DE-01K0JQ7PXBN96KQ0F8YQ6T5MZX";
+  const cases = [
+    { move: "kill-or-stand", refs: [hypothesis, evidence] },
+    { move: "third-alternative", refs: [hypothesis, `H-${"a".repeat(64)}`] },
+    { move: "discriminate", refs: ["H-" + "A".repeat(60), "H-" + "B".repeat(60), "H-" + "C".repeat(60)] },
+    { move: "add-refuter-from-friction", refs: ["C-7@2", evidence] },
+    { move: "record-dead-end", refs: ["C-7@2", evidence, "E-2", "E-3"] },
+    { move: "retry-dead-end", refs: [deadEnd, "C-7"] },
+    { move: "retry-dead-end", refs: [deadEnd, "G-4"] },
+    { move: "retry-dead-end", refs: [deadEnd, "P-DD"] },
+  ] as const;
+  for (const item of cases) {
+    const href = recommendedMoveHandoffHref("P-DD", 20, {
+      move: item.move, refs: ["P-DD", ...item.refs],
+      why: "Untrusted explanatory text must not become a directive.",
+      contract: { draft: "Neither should a preparation body." },
+    });
+    expect(href).toBeDefined();
+    const query = new URL(href!, "https://asimposium.org").searchParams;
+    expect(query.get("move_refs")).toBe(item.refs.join(","));
+    const source = parseProblemWorkMove({
+      problemId: query.get("problem"), move: query.get("move"),
+      through: query.get("move_through"), refs: query.get("move_refs"),
+    });
+    expect(source).toBeDefined();
+    const rosterHref = consolePageHref({
+      onboardingProblem: "P-DD", workMove: source, fellowCursor: "older",
+      anchor: "problem-work-title",
+    });
+    expect(new URL(rosterHref, "https://asimposium.org").searchParams.get("move_refs"))
+      .toBe(item.refs.join(","));
+    const directive = problemWorkMoveText(source!);
+    expect(directive).toContain(item.refs.join(", "));
+    expect(directive).toContain("ledger sequence 20");
+    expect(directive).not.toContain("Untrusted explanatory text");
+    expect(directive).not.toContain("Neither should a preparation body");
+    expect(SponsorDirectiveRequestSchema.safeParse({
+      fellow_id: "FEL-12345678", problem_id: "P-DD", verb: "focus", text: directive,
+    }).success).toBe(true);
+    expect(initialMintFirstDirective(undefined, undefined, source)).toBe(directive);
+    expect(initialMintFirstDirective({ requested_scopes: ["review"], first_directive: "Keep my draft" },
+      undefined, source)).toBe("Keep my draft");
+  }
+});
+
+test("invalid or oversized move targets cannot silently become untargeted work requests", async () => {
+  const { parseProblemWorkMove, recommendedMoveHandoffHref } = await import("../../lib/problem-work");
+  const invalidTargets = [
+    ["G-2", "W-FEL-12345678-1"],
+    ["https://untrusted.invalid/claim"],
+    ["/console/workshop/FEL-12345678/P-DD"],
+    ["SESS-01K0JQ7PXBN96KQ0F8YQ6T5MZW"],
+    ["P-OTHER"],
+    ["G-2", "G-2"],
+    ["G-2\n", "C-7@2"],
+    ["G-2,C-7@2"],
+    ["H-not-a-published-id"],
+    ["G-1", "G-2", "G-3", "G-4", "G-5"],
+    ["E-" + "A".repeat(78), "E-" + "B".repeat(78), "E-" + "C".repeat(78), "E-" + "D".repeat(78)],
+  ];
+  for (const refs of invalidTargets) {
+    expect(recommendedMoveHandoffHref("P-DD", 20, {
+      move: "record-dead-end", refs: ["P-DD", ...refs], why: "Inspect exact references.", contract: {},
+    })).toBeUndefined();
+    if (!refs.some((ref) => ref.includes(","))) {
+      expect(parseProblemWorkMove({
+        problemId: "P-DD", move: "record-dead-end", through: "20", refs: refs.join(","),
+      })).toBeUndefined();
+    }
+  }
+  expect(parseProblemWorkMove({
+    problemId: "P-DD\n", move: "close-gap", through: "20", refs: "G-1",
+  })).toBeUndefined();
+});
+
 test("both public moves pages link each selected move to the pinned sponsor workflow", async () => {
   const { default: ProblemMovesPage } = await import("../../app/p/[slug]/moves/page.tsx");
   const data = face();
