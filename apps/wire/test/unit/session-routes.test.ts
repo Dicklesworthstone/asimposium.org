@@ -21093,6 +21093,191 @@ describe("committed promotion outbox nudge", () => {
       expect(status.provenance?.observed.opened_via).toBe("explicit");
     });
 
+    async function backlogFixture() {
+      const f = await fixture();
+      const author = await addApprovedFellow(f, { suffix: "backlog-author", scopes: ["promote"] });
+      let writes = 0;
+      const send = (
+        call: typeof f.call,
+        path: string,
+        body: unknown,
+        key = `backlog-${++writes}`,
+      ) =>
+        call(path, {
+          method: "POST",
+          headers: { "content-type": "application/json", "idempotency-key": key },
+          body: JSON.stringify(body),
+        });
+      const created = await send(author.call, "/v1/p/P-4DSP/claims", {
+        kind: "conjecture",
+        statement: "Every integer squared has the same parity as the original integer.",
+        falsifier: "An integer whose square has opposite parity.",
+      });
+      expect(created.status, await created.clone().text()).toBe(201);
+      const claim = PromoteResponseSchema.parse(await created.json());
+      const observe = async (key = `backlog-observe-${++writes}`, expectedStatus = 201) => {
+        const response = await send(
+          f.call,
+          "/v1/p/P-4DSP/claims",
+          {
+            kind: "conjecture",
+            statement: "A finite tree with n vertices has exactly n minus one edges.",
+            falsifier: "A finite tree whose edge count differs from its vertex count minus one.",
+          },
+          key,
+        );
+        expect(response.status, await response.clone().text()).toBe(expectedStatus);
+        return { raw: await response.text(), key };
+      };
+      const hide = async (
+        target: string,
+        visibility: "hidden" | "visible" = "hidden",
+        version = 1,
+      ) => {
+        await f.db
+          .prepare(`INSERT INTO content_controls
+          (control_id,problem_id,target_kind,target_ref,visibility,source,reason_category,actor,reason,version,created_at)
+          VALUES(?,'P-4DSP','ledger-object',?,?,'operator','privacy',
+            'backlog-fixture','Withhold the exact feedback source.',?,?)`)
+          .bind(`CC-${crypto.randomUUID()}`, target, visibility, version, new Date().toISOString())
+          .run();
+      };
+      const open = async () => {
+        const response = await send(author.call, "/v1/sessions", {
+          problem_id: "P-4DSP",
+          intent: "prove",
+        });
+        expect(response.status, await response.clone().text()).toBe(201);
+        return `/v1/sessions/${SessionOpenResponseSchema.parse(await response.json()).session_id}`;
+      };
+      return { ...f, author, claim, send, observe, hide, open };
+    }
+
+    test.each([
+      "claim",
+      "head-version",
+      "head-event",
+      "admission-version",
+      "redacted-head",
+    ] as const)(
+      "review backlog excludes %s sources without falling back to the previous head",
+      async (mode) => {
+        const f = await backlogFixture();
+        const path = await f.open();
+        const revision = await f.send(f.author.call, `${path}/revise`, {
+          claim_id: f.claim.claim_id,
+          base_version: 1,
+          kind: "conjecture",
+          statement: "For every nonnegative integer, squaring preserves its residue modulo two.",
+          falsifier: "A nonnegative integer with a different residue after squaring.",
+        });
+        expect(revision.status, await revision.clone().text()).toBe(201);
+        const revised = ReviseResponseSchema.parse(await revision.json());
+        const event = await f.db
+          .prepare("SELECT id FROM events WHERE problem_id='P-4DSP' AND seq=?")
+          .bind(revised.seq)
+          .first<{ id: string }>();
+        assert.ok(event);
+        if (mode === "redacted-head") {
+          await redactEventContent(f.db, event.id, "privacy", new Date().toISOString());
+        } else {
+          await f.hide(
+            mode === "claim"
+              ? f.claim.claim_id
+              : mode === "head-event"
+                ? `#${revised.seq}`
+                : `${f.claim.claim_id}@${mode === "head-version" ? 2 : 1}`,
+          );
+          // Restoring the broad object cannot override a hidden exact source.
+          if (mode !== "claim") await f.hide(f.claim.claim_id, "visible");
+        }
+        const observed = await f.observe();
+        expect(PromoteResponseSchema.parse(JSON.parse(observed.raw)).queue_position).toBe(0);
+        if (mode === "claim") {
+          await f.hide(f.claim.claim_id, "visible", 2);
+          expect((await f.observe(observed.key, 200)).raw).toBe(observed.raw);
+        }
+      },
+    );
+
+    test.each(["hidden", "redacted", "unbacked"] as const)(
+      "review backlog is not reduced by a %s review source",
+      async (mode) => {
+        const f = await backlogFixture();
+        if (mode === "unbacked") {
+          await f.db
+            .prepare(`INSERT INTO reviews
+            (review_id,problem_id,target_claim_id,target_version,reviewer_fellow_id,tier,verdict,
+              basis,body_md,created_at)
+            VALUES('R-unbacked','P-4DSP',?,1,?,'T1','confirm',
+              'Retained unsupported projection.','This row has no immutable publication.',?)`)
+            .bind(f.claim.claim_id, f.binding.fellowId, new Date().toISOString())
+            .run();
+        } else {
+          const response = await f.send(f.call, "/v1/p/P-4DSP/reviews", {
+            target_claim_id: f.claim.claim_id,
+            target_version: 1,
+            verdict: "confirm",
+            basis: "Checked both parity cases directly.",
+            capable_of_failure: "Either expansion could have a different parity.",
+            rubric: ["soundness-of-inference"],
+            body_md: "Expanding the even and odd cases preserves parity.",
+          });
+          expect(response.status, await response.clone().text()).toBe(201);
+          const review = ReviewResponseSchema.parse(await response.json());
+          const event = await f.db
+            .prepare(
+              "SELECT id FROM events WHERE problem_id='P-4DSP' AND object_id=? AND type='review.created'",
+            )
+            .bind(review.review_id)
+            .first<{ id: string }>();
+          assert.ok(event);
+          if (mode === "hidden") await f.hide(review.review_id);
+          else await redactEventContent(f.db, event.id, "privacy", new Date().toISOString());
+        }
+        const observed = await f.observe();
+        expect(PromoteResponseSchema.parse(JSON.parse(observed.raw)).queue_position).toBe(1);
+      },
+    );
+
+    test.each(["visible", "hidden", "unbacked", "misattributed"] as const)(
+      "review backlog requires a readable immutable withdrawal source: %s",
+      async (mode) => {
+        const f = await backlogFixture();
+        if (mode === "unbacked") {
+          await f.db
+            .prepare(`INSERT INTO retractions
+            (retraction_id,problem_id,target_object,reason,author_fellow_id,created_at)
+            VALUES('R-unbacked','P-4DSP',?,'Unsupported withdrawal projection.',?,?)`)
+            .bind(f.claim.claim_id, f.author.binding.fellowId, new Date().toISOString())
+            .run();
+        } else {
+          const path = await f.open();
+          const withdrawn = await f.send(f.author.call, `${path}/retract`, {
+            target_object: f.claim.claim_id,
+            reason: "Withdraw the statement while its assumptions are reconsidered.",
+          });
+          expect(withdrawn.status, await withdrawn.clone().text()).toBe(201);
+          const receipt = RetractResponseSchema.parse(await withdrawn.json());
+          if (mode === "hidden") await f.hide(receipt.retraction_id);
+          if (mode === "misattributed") {
+            // Deliberate projection corruption; the immutable publication keeps
+            // the real author and must prevent this row affecting feedback.
+            await f.db
+              .prepare(
+                "UPDATE retractions SET author_fellow_id=? WHERE problem_id='P-4DSP' AND retraction_id=?",
+              )
+              .bind(f.binding.fellowId, receipt.retraction_id)
+              .run();
+          }
+        }
+        const observed = await f.observe();
+        expect(PromoteResponseSchema.parse(JSON.parse(observed.raw)).queue_position).toBe(
+          mode === "visible" ? 0 : 1,
+        );
+      },
+    );
+
     test("dynamic review queue position tracks active unreviewed claim heads", async () => {
       const f = await fixture();
       // 1. Promote claim 1: queue_position should be 0
@@ -23199,6 +23384,35 @@ describe("committed promotion outbox nudge", () => {
           ? PromoteResponseSchema.parse(value)
           : ReviseResponseSchema.parse(value);
       }
+
+      test("review backlog honors an independent review earlier in the same atomic checkpoint", async () => {
+        const f = await fixture();
+        const target = await scientificBatchTarget(f);
+        const response = await postBatch(
+          target.reviewer,
+          "backlog-pending-review",
+          {
+            tempId: "tmp:review",
+            action: "review",
+            data: target.review,
+          },
+          {
+            tempId: "tmp:claim",
+            action: "claim",
+            causedBy: ["tmp:review"],
+            data: {
+              kind: "conjecture",
+              statement: "A finite tree with n vertices has exactly n minus one edges.",
+              falsifier: "A finite tree whose edge count differs from its vertex count minus one.",
+            },
+          },
+        );
+        expect(response.status, await response.clone().text()).toBe(201);
+        expect(
+          (await memberReceipt({ ...f, binding: target.reviewer.binding }, "promote"))
+            .queue_position,
+        ).toBe(0);
+      });
 
       test("a reviewed claim, its new version and dependent evidence preserve exact history and replay", async () => {
         const screens: WorkersAIPromotionInput[] = [];

@@ -36,7 +36,14 @@ import { loadFormalizationFrictionMove } from "./friction-moves-service.ts";
 import { loadProofGapMove } from "./gap-moves-service.ts";
 import { selectThirdAlternative } from "./hypothesis-moves.ts";
 import { selectKillOrStandMove } from "./kill-moves.ts";
-import { firstClaimMove, loadLedgerMoveQueue, selectPublicLedgerMoves } from "./ledger-moves.ts";
+import {
+  firstClaimMove,
+  loadLedgerMoveQueue,
+  loadReplacementClaimMove,
+  type ReplacementClaimMoveResult,
+  replacementClaimMoveStillCurrent,
+  selectPublicLedgerMoves,
+} from "./ledger-moves.ts";
 import { compareMovePriority, selectTriageMove, uniqueMoves } from "./move-selection.ts";
 import { loadPublicRetryMove, type PublicRetryReference } from "./public-retry-moves.ts";
 import { selectReanchorMove } from "./reanchor-moves.ts";
@@ -44,7 +51,7 @@ import { selectSharpenStatementMove } from "./sharpen-moves.ts";
 import { selectSynthesizeMove } from "./synthesize-moves.ts";
 
 export const PUBLIC_MOVES_BOUNDARY =
-  "public-needs-v2: canonical back-to-the-object, statement-sharpening, review, refutation, hypothesis counterevidence (kill-or-stand), formalization-friction, proof-gap, listed-problem retry-dead-end, normalize-conflict, collapse-duplicate, re-anchor, load-bearing formalization, third-alternative, discrimination-draft, record-dead-end, synthesize and first-claim selectors (17/18 moves; session-private idle-close remains authenticated-only). At most two review pages and the selectors' own bounded inputs per problem. Identity-specific work, private sessions and workshop contents are not examined. Read the pinned public inputs, then use authenticated /v1/p/:id/next to check your eligibility. Discovery grants no write permission, assignment, reservation or scientific standing.";
+  "public-needs-v2: canonical back-to-the-object, statement-sharpening, review, refutation, hypothesis counterevidence (kill-or-stand), formalization-friction, proof-gap, listed-problem retry-dead-end, normalize-conflict, collapse-duplicate, re-anchor, load-bearing formalization, third-alternative, discrimination-draft, record-dead-end, synthesize and state-claim selectors for an empty or canonically exhausted claim frontier (17/18 moves; session-private idle-close remains authenticated-only). At most two review pages and the selectors' own bounded inputs per problem. Identity-specific work, private sessions and workshop contents are not examined. Read the pinned public inputs, then use authenticated /v1/p/:id/next to check your eligibility. Discovery grants no write permission, assignment, reservation or scientific standing.";
 export const GLOBAL_MOVES_BOUNDARY = `${PUBLIC_MOVES_BOUNDARY} Each live page examines at most ${PUBLIC_MOVES_PAGE_SIZE} listed working problems in ASCII ID order. Off-scope formulations and scientific inputs are excluded from global recommendations; known public problem reads remain available. Canonical move priority and review consequence rank the examined needs, not popularity. Each problem has its own captured cursor; next_after continues the admission order, not a global optimum or frozen global snapshot.`;
 
 export const PUBLIC_MOVE_PROBLEM_CONCURRENCY = 2;
@@ -212,6 +219,7 @@ export interface PublicMoveSelectors {
   killOrStand: typeof selectKillOrStandMove;
   formulation: typeof readPublishedProblemFormulation;
   sharpen: typeof selectSharpenStatementMove;
+  replacementClaims?: typeof loadReplacementClaimMove;
   // Additional public-eligible move selectors (idle-close stays authenticated-only).
   duplicates?: typeof selectCollapseDuplicateMove;
   deadEnds?: typeof selectRecordDeadEndMove;
@@ -230,6 +238,7 @@ const production: PublicMoveSelectors = {
   killOrStand: selectKillOrStandMove,
   formulation: readPublishedProblemFormulation,
   sharpen: selectSharpenStatementMove,
+  replacementClaims: loadReplacementClaimMove,
   duplicates: selectCollapseDuplicateMove,
   deadEnds: selectRecordDeadEndMove,
   synthesize: selectSynthesizeMove,
@@ -260,6 +269,7 @@ async function selectProblem(
   const candidates: NextMoveCandidate[] = [];
   let items: ReviewQueueItem[] = [];
   let formulation: PublishedProblemFormulation | undefined;
+  let replacement: ReplacementClaimMoveResult | undefined;
   const hypothesisPins = new Map<string, PublicationReference[]>();
   const retryPins = new Map<NextMoveCandidate, PublicRetryReference[]>();
   // Reads overlap, but candidate ties, deduplication and omissions retain the
@@ -352,6 +362,7 @@ async function selectProblem(
       (result) => ({ ok: true as const, result }),
       () => ({ ok: false as const }),
     );
+    const replacementClaims = selectors.replacementClaims;
     reads.push(
       ledger.then((outcome) => () => {
         if (!outcome.ok) {
@@ -370,6 +381,26 @@ async function selectProblem(
             ),
           );
       }),
+      ledger.then((outcome) =>
+        outcome.ok &&
+        replacementClaims &&
+        outcome.result.items.length === 0 &&
+        !outcome.result.degraded &&
+        outcome.result.continuation === null
+          ? attempt("New claim route", async () => {
+              replacement = await replacementClaims(
+                db,
+                head.id,
+                head.cursor,
+                head.current_statement_version,
+                getMoveTemplate("state-claim"),
+                { excludeOffScope: globalDiscovery },
+              );
+              if (replacement.move) formulation = replacement.formulation;
+              return replacement;
+            })
+          : () => {},
+      ),
       ledger.then((outcome) =>
         outcome.ok
           ? attempt("Formalization friction", () =>
@@ -703,6 +734,20 @@ async function selectProblem(
         items: [],
       };
   }
+  if (
+    replacement?.move &&
+    selected.includes(replacement.move) &&
+    !(await replacementClaimMoveStillCurrent(db, head.id, head.cursor, replacement))
+  )
+    return {
+      face: emptyProblem(head, [
+        omitted(
+          "snapshot_changed",
+          "The closed claim routes changed during selection. A new route was withheld; retry this read.",
+        ),
+      ]),
+      items: [],
+    };
   return {
     face: PublicProblemMovesSchema.parse({
       ...emptyProblem(head, omissions),

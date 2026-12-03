@@ -9,6 +9,7 @@ import {
 import { StatementResponseSchema } from "@asimposium/contracts/statements";
 import { hasExactFirstClaimFormulation } from "../../../../e2e/gauntlet/reference-agent.mjs";
 import { checkCeremonyBreaker } from "../../src/mega-commands/materiality.ts";
+import { exerciseTerminalClaimFrontier } from "./moves-terminal-frontier.mjs";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 // W9.4 moves engine (beads asimposiumorg-z8y / asimposiumorg-codz) on real
@@ -1705,6 +1706,8 @@ await runLocalWorkerJourney(async (context) => {
     await fixtures.setArtifactSourceVisibility(observerProblem, oddItem.id, "visible");
   }
 
+  await exerciseTerminalClaimFrontier(context);
+
   console.log(
     JSON.stringify({
       stage: "moves-journey-passed",
@@ -1733,6 +1736,7 @@ await runLocalWorkerJourney(async (context) => {
       dead_end_hidden_and_stronger_sources_excluded: true,
       observer_working_pack_canonical_parity: true,
       observer_claim_promotion_still_refused: true,
+      terminal_frontier_replacement_contract_executed: true,
       boundary:
         "real local Workerd/D1; production provider; replay parity shown for reviews, claim relations and conflicts",
     }),

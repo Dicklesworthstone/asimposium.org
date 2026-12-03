@@ -772,9 +772,14 @@ export async function putArtifactPart(
   const prior = progress.uploaded_parts.find((part) => part.part_number === partNumber);
   if (prior) {
     if (prior.sha256 !== sha256 || prior.size_bytes !== bytes.length) return fail("CONFLICT");
-    if ((owned.state === "presigned" || owned.state === "expired") && clock() >= owned.expires_at)
+    if ((owned.state === "presigned" || owned.state === "expired") && clock() >= owned.expires_at) {
       await expireManifest(db, bucket, uploadId, clock(), clock);
-    return prior;
+      return prior;
+    }
+    // Terminal receipts remain replayable without recreating retired staging.
+    // A live upload instead rechecks its bytes under current write authority:
+    // acknowledging a retry cannot leave a missing part permanently unusable.
+    if (owned.state !== "presigned") return prior;
   }
   const row = await writablePartManifest(db, bucket, actor, uploadId, clock);
   await authorizeNew?.(row);
@@ -788,7 +793,6 @@ export async function putArtifactPart(
       .first<{ sha256: string; size_bytes: number; acknowledged_at: number | null }>();
     if (winner) {
       if (winner.sha256 !== sha256 || winner.size_bytes !== bytes.length) return fail("CONFLICT");
-      if (winner.acknowledged_at !== null) return;
     } else {
       // The intent is immutable even if storage or acknowledgment fails.
       // One reservation can therefore address at most its declared bytes.
@@ -815,6 +819,20 @@ export async function putArtifactPart(
       sha256,
       "application/octet-stream",
     );
+    if (winner && winner.acknowledged_at !== null) {
+      // The receipt is immutable. Recheck the current authority through the
+      // manifest's lease trigger after R2, without another receipt or byte
+      // reservation. An expired or replaced writer cannot report recovery.
+      const now = clock();
+      const recovered = await db
+        .prepare(`UPDATE artifact_uploads SET updated_at = ?
+        WHERE upload_id = ? AND state = 'presigned' AND lease_token = ?
+          AND lease_until > ? AND expires_at > ? RETURNING upload_id`)
+        .bind(now, uploadId, token, now, now)
+        .first();
+      if (!recovered) return fail("BUSY");
+      return;
+    }
     const acknowledged = await db
       .prepare(`UPDATE artifact_upload_parts SET acknowledged_at = ?, lease_token = ?, acknowledged_credential_id = ?, acknowledged_generation = ?
       WHERE upload_id = ? AND part_number = ? AND sha256 = ? AND acknowledged_at IS NULL RETURNING part_number`)

@@ -11,8 +11,18 @@ import {
 } from "@asimposium/contracts/review-queue";
 import { statementVersionPath } from "@asimposium/contracts/statements";
 import type { D1Database } from "@cloudflare/workers-types";
+import { offScopePublicationSql } from "../discovery/public-scope.ts";
 import type { ReviewQueueSnapshot } from "../discovery/review-queue-admissions";
 import { rankReviewQueue } from "../discovery/review-queue-selection.ts";
+import { eventContentHiddenSql } from "../krater/public-content.ts";
+import {
+  type PublishedProblemFormulation,
+  readPublishedProblemFormulation,
+} from "../ledger/problem-formulation-read.ts";
+import {
+  CLAIM_HEADS_AT_CURSOR_SQL,
+  readScientificDispositions,
+} from "../ledger/scientific-disposition.ts";
 import type { loadRefutationFollowupMoves } from "./refutation-followup-moves.ts";
 
 export const LEDGER_MOVES_BOUNDARY =
@@ -110,6 +120,212 @@ export function firstClaimMove(
     selection_boundary:
       "Recommendation at this cursor. Submission rechecks formulation, access and publication rules.",
   };
+}
+
+export const REPLACEMENT_CLAIM_MAX_HEADS = 16;
+const REPLACEMENT_CLAIM_SCIENTIFIC_BUDGET = Object.freeze({
+  maxRows: 512,
+  maxPayloadBytes: 1024 * 1024,
+  maxTotalPayloadBytes: 1024 * 1024,
+});
+const REPLACEMENT_CLAIM_SNAPSHOT_SOURCE_LIMIT = 1024;
+
+const REPLACEMENT_CLAIM_HEADS_SQL = `WITH heads AS (${CLAIM_HEADS_AT_CURSOR_SQL})
+  SELECT e.object_id AS claim_id, e.object_version AS version,
+    CASE WHEN c.payload_json IS NOT NULL AND c.redacted_at IS NULL
+      AND c.payload_sha256 = e.payload_sha256 AND NOT ${eventContentHiddenSql("e")}
+      THEN 1 ELSE 0 END AS readable
+  FROM heads JOIN events e ON e.problem_id = heads.problem_id AND e.seq = heads.source_seq
+    AND e.object_id = heads.id AND e.object_kind = 'claim'
+    AND e.type IN ('claim.created', 'claim.revised')
+  LEFT JOIN event_content c ON c.event_id = e.id
+  ORDER BY heads.source_seq ASC, heads.id ASC`;
+
+interface ReplacementClaimSnapshot {
+  readonly cursor: number;
+  readonly public_cursor: number;
+  readonly statement_version: number;
+  readonly controls_revision: number;
+  readonly source_count: number;
+  readonly off_scope_sources: number;
+  readonly readable_contents: number;
+}
+
+// Redaction can remove the scientific basis for a terminal state without
+// advancing the problem cursor. The monotonic global cursor also covers a
+// balanced content removal/restoration that leaves the availability count
+// unchanged, including evidence not named by the actionable claim references.
+// Never expose this internal source census.
+const REPLACEMENT_CLAIM_SNAPSHOT_SQL = `WITH sources AS MATERIALIZED (
+    SELECT e.id, e.payload_sha256 FROM events e WHERE e.problem_id = ? AND e.seq <= ?
+      AND e.type IN ('problem.admitted', 'problem.statement-revised', 'claim.created',
+        'claim.revised', 'review.created', 'evidence.created', 'object.retracted')
+    ORDER BY e.seq LIMIT ${REPLACEMENT_CLAIM_SNAPSHOT_SOURCE_LIMIT + 1}
+  )
+  SELECT p.public_seq AS cursor,
+    (SELECT cursor FROM public_cursor WHERE singleton = 1) AS public_cursor,
+    p.current_statement_version AS statement_version,
+    COALESCE((SELECT MAX(cc.rowid) FROM content_controls cc WHERE cc.problem_id = p.id),0)
+      AS controls_revision,
+    (SELECT COUNT(*) FROM sources) AS source_count,
+    (SELECT COUNT(*) FROM sources e WHERE ${offScopePublicationSql("e.id")}) AS off_scope_sources,
+    (SELECT COUNT(*) FROM sources e JOIN event_content c ON c.event_id = e.id
+      WHERE c.payload_json IS NOT NULL
+        AND c.redacted_at IS NULL AND c.payload_sha256 = e.payload_sha256) AS readable_contents
+  FROM problems p WHERE p.id = ?`;
+
+export interface ReplacementClaimMoveResult {
+  readonly move: NextMoveCandidate | null;
+  readonly degraded: boolean;
+  /** Verified source data for the callers' final publication/snapshot checks. */
+  readonly formulation?: PublishedProblemFormulation;
+  readonly snapshot?: ReplacementClaimSnapshot;
+}
+
+async function replacementClaimSnapshot(db: D1Database, problemId: string, cursor: number) {
+  const row = await db
+    .prepare(REPLACEMENT_CLAIM_SNAPSHOT_SQL)
+    .bind(problemId, cursor, problemId)
+    .first<ReplacementClaimSnapshot>();
+  if (
+    !row ||
+    row.cursor !== cursor ||
+    !Number.isSafeInteger(row.public_cursor) ||
+    row.public_cursor < 0 ||
+    !Number.isSafeInteger(row.statement_version) ||
+    row.statement_version < 1 ||
+    !Number.isSafeInteger(row.controls_revision) ||
+    row.controls_revision < 0 ||
+    !Number.isSafeInteger(row.source_count) ||
+    row.source_count < 1 ||
+    row.source_count > REPLACEMENT_CLAIM_SNAPSHOT_SOURCE_LIMIT ||
+    !Number.isSafeInteger(row.off_scope_sources) ||
+    row.off_scope_sources < 0 ||
+    row.off_scope_sources > row.source_count ||
+    !Number.isSafeInteger(row.readable_contents) ||
+    row.readable_contents < 1 ||
+    row.readable_contents > row.source_count
+  )
+    return null;
+  return row;
+}
+
+/** Recheck after all other selectors, not just immediately after this fold. */
+export async function replacementClaimMoveStillCurrent(
+  db: D1Database,
+  problemId: string,
+  cursor: number,
+  result: ReplacementClaimMoveResult,
+): Promise<boolean> {
+  if (!result.move || !result.snapshot) return false;
+  try {
+    const current = await replacementClaimSnapshot(db, problemId, cursor);
+    return current !== null && JSON.stringify(current) === JSON.stringify(result.snapshot);
+  } catch {
+    return false;
+  }
+}
+
+/** An empty review page is only a cheap admission gate, never proof that the
+ * frontier is exhausted. Examine every current immutable claim head and its
+ * complete canonical scientific history. Old superseded versions, projections,
+ * off-scope filtering and unavailable content cannot manufacture an empty board. */
+export async function loadReplacementClaimMove(
+  db: D1Database,
+  problemId: string,
+  cursor: number,
+  statementVersion: number,
+  template: MoveTemplate,
+  options: { readonly excludeOffScope?: boolean } = {},
+): Promise<ReplacementClaimMoveResult> {
+  const unavailable = { move: null, degraded: true } as const;
+  try {
+    const snapshot = await replacementClaimSnapshot(db, problemId, cursor);
+    if (!snapshot || snapshot.statement_version !== statementVersion) return unavailable;
+    // Scope filtering must never remove an unresolved route before counting
+    // current heads. Conservatively withhold global advice if its bounded
+    // scientific history includes excluded inputs, including closure evidence.
+    // Direct reads still use the complete canonical scientific disposition.
+    if (options.excludeOffScope && snapshot.off_scope_sources > 0) return unavailable;
+    const heads = await db
+      .prepare(REPLACEMENT_CLAIM_HEADS_SQL)
+      .bind(problemId, cursor, REPLACEMENT_CLAIM_MAX_HEADS + 1)
+      .all<{ claim_id: string; version: number; readable: number }>();
+    if (
+      !heads.success ||
+      heads.results.length === 0 ||
+      heads.results.length > REPLACEMENT_CLAIM_MAX_HEADS ||
+      new Set(heads.results.map((head) => head.claim_id)).size !== heads.results.length ||
+      heads.results.some(
+        (head) =>
+          !/^C-[0-9]+$/.test(head.claim_id) ||
+          !Number.isSafeInteger(head.version) ||
+          head.version < 1 ||
+          head.readable !== 1,
+      )
+    )
+      return unavailable;
+
+    const dispositions = await readScientificDispositions(
+      db,
+      problemId,
+      cursor,
+      REPLACEMENT_CLAIM_MAX_HEADS,
+      undefined,
+      REPLACEMENT_CLAIM_SCIENTIFIC_BUDGET,
+    );
+    if (
+      dispositions.size !== heads.results.length ||
+      heads.results.some((head) => {
+        const state = dispositions.get(head.claim_id);
+        return !state || state.stale || state.currentVersion !== head.version;
+      })
+    )
+      return unavailable;
+    if (
+      heads.results.some((head) => {
+        const disposition = dispositions.get(head.claim_id)?.disposition;
+        return disposition !== "refuted" && disposition !== "withdrawn";
+      })
+    )
+      return { move: null, degraded: false };
+
+    const formulation = await readPublishedProblemFormulation(db, problemId, cursor);
+    if (!formulation || formulation.problem.current_statement_version !== statementVersion)
+      return unavailable;
+    const base = firstClaimMove(problemId, cursor, statementVersion, template);
+    if (!base) return { move: null, degraded: false };
+    const result: ReplacementClaimMoveResult = {
+      move: {
+        ...base,
+        why: "Every current claim at this cursor is refuted or withdrawn. Read the closed routes, then draft a new self-contained claim and its falsifier privately.",
+        refs: [problemId, ...heads.results.map((head) => `${head.claim_id}@${head.version}`)],
+        contract: {
+          ...base.contract,
+          preparation: {
+            ...(base.contract.preparation as Record<string, unknown>),
+            closed_routes: heads.results.map((head) => ({
+              claim_id: head.claim_id,
+              version: head.version,
+              disposition: dispositions.get(head.claim_id)?.disposition,
+              read: {
+                method: "GET",
+                path: `/p/${encodeURIComponent(problemId)}/claims/${head.claim_id}@${head.version}.json?through=${cursor}`,
+              },
+            })),
+          },
+        },
+      },
+      degraded: false,
+      formulation,
+      snapshot,
+    };
+    return (await replacementClaimMoveStillCurrent(db, problemId, cursor, result))
+      ? result
+      : unavailable;
+  } catch {
+    return unavailable;
+  }
 }
 
 const NEED_REASON: Readonly<Record<ReviewQueueItem["need"], string>> = {

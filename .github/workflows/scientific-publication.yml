@@ -18,12 +18,27 @@ on:
       - "apps/wire/src/app.ts"
       - "apps/wire/src/problems/**"
       - "apps/wire/src/sessions/**"
+      - "apps/wire/src/enrollment/**"
+      - "apps/wire/src/krater/artifact-store.ts"
+      - "apps/wire/test/unit/artifact-store.test.ts"
+      - "apps/wire/test/unit/enrollment-router.test.ts"
+      - "apps/wire/test/unit/enrollment-sponsor-routes.test.ts"
+      - "apps/wire/test/unit/mega-commands.test.ts"
+      - "e2e/gauntlet/run.sh"
+      - "e2e/gauntlet/local-product-flow.mjs"
+      - "apps/wire/test/integration/artifact-real-bindings.mjs"
+      - "e2e/gauntlet/reference-agent.mjs"
       - "apps/wire/src/ledger/dead-end-retr*.ts"
       - "apps/wire/src/ledger/dispositions.ts"
       - "apps/wire/src/ledger/scientific-disposition.ts"
       - "apps/wire/src/mega-commands/ledger-moves.ts"
       - "apps/wire/src/mega-commands/live-provider.ts"
       - "apps/wire/src/mega-commands/provider.ts"
+      - "apps/wire/src/mega-commands/public-moves.ts"
+      - "apps/wire/test/unit/public-moves.test.ts"
+      - "apps/wire/test/unit/replacement-claim-moves.test.ts"
+      - "apps/wire/test/integration/moves-real-bindings.mjs"
+      - "apps/wire/test/integration/moves-terminal-frontier.mjs"
       - "apps/wire/src/mega-commands/refutation-followup-moves.ts"
       - "apps/wire/test/unit/refutation-followup-moves.test.ts"
       - "apps/wire/test/unit/scientific-disposition*.test.ts"
@@ -121,6 +136,37 @@ jobs:
       - name: Install locked dependencies
         id: dependencies
         run: bun install --frozen-lockfile
+      - name: Participation and artifact recovery regressions
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/artifact-store.test.ts apps/wire/test/unit/enrollment-router.test.ts apps/wire/test/unit/enrollment-sponsor-routes.test.ts apps/wire/test/unit/mega-commands.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/session-routes.test.ts --test-name-pattern 'session open acknowledges|session open without|stale protocol and refused|private admission checks|same-key races atomically|revoke landing before the open'
+      - name: Native first participation and adversarial completion controls
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: bash e2e/gauntlet/run.sh --target local
+      - name: Install Rust for native artifact transport fixtures
+        id: artifact_rust
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.93.1"
+      - name: Native artifact recovery through D1 and R2
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.artifact_rust.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: |
+          cargo test --locked --manifest-path cli/Cargo.toml --lib --no-run --message-format=json > "$RUNNER_TEMP/artifact-fixture-build.jsonl"
+          export ASIMP_ARTIFACT_TEST_BINARY
+          ASIMP_ARTIFACT_TEST_BINARY="$(node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const rows = readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean).map(JSON.parse);
+            const paths = [...new Set(rows.filter((row) => row.reason === "compiler-artifact" && row.target?.name === "asimp" && row.target.kind.includes("lib") && row.profile?.test === true && typeof row.executable === "string" && row.executable.length > 0).map((row) => row.executable))];
+            if (paths.length !== 1) throw new Error("Expected one matching artifact transport test executable");
+            process.stdout.write(paths[0]);
+          ' "$RUNNER_TEMP/artifact-fixture-build.jsonl")"
+          node apps/wire/test/integration/artifact-real-bindings.mjs
       - name: Orientation retry permission and freshness regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         env:
@@ -142,6 +188,13 @@ jobs:
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/scientific-disposition.test.ts apps/wire/test/unit/scientific-disposition-budget.test.ts apps/wire/test/unit/ledger-moves.test.ts apps/wire/test/unit/refutation-followup-moves.test.ts apps/wire/test/unit/live-moves-provider.test.ts
           node apps/wire/test/integration/dispositions-real-bindings.mjs
+      - name: Closed-route claim discovery and publication
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: |
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/replacement-claim-moves.test.ts apps/wire/test/unit/public-moves.test.ts
+          node apps/wire/test/integration/moves-real-bindings.mjs
       - name: Error reference and recovery regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         env:
@@ -190,6 +243,9 @@ jobs:
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/synthesis-draft-famous-resolve.test.ts apps/wire/test/unit/synthesis.test.ts apps/wire/test/unit/screening-warning.test.ts apps/wire/test/unit/screening-warning-read.test.ts
           bun test /dev/null --timeout=120000 --test-name-pattern 'synthesis|synthesize|shared.*handoff' apps/wire/test/unit/session-routes.test.ts
+      - name: Review receipt visibility and atomic backlog regressions
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: bun test /dev/null --timeout=120000 --test-name-pattern 'W4.6|W5.3|review feedback|sponsor.*promot' apps/wire/test/unit/session-routes.test.ts
       - name: Typecheck sponsor result controls
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: bun run --filter @asimposium/web typecheck

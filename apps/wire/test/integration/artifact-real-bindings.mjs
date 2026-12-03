@@ -862,7 +862,11 @@ try {
     "truncated bodies never acknowledge a range",
   );
   const lastPart = resumeBegin.resumable.remaining_parts[1];
-  await uploadPart(lastPart.path, resumableBytes.subarray(lastPart.offset), authorTokenA);
+  const lastReceipt = await uploadPart(
+    lastPart.path,
+    resumableBytes.subarray(lastPart.offset),
+    authorTokenA,
+  );
   resumeStatus = ArtifactStatusResponseSchema.parse(
     (await call(resumeDecl.status_path, undefined, authorTokenA)).data,
   );
@@ -884,6 +888,34 @@ try {
     resumableBytes.subarray(remaining.offset, remaining.offset + remaining.size_bytes),
     authorTokenA,
   );
+  // Lose bytes after their durable acknowledgement. An exact authorized
+  // replay must repair this same manifest, not merely repeat a stale receipt.
+  const partRecoveryEnv = await worker.getEnv();
+  const lastStagingKey = `incoming/artifacts/${resumeDecl.upload_id}/parts/${lastPart.part_number}/${lastReceipt.sha256}`;
+  const originalPartRows = await fixtures.snapshotRows(
+    "artifact_upload_parts",
+    "upload_id",
+    resumeDecl.upload_id,
+  );
+  await partRecoveryEnv.ARTIFACTS.delete(lastStagingKey);
+  await call(resumeDecl.complete_path, {}, authorTokenA, 503, "resume-missing-part");
+  await uploadPart(lastPart.path, changedPart, authorTokenA, 409);
+  await uploadPart(lastPart.path, resumableBytes.subarray(lastPart.offset), reviewerTokenB, 401);
+  assert.equal(
+    await partRecoveryEnv.ARTIFACTS.head(lastStagingKey),
+    null,
+    "changed bytes and foreign callers cannot restore an acknowledged part",
+  );
+  assert.deepEqual(
+    await uploadPart(lastPart.path, resumableBytes.subarray(lastPart.offset), authorTokenA),
+    lastReceipt,
+  );
+  assert.equal((await partRecoveryEnv.ARTIFACTS.head(lastStagingKey))?.size, lastPart.size_bytes);
+  assert.deepEqual(
+    await fixtures.snapshotRows("artifact_upload_parts", "upload_id", resumeDecl.upload_id),
+    originalPartRows,
+    "repair preserves the original part receipts and their attribution",
+  );
   const resumed = ArtifactStatusResponseSchema.parse(
     (await call(resumeDecl.complete_path, {}, authorTokenA, 200, "resume-complete")).data,
   );
@@ -894,6 +926,16 @@ try {
   });
   assert.equal(resumedDownload.status, 200);
   assert.deepEqual(Buffer.from(await resumedDownload.arrayBuffer()), resumableBytes);
+  assert.equal(await partRecoveryEnv.ARTIFACTS.head(lastStagingKey), null);
+  assert.deepEqual(
+    await uploadPart(lastPart.path, resumableBytes.subarray(lastPart.offset), authorTokenA),
+    lastReceipt,
+  );
+  assert.equal(
+    await partRecoveryEnv.ARTIFACTS.head(lastStagingKey),
+    null,
+    "terminal receipt replay never recreates staging",
+  );
   const reservationAfterParts = await fixtures.artifactReservationSummary(fellowIdA);
   assert.equal(reservationAfterParts.manifests, reservationBeforeParts.manifests);
   assert.equal(reservationAfterParts.bytes, reservationBeforeParts.bytes);
@@ -909,6 +951,8 @@ try {
       status: "pass",
       parts: 2,
       bytes: resumableBytes.length,
+      missing_acknowledged_part_repaired: true,
+      terminal_replay_read_only: true,
       single_reservation: true,
     }),
   );
@@ -1059,17 +1103,19 @@ try {
     (await call(recoveryUpload.resumable_path, {}, recoveryOriginalToken)).data,
   );
   const recoveryFirst = recoveryStart.resumable.remaining_parts[0];
-  await uploadPart(
-    recoveryFirst.path,
-    resumableBytes.subarray(recoveryFirst.offset, recoveryFirst.offset + recoveryFirst.size_bytes),
-    recoveryOriginalToken,
+  const recoveryFirstBytes = resumableBytes.subarray(
+    recoveryFirst.offset,
+    recoveryFirst.offset + recoveryFirst.size_bytes,
   );
+  await uploadPart(recoveryFirst.path, recoveryFirstBytes, recoveryOriginalToken);
   const immutableUpload = (
     await fixtures.snapshotRows("artifact_uploads", "upload_id", recoveryUpload.upload_id)
   )[0];
   const immutablePart = (
     await fixtures.snapshotRows("artifact_upload_parts", "upload_id", recoveryUpload.upload_id)
   )[0];
+  const recoveryStagingKey = `incoming/artifacts/${recoveryUpload.upload_id}/parts/1/${immutablePart.sha256}`;
+  await partRecoveryEnv.ARTIFACTS.delete(recoveryStagingKey);
   const recoveryReservation = await fixtures.artifactReservationSummary(recoveryFellow);
   assert.ok(recoveryReservation !== null);
   assert.equal(recoveryReservation.manifests, 1);
@@ -1085,6 +1131,12 @@ try {
     },
     recoveryOriginalToken,
     201,
+  );
+  await uploadPart(recoveryFirst.path, recoveryFirstBytes, recoveryOriginalToken, 401);
+  assert.equal(
+    await partRecoveryEnv.ARTIFACTS.head(recoveryStagingKey),
+    null,
+    "a closed session cannot restore a missing acknowledged part",
   );
   const originalCredential = (
     await fixtures.snapshotRows("fellow_tokens", "fellow_id", recoveryFellow)
@@ -1141,6 +1193,12 @@ try {
     [1],
   );
   await call(recoveryUpload.complete_path, {}, replacementToken, 401);
+  await uploadPart(recoveryFirst.path, recoveryFirstBytes, replacementToken, 401);
+  assert.equal(
+    await partRecoveryEnv.ARTIFACTS.head(recoveryStagingKey),
+    null,
+    "a replacement credential must resume before repairing the original parts",
+  );
   const resumeBody = {
     session_id: replacementWork,
     expected_generation: pendingRecovery.recovery.expected_generation,
@@ -1179,6 +1237,14 @@ try {
     "stale-generation",
   );
   await call("/v1/artifacts", recoveryDeclaration, replacementToken, 409, "recovery-declare");
+  assert.deepEqual(
+    await uploadPart(recoveryFirst.path, recoveryFirstBytes, replacementToken),
+    pendingRecovery.resumable.uploaded_parts[0],
+  );
+  assert.equal(
+    (await partRecoveryEnv.ARTIFACTS.head(recoveryStagingKey))?.size,
+    recoveryFirst.size_bytes,
+  );
   const recoveryMissing = pendingRecovery.resumable.remaining_parts[0];
   await uploadPart(
     recoveryMissing.path,
@@ -1245,6 +1311,7 @@ try {
       status: "pass",
       generation: 1,
       retained_parts: 1,
+      repaired_parts: 1,
       single_reservation: true,
       original_provenance: true,
     }),
