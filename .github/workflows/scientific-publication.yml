@@ -281,7 +281,7 @@ jobs:
       - name: Synthesis publication and screening regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
-          bun test /dev/null --timeout=120000 apps/wire/test/unit/synthesis-draft-famous-resolve.test.ts apps/wire/test/unit/synthesis.test.ts apps/wire/test/unit/screening-warning.test.ts apps/wire/test/unit/screening-warning-read.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/synthesis-draft-famous-resolve.test.ts apps/wire/test/unit/synthesis.test.ts apps/wire/test/unit/screening-warning.test.ts apps/wire/test/unit/screening-warning-read.test.ts apps/wire/test/unit/synthesis-read.test.ts apps/wire/test/unit/materiality.test.ts
           bun test /dev/null --timeout=120000 --test-name-pattern 'synthesis|synthesize|shared.*handoff' apps/wire/test/unit/session-routes.test.ts
       - name: Scoped statement review discovery and native independent clear
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}

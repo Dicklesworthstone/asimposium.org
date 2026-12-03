@@ -16,6 +16,9 @@ export interface SynthesisReadOptions {
   readonly before?: number;
   readonly limit?: number;
   readonly synthesisId?: string;
+  /** Internal coverage selection only. Public faces retain coarse omissions;
+   * they never disclose whether particular bytes were hidden or erased. */
+  readonly sourceDiagnostics?: boolean;
 }
 
 export interface SynthesisReadPage {
@@ -29,6 +32,10 @@ export interface SynthesisReadPage {
     source: SynthesisAnchorSource;
   }[];
   readonly omitted: string[];
+  readonly sourceDiagnostics?: {
+    readonly examined: number;
+    readonly intentionallyWithheld: number;
+  };
 }
 
 export class SynthesisReadError extends Error {
@@ -63,6 +70,8 @@ WITH scope AS (
   ORDER BY e.seq DESC LIMIT ?
 ), sources AS (
   SELECT e.*, c.payload_json,
+    CASE WHEN c.redacted_at IS NOT NULL OR ${eventContentHiddenSql("e")}
+      THEN 1 ELSE 0 END AS intentionally_withheld,
     CASE WHEN c.redacted_at IS NULL AND c.payload_json IS NOT NULL
       AND NOT ${eventContentHiddenSql("e")}
       THEN 1 ELSE 0 END AS available,
@@ -80,7 +89,7 @@ SELECT p.id AS problem_id, p.public_seq, p.cursor, p.unlisted,
   e.seq, e.created_at, e.payload_sha256, e.publications, e.ordinal,
   e.actor_fellow_id AS fellow_id, e.actor_sponsor_id AS sponsor_id,
   e.actor_session_id AS session_id, e.model_string_self_declared AS declared_model,
-  e.harness, e.available, e.body_bytes,
+  e.harness, e.available, e.body_bytes, e.intentionally_withheld,
   (SELECT CASE WHEN typeof(s.provenance_json) = 'text'
       AND length(CAST(s.provenance_json AS BLOB)) <= 4096
     THEN s.provenance_json ELSE 'invalid' END
@@ -193,6 +202,9 @@ export async function readSynthesisPage(
       nextBefore: null,
       items: [],
       omitted: [],
+      ...(options.sourceDiagnostics
+        ? { sourceDiagnostics: { examined: 0, intentionallyWithheld: 0 } }
+        : {}),
     };
   }
   const omitted = new Set<string>();
@@ -201,6 +213,8 @@ export async function readSynthesisPage(
   let scanned: number | null = null;
   let nextBefore: number | null = null;
   const seen = new Set<string>();
+  let examined = 0;
+  let intentionallyWithheld = 0;
   for (const row of rows.slice(0, limit)) {
     if (
       row.problem_id !== problemId ||
@@ -230,6 +244,8 @@ export async function readSynthesisPage(
     previous = row.seq;
     scanned = row.seq;
     seen.add(row.synthesis_id);
+    examined++;
+    if (row.intentionally_withheld === 1) intentionallyWithheld++;
     if (row.byte_limit === 1) omitted.add("byte_limit");
     if (
       row.available !== 1 ||
@@ -346,5 +362,8 @@ export async function readSynthesisPage(
     nextBefore,
     items,
     omitted: [...omitted],
+    ...(options.sourceDiagnostics
+      ? { sourceDiagnostics: { examined, intentionallyWithheld } }
+      : {}),
   };
 }

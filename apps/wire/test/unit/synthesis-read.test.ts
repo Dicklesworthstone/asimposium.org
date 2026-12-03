@@ -18,10 +18,16 @@ import {
   SynthesisReadError,
   type SynthesisReadOptions,
 } from "../../src/ledger/synthesis-read.ts";
+import {
+  checkSynthesisTrigger,
+  SYNTHESIS_COVERAGE_SCAN_LIMIT,
+} from "../../src/mega-commands/materiality.ts";
+import { selectSynthesizeMove } from "../../src/mega-commands/synthesize-moves.ts";
 
 // These tests execute the production SQL and hash checks against SQLite.
-// The identity decoder isolates source integrity from the production Zod
-// adapter; this fixture is not evidence of deployed D1 or schema validation.
+// Reader tests isolate source integrity with an identity decoder; coverage
+// selection below also exercises production schema validation. This fixture
+// is not evidence of deployed D1.
 const decode = (value: unknown) => value as SynthesisItem;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -42,6 +48,10 @@ function fixture() {
       return {
         bind(...values: (string | number | null)[]) {
           return {
+            async first() {
+              queries.push(query);
+              return sql.query(query).get(...values) ?? null;
+            },
             async all() {
               queries.push(query);
               return { results: sql.query(query).all(...values), success: true };
@@ -777,4 +787,172 @@ test("HTTP list rejects ambiguous pagination and applies unlisted cache policy",
     const hidden = await f.http(undefined, { method: "HEAD", headers: { "if-none-match": "*" } });
     assert.equal(hidden.status, 404);
     assert.equal(await hidden.text(), "");
+  }));
+
+function coverageEvents(f: ReturnType<typeof fixture>, through: number, skip: number[] = []) {
+  const insert = f.sql.query(
+    "INSERT INTO events(id,problem_id,seq,type,object_kind,object_id,object_version) VALUES(?,'P-SYNTH',?,'claim.created','claim',?,1)",
+  );
+  for (let seq = 1; seq <= through; seq++) {
+    if (!skip.includes(seq)) insert.run(`WORK-${seq}`, seq, `C-${seq}`);
+  }
+  f.sql.query("UPDATE problems SET public_seq=max(public_seq,?) WHERE id='P-SYNTH'").run(through);
+}
+
+test("synthesis need follows the frozen coverage of a draft published much later", () =>
+  using(async (f) => {
+    coverageEvents(f, 249);
+    f.publish(250, "SYNTH-LATE", { covers_through: 10 });
+    const trigger = await checkSynthesisTrigger(f.db, "P-SYNTH", 250);
+    assert.deepEqual(trigger, {
+      needed: true,
+      eventCountSinceLast: 239,
+      coversThrough: 10,
+      sourceSynthesisId: "SYNTH-LATE",
+    });
+    const selected = await selectSynthesizeMove(f.db, "P-SYNTH", 250);
+    assert.equal(selected.degraded, false);
+    assert.equal(selected.move?.move, "synthesize");
+    const hints = selected.move?.contract.prefilled_hints as Record<string, unknown>;
+    const preparation = selected.move?.contract.preparation as Record<string, unknown>;
+    assert.equal(hints.covers_through, 250);
+    assert.deepEqual(preparation.covering_synthesis, {
+      method: "GET",
+      path: "/p/P-SYNTH/syntheses/SYNTH-LATE.md",
+    });
+    assert.match(selected.move?.why ?? "", /239 ledger events.*#10/);
+  }));
+
+test("a newer stale digest cannot regress an earlier digest's wider coverage", () =>
+  using(async (f) => {
+    coverageEvents(f, 249, [230]);
+    f.publish(230, "SYNTH-WIDER", { covers_through: 220 });
+    f.publish(250, "SYNTH-OLDER-CUT", { covers_through: 10 });
+    assert.deepEqual(await checkSynthesisTrigger(f.db, "P-SYNTH", 250), {
+      needed: false,
+      eventCountSinceLast: 28,
+      coversThrough: 220,
+      sourceSynthesisId: "SYNTH-WIDER",
+    });
+    // A historical read cannot use a publication beyond its captured cursor.
+    assert.deepEqual(await checkSynthesisTrigger(f.db, "P-SYNTH", 229), {
+      needed: true,
+      eventCountSinceLast: 229,
+      coversThrough: 0,
+    });
+  }));
+
+for (const change of ["hide", "redact"] as const) {
+  test(`a ${change === "hide" ? "hidden" : "redacted"} synthesis cannot suppress uncovered work`, () =>
+    using(async (f) => {
+      coverageEvents(f, 249, [230]);
+      f.publish(230, "SYNTH-EARLIER", { covers_through: 10 });
+      const latest = f.publish(250, "SYNTH-WITHHELD", { covers_through: 220 });
+      assert.equal((await checkSynthesisTrigger(f.db, "P-SYNTH", 250)).needed, false);
+      if (change === "hide") f.hide("SYNTH-WITHHELD");
+      else
+        f.sql
+          .query("UPDATE event_content SET payload_json=NULL,redacted_at=? WHERE event_id=?")
+          .run("2026-12-03T00:00:00.000Z", latest.eventId);
+      assert.deepEqual(await checkSynthesisTrigger(f.db, "P-SYNTH", 250), {
+        needed: true,
+        eventCountSinceLast: 238,
+        coversThrough: 10,
+        sourceSynthesisId: "SYNTH-EARLIER",
+      });
+      const selected = await selectSynthesizeMove(f.db, "P-SYNTH", 250);
+      assert.equal(selected.move?.move, "synthesize");
+      assert.ok(!JSON.stringify(selected).includes("SYNTH-WITHHELD"));
+      assert.ok(!JSON.stringify(selected).includes(latest.body));
+      const ordinary = await f.read();
+      assert.equal("sourceDiagnostics" in ordinary, false);
+      assert.deepEqual(ordinary.omitted, ["content_unavailable"]);
+    }));
+}
+
+test("a digest publication is neither covered research nor a new synthesis demand", () =>
+  using(async (f) => {
+    coverageEvents(f, 200);
+    assert.equal((await checkSynthesisTrigger(f.db, "P-SYNTH", 199)).needed, false);
+    // The publication itself cannot supply the 200th work event after coverage.
+    f.publish(201, "SYNTH-FIRST-CUT", { covers_through: 1 });
+    assert.deepEqual(await checkSynthesisTrigger(f.db, "P-SYNTH", 201), {
+      needed: false,
+      eventCountSinceLast: 199,
+      coversThrough: 1,
+      sourceSynthesisId: "SYNTH-FIRST-CUT",
+    });
+    f.sql
+      .query(
+        "INSERT INTO events(id,problem_id,seq,type) VALUES('WORK-202','P-SYNTH',202,'claim.created')",
+      )
+      .run();
+    f.sql.query("UPDATE problems SET public_seq=202 WHERE id='P-SYNTH'").run();
+    assert.equal((await checkSynthesisTrigger(f.db, "P-SYNTH", 202)).needed, true);
+  }));
+
+for (const defect of ["digest", "missing", "malformed", "schema", "notice"] as const) {
+  test(`unverified ${defect} synthesis source cannot be treated as fresh coverage`, () =>
+    using(async (f) => {
+      coverageEvents(f, 249);
+      const source = f.publish(250, "SYNTH-CORRUPT", {
+        covers_through: defect === "malformed" ? 250 : 10,
+        ...(defect === "schema" ? { body_md: "" } : {}),
+      });
+      if (defect === "digest")
+        f.sql
+          .query("UPDATE event_content SET payload_json=? WHERE event_id=?")
+          .run('{"private":"DO-NOT-ECHO-COVERAGE-SOURCE"}', source.eventId);
+      if (defect === "missing")
+        f.sql
+          .query("UPDATE event_content SET payload_json=NULL WHERE event_id=?")
+          .run(source.eventId);
+      if (defect === "notice")
+        f.sql.query("INSERT INTO screening_publications VALUES(?,?)").run(source.eventId, "{}");
+      await assert.rejects(checkSynthesisTrigger(f.db, "P-SYNTH", 250));
+      assert.deepEqual(await selectSynthesizeMove(f.db, "P-SYNTH", 250), {
+        move: null,
+        degraded: true,
+      });
+    }));
+}
+
+test("coverage traversal is bounded and older publications cannot exceed their publication cut", () =>
+  using(async (f) => {
+    for (let index = 0; index <= SYNTHESIS_COVERAGE_SCAN_LIMIT; index++)
+      f.publish(201 + index, `SYNTH-${index}`, { covers_through: 1 });
+    const current = 201 + SYNTHESIS_COVERAGE_SCAN_LIMIT;
+    const before = f.queries.length;
+    assert.deepEqual(await selectSynthesizeMove(f.db, "P-SYNTH", current), {
+      move: null,
+      degraded: true,
+    });
+    assert.equal(f.queries.length - before, 1, "one bounded page; no unbounded traversal");
+    const oldestScanned = current + 2 - SYNTHESIS_COVERAGE_SCAN_LIMIT;
+    f.publish(current + 1, "SYNTH-RECENT-COVERAGE", { covers_through: oldestScanned });
+    const trigger = await checkSynthesisTrigger(f.db, "P-SYNTH", current + 1);
+    assert.equal(trigger.needed, false);
+    assert.equal(trigger.coversThrough, oldestScanned);
+    assert.equal(trigger.sourceSynthesisId, "SYNTH-RECENT-COVERAGE");
+    const page = await f.read({ through: current + 1, limit: SYNTHESIS_COVERAGE_SCAN_LIMIT });
+    assert.equal(
+      page.nextBefore,
+      trigger.coversThrough,
+      "equality also proves older coverage bounded",
+    );
+  }));
+
+test("a missing event count is unavailable, never an invented zero", () =>
+  using(async (f) => {
+    const unavailable = {
+      prepare(query: string) {
+        return query.includes("SELECT COUNT(*) as count FROM events")
+          ? { bind: () => ({ first: async () => null }) }
+          : f.db.prepare(query);
+      },
+    } as unknown as D1Database;
+    assert.deepEqual(await selectSynthesizeMove(unavailable, "P-SYNTH", 0), {
+      move: null,
+      degraded: true,
+    });
   }));

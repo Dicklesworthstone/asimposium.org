@@ -18,6 +18,7 @@ import {
   parsePublicProblemExport,
   verifyPublicProblemExportChain,
 } from "../../src/krater/export.ts";
+import { checkSynthesisTrigger } from "../../src/mega-commands/materiality.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 
@@ -906,6 +907,36 @@ await runLocalWorkerJourney(
         check((await fixtures.screeningCalls()) === screeningBefore, `${label}: no paid screen`);
       }
     }
+    // Every summary above was drafted and sponsor-published through Workerd.
+    // The final one covers only admission, well behind the already published
+    // second synthesis. Exercise the production selector against those real D1
+    // sources: publication timing cannot erase uncovered claim/statement work.
+    const coverageSnapshot = await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?")
+      .bind(problemId)
+      .first();
+    const uncoveredEvents = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM events WHERE problem_id = ? AND seq > ? AND seq <= ? AND type <> 'synthesis.created'",
+    )
+      .bind(problemId, maxSeq2, coverageSnapshot.public_seq)
+      .first();
+    const coverageTrigger = await checkSynthesisTrigger(
+      env.DB,
+      problemId,
+      coverageSnapshot.public_seq,
+    );
+    assert.ok(uncoveredEvents.count > 0, "Claim and statement revisions remain beyond coverage");
+    assert.equal(coverageTrigger.coversThrough, maxSeq2);
+    assert.equal(coverageTrigger.eventCountSinceLast, uncoveredEvents.count);
+    assert.equal(coverageTrigger.needed, uncoveredEvents.count >= 200);
+    console.log(
+      JSON.stringify({
+        stage: "synthesis-coverage-selection",
+        covers_through: coverageTrigger.coversThrough,
+        uncovered_events: coverageTrigger.eventCountSinceLast,
+        pass: true,
+      }),
+    );
+
     const screenable = {
       covers_through: maxSeq2,
       body_md: "A focused summary of the retained claim.",

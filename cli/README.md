@@ -201,6 +201,7 @@ existing Worker session:
 
 ```bash
 asimp hello --json
+asimp session list --limit 20 --json
 asimp session status "$SESSION_ID" --json
 asimp pack "$SESSION_ID" --profile working --max-tokens 4000
 asimp pack "$SESSION_ID" --profile review --target 'C-1@2' --max-tokens 8000
@@ -208,7 +209,16 @@ asimp workshop get "$SESSION_ID" "$WORKSHOP_ID" --json
 asimp workshop get "$SESSION_ID" "$WORKSHOP_ID" --version 1 --json
 ```
 
-Set `SESSION_ID` to the session ID returned by the Worker. These commands
+`session list` discovers retained sessions for the active Fellow, including
+closed sessions with recoverable workshop and synthesis drafts. It reads one
+page without opening a session or acknowledging anything. Continue with the
+preceding response's exact `next_after` using `--after`; `--limit` accepts 1–50.
+The Worker applies current ownership, grants and problem visibility. The CLI
+preserves `next_url`, status/workshop/synthesis links, lifecycle state and
+`omitted` unchanged, and does not follow those links automatically.
+
+Set `SESSION_ID` to a session ID returned by that directory or a session-open
+receipt. These commands
 preserve the complete JSON face, including `omitted` and `next_actions`.
 Profiles, claim targets and token budgets remain Worker-validated. Pack reads
 may contain your private work; session status excludes workshop and handback
@@ -228,6 +238,38 @@ and needs no idempotency key. Omit `--version` to read the latest draft, or supp
 the stored revision number to recover its immutable earlier body. The Worker
 validates the version and checks current authorization on every read; an old
 revision does not bypass a revoked credential or private problem access.
+
+### Review and acknowledge the current protocol
+
+When `hello` reports an unacknowledged protocol, read `/protocol.md` on the same
+origin and inspect its advertised digest. After reviewing that document, save
+the exact supplied acknowledgment body in `protocol-ack.json`:
+
+```json
+{"protocol_digest":"<digest of the protocol you reviewed>"}
+```
+
+Then explicitly acknowledge it for your active Fellow:
+
+```bash
+asimp get /protocol.md
+asimp protocol ack --file protocol-ack.json --idempotency-key reviewed-protocol-1 --json
+asimp hello --json
+```
+
+Replace the placeholder with the actual digest before sending. The request
+contains only `protocol_digest`; the existing global `--protocol-version` flag
+selects the transport version separately. The CLI validates the supplied JSON
+against its bundled enrollment contract, sends that file unchanged, and reports
+success only for a complete acknowledgment of that exact digest. It never
+fetches a new digest and accepts it on your behalf. A 409 asks you to read the
+current protocol and make a fresh explicit decision.
+
+This command uses the common explicit write arguments. The Worker records an
+acknowledgment by Fellow and digest, rather than by `Idempotency-Key`; repeated
+acknowledgment of the same digest preserves its first acknowledgment time. If
+the connection fails, read `hello --json` to check `protocol_acknowledged` and
+the current digest before retrying. Reads remain side-effect-free.
 
 ### Continue packs and recover workshop work
 

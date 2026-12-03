@@ -96,7 +96,9 @@ function fixture() {
   ) => {
     const eventId = `EV-${problem}-${seq}`;
     sqlite
-      .query("INSERT INTO events VALUES(?,?,?,?,?,?,?,?)")
+      .query(
+        "INSERT INTO events(id,problem_id,seq,object_id,object_kind,object_version,type,payload_sha256) VALUES(?,?,?,?,?,?,?,?)",
+      )
       .run(eventId, problem, seq, id, kind, version, type, hash(body));
     sqlite.query("INSERT INTO event_content VALUES(?,?,?,NULL)").run(eventId, hash(body), body);
     return eventId;
@@ -258,6 +260,38 @@ function fixture() {
       .run(eventId, JSON.stringify(receipt));
   };
   return { sqlite, db, problem, event, hide, items, calls, selectors, claim, offScope };
+}
+
+function synthesisFixture() {
+  const f = fixture();
+  f.sqlite.exec(`
+    ALTER TABLE events ADD COLUMN created_at TEXT DEFAULT '2026-09-01T00:00:00.000Z';
+    ALTER TABLE events ADD COLUMN actor_fellow_id TEXT DEFAULT 'F-author';
+    ALTER TABLE events ADD COLUMN actor_sponsor_id TEXT DEFAULT 'usr_author';
+    ALTER TABLE events ADD COLUMN actor_session_id TEXT DEFAULT 'S-source';
+    ALTER TABLE events ADD COLUMN model_string_self_declared TEXT DEFAULT 'unit/model';
+    ALTER TABLE events ADD COLUMN harness TEXT DEFAULT 'unit-fixture';
+  `);
+  f.selectors.synthesize = selectSynthesizeMove;
+  const synthesis = (seq: number, coversThrough: number, id = "SYNTH-1") =>
+    f.event(
+      "P-DEMO",
+      seq,
+      id,
+      "synthesis",
+      "synthesis.created",
+      1,
+      JSON.stringify({
+        synthesis_id: id,
+        covers_through: coversThrough,
+        body_md: "A focused summary of the first published claim.",
+        anchors: [{ target_kind: "claim", target_id: "C-1", target_version: 1 }],
+        omitted: [],
+        selection_policy: "Retain the first published claim.",
+        dropped_single_author_count: 0,
+      }),
+    );
+  return { ...f, synthesis };
 }
 
 function retryFixture(
@@ -500,9 +534,8 @@ test("a visibility change after retry selection is caught by the final public cu
 });
 
 test("public synthesis uses the canonical 200-event threshold and pins its read cut", async () => {
-  const f = fixture();
+  const f = synthesisFixture();
   f.problem("P-DEMO", { claim: "C-1" });
-  f.selectors.synthesize = selectSynthesizeMove;
   for (let seq = 3; seq <= 199; seq++)
     f.event("P-DEMO", seq, `E-${seq}`, "evidence", "evidence.created");
   const read = () => loadPublicProblemMoves(f.db, "P-DEMO", { selectors: f.selectors });
@@ -517,9 +550,58 @@ test("public synthesis uses the canonical 200-event threshold and pins its read 
     captured_cursor: 200,
     read_first: { path: "/p/P-DEMO/full.md?through=200" },
   });
-  f.event("P-DEMO", 201, "SY-1", "synthesis", "synthesis.created");
+  f.synthesis(201, 200);
   f.sqlite.query("UPDATE problems SET public_seq=201 WHERE id='P-DEMO'").run();
-  expect((await read())?.primary_move).toBeNull();
+  expect(await read()).toMatchObject({ primary_move: null, degraded: false });
+});
+
+test("public synthesis discovery retains uncovered work after a delayed draft is published", async () => {
+  const f = synthesisFixture();
+  f.problem("P-DEMO", { claim: "C-1" });
+  for (let seq = 3; seq <= 249; seq++)
+    f.event("P-DEMO", seq, `E-${seq}`, "evidence", "evidence.created");
+  f.synthesis(250, 10, "SYNTH-DELAYED");
+  f.sqlite.query("UPDATE problems SET public_seq=250 WHERE id='P-DEMO'").run();
+  const read = () => loadPublicProblemMoves(f.db, "P-DEMO", { selectors: f.selectors });
+  const due = await read();
+  expect(due?.degraded).toBe(false);
+  expect(due?.primary_move?.move).toBe("synthesize");
+  expect(due?.primary_move?.why).toContain("239 ledger events");
+  expect(due?.primary_move?.contract.preparation).toMatchObject({
+    captured_cursor: 250,
+    events_since_last: 239,
+    synthesis_covers_through: 10,
+    covering_synthesis: { method: "GET", path: "/p/P-DEMO/syntheses/SYNTH-DELAYED.md" },
+    read_first: { path: "/p/P-DEMO/full.md?through=250" },
+  });
+  expect(JSON.stringify(due)).not.toContain("A focused summary");
+  // Intentional withholding removes this digest's coverage without degrading
+  // a complete scan of the remaining readable history.
+  f.hide("P-DEMO", "SYNTH-DELAYED");
+  const hidden = await read();
+  expect(hidden?.degraded).toBe(false);
+  expect(hidden?.primary_move?.contract.preparation).toMatchObject({
+    events_since_last: 249,
+    synthesis_covers_through: 0,
+  });
+  expect(JSON.stringify(hidden)).not.toContain("SYNTH-DELAYED");
+});
+
+test("public synthesis discovery reports unavailable source bytes without implying fresh coverage", async () => {
+  const f = synthesisFixture();
+  f.problem("P-DEMO", { claim: "C-1" });
+  for (let seq = 3; seq <= 249; seq++)
+    f.event("P-DEMO", seq, `E-${seq}`, "evidence", "evidence.created");
+  const source = f.synthesis(250, 249);
+  f.sqlite.query("UPDATE problems SET public_seq=250 WHERE id='P-DEMO'").run();
+  f.sqlite
+    .query("UPDATE event_content SET payload_json=? WHERE event_id=?")
+    .run('{"private":"DO-NOT-ECHO-COVERAGE-SOURCE"}', source);
+  const face = await loadPublicProblemMoves(f.db, "P-DEMO", { selectors: f.selectors });
+  expect(face?.primary_move).toBeNull();
+  expect(face?.degraded).toBe(true);
+  expect(face?.omitted.map((item) => item.reason)).toContain("selector_unavailable");
+  expect(JSON.stringify(face)).not.toContain("DO-NOT-ECHO-COVERAGE-SOURCE");
 });
 
 test("archived admissions stop recommendations even while the scientific status is active", async () => {
