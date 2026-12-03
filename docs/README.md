@@ -17,17 +17,20 @@ observed.
 Updated 2026-12-03. Runtime qualification is pinned to its named source
 revision; later documentation and tracker commits do not imply another test run.
 
-### December 3 integrated review and recovery candidate — 9fd9ccd1
+### December 3 integrated review and recovery candidate — 483d8fe2
 
-Application candidate `9fd9ccd12ff7b59b4c10cf8279c45d132457e742` preserves the
+Application candidate `483d8fe2ac2f0d622fc3040e51e4cd9ced45359e` preserves the
 new public moves, area review routing, atomic protocol acknowledgment, artifact
 recovery, closed-session discovery, statement invitations and reduction-review
-needs. It has **not been deployed**. Review repairs reuse existing schema
+needs. It has **not been activated**. Review repairs reuse existing schema
 generators without changing any of the 48 served schema documents, add native
 catalog fingerprints for migrations 0170–0173, and correct stale consumers of
 the expanded schema census, cursor invalidation and teaching-error dictionary.
 The private invitation browser checks now exercise delivery before cancellation
 of the same invitation, preserving the database's permanent recipient uniqueness.
+The final follow-through pins both cursor invalidations, requires both review
+queue schema alternatives, includes three reached S-2 provenance inputs and uses
+Bun's concise unit progress reporter. Every original test and output limit remains.
 
 At this exact source, independent typecheck and lint pass all eight groups.
 All five required root contract groups pass, with two existing package-policy
@@ -36,7 +39,11 @@ and the fourteen owning Worker files pass **897**. Gauntlet unit tests pass
 **191**, with one existing Gemini skip and a passing shell self-test.
 The full production-build browser lane passes **762/762**, including all six
 private invitation controls, slow/no-JavaScript pages, area routing and the
-**237-code** error dictionary. Its owner exits zero in **269.922 seconds**.
+**237-code** error dictionary. Its owner exits zero in **280.420 seconds**.
+The complete owning S-2 file passes **152** tests; both cursor/research files
+pass **10**. The contracts unit component passes all **1,114** cases and 10,412
+assertions with 12,864 output bytes; the original focused dispatcher also passes
+with its unchanged 131,072-byte stream and 196,608-byte aggregate ceilings.
 
 All eight native jobs pass: full artifacts, dispositions and reduction needs,
 session-directory recovery, statement invitations, area routing, the default
@@ -50,20 +57,16 @@ pinned Bun 1.4.4/Node 24.1 qualification context.
 
 Pinned Rust 1.93.1's actual remote full Cargo run passes **242** tests with six
 existing ignores. Independent checks match all **3,412** receipt files and modes,
-all **1,150** CLI/contracts inputs and the copied native binary. The compiler
-reports the library artifact as cached. Independent acceptance covers its
+all **1,150** CLI/contracts inputs and the copied native binary. The library
+compiler record reports `fresh: false`. Independent acceptance covers its
 source/binary attribution and execution of the full native artifact journey.
 
-The complete ordinary suite **fails** at this revision: all eight groups execute,
-six pass and two fail; the owner exits one after **1,769.986 seconds**. Toolchain
-passes 500 tests with the existing 54 skips; Agora passes 1,593. Worker passes
-8,721 and fails 25: two stale initial-cursor assertions, 22 S-2 controls preempted
-by three missing provenance inputs, and one review-directory OpenAPI assertion.
-Contracts exceeds the dispatcher's retained-output ceiling and its owned group
-is terminated and reaped; this is not a contract assertion or timeout result.
-These failures require their own repairs and requalification before rollout.
-The actual process uses
-real PID namespaces, UID 0 with DAC override/read-search capabilities removed,
+The complete ordinary suite passes **8/8** groups at this exact revision. Its
+owner exits zero after **1,704.663 seconds**: Toolchain 500 with the existing 54
+skips, Agora 1,593, Worker **8,746**, E2E 110, Gauntlet 191 with one existing skip,
+contracts unit 1,114, protocol 187 and render unit 454. All groups execute and no
+owned process remains. The actual process uses real PID namespaces, UID 0 with
+DAC override/read-search capabilities removed,
 groups 0/1000, the full tool PATH, default Cargo cache and a short private TMPDIR.
 This context preserves real permission-denial checks; it does not repair the
 normal user's missing namespace prerequisite.
@@ -75,11 +78,33 @@ all 762 browser checks passed but ordinary Toolchain failed because its generic
 Only the obsolete owned run was stopped after that actual failure: Worker was
 incomplete and five groups unexecuted. The final audit fixture reuses the existing
 valid corpus specimen and passes both original contract unions. Independent
-original-criteria review closes only the bounded repair leaves; `tlr6` remains
-open for complete qualification and deployed acceptance.
+review also retains `9fd9ccd1`'s complete ordinary failure: all eight groups
+executed, six passed and two failed after 1,769.986 seconds. Worker passed 8,721
+and failed 25: two cursor baselines, 22 controls preempted by missing S-2 inputs
+and one composed-schema assertion. Its contracts dispatcher stopped and reaped
+healthy verbose tests at the unchanged output ceiling; the separate raw component
+passed all 1,114 cases but emitted 133,243 stderr bytes. The reporter repair changes
+only successful progress verbosity, preserving every test and failure diagnostic.
+Independent original-criteria review closes only the bounded repair leaves,
+including `u5fd` and `5kem`. `tlr6` remains open for deployed acceptance.
 
 Both live environments remain at `b9b31af3`, through migration 0169. The default
-staging read-only planner names exactly four pending migrations, 0170–0173.
+staging read-only planner at `483d8fe2` passes in 6.129 seconds and names exactly
+four pending migrations, 0170–0173. The qualified Worker bundle has ten verified
+module parts; all nine text modules match frozen source bytes. Vercel's existing
+project dry run lists 3,406 files, all independently checked against Git and file
+hashes, without private environment files or generated artifacts.
+
+Existing staging Worker version `cb136a48-7e22-40d7-972a-dc19fc23fc58` is uploaded
+at `483d8fe2` but **unactivated**. Strict inheritance and readback preserve all
+twelve non-revision bindings, the complete runtime and global settings except the
+intentional source stamp and two release labels. The active version remains
+`0a196049-9835-4723-a0ef-ddc18e72f8b3`. Both Vercel aliases still select their
+previous READY `b9b31af3` deployments and retain the existing custom staging
+environment and production target. No new Agora cloud build or alias move is made.
+Cloudflare's settings endpoint describes the latest uploaded version; the public
+staging hostname continues serving the older active version.
+
 Migrations 0171 and 0172 replace validation triggers; 0173 adds a per-revision
 evaluator witness and invalidates derived needs and the public cursor. Earlier
 rollout authority excluded new migrations. Production also retains a historical
@@ -88,13 +113,23 @@ classifier refuses (`ogfr`); the other 168 recorded digests match. No journal,
 applied SQL, bootstrap witness, production policy or transport guard is rewritten.
 The production runner still refuses application. Activation requires reviewed
 migration/reconciliation authority and the exact current schema.
+The prepared order is migration approval, staging apply, Worker activation,
+then the matching Agora cloud build and actual coupled provider/hosted readback.
+The Worker guard requires head 0173 with no pending migration. Final Web verification
+pins the exact activated Worker version and complete settings; it cannot accept a
+different version merely because it repeats the same source stamp.
 
 Fresh canonical public health reads return HTTP 200 in both environments, with
 Stoa reachable and artifact canaries verified. Both remain `not_ready` with
 `receipt_unconfigured`. Production sponsor-ID HMAC remains `missing`, while
 staging reports `configured`; the original real-account continuity acceptance
-under `t4br` remains open. No secrets, keyrings, Google accounts or provider
-resources were changed by this review. Authorized readiness receipts, the actual
+under `t4br` remains open. The only application deployment write was the
+unactivated version of the existing staging Worker. No migrations were applied
+or infrastructure provisioned; secrets, keyrings and Google accounts were
+unchanged by this review. The required UBS diff and staged scans of the four
+final repair files completed with zero critical findings and seven reviewed
+warnings; broader browser scanner coverage remains open (`g4b4`). Authorized
+readiness receipts, the actual
 ten-session/three-harness cohort, hosted safety, cost/load, recovery, sanctioned
 pipeline and complete UBS coverage retain their original evidence requirements.
 Raw records and all failed attempts remain under

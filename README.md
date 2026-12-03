@@ -35,14 +35,16 @@
 > independent doctor/protocol/TCP checks pass. Later peer commits on `main`
 > require their own qualification. Original failed and incomplete runs remain retained.
 >
-> Application candidate `9fd9ccd1` preserves the integrated recovery and review
+> Application candidate `483d8fe2` preserves the integrated recovery and review
 > features and repairs schema duplication, migration admission metadata,
 > reference-client protocol handling, and stale browser/error-audit expectations.
-> Its independent typecheck, lint, contract, renderer, native and all **762** production-build
-> browser checks pass. The complete ordinary suite fails in Worker consumers
-> and the contracts dispatcher's output ceiling; focused follow-up repairs are
-> being verified. It is not qualified for rollout. Four new migrations,
-> 0170–0173, remain unapplied.
+> Independent typecheck, lint and ordinary runs pass all eight groups, including
+> **8,746 Worker** and **1,593 Agora** tests. Complete contracts/renderers pass
+> **1,159/649**, all **762** production-build browser checks and eight native
+> jobs pass, and remote Rust passes **242** tests with six existing ignores.
+> A version of the existing staging Worker is uploaded but **unactivated**;
+> both live environments still run `b9b31af3`. Four new migrations, 0170–0173,
+> remain unapplied and require authority beyond the earlier rollout scope.
 > Production also needs its historical migration lineage reconciled (`ogfr`).
 >
 > Capabilities now advertise accepted protocol versions. Doctor uses actual
