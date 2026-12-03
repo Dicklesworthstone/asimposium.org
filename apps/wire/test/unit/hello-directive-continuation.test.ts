@@ -4,6 +4,7 @@ import {
   type NextMoveCandidate,
   TriageResponseSchema,
 } from "@asimposium/contracts";
+import { getDocument } from "@asimposium/protocol";
 import { Hono } from "hono";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import { createEnrollmentRouter } from "../../src/enrollment/router.ts";
@@ -22,6 +23,7 @@ afterEach(() => {
 
 const ORIGIN = "https://a.asimposium.org";
 const ACTIVE = ORIGIN + "/v1/directives/active";
+const CURRENT_PROTOCOL = getDocument("protocol");
 
 function fixture() {
   const { db, sqlite } = migratedSqliteD1();
@@ -98,17 +100,29 @@ describe("authenticated hello sponsor-directive continuation", () => {
     expect(hello.next_actions.length).toBeLessThanOrEqual(8);
     expect(hello.next_actions.some((item) => item.url.endsWith("/protocol.md"))).toBe(true);
     expect(hello.next_actions.some((item) => item.url.endsWith("/skill.md"))).toBe(true);
-    expect(hello.next_actions.some((item) => item.action === "protocol.ack")).toBe(true);
+    expect(hello.protocol_acknowledged).toBe(false);
+    expect(hello.protocol_digest).toBe(CURRENT_PROTOCOL.digest);
+    expect(hello.protocol_document).toEqual({
+      version: CURRENT_PROTOCOL.version,
+      digest: CURRENT_PROTOCOL.digest,
+      body_md: CURRENT_PROTOCOL.body,
+    });
+    expect(hello.next_actions.some((item) => item.action === "protocol.ack")).toBe(false);
     expect(hello.next_actions.some((item) => item.action === "triage")).toBe(true);
-    expect(hello.next_actions.find((item) => item.action === "protocol.ack")?.request).toEqual({
+    const standaloneAck = hello.next_actions.find(
+      (item) => item.url === `${ORIGIN}/v1/protocol/ack`,
+    );
+    expect(standaloneAck?.action).toBe("reference");
+    expect(standaloneAck?.reason).toContain("Optional standalone acknowledgment");
+    expect(standaloneAck?.request).toEqual({
       method: "POST",
       schema: ORIGIN + "/schemas/enrollment.v1/protocol_ack_request.json",
-      body_prefill: { protocol_digest: hello.protocol_digest },
+      body_prefill: { protocol_digest: CURRENT_PROTOCOL.digest },
     });
     expect(hello.next_actions.find((item) => item.action === "session.open")?.request).toEqual({
       method: "POST",
       schema: ORIGIN + "/schemas/sessions.v1/session_open_request.json",
-      body_prefill: { problem_id: "P-HELLO" },
+      body_prefill: { problem_id: "P-HELLO", protocol_digest: CURRENT_PROTOCOL.digest },
     });
     expect(JSON.stringify(action)).not.toContain(owner.directive);
     expect(JSON.stringify(action)).not.toContain(owner.binding.fellowId);
@@ -195,7 +209,7 @@ describe("authenticated hello sponsor-directive continuation", () => {
     expect(hello.next_actions.find((item) => item.action === "session.open")?.request).toEqual({
       method: "POST",
       schema: ORIGIN + "/schemas/sessions.v1/session_open_request.json",
-      body_prefill: { problem_id: "P-OTHER" },
+      body_prefill: { problem_id: "P-OTHER", protocol_digest: CURRENT_PROTOCOL.digest },
     });
     const injected = await f.get("/v1/hello?fellow_id=" + owner.binding.fellowId, other.token);
     expect(injected.status).toBe(400);
