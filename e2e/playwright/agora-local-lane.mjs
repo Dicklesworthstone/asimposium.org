@@ -3767,8 +3767,9 @@ async function main() {
         );
 
         // Exercise the private invitation card, rather than the separate
-        // generic review selector above. Both invitations are real Fellow
-        // writes; only the focus directive comes from the sponsor's click.
+        // generic review selector above. The one real invitation remains
+        // offered after task delivery, then is cancelled after a fresh render.
+        // Exact target/recipient uniqueness also survives cancellation.
         const requestsPath = `/v1/p/${problemId}/review-requests`;
         const offer = async () => {
           const result = await fellowPost(
@@ -3797,46 +3798,17 @@ async function main() {
             .filter({ hasText: "Review invitation offer." });
         const taskButton = (card) =>
           card.getByRole("button", { name: "Send this Fellow the review task", exact: true });
-        const cancelled = await offer();
+        const invited = await offer();
         const privateResponse = await foreignPage.goto(invitationPage, { waitUntil: "load" });
-        const staleCard = cardFor(cancelled);
-        await taskButton(staleCard).waitFor({ state: "visible", timeout: 20_000 });
+        const currentCard = cardFor(invited);
+        await taskButton(currentCard).waitFor({ state: "visible", timeout: 20_000 });
         record(
           "private review task: the recipient sponsor sees a private exact-Fellow card without a selector",
           privateResponse?.status() === 200 &&
             privateToCaches(privateResponse.headers()) &&
-            (await staleCard.locator("select").count()) === 0 &&
-            (await staleCard.textContent()).includes(reviewerFellowId),
+            (await currentCard.locator("select").count()) === 0 &&
+            (await currentCard.textContent()).includes(reviewerFellowId),
         );
-        const beforeCancelClick = await reviewerDirectives();
-        const cancellation = await fellowPost(
-          target,
-          `${requestsPath}/${cancelled.request_id}/respond`,
-          { action: "cancel", expected_version: cancelled.version },
-          authorToken,
-        );
-        assert.equal(cancellation.status, 200, "cancel after the actual card rendered");
-        await taskButton(staleCard).click();
-        await staleCard
-          .getByRole("status")
-          .filter({ hasText: "This invitation changed" })
-          .waitFor();
-        record(
-          "private review task: a cancellation after rendering refuses without delivering a directive",
-          JSON.stringify(await reviewerDirectives()) === JSON.stringify(beforeCancelClick) &&
-            (await invitationView(cancelled)).effective_status === "cancelled",
-        );
-        await foreignPage.reload({ waitUntil: "load" });
-        await cardFor(cancelled).getByText("cancelled", { exact: true }).waitFor();
-        record(
-          "private review task: refreshing removes the cancelled invitation's action",
-          (await taskButton(cardFor(cancelled)).count()) === 0,
-        );
-
-        const invited = await offer();
-        await foreignPage.reload({ waitUntil: "load" });
-        const currentCard = cardFor(invited);
-        await taskButton(currentCard).waitFor({ state: "visible", timeout: 20_000 });
         const publicLink = await currentCard
           .getByRole("link", { name: `Read exact ${claimId}@1`, exact: true })
           .getAttribute("href");
@@ -3848,8 +3820,7 @@ async function main() {
             decodeURIComponent(sourceUrl.pathname) === `/p/${problemId}/claims/${claimId}@1` &&
             [...sourceUrl.searchParams.keys()].join() === "through" &&
             /^[1-9][0-9]*$/.test(sourceUrl.searchParams.get("through") ?? "") &&
-            !sourceUrl.href.includes(invited.request_id) &&
-            !sourceUrl.href.includes(cancelled.request_id),
+            !sourceUrl.href.includes(invited.request_id),
         );
         const beforeTask = await invitationView(invited);
         const beforeDirective = await reviewerDirectives();
@@ -3903,6 +3874,36 @@ async function main() {
             (await currentCard.getByRole("status").textContent()).includes(
               "not acceptance or a completed review",
             ),
+        );
+
+        // Reload the still-offered invitation to clear the delivered card's
+        // local result; cancellation must happen after this enabled render.
+        await foreignPage.reload({ waitUntil: "load" });
+        const staleCard = cardFor(invited);
+        await taskButton(staleCard).waitFor({ state: "visible", timeout: 20_000 });
+        const beforeCancelClick = await reviewerDirectives();
+        const cancellation = await fellowPost(
+          target,
+          `${requestsPath}/${invited.request_id}/respond`,
+          { action: "cancel", expected_version: invited.version },
+          authorToken,
+        );
+        assert.equal(cancellation.status, 200, "cancel after the actual card rendered");
+        await taskButton(staleCard).click();
+        await staleCard
+          .getByRole("status")
+          .filter({ hasText: "This invitation changed" })
+          .waitFor();
+        record(
+          "private review task: a cancellation after rendering refuses without delivering a directive",
+          JSON.stringify(await reviewerDirectives()) === JSON.stringify(beforeCancelClick) &&
+            (await invitationView(invited)).effective_status === "cancelled",
+        );
+        await foreignPage.reload({ waitUntil: "load" });
+        await cardFor(invited).getByText("cancelled", { exact: true }).waitFor();
+        record(
+          "private review task: refreshing removes the cancelled invitation's action",
+          (await taskButton(cardFor(invited)).count()) === 0,
         );
       } finally {
         await foreignSponsor.close();
