@@ -607,6 +607,54 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     }
   });
 
+  test("real harness rotation stops before approval when only seven attempts can be measured", async () => {
+    const targetOrigin = "https://gauntlet-staging.invalid";
+    const entries = parseJoinUrlsFile(
+      Array.from(
+        { length: 10 },
+        (_, i) => `${targetOrigin}/join/ASIMP-EN-fixture${i}#v1.fixture-secret-${i}`,
+      ).join("\n"),
+      { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID },
+    );
+    const records: Record<string, unknown>[] = [];
+    let approvalCalls = 0;
+    const approveEnrollment = () => {
+      approvalCalls += 1;
+      throw new Error("test stops before the harness launches");
+    };
+    const outcome = await runStagingCohort({
+      targetOrigin,
+      entries,
+      approveEnrollment,
+      emit: (record) => records.push(record),
+    });
+    expect(approvalCalls).toBe(0);
+    expect(outcome).toEqual({
+      ok: false,
+      exitCode: 78,
+      code: "GAUNTLET_STAGING_TOKEN_ACCOUNTING_UNAVAILABLE",
+      results: [],
+      scorecard: null,
+      attempts: [],
+    });
+    expect(records).toEqual([
+      {
+        status: "blocked",
+        code: "GAUNTLET_STAGING_TOKEN_ACCOUNTING_UNAVAILABLE",
+        measurable_attempts: 7,
+        required_completions: 8,
+      },
+    ]);
+
+    const eightMeasurable = entries.map((entry, index) =>
+      index === 2 ? { ...entry, harness: "codex" } : entry,
+    );
+    await expect(
+      runStagingCohort({ targetOrigin, entries: eightMeasurable, approveEnrollment }),
+    ).rejects.toThrow("test stops before the harness launches");
+    expect(approvalCalls).toBe(1);
+  });
+
   test("default harness path scores first-promotion usage, keeps whole-session usage separate, and fails closed without the boundary", async () => {
     for (const control of [
       { first: 14_200, whole: 90_000, passed: true, completed: 10 },

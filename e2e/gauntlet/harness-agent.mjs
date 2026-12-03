@@ -15,7 +15,7 @@
  * narrowed as far as each CLI allows for autonomous HTTP work.
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -323,6 +323,7 @@ export function classifyUnavailable(text) {
 /** Shared bounded transport; only the parser's numeric evidence survives. */
 async function startUsageCollector(path, parseBatch, reconcile) {
   const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
+  const expectedToken = Buffer.from(secret);
   const events = [];
   let valid = true;
   let receivedBytes = 0;
@@ -330,7 +331,9 @@ async function startUsageCollector(path, parseBatch, reconcile) {
   let closed = false;
   let closing;
   const server = createServer(async (request, response) => {
-    if (request.headers["x-asimp-usage-token"] !== secret) {
+    const header = request.headers["x-asimp-usage-token"];
+    const token = typeof header === "string" ? Buffer.from(header) : null;
+    if (token?.length !== expectedToken.length || !timingSafeEqual(token, expectedToken)) {
       response.writeHead(403);
       response.end();
       return;
@@ -465,6 +468,10 @@ export async function startClaudeUsageCollector() {
   };
 }
 
+export function supportsFirstPromotionAccounting(harness) {
+  return harness === "codex" || harness === "claude-code";
+}
+
 export async function runHarnessAgent(
   harness,
   joinUrl,
@@ -500,7 +507,7 @@ export async function runHarnessAgent(
   }
   const started = Date.now();
   const measure =
-    (harness === "codex" || harness === "claude-code") && typeof firstPromotionAt === "function";
+    supportsFirstPromotionAccounting(harness) && typeof firstPromotionAt === "function";
   const startCollector = harness === "codex" ? startCodexUsageCollector : startClaudeUsageCollector;
   const collector = measure ? await startCollector().catch(() => null) : null;
   if (collector?.env) Object.assign(env, collector.env);

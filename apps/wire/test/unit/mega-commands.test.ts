@@ -1066,7 +1066,9 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
         return ProtocolAckResponseSchema.parse(await response.json());
       }),
     );
-    for (const receipt of receipts) expect(receipt).toEqual(receipts[0]);
+    const firstReceipt = receipts[0];
+    if (firstReceipt === undefined) throw new Error("Expected a protocol acknowledgment receipt");
+    for (const receipt of receipts) expect(receipt).toEqual(firstReceipt);
     expect((await db.prepare("SELECT * FROM fellow_protocol_acks").all()).results).toHaveLength(1);
   });
 

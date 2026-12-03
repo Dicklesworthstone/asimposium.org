@@ -13,7 +13,7 @@
  * - Completion is strictly state-derived from recording-proxy observations and
  *   anonymous public reads (`/p/:id/claims.json`). Agent transcript prose is
  *   never an input to `completed`.
- * - Every attempt must supply reconciled positive `tokensUsed` to pass.
+ * - An attempt needs reconciled positive `tokensUsed` to count as complete.
  * - Join URL fragments, secrets, bearer tokens, and cookies are never emitted.
  */
 
@@ -30,8 +30,8 @@ import {
   SessionCloseResponseSchema,
 } from "../../packages/contracts/src/sessions.ts";
 import { HARNESS_ADAPTERS } from "./adapters.ts";
-import { runHarnessAgent } from "./harness-agent.mjs";
-import { GAUNTLET_REQUIRED_ATTEMPTS, scoreGauntlet } from "./scorecard.ts";
+import { runHarnessAgent, supportsFirstPromotionAccounting } from "./harness-agent.mjs";
+import { GAUNTLET_PASS_FRACTION, GAUNTLET_REQUIRED_ATTEMPTS, scoreGauntlet } from "./scorecard.ts";
 import { GAUNTLET_STAGES, gauntletVerdict } from "./state-verdict.mjs";
 
 const FORBIDDEN_PRODUCTION_HOSTS = new Set([
@@ -703,6 +703,27 @@ export async function runStagingCohort({
   const upstreamOrigin = originCheck.origin;
   const results = [];
   const attempts = [];
+
+  if (
+    entries.length === GAUNTLET_REQUIRED_ATTEMPTS &&
+    harnessAgent === runHarnessAgent &&
+    typeof runner !== "function"
+  ) {
+    const measurableAttempts = entries.filter((entry) =>
+      supportsFirstPromotionAccounting(entry.harness),
+    ).length;
+    const requiredCompletions = Math.ceil(GAUNTLET_REQUIRED_ATTEMPTS * GAUNTLET_PASS_FRACTION);
+    if (measurableAttempts < requiredCompletions) {
+      const code = "GAUNTLET_STAGING_TOKEN_ACCOUNTING_UNAVAILABLE";
+      emit({
+        status: "blocked",
+        code,
+        measurable_attempts: measurableAttempts,
+        required_completions: requiredCompletions,
+      });
+      return { ok: false, exitCode: 78, code, results, scorecard: null, attempts };
+    }
+  }
 
   for (const entry of entries) {
     const proxy = await startStagingRecordingProxy({

@@ -52,6 +52,8 @@ export declare function startClaudeUsageCollector(): Promise<{
   close(): Promise<void>;
 }>;
 
+export declare function supportsFirstPromotionAccounting(harness: string): boolean;
+
 export declare function runHarnessAgent(
   harness: string,
   joinUrl: string,

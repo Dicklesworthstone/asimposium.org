@@ -356,6 +356,13 @@ describe("run-local numeric usage receiver", () => {
     try {
       expect(new URL(url).hostname).toBe("127.0.0.1");
       expect((await fetch(url, { method: "POST", body: "{}" })).status).toBe(403);
+      const wrongToken = (token[0] === "0" ? "1" : "0") + token.slice(1);
+      const refusedToken = await fetch(url, {
+        method: "POST",
+        headers: { "x-asimp-usage-token": wrongToken },
+        body: "{}",
+      });
+      expect(refusedToken.status).toBe(403);
       const response = await fetch(url, {
         method: "POST",
         headers: { "x-asimp-usage-token": token },
