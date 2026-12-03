@@ -606,37 +606,63 @@ describe("Materiality and Ceremony Guard (Fable §9.6)", () => {
   });
 
   describe("Synthesis Trigger (200+ events)", () => {
-    test("fires when >= 200 events have elapsed since last synthesis", async () => {
+    test("fires at 200 work events beyond verified synthesis coverage", async () => {
       const sqlite = new Database(":memory:");
-      sqlite.exec(`
-        CREATE TABLE events (
-          id TEXT PRIMARY KEY,
-          problem_id TEXT NOT NULL,
-          seq INTEGER NOT NULL,
-          type TEXT NOT NULL
+      try {
+        sqlite.exec(`
+          CREATE TABLE problems(id TEXT PRIMARY KEY, public_seq INTEGER, status TEXT, unlisted INTEGER);
+          CREATE TABLE events(id TEXT PRIMARY KEY, problem_id TEXT, seq INTEGER, type TEXT,
+            object_kind TEXT, object_id TEXT, object_version INTEGER, payload_sha256 TEXT,
+            created_at TEXT, actor_fellow_id TEXT, actor_sponsor_id TEXT, actor_session_id TEXT,
+            model_string_self_declared TEXT, harness TEXT);
+          CREATE TABLE event_content(event_id TEXT PRIMARY KEY, payload_sha256 TEXT,
+            payload_json TEXT, redacted_at TEXT);
+          CREATE TABLE content_controls(problem_id TEXT, target_ref TEXT, version INTEGER, visibility TEXT);
+          CREATE TABLE screening_publications(event_id TEXT PRIMARY KEY, provenance_json TEXT);
+          INSERT INTO problems VALUES('P-TEST', 210, 'active', 0);
+        `);
+        const body = JSON.stringify({
+          synthesis_id: "SYNTH-1",
+          covers_through: 9,
+          body_md: "The first nine events are summarized.",
+          anchors: [{ target_kind: "claim", target_id: "C-1", target_version: 1 }],
+          omitted: [],
+          selection_policy: "Retain the first published claim.",
+          dropped_single_author_count: 0,
+        });
+        const digest = createHash("sha256").update(body).digest("hex");
+        sqlite.run(
+          `INSERT INTO events VALUES('EV-SYN', 'P-TEST', 10, 'synthesis.created',
+            'synthesis', 'SYNTH-1', 1, ?, '2026-09-01T00:00:00.000Z', 'F-author',
+            'usr-author', 'S-author', 'unit/model', 'unit-fixture')`,
+          [digest],
         );
-      `);
+        sqlite.run("INSERT INTO event_content VALUES('EV-SYN', ?, ?, NULL)", [digest, body]);
 
-      // Synthesis at seq 10
-      sqlite.run("INSERT INTO events VALUES ('EV-SYN', 'P-TEST', 10, 'synthesis.created')");
+        for (let i = 11; i <= 209; i++) {
+          sqlite.run(
+            "INSERT INTO events(id,problem_id,seq,type) VALUES (?, 'P-TEST', ?, 'claim.created')",
+            [`EV-${i}`, i],
+          );
+        }
+        const db = createMockDb(sqlite);
+        const res199 = await checkSynthesisTrigger(db, "P-TEST", 209);
+        expect(res199).toEqual({
+          needed: false,
+          eventCountSinceLast: 199,
+          coversThrough: 9,
+          sourceSynthesisId: "SYNTH-1",
+        });
 
-      // 199 events since synthesis
-      for (let i = 11; i <= 209; i++) {
-        sqlite.run("INSERT INTO events VALUES (?, 'P-TEST', ?, 'claim.created')", [`EV-${i}`, i]);
+        sqlite.run(
+          "INSERT INTO events(id,problem_id,seq,type) VALUES ('EV-210', 'P-TEST', 210, 'claim.created')",
+        );
+        const res200 = await checkSynthesisTrigger(db, "P-TEST", 210);
+        expect(res200.needed).toBe(true);
+        expect(res200.eventCountSinceLast).toBe(200);
+      } finally {
+        sqlite.close();
       }
-
-      const db = createMockDb(sqlite);
-      const res199 = await checkSynthesisTrigger(db, "P-TEST", 209);
-      expect(res199.needed).toBe(false);
-      expect(res199.eventCountSinceLast).toBe(199);
-
-      // 200th event
-      sqlite.run("INSERT INTO events VALUES ('EV-210', 'P-TEST', 210, 'claim.created')");
-      const res200 = await checkSynthesisTrigger(db, "P-TEST", 210);
-      expect(res200.needed).toBe(true);
-      expect(res200.eventCountSinceLast).toBe(200);
-
-      sqlite.close();
     });
   });
 

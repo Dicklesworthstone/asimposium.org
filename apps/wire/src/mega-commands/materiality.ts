@@ -2,6 +2,7 @@ import {
   type NextMoveCandidate,
   ProblemGovernanceEventSchema,
   ProblemStatementReviewEventSchema,
+  SynthesisItemSchema,
 } from "@asimposium/contracts";
 import { reviewQueueNeeds } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -11,6 +12,7 @@ import {
   type CitationContentRow,
   verifiedCitationContent,
 } from "../ledger/citation-read-integrity.ts";
+import { readSynthesisPage } from "../ledger/synthesis-read.ts";
 import type { loadProofGapMove } from "./gap-moves-service.ts";
 import type { selectKillOrStandMove } from "./kill-moves.ts";
 import type { loadLedgerMoves, MovePermissions, MoveViewer } from "./ledger-moves.ts";
@@ -33,6 +35,7 @@ import type { loadLedgerMoves, MovePermissions, MoveViewer } from "./ledger-move
 
 export const CEREMONY_BREAKER_EVENT_THRESHOLD = 25;
 export const SYNTHESIS_EVENT_THRESHOLD = 200;
+export const SYNTHESIS_COVERAGE_SCAN_LIMIT = 16;
 export const IDLE_CLOSE_MOVE_QUIET_MS = 3 * 3600 * 1000; // 3 hours quiet
 export const HARD_AUTO_CLOSE_MS = 12 * 3600 * 1000; // 12 hours hard close (W4.1)
 
@@ -144,6 +147,8 @@ export interface CeremonyNeedReaders {
 export interface SynthesisTriggerResult {
   readonly needed: boolean;
   readonly eventCountSinceLast: number;
+  readonly coversThrough: number;
+  readonly sourceSynthesisId?: string;
 }
 
 export interface IdleSessionResult {
@@ -381,36 +386,66 @@ export async function checkCeremonyBreaker(
 }
 
 /**
- * Checks if 200+ events have been recorded since the last synthesis digest (Fable §9.4).
+ * Count work beyond the greatest coverage declared by a currently readable,
+ * verified synthesis. Publication time is not coverage: a draft can be approved
+ * long after its frozen cut, and a later stale digest cannot erase an earlier
+ * digest's wider coverage. No synthesis publication creates its own demand.
+ *
+ * The canonical reader applies source hashes, attribution, schemas and current
+ * controls. Intentional hides/redactions remove that digest's coverage; corrupt
+ * or missing source bytes make selection unavailable, never apparently fresh.
+ * Older unseen publications cannot exceed their own publication sequence. This
+ * lets a recent, sufficiently covering digest bound the scan without reading
+ * every summary ever published; otherwise leave the partial result unavailable.
  */
 export async function checkSynthesisTrigger(
   db: D1Database,
   problemId: string,
   cursor: number,
 ): Promise<SynthesisTriggerResult> {
-  const lastSynthesis = await db
-    .prepare(
-      `SELECT seq FROM events
-       WHERE problem_id = ? AND type = 'synthesis.created' AND seq <= ?
-       ORDER BY seq DESC
-       LIMIT 1`,
-    )
-    .bind(problemId, cursor)
-    .first<{ seq: number }>();
-
-  const lastSeq = lastSynthesis?.seq ?? 0;
+  const page = await readSynthesisPage(
+    db,
+    problemId,
+    { through: cursor, limit: SYNTHESIS_COVERAGE_SCAN_LIMIT, sourceDiagnostics: true },
+    (value) => {
+      const parsed = SynthesisItemSchema.safeParse(value);
+      return parsed.success ? parsed.data : null;
+    },
+  );
+  const diagnostics = page.sourceDiagnostics;
+  if (
+    !page.found ||
+    page.cursor !== cursor ||
+    diagnostics === undefined ||
+    diagnostics.examined !== page.items.length + diagnostics.intentionallyWithheld ||
+    page.omitted.some((reason) => reason !== "content_unavailable" && reason !== "page_limit")
+  )
+    throw new Error("SYNTHESIS_COVERAGE_UNAVAILABLE");
+  const widest = page.items.reduce<(typeof page.items)[number] | undefined>(
+    (best, item) =>
+      best === undefined || item.synthesis.covers_through > best.synthesis.covers_through
+        ? item
+        : best,
+    undefined,
+  );
+  const coversThrough = widest?.synthesis.covers_through ?? 0;
+  if (page.nextBefore !== null && coversThrough < page.nextBefore)
+    throw new Error("SYNTHESIS_COVERAGE_INCOMPLETE");
   const countRow = await db
     .prepare(
       `SELECT COUNT(*) as count FROM events
-       WHERE problem_id = ? AND seq > ? AND seq <= ?`,
+       WHERE problem_id = ? AND seq > ? AND seq <= ? AND type <> 'synthesis.created'`,
     )
-    .bind(problemId, lastSeq, cursor)
+    .bind(problemId, coversThrough, cursor)
     .first<{ count: number }>();
-
-  const count = countRow?.count ?? 0;
+  const count = countRow?.count;
+  if (count === undefined || !Number.isSafeInteger(count) || count < 0)
+    throw new Error("SYNTHESIS_EVENT_COUNT_UNAVAILABLE");
   return {
     needed: count >= SYNTHESIS_EVENT_THRESHOLD,
     eventCountSinceLast: count,
+    coversThrough,
+    ...(widest === undefined ? {} : { sourceSynthesisId: widest.synthesis.synthesis_id }),
   };
 }
 

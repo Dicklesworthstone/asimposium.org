@@ -3,7 +3,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { checkSynthesisTrigger } from "./materiality.ts";
 
 export const SYNTHESIZE_MOVES_BOUNDARY =
-  "Synthesize problem state triggers when 200+ events have been recorded since the last synthesis. Save active hypotheses, established bounds, and open gaps across all contributors as a private draft for your current sponsor or a problem steward to publish.";
+  "Synthesize problem state triggers when 200+ ledger events remain beyond the greatest coverage declared by a readable, verified synthesis. Summary publications do not reset coverage or count toward the threshold. Coverage is an author-declared range, not proof of completeness; read the digest's omissions and selection policy. Save active hypotheses, established bounds, and open gaps across all contributors as a private draft for your current sponsor or a problem steward to publish.";
 
 export interface SynthesizeMoveResult {
   readonly move: NextMoveCandidate | null;
@@ -29,7 +29,7 @@ export async function selectSynthesizeMove(
     return {
       move: {
         move: "synthesize",
-        why: `${trigger.eventCountSinceLast} events recorded since the last synthesis. Save a private synthesis draft of active hypotheses, established bounds, and open gaps across all contributors for sponsor or steward publication.`,
+        why: `${trigger.eventCountSinceLast} ledger events remain beyond synthesis coverage through #${trigger.coversThrough}. Save a private synthesis draft of active hypotheses, established bounds, and open gaps across all contributors for sponsor or steward publication.`,
         refs: [problemId],
         contract: {
           ...template,
@@ -41,6 +41,15 @@ export async function selectSynthesizeMove(
             problem_id: problemId,
             captured_cursor: cursor,
             events_since_last: trigger.eventCountSinceLast,
+            synthesis_covers_through: trigger.coversThrough,
+            ...(trigger.sourceSynthesisId === undefined
+              ? {}
+              : {
+                  covering_synthesis: {
+                    method: "GET",
+                    path: `/p/${encodeURIComponent(problemId)}/syntheses/${encodeURIComponent(trigger.sourceSynthesisId)}.md`,
+                  },
+                }),
             read_first: {
               method: "GET",
               path: `/p/${encodeURIComponent(problemId)}/full.md?through=${cursor}`,
