@@ -11,6 +11,7 @@ import {
 import {
   REVIEW_QUEUE_BOUNDARY,
   type ReviewQueueResponse,
+  ReviewQueueResponseSchema,
 } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
@@ -641,7 +642,8 @@ test("incomplete queue admissions, absent promotion authority and exhausted quot
   const f = fixture();
   await f.claim();
   f.withdraw();
-  f.queue.omitted.push({ reason: "content_unavailable", detail: "One admission is unavailable." });
+  f.queue.omitted.push({ reason: "content_unavailable", count: 1 });
+  expect(ReviewQueueResponseSchema.parse(f.queue)).toEqual(f.queue);
   expect(await f.next()).toMatchObject({ primaryMove: null, degraded: true });
   expect(await f.public()).toMatchObject({ primary_move: null, degraded: true });
   f.queue.omitted.length = 0;
