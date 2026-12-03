@@ -73,6 +73,45 @@ test("the closed route vocabulary preserves claim pins, histories and pagination
   }
 });
 
+test("review watches retain area filters and statement-lane continuation identities", () => {
+  for (const path of [
+    "/reviews.json?area=algebra",
+    "/reviews.json?area=other-finite-paths&problem=P-DEMO&after=opaque%3Acursor",
+    "/reviews.json?kind=statements",
+    "/reviews.json?kind=statements&area=algebra&problem=P-DEMO&after=P-AAA",
+    "/reviews.json?area=number-theory&after=legacy_problem%3A1&kind=statements",
+    "/reviews.json?kind=statements&problem=legacy_problem%3A1",
+  ]) {
+    assert.equal(publicWatchPath(path), "face", path);
+    assert.equal(validPublicWatchTargets([{ path, etag: '"scoped-review"' }]), true, path);
+  }
+});
+
+test("review watches refuse malformed scopes, lane switches and ambiguous filter authority", () => {
+  for (const query of [
+    "area=Algebra",
+    "area=other-a--b",
+    "area=../algebra",
+    "area=algebra%0A",
+    `area=other-${"a".repeat(59)}`,
+    "area=algebra&area=number-theory",
+    "kind=claims",
+    "kind=Statements",
+    "kind=statements&kind=statements",
+    "kind=statements&after=P-ONE&after=P-TWO",
+    "kind=statements&after=2026-09-01T00%3A00%3A00.000Z%7CEV-1",
+    "kind=statements&after=P--ONE",
+    "kind=statements&after=../P-ONE",
+    `kind=statements&after=${"P".repeat(129)}`,
+    "kind=statements&area=algebra&token=secret",
+    "kind=statements&area=algebra&url=https://evil.test",
+  ]) {
+    const path = `/reviews.json?${query}`;
+    assert.equal(publicWatchPath(path), undefined, path);
+    assert.equal(validPublicWatchTargets([{ path, etag: '"scoped-review"' }]), false, path);
+  }
+});
+
 test("private routes, traversal, unknown query authority and ambiguous duplicate keys are rejected", () => {
   for (const path of [
     "/v1/inbox",

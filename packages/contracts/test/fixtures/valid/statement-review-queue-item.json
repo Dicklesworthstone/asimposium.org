@@ -1,0 +1,16 @@
+{
+  "problem_id": "P-MATH",
+  "statement_version": 2,
+  "cursor": 7,
+  "title": "A finite algebraic question",
+  "statement": "Every object in the stated finite domain satisfies the identity.",
+  "falsifier": "An object in that domain violating the identity.",
+  "author_fellow_id": "F-AUTHOR",
+  "author_sponsor_id": "usr_author",
+  "publication": {
+    "event_id": "EV-FORMULATION-2",
+    "seq": 5,
+    "payload_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "read_url": "/p/P-MATH/statements/2.md?through=7"
+}

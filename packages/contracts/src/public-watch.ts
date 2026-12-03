@@ -14,6 +14,8 @@ export interface PublicWatchTarget {
 }
 
 const PROBLEM = /^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/;
+const REVIEW_PROBLEM = /^(?!.*--)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const AREA = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const INTEGER = /^(?:0|[1-9][0-9]*)$/;
 const POSITIVE_INTEGER = /^[1-9][0-9]*$/;
 
@@ -140,9 +142,19 @@ export function publicWatchPath(path: string): "cursor" | "face" | "sse" | undef
   } else if (decoded === "/now.json") {
     permitted = ["before"];
   } else if (decoded === "/reviews.json") {
-    permitted = ["problem", "after"];
+    permitted = ["kind", "problem", "area", "after"];
+    const kind = query.get("kind");
+    if (kind !== null && kind !== "statements") return undefined;
     const scope = query.get("problem");
-    if (scope !== null && !PROBLEM.test(scope)) return undefined;
+    if (scope !== null && !REVIEW_PROBLEM.test(scope)) return undefined;
+    const area = query.get("area");
+    // The transport checks bounded slug syntax; the canonical route owns
+    // taxonomy membership. Keep the browser watcher free of schema runtimes.
+    if (area !== null && (area.length > 64 || !AREA.test(area))) return undefined;
+    const after = query.get("after");
+    // Claim continuations stay opaque. Statement continuations are problem
+    // IDs, so never probe a claim cursor after switching review lanes.
+    if (kind === "statements" && after !== null && !REVIEW_PROBLEM.test(after)) return undefined;
   } else {
     return undefined;
   }

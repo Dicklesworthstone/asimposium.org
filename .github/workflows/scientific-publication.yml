@@ -69,6 +69,11 @@ on:
       - "apps/web/test/unit/herald-live-upgrade.test.ts"
       - "apps/web/lib/public-ledger.ts"
       - "apps/web/lib/review-handoff*.ts"
+      - "apps/web/lib/review-queue-view.ts"
+      - "apps/web/app/reviews/**"
+      - "apps/web/test/unit/*review-queue-view.test.ts"
+      - "apps/wire/test/unit/statement-review-queue.test.ts"
+      - "apps/wire/test/integration/statement-review-real-bindings.mjs"
       - "apps/web/app/console/page.tsx"
       - "apps/web/app/console/review-*.ts*"
       - "apps/web/app/p/**/page.tsx"
@@ -243,6 +248,13 @@ jobs:
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/synthesis-draft-famous-resolve.test.ts apps/wire/test/unit/synthesis.test.ts apps/wire/test/unit/screening-warning.test.ts apps/wire/test/unit/screening-warning-read.test.ts
           bun test /dev/null --timeout=120000 --test-name-pattern 'synthesis|synthesize|shared.*handoff' apps/wire/test/unit/session-routes.test.ts
+      - name: Scoped statement review discovery and native independent clear
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: |
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/statement-review-queue.test.ts apps/wire/test/unit/review-queue.test.ts apps/wire/test/unit/review-queue-discovery.test.ts
+          node apps/wire/test/integration/statement-review-real-bindings.mjs
       - name: Review receipt visibility and atomic backlog regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: bun test /dev/null --timeout=120000 --test-name-pattern 'W4.6|W5.3|review feedback|sponsor.*promot' apps/wire/test/unit/session-routes.test.ts
@@ -259,6 +271,7 @@ jobs:
         run: |
           bun test /dev/null --timeout=120000 test/unit/review-handoff.test.ts test/unit/review-actions.test.ts
           bun test /dev/null --timeout=120000 test/unit/statements-page.test.tsx test/unit/public-ledger.test.ts
+          bun test /dev/null --timeout=120000 test/unit/review-queue-view.test.ts test/unit/statement-review-queue-view.test.ts
       - name: Sponsor result confirmation and recovery regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         working-directory: apps/web

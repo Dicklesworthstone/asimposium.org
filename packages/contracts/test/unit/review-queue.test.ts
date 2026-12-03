@@ -7,6 +7,10 @@ import {
   ReviewQueueItemSchema,
   ReviewQueueQuerySchema,
   ReviewQueueResponseSchema,
+  STATEMENT_REVIEW_QUEUE_BOUNDARY,
+  StatementReviewQueueItemSchema,
+  StatementReviewQueueQuerySchema,
+  StatementReviewQueueResponseSchema,
 } from "../../src/review-queue";
 import { generatedReviewQueueArtifact } from "../../src/review-queue-artifact";
 
@@ -206,4 +210,91 @@ test("future-looking invalid calendar dates and actual trailing controls are ref
     false,
   );
   assert.equal(ReviewQueueResponseSchema.safeParse({ ...response(), scanned: 0 }).success, false);
+});
+
+test("statement review fixtures separate exact publications and statement admission cursors", () => {
+  for (const [name, schema] of [
+    ["statement-review-queue-query", StatementReviewQueueQuerySchema],
+    ["statement-review-queue-item", StatementReviewQueueItemSchema],
+  ] as const) {
+    const valid = JSON.parse(
+      readFileSync(new URL(`../fixtures/valid/${name}.json`, import.meta.url), "utf8"),
+    );
+    const invalid = JSON.parse(
+      readFileSync(new URL(`../fixtures/invalid/${name}.json`, import.meta.url), "utf8"),
+    );
+    assert.equal(schema.safeParse(valid).success, true);
+    assert.equal(schema.safeParse(invalid).success, false);
+  }
+  assert.equal(ReviewQueueQuerySchema.safeParse({ kind: "statements" }).success, false);
+  for (const query of [
+    {},
+    { kind: "claims" },
+    { kind: "statements", through: "2" },
+    { kind: "statements", after: "P-MATH\n" },
+    { kind: "statements", problem: "P-MATH\r" },
+    { kind: "statements", area: "Algebra" },
+    { kind: "statements", problem: ["P-MATH"] },
+  ])
+    assert.equal(StatementReviewQueueQuerySchema.safeParse(query).success, false);
+});
+
+test("statement responses enforce exact links, scope, order and complete admission accounting", () => {
+  const item = JSON.parse(
+    readFileSync(
+      new URL("../fixtures/valid/statement-review-queue-item.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const face = {
+    schema: REVIEW_QUEUE_SCHEMA_ID,
+    kind: "statements",
+    policy: "statement-review-discovery-v1",
+    problem: "P-MATH",
+    area: "algebra",
+    candidates: [item],
+    scanned: 1,
+    next_after: null,
+    selection_boundary: STATEMENT_REVIEW_QUEUE_BOUNDARY,
+    omitted: [],
+  };
+  assert.equal(StatementReviewQueueResponseSchema.safeParse(face).success, true);
+  assert.equal(
+    StatementReviewQueueResponseSchema.safeParse({
+      ...face,
+      candidates: [],
+      omitted: [{ reason: "content_unavailable", count: 1 }],
+    }).success,
+    true,
+  );
+  for (const change of [
+    { scanned: 0 },
+    { scanned: 2 },
+    { problem: "P-OTHER" },
+    { problem: "P-MATH\n" },
+    { candidates: [item, item], scanned: 2 },
+    { next_after: "P-MATH" },
+    {
+      next_after: "P-MATH\n",
+      scanned: 8,
+      omitted: [
+        { reason: "content_unavailable", count: 7 },
+        { reason: "page_limit", count: 1 },
+      ],
+    },
+    { omitted: [{ reason: "page_limit", count: 1 }] },
+    { candidates: [{ ...item, read_url: "/p/P-MATH/statements/1.md?through=7" }] },
+    { candidates: [{ ...item, read_url: "/p/P-MATH/statements/2.md?through=8" }] },
+    { candidates: [{ ...item, statement_version: 1 }] },
+    {
+      candidates: [
+        { ...item, problem_id: "P-MATH\n", read_url: "/p/P-MATH%0A/statements/2.md?through=7" },
+      ],
+    },
+    { candidates: [{ ...item, source_payload_json: "PRIVATE" }] },
+  ])
+    assert.equal(
+      StatementReviewQueueResponseSchema.safeParse({ ...face, ...change }).success,
+      false,
+    );
 });

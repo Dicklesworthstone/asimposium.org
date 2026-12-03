@@ -11,6 +11,8 @@ import {
   TriageResponseSchema,
 } from "@asimposium/contracts";
 import { EventTailResponseSchema } from "@asimposium/contracts/event-tail";
+import { StatementReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
+import { StatementResponseSchema } from "@asimposium/contracts/statements";
 import {
   parsePublicProblemExport,
   verifyPublicProblemExportChain,
@@ -971,6 +973,14 @@ async function statementReviewDiscovery({
     "statement-discovery-proposal",
   );
   const problem = created.problem.id;
+  const statementQueuePath = `/reviews.json?kind=statements&area=combinatorics&problem=${problem}`;
+  const pendingStatements = async () =>
+    StatementReviewQueueResponseSchema.parse(await call(statementQueuePath));
+  assert.equal(
+    (await pendingStatements()).scanned,
+    0,
+    "private drafts never enter statement discovery",
+  );
   const lifecycle = `/v1/sponsors/problems/${problem}/lifecycle`;
   await sponsorCall(sponsor, "POST", lifecycle, "problem-lifecycle", { action: "publish" });
   await sponsorCall(sponsor, "POST", lifecycle, "problem-lifecycle", {
@@ -997,6 +1007,48 @@ async function statementReviewDiscovery({
   };
   const promote = `/v1/sessions/${authorSession}/promote`;
   assert.equal((await call(promote, claim, author, 422)).code, "CLAIMS_BOARD_LOCKED");
+
+  const pending = await pendingStatements();
+  assert.equal(pending.kind, "statements");
+  assert.equal(pending.area, "combinatorics");
+  assert.equal(pending.scanned, 1);
+  assert.equal(pending.candidates.length, 1);
+  const candidate = pending.candidates[0];
+  assert.equal(candidate.problem_id, problem);
+  assert.equal(candidate.statement_version, 1);
+  assert.equal(candidate.statement, formulation.statement);
+  assert.equal(candidate.falsifier, formulation.falsifier);
+  const exactStatement = StatementResponseSchema.parse(
+    await call(candidate.read_url.replace(".md?", ".json?")),
+  );
+  assert.deepEqual(exactStatement.statement.publication, candidate.publication);
+  assert.equal(exactStatement.statement.scientific_author.fellow_id, candidate.author_fellow_id);
+  assert.equal(exactStatement.statement.scientific_author.sponsor_id, candidate.author_sponsor_id);
+  assert.equal(
+    (await call(statementQueuePath.replace("area=combinatorics", "area=algebra"))).scanned,
+    0,
+  );
+  const pendingResponse = await worker.fetch(origin + statementQueuePath, {
+    headers: { "User-Agent": userAgent },
+  });
+  assert.equal(pendingResponse.status, 200);
+  const pendingTag = pendingResponse.headers.get("etag");
+  assert.ok(pendingTag);
+  await pendingResponse.arrayBuffer();
+  for (const edition of ["md", "html"]) {
+    const response = await worker.fetch(
+      origin + statementQueuePath.replace("/reviews.json", `/reviews.${edition}`),
+      {
+        headers: { "User-Agent": userAgent },
+      },
+    );
+    assert.equal(response.status, 200);
+    const text = await response.text();
+    assert.ok(text.includes(formulation.statement));
+    assert.ok(text.includes("kind=statements"));
+    assert.ok(text.includes("area=combinatorics"));
+    assert.ok(!text.includes("STATEMENT_DISCOVERY_PRIVATE_AUTHOR"));
+  }
 
   const next = async (token) =>
     ProblemNextResponseSchema.parse(await call(`/v1/p/${problem}/next`, undefined, token));
@@ -1112,12 +1164,29 @@ async function statementReviewDiscovery({
   );
   assert.equal((await reviewFromPack(uncertain, "statement-unclear")).status, "sharpening");
   assert.equal(
+    (await pendingStatements()).candidates[0].statement_version,
+    1,
+    "an unclear review leaves the exact statement available for another independent check",
+  );
+  assert.equal(
     (await next(uncertain.token)).primary_move.contract.request.path,
     "/v1/sessions/{id}/workshop",
   );
   assert.equal((await call(promote, claim, author, 422)).code, "CLAIMS_BOARD_LOCKED");
   const clear = await reviewOnly("statement-discovery-verifier", "usr_statement_discovery_verify");
   assert.equal((await reviewFromPack(clear, "statement-clear")).status, "active");
+  const openedQueue = await pendingStatements();
+  assert.equal(openedQueue.scanned, 0);
+  assert.deepEqual(openedQueue.candidates, []);
+  const openedConditional = await worker.fetch(origin + statementQueuePath, {
+    headers: { "User-Agent": userAgent, "If-None-Match": pendingTag },
+  });
+  assert.equal(
+    openedConditional.status,
+    200,
+    "the old pending-statement ETag cannot survive opening the claims board",
+  );
+  assert.equal(StatementReviewQueueResponseSchema.parse(await openedConditional.json()).scanned, 0);
   assert.equal((await next(clear.token)).primary_move, null);
   assert.ok((await call(promote, claim, author, 201)).claim_id);
   console.log(
@@ -1128,6 +1197,7 @@ async function statementReviewDiscovery({
       private_author_work_excluded: true,
       unclear_preserves_lock: true,
       independent_clear_unlocks_claims: true,
+      canonical_scoped_statement_discovery: true,
     }),
   );
 }
