@@ -484,6 +484,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/mega-commands.ts
   packages/contracts/src/event-tail.ts
   packages/contracts/src/event-tail-model.ts
+  packages/contracts/src/event-tail-artifact.ts
   packages/contracts/generated/event-tail.schema.json
   packages/contracts/src/review-queue.ts
   packages/contracts/src/review-queue-model.ts
@@ -557,6 +558,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/discovery/review-queue-service.ts
   apps/wire/src/discovery/review-queue-sql.ts
   apps/wire/src/discovery/review-queue-admissions.ts
+  apps/wire/src/discovery/statement-review-queue.ts
   apps/wire/src/discovery/review-requests-discovery.ts
   apps/wire/src/discovery/proof-gaps-discovery.ts
   apps/wire/src/auth/canonical.ts
@@ -734,6 +736,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/inbox/sponsor-inbox.ts
   apps/wire/src/inbox/store.ts
   apps/wire/src/inbox/review-invitation-link.ts
+  apps/wire/src/inbox/review-invitation-source.ts
   apps/wire/src/inbox/follow-access.ts
   apps/wire/src/inbox/citation-reuse-notices.ts
   apps/wire/src/inbox/follow-principal.ts

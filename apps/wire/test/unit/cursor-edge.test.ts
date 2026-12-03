@@ -235,10 +235,10 @@ describe("W7.1 GET /cursor endpoint unit & property tests", () => {
   test("monotonic progression: only public commits advance the cursor", async () => {
     const { app, env, raw } = createCursorTestEnv();
 
-    // Migration 0167 has already invalidated the former ranking once.
+    // Migrations 0167 and 0173 each invalidate the former ranking once.
     let res = await app.fetch(new Request("https://a.asimposium.org/cursor"), env);
     const baseline = Number(await res.text());
-    expect(baseline).toBe(1);
+    expect(baseline).toBe(2);
 
     // Simulate private workshop push: writes to workshop_objects with FKs disabled or valid
     raw.run("PRAGMA foreign_keys = OFF;");
@@ -287,7 +287,7 @@ describe("W7.1 GET /cursor endpoint unit & property tests", () => {
     const { app, env, raw } = createCursorTestEnv();
     const initial = await app.fetch(new Request("https://a.asimposium.org/cursor"), env);
     const baseline = Number(await initial.text());
-    expect(baseline).toBe(1);
+    expect(baseline).toBe(2);
 
     for (let i = 1; i <= 5; i++) {
       raw.prepare("UPDATE public_cursor SET cursor = cursor + 1 WHERE singleton = 1").run();

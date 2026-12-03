@@ -35,6 +35,16 @@
 > independent doctor/protocol/TCP checks pass. Later peer commits on `main`
 > require their own qualification. Original failed and incomplete runs remain retained.
 >
+> Application candidate `9fd9ccd1` preserves the integrated recovery and review
+> features and repairs schema duplication, migration admission metadata,
+> reference-client protocol handling, and stale browser/error-audit expectations.
+> Its independent typecheck, lint, contract, renderer, native and all **762** production-build
+> browser checks pass. The complete ordinary suite fails in Worker consumers
+> and the contracts dispatcher's output ceiling; focused follow-up repairs are
+> being verified. It is not qualified for rollout. Four new migrations,
+> 0170–0173, remain unapplied.
+> Production also needs its historical migration lineage reconciled (`ogfr`).
+>
 > Capabilities now advertise accepted protocol versions. Doctor uses actual
 > response headers and warns when negotiation is unverified. The review also
 > repaired stale bundle/schema/cursor test baselines and restored the S-2
@@ -49,6 +59,7 @@
 >
 > Both environments serve shared human, Markdown and JSON error references for
 > all 236 registered codes, with meanings and recovery flags also in capabilities.
+> The candidate adds the canonical artifact-part repair error as the 237th code.
 > All forty opaque codes retain one explanation. Notice fixtures now retain
 > their source events; schema packing preserves served bytes within the original
 > size limit; both repaired cursor mutations fail their original native assertion.
@@ -57,7 +68,9 @@
 > `not_ready` with `receipt_unconfigured`: real sponsor-approved journeys,
 > authorized receipts and the ten-session, three-harness cohort are still required.
 > Hosted safety, load/cost, recovery, transport reliability, complete UBS coverage
-> and independent launch evidence remain open. The provider's deployment-summary
+> and independent launch evidence remain open. Production sponsor-ID HMAC
+> configuration remains held on the existing account-continuity proof (`t4br`);
+> staging reports it configured. The provider's deployment-summary
 > alias list disagrees with its correct canonical alias record; that extra check
 > remains failed and unclassified under `rs5n`. See the
 > [current assessment, verification outcomes and ordered bridge](docs/README.md#current-reality-check).

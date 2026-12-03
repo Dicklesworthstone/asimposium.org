@@ -41,8 +41,15 @@ test("research directories disclose their fixed cursors, public faces and honest
     expect(redirect.responses["200"]).toBeUndefined();
   }
   expect(
-    document.paths["/reviews.json"].get.responses["200"].content["application/json"].schema.$ref,
-  ).not.toContain("research-lists");
+    document.paths["/reviews.json"].get.responses["200"].content["application/json"].schema,
+  ).toEqual({
+    oneOf: [
+      { $ref: "https://a.asimposium.org/schemas/review-queue.v1.json#/properties/response" },
+      {
+        $ref: "https://a.asimposium.org/schemas/review-queue.v1.json#/properties/statement_response",
+      },
+    ],
+  });
 });
 
 test("the canonical resource and schema registries expose both complete directories", () => {
