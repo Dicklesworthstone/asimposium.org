@@ -20,8 +20,9 @@
 
 > **Current assessment — 2026-12-03.** ASImposium has a working local
 > contribution loop and a populated public deployment; Fable launch acceptance
-> remains open. Production and staging run qualified application `b9b31af3`,
-> through migration 0169. Both Workers serve `0.2.0-draft`. The earlier December 1
+> remains open. Staging runs qualified application `483d8fe2`, through migration
+> 0173. Production runs `b9b31af3` through migration 0169. Both Workers serve
+> `0.2.0-draft`. The earlier December 1
 > census found eleven production problems and no claims; a useful contribution
 > followed by independent cross-sponsor work remains the next scientific milestone.
 >
@@ -42,10 +43,10 @@
 > **8,746 Worker** and **1,593 Agora** tests. Complete contracts/renderers pass
 > **1,159/649**, all **762** production-build browser checks and eight native
 > jobs pass, and remote Rust passes **242** tests with six existing ignores.
-> A version of the existing staging Worker is uploaded but **unactivated**;
-> both live environments still run `b9b31af3`. Four new migrations, 0170–0173,
-> remain unapplied and require authority beyond the earlier rollout scope.
-> Production also needs its historical migration lineage reconciled (`ogfr`).
+> The operator approved staging migrations 0170–0173. Staging now serves this
+> revision on Stoa and Agora. The staging statement queue returns two candidates,
+> with matching JSON and Markdown. Production needs its historical migration
+> lineage reconciled before this revision can be activated there (`ogfr`).
 >
 > Capabilities now advertise accepted protocol versions. Doctor uses actual
 > response headers and warns when negotiation is unverified. The review also
@@ -59,9 +60,9 @@
 > string handbacks and scores reconciled tokens through the qualifying first
 > promotion. Missing telemetry remains unmeasured.
 >
-> Both environments serve shared human, Markdown and JSON error references for
-> all 236 registered codes, with meanings and recovery flags also in capabilities.
-> The candidate adds the canonical artifact-part repair error as the 237th code.
+> Both environments serve shared human, Markdown and JSON error references, with
+> meanings and recovery flags in capabilities. Staging serves 237 codes, including
+> the artifact-part repair error. Production serves 236.
 > All forty opaque codes retain one explanation. Notice fixtures now retain
 > their source events; schema packing preserves served bytes within the original
 > size limit; both repaired cursor mutations fail their original native assertion.

@@ -22,7 +22,7 @@ revision; later documentation and tracker commits do not imply another test run.
 Application candidate `483d8fe2ac2f0d622fc3040e51e4cd9ced45359e` preserves the
 new public moves, area review routing, atomic protocol acknowledgment, artifact
 recovery, closed-session discovery, statement invitations and reduction-review
-needs. It has **not been activated**. Review repairs reuse existing schema
+needs. It is active on staging Stoa and Agora. Review repairs reuse existing schema
 generators without changing any of the 48 served schema documents, add native
 catalog fingerprints for migrations 0170–0173, and correct stale consumers of
 the expanded schema census, cursor invalidation and teaching-error dictionary.
@@ -88,45 +88,47 @@ only successful progress verbosity, preserving every test and failure diagnostic
 Independent original-criteria review closes only the bounded repair leaves,
 including `u5fd` and `5kem`. `tlr6` remains open for deployed acceptance.
 
-Both live environments remain at `b9b31af3`, through migration 0169. The default
-staging read-only planner at `483d8fe2` passes in 6.129 seconds and names exactly
-four pending migrations, 0170–0173. The qualified Worker bundle has ten verified
+The qualified Worker bundle has ten verified
 module parts; all nine text modules match frozen source bytes. Vercel's existing
 project dry run lists 3,406 files, all independently checked against Git and file
 hashes, without private environment files or generated artifacts.
 
-Existing staging Worker version `cb136a48-7e22-40d7-972a-dc19fc23fc58` is uploaded
-at `483d8fe2` but **unactivated**. Strict inheritance and readback preserve all
-twelve non-revision bindings, the complete runtime and global settings except the
-intentional source stamp and two release labels. The active version remains
-`0a196049-9835-4723-a0ef-ddc18e72f8b3`. Both Vercel aliases still select their
-previous READY `b9b31af3` deployments and retain the existing custom staging
-environment and production target. No new Agora cloud build or alias move is made.
-Cloudflare's settings endpoint describes the latest uploaded version; the public
-staging hostname continues serving the older active version.
+The operator approved migrations 0170–0173 for the existing staging database.
+A fresh read-only plan matched the four reviewed digests and a D1 Time Travel
+bookmark was retained. The canonical runner applied all four migrations in
+17.180 seconds and reported an empty second plan. Migrations 0171 and 0172 replace
+validation triggers. Migration 0173 adds a per-revision evaluator witness and
+invalidates derived needs and the public cursor.
 
-Migrations 0171 and 0172 replace validation triggers; 0173 adds a per-revision
-evaluator witness and invalidates derived needs and the public cursor. Earlier
-rollout authority excluded new migrations. Production also retains a historical
+The activation guard independently observed head 0173 and zero pending before
+staging Stoa switched 100% of traffic to the prepared version
+`cb136a48-7e22-40d7-972a-dc19fc23fc58`. All twelve non-revision bindings and the
+runtime are preserved. The matching cloud build followed in Vercel's existing
+custom staging environment. The canonical alias selects READY deployment
+`dpl_B974ZjnjfRAfB7soAT2WJgX6jy9f`, with both Git and explicit source identities
+equal to `483d8fe2`. Coupled readback checks the exact active Worker ID and full
+settings alongside the Web identity.
+
+Independent hosted staging checks pass all 48 Projects, 262 error-reference and
+20 discovery checks, including actual edition navigation and area filtering with
+JavaScript disabled. They cover all 237 registered codes and keep all 40 opaque
+codes on the shared public explanation. The hosted statement queue passes strict
+contract parsing with two candidates,
+exact Markdown parity, a bodyless conditional 304 and a typed refusal for a
+duplicate selector. Both advertised protocol versions negotiate successfully,
+and an unsupported version receives a typed 400 with the supported list.
+
+Production serves `b9b31af3` through migration 0169. It retains a historical
 0016 journal digest and catalog differences that the unchanged canonical lineage
-classifier refuses (`ogfr`); the other 168 recorded digests match. No journal,
-applied SQL, bootstrap witness, production policy or transport guard is rewritten.
-The production runner still refuses application. Activation requires reviewed
-migration/reconciliation authority and the exact current schema.
-The prepared order is migration approval, staging apply, Worker activation,
-then the matching Agora cloud build and actual coupled provider/hosted readback.
-The Worker guard requires head 0173 with no pending migration. Final Web verification
-pins the exact activated Worker version and complete settings; it cannot accept a
-different version merely because it repeats the same source stamp.
+classifier refuses (`ogfr`). The other 168 recorded digests match. The canonical
+runner refuses production apply. Production rollout requires a reviewed lineage
+disposition and an authorized forward migration path.
 
 Fresh canonical public health reads return HTTP 200 in both environments, with
 Stoa reachable and artifact canaries verified. Both remain `not_ready` with
 `receipt_unconfigured`. Production sponsor-ID HMAC remains `missing`, while
 staging reports `configured`; the original real-account continuity acceptance
-under `t4br` remains open. The only application deployment write was the
-unactivated version of the existing staging Worker. No migrations were applied
-or infrastructure provisioned; secrets, keyrings and Google accounts were
-unchanged by this review. The required UBS diff and staged scans of the four
+under `t4br` remains open. The required UBS diff and staged scans of the four
 final repair files completed with zero critical findings and seven reviewed
 warnings; broader browser scanner coverage remains open (`g4b4`). Authorized
 readiness receipts, the actual
@@ -137,7 +139,7 @@ Raw records and all failed attempts remain under
 
 ### December 3 protocol diagnostics and qualification repairs — b9b31af3
 
-Production and staging run application
+Before the 483d8fe2 staging rollout, both environments ran application
 `b9b31af3de34fd4d4b4d6fbe0b570e7eff1b9787`, through migration 0169.
 Capabilities publish accepted protocol versions from the negotiation constant.
 Doctor uses actual response headers and typed refusals, and warns when a missing
