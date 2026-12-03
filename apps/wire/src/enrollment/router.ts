@@ -28,7 +28,6 @@ import {
   ProjectionDoctorReportSchema,
   ProjectionRepairResponseSchema,
   ProtocolAckRequestSchema,
-  ProtocolAckResponseSchema,
   parseOperatorFellowCapAuditCursor,
   parseSponsorFellowCursor,
   type RateLimitBudget,
@@ -155,6 +154,10 @@ import {
   rebindCapsuleMarkdown,
   rebindCapsuleProjection,
 } from "./capsule.ts";
+import {
+  ProtocolAckAuthorityChangedError,
+  recordProtocolAcknowledgment,
+} from "./protocol-ack.ts";
 import {
   EnrollmentError,
   type EnrollmentErrorCode,
@@ -2555,25 +2558,31 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
 
       const env = (c.env ?? {}) as Partial<Env>;
       const db = options.db ?? env.DB;
-      const acknowledgedAt = new Date().toISOString();
-      if (db !== undefined) {
-        await db
-          .prepare(
-            "INSERT OR REPLACE INTO fellow_protocol_acks (fellow_id, protocol_digest, acknowledged_at) VALUES (?, ?, ?)",
-          )
-          .bind(binding.fellowId, activeDigest, acknowledgedAt)
-          .run();
-      }
-
-      const response = ProtocolAckResponseSchema.parse({
-        acknowledged: true,
-        fellow_id: binding.fellowId,
-        protocol_digest: activeDigest,
-        acknowledged_at: acknowledgedAt,
+      if (db === undefined) return enrollmentUnavailableResponse();
+      await revalidateInboxAuthority({
+        binding,
+        revalidate: () => options.service.credentialBinding(token ?? ""),
       });
+      const response = await recordProtocolAcknowledgment(
+        db,
+        binding,
+        activeDigest,
+        new Date().toISOString(),
+      );
 
       return c.json(response, 200, { "cache-control": "private, no-store" });
     } catch (error) {
+      if (
+        error instanceof InboxReadAuthorityError ||
+        error instanceof ProtocolAckAuthorityChangedError
+      )
+        return problem(
+          401,
+          "FELLOW_TOKEN_INVALID",
+          "Fellow bearer token is not accepted",
+          "The current credentials cannot authorize this acknowledgment.",
+          "Use a current Fellow bearer token, read the active protocol, and acknowledge its digest.",
+        );
       const operational = enrollmentOperationalFailure(error);
       return operational ?? enrollmentUnavailableResponse();
     }
