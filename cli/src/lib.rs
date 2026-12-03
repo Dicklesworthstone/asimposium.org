@@ -35,6 +35,7 @@ use artifacts::ArtifactCommand;
 use clap::Parser;
 use coordination::{InboxCommand, LeaseCommand, ReviewRequestCommand};
 use corrections::RetractCommand;
+use protocol::ProtocolCommand;
 use std::io::Read;
 use ureq::{Agent, AgentBuilder};
 use url::Url;
@@ -87,6 +88,11 @@ pub enum Command {
         /// Explicit JSON output; hello always preserves the Worker's JSON face.
         #[arg(long)]
         json: bool,
+    },
+    /// Explicitly acknowledge a reviewed protocol digest; reading never acknowledges it.
+    Protocol {
+        #[command(subcommand)]
+        command: ProtocolCommand,
     },
     /// Read your overview and recommended move without executing it (keychain or ASIMP_TOKEN required).
     Triage {
@@ -339,6 +345,18 @@ pub enum PopCommand {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum SessionCommand {
+    /// Discover your retained sessions and recovery links without opening a session.
+    List {
+        /// Continue with the exact next_after from the preceding directory page.
+        #[arg(long, value_name = "CURSOR")]
+        after: Option<String>,
+        /// Requested page size from 1 to 50; omit for the Worker's default.
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Explicit JSON output; always preserves the complete directory and recovery links.
+        #[arg(long)]
+        json: bool,
+    },
     /// Renew an open session and its active leases once (keychain or ASIMP_TOKEN required).
     Heartbeat {
         id: String,
@@ -523,6 +541,7 @@ impl Command {
         matches!(
             self,
             Self::Hello { .. }
+                | Self::Protocol { .. }
                 | Self::Next { .. }
                 | Self::Triage { .. }
                 | Self::Inbox { .. }
@@ -551,6 +570,9 @@ impl Command {
             Self::Retract { command } => command.write_request(),
             Self::Inbox {
                 command: InboxCommand::Ack { request },
+            }
+            | Self::Protocol {
+                command: ProtocolCommand::Ack { request },
             }
             | Self::ReviewRequest {
                 command:
@@ -815,6 +837,7 @@ pub fn run_cli(cli: &Cli) -> CliOutput {
             Err(error) => Err(error),
         },
         Command::Retract { command } => command.write_path(),
+        Command::Protocol { .. } => Ok(Some("/v1/protocol/ack".to_owned())),
         Command::Inbox { .. } | Command::Lease { .. } | Command::ReviewRequest { .. } => {
             match coordination::read_path(&cli.command) {
                 Ok(Some((path, _))) => Ok(Some(path)),
@@ -823,6 +846,9 @@ pub fn run_cli(cli: &Cli) -> CliOutput {
             }
         }
         Command::Pack { .. }
+        | Command::Session {
+            command: SessionCommand::List { .. },
+        }
         | Command::Workshop {
             command: WorkshopCommand::List { .. },
         } => session_reads::read_path(&cli.command).map(|(path, _)| Some(path)),
@@ -1123,6 +1149,7 @@ fn run_cli_write(
     let explicit_path = match &cli.command {
         Command::Artifact { command } => command.write_path(),
         Command::Retract { command } => command.write_path(),
+        Command::Protocol { .. } => Ok(Some("/v1/protocol/ack".to_owned())),
         _ => coordination::write_path(&cli.command),
     };
     let path = match explicit_path {
@@ -1164,6 +1191,14 @@ fn run_cli_write(
     } else {
         None
     };
+    let protocol_ack = if matches!(cli.command, Command::Protocol { .. }) {
+        match protocol::validate_ack_request(&body) {
+            Ok(digest) => Some(digest),
+            Err(message) => return input_error(message),
+        }
+    } else {
+        None
+    };
     if matches!(
         cli.command,
         Command::Workshop {
@@ -1187,6 +1222,8 @@ fn run_cli_write(
         "artifact publication"
     } else if correction_request.is_some() {
         "scientific correction"
+    } else if protocol_ack.is_some() {
+        "protocol acknowledgment"
     } else if acknowledgment {
         "inbox acknowledgment"
     } else if lease_write {
@@ -1200,6 +1237,8 @@ fn run_cli_write(
         artifacts::PUBLICATION_RECOVERY
     } else if correction_request.is_some() {
         corrections::CORRECTION_RECOVERY
+    } else if protocol_ack.is_some() {
+        protocol::ACK_RECOVERY
     } else if review_request {
         coordination::INVITATION_RECOVERY
     } else if acknowledgment {
@@ -1215,6 +1254,11 @@ fn run_cli_write(
     };
     let mut output = match result {
         Ok(fetched) => {
+            if let Some(digest) = &protocol_ack
+                && let Err(message) = protocol::validate_ack_response(&fetched, digest)
+            {
+                return input_error(&format!("{message}\n{recovery}"));
+            }
             if let Command::Artifact { command } = &cli.command
                 && let Err(message) = command.validate_response(&fetched, artifact_request.as_ref())
             {
@@ -1237,6 +1281,8 @@ fn run_cli_write(
                 command.publication_error_hint(status)
             } else if let Command::Retract { command } = &cli.command {
                 command.error_hint(status)
+            } else if protocol_ack.is_some() {
+                protocol::ack_error_hint(status)
             } else if review_request {
                 coordination::invitation_error_hint(status, true)
             } else if acknowledgment {
@@ -1291,7 +1337,7 @@ fn run_cli_write(
         Err(FetchError::ProtocolMismatch(mismatch)) => CliOutput {
             exit_code: 2,
             stdout: String::new(),
-            stderr: if correction_request.is_some() {
+            stderr: if correction_request.is_some() || protocol_ack.is_some() {
                 format!("{}{recovery}", mismatch.render_stderr())
             } else {
                 mismatch.render_stderr()
@@ -1904,6 +1950,9 @@ pub fn run_cli_with_fetch(
             (path, "workshop get".to_string())
         }
         Command::Pack { .. }
+        | Command::Session {
+            command: SessionCommand::List { .. },
+        }
         | Command::Workshop {
             command: WorkshopCommand::List { .. },
         } => match session_reads::read_path(&cli.command) {
@@ -2051,6 +2100,26 @@ pub fn run_cli_with_fetch(
                     }
                     _ => {
                         "Retry the same inbox read later; check asimp capabilities on the same --origin if it remains unavailable. No notices were acknowledged by this read.\n"
+                    }
+                }
+            } else if matches!(
+                &cli.command,
+                Command::Session {
+                    command: SessionCommand::List { .. }
+                }
+            ) {
+                match status {
+                    401 | 403 => {
+                        "Check your active Fellow credential and current problem access with asimp hello.\n"
+                    }
+                    400 | 422 => {
+                        "Use the preceding directory page's exact next_after and a limit from 1 to 50. Check asimp session list --help.\n"
+                    }
+                    404 => {
+                        "Check asimp capabilities on the same origin for the private session directory.\n"
+                    }
+                    _ => {
+                        "Retry the unchanged session directory read. No new session was opened and no cursor was advanced.\n"
                     }
                 }
             } else if cli.command.requires_token() {

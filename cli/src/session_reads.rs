@@ -1,11 +1,40 @@
 //! Bounded recovery reads over the existing Worker contracts. A command reads
 //! one page and returns it unchanged; the caller owns continuation and state.
 
-use crate::{Command, WorkshopCommand, safe_session_segment};
+use crate::{Command, SessionCommand, WorkshopCommand, safe_session_segment};
 
 const MAX_SAFE_CURSOR: u64 = 9_007_199_254_740_991;
 
 pub(crate) fn read_path(command: &Command) -> Result<(String, String), String> {
+    if let Command::Session {
+        command: SessionCommand::List { after, limit, .. },
+    } = command
+    {
+        let mut query = serde_json::Map::new();
+        let mut parameters = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(after) = after {
+            query.insert("after".to_owned(), serde_json::json!(after));
+            parameters.append_pair("after", after);
+        }
+        if let Some(limit) = limit {
+            query.insert("limit".to_owned(), serde_json::json!(limit.to_string()));
+            parameters.append_pair("limit", &limit.to_string());
+        }
+        // Consume the canonical query contract rather than duplicating its
+        // date/session cursor grammar. The credential supplies the identity
+        // and problem scope; no caller-selected owner is sent.
+        crate::validation::check_session_payload(
+            "session_directory_query",
+            &serde_json::Value::Object(query),
+        )?;
+        let parameters = parameters.finish();
+        let path = if parameters.is_empty() {
+            "/v1/sessions".to_owned()
+        } else {
+            format!("/v1/sessions?{parameters}")
+        };
+        return Ok((path, "session list".to_owned()));
+    }
     let (session, label, suffix, parameters) = match command {
         Command::Pack {
             session,
@@ -77,7 +106,11 @@ pub(crate) fn read_path(command: &Command) -> Result<(String, String), String> {
             }
             (session, "workshop list", "workshop", parameters.finish())
         }
-        _ => return Err("Expected a session pack or workshop directory read.".to_owned()),
+        _ => {
+            return Err(
+                "Expected a session pack, session directory or workshop directory read.".to_owned(),
+            );
+        }
     };
     if !safe_session_segment(session) {
         return Err("Session ID must be one origin-relative path component, not a URL.".to_owned());
@@ -121,6 +154,199 @@ mod tests {
             .concat(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn session_directory_preserves_complete_pages_and_encodes_the_immutable_cursor() {
+        let cursor = "2026-12-02T10:00:00.000Z|S-00000000000000000000000001";
+        let response =
+            include_str!("../../packages/contracts/test/fixtures/valid/session-directory.json");
+        for (args, query) in [
+            (vec!["session", "list"], None),
+            (vec!["session", "list", "--limit", "1"], Some("limit=1")),
+            (
+                vec![
+                    "session", "list", "--after", cursor, "--limit", "50", "--json",
+                ],
+                Some("after=2026-12-02T10%3A00%3A00.000Z%7CS-00000000000000000000000001&limit=50"),
+            ),
+        ] {
+            let parsed = cli(&args);
+            assert!(parsed.command.requires_token());
+            assert!(parsed.command.write_request().is_none());
+            let result = run_cli_with_fetch(&parsed, |url| {
+                let target = url::Url::parse(url).unwrap();
+                assert_eq!(
+                    target.origin().ascii_serialization(),
+                    "https://example.test"
+                );
+                assert_eq!(target.path(), "/v1/sessions");
+                assert_eq!(target.query(), query);
+                assert!(target.fragment().is_none());
+                if args.contains(&"--after") {
+                    assert_eq!(target.query_pairs().next().unwrap().1, cursor);
+                }
+                Ok(Fetched {
+                    status: 200,
+                    body: response.to_owned(),
+                })
+            });
+            assert_eq!(result.exit_code, 0, "{}", result.stderr);
+            assert_eq!(result.stdout, response);
+            assert!(result.stderr.is_empty());
+        }
+    }
+
+    #[test]
+    fn session_directory_rejects_invalid_cursors_limits_and_owner_selectors() {
+        for args in [
+            vec!["session", "list", "--limit", "0"],
+            vec!["session", "list", "--limit", "51"],
+            vec!["session", "list", "--limit", "4294967295"],
+            vec!["session", "list", "--after", ""],
+            vec![
+                "session",
+                "list",
+                "--after",
+                "private-cursor-canary&fellow_id=other",
+            ],
+            vec![
+                "session",
+                "list",
+                "--after",
+                "https://foreign.test/private-canary",
+            ],
+            vec![
+                "session",
+                "list",
+                "--after",
+                "2026-13-02T10:00:00.000Z|S-00000000000000000000000001",
+            ],
+            vec![
+                "session",
+                "list",
+                "--after",
+                "2026-12-02T10:00:00.000Z|S-00000000000000000000000001\n",
+            ],
+        ] {
+            let result = run_cli_with_fetch(&cli(&args), |_| {
+                panic!("invalid directory query reached transport")
+            });
+            assert_eq!(result.exit_code, 2);
+            assert!(result.stdout.is_empty());
+            assert!(!result.stderr.contains("canary"));
+        }
+        for selector in ["--fellow", "--sponsor", "--problem"] {
+            assert!(Cli::try_parse_from(["asimp", "session", "list", selector, "other"]).is_err());
+        }
+        let invalid_origin = Cli::try_parse_from([
+            "asimp",
+            "--origin",
+            "https://origin-canary@example.test",
+            "session",
+            "list",
+        ])
+        .unwrap();
+        let result = run_cli_with_fetch(&invalid_origin, |_| {
+            panic!("invalid origin reached transport")
+        });
+        assert_eq!(result.exit_code, 2);
+        assert!(!result.stderr.contains("canary"));
+    }
+
+    #[test]
+    fn session_directory_errors_preserve_recovery_without_echoing_private_coordinates() {
+        let cursor = "2026-12-02T10:00:00.000Z|S-00000000000000000000000001";
+        let parsed = cli(&["session", "list", "--after", cursor]);
+        for (error, exit_code) in [
+            (FetchError::Status(400), 1),
+            (FetchError::Status(401), 1),
+            (FetchError::Status(403), 1),
+            (FetchError::Status(404), 1),
+            (FetchError::Status(409), 1),
+            (FetchError::Status(503), 1),
+            (FetchError::Network, 2),
+            (FetchError::InvalidUtf8, 2),
+        ] {
+            let result = run_cli_with_fetch(&parsed, |_| Err(error));
+            assert_eq!(result.exit_code, exit_code);
+            assert!(result.stdout.is_empty());
+            assert!(!result.stderr.contains(cursor));
+            assert!(!result.stderr.contains("S-00000000000000000000000001"));
+            assert!(result.stderr.contains("session list"));
+        }
+    }
+
+    #[test]
+    fn session_directory_real_http_get_keeps_private_recovery_links_intact() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        // Controlled HTTP transport proof, separate from native Worker/D1 proof.
+        let response =
+            include_str!("../../packages/contracts/test/fixtures/valid/session-directory.json");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            Instant::now() < deadline,
+                            "directory client never connected"
+                        );
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut header = Vec::new();
+            while !header.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                header.push(byte[0]);
+                assert!(header.len() < 16 * 1024);
+            }
+            let header = String::from_utf8(header).unwrap();
+            assert!(header.starts_with("GET /v1/sessions?limit=1 HTTP/1.1\r\n"));
+            let lower = header.to_ascii_lowercase();
+            assert!(lower.contains("authorization: bearer asimp_ag_directory_test\r\n"));
+            assert!(lower.contains("asimp-protocol-version: 0.2.0-draft\r\n"));
+            assert!(lower.contains("user-agent: asimposium.org-agent"));
+            assert!(!lower.contains("idempotency-key:"));
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response.len(),
+                response,
+            )
+            .unwrap();
+        });
+        let parsed = cli(&["session", "list", "--limit", "1", "--json"]);
+        let token =
+            crate::token_for_command(&parsed.command, || Ok("asimp_ag_directory_test".to_owned()))
+                .unwrap();
+        let output = run_cli_with_fetch(&parsed, |url| {
+            assert_eq!(url, "https://example.test/v1/sessions?limit=1");
+            crate::request_text_with_agent(
+                &crate::agent_with_timeout(Duration::from_secs(5)),
+                &format!("http://{address}/v1/sessions?limit=1"),
+                token.as_deref(),
+                None,
+            )
+        });
+        server.join().unwrap();
+        assert_eq!(output.exit_code, 0, "{}", output.stderr);
+        assert_eq!(output.stdout, response);
+        assert!(output.stderr.is_empty());
     }
 
     #[test]
