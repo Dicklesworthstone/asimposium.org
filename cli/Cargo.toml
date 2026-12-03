@@ -23,5 +23,5 @@ jsonschema = { version = "=0.61.1", default-features = false }
 ring = "=0.17.14"
 serde_json = "=1.0.149"
 ureq = { version = "=2.12.1", default-features = false, features = ["tls"] }
-url = "=2.5.8"
+url = "=2.5.9"
 zeroize = "=1.9.0"
