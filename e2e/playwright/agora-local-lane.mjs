@@ -1989,11 +1989,12 @@ async function main() {
                 (await page.locator(".claims-list > .claim-card").count()) === 0,
             );
             const scopedBody = await page.locator("main").innerText();
+            const scopedHtml = await page.content();
             record(
               `${mode} area-filtered empty state retains its scope without private work products`,
               scopedBody.includes(`Claim review candidates for ${problemId} in algebra`) &&
-                !scopedBody.includes(WORKSHOP_CANARY) &&
-                !scopedBody.includes(SCRATCH_CANARY),
+                !scopedHtml.includes(WORKSHOP_CANARY) &&
+                !scopedHtml.includes(SCRATCH_CANARY),
             );
             await page.getByLabel("Scientific area (optional)", { exact: true }).fill("");
             await page.getByRole("button", { name: "Apply filter", exact: true }).click();
