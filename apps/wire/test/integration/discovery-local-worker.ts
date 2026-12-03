@@ -2168,6 +2168,32 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     return new Uint8Array(await obj.arrayBuffer());
   }
 
+  /** Bounded native-only fault injection for an unreleased publication. The
+   * real retry and drainer must rediscover corruption through private R2. */
+  async replacePrivatePublicationBytes(
+    sha256: string,
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<void> {
+    const replacement = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (
+      !/^[a-f0-9]{64}$/.test(sha256) ||
+      replacement.byteLength < 1 ||
+      replacement.byteLength > 65_536
+    )
+      throw new Error("Invalid publication byte fixture");
+    const publication = await this.env.DB.prepare(`SELECT 1 FROM artifact_publications b
+      JOIN artifact_publication_jobs j USING(publication_id)
+      WHERE b.sha256=? AND b.size_bytes=? AND j.state IN ('queued','held')
+        AND j.released_at IS NULL AND j.screen_receipt_json IS NULL LIMIT 1`)
+      .bind(sha256, replacement.byteLength)
+      .first();
+    const key = `cas/sha256/${sha256}`;
+    const source = await this.env.ARTIFACTS.head(key);
+    if (!publication || source?.size !== replacement.byteLength)
+      throw new Error("Publication byte fixture requires an existing unreleased source");
+    await this.env.ARTIFACTS.put(key, replacement);
+  }
+
   async readPublicCas(sha256: string): Promise<Uint8Array | null> {
     const obj = await this.env.PUBLIC_ARTIFACTS.get(`sha256/${sha256}`);
     if (!obj) return null;

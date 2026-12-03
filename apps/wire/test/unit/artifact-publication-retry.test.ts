@@ -50,6 +50,25 @@ async function held(kind: "claim" | "hypothesis" = "claim") {
   f.advance(1);
   return f;
 }
+async function contentHeld(kind: "claim" | "hypothesis" = "claim") {
+  const f = await queued(kind);
+  f.privateStore.data.set(`cas/sha256/${f.digest}`, {
+    bytes: new Uint8Array(f.bytes.length).fill(120),
+    httpMetadata: {},
+  });
+  assert.equal(await deliverArtifactPublication(f.drainer, f.id), "held");
+  assert.equal((await readPublicationJob(f.db, f.id))?.failure_code, "content-unavailable");
+  assert.equal(f.screens(), 0);
+  assert.equal(f.publicStore.writes(), 0);
+  f.advance(1);
+  return f;
+}
+function restoreContent(f: Fixture) {
+  f.privateStore.data.set(`cas/sha256/${f.digest}`, {
+    bytes: f.bytes.slice(),
+    httpMetadata: {},
+  });
+}
 const job = async (f: Fixture) => {
   const row = await readPublicationJob(f.db, f.id);
   assert.ok(row);
@@ -116,7 +135,146 @@ for (const kind of ["claim", "hypothesis"] as const) {
     assert.deepEqual(await retry(f), accepted);
     assert.equal(f.count("artifact_publication_retries"), 1);
   });
+
+  test(`${kind} publication recovers restored exact CAS bytes without replacing consent or quota`, async () => {
+    const f = await contentHeld(kind),
+      before = unchanged(f),
+      heldJob = await job(f),
+      audit = oldAudit(f);
+    const status = ArtifactPublicationStatusSchema.parse(publicationStatus(heldJob));
+    assert.deepEqual(status.recovery, {
+      retry_path: `/v1/artifact-publications/${f.id}/retry`,
+      expected_retry_generation: 0,
+    });
+    await assert.rejects(() => retry(f), { code: "CONFLICT" });
+    assert.deepEqual(await job(f), heldJob);
+    assert.equal(f.count("artifact_publication_retries"), 0);
+    restoreContent(f);
+    const receipt = ArtifactPublicationRetryReceiptSchema.parse(await retry(f));
+    assert.equal(receipt.initial_delivery, "queued");
+    assert.equal(receipt.retry_generation, 1);
+    assert.deepEqual(unchanged(f), before);
+    assert.deepEqual(oldAudit(f), audit);
+    assert.equal((await job(f)).screen_attempts, 0);
+    assert.equal(f.publicStore.writes(), 0);
+    assert.equal(await deliverArtifactPublication(f.drainer, f.id), "published");
+    assert.equal(f.screens(), 1);
+    assert.equal(f.reservations(), 1);
+    assert.deepEqual(publishedRows(f), before.publications);
+    assert.deepEqual(f.publicStore.data.get(`sha256/${f.digest}`)?.bytes, f.bytes);
+    assert.deepEqual(await retry(f), receipt);
+    assert.equal(f.count("artifact_publication_retries"), 1);
+    assert.deepEqual(recoveryAudit(f), [
+      { retry_generation: 1, state: "queued", screen_attempts: 0 },
+      { retry_generation: 1, state: "release-authorized", screen_attempts: 1 },
+      { retry_generation: 1, state: "published", screen_attempts: 1 },
+    ]);
+  });
 }
+
+for (const fault of ["absent", "short", "corrupt", "storage-error"] as const) {
+  test(`${fault} private source cannot spend a content recovery generation`, async () => {
+    const f = await contentHeld(),
+      before = await job(f);
+    if (fault === "absent") f.privateStore.data.delete(`cas/sha256/${f.digest}`);
+    if (fault === "short")
+      f.privateStore.data.set(`cas/sha256/${f.digest}`, {
+        bytes: f.bytes.slice(0, -1),
+        httpMetadata: {},
+      });
+    if (fault === "storage-error")
+      f.privateStore.hooks.get = () => {
+        throw new Error("storage-down");
+      };
+    await assert.rejects(() => retry(f), {
+      code: fault === "corrupt" ? "CONFLICT" : "UNAVAILABLE",
+    });
+    assert.deepEqual(await job(f), before);
+    assert.equal(f.count("artifact_publication_retries"), 0);
+    assert.equal(f.count("artifact_publication_retry_audit"), 0);
+    assert.equal(f.screens(), 0);
+    assert.equal(f.publicStore.writes(), 0);
+  });
+}
+
+for (const mutation of ["session", "revocation", "expiry", "source-hide"] as const) {
+  test(`a ${mutation} change during restored-byte inspection prevents content recovery`, async () => {
+    const f = await contentHeld(),
+      before = await job(f);
+    restoreContent(f);
+    f.privateStore.hooks.get = () => {
+      if (mutation === "session")
+        f.sql.query("UPDATE sessions SET closed_at=?").run(new Date(f.clock()).toISOString());
+      if (mutation === "revocation")
+        f.sql.query("UPDATE fellow_tokens SET revoked_at=?").run(f.clock());
+      if (mutation === "expiry") f.advance(86_400_001);
+      if (mutation === "source-hide") control(f);
+    };
+    await assert.rejects(() => retry(f), {
+      code: mutation === "source-hide" ? "NOT_FOUND" : "CONFLICT",
+    });
+    assert.deepEqual(await job(f), before);
+    assert.equal(f.count("artifact_publication_retries"), 0);
+    assert.equal(f.count("artifact_publication_retry_audit"), 0);
+    assert.equal(f.screens(), 0);
+    assert.equal(f.publicStore.writes(), 0);
+  });
+}
+
+test("concurrent restored-content recoveries share one immutable generation", async () => {
+  const f = await contentHeld();
+  restoreContent(f);
+  const receipts = await Promise.all(Array.from({ length: 20 }, () => retry(f)));
+  assert.equal(new Set(receipts.map((receipt) => JSON.stringify(receipt))).size, 1);
+  assert.equal(f.count("artifact_publication_retries"), 1);
+  assert.equal((await job(f)).retry_generation, 1);
+  assert.equal(f.screens(), 0);
+  assert.equal(f.reservations(), 1);
+});
+
+test("content lost after recovery admission is inspected again before any screening or release", async () => {
+  const f = await contentHeld();
+  restoreContent(f);
+  await retry(f);
+  f.privateStore.data.set(`cas/sha256/${f.digest}`, {
+    bytes: new Uint8Array(f.bytes.length).fill(120),
+    httpMetadata: {},
+  });
+  assert.equal(await deliverArtifactPublication(f.drainer, f.id), "held");
+  assert.equal((await job(f)).failure_code, "content-unavailable");
+  assert.equal((await job(f)).retry_generation, 1);
+  assert.equal(f.screens(), 0);
+  assert.equal(f.publicStore.writes(), 0);
+  restoreContent(f);
+  f.advance(1);
+  await retry(f, "restored-again", 1);
+  assert.equal(await deliverArtifactPublication(f.drainer, f.id), "published");
+  assert.equal(f.screens(), 1);
+  assert.equal(f.reservations(), 1);
+});
+
+test("restored content cannot extend the eight-generation recovery budget", async () => {
+  const f = await contentHeld();
+  for (let generation = 0; generation < 8; generation++) {
+    restoreContent(f);
+    await retry(f, `content-recovery-${generation}`, generation);
+    f.privateStore.data.set(`cas/sha256/${f.digest}`, {
+      bytes: new Uint8Array(f.bytes.length).fill(120),
+      httpMetadata: {},
+    });
+    assert.equal(await deliverArtifactPublication(f.drainer, f.id), "held");
+    f.advance(1);
+  }
+  restoreContent(f);
+  const before = await job(f);
+  assert.equal(before.retry_generation, 8);
+  assert.equal(publicationStatus(before).recovery, null);
+  await assert.rejects(() => retry(f, "content-limit", 8), { code: "CONFLICT" });
+  assert.deepEqual(await job(f), before);
+  assert.equal(f.count("artifact_publication_retries"), 8);
+  assert.equal(f.screens(), 0);
+  assert.equal(f.reservations(), 1);
+});
 
 test("thirty identical recovery requests share one immutable generation and receipt", async () => {
   const f = await held();
@@ -278,15 +436,7 @@ for (const decision of ["reject", "quarantine", "allow-with-warning"] as const) 
   });
 }
 
-test("content errors and already authorized/public jobs never acquire recovery authority", async () => {
-  const bad = await queued();
-  // Seed the valid durable outbox error state. This unit checks recovery
-  // admission; full byte-inspection behavior has its own production tests.
-  bad.sql.exec(
-    "UPDATE artifact_publication_jobs SET state='held',failure_code='content-unavailable'",
-  );
-  assert.equal((await job(bad)).failure_code, "content-unavailable");
-  await assert.rejects(() => retry(bad), { code: "CONFLICT" });
+test("already authorized/public jobs never acquire recovery authority", async () => {
   const f = await queued();
   f.publicStore.hooks.put = () => {
     throw new Error("storage-outage");

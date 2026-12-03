@@ -2008,10 +2008,98 @@ try {
   await withoutRecoveryEffect(racingPublication, () =>
     recover(racingPublication, recoveryBody(1), "recovery-already-published", 409),
   );
+
+  // An exact-size corrupt private object holds the real delivery before any
+  // paid screen. Recovery must reinspect the bytes, not trust the verified
+  // upload manifest or the previously recorded publication digest.
+  const restoredContent = await observerArtifact(
+    "theorem restored_private_source : True := by trivial\n",
+    "observer-restored-content",
+  );
+  const contentPublication = ArtifactPublicationReceiptSchema.parse(
+    (
+      await call(
+        `/v1/artifacts/${restoredContent.declaration.upload_id}/publish`,
+        observerPayload,
+        reviewerTokenB,
+        202,
+        "observer-restored-content-request",
+      )
+    ).data,
+  );
+  const corruptContent = Uint8Array.from(restoredContent.bytes);
+  corruptContent[0] ^= 1;
+  assert.equal(corruptContent.length, restoredContent.bytes.length);
+  assert.notEqual(
+    createHash("sha256").update(corruptContent).digest("hex"),
+    restoredContent.digest,
+  );
+  await fixtures.replacePrivatePublicationBytes(restoredContent.digest, corruptContent);
+  assert.equal(await fixtures.deliverPublication(contentPublication.publication_id), "held");
+  const contentOriginal = await recoverySnapshot(contentPublication);
+  assert.equal(contentOriginal.jobs[0].failure_code, "content-unavailable");
+  assert.equal(contentOriginal.jobs[0].attempts, 1);
+  assert.equal(contentOriginal.jobs[0].screen_attempts, 0);
+  assert.equal(contentOriginal.jobs[0].retry_generation, 0);
+  assert.equal(await fixtures.readPublicCas(restoredContent.digest), null);
+  assert.deepEqual((await recoveryStatus(contentPublication)).recovery, {
+    retry_path: retryPath(contentPublication),
+    expected_retry_generation: 0,
+  });
+  await withoutRecoveryEffect(contentPublication, () =>
+    recover(contentPublication, recoveryBody(0), "recovery-content-foreign", 404, authorTokenA),
+  );
+  await withoutRecoveryEffect(contentPublication, () =>
+    recover(contentPublication, recoveryBody(0), "recovery-content-restored", 409),
+  );
+  assert.equal(await fixtures.readPublicCas(restoredContent.digest), null);
+
+  await fixtures.replacePrivatePublicationBytes(restoredContent.digest, restoredContent.bytes);
+  assert.deepEqual(
+    Buffer.from(await fixtures.readPrivateCas(restoredContent.digest)),
+    Buffer.from(restoredContent.bytes),
+  );
+  await fixtures.setArtifactSourceVisibility(problemId, observerEvidence.evidence_id, "hidden");
+  await withoutRecoveryEffect(contentPublication, () =>
+    recover(contentPublication, recoveryBody(0), "recovery-content-hidden-evidence", 404),
+  );
+  await fixtures.setArtifactSourceVisibility(problemId, observerEvidence.evidence_id, "visible");
+  const contentRecovery = await acceptRecovery(contentPublication, 0, "recovery-content-restored");
+  await assertRecoveredDelivery(contentPublication, restoredContent, 1, 1, contentOriginal);
+  const contentDone = await recoverySnapshot(contentPublication);
+  assert.equal(contentDone.jobs[0].attempts, 2);
+  assert.equal(contentDone.reviews.length, 0);
+  assert.equal(contentDone.reviewReleases.length, 0);
+  assert.deepEqual(
+    contentDone.retryAudit.map(({ retry_generation, state }) => [retry_generation, state]),
+    [
+      [1, "queued"],
+      [1, "release-authorized"],
+      [1, "published"],
+    ],
+  );
+  console.log(
+    JSON.stringify({
+      stage: "artifact-content-publication-recovery",
+      pass: true,
+      corrupt_private_bytes_refused: true,
+      exact_bytes_restored: true,
+      current_owner_and_evidence_required: true,
+      original_consent_and_quota_retained: true,
+      screen_attempts: 1,
+      retry_generation: 1,
+    }),
+  );
+
   const delivered = EvidenceArtifactsSchema.parse(
     (await call(`/p/${problemId}/evidence/${observerEvidence.evidence_id}/artifacts.json`)).data,
   );
-  for (const publication of [observerPublication, queuedSourcePublication, racingPublication])
+  for (const publication of [
+    observerPublication,
+    queuedSourcePublication,
+    racingPublication,
+    contentPublication,
+  ])
     assert.equal(
       delivered.artifacts.filter((item) => item.publication_id === publication.publication_id)
         .length,
@@ -2397,6 +2485,7 @@ try {
     firstRecovery,
     secondRecovery,
     paidRecovery,
+    contentRecovery,
     {
       publication: reviewedPublication,
       body: reviewedConsentBody,
