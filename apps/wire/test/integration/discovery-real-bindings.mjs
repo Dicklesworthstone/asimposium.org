@@ -170,11 +170,7 @@ async function runDiscovery() {
     const schemas = (await readdir(generatedDirectory))
       .filter((name) => name.endsWith(".schema.json") && !privateSchemas.has(name))
       .sort();
-    assert.equal(
-      schemas.length,
-      28,
-      "public schema artifact census includes workshop-directory",
-    );
+    assert.equal(schemas.length, 28, "public schema artifact census includes workshop-directory");
     assert.ok(schemas.includes("workshop-directory.schema.json"));
     let bytes = 0;
     for (const name of schemas) {
