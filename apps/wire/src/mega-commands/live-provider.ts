@@ -22,7 +22,14 @@ import { GAP_MOVES_BOUNDARY, type GapMoveSource, withGapMove } from "./gap-moves
 import { type HypothesisMoveSource, selectThirdAlternative } from "./hypothesis-moves.ts";
 import type { selectIdleCloseMove } from "./idle-close-moves.ts";
 import type { selectKillOrStandMove } from "./kill-moves.ts";
-import { firstClaimMove, type LedgerMovesDependencies, loadLedgerMoves } from "./ledger-moves.ts";
+import {
+  firstClaimMove,
+  type LedgerMovesDependencies,
+  loadLedgerMoves,
+  type loadReplacementClaimMove,
+  type ReplacementClaimMoveResult,
+  replacementClaimMoveStillCurrent,
+} from "./ledger-moves.ts";
 import { filterMovesByPermissions } from "./move-permissions.ts";
 import {
   compareMovePriority,
@@ -45,7 +52,7 @@ import type { selectSynthesizeMove } from "./synthesize-moves.ts";
 
 export { compareMovePriority, MOVE_PRIORITY_TIER } from "./move-selection.ts";
 
-const LIVE_MOVES_BOUNDARY = `ledger-needs-v6: back-to-the-object ceremony breaker, idle-close, sharpen-statement, review, add-refuter, close-gap, retry-dead-end, third-alternative, discriminate, formalize, kill-or-stand, duplicate, re-anchor, conflict, synthesize, and first-claim moves. Review and integrity checks precede frontier expansion. Known unlisted memberships stay scoped; remaining unlisted queue admissions have no public discovery continuation. ${GAP_MOVES_BOUNDARY} ${RETRY_MOVES_BOUNDARY} ${REFUTATION_FOLLOWUP_BOUNDARY}`;
+const LIVE_MOVES_BOUNDARY = `ledger-needs-v6: back-to-the-object ceremony breaker, idle-close, sharpen-statement, review, add-refuter, close-gap, retry-dead-end, third-alternative, discriminate, formalize, kill-or-stand, duplicate, re-anchor, conflict, synthesize, and state-claim moves for an empty or canonically exhausted claim frontier. Review and integrity checks precede frontier expansion. Known unlisted memberships stay scoped; remaining unlisted queue admissions have no public discovery continuation. ${GAP_MOVES_BOUNDARY} ${RETRY_MOVES_BOUNDARY} ${REFUTATION_FOLLOWUP_BOUNDARY}`;
 
 export const TRIAGE_MAX_PROBLEMS = 4;
 export const TRIAGE_CONCURRENCY = 2;
@@ -92,6 +99,7 @@ export interface LiveMovesDependencies extends LedgerMovesDependencies {
   readonly readBudget?: typeof getRemainingBudget;
   readonly now: () => number;
   readonly firstClaimTemplate: () => MoveTemplate;
+  readonly replacementClaims?: { load: typeof loadReplacementClaimMove };
   readonly hypotheses?: HypothesisMoveSource;
   readonly gaps?: GapMoveSource;
   readonly retries?: RetryMoveSource;
@@ -372,6 +380,7 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
       reanchor,
       formalize,
       synthesize,
+      replacementClaims,
     } = this.dependencies;
     const reads: MoveRead[] = [];
     const append = (
@@ -391,6 +400,7 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
     };
     let continuation: string | null = null;
     let items: ReviewQueueItem[] = [];
+    let replacement: ReplacementClaimMoveResult | undefined;
 
     // 1. Ceremony Breaker (back-to-the-object, §9.6)
     if (backToObject?.load) {
@@ -465,6 +475,22 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
               now,
             },
           );
+          if (
+            replacementClaims &&
+            row.status !== "sharpening" &&
+            effectivePermissions.session_open &&
+            effectivePermissions.promote &&
+            result.items.length === 0 &&
+            !result.degraded &&
+            result.continuation === null
+          )
+            replacement = await replacementClaims.load(
+              db,
+              problemId,
+              row.cursor,
+              row.current_statement_version,
+              this.dependencies.firstClaimTemplate(),
+            );
           return async (selected) => {
             items = result.items;
             continuation = result.continuation;
@@ -477,8 +503,12 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
               items,
               effectivePermissions,
               {
-                moves: [...selected.moves, ...result.moves],
-                degraded: selected.degraded || result.degraded,
+                moves: [
+                  ...selected.moves,
+                  ...result.moves,
+                  ...(replacement?.move ? [replacement.move] : []),
+                ],
+                degraded: selected.degraded || result.degraded || replacement?.degraded === true,
               },
               this.dependencies.frictions,
             );
@@ -652,7 +682,7 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
     );
 
     // Scientific priority sort: ceremony breaker -> idle-close -> sharpen -> integrity -> gaps/retries -> frontier -> exploration -> synthesize
-    const ranked = [...deduplicated].sort(compareMovePriority);
+    let ranked = [...deduplicated].sort(compareMovePriority);
 
     // Every selected problem captures a cut, including ordinary next and
     // triage requests. Recheck membership and present-day visibility after
@@ -682,6 +712,15 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
       current.has_claims !== row.has_claims
     )
       throw new MoveSnapshotError("MOVES_CURSOR_CHANGED");
+
+    if (
+      replacement?.move &&
+      ranked.includes(replacement.move) &&
+      !(await replacementClaimMoveStillCurrent(db, problemId, row.cursor, replacement))
+    ) {
+      ranked = ranked.filter((move) => move !== replacement?.move);
+      degraded = true;
+    }
 
     return {
       cursor: row.cursor,

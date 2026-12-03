@@ -34,6 +34,11 @@ on:
       - "apps/wire/src/mega-commands/ledger-moves.ts"
       - "apps/wire/src/mega-commands/live-provider.ts"
       - "apps/wire/src/mega-commands/provider.ts"
+      - "apps/wire/src/mega-commands/public-moves.ts"
+      - "apps/wire/test/unit/public-moves.test.ts"
+      - "apps/wire/test/unit/replacement-claim-moves.test.ts"
+      - "apps/wire/test/integration/moves-real-bindings.mjs"
+      - "apps/wire/test/integration/moves-terminal-frontier.mjs"
       - "apps/wire/src/mega-commands/refutation-followup-moves.ts"
       - "apps/wire/test/unit/refutation-followup-moves.test.ts"
       - "apps/wire/test/unit/scientific-disposition*.test.ts"
@@ -183,6 +188,13 @@ jobs:
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/scientific-disposition.test.ts apps/wire/test/unit/scientific-disposition-budget.test.ts apps/wire/test/unit/ledger-moves.test.ts apps/wire/test/unit/refutation-followup-moves.test.ts apps/wire/test/unit/live-moves-provider.test.ts
           node apps/wire/test/integration/dispositions-real-bindings.mjs
+      - name: Closed-route claim discovery and publication
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: |
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/replacement-claim-moves.test.ts apps/wire/test/unit/public-moves.test.ts
+          node apps/wire/test/integration/moves-real-bindings.mjs
       - name: Error reference and recovery regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         env:

@@ -21,6 +21,7 @@ import { loadFormalizationFrictionMove } from "./friction-moves-service.ts";
 import { loadProofGapMove } from "./gap-moves-service.ts";
 import { selectIdleCloseMove } from "./idle-close-moves.ts";
 import { selectKillOrStandMove } from "./kill-moves.ts";
+import { loadReplacementClaimMove } from "./ledger-moves.ts";
 import { LedgerMovesProvider } from "./live-provider.ts";
 import { filterMovesByPermissions } from "./move-permissions.ts";
 import { selectReanchorMove } from "./reanchor-moves.ts";
@@ -136,6 +137,7 @@ export class TruthfulProductionMovesProvider extends LedgerMovesProvider {
       authorize: authorizeFellowWrite,
       now: () => Date.now(),
       firstClaimTemplate: () => getMoveTemplate("state-claim"),
+      replacementClaims: { load: loadReplacementClaimMove },
       gaps: { load: loadProofGapMove },
       retries: { load: loadDeadEndRetryMove },
       frictions: { load: loadFormalizationFrictionMove },
