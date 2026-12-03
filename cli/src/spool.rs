@@ -2701,6 +2701,13 @@ mod tests {
             "/v1/enrollments/ASIMP-EN-1/decision",
             "/v1/device/start",
             "/v1/device/poll",
+            // The Worker's actual one-time credential exchanges
+            // (apps/wire/src/enrollment/router.ts).
+            "/v1/device-code",
+            "/v1/device-token",
+            "/v1/fellows/flow",
+            "/v1/fellows/rebind",
+            "/v1/fellows/rebind/flow",
             "/join/ASIMP-EN-1",
             "/v1/rebinds",
             "/v1/sessions/S-1/promote?extra=1",
