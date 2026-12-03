@@ -1037,7 +1037,7 @@ mod tests {
     fn capabilities_response(server_version: Option<&str>) -> DoctorProbeResponse {
         DoctorProbeResponse {
             status: 200,
-            // The served document has a version, not a supported-version list.
+            // Older bodies may omit the list; response headers establish negotiation.
             body: r#"{"version":"0.2.0-draft"}"#.into(),
             server_version: server_version.map(str::to_owned),
             deprecation: None,

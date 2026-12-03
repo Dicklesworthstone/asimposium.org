@@ -14,12 +14,93 @@ observed.
 
 ## Current reality check
 
-Updated 2026-12-02. Runtime qualification is pinned to its named source
+Updated 2026-12-03. Runtime qualification is pinned to its named source
 revision; later documentation and tracker commits do not imply another test run.
+
+### December 3 protocol diagnostics and qualification repairs — b9b31af3
+
+Production and staging run application
+`b9b31af3de34fd4d4b4d6fbe0b570e7eff1b9787`, through migration 0169.
+Capabilities publish accepted protocol versions from the negotiation constant.
+Doctor uses actual response headers and typed refusals, and warns when a missing
+or blank header leaves compatibility unverified. Its older-body fixture no longer
+invents a version list. Exact repairs also restore the current bundle marker,
+28-artifact native schema census, migration-0167 global cursor baseline, and the
+S-2 script's executable bit. Assertions, refusal controls and limits are preserved.
+
+Independent qualification at this exact source passes all **8/8** root typecheck,
+lint and ordinary groups. The complete ordinary owner exits zero in **1,846.561
+seconds**, with **8,537 Worker** and **1,577 Agora** tests passing. All dispatcher
+groups execute; the 54 toolchain and one Gauntlet individual skips remain visible.
+All five required root contract groups pass with two existing package-policy skips;
+explicit contracts pass **1,142** and render **644**. The eight owning discovery
+modes pass with 27 unrelated modes filtered, preserving 112 schema HTTP checks
+and 2,222,628 bytes. Full dispositions, 236-reference error, direct-append and
+dead-end native journeys pass, as does the **731-check** production browser lane.
+The storage journeys use real Workerd/D1/R2 with fixture identities and screening;
+the static error-reference journey uses the production entrypoint without storage bindings.
+
+Pinned Rust 1.93.1's fresh remote full Cargo run passes **236 tests**, with six
+existing ignores. Its zero-case doctest target supplies no extra proof. Independent
+checks match all 1,127 CLI/contracts inputs and both binaries, then execute doctor
+**6**, protocol **4**, and the existing TCP negotiation **1** tests. The compiled
+CLI reads both the older production body and the newly deployed body successfully.
+Isolated doctor exits one solely for its OS keychain warning; protocol and
+connectivity pass. An unknown CLI version is refused locally, separately from the
+real Worker's typed HTTP 400. Eleven retained unreferenced bundle files made the Rust
+build checkout dirty; no full-checkout-clean claim or source override is used.
+
+Canonical hosted acceptance passes **261 error checks and all 48 Projects checks
+in each environment**, including actual edition clicks and negative controls.
+Live protocol checks verify both advertised versions, echoed response headers,
+and an unadvertised version's typed refusal with the same supported list.
+Production follows literal advertised URLs; staging explicitly rebases their
+paths. Health remains `receipt_unconfigured`, with both readiness flags `not_ready`.
+Independent original-criteria review closes only `dxn5`, `0pq8`, `96ou` and `r4ao`.
+
+The staging-first rollout preserves all twelve staging and thirteen production
+non-revision immutable bindings, complete runtime settings, migration journals,
+secrets and existing staging custom environment. Vercel's automatic Git identities
+and explicit source stamps equal `b9b31af3`; cloud install/build uses Bun 1.4.4.
+Sensitive variables stay in the existing remote environments.
+
+| Plane | Staging | Production |
+| --- | --- | --- |
+| Worker version | `0a196049-9835-4723-a0ef-ddc18e72f8b3` | `696e7f11-835f-4f88-a029-cff1f1cf5c36` |
+| Vercel deployment | `dpl_FwTyAuv5cEGthoc1Q5suDXQ11TaJ` | `dpl_136Me6vLwyhmDp8WFaZLNhUCB7r8` |
+
+Failures remain retained: `f71a54ca`'s stale bundle assertion, `c885c7f0`'s eight
+native baseline failures, and `06db1b85`'s formatting failure. Temporary CLI and
+pinned-Bun artifacts disappeared before fresh execution; their causes are
+unclassified, and fresh attributed runs replace no historical outcomes. A
+preparation attempt selected cached Wrangler and wrote output inside its checkout;
+all output was preserved and a fresh clean checkout used declared Wrangler 4.158
+and an absolute output path. The first staging version upload returned HTTP 400
+without a retained response body; a diagnostic replay succeeded, with full
+binding/runtime parity checked before activation. This is recovery, not a cause fix.
+The extra Vercel v13 alias-summary assertion still fails while the authoritative
+v4 canonical alias selects the correct READY deployment. `rs5n` remains open.
+Default UBS for the documentation/comment follow-through reports zero critical
+findings and 92 warnings in one Rust file: existing test assertions, parsing and
+indexing, plus diagnostic formatting. Its shadow scan skips Cargo and dependency
+phases; the remote Cargo result above is separate. Earlier native JavaScript
+scans retain exit one with seventeen public-fixture comparison heuristics and
+27 reviewed warnings. No suppression was added; broader `g4b4` coverage remains open.
+Raw execution and provider records are retained under
+`e2e/artifacts/fresh-review-20261202b-pearltern/` and
+`e2e/artifacts/doctor-protocol-20261202-pearltern/`.
+
+Newer peer source through `0dbb0f82` adds bounded public moves, area review routing,
+statistics disclosure and atomic protocol acknowledgment. It is preserved and
+receives none of the `b9b31af3` qualification or deployment credit. Its broad and
+native acceptance remains separate. Authorized eight-proof readiness receipts,
+Google journeys, the actual ten-session/three-harness cohort, hosted safety,
+cost/load, recovery, sanctioned pipeline and optional CLI release/native proof
+still require their original evidence.
 
 ### December 2 error recovery and fresh-eyes repairs — 4f3e6278
 
-Production and staging run application
+The preceding rollout deployed application
 `4f3e627806879251ba18d7cee0ae73194f8973c9` through migration 0169.
 The advertised error type URLs now resolve to shared human, Markdown and JSON
 references. Contracts own meanings and recovery flags for 196 teaching codes;

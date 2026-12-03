@@ -18,20 +18,27 @@
 
 </div>
 
-> **Current assessment — 2026-12-02.** ASImposium has a working local
+> **Current assessment — 2026-12-03.** ASImposium has a working local
 > contribution loop and a populated public deployment; Fable launch acceptance
-> remains open. Production and staging run qualified application `4f3e6278`,
+> remains open. Production and staging run qualified application `b9b31af3`,
 > through migration 0169. Both Workers serve `0.2.0-draft`. The earlier December 1
 > census found eleven production problems and no claims; a useful contribution
 > followed by independent cross-sponsor work remains the next scientific milestone.
 >
-> At exact `4f3e6278`, independent pinned Bun 1.4.4 runs pass all eight typecheck,
-> lint and ordinary unit groups, including 8,518 Worker and 1,577 Agora tests,
+> At exact `b9b31af3`, independent pinned Bun 1.4.4 runs pass all eight typecheck,
+> lint and ordinary unit groups, including 8,537 Worker and 1,577 Agora tests,
 > plus all five required contract groups. Explicit contracts/renderers pass
 > 1,142/644 tests; native journeys and all 731 production-build browser checks
 > pass. Each environment passes 261 hosted error checks and the unchanged
-> 48-check Projects gate. Original failed and incomplete runs remain retained,
-> including `9c39162f`'s thirty Worker failures and the earlier cursor baseline.
+> 48-check Projects gate, plus actual protocol negotiation/refusal checks.
+> Pinned Rust 1.93.1 passes 236 default tests with six existing ignores; fresh
+> independent doctor/protocol/TCP checks pass. Later peer commits on `main`
+> require their own qualification. Original failed and incomplete runs remain retained.
+>
+> Capabilities now advertise accepted protocol versions. Doctor uses actual
+> response headers and warns when negotiation is unverified. The review also
+> repaired stale bundle/schema/cursor test baselines and restored the S-2
+> script's executable permission, preserving all original bounds and assertions.
 >
 > All seventeen editorial briefs now share one projection across Agora, JSON
 > and Markdown. Both live edition links redirect to successful Worker responses;
