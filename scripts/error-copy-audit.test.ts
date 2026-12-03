@@ -76,6 +76,20 @@ describe("W10.9 Error-copy audit, refusal voice, oracle starvation, and ceremony
         base.missing = ["DB"];
         base.bindings = { DB: "missing" };
       }
+      if (code === "ARTIFACT_PARTS_MISSING") {
+        // Storage repair has a strict 503 body, not the generic 422 specimen.
+        const repair = JSON.parse(
+          readFileSync(
+            join(
+              REPO_ROOT,
+              "packages/contracts/test/fixtures/valid/problem-artifact-parts-missing.json",
+            ),
+            "utf8",
+          ),
+        );
+        expect(repair.code).toBe(code);
+        Object.assign(base, repair);
+      }
 
       const parsed = ContractProblemSchema.safeParse(base);
       expect(parsed.success, `ContractProblemSchema failed for ${code}`).toBe(true);
