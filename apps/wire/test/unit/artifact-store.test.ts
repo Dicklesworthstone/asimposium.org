@@ -433,6 +433,211 @@ test("resumable choice is replayable and ignores a late whole-object PUT", async
   });
 });
 
+test("exact part replay repairs missing acknowledged bytes without changing receipts or reservations", async () => {
+  await withArtifactFixture(async (f) => {
+    f.grant({ artifactBudgetBytes: bytes.length });
+    const original = await f.create();
+    await startArtifactResumable(f.db, f.bucket, actor, original.upload_id, f.clock);
+    const receipt = await putArtifactPart(
+      f.db,
+      f.bucket,
+      actor,
+      original.upload_id,
+      1,
+      bytes,
+      f.clock,
+    );
+    const key = `${artifactStagingKey(original.upload_id)}/parts/1/${receipt.sha256}`;
+    const immutableParts = f.sql.query("SELECT * FROM artifact_upload_parts").all();
+    const originalManifest = f.rows();
+    f.objects.delete(key);
+    await assert.rejects(f.complete(original.upload_id), failure("UNAVAILABLE"));
+    const changed = bytes.slice();
+    changed[0] = changed[0]! ^ 1;
+    await assert.rejects(
+      putArtifactPart(f.db, f.bucket, actor, original.upload_id, 1, changed, f.clock),
+      failure("CONFLICT"),
+    );
+    await assert.rejects(
+      putArtifactPart(f.db, f.bucket, other, original.upload_id, 1, bytes, f.clock),
+      failure("NOT_FOUND"),
+    );
+    assert.equal(f.objects.has(key), false, "refused replays cannot restore the missing part");
+    assert.deepEqual(
+      await putArtifactPart(f.db, f.bucket, actor, original.upload_id, 1, bytes, f.clock),
+      receipt,
+    );
+    assert.deepEqual(f.objects.get(key), bytes);
+    assert.deepEqual(f.sql.query("SELECT * FROM artifact_upload_parts").all(), immutableParts);
+    assert.deepEqual(f.rows(), originalManifest);
+    assert.deepEqual(f.audit(), [{ state: "presigned" }]);
+    assert.equal(f.renewals().length, 0);
+    assert.equal(f.writes.filter((written) => written === key).length, 2);
+    assert.deepEqual(f.sql.query("SELECT COUNT(*) AS n FROM events").get(), { n: 0 });
+    assert.deepEqual(f.sql.query("SELECT cursor FROM public_cursor").get(), { cursor: 7 });
+    assert.equal((await f.complete(original.upload_id)).state, "verified");
+    assert.deepEqual((await f.read(original.upload_id)).bytes, bytes);
+  });
+});
+
+test("acknowledged part recovery never overwrites corrupt existing bytes", async () => {
+  await withArtifactFixture(async (f) => {
+    const original = await f.create();
+    await startArtifactResumable(f.db, f.bucket, actor, original.upload_id, f.clock);
+    const receipt = await putArtifactPart(
+      f.db,
+      f.bucket,
+      actor,
+      original.upload_id,
+      1,
+      bytes,
+      f.clock,
+    );
+    const key = `${artifactStagingKey(original.upload_id)}/parts/1/${receipt.sha256}`;
+    const corrupt = bytes.slice();
+    corrupt[0] = corrupt[0]! ^ 1;
+    f.objects.set(key, corrupt);
+    await assert.rejects(
+      putArtifactPart(f.db, f.bucket, actor, original.upload_id, 1, bytes, f.clock),
+      failure("UNAVAILABLE"),
+    );
+    assert.deepEqual(f.objects.get(key), corrupt);
+    assert.equal(f.writes.length, 1);
+    assert.equal(f.rows()[0]!.state, "presigned");
+  });
+});
+
+for (const state of ["verified", "quarantined", "expired"] as const)
+  test(`${state} part replays return the original receipt without restoring staging`, async () => {
+    await withArtifactFixture(async (f) => {
+      const original = await f.create();
+      await startArtifactResumable(f.db, f.bucket, actor, original.upload_id, f.clock);
+      const uploaded = bytes.slice();
+      if (state === "quarantined") uploaded[0] = uploaded[0]! ^ 1;
+      const receipt = await putArtifactPart(
+        f.db,
+        f.bucket,
+        actor,
+        original.upload_id,
+        1,
+        uploaded,
+        f.clock,
+      );
+      if (state === "verified") await f.complete(original.upload_id);
+      else if (state === "quarantined")
+        await assert.rejects(f.complete(original.upload_id), failure("MISMATCH"));
+      else {
+        f.now(original.expires_at);
+        await assert.rejects(f.complete(original.upload_id), failure("EXPIRED"));
+      }
+      const key = `${artifactStagingKey(original.upload_id)}/parts/1/${receipt.sha256}`;
+      assert.equal(f.objects.has(key), false);
+      const writes = f.writes.length;
+      assert.deepEqual(
+        await putArtifactPart(f.db, f.bucket, actor, original.upload_id, 1, uploaded, f.clock),
+        receipt,
+      );
+      assert.equal(f.objects.has(key), false);
+      assert.equal(f.writes.length, writes);
+      assert.equal(f.rows()[0]!.state, state);
+    });
+  });
+
+test("acknowledged part recovery refuses a closed session before restoring bytes", async () => {
+  await withArtifactFixture(async (f) => {
+    const original = await f.create();
+    await startArtifactResumable(f.db, f.bucket, actor, original.upload_id, f.clock);
+    const receipt = await putArtifactPart(
+      f.db,
+      f.bucket,
+      actor,
+      original.upload_id,
+      1,
+      bytes,
+      f.clock,
+    );
+    const key = `${artifactStagingKey(original.upload_id)}/parts/1/${receipt.sha256}`;
+    f.objects.delete(key);
+    f.sql
+      .query("UPDATE sessions SET closed_at = ? WHERE session_id = ?")
+      .run(iso(), f.declaration.sessionId);
+    await assert.rejects(
+      putArtifactPart(f.db, f.bucket, actor, original.upload_id, 1, bytes, f.clock),
+      failure("NOT_ALLOWED"),
+    );
+    assert.equal(f.objects.has(key), false);
+    assert.equal(f.writes.length, 1);
+  });
+});
+
+test("acknowledged part recovery rechecks revocation after asynchronous storage", async () => {
+  await withArtifactFixture(async (f) => {
+    const original = await f.create();
+    await startArtifactResumable(f.db, f.bucket, actor, original.upload_id, f.clock);
+    const receipt = await putArtifactPart(
+      f.db,
+      f.bucket,
+      actor,
+      original.upload_id,
+      1,
+      bytes,
+      f.clock,
+    );
+    const key = `${artifactStagingKey(original.upload_id)}/parts/1/${receipt.sha256}`;
+    const immutableParts = f.sql.query("SELECT * FROM artifact_upload_parts").all();
+    f.objects.delete(key);
+    f.onPut(() => {
+      f.sql
+        .query("UPDATE fellow_tokens SET revoked_at = ? WHERE credential_id = ?")
+        .run(NOW, actor.credentialId);
+    });
+    await assert.rejects(
+      putArtifactPart(f.db, f.bucket, actor, original.upload_id, 1, bytes, f.clock),
+      failure("NOT_ALLOWED"),
+    );
+    // Dispatched storage can finish after revocation, but cannot acknowledge
+    // recovery, change the pinned receipt, or restore the revoked access.
+    assert.deepEqual(f.sql.query("SELECT * FROM artifact_upload_parts").all(), immutableParts);
+    assert.equal(f.rows()[0]!.state, "presigned");
+    assert.equal(f.rows()[0]!.lease_token, null);
+    await assert.rejects(f.read(original.upload_id), failure("NOT_FOUND"));
+  });
+});
+
+test("an expired recovery writer cannot report success or clear its successor's lease", async () => {
+  await withArtifactFixture(async (f) => {
+    const original = await f.create();
+    await startArtifactResumable(f.db, f.bucket, actor, original.upload_id, f.clock);
+    const receipt = await putArtifactPart(
+      f.db,
+      f.bucket,
+      actor,
+      original.upload_id,
+      1,
+      bytes,
+      f.clock,
+    );
+    const key = `${artifactStagingKey(original.upload_id)}/parts/1/${receipt.sha256}`;
+    const immutableParts = f.sql.query("SELECT * FROM artifact_upload_parts").all();
+    f.objects.delete(key);
+    const successor = "e".repeat(32);
+    f.onPut(() => {
+      f.now(NOW + ARTIFACT_VERIFY_LEASE_MS + 1);
+      f.sql
+        .query(
+          "UPDATE artifact_uploads SET lease_token = ?, lease_until = ?, updated_at = ? WHERE upload_id = ?",
+        )
+        .run(successor, f.clock() + ARTIFACT_VERIFY_LEASE_MS, f.clock(), original.upload_id);
+    });
+    await assert.rejects(
+      putArtifactPart(f.db, f.bucket, actor, original.upload_id, 1, bytes, f.clock),
+      failure("BUSY"),
+    );
+    assert.equal(f.rows()[0]!.lease_token, successor);
+    assert.deepEqual(f.sql.query("SELECT * FROM artifact_upload_parts").all(), immutableParts);
+  });
+});
+
 test("a four-part completion stays within its lease when independent storage reads are slow", async () => {
   await withArtifactFixture(async (f) => {
     const archive = resumableArchive(6);
