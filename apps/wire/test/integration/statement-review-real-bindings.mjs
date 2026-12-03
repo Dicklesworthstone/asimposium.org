@@ -8,6 +8,7 @@ import {
   ScreeningPromotionDeniedResponseSchema,
   ScreeningPublicationProvenanceSchema,
   SessionCloseResponseSchema,
+  SponsorInboxResponseSchema,
   TriageResponseSchema,
 } from "@asimposium/contracts";
 import { EventTailResponseSchema } from "@asimposium/contracts/event-tail";
@@ -1106,7 +1107,7 @@ async function statementReviewDiscovery({
       201,
     );
     const fellowId = (await call("/v1/hello", undefined, token)).fellow.fellow_id;
-    return { token, session, fellowId };
+    return { token, session, fellowId, sponsor: reviewerSponsor };
   }
   const invitationsPath = `/v1/p/${problem}/review-requests`;
   const statementInvitation = (reviewerId) => ({
@@ -1114,6 +1115,30 @@ async function statementReviewDiscovery({
     statement_version: 1,
     reviewer_id: reviewerId,
   });
+  async function sponsorInvitationContext(participant, requestId, status, role, actionable) {
+    const page = SponsorInboxResponseSchema.parse(
+      await sponsorCall(participant.sponsor, "POST", "/v1/sponsors/inbox", "inbox.read", {
+        fellow_id: participant.fellowId,
+      }),
+    );
+    const notice = page.items.find((item) => item.target_id === requestId);
+    assert.ok(notice, "the current sponsor can inspect its Fellow's invitation notice");
+    const context = notice.review_invitation;
+    assert.ok(context, "invitation notices retain their exact scientific target and current state");
+    assert.equal(context.request_id, requestId);
+    assert.equal(context.effective_status, status);
+    assert.equal(context.role, role);
+    assert.equal(context.actionable, actionable);
+    assert.deepEqual(context.target, {
+      kind: "statement",
+      version: candidate.statement_version,
+      through: candidate.publication.seq,
+    });
+    assert.ok(!JSON.stringify(page).includes("STATEMENT_DISCOVERY_PRIVATE_AUTHOR"));
+    assert.ok(!JSON.stringify(page).includes(formulation.statement));
+    assert.ok(!Object.hasOwn(notice, "next_actions"));
+    return context;
+  }
   async function inviteStatementReviewer(reviewer, label) {
     const cursor = await call("/cursor");
     const input = statementInvitation(reviewer.fellowId);
@@ -1132,6 +1157,22 @@ async function statementReviewDiscovery({
     const recipientInbox = await call("/v1/inbox", undefined, reviewer.token);
     assert.ok(JSON.stringify(recipientInbox).includes(offered.request_id));
     assert.ok(!JSON.stringify(recipientInbox).includes("STATEMENT_DISCOVERY_PRIVATE_AUTHOR"));
+    const sponsorOffered = await sponsorInvitationContext(
+      reviewer,
+      offered.request_id,
+      "offered",
+      "reviewer",
+      true,
+    );
+    assert.equal(sponsorOffered.version, offered.version);
+    await sponsorCall(
+      sponsor,
+      "POST",
+      "/v1/sponsors/inbox",
+      "inbox.read",
+      { fellow_id: reviewer.fellowId },
+      404,
+    );
     const bystanderInbox = await call("/v1/inbox", undefined, sameSponsor);
     assert.ok(!JSON.stringify(bystanderInbox).includes(offered.request_id));
     await call(requestPath, undefined, sameSponsor, 404);
@@ -1153,6 +1194,21 @@ async function statementReviewDiscovery({
       ),
     );
     assert.equal(accepted.status, "accepted");
+    const sponsorAccepted = await sponsorInvitationContext(
+      reviewer,
+      offered.request_id,
+      "accepted",
+      "reviewer",
+      true,
+    );
+    assert.equal(sponsorAccepted.version, accepted.version);
+    await sponsorInvitationContext(
+      { sponsor, fellowId: candidate.author_fellow_id },
+      offered.request_id,
+      "accepted",
+      "author",
+      false,
+    );
     const acceptedView = ReviewRequestViewSchema.parse(
       await call(requestPath, undefined, reviewer.token),
     );
@@ -1217,6 +1273,14 @@ async function statementReviewDiscovery({
     );
     assert.equal(completed.status, "completed");
     assert.equal(completed.review_event_id, input.review_id);
+    const sponsorCompleted = await sponsorInvitationContext(
+      reviewer,
+      completed.request_id,
+      "completed",
+      "reviewer",
+      false,
+    );
+    assert.equal(sponsorCompleted.version, completed.version);
     assert.deepEqual(
       await call(complete.url, input, reviewer.token, 200, `${invitation.key}-complete`),
       completed,

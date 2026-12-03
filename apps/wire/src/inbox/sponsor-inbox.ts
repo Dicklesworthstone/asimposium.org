@@ -24,6 +24,12 @@ import {
   ledgerNoticeSourceRefs,
   noticeStatementSource,
 } from "./ledger-notice-sources.ts";
+import {
+  REVIEW_INVITATION_PAYLOADS_SQL,
+  reviewInvitationContext,
+  reviewInvitationSourceCtesSql,
+  verifyReviewInvitationSources,
+} from "./review-invitation-source.ts";
 
 export const SPONSOR_INBOX_ROUTE = "/v1/sponsors/inbox";
 const MAX_REQUEST_BYTES = 2048;
@@ -50,6 +56,7 @@ const eligibleNotices = `WITH owned_fellow AS (
 interface InboxSnapshot {
   name: string;
   notices_json: string;
+  invitation_payloads_json: string;
 }
 
 // These ephemeral fields are never part of a sponsor response. Keep the
@@ -59,6 +66,7 @@ const selectedNoticeSchema = SponsorInboxItemSchema.safeExtend({
   source_review_id: z.string().max(80).nullable(),
   source_answer_reference: z.string().max(128).nullable(),
   source_statement_pin: z.string().max(128).nullable(),
+  source_review_invitation_pin: z.string().max(4096).nullable(),
 });
 
 /** Private read only: no acknowledgements, new credentials or session effects.
@@ -73,18 +81,23 @@ export async function readSponsorInbox(
 ): Promise<SponsorInboxResponse | undefined> {
   const request = SponsorInboxRequestSchema.parse(input);
   const snapshot = await db
-    .prepare(`${eligibleNotices}, page AS (
-      SELECT *, ${ledgerNoticeSourceColumnsSql("eligible")} FROM eligible
+    .prepare(`${eligibleNotices}, selected_notices AS MATERIALIZED (
+      SELECT * FROM eligible
       WHERE seq > ?4 AND (?6 = 0 OR acknowledged_at IS NULL)
       ORDER BY seq ASC LIMIT ?5
+    ), ${reviewInvitationSourceCtesSql("selected_notices")}, page AS (
+      SELECT n.*, ${ledgerNoticeSourceColumnsSql("n")}, invitation.pin AS source_review_invitation_pin
+      FROM selected_notices n LEFT JOIN invitation_context invitation ON invitation.notice_id = n.id
     ) SELECT name, (SELECT json_group_array(json_object(
       'id', id, 'type', notice_type, 'seq', seq, 'created_at', created_at,
       'acknowledged_at', acknowledged_at, 'expires_at', expires_at,
       'caused_by_event_id', caused_by_event_id, 'problem_id', problem_id,
       'target_id', target_id, 'title', title, 'detail', detail, 'impact_kind', impact_kind,
       'source_evidence_id', source_evidence_id, 'source_review_id', source_review_id,
-      'source_answer_reference', source_answer_reference, 'source_statement_pin', source_statement_pin
-    )) FROM page) AS notices_json FROM owned_fellow`)
+      'source_answer_reference', source_answer_reference, 'source_statement_pin', source_statement_pin,
+      'source_review_invitation_pin', source_review_invitation_pin
+    )) FROM page) AS notices_json,
+      ${REVIEW_INVITATION_PAYLOADS_SQL} AS invitation_payloads_json FROM owned_fellow`)
     .bind(
       sponsorId,
       request.fellow_id,
@@ -100,6 +113,7 @@ export async function readSponsorInbox(
     .array()
     .max(request.limit + 1)
     .parse(JSON.parse(snapshot.notices_json));
+  const invitationSources = await verifyReviewInvitationSources(snapshot.invitation_payloads_json);
   const pins = rows.map(
     ({
       id,
@@ -109,6 +123,7 @@ export async function readSponsorInbox(
       source_review_id,
       source_answer_reference,
       source_statement_pin,
+      source_review_invitation_pin,
     }) => ({
       id,
       seq,
@@ -117,6 +132,7 @@ export async function readSponsorInbox(
       source_review_id,
       source_answer_reference,
       source_statement_pin,
+      source_review_invitation_pin,
     }),
   );
   const items = rows.slice(0, request.limit).map((row) => {
@@ -125,9 +141,15 @@ export async function readSponsorInbox(
       source_review_id,
       source_answer_reference,
       source_statement_pin,
+      source_review_invitation_pin,
       ...item
     } = row;
     const statement = noticeStatementSource(source_statement_pin);
+    const invitation = reviewInvitationContext(
+      source_review_invitation_pin,
+      invitationSources,
+      now,
+    );
     const sourceRefs = ledgerNoticeSourceRefs(
       item.type,
       item.problem_id ?? null,
@@ -138,21 +160,36 @@ export async function readSponsorInbox(
       ...item,
       ...(statement === undefined ? {} : { statement_source: statement }),
       ...(sourceRefs.length ? { source_refs: sourceRefs } : {}),
+      ...(invitation === undefined ? {} : { review_invitation: invitation }),
     });
   });
   const current = await db
-    .prepare(`${eligibleNotices} SELECT name,
+    .prepare(`${eligibleNotices}, selected_notices AS MATERIALIZED (
+      SELECT n.* FROM eligible n JOIN json_each(?4) selected ON n.id = json_extract(selected.value, '$.id')
+    ), ${reviewInvitationSourceCtesSql("selected_notices")} SELECT name,
       (SELECT COUNT(*) FROM eligible WHERE acknowledged_at IS NULL) AS unacknowledged,
-      (SELECT COUNT(*) FROM eligible n JOIN json_each(?4) pin
+      (SELECT COUNT(*) FROM selected_notices n JOIN json_each(?4) pin
         ON n.id = json_extract(pin.value, '$.id')
         AND n.seq = json_extract(pin.value, '$.seq')
         AND n.acknowledged_at IS json_extract(pin.value, '$.acknowledged_at')
-        AND ${ledgerNoticeSourcePinsSql("n", "pin")}) AS matched
+        AND ${ledgerNoticeSourcePinsSql("n", "pin")}
+        AND (SELECT invitation.pin FROM invitation_context invitation WHERE invitation.notice_id = n.id)
+          IS json_extract(pin.value, '$.source_review_invitation_pin')) AS matched,
+      ${REVIEW_INVITATION_PAYLOADS_SQL} AS invitation_payloads_json
       FROM owned_fellow`)
     .bind(sponsorId, request.fellow_id, now, JSON.stringify(pins))
-    .first<{ name: string; unacknowledged: number; matched: number }>();
+    .first<{
+      name: string;
+      unacknowledged: number;
+      matched: number;
+      invitation_payloads_json: string;
+    }>();
   if (current === null) return undefined;
-  if (current.matched !== rows.length) throw new Error("SPONSOR_INBOX_CHANGED");
+  if (
+    current.matched !== rows.length ||
+    current.invitation_payloads_json !== snapshot.invitation_payloads_json
+  )
+    throw new Error("SPONSOR_INBOX_CHANGED");
   const hasMore = rows.length > request.limit;
   const response = SponsorInboxResponseSchema.parse({
     schema: INBOX_SCHEMA_ID,

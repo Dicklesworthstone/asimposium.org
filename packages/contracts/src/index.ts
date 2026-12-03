@@ -579,6 +579,8 @@ export {
   SponsorInboxRequestSchema,
   type SponsorInboxResponse,
   SponsorInboxResponseSchema,
+  type SponsorInboxReviewInvitation,
+  SponsorInboxReviewInvitationSchema,
   type SponsorInboxSourceRef,
   SponsorInboxSourceRefSchema,
   sponsorInboxPageIsValid,

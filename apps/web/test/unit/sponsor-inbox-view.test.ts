@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import {
   loadSponsorInboxPage,
+  parseSponsorInboxReviewHandoff,
   sponsorInboxNoticeLinks,
   sponsorInboxPageHref,
   sponsorInboxPageRequest,
+  sponsorInboxReviewHandoff,
 } from "../../lib/sponsor-inbox-view";
 import {
   inboxFellow,
@@ -11,7 +13,97 @@ import {
   inboxPage,
   inboxProblem,
   inboxSponsor,
+  inboxStatementInvitation,
 } from "../fixtures/sponsor-inbox";
+
+test("private invitations preserve exact statement or claim reads and bind only the invited Fellow", () => {
+  const handoff = sponsorInboxReviewHandoff(inboxFellow, inboxStatementInvitation);
+  expect(handoff).toEqual({
+    fellowId: inboxFellow,
+    noticeId: inboxStatementInvitation.id,
+    noticeSeq: inboxStatementInvitation.seq,
+    requestId: inboxStatementInvitation.target_id,
+    requestVersion: 2,
+    source: { problemId: inboxProblem, target: "S@2", through: "85" },
+  });
+  expect(parseSponsorInboxReviewHandoff(handoff)).toEqual(handoff);
+  const links = sponsorInboxNoticeLinks(inboxFellow, inboxStatementInvitation);
+  expect(links).toContainEqual({
+    label: "Read exact S@2",
+    href: `/p/${inboxProblem}/statements/2?through=85`,
+  });
+  expect(links.some((link) => link.href.startsWith("/reviews"))).toBe(false);
+  expect(JSON.stringify(links)).not.toContain(inboxStatementInvitation.target_id!);
+  const claim = {
+    ...inboxStatementInvitation,
+    review_invitation: {
+      ...inboxStatementInvitation.review_invitation!,
+      target: { kind: "claim" as const, claim_id: "C-3", version: 2, through: 85 },
+    },
+  };
+  expect(sponsorInboxReviewHandoff(inboxFellow, claim)?.source.target).toBe("C-3@2");
+  expect(sponsorInboxNoticeLinks(inboxFellow, claim)).toContainEqual({
+    label: "Read exact C-3@2",
+    href: `/p/${inboxProblem}/claims/C-3%402?through=85`,
+  });
+});
+
+test("terminal, unavailable and author invitations remain readable without review controls", () => {
+  for (const patch of [
+    { role: "author" as const, actionable: false },
+    { effective_status: "declined" as const, actionable: false },
+    { effective_status: "cancelled" as const, actionable: false },
+    { effective_status: "completed" as const, actionable: false },
+    { effective_status: "expired" as const, actionable: false },
+    { effective_status: "target-unavailable" as const, actionable: false },
+    { actionable: false },
+  ]) {
+    const item = {
+      ...inboxStatementInvitation,
+      review_invitation: { ...inboxStatementInvitation.review_invitation!, ...patch },
+    };
+    expect(sponsorInboxReviewHandoff(inboxFellow, item)).toBeUndefined();
+    expect(
+      sponsorInboxNoticeLinks(inboxFellow, item).some((link) =>
+        link.href.includes("statements/2?through=85"),
+      ),
+    ).toBe(true);
+    expect(
+      sponsorInboxNoticeLinks(inboxFellow, item).some((link) => link.href.startsWith("/reviews")),
+    ).toBe(false);
+  }
+});
+
+test("a malformed or detached private invitation cannot become a sponsor review task", () => {
+  const handoff = sponsorInboxReviewHandoff(inboxFellow, inboxStatementInvitation)!;
+  for (const patch of [
+    { noticeSeq: 0 },
+    { noticeSeq: Number.MAX_SAFE_INTEGER + 1 },
+    { requestVersion: 0 },
+    { requestId: `${handoff.requestId}\n` },
+    { source: { ...handoff.source, through: "085" } },
+    { source: { ...handoff.source, invitation: handoff.requestId } },
+    { extra: "POST /v1/inbox/ack" },
+  ])
+    expect(parseSponsorInboxReviewHandoff({ ...handoff, ...patch })).toBeUndefined();
+  expect(
+    sponsorInboxReviewHandoff(inboxFellow, {
+      ...inboxStatementInvitation,
+      target_id: `RR-${"b".repeat(32)}`,
+    }),
+  ).toBeUndefined();
+  expect(
+    sponsorInboxReviewHandoff(inboxFellow, {
+      ...inboxStatementInvitation,
+      type: "protocol_notice",
+    }),
+  ).toBeUndefined();
+  const withheld = { ...inboxStatementInvitation, review_invitation: undefined };
+  expect(sponsorInboxReviewHandoff(inboxFellow, withheld)).toBeUndefined();
+  const links = sponsorInboxNoticeLinks(inboxFellow, withheld);
+  expect(links.some((link) => link.href.startsWith("/reviews"))).toBe(false);
+  expect(links).toContainEqual({ label: "Read problem", href: `/p/${inboxProblem}` });
+});
 
 test("inbox navigation retains filters and rejects malformed or ambiguous continuations", () => {
   expect(sponsorInboxPageRequest(inboxFellow, {})).toEqual({ fellow_id: inboxFellow, limit: 25 });
@@ -207,9 +299,18 @@ test("feedback source references open exact mounted public reads without forward
     expect(JSON.stringify(links)).not.toContain("evil.invalid");
   }
   for (const source of [
-    "javascript:alert(1)", "https://evil.invalid/", "//evil.invalid/", "../inbox/ack",
-    "R-9?next=/v1/inbox/ack", "E-8#fragment", "E-8%2f..", "R-9\n",
-    "C-3", "C-3@02", "C-9007199254740992@1", "C-3@9007199254740992",
+    "javascript:alert(1)",
+    "https://evil.invalid/",
+    "//evil.invalid/",
+    "../inbox/ack",
+    "R-9?next=/v1/inbox/ack",
+    "E-8#fragment",
+    "E-8%2f..",
+    "R-9\n",
+    "C-3",
+    "C-3@02",
+    "C-9007199254740992@1",
+    "C-3@9007199254740992",
   ]) {
     const links = sponsorInboxNoticeLinks(inboxFellow, {
       ...inboxNotice,
@@ -223,16 +324,22 @@ test("feedback source references open exact mounted public reads without forward
 
 test("sponsor page validation rejects malformed or command-bearing source references", async () => {
   for (const source_refs of [
-    ["C-3@02"], ["R-9\n"], ["E-8?next=/v1/inbox/ack"], ["https://evil.invalid/"],
-    ["E-8", "E-8"], ["E-8", "R-9", "C-3@2"],
+    ["C-3@02"],
+    ["R-9\n"],
+    ["E-8?next=/v1/inbox/ack"],
+    ["https://evil.invalid/"],
+    ["E-8", "E-8"],
+    ["E-8", "R-9", "C-3@2"],
   ]) {
-    expect(await loadSponsorInboxPage(inboxSponsor, inboxFellow, {}, async () => ({
-      ok: true,
-      data: {
-        ...inboxPage,
-        items: [{ ...inboxNotice, type: "object_critique", target_id: "Q-ANSWER7", source_refs }],
-        next_cursor: inboxNotice.seq,
-      },
-    }))).toEqual({ status: "unavailable" });
+    expect(
+      await loadSponsorInboxPage(inboxSponsor, inboxFellow, {}, async () => ({
+        ok: true,
+        data: {
+          ...inboxPage,
+          items: [{ ...inboxNotice, type: "object_critique", target_id: "Q-ANSWER7", source_refs }],
+          next_cursor: inboxNotice.seq,
+        },
+      })),
+    ).toEqual({ status: "unavailable" });
   }
 });

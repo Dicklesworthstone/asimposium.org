@@ -19,6 +19,13 @@ on:
       - "apps/wire/src/problems/**"
       - "apps/wire/src/sessions/**"
       - "apps/wire/src/review-requests/**"
+      - "apps/wire/src/inbox/sponsor-inbox.ts"
+      - "apps/wire/src/inbox/review-invitation-source.ts"
+      - "apps/wire/test/unit/sponsor-inbox*.test.ts"
+      - "apps/wire/test/integration/sponsor-inbox-real-bindings.mjs"
+      - "apps/web/app/console/inbox/**"
+      - "apps/web/lib/sponsor-inbox*.ts"
+      - "apps/web/test/unit/sponsor-inbox*.test.*"
       - "apps/wire/test/unit/*review-request*.test.ts"
       - "apps/wire/test/unit/review-invitation-pack.test.ts"
       - "apps/wire/test/integration/matchmaking-real-bindings.mjs"
@@ -288,8 +295,17 @@ jobs:
         env:
           CLOUDFLARE_CF_FETCH_ENABLED: "false"
         run: |
-          bun test /dev/null --timeout=120000 apps/wire/test/unit/*review-request*.test.ts apps/wire/test/unit/review-invitation-pack.test.ts apps/wire/test/unit/review-queue-pack.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/*review-request*.test.ts apps/wire/test/unit/review-matching-*.test.ts apps/wire/test/unit/review-invitation-pack.test.ts apps/wire/test/unit/review-queue-pack.test.ts
           node apps/wire/test/integration/matchmaking-real-bindings.mjs
+      - name: Sponsor invitation context and exact Fellow review steering
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: |
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/sponsor-inbox*.test.ts
+          node apps/wire/test/integration/sponsor-inbox-real-bindings.mjs
+          cd apps/web
+          bun test /dev/null --timeout=120000 test/unit/sponsor-inbox*.test.ts test/unit/sponsor-inbox*.test.tsx test/unit/review-actions.test.ts
       - name: Typecheck sponsor result controls
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: bun run --filter @asimposium/web typecheck
