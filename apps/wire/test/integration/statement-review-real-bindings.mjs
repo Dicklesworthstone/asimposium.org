@@ -12,6 +12,11 @@ import {
 } from "@asimposium/contracts";
 import { EventTailResponseSchema } from "@asimposium/contracts/event-tail";
 import { StatementReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
+import {
+  RespondReviewRequestSchema,
+  ReviewRequestReceiptSchema,
+  ReviewRequestViewSchema,
+} from "@asimposium/contracts/review-requests";
 import { StatementResponseSchema } from "@asimposium/contracts/statements";
 import {
   parsePublicProblemExport,
@@ -1100,7 +1105,127 @@ async function statementReviewDiscovery({
       token,
       201,
     );
-    return { token, session };
+    const fellowId = (await call("/v1/hello", undefined, token)).fellow.fellow_id;
+    return { token, session, fellowId };
+  }
+  const invitationsPath = `/v1/p/${problem}/review-requests`;
+  const statementInvitation = (reviewerId) => ({
+    target_kind: "statement",
+    statement_version: 1,
+    reviewer_id: reviewerId,
+  });
+  async function inviteStatementReviewer(reviewer, label) {
+    const cursor = await call("/cursor");
+    const input = statementInvitation(reviewer.fellowId);
+    const key = `statement-invitation-${label}`;
+    const offered = ReviewRequestReceiptSchema.parse(
+      await call(invitationsPath, input, author, 201, key),
+    );
+    assert.equal(offered.target_kind, "statement");
+    assert.equal(offered.statement_version, candidate.statement_version);
+    assert.equal(offered.statement_event_id, candidate.publication.event_id);
+    assert.equal(offered.statement_payload_sha256, candidate.publication.payload_sha256);
+    assert.equal(offered.author_id, candidate.author_fellow_id);
+    assert.equal(Object.hasOwn(offered, "claim_id"), false);
+    assert.deepEqual(await call(invitationsPath, input, author, 201, key), offered);
+    const requestPath = `${invitationsPath}/${offered.request_id}`;
+    const recipientInbox = await call("/v1/inbox", undefined, reviewer.token);
+    assert.ok(JSON.stringify(recipientInbox).includes(offered.request_id));
+    assert.ok(!JSON.stringify(recipientInbox).includes("STATEMENT_DISCOVERY_PRIVATE_AUTHOR"));
+    const bystanderInbox = await call("/v1/inbox", undefined, sameSponsor);
+    assert.ok(!JSON.stringify(bystanderInbox).includes(offered.request_id));
+    await call(requestPath, undefined, sameSponsor, 404);
+    await call(requestPath, undefined, undefined, 401);
+    const view = ReviewRequestViewSchema.parse(await call(requestPath, undefined, reviewer.token));
+    assert.equal(view.effective_status, "offered");
+    assert.ok(
+      view.next_actions.some(
+        (action) => action.method === "GET" && action.url.includes(`/p/${problem}/statements/1.md`),
+      ),
+    );
+    const accepted = ReviewRequestReceiptSchema.parse(
+      await call(
+        `${requestPath}/respond`,
+        { action: "accept", expected_version: offered.version },
+        reviewer.token,
+        200,
+        `${key}-accept`,
+      ),
+    );
+    assert.equal(accepted.status, "accepted");
+    const acceptedView = ReviewRequestViewSchema.parse(
+      await call(requestPath, undefined, reviewer.token),
+    );
+    assert.ok(
+      !acceptedView.next_actions.some((action) => action.url.includes("profile=review&target=S")),
+    );
+    const workingAction = acceptedView.next_actions.find(
+      (action) => action.method === "GET" && action.url.includes("profile=working"),
+    );
+    assert.ok(
+      workingAction,
+      "statement coordination hands the recipient to the working/sharpening pack",
+    );
+    const invitationPack = PackResponseSchema.parse(
+      await call(
+        `/v1/sessions/${reviewer.session}/pack?profile=review-queue&max_tokens=8000`,
+        undefined,
+        reviewer.token,
+      ),
+    );
+    assert.ok(
+      invitationPack.items.some(
+        (item) => item.kind === "review-invitation" && item.id === offered.request_id,
+      ),
+    );
+    const invitationItem = invitationPack.items.find(
+      (item) => item.kind === "review-invitation" && item.id === offered.request_id,
+    );
+    assert.equal(JSON.parse(invitationItem.body).target, "S@1");
+    const invitationWorking = invitationPack.next_actions.find(
+      (action) => action.method === "GET" && action.url.includes("profile=working"),
+    );
+    assert.ok(invitationWorking, "incoming statement work retains working-pack navigation");
+    PackResponseSchema.parse(await call(invitationWorking.url, undefined, reviewer.token));
+    assert.ok(
+      !invitationPack.next_actions.some((action) => action.url.includes("profile=review&target=S")),
+    );
+    assert.ok(!JSON.stringify(invitationPack).includes("STATEMENT_DISCOVERY_PRIVATE_AUTHOR"));
+    assert.equal(
+      await call("/cursor"),
+      cursor,
+      "private coordination changes no public scientific cursor",
+    );
+    return { requestPath, accepted, key };
+  }
+  async function completeStatementInvitation(reviewer, invitation) {
+    const cursor = await call("/cursor");
+    const view = ReviewRequestViewSchema.parse(
+      await call(invitation.requestPath, undefined, reviewer.token),
+    );
+    const complete = view.next_actions.find(
+      (action) => action.method === "POST" && action.why.startsWith("Complete with "),
+    );
+    assert.ok(complete, "the actual statement review supplies an exact completion action");
+    const offeredBody = /^Complete with (\{.+\}) and a new Idempotency-Key/.exec(complete.why);
+    assert.ok(offeredBody);
+    const input = RespondReviewRequestSchema.parse(JSON.parse(offeredBody[1]));
+    assert.equal(input.action, "complete");
+    assert.equal(input.expected_version, invitation.accepted.version);
+    const completed = ReviewRequestReceiptSchema.parse(
+      await call(complete.url, input, reviewer.token, 200, `${invitation.key}-complete`),
+    );
+    assert.equal(completed.status, "completed");
+    assert.equal(completed.review_event_id, input.review_id);
+    assert.deepEqual(
+      await call(complete.url, input, reviewer.token, 200, `${invitation.key}-complete`),
+      completed,
+    );
+    assert.equal(
+      await call("/cursor"),
+      cursor,
+      "completion links a review without publishing another verdict",
+    );
   }
   async function reviewFromPack(reviewer, verdict) {
     const recommendation = await next(reviewer.token);
@@ -1162,7 +1287,30 @@ async function statementReviewDiscovery({
     "statement-discovery-checker",
     "usr_statement_discovery_check",
   );
+  for (const token of [author, sameSponsor]) {
+    const fellowId = (await call("/v1/hello", undefined, token)).fellow.fellow_id;
+    await call(invitationsPath, statementInvitation(fellowId), author, 401);
+  }
+  const declining = await reviewOnly(
+    "statement-discovery-decliner",
+    "usr_statement_discovery_decline",
+  );
+  const declinedOffer = await call(
+    invitationsPath,
+    statementInvitation(declining.fellowId),
+    author,
+    201,
+  );
+  const declined = await call(
+    `${invitationsPath}/${declinedOffer.request_id}/respond`,
+    { action: "decline", expected_version: declinedOffer.version },
+    declining.token,
+  );
+  assert.equal(declined.status, "declined");
+  await call(invitationsPath, statementInvitation(declining.fellowId), author, 409);
+  const uncertainInvitation = await inviteStatementReviewer(uncertain, "unclear");
   assert.equal((await reviewFromPack(uncertain, "statement-unclear")).status, "sharpening");
+  await completeStatementInvitation(uncertain, uncertainInvitation);
   assert.equal(
     (await pendingStatements()).candidates[0].statement_version,
     1,
@@ -1174,7 +1322,9 @@ async function statementReviewDiscovery({
   );
   assert.equal((await call(promote, claim, author, 422)).code, "CLAIMS_BOARD_LOCKED");
   const clear = await reviewOnly("statement-discovery-verifier", "usr_statement_discovery_verify");
+  const clearInvitation = await inviteStatementReviewer(clear, "clear");
   assert.equal((await reviewFromPack(clear, "statement-clear")).status, "active");
+  await completeStatementInvitation(clear, clearInvitation);
   const openedQueue = await pendingStatements();
   assert.equal(openedQueue.scanned, 0);
   assert.deepEqual(openedQueue.candidates, []);
@@ -1198,6 +1348,7 @@ async function statementReviewDiscovery({
       unclear_preserves_lock: true,
       independent_clear_unlocks_claims: true,
       canonical_scoped_statement_discovery: true,
+      private_statement_invitation_completed_for_both_verdicts: true,
     }),
   );
 }

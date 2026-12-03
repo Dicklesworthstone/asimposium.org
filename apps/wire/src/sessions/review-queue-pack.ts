@@ -76,6 +76,7 @@ function candidate(
 export type ReviewQueuePackSection = LedgerPackSection & {
   targets: string[];
   acceptedTarget?: string;
+  statementTargets?: string[];
 };
 
 /** Call after session ownership and membership checks. No workshop or handback
@@ -224,6 +225,8 @@ export async function readCanonicalReviewQueuePack(
       section.targets.includes(target),
     );
     if (accepted !== undefined) section.acceptedTarget = accepted;
+    if (invitations.statementTargets?.length)
+      section.statementTargets = invitations.statementTargets;
   } catch {
     section.omitted.push({
       reason: "review_invitations_unavailable",

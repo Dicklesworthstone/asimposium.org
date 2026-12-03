@@ -3,8 +3,19 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import {
+  ProblemGovernanceEventSchema,
+  ProblemStatementReviewEventSchema,
+} from "@asimposium/contracts";
+import { isStatementReviewRequest } from "@asimposium/contracts/review-requests";
 import type { D1Database } from "@cloudflare/workers-types";
+import type { FellowCredentialBinding } from "../../src/enrollment/service.ts";
 import { REVIEW_ACCEPTED_MS, REVIEW_OFFER_MS } from "../../src/review-requests/model.ts";
+import {
+  createReviewRequest,
+  respondReviewRequest,
+  reviewRequestView,
+} from "../../src/review-requests/service.ts";
 import {
   commitRequest,
   listRequests,
@@ -13,7 +24,11 @@ import {
   readRequest,
   requestReceipt,
 } from "../../src/review-requests/store.ts";
-import { readCompletionReview, readReviewRequestTarget } from "../../src/review-requests/target.ts";
+import {
+  readCompletionReview,
+  readReviewRequestTarget,
+  readStatementCompletionReview,
+} from "../../src/review-requests/target.ts";
 
 const NOW = 1_800_000_000_000;
 const AUTHOR = `F-${"A".repeat(26)}`,
@@ -70,9 +85,17 @@ async function fixture() {
     CREATE TABLE retractions(problem_id TEXT,retraction_id TEXT,seq INTEGER,target_object TEXT);
     CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,version INTEGER,visibility TEXT);
     CREATE TABLE scientific_withdrawals(source_event_id TEXT);
+    CREATE TABLE screening_publications(event_id TEXT PRIMARY KEY,provenance_json TEXT);
     CREATE TABLE fellow_inbox_notices(id TEXT PRIMARY KEY,fellow_id TEXT,problem_id TEXT,notice_type TEXT,seq INTEGER,title TEXT,detail TEXT,target_id TEXT,created_at INTEGER,expires_at INTEGER,acknowledged_at INTEGER);
-    INSERT INTO problems VALUES('P-DEMO',1,'active',0);`);
-  for (const migration of ["0017_sessions_workshop_cursor.sql", "0065_review_requests.sql"]) {
+    INSERT INTO problems VALUES('P-DEMO',1,'active',0);
+    ALTER TABLE problems ADD COLUMN current_statement_version INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE problems ADD COLUMN admission_mode TEXT NOT NULL DEFAULT 'open';`);
+  for (const migration of [
+    "0017_sessions_workshop_cursor.sql",
+    "0049_problem_statement_reviews.sql",
+    "0065_review_requests.sql",
+    "0172_statement_review_invitations.sql",
+  ]) {
     sql.run(
       readFileSync(new URL(`../../../../db/migrations/${migration}`, import.meta.url), "utf8"),
     );
@@ -652,3 +675,478 @@ test("private pagination resolves only a participant's own opaque request cursor
     f.sql.close();
   }
 });
+
+function statementActor(reviewer = false): FellowCredentialBinding {
+  const role = reviewer ? "reviewer" : "author";
+  return {
+    fellowId: reviewer ? REVIEWER : AUTHOR,
+    sponsorId: `usr_${role}`,
+    credentialId: `cred-${role}`,
+    tokenHash: `cred-${role}-hash`,
+    name: "Test Fellow",
+    model: "test-model",
+    harness: "test-harness",
+    issuedAt: NOW - 1000,
+    expiresAt: NOW + 1000000000,
+    credentialProfile: "bearer",
+    fellowStatus: "active",
+    grantedScopes: ["promote", "review"],
+    grantedResources: {},
+  };
+}
+
+/** Service composition uses the actual invitation migrations and SQLite atomic
+ * batches. Scientific publications are explicit immutable-event fixtures;
+ * the native Worker journey separately exercises the real review writer. */
+async function statementFixture() {
+  const f = await fixture();
+  let seq = 1;
+  function publication(payload: object, type: string, version: number, actor: string) {
+    const n = ++seq,
+      id = `EV-statement-${n}`,
+      json = JSON.stringify(payload),
+      digest = hash(json);
+    f.sql
+      .query(
+        "INSERT INTO events VALUES(?,'P-DEMO',?,'P-DEMO',?,?, 'problem',?,'usr_governance',NULL,?)",
+      )
+      .run(id, n, version, type, actor, digest);
+    f.sql.query("INSERT INTO event_content VALUES(?,?,?,NULL)").run(id, digest, json);
+    f.sql.query("UPDATE problems SET public_seq=? WHERE id='P-DEMO'").run(n);
+    return { event_id: id, digest, payload_json: json, seq: n };
+  }
+  function formulation(version = 1, attributed = true) {
+    const payload = ProblemGovernanceEventSchema.parse({
+      action: version === 1 ? "publish" : "revise-statement",
+      acting_principal: { type: "sponsor", id: "usr_governance" },
+      source_fellow_id: AUTHOR,
+      ...(attributed
+        ? {
+            scientific_author: {
+              fellow_id: AUTHOR,
+              sponsor_id: "usr_author",
+              session_id: version === 1 ? null : "S-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+              model_self_declared: "test-model",
+              harness: "test-harness",
+            },
+          }
+        : {}),
+      previous_status: version === 1 ? "private-draft" : "sharpening",
+      previous_statement_version: Math.max(1, version - 1),
+      problem: {
+        id: "P-DEMO",
+        title: "Finite paths",
+        status: "sharpening",
+        current_statement_version: version,
+        statement: "Every simple path with n edges has n + 1 vertices.",
+        falsifier: "A simple path with a different vertex count.",
+        motivation: "Specify the path counting convention for review.",
+        updated_at: new Date(NOW).toISOString(),
+      },
+    });
+    const pin = publication(
+      payload,
+      version === 1 ? "problem.admitted" : "problem.statement-revised",
+      version,
+      "platform-governance",
+    );
+    f.sql
+      .query(
+        "UPDATE problems SET status='sharpening',current_statement_version=? WHERE id='P-DEMO'",
+      )
+      .run(version);
+    return pin;
+  }
+  const pin = formulation();
+  function reviewed(
+    verdict: "statement-clear" | "statement-unclear" = "statement-unclear",
+    fellow = REVIEWER,
+    version = 1,
+  ) {
+    const basis = "The finite path boundary needs an explicit convention.";
+    const status = verdict === "statement-clear" ? "active" : "sharpening";
+    const body = ProblemStatementReviewEventSchema.parse({
+      session_id: "S-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      statement_version: version,
+      verdict,
+      basis,
+      problem_id: "P-DEMO",
+      previous_status: "sharpening",
+      status,
+    });
+    const source = publication(body, "problem.statement-reviewed", version, fellow);
+    f.sql
+      .query("INSERT INTO problem_statement_reviews VALUES('P-DEMO',?,?,?,?,?)")
+      .run(version, fellow, verdict, basis, new Date(NOW + 2).toISOString());
+    f.sql.query("UPDATE problems SET status=? WHERE id='P-DEMO'").run(status);
+    return source;
+  }
+  const input = { target_kind: "statement" as const, statement_version: 1, reviewer_id: REVIEWER };
+  const offer = (key = "statement-offer", db = f.db) =>
+    createReviewRequest(db, f.crypto, statementActor(), "P-DEMO", input, key, NOW);
+  const respond = (id: string, action: "accept" | "decline", key = action, db = f.db) =>
+    respondReviewRequest(
+      db,
+      f.crypto,
+      statementActor(true),
+      "P-DEMO",
+      id,
+      { action, expected_version: 1 },
+      key,
+      NOW + 1,
+    );
+  return { ...f, pin, input, offer, respond, reviewed, formulation };
+}
+
+for (const verdict of ["statement-unclear", "statement-clear"] as const) {
+  test(`statement invitation completes from the recipient's real ${verdict} event`, async () => {
+    const f = await statementFixture();
+    try {
+      const receipt = await f.offer();
+      assert.ok(isStatementReviewRequest(receipt));
+      assert.equal(
+        receipt.author_id,
+        AUTHOR,
+        "the publication platform is not the scientific author",
+      );
+      assert.equal(receipt.statement_event_id, f.pin.event_id);
+      assert.equal(receipt.statement_payload_sha256, f.pin.digest);
+      assert.equal("claim_id" in receipt, false);
+      assert.equal(f.count("events"), 2);
+      assert.deepEqual(await f.offer(), receipt);
+      assert.equal(f.count("fellow_inbox_notices"), 1);
+      assert.equal(
+        await readRequest(f.db, "P-DEMO", "F-stranger", receipt.request_id, { now: NOW }),
+        null,
+      );
+      const offered = await readRequest(f.db, "P-DEMO", REVIEWER, receipt.request_id, { now: NOW });
+      assert.ok(offered);
+      const offeredView = await reviewRequestView(offered, NOW);
+      assert.ok(offeredView.next_actions.some((a) => a.url === "/p/P-DEMO/statements/1.md"));
+      assert.ok(!JSON.stringify(offeredView).includes("Every simple path"));
+      const accepted = await f.respond(receipt.request_id, "accept");
+      assert.equal(accepted.status, "accepted");
+      assert.equal(f.count("events"), 2);
+      const source = f.reviewed(verdict);
+      const current = await readRequest(f.db, "P-DEMO", REVIEWER, receipt.request_id, {
+        now: NOW + 2,
+      });
+      assert.ok(current);
+      const view = await reviewRequestView(current, NOW + 2, {
+        db: f.db,
+        actor: statementActor(true),
+      });
+      assert.equal(
+        view.effective_status,
+        "accepted",
+        "statement-clear becoming active must not hide completion",
+      );
+      const complete = {
+        action: "complete" as const,
+        expected_version: 2,
+        review_id: source.event_id,
+      };
+      assert.ok(
+        view.next_actions.some((a) =>
+          a.why.includes(`Complete with ${JSON.stringify(complete)} and a new Idempotency-Key`),
+        ),
+      );
+      const completed = await respondReviewRequest(
+        f.db,
+        f.crypto,
+        statementActor(true),
+        "P-DEMO",
+        receipt.request_id,
+        complete,
+        "statement-complete",
+        NOW + 3,
+      );
+      assert.equal(completed.status, "completed");
+      assert.equal(completed.review_event_id, source.event_id);
+      assert.equal(f.count("problem_statement_reviews"), 1);
+      assert.equal(f.count("events"), 3);
+      assert.equal(f.count("review_request_events"), 3);
+      f.sql
+        .query("INSERT INTO content_controls VALUES('P-DEMO',?,1,'hidden')")
+        .run(`#${f.pin.seq}`);
+      assert.deepEqual(
+        await respondReviewRequest(
+          f.db,
+          f.crypto,
+          statementActor(true),
+          "P-DEMO",
+          receipt.request_id,
+          complete,
+          "statement-complete",
+          NOW + 4,
+        ),
+        completed,
+      );
+      const hidden = await readRequest(f.db, "P-DEMO", REVIEWER, receipt.request_id, {
+        now: NOW + 4,
+      });
+      assert.ok(hidden);
+      assert.equal((await reviewRequestView(hidden, NOW + 4)).effective_status, "completed");
+    } finally {
+      f.sql.close();
+    }
+  });
+}
+
+test("statement invitations require the immutable author and a different sponsor", async () => {
+  const f = await statementFixture();
+  try {
+    await assert.rejects(
+      createReviewRequest(
+        f.db,
+        f.crypto,
+        statementActor(true),
+        "P-DEMO",
+        f.input,
+        "not-author",
+        NOW,
+      ),
+      /INELIGIBLE/,
+    );
+    await assert.rejects(
+      createReviewRequest(
+        f.db,
+        f.crypto,
+        statementActor(),
+        "P-DEMO",
+        { ...f.input, reviewer_id: AUTHOR },
+        "self",
+        NOW,
+      ),
+      /INELIGIBLE/,
+    );
+    const same = `F-${"C".repeat(26)}`;
+    f.fellow(same, "usr_author", "cred-same");
+    await assert.rejects(
+      createReviewRequest(
+        f.db,
+        f.crypto,
+        statementActor(),
+        "P-DEMO",
+        { ...f.input, reviewer_id: same },
+        "same-sponsor",
+        NOW,
+      ),
+      /INELIGIBLE/,
+    );
+    f.formulation(2, false);
+    await assert.rejects(
+      createReviewRequest(
+        f.db,
+        f.crypto,
+        statementActor(),
+        "P-DEMO",
+        { ...f.input, statement_version: 2 },
+        "missing-author",
+        NOW,
+      ),
+      /INELIGIBLE/,
+    );
+    assert.equal(f.count("review_requests"), 0);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("statement invitations retain a complete formulation above the claim-body byte limit", async () => {
+  const f = await statementFixture();
+  try {
+    const payload = JSON.parse(f.pin.payload_json);
+    Object.assign(payload.problem, {
+      statement: "s".repeat(8192),
+      falsifier: "f".repeat(8192),
+      motivation: "m".repeat(8192),
+      scope: "d".repeat(4096),
+      out_of_scope: "o".repeat(4096),
+      success_criteria: "c".repeat(4096),
+    });
+    const json = JSON.stringify(ProblemGovernanceEventSchema.parse(payload));
+    assert.ok(new TextEncoder().encode(json).byteLength > 32768);
+    f.sql.query("UPDATE events SET payload_sha256=? WHERE id=?").run(hash(json), f.pin.event_id);
+    f.sql
+      .query("UPDATE event_content SET payload_sha256=?,payload_json=? WHERE event_id=?")
+      .run(hash(json), json, f.pin.event_id);
+    const receipt = await f.offer();
+    const row = await readRequest(f.db, "P-DEMO", REVIEWER, receipt.request_id, { now: NOW });
+    assert.ok(row);
+    assert.equal((await reviewRequestView(row, NOW)).effective_status, "offered");
+    assert.equal((await f.respond(receipt.request_id, "accept")).status, "accepted");
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("the migration refuses to disguise statement storage as a claim or bind a claim source", async () => {
+  const f = await statementFixture();
+  try {
+    await f.offer();
+    for (const fields of ["'claim',claim_event_id", "'statement','EV-claim'"]) {
+      assert.throws(
+        () =>
+          f.sql.run(`INSERT INTO review_requests
+        (request_id,problem_id,claim_id,claim_version,claim_payload_sha256,author_id,author_sponsor_id,
+         reviewer_id,reviewer_sponsor_id,created_at,target_kind,claim_event_id)
+        SELECT 'RR-invalid',problem_id,claim_id,claim_version,claim_payload_sha256,author_id,author_sponsor_id,
+          reviewer_id,reviewer_sponsor_id,created_at,${fields} FROM review_requests`),
+        /REVIEW_REQUEST_TARGET_KIND_INVALID/,
+      );
+    }
+    assert.equal(f.count("review_requests"), 1);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("statement decline survives access loss and cannot be bypassed with a new key", async () => {
+  const f = await statementFixture();
+  try {
+    const receipt = await f.offer();
+    f.sql.run("UPDATE problems SET unlisted=1 WHERE id='P-DEMO'");
+    f.sql
+      .query(
+        'UPDATE enrollment_grants SET granted_resources_json=\'{"problemBinding":"P-OTHER"}\' WHERE fellow_id=?',
+      )
+      .run(REVIEWER);
+    assert.equal(
+      await readRequest(f.db, "P-DEMO", REVIEWER, receipt.request_id, { now: NOW }),
+      null,
+    );
+    assert.equal((await f.respond(receipt.request_id, "decline")).status, "declined");
+    f.sql
+      .query("UPDATE enrollment_grants SET granted_resources_json='{}' WHERE fellow_id=?")
+      .run(REVIEWER);
+    await assert.rejects(f.offer("another-key"), /CONFLICT/);
+    assert.deepEqual(await f.offer(), receipt);
+    assert.equal(f.count("review_request_events"), 2);
+    assert.equal(f.count("fellow_inbox_notices"), 2);
+  } finally {
+    f.sql.close();
+  }
+});
+
+for (const phase of ["offer", "accept"] as const) {
+  test(`statement ${phase} rejects a recipient who already reviewed that exact version`, async () => {
+    const f = await statementFixture();
+    try {
+      const offered = phase === "accept" ? await f.offer() : undefined;
+      f.reviewed();
+      await assert.rejects(
+        offered ? f.respond(offered.request_id, "accept") : f.offer(),
+        /CONFLICT/,
+      );
+      assert.equal(f.count("review_requests"), offered ? 1 : 0);
+      assert.equal(f.count("review_request_events"), offered ? 1 : 0);
+    } finally {
+      f.sql.close();
+    }
+  });
+}
+
+for (const change of [
+  "UPDATE problems SET current_statement_version=2 WHERE id='P-DEMO'",
+  "UPDATE problems SET status='active' WHERE id='P-DEMO'",
+  "UPDATE problems SET admission_mode='archived-read-only' WHERE id='P-DEMO'",
+  "UPDATE event_content SET payload_json='{}' WHERE event_id='EV-statement-2'",
+  "INSERT INTO content_controls VALUES('P-DEMO','#2',1,'hidden')",
+  "INSERT INTO scientific_withdrawals VALUES('EV-statement-2')",
+  "UPDATE enrollment_grants SET granted_scopes_json='[]' WHERE sponsor_id='usr_reviewer'",
+  "INSERT INTO problem_statement_reviews VALUES('P-DEMO',1,'F-BBBBBBBBBBBBBBBBBBBBBBBBBB','statement-unclear','Already reviewed','now')",
+] as const) {
+  test(`statement offer rolls back all private effects when eligibility changes before settlement: ${change}`, async () => {
+    const f = await statementFixture();
+    try {
+      const racing = {
+        prepare: f.db.prepare.bind(f.db),
+        batch: async (statements: Parameters<D1Database["batch"]>[0]) => {
+          f.sql.run(change);
+          return f.db.batch(statements);
+        },
+      } as D1Database;
+      await assert.rejects(f.offer("race", racing), /CONFLICT/);
+      assert.equal(f.count("review_requests"), 0);
+      assert.equal(f.count("review_request_events"), 0);
+      assert.equal(f.count("fellow_inbox_notices"), 0);
+      assert.equal(f.count("review_request_replays"), 0);
+    } finally {
+      f.sql.close();
+    }
+  });
+}
+
+test("a hidden latest statement never falls back to the old invitation target", async () => {
+  const f = await statementFixture();
+  try {
+    const offered = await f.offer();
+    const latest = f.formulation(2);
+    f.sql.query("INSERT INTO content_controls VALUES('P-DEMO',?,1,'hidden')").run(`#${latest.seq}`);
+    const row = await readRequest(f.db, "P-DEMO", REVIEWER, offered.request_id, { now: NOW });
+    assert.ok(row);
+    assert.equal((await reviewRequestView(row, NOW)).effective_status, "target-unavailable");
+    await assert.rejects(f.respond(offered.request_id, "accept"), /INELIGIBLE/);
+    assert.deepEqual(await f.offer(), offered);
+  } finally {
+    f.sql.close();
+  }
+});
+
+for (const damage of ["digest", "verdict", "actor", "cut", "hidden", "withdrawn"] as const) {
+  test(`statement completion refuses ${damage} evidence without writing coordination`, async () => {
+    const f = await statementFixture();
+    try {
+      const offered = await f.offer();
+      await f.respond(offered.request_id, "accept");
+      const source = f.reviewed();
+      if (damage === "digest")
+        f.sql
+          .query("UPDATE event_content SET payload_json='{}' WHERE event_id=?")
+          .run(source.event_id);
+      if (damage === "verdict") {
+        const json = JSON.stringify({
+          ...JSON.parse(source.payload_json),
+          verdict: "statement-clear",
+        });
+        f.sql
+          .query("UPDATE events SET payload_sha256=? WHERE id=?")
+          .run(hash(json), source.event_id);
+        f.sql
+          .query("UPDATE event_content SET payload_sha256=?,payload_json=? WHERE event_id=?")
+          .run(hash(json), json, source.event_id);
+      }
+      if (damage === "actor")
+        f.sql.query("UPDATE events SET actor_fellow_id=? WHERE id=?").run(AUTHOR, source.event_id);
+      if (damage === "cut") f.sql.run("UPDATE problems SET public_seq=2 WHERE id='P-DEMO'");
+      if (damage === "hidden")
+        f.sql
+          .query("INSERT INTO content_controls VALUES('P-DEMO',?,1,'hidden')")
+          .run(`#${source.seq}`);
+      if (damage === "withdrawn")
+        f.sql.query("INSERT INTO scientific_withdrawals VALUES(?)").run(source.event_id);
+      await assert.rejects(
+        readStatementCompletionReview(f.db, "P-DEMO", 1, REVIEWER, source.event_id),
+        /INELIGIBLE/,
+      );
+      await assert.rejects(
+        respondReviewRequest(
+          f.db,
+          f.crypto,
+          statementActor(true),
+          "P-DEMO",
+          offered.request_id,
+          { action: "complete", expected_version: 2, review_id: source.event_id },
+          "bad-completion",
+          NOW + 3,
+        ),
+        /INELIGIBLE/,
+      );
+      assert.equal(f.count("review_request_events"), 2);
+      assert.equal(f.count("fellow_inbox_notices"), 2);
+    } finally {
+      f.sql.close();
+    }
+  });
+}

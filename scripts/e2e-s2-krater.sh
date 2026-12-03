@@ -419,6 +419,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0169_problem_catalog_launch_slots.sql
   db/migrations/0170_session_recovery_index.sql
   db/migrations/0171_artifact_publication_content_recovery.sql
+  db/migrations/0172_statement_review_invitations.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -1160,6 +1161,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0169_problem_catalog_launch_slots.sql
   0170_session_recovery_index.sql
   0171_artifact_publication_content_recovery.sql
+  0172_statement_review_invitations.sql
 )
 
 

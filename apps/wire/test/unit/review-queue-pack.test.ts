@@ -253,6 +253,26 @@ test("personal review navigation resumes eligible accepted work without changing
   }
 });
 
+test("statement invitation navigation remains separate from canonical claim targets", async () => {
+  const f = fixture();
+  try {
+    f.claim(1);
+    const pack = await f.read(1, {
+      invitations: async () => ({
+        ...invitation(),
+        statementTargets: ["S@2"],
+        acceptedTargets: ["S@2"],
+      }),
+    });
+    assert.deepEqual(pack.targets, ["C-1@1"]);
+    assert.deepEqual(pack.statementTargets, ["S@2"]);
+    assert.equal(pack.acceptedTarget, undefined);
+    assert.equal(pack.candidates.filter((item) => item.kind === "review-candidate").length, 1);
+  } finally {
+    f.sql.close();
+  }
+});
+
 test("pack uses canonical dependency consequence ahead of raw oldest-first order", async () => {
   const f = fixture();
   try {

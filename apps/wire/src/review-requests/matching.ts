@@ -120,6 +120,7 @@ export async function selectReviewMatch(
   now: number,
   dependencies: ReviewMatchDependencies,
 ): Promise<ReviewMatch | null> {
+  if (target.target_kind === "statement") throw new ReviewRequestError("INELIGIBLE");
   if (
     !exact(/^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/, problem) ||
     !Number.isSafeInteger(target.cursor) ||

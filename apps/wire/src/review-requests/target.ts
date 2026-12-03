@@ -1,9 +1,14 @@
+import { ProblemStatementReviewEventSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { readPublishedProblemFormulations } from "../ledger/problem-formulation-read.ts";
 import { ReviewRequestError } from "./model.ts";
 import { type ContentPin, hashText } from "./store.ts";
 
 export interface ReviewRequestTarget {
+  /** Internal storage identity remains in claim_* columns; public statement
+   * receipts expose only their explicit statement fields. */
+  target_kind?: "statement";
   cursor: number;
   unlisted: boolean;
   claim_id: string;
@@ -11,6 +16,96 @@ export interface ReviewRequestTarget {
   author_id: string;
   author_sponsor_id: string;
   pin: ContentPin;
+}
+
+export async function readStatementReviewRequestTarget(
+  db: D1Database,
+  problem: string,
+  version: number,
+  pending = true,
+): Promise<ReviewRequestTarget> {
+  const row = await db
+    .prepare(`SELECT public_seq AS cursor, unlisted,
+    current_statement_version AS version, status, admission_mode FROM problems
+    WHERE id = ? AND status <> 'private-draft'`)
+    .bind(problem)
+    .first<{
+      cursor: number;
+      unlisted: number;
+      version: number;
+      status: string;
+      admission_mode: string;
+    }>();
+  if (
+    !row ||
+    row.version !== version ||
+    (pending && (row.status !== "sharpening" || row.admission_mode === "archived-read-only")) ||
+    !Number.isSafeInteger(row.cursor) ||
+    row.cursor < 1 ||
+    ![0, 1].includes(row.unlisted)
+  )
+    throw new ReviewRequestError("INELIGIBLE");
+  const formulation = (
+    await readPublishedProblemFormulations(db, [{ problem_id: problem, through: row.cursor }])
+  ).get(problem);
+  if (
+    !formulation ||
+    formulation.problem.current_statement_version !== version ||
+    !formulation.source_sponsor_id ||
+    formulation.scientific_author?.fellow_id !== formulation.source_fellow_id
+  )
+    throw new ReviewRequestError("INELIGIBLE");
+  return {
+    target_kind: "statement",
+    cursor: row.cursor,
+    unlisted: row.unlisted === 1,
+    claim_id: problem,
+    claim_version: version,
+    author_id: formulation.source_fellow_id,
+    author_sponsor_id: formulation.source_sponsor_id,
+    pin: {
+      event_id: formulation.publication.event_id,
+      digest: formulation.publication.payload_sha256,
+      payload_json: formulation.source_payload_json,
+    },
+  };
+}
+
+export async function readStatementCompletionReview(
+  db: D1Database,
+  problem: string,
+  version: number,
+  reviewer: string,
+  reviewId?: string,
+): Promise<ContentPin & { review_id: string; seq: number }> {
+  const result = await db
+    .prepare(`SELECT e.id AS review_id, e.seq, e.id AS event_id,
+    e.payload_sha256 AS digest, c.payload_json, r.verdict, r.basis
+    FROM problem_statement_reviews r JOIN events e ON e.problem_id = r.problem_id
+      AND e.object_id = r.problem_id AND e.object_version = r.version
+      AND e.object_kind = 'problem' AND e.type = 'problem.statement-reviewed'
+      AND e.actor_fellow_id = r.reviewer_fellow_id
+    JOIN problems p ON p.id = e.problem_id AND e.seq <= p.public_seq AND p.status <> 'private-draft'
+    JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256 AND c.redacted_at IS NULL
+    WHERE r.problem_id = ? AND r.version = ? AND r.reviewer_fellow_id = ?
+      AND NOT ${eventContentHiddenSql("e")}
+      AND length(CAST(c.payload_json AS BLOB)) <= 32768
+      AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals w WHERE w.source_event_id = e.id)
+      ${reviewId === undefined ? "ORDER BY e.seq DESC LIMIT 1" : "AND e.id = ? LIMIT 2"}`)
+    .bind(problem, version, reviewer, ...(reviewId === undefined ? [] : [reviewId]))
+    .all<ContentPin & { review_id: string; seq: number; verdict: string; basis: string }>();
+  const row = result.results[0];
+  if (result.results.length !== 1 || !row) throw new ReviewRequestError("INELIGIBLE");
+  const parsed = ProblemStatementReviewEventSchema.safeParse(await verifiedPayload(row));
+  if (
+    !parsed.success ||
+    parsed.data.problem_id !== problem ||
+    parsed.data.statement_version !== version ||
+    parsed.data.verdict !== row.verdict ||
+    parsed.data.basis !== row.basis
+  )
+    throw new ReviewRequestError("INELIGIBLE");
+  return row;
 }
 export const REVIEW_REQUEST_TARGET_SQL = `SELECT p.public_seq AS cursor, p.unlisted, e.object_id AS claim_id,
   e.object_version AS claim_version, origin.actor_fellow_id AS author_id,

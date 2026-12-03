@@ -1,7 +1,12 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0171_artifact_publication_content_recovery.sql`.
+schema through `0172_statement_review_invitations.sql`.
+
+Migration `0172_statement_review_invitations.sql` extends private review
+invitations to exact statement versions. Existing claim receipts and invitation
+history remain intact. The transition guard binds completion to the recipient's
+actual statement review event; accepting an invitation grants no review authority.
 
 Migration `0171_artifact_publication_content_recovery.sql` permits bounded
 recovery of an unreleased artifact publication after the original private bytes

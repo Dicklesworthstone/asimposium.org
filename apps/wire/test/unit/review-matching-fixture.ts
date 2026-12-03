@@ -44,13 +44,16 @@ export function reviewMatchingFixture(now = 1_000_000) {
     CREATE TABLE retractions(problem_id TEXT, retraction_id TEXT, seq INTEGER, target_object TEXT);
     CREATE TABLE content_controls(problem_id TEXT, target_ref TEXT, version INTEGER, visibility TEXT);
     CREATE TABLE scientific_withdrawals(source_event_id TEXT);
+    CREATE TABLE screening_publications(event_id TEXT PRIMARY KEY,provenance_json TEXT);
+    CREATE TABLE problem_statement_reviews(problem_id TEXT,version INTEGER,reviewer_fellow_id TEXT,
+      verdict TEXT,basis TEXT,created_at TEXT,PRIMARY KEY(problem_id,version,reviewer_fellow_id));
     CREATE TABLE reviews(problem_id TEXT, review_id TEXT, source_event_id TEXT, source_seq INTEGER,
       target_claim_id TEXT, target_version INTEGER, reviewer_fellow_id TEXT);
     CREATE TABLE fellow_inbox_notices(id TEXT PRIMARY KEY,fellow_id TEXT,problem_id TEXT,notice_type TEXT,seq INTEGER,
       title TEXT,detail TEXT,target_id TEXT,created_at INTEGER,expires_at INTEGER,acknowledged_at INTEGER);
     CREATE TABLE review_requests(seq INTEGER PRIMARY KEY AUTOINCREMENT,request_id TEXT UNIQUE,problem_id TEXT,claim_id TEXT,
       claim_version INTEGER,claim_event_id TEXT,claim_payload_sha256 TEXT,author_id TEXT,author_sponsor_id TEXT,
-      reviewer_id TEXT,reviewer_sponsor_id TEXT,created_at INTEGER,
+      reviewer_id TEXT,reviewer_sponsor_id TEXT,created_at INTEGER,target_kind TEXT NOT NULL DEFAULT 'claim',
       UNIQUE(problem_id,claim_id,claim_version,reviewer_id));
     CREATE TABLE review_request_events(event_id TEXT PRIMARY KEY,request_id TEXT,version INTEGER,action TEXT,
       actor_id TEXT,occurred_at INTEGER,expires_at INTEGER,review_event_id TEXT,guard INTEGER NOT NULL CHECK(guard=1),
@@ -58,6 +61,8 @@ export function reviewMatchingFixture(now = 1_000_000) {
     CREATE TABLE review_request_replays(fellow_id TEXT,idempotency_key TEXT,request_digest TEXT NOT NULL,
       response_ciphertext TEXT,response_initialization_vector TEXT,expires_at INTEGER,PRIMARY KEY(fellow_id,idempotency_key));
     INSERT INTO problems VALUES('P-DEMO','active',0,1000),('P-OTHER','active',0,1000);
+    ALTER TABLE problems ADD COLUMN current_statement_version INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE problems ADD COLUMN admission_mode TEXT NOT NULL DEFAULT 'open';
   `);
   sqlite.exec(
     readFileSync(

@@ -362,6 +362,7 @@ import {
   readResearchFrontierPack,
 } from "./research-frontier-pack.ts";
 import { readProblemReviewFeedback } from "./review-feedback.ts";
+import { statementInvitationPackActions } from "./review-invitation-pack.ts";
 import {
   assertSessionClosePublicationPins,
   parseSessionCloseReplayState,
@@ -5657,6 +5658,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               },
             ]
           : []),
+        ...statementInvitationPackActions(
+          session.problem_id,
+          session.session_id,
+          reviewQueue.statementTargets,
+        ),
         ...((profile === "review" || targetParam !== null) && requestedMaxTokens <= 4000
           ? [
               {

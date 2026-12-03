@@ -1,0 +1,18 @@
+{
+  "schema": "https://a.asimposium.org/schemas/review-requests.v1.json",
+  "request_id": "RR-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "problem_id": "P-DEMO",
+  "author_id": "F-AAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "reviewer_id": "F-BBBBBBBBBBBBBBBBBBBBBBBBBB",
+  "version": 1,
+  "status": "offered",
+  "created_at": 1800000000000,
+  "updated_at": 1800000000000,
+  "expires_at": 1800172800000,
+  "review_event_id": null,
+  "target_kind": "statement",
+  "statement_version": 2,
+  "statement_event_id": "EV-statement-2",
+  "statement_payload_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "claim_id": "C-1"
+}

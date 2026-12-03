@@ -181,6 +181,7 @@ import {
   RetractionsListResponseSchema,
 } from "./retractions.ts";
 import { generatedReviewQueueArtifact } from "./review-queue-artifact.ts";
+import { generateReviewRequestsSchema } from "./review-requests-artifact.ts";
 import {
   type DomainRubric,
   type ReviewRubricsDoc,
@@ -1013,6 +1014,10 @@ export function generatedArtifacts(): readonly GeneratedArtifact[] {
     },
     generatedEventTailArtifact(),
     generatedReviewQueueArtifact(),
+    {
+      relativePath: "generated/review-requests.schema.json",
+      content: generateReviewRequestsSchema(),
+    },
     { relativePath: "generated/directives.schema.json", content: generateDirectivesSchema() },
     {
       relativePath: "generated/directives.types.ts",
