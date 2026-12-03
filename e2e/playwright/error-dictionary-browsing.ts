@@ -70,8 +70,14 @@ export async function errorDictionaryBrowsing({
   const dictionary = ErrorDictionaryResponseSchema.parse(await json.json());
   assert.equal(
     dictionary.errors.length,
+    237,
+    "canonical236 including part repair, plus the existing public policy-denial contract",
+  );
+  assert.ok(dictionary.errors.some((entry) => entry.code === "ARTIFACT_PARTS_MISSING"));
+  assert.equal(
+    dictionary.errors.filter((entry) => entry.code !== "ARTIFACT_PARTS_MISSING").length,
     236,
-    "canonical235 plus the existing public policy-denial contract",
+    "all previously registered codes remain alongside the new part-repair refusal",
   );
   assert.deepEqual(dictionary, ERROR_DICTIONARY);
   const capabilities = await read("/capabilities");
@@ -83,7 +89,7 @@ export async function errorDictionaryBrowsing({
   assert.equal(schema.status, 200);
   assert.equal((await schema.json()).$id, ERROR_DICTIONARY_SCHEMA_ID);
   record(
-    "error dictionary: all236 registered codes and served schema agree with capabilities",
+    "error dictionary: all237 registered codes and served schema agree with capabilities",
     true,
   );
 
