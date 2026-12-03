@@ -62,6 +62,10 @@ import {
   SINGLE_TEAM_PROBLEM_NOTICE,
 } from "../../packages/contracts/src/ledger.ts";
 import { ReviewQueueResponseSchema } from "../../packages/contracts/src/review-queue.ts";
+import {
+  ReviewRequestReceiptSchema,
+  ReviewRequestViewSchema,
+} from "../../packages/contracts/src/review-requests.ts";
 import { SEARCH_LIMIT_DEFAULT, SearchResponseSchema } from "../../packages/contracts/src/search.ts";
 import {
   enrollSetupFellow,
@@ -547,6 +551,7 @@ async function seed(target) {
     fellowId: author.fellowId,
     authorToken: author.token,
     reviewerToken: reviewer.token,
+    reviewerFellowId: reviewer.fellowId,
     // A second Fellow of the same sponsor, for an individual revocation.
     spareToken: spare.token,
     // A third, offered to the reviewer's sponsor through the transfer card.
@@ -1290,6 +1295,7 @@ async function main() {
       fellowId,
       authorToken,
       reviewerToken,
+      reviewerFellowId,
       spareToken,
       transferToken,
       sessionId,
@@ -3758,6 +3764,133 @@ async function main() {
         record(
           "sponsor inbox: the foreign sponsor's refusal is not publicly cacheable",
           privateToCaches(foreignResponse?.headers() ?? {}),
+        );
+
+        // Exercise the private invitation card, rather than the separate
+        // generic review selector above. Both invitations are real Fellow
+        // writes; only the focus directive comes from the sponsor's click.
+        const requestsPath = `/v1/p/${problemId}/review-requests`;
+        const offer = async () => {
+          const result = await fellowPost(
+            target,
+            requestsPath,
+            { claim_id: claimId, claim_version: 1, reviewer_id: reviewerFellowId },
+            authorToken,
+          );
+          assert.equal(result.status, 201, "offer the exact private review invitation");
+          return ReviewRequestReceiptSchema.parse(result.body);
+        };
+        const invitationView = async (invitation) => {
+          const response = await fetch(`${target.origin}${requestsPath}/${invitation.request_id}`, {
+            headers: { "user-agent": USER_AGENT, authorization: `Bearer ${reviewerToken}` },
+          });
+          assert.equal(response.status, 200);
+          return ReviewRequestViewSchema.parse(await response.json());
+        };
+        const reviewerDirectives = async () =>
+          (await inbox(reviewerToken)).filter((item) => item.type === "sponsor_directive");
+        const invitationPage = `${agora.origin}/console/inbox/${reviewerFellowId}`;
+        const cardFor = (invitation) =>
+          foreignPage
+            .locator("li.workshop-card")
+            .filter({ hasText: invitation.request_id })
+            .filter({ hasText: "Review invitation offer." });
+        const taskButton = (card) =>
+          card.getByRole("button", { name: "Send this Fellow the review task", exact: true });
+        const cancelled = await offer();
+        const privateResponse = await foreignPage.goto(invitationPage, { waitUntil: "load" });
+        const staleCard = cardFor(cancelled);
+        await taskButton(staleCard).waitFor({ state: "visible", timeout: 20_000 });
+        record(
+          "private review task: the recipient sponsor sees a private exact-Fellow card without a selector",
+          privateResponse?.status() === 200 &&
+            privateToCaches(privateResponse.headers()) &&
+            (await staleCard.locator("select").count()) === 0 &&
+            (await staleCard.textContent()).includes(reviewerFellowId),
+        );
+        const beforeCancelClick = await reviewerDirectives();
+        const cancellation = await fellowPost(
+          target,
+          `${requestsPath}/${cancelled.request_id}/respond`,
+          { action: "cancel", expected_version: cancelled.version },
+          authorToken,
+        );
+        assert.equal(cancellation.status, 200, "cancel after the actual card rendered");
+        await taskButton(staleCard).click();
+        await staleCard
+          .getByRole("status")
+          .filter({ hasText: "This invitation changed" })
+          .waitFor();
+        record(
+          "private review task: a cancellation after rendering refuses without delivering a directive",
+          JSON.stringify(await reviewerDirectives()) === JSON.stringify(beforeCancelClick) &&
+            (await invitationView(cancelled)).effective_status === "cancelled",
+        );
+        await foreignPage.reload({ waitUntil: "load" });
+        await cardFor(cancelled).getByText("cancelled", { exact: true }).waitFor();
+        record(
+          "private review task: refreshing removes the cancelled invitation's action",
+          (await taskButton(cardFor(cancelled)).count()) === 0,
+        );
+
+        const invited = await offer();
+        await foreignPage.reload({ waitUntil: "load" });
+        const currentCard = cardFor(invited);
+        await taskButton(currentCard).waitFor({ state: "visible", timeout: 20_000 });
+        const publicLink = await currentCard
+          .getByRole("link", { name: `Read exact ${claimId}@1`, exact: true })
+          .getAttribute("href");
+        const sourceUrl = publicLink === null ? null : new URL(publicLink, agora.origin);
+        record(
+          "private review task: its exact scientific source link excludes private invitation identifiers",
+          sourceUrl !== null &&
+            sourceUrl.origin === agora.origin &&
+            decodeURIComponent(sourceUrl.pathname) === `/p/${problemId}/claims/${claimId}@1` &&
+            [...sourceUrl.searchParams.keys()].join() === "through" &&
+            /^[1-9][0-9]*$/.test(sourceUrl.searchParams.get("through") ?? "") &&
+            !sourceUrl.href.includes(invited.request_id) &&
+            !sourceUrl.href.includes(cancelled.request_id),
+        );
+        const beforeTask = await invitationView(invited);
+        const beforeDirective = await reviewerDirectives();
+        const otherInboxes = [await inbox(authorToken), await inbox(spareToken)];
+        const science = () =>
+          target.env.DB.prepare(
+            `SELECT public_seq, (SELECT COUNT(*) FROM reviews WHERE problem_id = ?) AS reviews
+           FROM problems WHERE id = ?`,
+          )
+            .bind(problemId, problemId)
+            .first();
+        const beforeScience = await science();
+        await taskButton(currentCard).click();
+        await currentCard
+          .getByRole("button", { name: "Review task delivered", exact: true })
+          .waitFor({ state: "visible", timeout: 20_000 });
+        const afterDirective = await reviewerDirectives();
+        const newDirectives = afterDirective.filter(
+          (item) => !beforeDirective.some((before) => before.id === item.id),
+        );
+        record(
+          "private review task: a real click delivers exactly one focus directive only to the invited Fellow",
+          newDirectives.length === 1 &&
+            JSON.stringify(newDirectives[0]).includes(`exact claim ${claimId}@1`) &&
+            JSON.stringify([await inbox(authorToken), await inbox(spareToken)]) ===
+              JSON.stringify(otherInboxes),
+        );
+        const unchangedInvitation = await invitationView(invited);
+        const invitationNotice = (await inbox(reviewerToken)).find(
+          (item) => item.type === "review_request" && item.target_id === invited.request_id,
+        );
+        record(
+          "private review task: delivery neither accepts nor acknowledges the invitation nor creates scientific support",
+          JSON.stringify(unchangedInvitation) === JSON.stringify(beforeTask) &&
+            unchangedInvitation.status === "offered" &&
+            unchangedInvitation.review_event_id === null &&
+            invitationNotice?.acknowledged_at === null &&
+            JSON.stringify(await science()) === JSON.stringify(beforeScience) &&
+            (await currentCard.getByRole("status").textContent()).includes(
+              "not acceptance or a completed review",
+            ),
         );
       } finally {
         await foreignSponsor.close();
