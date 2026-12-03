@@ -29,7 +29,9 @@ import {
   GLOBAL_MOVE_REFERENCES_SQL,
   loadPublicMoves,
   loadPublicProblemMoves,
+  PUBLIC_MOVE_PROBLEM_CONCURRENCY,
   PUBLIC_MOVE_REFERENCES_SQL,
+  PUBLIC_MOVE_SELECTOR_CONCURRENCY,
   type PublicMoveSelectors,
 } from "../../src/mega-commands/public-moves.ts";
 import { loadPublicRetryMove } from "../../src/mega-commands/public-retry-moves.ts";
@@ -1304,4 +1306,207 @@ test("public problem moves passes explicit public CeremonyMoveContext into back-
   expect(receivedContexts).toEqual([
     { mode: "public", now: 1_700_000_000_000, includeUnlisted: false, excludeOffScope: false },
   ]);
+});
+
+function readGate() {
+  let resolve!: () => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<void>((resolveRead, rejectRead) => {
+    resolve = resolveRead;
+    reject = rejectRead;
+  });
+  return { promise, resolve, reject };
+}
+
+// Flush ready promise continuations; held reads do not depend on elapsed time.
+const settleScheduledReads = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+test("public discovery bounds selector work across two problem pipelines and releases rejected slots", async () => {
+  const f = fixture();
+  for (const id of ["P-AAA", "P-BBB", "P-CCC"]) {
+    f.problem(id, { claim: "C-1" });
+    f.items.set(id, [f.claim(id, "C-1")]);
+  }
+  const original = { ...f.selectors };
+  const started: { problem: string; name: string }[] = [];
+  const pending = new Set<{
+    problem: string;
+    name: string;
+    gate: ReturnType<typeof readGate>;
+  }>();
+  let unblocked = false;
+  let active = 0;
+  let maximum = 0;
+  const hold = async <T>(problem: string, name: string, read: () => Promise<T>): Promise<T> => {
+    const entry = { problem, name, gate: readGate() };
+    started.push({ problem, name });
+    active++;
+    maximum = Math.max(maximum, active);
+    if (!unblocked) pending.add(entry);
+    try {
+      if (!unblocked) await entry.gate.promise;
+      return await read();
+    } finally {
+      active--;
+      pending.delete(entry);
+    }
+  };
+  const block =
+    <Args extends unknown[], T>(name: string, read: (...args: Args) => Promise<T>) =>
+    (...args: Args) =>
+      hold(String(args[1]), name, () => read(...args));
+  f.selectors.queue = (...args) => hold(args[2]!.problemId, "queue", () => original.queue(...args));
+  f.selectors.formalize = block("formalize", original.formalize);
+  f.selectors.frictions = block("frictions", original.frictions);
+  f.selectors.gaps = block("gaps", original.gaps);
+  f.selectors.conflicts = block("conflicts", original.conflicts);
+  f.selectors.hypotheses = block("hypotheses", original.hypotheses);
+  f.selectors.killOrStand = block("counterevidence", original.killOrStand);
+  f.selectors.retry = block("retry", original.retry);
+  f.selectors.synthesize = block("synthesize", original.synthesize);
+
+  const execution = loadPublicMoves(f.db, {}, { selectors: f.selectors });
+  let result: Awaited<typeof execution> | undefined;
+  try {
+    await settleScheduledReads();
+    expect(active).toBe(PUBLIC_MOVE_SELECTOR_CONCURRENCY);
+    expect(maximum).toBe(4);
+    const failed = [...pending].find((entry) => entry.name === "formalize");
+    expect(failed).toBeDefined();
+    const beforeFailure = started.length;
+    failed!.gate.reject(new Error("PRIVATE_SELECTOR_FAILURE"));
+    await settleScheduledReads();
+    expect(started.length).toBeGreaterThan(beforeFailure);
+    expect(active).toBe(4);
+
+    // Keep the first two canonical queues pending, while allowing every other
+    // started selector to finish. A third problem must not enter this request
+    // merely because the shared scheduler now has spare slots.
+    for (let turn = 0; turn < 20; turn++) {
+      for (const entry of pending)
+        if (entry.name !== "queue" || !["P-AAA", "P-BBB"].includes(entry.problem))
+          entry.gate.resolve();
+      await settleScheduledReads();
+    }
+    expect(new Set(started.map((entry) => entry.problem))).toEqual(new Set(["P-AAA", "P-BBB"]));
+    expect(PUBLIC_MOVE_PROBLEM_CONCURRENCY).toBe(2);
+    expect(maximum).toBe(4);
+  } finally {
+    unblocked = true;
+    for (const entry of pending) entry.gate.resolve();
+    result = await execution;
+  }
+  expect(active).toBe(0);
+  expect(maximum).toBe(4);
+  expect(result.discovery.scanned).toBe(3);
+  expect(
+    result.discovery.problems.every((problem) => problem.primary_move?.move === "review"),
+  ).toBe(true);
+  expect(
+    result.discovery.problems.find((problem) => problem.problem_id === "P-AAA")?.omitted,
+  ).toContainEqual({
+    reason: "selector_unavailable",
+    detail: "Load-bearing formalization inputs are temporarily unavailable.",
+  });
+  expect(JSON.stringify(result)).not.toContain("PRIVATE_SELECTOR_FAILURE");
+});
+
+test("inverted selector completion preserves exact public recommendations and omission order", async () => {
+  const f = fixture();
+  f.problem("P-DEMO", { claim: "C-1" });
+  f.event("P-DEMO", 3, "G-1", "gap", "gap.filed");
+  f.items.set("P-DEMO", [f.claim("P-DEMO", "C-1")]);
+  const gap: NextMoveCandidate = {
+    move: "close-gap",
+    why: "Inspect this published proof obligation.",
+    refs: ["P-DEMO", "G-1"],
+    contract: {
+      ...getMoveTemplate("close-gap"),
+      preparation: { problem_id: "P-DEMO", captured_cursor: 20 },
+    },
+  };
+  f.selectors.gaps = async () => ({ move: gap, degraded: false });
+  f.selectors.frictions = async () => ({ move: null, degraded: true });
+  f.selectors.conflicts = async () => {
+    throw new Error("PRIVATE_CONFLICT_DIAGNOSTIC");
+  };
+  f.selectors.killOrStand = async () => ({ move: null, degraded: true });
+  const expected = await loadPublicProblemMoves(f.db, "P-DEMO", { selectors: f.selectors });
+  expect(expected?.primary_move).not.toBeNull();
+  expect(expected?.alternatives).toHaveLength(1);
+  expect(expected?.omitted).toHaveLength(3);
+  const original = { ...f.selectors };
+  const gates = { friction: readGate(), gap: readGate(), conflict: readGate() };
+  const completed: string[] = [];
+  const delayed = async <T>(name: keyof typeof gates, read: () => Promise<T>): Promise<T> => {
+    await gates[name].promise;
+    completed.push(name);
+    return read();
+  };
+  f.selectors.frictions = (...args) => delayed("friction", () => original.frictions(...args));
+  f.selectors.gaps = (...args) => delayed("gap", () => original.gaps(...args));
+  f.selectors.conflicts = (...args) => delayed("conflict", () => original.conflicts(...args));
+  const execution = loadPublicProblemMoves(f.db, "P-DEMO", { selectors: f.selectors });
+  let actual: Awaited<typeof execution> | undefined;
+  try {
+    await settleScheduledReads();
+    for (const name of ["conflict", "gap", "friction"] as const) {
+      gates[name].resolve();
+      await settleScheduledReads();
+    }
+  } finally {
+    for (const gate of Object.values(gates)) gate.resolve();
+    actual = await execution;
+  }
+  expect(completed).toEqual(["conflict", "gap", "friction"]);
+  expect(JSON.stringify(actual)).toBe(JSON.stringify(expected));
+});
+
+test("concurrent requests share pending review pages only within their own captured selection", async () => {
+  const f = fixture();
+  f.problem("P-DEMO", { claim: "C-1" });
+  f.event("P-DEMO", 3, "C-2", "claim", "claim.created");
+  f.items.set("P-DEMO", [f.claim("P-DEMO", "C-1")]);
+  const originalQueue = f.selectors.queue;
+  const gates: ReturnType<typeof readGate>[] = [];
+  let unblocked = false;
+  let formalizationsStarted = 0;
+  const sharedPages: [ReviewQueueResponse, ReviewQueueResponse][] = [];
+  f.selectors.queue = async (...args) => {
+    const page = await originalQueue(...args);
+    const gate = readGate();
+    gates.push(gate);
+    if (!unblocked) await gate.promise;
+    return page;
+  };
+  f.selectors.formalize = async (db, id, cursor, source) => {
+    if (!source) throw new Error("Expected the canonical page reader");
+    formalizationsStarted++;
+    sharedPages.push(await Promise.all([source.load(db, id, cursor), source.load(db, id, cursor)]));
+    return { move: null, degraded: false };
+  };
+  const executions: ReturnType<typeof loadPublicProblemMoves>[] = [];
+  let faces: Awaited<ReturnType<typeof loadPublicProblemMoves>>[] = [];
+  try {
+    executions.push(loadPublicProblemMoves(f.db, "P-DEMO", { selectors: f.selectors }));
+    await settleScheduledReads();
+    expect(formalizationsStarted).toBe(1);
+    expect(f.calls).toHaveLength(1);
+    expect(gates).toHaveLength(1);
+    f.items.set("P-DEMO", [f.claim("P-DEMO", "C-2")]);
+    executions.push(loadPublicProblemMoves(f.db, "P-DEMO", { selectors: f.selectors }));
+    await settleScheduledReads();
+    expect(formalizationsStarted).toBe(2);
+    expect(f.calls).toHaveLength(2);
+    expect(gates).toHaveLength(2);
+  } finally {
+    unblocked = true;
+    for (const gate of gates) gate.resolve();
+    faces = await Promise.all(executions);
+  }
+  expect(faces[0]?.primary_move?.refs).toEqual(["P-DEMO", "C-1@1"]);
+  expect(faces[1]?.primary_move?.refs).toEqual(["P-DEMO", "C-2@1"]);
+  expect(sharedPages).toHaveLength(2);
+  for (const pair of sharedPages) expect(pair[0]).toBe(pair[1]);
+  expect(f.calls).toHaveLength(2);
 });
