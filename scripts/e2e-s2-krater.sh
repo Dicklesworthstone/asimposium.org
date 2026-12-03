@@ -570,6 +570,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/auth/refusal.ts
   apps/wire/src/enrollment/capsule.ts
   apps/wire/src/enrollment/d1-store.ts
+  apps/wire/src/enrollment/protocol-ack.ts
   apps/wire/src/enrollment/router.ts
   apps/wire/src/enrollment/service.ts
   apps/wire/src/http/envelope.ts

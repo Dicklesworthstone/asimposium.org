@@ -154,10 +154,7 @@ import {
   rebindCapsuleMarkdown,
   rebindCapsuleProjection,
 } from "./capsule.ts";
-import {
-  ProtocolAckAuthorityChangedError,
-  recordProtocolAcknowledgment,
-} from "./protocol-ack.ts";
+import { ProtocolAckAuthorityChangedError, recordProtocolAcknowledgment } from "./protocol-ack.ts";
 import {
   EnrollmentError,
   type EnrollmentErrorCode,

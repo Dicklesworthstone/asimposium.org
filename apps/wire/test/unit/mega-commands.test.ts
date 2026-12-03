@@ -1185,9 +1185,9 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
       { ...binding, grantedResources: { eventBudget: 1 } },
       { ...binding, expiresAt: binding.expiresAt - 1 },
     ]) {
-      await expect(recordProtocolAcknowledgment(db, stale, digest, timestamp)).rejects.toBeInstanceOf(
-        ProtocolAckAuthorityChangedError,
-      );
+      await expect(
+        recordProtocolAcknowledgment(db, stale, digest, timestamp),
+      ).rejects.toBeInstanceOf(ProtocolAckAuthorityChangedError);
       expect((await db.prepare("SELECT * FROM fellow_protocol_acks").all()).results).toEqual([]);
     }
     // The actual canonical binding remains usable; the source itself is healthy.
