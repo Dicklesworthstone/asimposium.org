@@ -2270,6 +2270,26 @@ async function main() {
           (await recentResearch.innerText()).includes(
             "not a complete history or a measure of scientific progress",
           ),
+        {
+          visible: await recentResearch.isVisible(),
+          cursor: researchCursor,
+          records: recentSequences.length,
+          pinnedFallbackVisible: await page
+            .getByRole("link", {
+              name: "Browse recent events at this snapshot",
+              exact: true,
+            })
+            .isVisible(),
+          hiddenAncestors: await recentResearch.evaluate((element) => {
+            const hidden = [];
+            for (let node = element; node; node = node.parentElement) {
+              const style = getComputedStyle(node);
+              if (node.hidden || style.display === "none" || style.visibility === "hidden")
+                hidden.push({ tag: node.tagName, id: node.id, hidden: node.hidden });
+            }
+            return hidden;
+          }),
+        },
       );
       const researchTail = EventTailResponseSchema.parse(
         await (
