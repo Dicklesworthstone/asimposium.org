@@ -1628,9 +1628,10 @@ export const PLANTS = [
     bead: "1rtq",
     file: "apps/wire/src/discovery/review-queue-sql.ts",
     // /reviews quotes a hidden problem's claims while still filtering hidden claims.
-    find: '  AND NOT ${eventContentHiddenSql("h")}\n  AND NOT ${eventContentHiddenSql("a")}\nLIMIT 1`;',
+    // Leave the area-scoped interpolation and LIMIT unchanged after these guards.
+    find: '  AND NOT ${eventContentHiddenSql("h")}\n  AND NOT ${eventContentHiddenSql("a")}',
     replace:
-      "  AND NOT EXISTS (SELECT 1 FROM content_controls c WHERE c.problem_id = p.id AND c.target_ref = h.object_id AND c.visibility = 'hidden' AND c.version = (SELECT MAX(v.version) FROM content_controls v WHERE v.problem_id = c.problem_id AND v.target_ref = c.target_ref))\nLIMIT 1`;",
+      "  AND NOT EXISTS (SELECT 1 FROM content_controls c WHERE c.problem_id = p.id AND c.target_ref = h.object_id AND c.visibility = 'hidden' AND c.version = (SELECT MAX(v.version) FROM content_controls v WHERE v.problem_id = c.problem_id AND v.target_ref = c.target_ref))",
     command: LANE("content-hide-sweep"),
   },
   {
@@ -1638,9 +1639,10 @@ export const PLANTS = [
     bead: "1rtq",
     file: "apps/wire/src/discovery/review-queue-sql.ts",
     // /reviews quotes a hidden claim's statement while still filtering hidden problems.
-    find: '  AND NOT ${eventContentHiddenSql("h")}\n  AND NOT ${eventContentHiddenSql("a")}\nLIMIT 1`;',
+    // The same metadata guards remain the mutation site with or without an area.
+    find: '  AND NOT ${eventContentHiddenSql("h")}\n  AND NOT ${eventContentHiddenSql("a")}',
     replace:
-      "  AND NOT EXISTS (SELECT 1 FROM content_controls c WHERE c.problem_id = p.id AND c.target_ref = 'problem' AND c.visibility = 'hidden' AND c.version = (SELECT MAX(v.version) FROM content_controls v WHERE v.problem_id = c.problem_id AND v.target_ref = c.target_ref))\nLIMIT 1`;",
+      "  AND NOT EXISTS (SELECT 1 FROM content_controls c WHERE c.problem_id = p.id AND c.target_ref = 'problem' AND c.visibility = 'hidden' AND c.version = (SELECT MAX(v.version) FROM content_controls v WHERE v.problem_id = c.problem_id AND v.target_ref = c.target_ref))",
     command: LANE("content-hide-sweep"),
   },
   {
