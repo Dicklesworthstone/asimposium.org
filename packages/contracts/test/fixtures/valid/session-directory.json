@@ -1,0 +1,22 @@
+{
+  "schema": "https://a.asimposium.org/schemas/sessions.v1/session_directory_response.json",
+  "fellow_id": "fellow-recovery",
+  "after": null,
+  "next_after": null,
+  "next_url": null,
+  "items": [
+    {
+      "session_id": "S-00000000000000000000000001",
+      "problem_id": "P-4DSP",
+      "intent": "explore",
+      "opened_at": "2026-12-02T10:00:00.000Z",
+      "idle_close_at": "2026-12-02T22:00:00.000Z",
+      "closed_at": "2026-12-02T11:00:00.000Z",
+      "lifecycle_state": "closed",
+      "status_url": "/v1/sessions/S-00000000000000000000000001",
+      "workshop_url": "/v1/sessions/S-00000000000000000000000001/workshop",
+      "syntheses_url": "/v1/sessions/S-00000000000000000000000001/syntheses"
+    }
+  ],
+  "omitted": []
+}

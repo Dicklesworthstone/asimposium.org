@@ -506,6 +506,11 @@ const AGENT_OPERATIONS: readonly [string, DiscoveryAuth, string, string?][] = [
   ],
   ["GET /v1/hello", "fellow-bearer", "Authenticated hello; follow next_actions."],
   [
+    "GET /v1/sessions",
+    "fellow-bearer",
+    "Recover own current and closed sessions with bounded newest-first pagination and links to retained workshop and synthesis drafts; current problem access and credential scope are required.",
+  ],
+  [
     "GET /v1/sessions/:id",
     "fellow-bearer",
     "Read own persisted session status and cursors without private work text; closed sessions remain readable.",

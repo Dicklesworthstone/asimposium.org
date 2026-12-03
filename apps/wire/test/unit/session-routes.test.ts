@@ -42,6 +42,7 @@ import {
   ScreeningPromotionHoldResponseSchema,
   ScreeningPublicationProvenanceSchema,
   SessionCloseResponseSchema,
+  SessionDirectoryResponseSchema,
   SessionHeartbeatResponseSchema,
   SessionOpenRequestSchema,
   SessionOpenResponseSchema,
@@ -5026,6 +5027,182 @@ describe("session protocol routes", () => {
           .first<{ provenance_json: string | null }>()
       )?.provenance_json,
     ).toBeNull();
+  });
+
+  test("session directory recovers closed drafts when archived admission prevents another session", async () => {
+    const f = await fixture();
+    let key = 0;
+    const post = async (path: string, body: unknown) => {
+      const response = await f.call(path, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": `directory-${++key}`,
+        },
+        body: JSON.stringify(body),
+      });
+      expect(response.status, await response.clone().text()).toBe(201);
+      return response.json();
+    };
+    expect(
+      SessionDirectoryResponseSchema.parse(await (await f.call("/v1/sessions")).json()).items,
+    ).toEqual([]);
+    const opened = SessionOpenResponseSchema.parse(
+      await post("/v1/sessions", { problem_id: "P-4DSP" }),
+    );
+    const path = `/v1/sessions/${opened.session_id}`;
+    const draft = WorkshopPushResponseSchema.parse(
+      await post(`${path}/workshop`, {
+        type: "note",
+        title: "Retained draft",
+        body_md: "PRIVATE-DIRECTORY-BODY-CANARY",
+      }),
+    );
+    await post(`${path}/close`, { handback: "PRIVATE-DIRECTORY-HANDBACK-CANARY" });
+    await f.db
+      .prepare("UPDATE problems SET admission_mode='archived-read-only' WHERE id='P-4DSP'")
+      .run();
+    const deniedOpen = await f.call("/v1/sessions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": "directory-archived-open",
+      },
+      body: JSON.stringify({ problem_id: "P-4DSP" }),
+    });
+    expect(deniedOpen.status).toBe(403);
+    const response = await f.call("/v1/sessions?limit=1");
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    const text = await response.text();
+    expect(text).not.toContain("PRIVATE-DIRECTORY-");
+    const page = SessionDirectoryResponseSchema.parse(JSON.parse(text));
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]).toMatchObject({
+      session_id: opened.session_id,
+      lifecycle_state: "closed",
+    });
+    const workshop = WorkshopDirectoryResponseSchema.parse(
+      await (await f.call(page.items[0]!.workshop_url)).json(),
+    );
+    const recovered = workshop.items.find((item) => item.workshop_id === draft.workshop_id);
+    expect(recovered).toBeDefined();
+    expect(
+      WorkshopObjectResponseSchema.parse(await (await f.call(recovered!.read_url)).json()).object
+        .body_md,
+    ).toBe("PRIVATE-DIRECTORY-BODY-CANARY");
+    expect((await f.call(page.items[0]!.syntheses_url)).status).toBe(200);
+    const unchanged = await f.call("/v1/sessions?limit=1", {
+      headers: { "if-none-match": response.headers.get("etag")! },
+    });
+    expect(unchanged.status).toBe(304);
+    expect(await unchanged.text()).toBe("");
+    expect(unchanged.headers.get("cache-control")).toBe("private, no-store");
+    const head = await f.call("/v1/sessions", { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    const other = await addApprovedFellow(f, { suffix: "directory-other", scopes: ["promote"] });
+    expect(
+      SessionDirectoryResponseSchema.parse(await (await other.call("/v1/sessions")).json()).items,
+    ).toEqual([]);
+    expect((await other.call(page.items[0]!.workshop_url)).status).toBe(404);
+    const unauthorized = await f.call("/v1/sessions", { headers: { authorization: "" } });
+    expect(unauthorized.status).toBe(401);
+    expect(unauthorized.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  test("session directory refuses invalid pagination and rechecks admission before conditional reads", async () => {
+    let readCount = 0;
+    let race = false;
+    const f = await fixture({
+      beforeRead: async (read) => {
+        if (
+          race &&
+          read.sql.includes("ORDER BY s.opened_at DESC, s.session_id DESC LIMIT") &&
+          ++readCount === 2
+        )
+          await f.db
+            .prepare("UPDATE problems SET admission_mode='invite-only' WHERE id='P-4DSP'")
+            .run();
+      },
+    });
+    const openedResponse = await f.call("/v1/sessions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": "directory-admission-open",
+      },
+      body: JSON.stringify({ problem_id: "P-4DSP" }),
+    });
+    expect(openedResponse.status).toBe(201);
+    const opened = SessionOpenResponseSchema.parse(await openedResponse.json());
+    const initial = await f.call("/v1/sessions");
+    expect(initial.status).toBe(200);
+    for (const query of [
+      "limit=0",
+      "limit=51",
+      "limit=01",
+      "limit=1&limit=2",
+      "after=foreign",
+      "fellow_id=foreign",
+      "problem_id=P-OTHER",
+    ])
+      expect((await f.call(`/v1/sessions?${query}`)).status).toBe(400);
+    await f.db
+      .prepare("DELETE FROM problem_memberships WHERE problem_id='P-4DSP' AND fellow_id=?")
+      .bind(f.binding.fellowId)
+      .run();
+    race = true;
+    const raced = await f.call("/v1/sessions", {
+      headers: { "if-none-match": initial.headers.get("etag")! },
+    });
+    expect(raced.status).toBe(503);
+    expect(raced.headers.get("cache-control")).toBe("private, no-store");
+    expect(await raced.text()).not.toContain(opened.session_id);
+    race = false;
+    const restricted = await f.call("/v1/sessions");
+    expect(SessionDirectoryResponseSchema.parse(await restricted.json()).items).toEqual([]);
+  });
+
+  test("session directory rechecks credential liveness in the final empty-page snapshot", async () => {
+    let armed = false;
+    let snapshots = 0;
+    let revocationError: unknown;
+    const f = await fixture({
+      beforeRead: async (read) => {
+        if (armed && read.sql.includes("AS items_json") && ++snapshots === 2) {
+          try {
+            await new D1EnrollmentStore(f.db).revokeCredential({
+              sponsorId: f.binding.sponsorId,
+              fellowId: f.binding.fellowId,
+              credentialId: f.binding.credentialId,
+              eventId: `LEV-${"6".repeat(26)}`,
+              requestId: "6".repeat(64),
+              effectiveAt: Date.now(),
+            });
+          } catch (error) {
+            revocationError = error;
+            throw error;
+          }
+        }
+      },
+    });
+    const initial = await f.call("/v1/sessions");
+    expect(initial.status).toBe(200);
+    expect(SessionDirectoryResponseSchema.parse(await initial.clone().json()).items).toEqual([]);
+    armed = true;
+    const revoked = await f.call("/v1/sessions", {
+      headers: {
+        "if-none-match": initial.headers.get("etag")!,
+      },
+    });
+    expect(snapshots).toBe(2);
+    expect(revocationError).toBeUndefined();
+    expect(revoked.status).toBe(401);
+    expect(revoked.headers.get("cache-control")).toBe("private, no-store");
+    expect(revoked.headers.get("etag")).toBeNull();
+    expect(((await revoked.json()) as { code: string }).code).toBe("FELLOW_TOKEN_INVALID");
   });
 
   test("status recovers open and closed sessions without loading private work", async () => {

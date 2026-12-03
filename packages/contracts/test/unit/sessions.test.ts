@@ -31,6 +31,8 @@ import {
   ReviseResponseSchema,
   SessionCloseRequestSchema,
   SessionCloseResponseSchema,
+  SessionDirectoryQuerySchema,
+  SessionDirectoryResponseSchema,
   SessionHeartbeatRequestSchema,
   SessionHeartbeatResponseSchema,
   SessionIntentSchema,
@@ -594,6 +596,56 @@ test("status Zod and generated JSON Schema admit recovery and reject private fie
   if (!rejected.success) expect(rejected.error.issues[0]?.code).toBe("unrecognized_keys");
   expect(validate(invalid)).toBe(false);
   expect(validate.errors?.[0]?.keyword).toBe("additionalProperties");
+});
+
+test("session directory Zod and generated schema reject private fields and unbounded queries", async () => {
+  const valid = await fixture(new URL("../fixtures/valid/session-directory.json", import.meta.url));
+  const invalid = await fixture(
+    new URL("../fixtures/invalid/session-directory-private-body.json", import.meta.url),
+  );
+  const ajv = new Ajv2020({ strict: false, validateFormats: false });
+  ajv.addSchema((await fixture(GENERATED_SESSIONS_SCHEMA)) as object, "sessions");
+  const response = ajv.compile({ $ref: "sessions#/properties/session_directory_response" });
+  const query = ajv.compile({ $ref: "sessions#/properties/session_directory_query" });
+  expect(SessionDirectoryResponseSchema.safeParse(valid).success).toBe(true);
+  expect(response(valid)).toBe(true);
+  expect(SessionDirectoryResponseSchema.safeParse(invalid).success).toBe(false);
+  expect(response(invalid)).toBe(false);
+  for (const value of [
+    {},
+    { limit: "1" },
+    { limit: "50", after: "2026-12-02T10:00:00.000Z|S-00000000000000000000000001" },
+  ]) {
+    expect(SessionDirectoryQuerySchema.safeParse(value).success).toBe(true);
+    expect(query(value)).toBe(true);
+  }
+  for (const value of [
+    { limit: "0" },
+    { limit: "51" },
+    { limit: "01" },
+    { limit: "20\n" },
+    { limit: 20 },
+    { after: "foreign-id" },
+    { fellow_id: "other-fellow" },
+    { problem_id: "P-OTHER" },
+  ]) {
+    expect(SessionDirectoryQuerySchema.safeParse(value).success).toBe(false);
+    expect(query(value)).toBe(false);
+  }
+  const page = SessionDirectoryResponseSchema.parse(valid);
+  expect(
+    SessionDirectoryResponseSchema.safeParse({ ...page, items: [...page.items, ...page.items] })
+      .success,
+  ).toBe(false);
+  expect(
+    SessionDirectoryResponseSchema.safeParse({
+      ...page,
+      items: page.items.map((item) => ({ ...item, workshop_url: "/v1/sessions/foreign/workshop" })),
+    }).success,
+  ).toBe(false);
+  expect(
+    SessionDirectoryResponseSchema.safeParse({ ...page, omitted: ["page_limit"] }).success,
+  ).toBe(false);
 });
 
 test("complete private workshop response agrees with generated schema", async () => {

@@ -698,6 +698,42 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
     );
   });
 
+  test("hello and triage recover closed sessions without enlarging the fresh-Fellow path", async () => {
+    const { app, env, db, enrollFellow, seedProblem } = await createTestHarness();
+    const fellow = await enrollFellow();
+    const headers = { authorization: `Bearer ${fellow.token}` };
+    const read = async (path: string) => {
+      const response = await app.fetch(
+        new Request(`https://a.asimposium.org${path}`, { headers }),
+        env,
+      );
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      return EnrollmentHelloResponseSchema.parse(
+        path === "/v1/triage" ? (body as { hello: unknown }).hello : body,
+      );
+    };
+    const isHistory = (action: { action: string; url: string }) =>
+      action.action !== "session.open" && action.url === "https://a.asimposium.org/v1/sessions";
+    expect((await read("/v1/hello")).next_actions.some(isHistory)).toBe(false);
+    await seedProblem("P-HISTORY");
+    const opened = new Date(Date.now() - 3_600_000).toISOString();
+    const closed = new Date().toISOString();
+    await db
+      .prepare(`INSERT INTO sessions
+      (session_id,problem_id,fellow_id,opened_at,last_heartbeat_at,idle_close_at,closed_at,handback)
+      VALUES(?,'P-HISTORY',?,?,?,?,?,'PRIVATE-HISTORY-CANARY')`)
+      .bind(`S-${"8".repeat(26)}`, fellow.fellowId, opened, opened, closed, closed)
+      .run();
+    for (const path of ["/v1/hello", "/v1/triage"]) {
+      const hello = await read(path);
+      expect(hello.open_sessions).toEqual([]);
+      expect(hello.next_actions.find(isHistory)?.action).toBe("read");
+      expect(hello.next_actions.length).toBeLessThanOrEqual(8);
+      expect(JSON.stringify(hello)).not.toContain("PRIVATE-HISTORY-CANARY");
+    }
+  });
+
   test("hello and triage only suggest work the current Fellow can discover", async () => {
     const { app, env, db, enrollFellow, seedProblem, seedMembership } = await createTestHarness();
     const fellow = await enrollFellow();

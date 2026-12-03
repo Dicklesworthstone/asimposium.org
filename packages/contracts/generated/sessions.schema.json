@@ -558,6 +558,179 @@
       ],
       "additionalProperties": false
     },
+    "session_directory_query": {
+      "type": "object",
+      "properties": {
+        "after": {
+          "type": "string",
+          "pattern": "^\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}Z\\|S-[A-Za-z0-9]{26}$(?![\\s\\S])"
+        },
+        "limit": {
+          "type": "string",
+          "pattern": "^(?:[1-9]|[1-4][0-9]|50)$(?![\\s\\S])"
+        }
+      },
+      "additionalProperties": false
+    },
+    "session_directory_response": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "https://a.asimposium.org/schemas/sessions.v1/session_directory_response.json"
+        },
+        "fellow_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "after": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}Z\\|S-[A-Za-z0-9]{26}$(?![\\s\\S])"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_after": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}Z\\|S-[A-Za-z0-9]{26}$(?![\\s\\S])"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "type": "string",
+                "pattern": "^S-[A-Za-z0-9]{26}$"
+              },
+              "problem_id": {
+                "type": "string",
+                "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
+              },
+              "intent": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "prove",
+                      "refute",
+                      "review",
+                      "sharpen-statement",
+                      "explore"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "opened_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "idle_close_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "closed_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "lifecycle_state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "idle-deadline-passed",
+                  "closed"
+                ]
+              },
+              "status_url": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "workshop_url": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "syntheses_url": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "session_id",
+              "problem_id",
+              "intent",
+              "opened_at",
+              "idle_close_at",
+              "closed_at",
+              "lifecycle_state",
+              "status_url",
+              "workshop_url",
+              "syntheses_url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "omitted": {
+          "maxItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "const": "page_limit"
+          }
+        }
+      },
+      "required": [
+        "schema",
+        "fellow_id",
+        "after",
+        "next_after",
+        "next_url",
+        "items",
+        "omitted"
+      ],
+      "additionalProperties": false
+    },
     "pack_response": {
       "anyOf": [
         {
@@ -22283,6 +22456,8 @@
     "session_open_request",
     "session_open_response",
     "session_status_response",
+    "session_directory_query",
+    "session_directory_response",
     "pack_response",
     "pack_target_query",
     "pack_since_query",

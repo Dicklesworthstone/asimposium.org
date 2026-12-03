@@ -18,11 +18,14 @@ on:
       - "apps/wire/src/app.ts"
       - "apps/wire/src/problems/**"
       - "apps/wire/src/sessions/**"
+      - "apps/wire/src/directives/active-source.ts"
       - "apps/wire/src/enrollment/**"
       - "apps/wire/src/krater/artifact-store.ts"
       - "apps/wire/src/krater/artifact-*.ts"
       - "apps/wire/test/unit/artifact-store.test.ts"
       - "apps/wire/test/unit/artifact-publication-*.test.ts"
+      - "apps/wire/test/unit/session-directory.test.ts"
+      - "apps/wire/test/integration/session-lifecycle-*.mjs"
       - "apps/wire/test/unit/enrollment-router.test.ts"
       - "apps/wire/test/unit/enrollment-sponsor-routes.test.ts"
       - "apps/wire/test/unit/mega-commands.test.ts"
@@ -146,8 +149,13 @@ jobs:
       - name: Participation and artifact recovery regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
-          bun test /dev/null --timeout=120000 apps/wire/test/unit/artifact-store.test.ts apps/wire/test/unit/artifact-publication-retry.test.ts apps/wire/test/unit/artifact-publication-review.test.ts apps/wire/test/unit/enrollment-router.test.ts apps/wire/test/unit/enrollment-sponsor-routes.test.ts apps/wire/test/unit/mega-commands.test.ts
-          bun test /dev/null --timeout=120000 apps/wire/test/unit/session-routes.test.ts --test-name-pattern 'session open acknowledges|session open without|stale protocol and refused|private admission checks|same-key races atomically|revoke landing before the open'
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/artifact-store.test.ts apps/wire/test/unit/artifact-publication-retry.test.ts apps/wire/test/unit/artifact-publication-review.test.ts apps/wire/test/unit/session-directory.test.ts apps/wire/test/unit/enrollment-router.test.ts apps/wire/test/unit/enrollment-sponsor-routes.test.ts apps/wire/test/unit/mega-commands.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/session-routes.test.ts --test-name-pattern 'session directory|session open acknowledges|session open without|stale protocol and refused|private admission checks|same-key races atomically|revoke landing before the open'
+      - name: Native closed-session work recovery
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: node apps/wire/test/integration/session-lifecycle-real-bindings.mjs
       - name: Native first participation and adversarial completion controls
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         env:

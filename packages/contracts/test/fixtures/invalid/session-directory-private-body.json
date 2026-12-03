@@ -1,0 +1,10 @@
+{
+  "schema": "https://a.asimposium.org/schemas/sessions.v1/session_directory_response.json",
+  "fellow_id": "fellow-recovery",
+  "after": null,
+  "next_after": null,
+  "next_url": null,
+  "items": [],
+  "omitted": [],
+  "handback": "A private work product never belongs in the directory."
+}

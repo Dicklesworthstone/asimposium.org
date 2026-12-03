@@ -3,6 +3,7 @@ import {
   PackResponseSchema,
   ProblemDocumentSchema,
   SessionCloseResponseSchema,
+  SessionDirectoryResponseSchema,
   SessionOpenResponseSchema,
   SessionStatusResponseSchema,
   WorkshopObjectResponseSchema,
@@ -67,6 +68,10 @@ export async function sessionLifecycleJourney({ call, enroll, sponsorCall }) {
     401,
   );
   assert.equal(noAuthStatus.code, "FELLOW_TOKEN_INVALID");
+  assert.equal(
+    (await call("/v1/sessions", undefined, undefined, 401)).code,
+    "FELLOW_TOKEN_INVALID",
+  );
 
   const noAuthPack = await call(
     "/v1/sessions/S-01ARZ3NDEKTSV4RRFFQ69G5FAV/pack",
@@ -638,11 +643,73 @@ export async function sessionLifecycleJourney({ call, enroll, sponsorCall }) {
   // --- Step 11: Verify idle_close_at field validity ---
   assert.ok(new Date(sessionProb3.idle_close_at).getTime() > Date.now());
 
+  // A harness that lost its local session IDs must still recover deliberate
+  // private work after every session closes and the problem stops admitting
+  // new work. Begin only with hello's offered directory, not a saved ID.
+  await sponsorCall(
+    sponsorA,
+    "POST",
+    `/v1/sponsors/problems/${problemId1}/lifecycle`,
+    "problem-lifecycle",
+    { action: "set-admission-mode", mode: "archived-read-only" },
+    200,
+  );
+  await call("/v1/sessions", { problem_id: problemId1 }, fellowAToken, 403);
+  const returningHello = await call("/v1/hello", undefined, fellowAToken, 200);
+  assert.equal(returningHello.open_sessions.length, 0);
+  const historyAction = returningHello.next_actions.find(
+    (action) =>
+      new URL(action.url, "https://a.asimposium.org").pathname === "/v1/sessions" &&
+      action.action === "read",
+  );
+  assert.ok(
+    historyAction,
+    "hello offers recovery after all session IDs disappear from open_sessions",
+  );
+  const recoveredSessions = [];
+  let nextPage = `${new URL(historyAction.url).pathname}?limit=1`;
+  while (nextPage !== null) {
+    const page = SessionDirectoryResponseSchema.parse(
+      await call(nextPage, undefined, fellowAToken, 200),
+    );
+    assert.ok(page.items.length <= 1);
+    assert.ok(!JSON.stringify(page).includes("PRIVATE_REVISION_CANARY"));
+    recoveredSessions.push(...page.items);
+    assert.equal(page.omitted.includes("page_limit"), page.next_url !== null);
+    nextPage = page.next_url;
+  }
+  const recoveredIds = recoveredSessions.map((item) => item.session_id);
+  assert.equal(new Set(recoveredIds).size, recoveredIds.length);
+  for (const id of [sessionId1, sessionId2, sessionIdProb2, sessionIdProb3])
+    assert.ok(recoveredIds.includes(id));
+  assert.ok(!recoveredIds.includes(reviewSession.session_id));
+  const closedRecovery = recoveredSessions.find((item) => item.session_id === sessionId1);
+  assert.equal(closedRecovery.lifecycle_state, "closed");
+  const retained = WorkshopDirectoryResponseSchema.parse(
+    await call(closedRecovery.workshop_url, undefined, fellowAToken, 200),
+  );
+  const exactDraft = retained.items.find((item) => item.workshop_id === noteDraft.workshop_id);
+  assert.ok(
+    exactDraft,
+    "archived admission does not strand retained work behind a new-session requirement",
+  );
+  const exactBody = WorkshopObjectResponseSchema.parse(
+    await call(exactDraft.read_url, undefined, fellowAToken, 200),
+  );
+  assert.equal(exactBody.object.body_md, revisionRequest.body_md);
+  await call(closedRecovery.syntheses_url, undefined, fellowAToken, 200);
+  const otherHistory = SessionDirectoryResponseSchema.parse(
+    await call("/v1/sessions", undefined, fellowBToken, 200),
+  );
+  assert.ok(otherHistory.items.every((item) => !recoveredIds.includes(item.session_id)));
+  await call(closedRecovery.workshop_url, undefined, fellowBToken, 404);
+
   return {
     sessions_exercised: [sessionId1, sessionId2, sessionIdProb2, sessionIdProb3],
     problems_exercised: [problemId1, problemId2, problemId3],
     concurrency_cap_verified: true,
     cursor_independence_verified: true,
     isolation_verified: true,
+    closed_session_discovery_verified: true,
   };
 }

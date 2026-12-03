@@ -83,8 +83,11 @@ import {
   ReviseResponseSchema,
   RUBRIC_DOMAINS,
   requestFieldHints,
+  SESSION_DIRECTORY_MAX_RESPONSE_BYTES,
+  SESSION_DIRECTORY_SCHEMA_URI,
   SessionCloseRequestSchema,
   SessionCloseResponseSchema,
+  SessionDirectoryQuerySchema,
   SessionHeartbeatRequestSchema,
   SessionHeartbeatResponseSchema,
   SessionOpenRequestSchema,
@@ -374,6 +377,11 @@ import {
   type SessionCloseWorkshopPromotion,
   workshopRevisionSessionMatchesSql,
 } from "./session-close-workshop";
+import {
+  readSessionDirectory,
+  SessionDirectoryAuthorityChanged,
+  SessionDirectoryUnavailable,
+} from "./session-directory.ts";
 import {
   isSessionSharedHandoffChanged,
   prepareSharedHandoff,
@@ -3145,6 +3153,84 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
   // A recovery read deliberately includes closed sessions. Keep ownership in
   // the SQL predicate and never load the handback or workshop bodies.
+  app.use("/v1/sessions", async (c, next) => {
+    await next();
+    c.res.headers.set("cache-control", "private, no-store");
+    c.res.headers.set("x-robots-tag", "noindex, nofollow");
+    if (c.req.method === "HEAD")
+      c.res = new Response(null, { status: c.res.status, headers: c.res.headers });
+  });
+  app.get("/v1/sessions", async (c) => {
+    const auth = await authenticate(c.req.raw);
+    if (!auth.ok) return privateNoStore(auth.response);
+    const parameters = new URL(c.req.url).searchParams;
+    const parsed = SessionDirectoryQuerySchema.safeParse(Object.fromEntries(parameters));
+    if (new Set(parameters.keys()).size !== parameters.size || !parsed.success)
+      return privateNoStore(
+        validatedProblem({
+          status: 400,
+          code: "SCHEMA_INVALID",
+          title: "Invalid session directory selection",
+          detail:
+            "Use only one after or limit value. This directory reads the authenticated Fellow's sessions within the credential's current problem access.",
+          fixHint:
+            "Omit parameters to start, or follow next_url. limit must be 1..50; after must be copied unchanged from next_after.",
+          rule: "A5",
+          extensions: {
+            schema: "https://a.asimposium.org/schemas/sessions.v1/session_directory_query.json",
+            example: { method: "GET", path: "/v1/sessions?limit=20" },
+          },
+        }),
+      );
+    try {
+      const result = await readSessionDirectory(
+        c.env.DB,
+        auth.binding,
+        parsed.data,
+        new Date().toISOString(),
+      );
+      const body = JSON.stringify(result.page);
+      if (byteLength(body) > SESSION_DIRECTORY_MAX_RESPONSE_BYTES)
+        throw new SessionDirectoryUnavailable();
+      const etag = `"${await sha256Text(body)}"`;
+      const current = await authenticate(c.req.raw);
+      if (!current.ok) return privateNoStore(current.response);
+      if (!(await result.recheck(current.binding))) throw new SessionDirectoryUnavailable();
+      const headers = {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "private, no-store",
+        "x-robots-tag": "noindex, nofollow",
+        etag,
+        link: `<${SESSION_DIRECTORY_SCHEMA_URI}>; rel="describedby"${result.page.next_url === null ? "" : `, <${result.page.next_url}>; rel="next"`}`,
+      };
+      return new Response(c.req.header("if-none-match") === etag ? null : body, {
+        status: c.req.header("if-none-match") === etag ? 304 : 200,
+        headers,
+      });
+    } catch (error) {
+      if (error instanceof SessionDirectoryAuthorityChanged)
+        return privateNoStore(
+          validatedProblem({
+            status: 401,
+            code: "FELLOW_TOKEN_INVALID",
+            title: "Fellow bearer token is not accepted",
+            detail: "The credential's current read authority could not be confirmed.",
+            fixHint: "Use your current approved Fellow credential and retry the directory read.",
+          }),
+        );
+      return privateNoStore(
+        validatedProblem({
+          status: 503,
+          code: "INTERNAL_ERROR",
+          title: "The private session directory is unavailable",
+          detail: "Current session metadata and access could not be verified.",
+          fixHint: "Retry the same request without advancing its continuation.",
+          headers: { "retry-after": "5" },
+        }),
+      );
+    }
+  });
+
   app.get("/v1/sessions/:id", async (c) => {
     const auth = await authenticate(c.req.raw);
     if (!auth.ok) return privateNoStore(auth.response);

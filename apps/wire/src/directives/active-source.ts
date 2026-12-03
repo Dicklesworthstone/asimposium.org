@@ -23,7 +23,7 @@ export interface ActiveDirectiveRow {
 
 /** Live authority checked in the same statement as every private instruction read.
  * Bindings: Fellow, sponsor, optional problem, credential ID, token hash. */
-export const ACTIVE_DIRECTIVE_AUTHORITY_SQL = `  SELECT f.fellow_id,
+const activeDirectiveAuthorityColumns = `  SELECT f.fellow_id,
     ep.proposal_id AS initial_proposal_id,
     er.enrollment_id AS initial_enrollment_id, er.sponsor_id AS initial_sponsor_id,
     f.created_at AS initial_created_at,
@@ -35,8 +35,11 @@ export const ACTIVE_DIRECTIVE_AUTHORITY_SQL = `  SELECT f.fellow_id,
         json_extract(g.granted_resources_json, '$.problem_binding')) IS NULL
       OR COALESCE(json_extract(g.granted_resources_json, '$.problemBinding'),
         json_extract(g.granted_resources_json, '$.problem_binding')) = ?3)
-      THEN json_extract(g.granted_resources_json, '$.firstDirective') END AS initial_instruction_text
-  FROM enrollment_fellows f
+      THEN json_extract(g.granted_resources_json, '$.firstDirective') END AS initial_instruction_text`;
+
+/** Shared live private-read authority without selecting an instruction body.
+ * Bindings remain Fellow, sponsor, optional problem, credential ID and hash. */
+export const PRIVATE_FELLOW_READ_AUTHORITY_FROM_SQL = `  FROM enrollment_fellows f
   JOIN fellow_tokens t ON t.fellow_id = f.fellow_id AND t.sponsor_id = f.sponsor_id
   JOIN enrollment_grants g ON g.fellow_id = f.fellow_id AND g.sponsor_id = f.sponsor_id
     AND g.granted_scopes_json = t.granted_scopes_json
@@ -72,3 +75,6 @@ export const ACTIVE_DIRECTIVE_AUTHORITY_SQL = `  SELECT f.fellow_id,
         p.created_by_fellow_id = f.fellow_id OR p.id = COALESCE(
           json_extract(t.granted_resources_json, '$.problemBinding'),
           json_extract(t.granted_resources_json, '$.problem_binding')))))))`;
+
+export const ACTIVE_DIRECTIVE_AUTHORITY_SQL = `${activeDirectiveAuthorityColumns}
+${PRIVATE_FELLOW_READ_AUTHORITY_FROM_SQL}`;
