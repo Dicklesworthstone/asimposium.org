@@ -47,6 +47,31 @@ export const PUBLIC_MOVES_BOUNDARY =
   "public-needs-v2: canonical back-to-the-object, statement-sharpening, review, refutation, hypothesis counterevidence (kill-or-stand), formalization-friction, proof-gap, listed-problem retry-dead-end, normalize-conflict, collapse-duplicate, re-anchor, load-bearing formalization, third-alternative, discrimination-draft, record-dead-end, synthesize and first-claim selectors (17/18 moves; session-private idle-close remains authenticated-only). At most two review pages and the selectors' own bounded inputs per problem. Identity-specific work, private sessions and workshop contents are not examined. Read the pinned public inputs, then use authenticated /v1/p/:id/next to check your eligibility. Discovery grants no write permission, assignment, reservation or scientific standing.";
 export const GLOBAL_MOVES_BOUNDARY = `${PUBLIC_MOVES_BOUNDARY} Each live page examines at most ${PUBLIC_MOVES_PAGE_SIZE} listed working problems in ASCII ID order. Off-scope formulations and scientific inputs are excluded from global recommendations; known public problem reads remain available. Canonical move priority and review consequence rank the examined needs, not popularity. Each problem has its own captured cursor; next_after continues the admission order, not a global optimum or frozen global snapshot.`;
 
+export const PUBLIC_MOVE_PROBLEM_CONCURRENCY = 2;
+export const PUBLIC_MOVE_SELECTOR_CONCURRENCY = 4;
+
+type SelectorScheduler = <T>(read: () => Promise<T>) => Promise<T>;
+
+/** One request owns this queue, including all of its admitted problems. A
+ * completed or rejected read hands its slot to the oldest waiting selector;
+ * no problem can multiply the request's outstanding selector work. */
+function createSelectorScheduler(): SelectorScheduler {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(read: () => Promise<T>): Promise<T> => {
+    if (active === PUBLIC_MOVE_SELECTOR_CONCURRENCY)
+      await new Promise<void>((resolve) => waiting.push(resolve));
+    else active++;
+    try {
+      return await read();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}
+
 const READ_ONLY_VIEWER = {
   role: "none" as const,
   effective_permissions: {
@@ -224,6 +249,7 @@ async function selectProblem(
   now: number,
   selectors: PublicMoveSelectors,
   globalDiscovery = false,
+  schedule: SelectorScheduler = createSelectorScheduler(),
 ): Promise<SelectedProblem> {
   if (
     head.admission_mode === "archived-read-only" ||
@@ -236,6 +262,9 @@ async function selectProblem(
   let formulation: PublishedProblemFormulation | undefined;
   const hypothesisPins = new Map<string, PublicationReference[]>();
   const retryPins = new Map<NextMoveCandidate, PublicRetryReference[]>();
+  // Reads overlap, but candidate ties, deduplication and omissions retain the
+  // selector declaration order. All started work drains before scope rechecks.
+  const reads: Promise<() => void>[] = [];
   const collect = (result: { move: NextMoveCandidate | null; degraded: boolean }, name: string) => {
     if (result.move) candidates.push(result.move);
     if (result.degraded)
@@ -246,22 +275,22 @@ async function selectProblem(
         ),
       );
   };
-  const attempt = async (
+  const attempt = (
     name: string,
     run: () => Promise<{ move: NextMoveCandidate | null; degraded: boolean }>,
-  ) => {
-    try {
-      collect(await run(), name);
-    } catch {
-      omissions.push(
-        omitted("selector_unavailable", `${name} inputs are temporarily unavailable.`),
-      );
-    }
-  };
+  ): Promise<() => void> =>
+    schedule(run).then(
+      (result) => () => collect(result, name),
+      () => () => {
+        omissions.push(
+          omitted("selector_unavailable", `${name} inputs are temporarily unavailable.`),
+        );
+      },
+    );
 
   if (head.has_claims === 0 || head.status === "sharpening") {
     try {
-      formulation = await selectors.formulation(db, head.id, head.cursor);
+      formulation = await schedule(() => selectors.formulation(db, head.id, head.cursor));
       if (formulation?.problem.current_statement_version !== head.current_statement_version)
         formulation = undefined;
     } catch {
@@ -277,7 +306,9 @@ async function selectProblem(
   }
   if (head.status === "sharpening") {
     if (formulation)
-      await attempt("Statement sharpening", () => selectors.sharpen(db, head.id, head.cursor));
+      reads.push(
+        attempt("Statement sharpening", () => selectors.sharpen(db, head.id, head.cursor)),
+      );
   } else if (head.has_claims === 0) {
     if (formulation) {
       const move = firstClaimMove(
@@ -291,109 +322,137 @@ async function selectProblem(
   } else {
     // Share exact admissions with formalization instead of independently
     // sampling another queue or evaluating scientific standing a second way.
-    const pages = new Map<string, ReviewQueueResponse>();
+    const pages = new Map<string, Promise<ReviewQueueResponse>>();
     const queue: typeof loadReviewQueue = async (database, query, snapshot) => {
-      const key = JSON.stringify(query);
+      const scope = globalDiscovery
+        ? { ...snapshot, problemId: head.id, through: head.cursor, excludeOffScope: true }
+        : snapshot;
+      const key = JSON.stringify([
+        query,
+        scope?.problemId,
+        scope?.through,
+        scope?.includeUnlisted === true,
+        scope?.excludeOffScope === true,
+      ]);
+      if (database !== db) return selectors.queue(database, query, scope);
       let result = pages.get(key);
       if (!result) {
-        result = await selectors.queue(
-          database,
-          query,
-          globalDiscovery
-            ? { ...snapshot, problemId: head.id, through: head.cursor, excludeOffScope: true }
-            : snapshot,
-        );
+        // Store before invocation so concurrent consumers share both an
+        // in-flight page and its failure. A new request gets a fresh cache.
+        result = Promise.resolve().then(() => selectors.queue(database, query, scope));
         pages.set(key, result);
       }
       return result;
     };
-    try {
-      const result = await loadLedgerMoveQueue(db, head.id, { loadQueue: queue }, head.cursor, {
+    const ledger = schedule(() =>
+      loadLedgerMoveQueue(db, head.id, { loadQueue: queue }, head.cursor, {
         includeUnlisted: head.unlisted === 1,
-      });
-      items = result.items;
-      candidates.push(...selectPublicLedgerMoves(items, getMoveTemplate));
-      if (result.degraded)
-        omissions.push(
-          omitted(
-            "content_unavailable",
-            "Some canonical review admissions could not be examined; read the public review queue for further work.",
-          ),
-        );
-      await attempt("Formalization friction", () =>
-        selectors.frictions(db, head.id, head.cursor, items),
-      );
-      await attempt("Load-bearing formalization", () =>
-        selectors.formalize(
-          db,
-          head.id,
-          head.cursor,
-          {
-            load: (database, problem, cursor, after) =>
-              queue(
-                database,
-                { problem, ...(after === undefined ? {} : { after }) },
-                { problemId: problem, through: cursor, includeUnlisted: head.unlisted === 1 },
-              ),
-            template: () => getMoveTemplate("formalize"),
-          },
-          { includeUnlisted: head.unlisted === 1 },
-        ),
-      );
-    } catch {
-      omissions.push(
-        omitted("selector_unavailable", "Canonical review inputs are temporarily unavailable."),
-      );
-    }
-    await attempt("Proof gap", () =>
-      selectors.gaps(db, head.id, head.cursor, now, { excludeOffScope: globalDiscovery }),
+      }),
+    ).then(
+      (result) => ({ ok: true as const, result }),
+      () => ({ ok: false as const }),
     );
-    await attempt("Conflict normalization", () =>
-      selectors.conflicts(db, head.id, head.cursor, { excludeOffScope: globalDiscovery }),
+    reads.push(
+      ledger.then((outcome) => () => {
+        if (!outcome.ok) {
+          omissions.push(
+            omitted("selector_unavailable", "Canonical review inputs are temporarily unavailable."),
+          );
+          return;
+        }
+        items = outcome.result.items;
+        candidates.push(...selectPublicLedgerMoves(items, getMoveTemplate));
+        if (outcome.result.degraded)
+          omissions.push(
+            omitted(
+              "content_unavailable",
+              "Some canonical review admissions could not be examined; read the public review queue for further work.",
+            ),
+          );
+      }),
+      ledger.then((outcome) =>
+        outcome.ok
+          ? attempt("Formalization friction", () =>
+              selectors.frictions(db, head.id, head.cursor, outcome.result.items),
+            )
+          : () => {},
+      ),
+    );
+    const formalization = attempt("Load-bearing formalization", () =>
+      selectors.formalize(
+        db,
+        head.id,
+        head.cursor,
+        {
+          load: (database, problem, cursor, after) =>
+            queue(
+              database,
+              { problem, ...(after === undefined ? {} : { after }) },
+              { problemId: problem, through: cursor, includeUnlisted: head.unlisted === 1 },
+            ),
+          template: () => getMoveTemplate("formalize"),
+        },
+        { includeUnlisted: head.unlisted === 1 },
+      ),
+    );
+    reads.push(
+      // Formalization may share a pending queue page, but an unavailable
+      // canonical admission still withholds both dependent recommendations.
+      Promise.all([ledger, formalization]).then(([outcome, update]) =>
+        outcome.ok ? update : () => {},
+      ),
+      attempt("Proof gap", () =>
+        selectors.gaps(db, head.id, head.cursor, now, { excludeOffScope: globalDiscovery }),
+      ),
+      attempt("Conflict normalization", () =>
+        selectors.conflicts(db, head.id, head.cursor, { excludeOffScope: globalDiscovery }),
+      ),
     );
   }
   if (head.status !== "sharpening")
-    try {
-      const hypotheses = await selectors.hypotheses(db, head.id, head.cursor);
-      if (hypotheses && hypotheses.unlisted !== (head.unlisted === 1))
-        throw new Error("PUBLIC_MOVE_HYPOTHESES_SCOPE_CHANGED");
-      for (const item of hypotheses?.face.hypotheses ?? []) {
-        hypothesisPins.set(
-          item.hypothesis_id,
-          [item.publication, item.last_event].map((pin) => ({
-            id: item.hypothesis_id,
-            kind: "hypothesis",
-            version: 1,
-            event_id: pin.event_id,
-            seq: pin.seq,
-            payload_sha256: pin.payload_sha256,
-          })),
-        );
-      }
-      collect(
-        selectThirdAlternative(head.id, head.cursor, hypotheses, () =>
+    reads.push(
+      schedule(async () => {
+        const hypotheses = await selectors.hypotheses(db, head.id, head.cursor);
+        if (hypotheses && hypotheses.unlisted !== (head.unlisted === 1))
+          throw new Error("PUBLIC_MOVE_HYPOTHESES_SCOPE_CHANGED");
+        const thirdAlternative = selectThirdAlternative(head.id, head.cursor, hypotheses, () =>
           getMoveTemplate("third-alternative"),
-        ),
-        "Third alternative",
-      );
-      collect(
-        composeDiscriminateMove(head.id, head.cursor, hypotheses, () =>
+        );
+        const discriminate = composeDiscriminateMove(head.id, head.cursor, hypotheses, () =>
           getMoveTemplate("discriminate"),
-        ),
-        "Discrimination",
-      );
-    } catch {
-      omissions.push(
-        omitted(
-          "selector_unavailable",
-          "Canonical active-hypothesis inputs are temporarily unavailable.",
-        ),
-      );
-    }
+        );
+        return () => {
+          for (const item of hypotheses?.face.hypotheses ?? []) {
+            hypothesisPins.set(
+              item.hypothesis_id,
+              [item.publication, item.last_event].map((pin) => ({
+                id: item.hypothesis_id,
+                kind: "hypothesis",
+                version: 1,
+                event_id: pin.event_id,
+                seq: pin.seq,
+                payload_sha256: pin.payload_sha256,
+              })),
+            );
+          }
+          collect(thirdAlternative, "Third alternative");
+          collect(discriminate, "Discrimination");
+        };
+      }).catch(() => () => {
+        omissions.push(
+          omitted(
+            "selector_unavailable",
+            "Canonical active-hypothesis inputs are temporarily unavailable.",
+          ),
+        );
+      }),
+    );
 
   if (head.status !== "sharpening")
-    await attempt("Hypothesis counterevidence", () =>
-      selectors.killOrStand(db, head.id, head.cursor, { excludeOffScope: globalDiscovery }),
+    reads.push(
+      attempt("Hypothesis counterevidence", () =>
+        selectors.killOrStand(db, head.id, head.cursor, { excludeOffScope: globalDiscovery }),
+      ),
     );
 
   // Additional public-eligible scientific moves. Session-private idle-close
@@ -401,35 +460,43 @@ async function selectProblem(
   // above with the review-queue cut.
   if (head.status !== "sharpening" && head.has_claims > 0) {
     if (selectors.duplicates) {
-      await attempt("Duplicate collapse", () => selectors.duplicates!(db, head.id, head.cursor));
+      reads.push(
+        attempt("Duplicate collapse", () => selectors.duplicates!(db, head.id, head.cursor)),
+      );
     }
     if (selectors.deadEnds) {
-      await attempt("Dead-end record", () => selectors.deadEnds!(db, head.id, head.cursor));
+      reads.push(attempt("Dead-end record", () => selectors.deadEnds!(db, head.id, head.cursor)));
     }
     if (selectors.reanchor) {
-      await attempt("Statement re-anchor", () =>
-        selectors.reanchor!(db, head.id, null, head.cursor),
+      reads.push(
+        attempt("Statement re-anchor", () => selectors.reanchor!(db, head.id, null, head.cursor)),
       );
     }
   }
   if (head.status !== "sharpening") {
     if (head.unlisted === 0)
-      await attempt("Changed negative-result condition", async () => {
-        const result = await selectors.retry(db, head.id, head.cursor, globalDiscovery);
-        if (result.move) retryPins.set(result.move, result.references);
-        return result;
-      });
-    await attempt("Synthesis", () => selectors.synthesize(db, head.id, head.cursor));
-    if (selectors.backToObject)
-      await attempt("Back-to-the-object ceremony breaker", () =>
-        selectors.backToObject!(db, head.id, head.cursor, head.status, {
-          mode: "public",
-          now,
-          includeUnlisted: head.unlisted === 1,
-          excludeOffScope: globalDiscovery,
+      reads.push(
+        attempt("Changed negative-result condition", async () => {
+          const result = await selectors.retry(db, head.id, head.cursor, globalDiscovery);
+          if (result.move) retryPins.set(result.move, result.references);
+          return result;
         }),
       );
+    reads.push(attempt("Synthesis", () => selectors.synthesize(db, head.id, head.cursor)));
+    if (selectors.backToObject)
+      reads.push(
+        attempt("Back-to-the-object ceremony breaker", () =>
+          selectors.backToObject!(db, head.id, head.cursor, head.status, {
+            mode: "public",
+            now,
+            includeUnlisted: head.unlisted === 1,
+            excludeOffScope: globalDiscovery,
+          }),
+        ),
+      );
   }
+
+  for (const update of await Promise.all(reads)) update();
 
   const safe = candidates.filter((move) => {
     const preparation = move.contract.preparation as Record<string, unknown> | undefined;
@@ -710,30 +777,40 @@ export async function loadPublicMoves(
     )
       throw new Error("PUBLIC_MOVES_HEADS_INVALID");
     const admitted = heads.slice(0, PUBLIC_MOVES_PAGE_SIZE);
-    const selected: SelectedProblem[] = [];
-    for (const head of admitted) {
-      try {
-        selected.push(
-          await selectProblem(
-            db,
-            head,
-            options.now ?? Date.now(),
-            options.selectors ?? production,
-            true,
-          ),
-        );
-      } catch {
-        selected.push({
-          face: emptyProblem(head, [
-            omitted(
-              "selector_unavailable",
-              "The public scientific inputs for this problem are temporarily unavailable.",
-            ),
-          ]),
-          items: [],
-        });
-      }
-    }
+    const selected = new Array<SelectedProblem>(admitted.length);
+    const schedule = createSelectorScheduler();
+    let nextProblem = 0;
+    await Promise.all(
+      Array.from(
+        { length: Math.min(PUBLIC_MOVE_PROBLEM_CONCURRENCY, admitted.length) },
+        async () => {
+          while (nextProblem < admitted.length) {
+            const index = nextProblem++;
+            const head = admitted[index]!;
+            try {
+              selected[index] = await selectProblem(
+                db,
+                head,
+                options.now ?? Date.now(),
+                options.selectors ?? production,
+                true,
+                schedule,
+              );
+            } catch {
+              selected[index] = {
+                face: emptyProblem(head, [
+                  omitted(
+                    "selector_unavailable",
+                    "The public scientific inputs for this problem are temporarily unavailable.",
+                  ),
+                ]),
+                items: [],
+              };
+            }
+          }
+        },
+      ),
+    );
     // Check the admission set again after the bounded selector work. A hidden
     // problem must not survive in output, an omission, or a continuation ID.
     if (JSON.stringify(await read()) !== JSON.stringify(heads)) {
