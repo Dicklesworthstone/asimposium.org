@@ -3,7 +3,10 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import type { ReviewRequestView } from "@asimposium/contracts/review-requests";
 import type { D1Database } from "@cloudflare/workers-types";
-import { readIncomingReviewInvitationPack } from "../../src/sessions/review-invitation-pack";
+import {
+  readIncomingReviewInvitationPack,
+  statementInvitationPackActions,
+} from "../../src/sessions/review-invitation-pack";
 
 const fellow = `F-${"B".repeat(26)}`,
   other = `F-${"C".repeat(26)}`;
@@ -22,6 +25,22 @@ function view(n: number, patch: Partial<ReviewRequestView> = {}): ReviewRequestV
     expires_at: 10000,
     ...patch,
   } as ReviewRequestView;
+}
+type StatementView = Extract<ReviewRequestView, { target_kind: "statement" }>;
+function statementView(n: number, patch: Partial<StatementView> = {}): StatementView {
+  return {
+    request_id: idFor(n),
+    problem_id: "P-DEMO",
+    reviewer_id: fellow,
+    target_kind: "statement",
+    statement_version: 2,
+    statement_event_id: "EV-formulation-2",
+    statement_payload_sha256: "a".repeat(64),
+    version: 2,
+    effective_status: "accepted",
+    expires_at: 10000,
+    ...patch,
+  } as StatementView;
 }
 function fixture() {
   const sqlite = new Database(":memory:");
@@ -145,6 +164,116 @@ test("accepted work comes before offers without modifying scientific priority", 
     assert.equal(JSON.parse(pack.candidates[0]!.body).effective_status, "accepted");
     assert.deepEqual(pack.acceptedTargets, ["C-1@1"]);
     assert.match(pack.candidates[0]!.body, /not the scientific snapshot/);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("statement invitations preserve exact publication pins without entering claim review selection", async () => {
+  const f = fixture();
+  try {
+    f.add(1, "accept");
+    f.add(2, "accept");
+    const pack = await f.read("P-DEMO", async (id) =>
+      id === idFor(1) ? statementView(1) : view(2, { effective_status: "accepted" }),
+    );
+    assert.deepEqual(pack.acceptedTargets, ["C-1@1"]);
+    assert.deepEqual(pack.statementTargets, ["S@2"]);
+    const statement = JSON.parse(pack.candidates[0]!.body);
+    assert.equal(statement.target, "S@2");
+    assert.equal(statement.target_kind, "statement");
+    assert.deepEqual(statement.publication, {
+      event_id: "EV-formulation-2",
+      payload_sha256: "a".repeat(64),
+    });
+    assert.equal(statement.target_read_url, "/p/P-DEMO/statements/2.md");
+    assert.equal(statement.current_move_url, "/v1/p/P-DEMO/next");
+    assert.equal(statement.read_url, `/v1/p/P-DEMO/review-requests/${idFor(1)}`);
+    assert.ok(!pack.candidates[0]!.body.includes("profile=review"));
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("statement invitation navigation is read-only and uses current working moves in the owned session", async () => {
+  const f = fixture();
+  try {
+    f.add(1);
+    const pack = await f.read("P-DEMO", async () =>
+      statementView(1, { effective_status: "offered" }),
+    );
+    assert.equal(pack.acceptedTargets, undefined);
+    assert.deepEqual(pack.statementTargets, ["S@2"]);
+    const session = `S-${"A".repeat(26)}`;
+    const actions = statementInvitationPackActions("P-DEMO", session, pack.statementTargets);
+    assert.deepEqual(
+      actions.map((action) => [action.method, action.url]),
+      [
+        ["GET", "/p/P-DEMO/statements/2.md"],
+        ["GET", `/v1/sessions/${session}/pack?profile=working&max_tokens=8000`],
+      ],
+    );
+    assert.match(actions[1]!.why, /neither session intent nor review permission/);
+    assert.ok(!JSON.stringify(actions).includes("target="));
+    for (const targets of [undefined, [], ["C-1@1"], ["S@0"], ["S@2\n"], ["S@9007199254740992"]])
+      assert.deepEqual(statementInvitationPackActions("P-DEMO", session, targets), []);
+    assert.deepEqual(statementInvitationPackActions("P-DEMO\n", session, ["S@2"]), []);
+    assert.deepEqual(statementInvitationPackActions("P-DEMO", `${session}\n`, ["S@2"]), []);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("unavailable, expired and completed statement invitations do not advertise a fresh review workflow", async () => {
+  const f = fixture();
+  try {
+    f.add(1, "accept");
+    for (const patch of [
+      { effective_status: "target-unavailable" },
+      { effective_status: "expired" },
+      { effective_status: "completed" },
+      { expires_at: 1000 },
+    ] as const) {
+      const pack = await f.read("P-DEMO", async () => statementView(1, patch));
+      assert.equal(pack.statementTargets, undefined);
+      assert.equal(pack.acceptedTargets, undefined);
+      assert.equal(JSON.parse(pack.candidates[0]!.body).current_move_url, undefined);
+      assert.deepEqual(
+        statementInvitationPackActions("P-DEMO", `S-${"A".repeat(26)}`, pack.statementTargets),
+        [],
+      );
+    }
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("malformed statement pins and mixed claim fields are omitted without leaking supplied instructions", async () => {
+  const f = fixture();
+  try {
+    f.add(1, "accept");
+    for (const patch of [
+      { statement_version: 0 },
+      { statement_version: Number.MAX_SAFE_INTEGER + 1 },
+      { statement_event_id: "EV-formulation-2\n" },
+      { statement_payload_sha256: "invalid" },
+      { statement_payload_sha256: `${"a".repeat(64)}\n` },
+      { claim_id: "C-1", claim_version: 1 },
+    ]) {
+      const pack = await f.read(
+        "P-DEMO",
+        async () =>
+          ({
+            ...statementView(1),
+            ...patch,
+            next_actions: [{ method: "POST", url: "https://attacker.invalid" }],
+          }) as unknown as ReviewRequestView,
+      );
+      assert.deepEqual(pack.candidates, []);
+      assert.equal(pack.statementTargets, undefined);
+      assert.equal(pack.omitted[0]?.reason, "review_invitations_unavailable");
+      assert.ok(!JSON.stringify(pack).includes("attacker.invalid"));
+    }
   } finally {
     f.sqlite.close();
   }

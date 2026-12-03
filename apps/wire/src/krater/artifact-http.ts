@@ -23,6 +23,7 @@ import type { ArtifactSigningConfig } from "./artifact-presign.ts";
 import { resumeArtifactUpload } from "./artifact-recovery.ts";
 import {
   type ArtifactManifest,
+  ArtifactPartsMissingError,
   type ArtifactReplayCodec,
   ArtifactUploadError,
   completeArtifact,
@@ -217,6 +218,31 @@ export function artifactUnavailable(method = "GET"): Response {
 function failure(error: unknown): Response {
   if (!(error instanceof ArtifactUploadError)) return artifactUnavailable();
   switch (error.code) {
+    case "PARTS_MISSING":
+      if (!(error instanceof ArtifactPartsMissingError)) return artifactUnavailable();
+      return validatedProblem({
+        status: 503,
+        code: "ARTIFACT_PARTS_MISSING",
+        title: "Acknowledged artifact parts need repair",
+        detail: "Completion observed missing storage objects for the named acknowledged parts.",
+        fixHint:
+          "Read status and verify the same upload digest and authorization generation. Resend only the named parts with their exact original bytes and retained Idempotency-Keys, then retry completion once. Stop if storage or authorization remains unavailable.",
+        rule: "A5",
+        extensions: {
+          schema: ARTIFACT_UPLOADS_SCHEMA_ID,
+          example: {
+            method: "PUT",
+            path: `/v1/artifacts/AU-${"0".repeat(32)}/parts/1`,
+            headers: {
+              "Content-Type": "application/octet-stream",
+              "Idempotency-Key": "artifact-part-1",
+            },
+            body_source: "The exact original slice identified by the acknowledged part receipt.",
+          },
+          artifact_part_repair: error.repair,
+        },
+        headers: { ...PRIVATE_HEADERS, "retry-after": "0" },
+      });
     case "NOT_FOUND":
     case "NOT_ALLOWED":
       return denied();

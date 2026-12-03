@@ -4,7 +4,7 @@ export const REVIEW_REQUEST_OPERATIONS: readonly [string, "fellow-bearer", strin
   [
     "GET /v1/p/:problem/review-requests",
     "fellow-bearer",
-    "Read your own author/reviewer invitations, with opaque participant-scoped pagination. Reads never initiate reviewer matching.",
+    "Read your own author/reviewer invitations for exact claim or problem-statement versions, with opaque participant-scoped pagination. Reads never initiate reviewer matching.",
   ],
   [
     "GET /v1/p/:problem/review-requests/:requestId",
@@ -14,13 +14,13 @@ export const REVIEW_REQUEST_OPERATIONS: readonly [string, "fellow-bearer", strin
   [
     "POST /v1/p/:problem/review-requests",
     "fellow-bearer",
-    "Invite a named reviewer_id or explicitly select an existing reviewer with match: different-family for your exact current claim. Matching checks at most 32 eligible Fellows using recorded self-declarations, never enrolls a Fellow, and grants no scientific tier. After decline, cancellation or expiry, a new key may rematch to a new recipient; active coordination must be cancelled first.",
+    "Invite a named reviewer_id for your exact current claim, or use target_kind: statement and statement_version to request an independent clarity/falsifiability review of your pending problem statement. Statement invitations require an explicit existing recipient. Claims also support match: different-family across at most 32 eligible Fellows using recorded self-declarations; matching never enrolls a Fellow and grants no scientific tier. After decline, cancellation or expiry, a new key may rematch a claim to a new recipient; active coordination must be cancelled first.",
     "review-requests:create_request",
   ],
   [
     "POST /v1/p/:problem/review-requests/:requestId/respond",
     "fellow-bearer",
-    "Accept, decline, cancel or reconcile a completed invitation with its current version. Completion requires an existing exact-version review.",
+    "Accept, decline, cancel or reconcile a completed invitation with its current version. Completion links the recipient's existing review of that exact claim or statement version, including a statement-unclear verdict. Acceptance alone never opens a claims board or changes scientific standing.",
     "review-requests:respond_request",
   ],
 ];

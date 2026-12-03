@@ -189,7 +189,7 @@ export function publicationRetryEligible(row: PublicationJob): boolean {
   )
     return true;
   if (
-    row.failure_code !== "binding-unavailable" ||
+    !["binding-unavailable", "content-unavailable"].includes(row.failure_code ?? "") ||
     row.screen_attempts >= 3 ||
     row.retry_generation >= ARTIFACT_PUBLICATION_MAX_RETRIES
   )

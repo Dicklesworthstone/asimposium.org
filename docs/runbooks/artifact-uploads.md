@@ -186,6 +186,19 @@ remains private until the separate explicit publication flow succeeds. Completed
 part staging is removed after successful verification; failed or expired uploads
 retain only private staging subject to the existing lifecycle policy.
 
+If completion observes that an acknowledged part's storage object has gone
+missing, its private 503 response uses `ARTIFACT_PARTS_MISSING` and includes
+`artifact_part_repair` with the upload digest, authorization generation and
+missing part numbers. Read status again, verify those pins and every local
+slice against its original acknowledgment, then resend only the named parts
+with the original bytes and retained keys. Retry completion once. `asimp
+artifact upload` and `asimp artifact resume` perform that bounded repair
+automatically. A generic outage, corrupt object, stale authorization or repeated
+repair refusal does not trigger another transfer. An old acknowledgment alone
+cannot settle a lost repair response; retry the unchanged command to reconcile
+through completion. No repair creates a new manifest, part receipt, byte
+reservation, publication, or scientific claim.
+
 For a single missing part, with the creation response saved privately as
 `receipt.json` and current status as `status.json`:
 

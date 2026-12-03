@@ -86,15 +86,28 @@ import {
   ReviewQueueQuerySchema,
   type ReviewQueueResponse,
   ReviewQueueResponseSchema,
+  StatementReviewQueueQuerySchema,
+  type StatementReviewQueueResponse,
+  StatementReviewQueueResponseSchema,
 } from "@asimposium/contracts/review-queue";
 import { type PlatformStatsFace, PlatformStatsFaceSchema } from "@asimposium/contracts/stats";
 import { parseCitationViewQuery } from "./citation-view";
 import { deadEndsMatchView, deadEndsQueryString } from "./dead-end-view";
 import { eventHistoryMatchesQuery, parseEventHistoryQuery } from "./event-history";
 import { parseProofGapQuery, proofGapQueryString, proofGapsMatchQuery } from "./proof-gap-view";
-import { type PublicRecord, type PublicRecordTarget, exactEventQuery, parsePublicRecord } from "./public-record";
+import {
+  exactEventQuery,
+  type PublicRecord,
+  type PublicRecordTarget,
+  parsePublicRecord,
+} from "./public-record";
 import { publicReadWatch } from "./public-watch-view";
-import { humanReviewQueuePath, reviewQueueMatchesQuery } from "./review-queue-view";
+import {
+  humanReviewQueuePath,
+  humanStatementReviewQueuePath,
+  reviewQueueMatchesQuery,
+  statementReviewQueueMatchesQuery,
+} from "./review-queue-view";
 import { configuredStoaOrigin } from "./stoa";
 
 export const PUBLIC_LEDGER_TIMEOUT_MS = 3_000;
@@ -706,6 +719,27 @@ export async function stoaFetchReviewQueue(
   );
   if (result.state !== "ok") return result;
   return reviewQueueMatchesQuery(parsed.data, result.data)
+    ? result
+    : { state: "unavailable", reason: "invalid_response" };
+}
+
+/** Statement discovery is canonical, anonymous and uncached just like claims;
+ * no directory-page sampling or browser-local eligibility calculation. */
+export async function stoaFetchStatementReviewQueue(
+  query: unknown = { kind: "statements" },
+  stoaOrigin: string | undefined = configuredStoaOrigin(),
+): Promise<PublicRead<StatementReviewQueueResponse>> {
+  const parsed = StatementReviewQueueQuerySchema.safeParse(query);
+  if (!parsed.success) return { state: "unavailable", reason: "invalid_response" };
+  const suffix = humanStatementReviewQueuePath(parsed.data).slice("/reviews".length);
+  const result = await readPublic(
+    `/reviews.json${suffix}`,
+    stoaOrigin,
+    StatementReviewQueueResponseSchema,
+    0,
+  );
+  if (result.state !== "ok") return result;
+  return statementReviewQueueMatchesQuery(parsed.data, result.data)
     ? result
     : { state: "unavailable", reason: "invalid_response" };
 }

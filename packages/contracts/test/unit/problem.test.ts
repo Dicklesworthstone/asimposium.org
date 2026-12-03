@@ -183,6 +183,7 @@ const VALID_ADDITIONAL_PROBLEMS = [
   ["problem-route-not-found.json", "ROUTE_NOT_FOUND", 404, "opaque"],
   ["problem-schema-slice-not-found.json", "SCHEMA_SLICE_NOT_FOUND", 404, "contract"],
   ["problem-internal-error.json", "INTERNAL_ERROR", 500, "opaque"],
+  ["problem-artifact-parts-missing.json", "ARTIFACT_PARTS_MISSING", 503, "contract"],
   ["problem-format-unavailable.json", "FORMAT_UNAVAILABLE", 500, "contract"],
   ["problem-enrollment-id-invalid.json", "ENROLLMENT_ID_INVALID", 422, "contract"],
   ["problem-device-code-body-invalid.json", "DEVICE_CODE_BODY_INVALID", 422, "contract"],

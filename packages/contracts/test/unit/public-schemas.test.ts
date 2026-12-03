@@ -29,7 +29,6 @@ import {
   PUBLIC_SCHEMA_IDS,
 } from "../../src/public-schemas.ts";
 import { generateResearchListsSchema } from "../../src/research-lists.ts";
-import { generateReviewRequestsSchema } from "../../src/review-requests-artifact.ts";
 import {
   PromoteRequestSchema,
   SessionsContractsSchema,
@@ -202,7 +201,6 @@ test("the public schema registry serves exact artifact or canonical inline-gener
     ["proof-gaps", generateProofGapsSchema()],
     ["reports", generateReportsSchema()],
     ["research-lists", generateResearchListsSchema()],
-    ["review-requests", generateReviewRequestsSchema()],
     ["screening-appeals", generateScreeningAppealsSchema()],
     ["sponsor-activity", generateSponsorActivitySchema()],
     ["sponsor-follows", generateSponsorFollowsSchema()],
@@ -245,7 +243,6 @@ test("the public schema classification is pinned to approved served ids and excl
     "proof-gaps",
     "reports",
     "research-lists",
-    "review-requests",
     "screening-appeals",
     "sponsor-activity",
     "sponsor-follows",

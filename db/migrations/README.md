@@ -1,7 +1,30 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0169_problem_catalog_launch_slots.sql`.
+schema through `0173_reduction_review_needs.sql`.
+
+Migration `0173_reduction_review_needs.sql` rebuilds discovery rankings under
+the completed-reduction review rule. It invalidates old generations and directory
+continuations while preserving checkpoint revisions. A reduction leaves inferred
+review needs only after its own checks and every current pinned premise are
+complete; its recorded scientific disposition remains `reduced-to`. Each new
+checkpoint carries the evaluator and revision witness required by the database,
+so a Worker using the previous rule cannot consume the rebuild during rollout.
+
+Migration `0172_statement_review_invitations.sql` extends private review
+invitations to exact statement versions. Existing claim receipts and invitation
+history remain intact. The transition guard binds completion to the recipient's
+actual statement review event; accepting an invitation grants no review authority.
+
+Migration `0171_artifact_publication_content_recovery.sql` permits bounded
+recovery of an unreleased artifact publication after the original private bytes
+are restored. Current ownership, sessions, grants, public evidence and remaining
+screening allowance still govern admission. The same consent and quota are
+retained; policy holds continue through their separate reviewed release path.
+
+Migration `0170_session_recovery_index.sql` indexes a Fellow's session history
+in immutable opening order so retained work remains discoverable after closure.
+It stores no new private content and grants no additional read authority.
 
 Migration `0169_problem_catalog_launch_slots.sql` lets an operator allocate
 one expiring admission for a named sponsor, assigned Fellow and exact brief

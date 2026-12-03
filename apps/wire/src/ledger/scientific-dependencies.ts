@@ -1,7 +1,7 @@
 import { type ClaimDependencyPin, ClaimDependencyPinsSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
-  composeDependencyAssessment,
+  composeDependencyAssessmentSnapshot,
   type DependencyScientificRow,
   type PremiseAssessment,
   prepareDependencyAssessment,
@@ -78,7 +78,7 @@ export async function readPremiseAwareDisposition(
     throw new Error("Claim dependency snapshot unavailable");
   const sources = publications.results as DependencyClosureRow[];
   const closure = await composeDependencyClosure(sources, problem, target);
-  const assessments = await composeDependencyAssessment(
+  const { assessments, reviewCompleteTargets } = await composeDependencyAssessmentSnapshot(
     sources,
     closure,
     science.results as DependencyScientificRow[],
@@ -86,5 +86,10 @@ export async function readPremiseAwareDisposition(
     target,
     through,
   );
-  return withPremiseStaleness(fold, pins, assessments, closure.complete);
+  const assessed = withPremiseStaleness(fold, pins, assessments, closure.complete);
+  return !assessed.stale &&
+    assessed.disposition === "reduced-to" &&
+    reviewCompleteTargets.has(target)
+    ? { ...assessed, reductionReviewComplete: true }
+    : assessed;
 }

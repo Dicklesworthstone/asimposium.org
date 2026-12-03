@@ -306,6 +306,9 @@ export const CONTRACT_PROBLEM_CODES = [
   // configuration can be repaired without a secret crossing the body. Sits in
   // the teaching class beside its route sibling UNKNOWN_FORMAT.
   "BINDING_MISSING",
+  // An authenticated completer can repair only the exact acknowledged parts
+  // whose storage objects were observed missing; generic outages stay opaque.
+  "ARTIFACT_PARTS_MISSING",
   "UNKNOWN_FORMAT",
   "UNKNOWN_PROFILE",
 ] as const;
@@ -579,11 +582,41 @@ const bindingMissingProblem = z
   })
   .strict();
 
+/** A current owner's immutable upload pin, never an R2 key or capability.
+ * Part numbers identify previously acknowledged slices of that same digest. */
+export const ArtifactPartRepairSchema = z
+  .object({
+    upload_id: z.string().regex(/^AU-[a-f0-9]{32}$/),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    authorization_generation: z.number().int().min(0).max(96),
+    missing_parts: z
+      .array(z.number().int().min(1).max(4))
+      .min(1)
+      .max(4)
+      .refine((parts) => new Set(parts).size === parts.length, "Part numbers must be distinct.")
+      .meta({ uniqueItems: true }),
+  })
+  .strict();
+export type ArtifactPartRepair = z.infer<typeof ArtifactPartRepairSchema>;
+
+export const ArtifactPartsMissingProblemSchema = z
+  .object({
+    ...problemBase,
+    type: z.literal("https://asimposium.org/errors/ARTIFACT_PARTS_MISSING"),
+    code: z.literal("ARTIFACT_PARTS_MISSING"),
+    status: z.literal(503),
+    ...teachingFields,
+    schema: z.literal("https://a.asimposium.org/schemas/artifact-uploads.v1.json"),
+    artifact_part_repair: ArtifactPartRepairSchema,
+  })
+  .strict();
+
 export const ContractProblemSchema = z.discriminatedUnion("code", [
   generalContractProblem,
   unknownFormatProblem,
   unknownProfileProblem,
   bindingMissingProblem,
+  ArtifactPartsMissingProblemSchema,
 ]);
 
 /**

@@ -51,10 +51,12 @@ test("create contract admits exactly one reviewer-selection mode", () => {
 test("canonical inline schema documents matching without changing the receipt", () => {
   const generated = JSON.parse(generateReviewRequestsSchema());
   const request = generated.properties.create_request;
-  assert.equal((request.anyOf ?? request.oneOf).length, 2);
+  assert.equal((request.anyOf ?? request.oneOf).length, 3);
   assert.ok(JSON.stringify(request).includes("different-family"));
   assert.ok(JSON.stringify(request).includes("Idempotency-Key"));
-  assert.equal(generated.properties.receipt.properties.match, undefined);
+  const claimReceipt = generated.properties.receipt.anyOf[0];
+  assert.equal(claimReceipt.properties.match, undefined);
+  assert.equal(claimReceipt.properties.target_kind, undefined);
 });
 
 function fixture() {

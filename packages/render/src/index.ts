@@ -112,7 +112,10 @@ export { renderResearchProjectsMarkdown } from "./research-projects.ts";
 export {
   renderReviewQueueHtml,
   renderReviewQueueMarkdown,
+  renderStatementReviewQueueHtml,
+  renderStatementReviewQueueMarkdown,
   reviewQueuePagePath,
+  statementReviewQueuePagePath,
 } from "./review-queue.ts";
 export {
   escapeHtml,

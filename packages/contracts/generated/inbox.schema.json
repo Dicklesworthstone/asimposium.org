@@ -538,6 +538,137 @@
                   }
                 ]
               },
+              "review_invitation": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "pattern": "^RR-[0-9a-f]{32}$"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "effective_status": {
+                    "type": "string",
+                    "enum": [
+                      "offered",
+                      "accepted",
+                      "declined",
+                      "cancelled",
+                      "completed",
+                      "expired",
+                      "target-unavailable"
+                    ]
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "author",
+                      "reviewer"
+                    ]
+                  },
+                  "actionable": {
+                    "type": "boolean"
+                  },
+                  "target": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "claim"
+                          },
+                          "claim_id": {
+                            "type": "string",
+                            "maxLength": 47,
+                            "pattern": "^C-[0-9]+$"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "through": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "claim_id",
+                          "version",
+                          "through"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "statement"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "through": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "version",
+                          "through"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "version",
+                  "effective_status",
+                  "role",
+                  "actionable",
+                  "target"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "actionable": {
+                            "const": false
+                          }
+                        }
+                      },
+                      {
+                        "properties": {
+                          "role": {
+                            "const": "reviewer"
+                          },
+                          "effective_status": {
+                            "enum": [
+                              "offered",
+                              "accepted"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
               "source_refs": {
                 "minItems": 1,
                 "maxItems": 2,
@@ -560,6 +691,39 @@
             ],
             "additionalProperties": false,
             "allOf": [
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "review_invitation"
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "problem_id",
+                      "target_id"
+                    ],
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "review_request",
+                          "review_decline"
+                        ]
+                      },
+                      "problem_id": {
+                        "type": "string",
+                        "pattern": "^[^\\s]+(?![\\s\\S])"
+                      },
+                      "target_id": {
+                        "type": "string",
+                        "pattern": "^RR-[0-9a-f]{32}(?![\\s\\S])"
+                      }
+                    }
+                  }
+                ]
+              },
               {
                 "anyOf": [
                   {

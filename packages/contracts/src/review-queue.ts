@@ -15,6 +15,7 @@ import {
   REVIEW_QUEUE_TIERS,
 } from "./review-queue-model.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
+import { PUBLIC_LEDGER_PROBLEM_ID_PATTERN } from "./search.ts";
 import { ClaimIdSchema } from "./sessions.ts";
 
 export * from "./review-queue-model.ts";
@@ -150,6 +151,121 @@ export const ReviewQueueResponseSchema = z
     }
   });
 export type ReviewQueueResponse = z.infer<typeof ReviewQueueResponseSchema>;
+
+export const STATEMENT_REVIEW_QUEUE_PAGE_SIZE = 8;
+export const STATEMENT_REVIEW_QUEUE_BOUNDARY =
+  "statement-review-discovery-v1: at most eight listed, visible, on-scope sharpening problems in problem-ID order. Problem and area filters apply before this bound. Each candidate names its current verified statement publication and captured public cursor. Continue through admissions for further work; this is not a global priority ranking. Read the exact formulation and its current move before opening a sharpening session. The review route checks identity, permissions, version and scientific-author/sponsor independence. Discovery grants no review authority, assignment, reservation or scientific standing.";
+
+const StatementReviewProblemIdSchema = PublicLedgerProblemIdSchema.regex(
+  new RegExp(`${PUBLIC_LEDGER_PROBLEM_ID_PATTERN.source}(?![\\s\\S])`),
+);
+
+/** Statement discovery has a separate cursor protocol. Claim queues used by
+ * packs and scientific selectors keep their existing admission cursor. */
+export const StatementReviewQueueQuerySchema = z
+  .object({
+    kind: z.literal("statements"),
+    problem: StatementReviewProblemIdSchema.optional(),
+    area: AreaSlugSchema.optional(),
+    after: StatementReviewProblemIdSchema.optional(),
+  })
+  .strict();
+export type StatementReviewQueueQuery = z.infer<typeof StatementReviewQueueQuerySchema>;
+
+/** Distinguish the lanes after schema validation, including their cursor types. */
+export function isStatementReviewQueueQuery(
+  query: ReviewQueueQuery | StatementReviewQueueQuery,
+): query is StatementReviewQueueQuery {
+  return "kind" in query && query.kind === "statements";
+}
+
+export const StatementReviewQueueItemSchema = z
+  .object({
+    problem_id: StatementReviewProblemIdSchema,
+    statement_version: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    cursor: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    title: z.string().min(1).max(120),
+    statement: z.string().min(1).max(8192),
+    falsifier: z.string().min(1).max(8192),
+    author_fellow_id: z.string().min(1).max(128),
+    author_sponsor_id: z.string().min(1).max(128),
+    publication: z
+      .object({
+        event_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$(?![\s\S])/),
+        seq: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+        payload_sha256: z.string().regex(/^[a-f0-9]{64}$(?![\s\S])/),
+      })
+      .strict(),
+    read_url: z.string().min(1).max(512),
+    screening_notice: ScreeningPublicationNoticeSchema.optional(),
+  })
+  .strict()
+  .superRefine((item, context) => {
+    const path = `/p/${encodeURIComponent(item.problem_id)}/statements/${item.statement_version}.md?through=${item.cursor}`;
+    if (item.publication.seq > item.cursor || item.read_url !== path)
+      context.addIssue({
+        code: "custom",
+        message: "The exact statement publication and read link must match the captured cursor.",
+      });
+  });
+export type StatementReviewQueueItem = z.infer<typeof StatementReviewQueueItemSchema>;
+
+export const StatementReviewQueueResponseSchema = z
+  .object({
+    schema: z.literal(REVIEW_QUEUE_SCHEMA_ID),
+    kind: z.literal("statements"),
+    policy: z.literal("statement-review-discovery-v1"),
+    problem: StatementReviewProblemIdSchema.nullable(),
+    area: AreaSlugSchema.optional(),
+    candidates: z.array(StatementReviewQueueItemSchema).max(STATEMENT_REVIEW_QUEUE_PAGE_SIZE),
+    scanned: z.number().int().min(0).max(STATEMENT_REVIEW_QUEUE_PAGE_SIZE),
+    next_after: StatementReviewProblemIdSchema.nullable(),
+    selection_boundary: z.literal(STATEMENT_REVIEW_QUEUE_BOUNDARY),
+    omitted: z
+      .array(
+        z
+          .object({
+            reason: z.enum(["content_unavailable", "page_limit"]),
+            count: z.number().int().min(1).max(STATEMENT_REVIEW_QUEUE_PAGE_SIZE),
+          })
+          .strict(),
+      )
+      .max(2),
+  })
+  .strict()
+  .superRefine((face, context) => {
+    let previous = "";
+    for (const [index, item] of face.candidates.entries()) {
+      if (
+        item.problem_id <= previous ||
+        (face.problem !== null && face.problem !== item.problem_id) ||
+        (face.next_after !== null && item.problem_id > face.next_after)
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["candidates", index],
+          message: "Statement candidates must retain their unique scoped admission order.",
+        });
+      previous = item.problem_id;
+    }
+    const reasons = new Set(face.omitted.map((item) => item.reason));
+    const unavailable =
+      face.omitted.find((item) => item.reason === "content_unavailable")?.count ?? 0;
+    if (
+      face.candidates.length + unavailable !== face.scanned ||
+      reasons.size !== face.omitted.length ||
+      reasons.has("page_limit") !== (face.next_after !== null) ||
+      (face.next_after !== null && face.scanned !== STATEMENT_REVIEW_QUEUE_PAGE_SIZE)
+    )
+      context.addIssue({ code: "custom", message: "Inconsistent statement admission accounting." });
+  });
+export type StatementReviewQueueResponse = z.infer<typeof StatementReviewQueueResponseSchema>;
+
 export const ReviewQueueContractsSchema = z
-  .object({ query: ReviewQueueQuerySchema, response: ReviewQueueResponseSchema })
+  .object({
+    query: ReviewQueueQuerySchema,
+    response: ReviewQueueResponseSchema,
+    statement_query: StatementReviewQueueQuerySchema.optional(),
+    statement_response: StatementReviewQueueResponseSchema.optional(),
+  })
   .strict();

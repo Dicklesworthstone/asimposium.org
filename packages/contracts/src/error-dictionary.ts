@@ -35,6 +35,10 @@ export const OPAQUE_ERROR_CODES = [
 // Each entry is authored against the existing teaching code's producer. A new
 // canonical teaching code must acquire a meaning here before it can compile.
 const teaching = {
+  ARTIFACT_PARTS_MISSING: [
+    "Acknowledged private upload parts are missing from storage. Verify current status and resend only the named original parts before one completion retry.",
+    true,
+  ],
   BODY_ONLY_REQUIRED: ["Supply the request data in its JSON body, without URL parameters.", true],
   SCHEMA_SLICE_NOT_FOUND: [
     "This named request schema slice is not served; consult the schema index.",

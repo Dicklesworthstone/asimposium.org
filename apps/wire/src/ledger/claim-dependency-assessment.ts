@@ -16,6 +16,7 @@ import {
 import { reviewStateFromRecordedReviews } from "./dispositions.ts";
 import type { EvidenceClass } from "./evidence-class.ts";
 import { scientificEvidenceClassEligible } from "./evidence-grounding.ts";
+import { computeReviewCompleteTargets, ownReviewComplete } from "./reduction-review-completion.ts";
 import { reviewCarriesWeightSql, statementDefectSql } from "./review-weight.ts";
 import {
   assessScientificVerification,
@@ -260,6 +261,14 @@ export interface PremiseAssessment {
   readonly chain: DependencyCeiling;
 }
 
+/** Discovery-only completion stays separate from the public premise payload.
+ * Packs serialize PremiseAssessment directly; no internal eligibility field may
+ * be added to that object or mistaken for a new disposition/evidence grade. */
+export interface DependencyAssessmentSnapshot {
+  readonly assessments: ReadonlyMap<string, PremiseAssessment>;
+  readonly reviewCompleteTargets: ReadonlySet<string>;
+}
+
 const CLASSES: readonly EvidenceClass[] = [
   "assertion",
   "heuristic",
@@ -288,9 +297,29 @@ export async function composeDependencyAssessment(
   target: string,
   cursor: number,
 ): Promise<ReadonlyMap<string, PremiseAssessment>> {
+  return (
+    await composeDependencyAssessmentSnapshot(
+      publications,
+      closure,
+      sources,
+      problem,
+      target,
+      cursor,
+    )
+  ).assessments;
+}
+
+export async function composeDependencyAssessmentSnapshot(
+  publications: readonly DependencyClosureRow[],
+  closure: DependencyClosure,
+  sources: readonly DependencyScientificRow[],
+  problem: string,
+  target: string,
+  cursor: number,
+): Promise<DependencyAssessmentSnapshot> {
   const root = publications[0];
   if (!closure.root_available || !root || `${root.claim_id}@${root.version}` !== target)
-    return new Map();
+    return { assessments: new Map(), reviewCompleteTargets: new Set() };
   const rootPayload = await checkedScientificPayload({
     ...root,
     payload_json: root.payload_json ?? "",
@@ -301,6 +330,7 @@ export async function composeDependencyAssessment(
     ...closure.nodes,
   ];
   const inputs: CeilingNode[] = [];
+  const ownCompleteTargets = new Set<string>();
   const groups = new Map<string, DependencyScientificRow[]>();
   for (const row of sources) {
     const group = groups.get(row.claim_id) ?? [];
@@ -487,6 +517,7 @@ export async function composeDependencyAssessment(
         latest_version: publication.latest_version,
         own_ceiling: own,
       };
+      if (ownReviewComplete(fold, publication.fellow_id)) ownCompleteTargets.add(node.target);
     } catch (error) {
       if (!(error instanceof ScientificInputError)) throw error;
     }
@@ -501,7 +532,7 @@ export async function composeDependencyAssessment(
     });
   }
   const ceilings = computeDependencyCeilings(inputs);
-  return new Map(
+  const assessments = new Map(
     inputs.map((node) => [
       node.target,
       {
@@ -514,4 +545,10 @@ export async function composeDependencyAssessment(
       },
     ]),
   );
+  return {
+    assessments,
+    reviewCompleteTargets: closure.complete
+      ? computeReviewCompleteTargets(inputs, ceilings, ownCompleteTargets)
+      : new Set(),
+  };
 }

@@ -10,6 +10,7 @@ import {
   ArtifactIdempotencyKeySchema,
   ArtifactInventoryQuerySchema,
   ArtifactInventoryResponseSchema,
+  ArtifactPartsMissingProblemSchema,
   ArtifactRenewRequestSchema,
   ArtifactRenewResponseSchema,
   ArtifactResumableProgressSchema,
@@ -19,6 +20,7 @@ import {
   ArtifactStatusResponseSchema,
   generateArtifactUploadsSchema,
 } from "../../src/artifact-uploads.ts";
+import { ProblemDocumentSchema } from "../../src/problem.ts";
 
 const request = {
   session_id: `S-${"A".repeat(26)}`,
@@ -236,6 +238,70 @@ test("resumable progress fixtures agree with the served generated JSON Schema", 
     );
     assert.equal(ArtifactResumableProgressSchema.safeParse(value).success, expected);
     assert.equal(validate(value), expected);
+  }
+});
+
+test("missing-part repair has one strict teaching contract and no opaque-error fallback", () => {
+  const schema = JSON.parse(generateArtifactUploadsSchema()).properties.parts_missing_problem;
+  const validate = new Ajv2020({ strict: true }).compile(schema);
+  const original = JSON.parse(
+    readFileSync(
+      new URL("../fixtures/valid/problem-artifact-parts-missing.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  for (const [value, expected] of [
+    [original, true],
+    [
+      JSON.parse(
+        readFileSync(
+          new URL(
+            "../fixtures/invalid/problem-artifact-parts-missing-duplicate.json",
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      ),
+      false,
+    ],
+    [{ ...original, artifact_part_repair: undefined }, false],
+    [{ ...original, status: 401 }, false],
+    [
+      { ...original, type: "https://asimposium.org/errors/INTERNAL_ERROR", code: "INTERNAL_ERROR" },
+      false,
+    ],
+    [
+      {
+        ...original,
+        artifact_part_repair: { ...original.artifact_part_repair, missing_parts: [] },
+      },
+      false,
+    ],
+    [
+      {
+        ...original,
+        artifact_part_repair: { ...original.artifact_part_repair, missing_parts: [5] },
+      },
+      false,
+    ],
+    [
+      {
+        ...original,
+        artifact_part_repair: { ...original.artifact_part_repair, authorization_generation: 97 },
+      },
+      false,
+    ],
+    [
+      {
+        ...original,
+        artifact_part_repair: { ...original.artifact_part_repair, storage_key: "private-key" },
+      },
+      false,
+    ],
+  ] as const) {
+    assert.equal(ArtifactPartsMissingProblemSchema.safeParse(value).success, expected);
+    assert.equal(ProblemDocumentSchema.safeParse(value).success, expected);
+    assert.equal(validate(value), expected, JSON.stringify(validate.errors));
   }
 });
 

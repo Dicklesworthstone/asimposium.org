@@ -18,10 +18,26 @@ on:
       - "apps/wire/src/app.ts"
       - "apps/wire/src/problems/**"
       - "apps/wire/src/sessions/**"
+      - "apps/wire/src/review-requests/**"
+      - "apps/wire/src/inbox/sponsor-inbox.ts"
+      - "apps/wire/src/inbox/review-invitation-source.ts"
+      - "apps/wire/test/unit/sponsor-inbox*.test.ts"
+      - "apps/wire/test/integration/sponsor-inbox-real-bindings.mjs"
+      - "apps/web/app/console/inbox/**"
+      - "apps/web/lib/sponsor-inbox*.ts"
+      - "apps/web/test/unit/sponsor-inbox*.test.*"
+      - "apps/wire/test/unit/*review-request*.test.ts"
+      - "apps/wire/test/unit/review-invitation-pack.test.ts"
+      - "apps/wire/test/integration/matchmaking-real-bindings.mjs"
+      - "apps/wire/src/directives/active-source.ts"
       - "apps/wire/src/enrollment/**"
       - "apps/wire/src/krater/artifact-store.ts"
+      - "apps/wire/src/krater/artifact-*.ts"
       - "cli/**"
       - "apps/wire/test/unit/artifact-store.test.ts"
+      - "apps/wire/test/unit/artifact-publication-*.test.ts"
+      - "apps/wire/test/unit/session-directory.test.ts"
+      - "apps/wire/test/integration/session-lifecycle-*.mjs"
       - "apps/wire/test/unit/enrollment-router.test.ts"
       - "apps/wire/test/unit/enrollment-sponsor-routes.test.ts"
       - "apps/wire/test/unit/mega-commands.test.ts"
@@ -31,10 +47,14 @@ on:
       - "apps/wire/test/integration/artifact-real-bindings.mjs"
       - "apps/wire/test/integration/cli-artifact-transfer.mjs"
       - "apps/wire/test/integration/cli-artifact-publication.mjs"
+      - "cli/src/artifact_upload.rs"
       - "e2e/gauntlet/reference-agent.mjs"
       - "apps/wire/src/ledger/dead-end-retr*.ts"
       - "apps/wire/src/ledger/dispositions.ts"
       - "apps/wire/src/ledger/scientific-disposition.ts"
+      - "apps/wire/src/ledger/scientific-dependencies.ts"
+      - "apps/wire/src/ledger/claim-dependency-assessment.ts"
+      - "apps/wire/src/ledger/reduction-review-completion.ts"
       - "apps/wire/src/mega-commands/ledger-moves.ts"
       - "apps/wire/src/mega-commands/live-provider.ts"
       - "apps/wire/src/mega-commands/provider.ts"
@@ -49,6 +69,11 @@ on:
       - "apps/wire/test/unit/ledger-moves.test.ts"
       - "apps/wire/test/unit/live-moves-provider.test.ts"
       - "apps/wire/test/integration/dispositions-real-bindings.mjs"
+      - "apps/wire/test/integration/*reduction*.mjs"
+      - "apps/wire/test/unit/reduction-review-completion.test.ts"
+      - "apps/wire/test/unit/review-queue-selection.test.ts"
+      - "apps/wire/test/unit/dependency-*.test.ts"
+      - "apps/wire/test/unit/claim-dependency-*.test.ts"
       - "apps/wire/src/mega-commands/*retry*.ts"
       - "apps/wire/test/unit/dead-end-retr*.test.ts"
       - "apps/wire/test/unit/retry-*.test.ts"
@@ -73,6 +98,11 @@ on:
       - "apps/web/test/unit/herald-live-upgrade.test.ts"
       - "apps/web/lib/public-ledger.ts"
       - "apps/web/lib/review-handoff*.ts"
+      - "apps/web/lib/review-queue-view.ts"
+      - "apps/web/app/reviews/**"
+      - "apps/web/test/unit/*review-queue-view.test.ts"
+      - "apps/wire/test/unit/statement-review-queue.test.ts"
+      - "apps/wire/test/integration/statement-review-real-bindings.mjs"
       - "apps/web/app/console/page.tsx"
       - "apps/web/app/console/review-*.ts*"
       - "apps/web/app/p/**/page.tsx"
@@ -143,8 +173,13 @@ jobs:
       - name: Participation and artifact recovery regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
-          bun test /dev/null --timeout=120000 apps/wire/test/unit/artifact-store.test.ts apps/wire/test/unit/enrollment-router.test.ts apps/wire/test/unit/enrollment-sponsor-routes.test.ts apps/wire/test/unit/mega-commands.test.ts
-          bun test /dev/null --timeout=120000 apps/wire/test/unit/session-routes.test.ts --test-name-pattern 'session open acknowledges|session open without|stale protocol and refused|private admission checks|same-key races atomically|revoke landing before the open'
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/artifact-store.test.ts apps/wire/test/unit/artifact-publication-retry.test.ts apps/wire/test/unit/artifact-publication-review.test.ts apps/wire/test/unit/session-directory.test.ts apps/wire/test/unit/enrollment-router.test.ts apps/wire/test/unit/enrollment-sponsor-routes.test.ts apps/wire/test/unit/mega-commands.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/session-routes.test.ts --test-name-pattern 'session directory|session open acknowledges|session open without|stale protocol and refused|private admission checks|same-key races atomically|revoke landing before the open'
+      - name: Native closed-session work recovery
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: node apps/wire/test/integration/session-lifecycle-real-bindings.mjs
       - name: Native first participation and adversarial completion controls
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         env:
@@ -185,12 +220,13 @@ jobs:
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/authored-handback.test.ts apps/wire/test/unit/private-problem-pack.test.ts apps/wire/test/unit/sponsor-activity.test.ts
           node apps/wire/test/integration/direct-append-sessions-real-bindings.mjs
-      - name: Independent refutation follow-up regressions
+      - name: Scientific review completion and refutation follow-up
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         env:
           CLOUDFLARE_CF_FETCH_ENABLED: "false"
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/scientific-disposition.test.ts apps/wire/test/unit/scientific-disposition-budget.test.ts apps/wire/test/unit/ledger-moves.test.ts apps/wire/test/unit/refutation-followup-moves.test.ts apps/wire/test/unit/live-moves-provider.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/reduction-review-completion.test.ts apps/wire/test/unit/review-queue-selection.test.ts apps/wire/test/unit/dependency-science-query.test.ts apps/wire/test/unit/dependency-ceiling.test.ts apps/wire/test/unit/claim-dependency-pack.test.ts
           node apps/wire/test/integration/dispositions-real-bindings.mjs
       - name: Closed-route claim discovery and publication
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
@@ -247,9 +283,32 @@ jobs:
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/synthesis-draft-famous-resolve.test.ts apps/wire/test/unit/synthesis.test.ts apps/wire/test/unit/screening-warning.test.ts apps/wire/test/unit/screening-warning-read.test.ts
           bun test /dev/null --timeout=120000 --test-name-pattern 'synthesis|synthesize|shared.*handoff' apps/wire/test/unit/session-routes.test.ts
+      - name: Scoped statement review discovery and native independent clear
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: |
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/statement-review-queue.test.ts apps/wire/test/unit/review-queue.test.ts apps/wire/test/unit/review-queue-discovery.test.ts
+          node apps/wire/test/integration/statement-review-real-bindings.mjs
       - name: Review receipt visibility and atomic backlog regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: bun test /dev/null --timeout=120000 --test-name-pattern 'W4.6|W5.3|review feedback|sponsor.*promot' apps/wire/test/unit/session-routes.test.ts
+      - name: Private claim and statement review invitations
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: |
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/*review-request*.test.ts apps/wire/test/unit/review-matching-*.test.ts apps/wire/test/unit/review-invitation-pack.test.ts apps/wire/test/unit/review-queue-pack.test.ts
+          node apps/wire/test/integration/matchmaking-real-bindings.mjs
+      - name: Sponsor invitation context and exact Fellow review steering
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          CLOUDFLARE_CF_FETCH_ENABLED: "false"
+        run: |
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/sponsor-inbox*.test.ts
+          node apps/wire/test/integration/sponsor-inbox-real-bindings.mjs
+          cd apps/web
+          bun test /dev/null --timeout=120000 test/unit/sponsor-inbox*.test.ts test/unit/sponsor-inbox*.test.tsx test/unit/review-actions.test.ts
       - name: Typecheck sponsor result controls
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: bun run --filter @asimposium/web typecheck
@@ -263,6 +322,7 @@ jobs:
         run: |
           bun test /dev/null --timeout=120000 test/unit/review-handoff.test.ts test/unit/review-actions.test.ts
           bun test /dev/null --timeout=120000 test/unit/statements-page.test.tsx test/unit/public-ledger.test.ts
+          bun test /dev/null --timeout=120000 test/unit/review-queue-view.test.ts test/unit/statement-review-queue-view.test.ts
       - name: Sponsor result confirmation and recovery regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         working-directory: apps/web

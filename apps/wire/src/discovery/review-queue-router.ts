@@ -1,10 +1,21 @@
-import { REVIEW_QUEUE_SCHEMA_ID, ReviewQueueQuerySchema } from "@asimposium/contracts/review-queue";
-import { renderReviewQueueHtml, renderReviewQueueMarkdown } from "@asimposium/render";
+import {
+  isStatementReviewQueueQuery,
+  REVIEW_QUEUE_SCHEMA_ID,
+  ReviewQueueQuerySchema,
+  StatementReviewQueueQuerySchema,
+} from "@asimposium/contracts/review-queue";
+import {
+  renderReviewQueueHtml,
+  renderReviewQueueMarkdown,
+  renderStatementReviewQueueHtml,
+  renderStatementReviewQueueMarkdown,
+} from "@asimposium/render";
 import { Hono } from "hono";
 import type { Env } from "../env";
 import { validatedProblem } from "../http/envelope";
 import { reviewQueueResponse } from "./review-queue-http";
 import { loadReviewQueue } from "./review-queue-service";
+import { loadStatementReviewQueue } from "./statement-review-queue.ts";
 
 function refusal(kind: "query" | "unavailable", method: string): Response {
   const response =
@@ -14,12 +25,12 @@ function refusal(kind: "query" | "unavailable", method: string): Response {
           code: "CURSOR_INVALID",
           title: "Choose a valid review queue page",
           detail:
-            "Use at most one problem identifier, one canonical area slug and one unchanged after cursor. Problem and area filters select their intersection. No other query parameters are accepted.",
+            "Omit kind for claim reviews or use kind=statements for statements awaiting independent review. Use at most one problem identifier, one canonical area slug and one unchanged after cursor from the selected lane. Problem and area filters select their intersection. No other query parameters are accepted.",
           fixHint:
-            "Read /reviews.json, or preserve the selected problem and area and URL-encode next_after from the preceding page.",
+            "Read /reviews.json or /reviews.json?kind=statements. Preserve kind, problem and area and URL-encode next_after from the preceding page; claim and statement cursors are different.",
           rule: "A5",
           extensions: {
-            schema: `${REVIEW_QUEUE_SCHEMA_ID}#/properties/query`,
+            schema: REVIEW_QUEUE_SCHEMA_ID,
             example: { method: "GET", path: "/reviews.json?problem=P-DEMO" },
           },
           headers: { "cache-control": "private, no-store" },
@@ -44,10 +55,24 @@ export function createReviewQueueRoutes(): Hono<{ Bindings: Env }> {
   for (const format of ["json", "md", "html"] as const) {
     app.on(["GET", "HEAD"], `/reviews.${format}`, async (c) => {
       const params = new URL(c.req.url).searchParams;
-      const parsed = ReviewQueueQuerySchema.safeParse(Object.fromEntries(params));
+      const input = Object.fromEntries(params);
+      const parsed =
+        input.kind === undefined
+          ? ReviewQueueQuerySchema.safeParse(input)
+          : StatementReviewQueueQuerySchema.safeParse(input);
       if (!parsed.success || [...params.keys()].some((key) => params.getAll(key).length > 1))
         return refusal("query", c.req.method);
       try {
+        if (isStatementReviewQueueQuery(parsed.data)) {
+          const data = await loadStatementReviewQueue(c.env.DB, parsed.data);
+          const body =
+            format === "json"
+              ? JSON.stringify(data)
+              : format === "md"
+                ? renderStatementReviewQueueMarkdown(data, parsed.data)
+                : renderStatementReviewQueueHtml(data, parsed.data);
+          return await reviewQueueResponse(c.req.raw, body, format);
+        }
         const data = await loadReviewQueue(c.env.DB, parsed.data);
         const body =
           format === "json"

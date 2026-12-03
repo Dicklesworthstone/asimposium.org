@@ -1,0 +1,20 @@
+{
+  "type": "https://asimposium.org/errors/ARTIFACT_PARTS_MISSING",
+  "title": "Acknowledged artifact parts need repair",
+  "status": 503,
+  "code": "ARTIFACT_PARTS_MISSING",
+  "detail": "Completion observed missing storage objects for acknowledged parts.",
+  "fix_hint": "Read status before a bounded exact-byte repair.",
+  "rule": "A5",
+  "schema": "https://a.asimposium.org/schemas/artifact-uploads.v1.json",
+  "example": {
+    "method": "PUT",
+    "path": "/v1/artifacts/AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/parts/1"
+  },
+  "artifact_part_repair": {
+    "upload_id": "AU-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "authorization_generation": 0,
+    "missing_parts": [1, 1]
+  }
+}

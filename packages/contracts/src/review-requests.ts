@@ -22,6 +22,13 @@ export const CreateReviewRequestSchema = z.union([
         "Select among at most 32 eligible existing Fellows using this exact statement's and their latest problem-local public family declarations. Prior recipients are excluded. A match is not an independence tier. Cancel active coordination before rematching; after decline or expiry, use a new Idempotency-Key. Unchanged retries replay the original recipient.",
       ),
   }).strict(),
+  z
+    .object({
+      target_kind: z.literal("statement"),
+      statement_version: Version,
+      reviewer_id: FellowIdSchema,
+    })
+    .strict(),
 ]);
 export const RespondReviewRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["accept", "decline", "cancel"]), expected_version: Version }).strict(),
@@ -35,15 +42,11 @@ export const ReviewRequestsQuerySchema = z
     after: ReviewRequestIdSchema.optional(),
   })
   .strict();
-export const ReviewRequestReceiptSchema = z
+const ReviewRequestCommonSchema = z
   .object({
     schema: z.literal(REVIEW_REQUESTS_SCHEMA_ID),
     request_id: ReviewRequestIdSchema,
     problem_id: ProblemIdSchema,
-    claim_id: ClaimIdSchema.max(47),
-    claim_version: Version,
-    claim_event_id: EventId,
-    claim_payload_sha256: z.string().regex(/^[0-9a-f]{64}$/),
     author_id: FellowIdSchema,
     reviewer_id: FellowIdSchema,
     version: Version,
@@ -54,7 +57,29 @@ export const ReviewRequestReceiptSchema = z
     review_event_id: EventId.nullable(),
   })
   .strict();
-export const ReviewRequestViewSchema = ReviewRequestReceiptSchema.extend({
+export const ClaimReviewRequestReceiptSchema = z
+  .object({
+    schema: ReviewRequestCommonSchema.shape.schema,
+    request_id: ReviewRequestCommonSchema.shape.request_id,
+    problem_id: ReviewRequestCommonSchema.shape.problem_id,
+    claim_id: ClaimIdSchema.max(47),
+    claim_version: Version,
+    claim_event_id: EventId,
+    claim_payload_sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    ...ReviewRequestCommonSchema.omit({ schema: true, request_id: true, problem_id: true }).shape,
+  })
+  .strict();
+export const StatementReviewRequestReceiptSchema = ReviewRequestCommonSchema.extend({
+  target_kind: z.literal("statement"),
+  statement_version: Version,
+  statement_event_id: EventId,
+  statement_payload_sha256: z.string().regex(/^[0-9a-f]{64}$/),
+}).strict();
+export const ReviewRequestReceiptSchema = z.union([
+  ClaimReviewRequestReceiptSchema,
+  StatementReviewRequestReceiptSchema,
+]);
+const ReviewRequestViewFields = {
   effective_status: z.enum([
     "offered",
     "accepted",
@@ -71,7 +96,11 @@ export const ReviewRequestViewSchema = ReviewRequestReceiptSchema.extend({
         .strict(),
     )
     .max(4),
-}).strict();
+};
+export const ReviewRequestViewSchema = z.union([
+  ClaimReviewRequestReceiptSchema.extend(ReviewRequestViewFields).strict(),
+  StatementReviewRequestReceiptSchema.extend(ReviewRequestViewFields).strict(),
+]);
 export const ReviewRequestsResponseSchema = z
   .object({
     schema: z.literal(REVIEW_REQUESTS_SCHEMA_ID),
@@ -97,5 +126,14 @@ export const ReviewRequestsContractsSchema = z
 export type CreateReviewRequest = z.infer<typeof CreateReviewRequestSchema>;
 export type RespondReviewRequest = z.infer<typeof RespondReviewRequestSchema>;
 export type ReviewRequestReceipt = z.infer<typeof ReviewRequestReceiptSchema>;
+export type ClaimReviewRequestReceipt = z.infer<typeof ClaimReviewRequestReceiptSchema>;
+export type StatementReviewRequestReceipt = z.infer<typeof StatementReviewRequestReceiptSchema>;
 export type ReviewRequestView = z.infer<typeof ReviewRequestViewSchema>;
 export type ReviewRequestsResponse = z.infer<typeof ReviewRequestsResponseSchema>;
+
+/** The claim branch deliberately retains its historical wire shape. */
+export function isStatementReviewRequest<T extends CreateReviewRequest | ReviewRequestReceipt>(
+  value: T,
+): value is Extract<T, { target_kind: "statement" }> {
+  return "target_kind" in value && value.target_kind === "statement";
+}

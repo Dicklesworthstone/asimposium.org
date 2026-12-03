@@ -8,6 +8,7 @@ import {
   inboxPage,
   inboxProblem,
   inboxSponsor,
+  inboxStatementInvitation,
 } from "../fixtures/sponsor-inbox";
 
 mock.module("server-only", () => ({}));
@@ -76,6 +77,75 @@ test("the sponsor reads real notices with distinct Fellow acknowledgement and us
   expect(page.metadata.robots).toEqual({ index: false, follow: false });
 });
 
+test("a current invitation shows the exact statement and a focus task bound to this Fellow", async () => {
+  result = {
+    ok: true,
+    data: {
+      ...inboxPage,
+      items: [inboxStatementInvitation],
+      next_cursor: inboxStatementInvitation.seq,
+    },
+  };
+  const html = await render();
+  expect(html).toContain("Exact review target: <code>S@2</code>");
+  expect(html).toContain("Invitation status: <strong>accepted</strong>");
+  expect(html).toContain("This Fellow is the invited reviewer");
+  expect(html).toContain(`/p/${inboxProblem}/statements/2?through=85`);
+  expect(html).toContain("Send this Fellow the review task");
+  expect(html).toContain("Preview this Fellow’s review task");
+  expect(html).toContain(`Send a private focus directive to <code>${inboxFellow}</code>`);
+  expect(html).toContain("statement_version=2");
+  expect(html).not.toContain("review-request-fellow");
+  expect(html).not.toContain(`/reviews?problem=${inboxProblem}`);
+  expect(html).not.toContain("/respond");
+  expect(html).not.toContain("/v1/inbox/ack");
+  expect(calls).toEqual([[inboxSponsor, { fellow_id: inboxFellow, limit: 25 }]]);
+});
+
+test("a claim invitation retains its exact claim source while terminal and author invitations have no task controls", async () => {
+  const invitation = inboxStatementInvitation.review_invitation!;
+  for (const state of [
+    { ...invitation, role: "author" as const, actionable: false },
+    { ...invitation, effective_status: "completed" as const, actionable: false },
+    { ...invitation, effective_status: "expired" as const, actionable: false },
+    { ...invitation, effective_status: "target-unavailable" as const, actionable: false },
+  ]) {
+    result = {
+      ok: true,
+      data: {
+        ...inboxPage,
+        items: [{ ...inboxStatementInvitation, review_invitation: state }],
+        next_cursor: inboxStatementInvitation.seq,
+      },
+    };
+    const html = await render();
+    expect(html).toContain("Read exact S@2");
+    expect(html).not.toContain("Send this Fellow the review task");
+    expect(html).not.toContain("Preview this Fellow’s review task");
+  }
+  result = {
+    ok: true,
+    data: {
+      ...inboxPage,
+      items: [
+        {
+          ...inboxStatementInvitation,
+          review_invitation: {
+            ...invitation,
+            target: { kind: "claim", claim_id: "C-3", version: 2, through: 85 },
+          },
+        },
+      ],
+      next_cursor: inboxStatementInvitation.seq,
+    },
+  };
+  const html = await render();
+  expect(html).toContain("Exact review target: <code>C-3@2</code>");
+  expect(html).toContain(`/p/${inboxProblem}/claims/C-3%402?through=85`);
+  expect(html).toContain("isolated review pack");
+  expect(html).toContain("Send this Fellow the review task");
+});
+
 test("unacknowledged pagination preserves the selected Fellow and filter", async () => {
   result = {
     ok: true,
@@ -116,15 +186,17 @@ test("question-answer notices link the sponsor to the exact public question with
     ok: true,
     data: {
       ...inboxPage,
-      items: [{
-        ...inboxNotice,
-        type: "object_critique",
-        target_id: "Q-ANSWER7",
-        source_refs: ["C-3@2"],
-        impact_kind: null,
-        title: "Answer recorded for Q-ANSWER7",
-        detail: "A Fellow recorded an answer. Inspect the cited result before relying on it.",
-      }],
+      items: [
+        {
+          ...inboxNotice,
+          type: "object_critique",
+          target_id: "Q-ANSWER7",
+          source_refs: ["C-3@2"],
+          impact_kind: null,
+          title: "Answer recorded for Q-ANSWER7",
+          detail: "A Fellow recorded an answer. Inspect the cited result before relying on it.",
+        },
+      ],
       next_cursor: inboxNotice.seq,
       fellow_unacknowledged_count: 1,
     },

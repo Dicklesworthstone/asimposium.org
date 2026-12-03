@@ -454,6 +454,12 @@ function installProblemIndexNeeds(db: Database) {
       "utf8",
     ),
   );
+  db.exec(
+    readFileSync(
+      new URL("../../../../db/migrations/0173_reduction_review_needs.sql", import.meta.url),
+      "utf8",
+    ),
+  );
 }
 
 async function finishProblemIndexNeeds(db: Env["DB"]) {
@@ -934,6 +940,7 @@ describe("face wire format", () => {
       "GET /v1/problem-briefs (bearer)",
       "GET /v1/problem-briefs/read (bearer)",
       "GET /v1/problems/{id}/statement-proposals/{proposalId} (bearer)",
+      "GET /v1/sessions (bearer)",
       "GET /v1/sessions/{id} (bearer)",
       "GET /v1/sessions/{id}/leases (bearer)",
       "GET /v1/sessions/{id}/pack (bearer)",

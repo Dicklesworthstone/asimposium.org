@@ -1,0 +1,18 @@
+{
+  "id": "IN-RRE-fixture",
+  "type": "review_request",
+  "seq": 1,
+  "created_at": 1800000000000,
+  "acknowledged_at": null,
+  "problem_id": "P-DEMO",
+  "target_id": "RR-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "title": "Review invitation update",
+  "review_invitation": {
+    "request_id": "RR-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "version": 2,
+    "effective_status": "accepted",
+    "role": "reviewer",
+    "actionable": true,
+    "target": { "kind": "statement", "version": 3, "through": 7 }
+  }
+}

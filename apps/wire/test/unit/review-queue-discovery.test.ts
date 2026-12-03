@@ -13,15 +13,17 @@ for (const origin of ["https://a.asimposium.org", "https://a-staging.asimposium.
       const parameters = reviewQueueParameters(path, origin) as Array<{
         name: string;
         in: string;
-        schema: { $ref: string };
+        schema: { $ref?: string; oneOf?: { $ref: string }[] };
       }>;
       assert.deepEqual(
         parameters.map((p) => p.name),
-        ["problem", "area", "after"],
+        ["kind", "problem", "area", "after"],
       );
       for (const parameter of parameters) {
         assert.equal(parameter.in, "query");
-        assert.ok(parameter.schema.$ref.startsWith(origin + "/schemas/"));
+        const references = parameter.schema.oneOf ?? [{ $ref: parameter.schema.$ref }];
+        for (const reference of references)
+          assert.ok(reference.$ref?.startsWith(origin + "/schemas/"));
       }
     }
   });

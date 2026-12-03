@@ -24,10 +24,11 @@
     {
       "kind": "problem",
       "schema_url": "https://a.asimposium.org/schemas/problem.v1.json",
-      "example_count": 2,
+      "example_count": 3,
       "fixture_sources": [
         "problem-missing-falsifier.json",
-        "problem-unauthorized.json"
+        "problem-unauthorized.json",
+        "problem-artifact-parts-missing.json"
       ]
     },
     {

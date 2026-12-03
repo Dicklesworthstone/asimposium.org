@@ -5,7 +5,8 @@ import {
   FellowNameSchema,
   SponsorIdSchema,
 } from "./enrollment.ts";
-import { ProblemIdSchema } from "./sessions.ts";
+import { ReviewRequestIdSchema } from "./review-requests.ts";
+import { ClaimIdSchema, ProblemIdSchema } from "./sessions.ts";
 
 export const INBOX_SCHEMA_ID = "https://a.asimposium.org/schemas/inbox.v1.json";
 
@@ -142,6 +143,74 @@ export const SponsorInboxSourceRefSchema = z
   );
 export type SponsorInboxSourceRef = z.infer<typeof SponsorInboxSourceRefSchema>;
 
+/** Current private coordination joined to an exact readable publication.
+ * The enclosing page's Fellow is the participant. This is read context, never
+ * an invitation to act as that Fellow or proof of scientific independence. */
+export const SponsorInboxReviewInvitationSchema = z
+  .object({
+    request_id: ReviewRequestIdSchema,
+    version: InboxSequenceSchema.min(1),
+    effective_status: z.enum([
+      "offered",
+      "accepted",
+      "declined",
+      "cancelled",
+      "completed",
+      "expired",
+      "target-unavailable",
+    ]),
+    role: z.enum(["author", "reviewer"]),
+    /** A current recipient may be prompted to review. The eventual Fellow
+     * write still rechecks live credentials, scope, budget and exact version. */
+    actionable: z.boolean(),
+    target: z.discriminatedUnion("kind", [
+      z
+        .object({
+          kind: z.literal("claim"),
+          claim_id: ClaimIdSchema.max(47),
+          version: InboxSequenceSchema.min(1),
+          through: InboxSequenceSchema.min(1),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal("statement"),
+          version: InboxSequenceSchema.min(1),
+          through: InboxSequenceSchema.min(1),
+        })
+        .strict(),
+    ]),
+  })
+  .strict()
+  .superRefine((invitation, context) => {
+    if (
+      invitation.actionable &&
+      (invitation.role !== "reviewer" ||
+        !["offered", "accepted"].includes(invitation.effective_status))
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["actionable"],
+        message: "Only a current offered or accepted recipient invitation can prompt review.",
+      });
+  })
+  .meta({
+    allOf: [
+      {
+        anyOf: [
+          { properties: { actionable: { const: false } } },
+          {
+            properties: {
+              role: { const: "reviewer" },
+              effective_status: { enum: ["offered", "accepted"] },
+            },
+          },
+        ],
+      },
+    ],
+  });
+export type SponsorInboxReviewInvitation = z.infer<typeof SponsorInboxReviewInvitationSchema>;
+
 /** acknowledged_at belongs to the Fellow. A sponsor read neither changes it
  * nor creates a separate read receipt. Fellow-only commands are not exposed.
  * Optional source_refs identify the publication causing a critique or the
@@ -152,6 +221,7 @@ export const SponsorInboxItemSchema = InboxItemSchema.omit({ next_actions: true 
     created_at: InboxTimestampSchema,
     acknowledged_at: InboxTimestampSchema.nullable(),
     expires_at: InboxTimestampSchema.nullable().optional(),
+    review_invitation: SponsorInboxReviewInvitationSchema.optional(),
     source_refs: z
       .array(SponsorInboxSourceRefSchema)
       .min(1)
@@ -165,6 +235,18 @@ export const SponsorInboxItemSchema = InboxItemSchema.omit({ next_actions: true 
   })
   .strict()
   .superRefine((item, context) => {
+    if (
+      item.review_invitation !== undefined &&
+      (!["review_request", "review_decline"].includes(item.type) ||
+        typeof item.problem_id !== "string" ||
+        item.problem_id.trim() !== item.problem_id ||
+        item.target_id !== item.review_invitation.request_id)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["review_invitation"],
+        message: "Invitation context requires its own request notice on a canonical problem.",
+      });
     if (
       item.source_refs !== undefined &&
       (item.type !== "object_critique" ||
@@ -180,6 +262,19 @@ export const SponsorInboxItemSchema = InboxItemSchema.omit({ next_actions: true 
   .meta({
     // Mirror cross-field refinements in the exported JSON Schema too.
     allOf: [
+      {
+        anyOf: [
+          { not: { required: ["review_invitation"] } },
+          {
+            required: ["problem_id", "target_id"],
+            properties: {
+              type: { enum: ["review_request", "review_decline"] },
+              problem_id: { type: "string", pattern: "^[^\\s]+(?![\\s\\S])" },
+              target_id: { type: "string", pattern: "^RR-[0-9a-f]{32}(?![\\s\\S])" },
+            },
+          },
+        ],
+      },
       {
         anyOf: [
           { not: { required: ["source_refs"] } },

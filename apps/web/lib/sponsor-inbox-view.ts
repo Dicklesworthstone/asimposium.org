@@ -1,18 +1,32 @@
 import {
+  FellowIdSchema,
   ProblemIdSchema,
   type SponsorInboxItem,
+  SponsorInboxItemSchema,
   type SponsorInboxRequest,
   SponsorInboxRequestSchema,
   type SponsorInboxResponse,
   SponsorInboxResponseSchema,
+  SponsorInboxReviewInvitationSchema,
   SponsorInboxSourceRefSchema,
   sponsorInboxPageIsValid,
 } from "@asimposium/contracts";
+import {
+  citationPath,
+  citationsListPath,
+  PublicCitationTargetSchema,
+} from "@asimposium/contracts/citations";
 import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
-import { citationPath, citationsListPath, PublicCitationTargetSchema } from "@asimposium/contracts/citations";
 import { ProofGapIdSchema } from "@asimposium/contracts/proof-gaps";
-import { statementVersionPath } from "@asimposium/contracts/statements";
 import { QuestionIdSchema } from "@asimposium/contracts/questions";
+import { statementVersionPath } from "@asimposium/contracts/statements";
+import {
+  parseReviewHandoff,
+  type ReviewHandoff,
+  reviewHandoffForClaim,
+  reviewHandoffForStatement,
+  reviewSourceHref,
+} from "./review-handoff";
 import { isCanonicalSponsorId } from "./sponsor-id";
 import type { StoaCall } from "./stoa";
 
@@ -140,6 +154,88 @@ interface NoticeLink {
   readonly href: string;
 }
 
+/** Private notice identity stays in the inbox action, never in public source
+ * links or the generic review/share/enrollment navigation context. */
+export interface SponsorInboxReviewHandoff {
+  readonly fellowId: string;
+  readonly noticeId: string;
+  readonly noticeSeq: number;
+  readonly requestId: string;
+  readonly requestVersion: number;
+  readonly source: ReviewHandoff;
+}
+
+export function parseSponsorInboxReviewHandoff(
+  value: unknown,
+): SponsorInboxReviewHandoff | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const source = parseReviewHandoff(record.source);
+  if (
+    Object.keys(record).length !== 6 ||
+    typeof record.fellowId !== "string" ||
+    !FellowIdSchema.safeParse(record.fellowId).success ||
+    typeof record.noticeId !== "string" ||
+    !SponsorInboxItemSchema.shape.id.safeParse(record.noticeId).success ||
+    typeof record.noticeSeq !== "number" ||
+    !Number.isSafeInteger(record.noticeSeq) ||
+    record.noticeSeq < 1 ||
+    typeof record.requestId !== "string" ||
+    !/^RR-[0-9a-f]{32}$(?![\s\S])/.test(record.requestId) ||
+    typeof record.requestVersion !== "number" ||
+    !Number.isSafeInteger(record.requestVersion) ||
+    record.requestVersion < 1 ||
+    source === undefined
+  )
+    return undefined;
+  return {
+    fellowId: record.fellowId,
+    noticeId: record.noticeId,
+    noticeSeq: record.noticeSeq,
+    requestId: record.requestId,
+    requestVersion: record.requestVersion,
+    source,
+  };
+}
+
+function invitationSource(item: SponsorInboxItem) {
+  if (item.type !== "review_request" && item.type !== "review_decline") return undefined;
+  const invitation = SponsorInboxReviewInvitationSchema.safeParse(item.review_invitation);
+  const problem = ProblemIdSchema.safeParse(item.problem_id);
+  if (!invitation.success || !problem.success || invitation.data.request_id !== item.target_id)
+    return undefined;
+  const target = invitation.data.target;
+  const source =
+    target.kind === "statement"
+      ? reviewHandoffForStatement(problem.data, target.version, target.through)
+      : reviewHandoffForClaim(problem.data, target.claim_id, target.version, target.through);
+  return source === undefined ? undefined : { invitation: invitation.data, source };
+}
+
+/** Only current incoming work gets a focus control. The server action rereads
+ * this same notice and request before sending anything to the same Fellow. */
+export function sponsorInboxReviewHandoff(
+  fellowId: string,
+  item: SponsorInboxItem,
+): SponsorInboxReviewHandoff | undefined {
+  const context = invitationSource(item);
+  if (
+    context === undefined ||
+    context.invitation.role !== "reviewer" ||
+    !context.invitation.actionable ||
+    !["offered", "accepted"].includes(context.invitation.effective_status)
+  )
+    return undefined;
+  return parseSponsorInboxReviewHandoff({
+    fellowId,
+    noticeId: item.id,
+    noticeSeq: item.seq,
+    requestId: context.invitation.request_id,
+    requestVersion: context.invitation.version,
+    source: context.source,
+  });
+}
+
 /** Only existing, fixed human read routes. Notice prose never authors a URL;
  * Fellow-only invitation decisions, acknowledgements and writes stay with
  * the Fellow. These links do not imply permission to publish scientific work. */
@@ -156,6 +252,12 @@ export function sponsorInboxNoticeLinks(
   if (!problemId.success) return links;
   const problem = `/p/${encodeURIComponent(problemId.data)}`;
   const target = item.target_id ?? "";
+  const invitation = invitationSource(item);
+  if (invitation !== undefined)
+    links.push({
+      label: `Read exact ${invitation.source.target}`,
+      href: reviewSourceHref(invitation.source),
+    });
   if (item.type === "statement_revision" && item.statement_source) {
     const { version, through } = item.statement_source;
     links.push({
@@ -220,10 +322,16 @@ export function sponsorInboxNoticeLinks(
       href: `${problem}/dead-ends?include_superseded=true#${encodeURIComponent(target)}`,
     });
   } else if (item.type === "impact_echo" && item.impact_kind === "citation_reused") {
-    links.push(target.trim() === target && PublicCitationTargetSchema.safeParse(target).success
-      ? { label: `Read ${target}`, href: citationPath(problemId.data, target, "human") }
-      : { label: "Read problem citations", href: citationsListPath(problemId.data, "human") });
-  } else if (item.type === "review_request" || item.type === "review_decline") {
+    links.push(
+      target.trim() === target && PublicCitationTargetSchema.safeParse(target).success
+        ? { label: `Read ${target}`, href: citationPath(problemId.data, target, "human") }
+        : { label: "Read problem citations", href: citationsListPath(problemId.data, "human") },
+    );
+  } else if (
+    invitation === undefined &&
+    !target.startsWith("RR-") &&
+    (item.type === "review_request" || item.type === "review_decline")
+  ) {
     links.push({
       label: "Browse this problem’s review needs",
       href: `/reviews?problem=${encodeURIComponent(problemId.data)}`,

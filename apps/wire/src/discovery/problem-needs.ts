@@ -8,6 +8,7 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import {
   NONCLAIM_OPEN_MOVE_WEIGHT_EXPR,
+  PROBLEM_NEEDS_EVALUATOR,
   PROBLEM_NEEDS_VISIBLE_SCOPE_SQL,
   problemNeedsSchemaReady,
 } from "./problem-needs-sql.ts";
@@ -73,6 +74,7 @@ const PENDING_SQL = `SELECT needs.*, problems.public_seq, problems.status, probl
 
 const CHECKPOINT_SQL = `UPDATE problem_open_needs
   SET build_generation = ?, build_revision = build_revision + 1,
+    evaluator_witness = '${PROBLEM_NEEDS_EVALUATOR}:' || (build_revision + 1),
     build_cursor = ?, build_after = ?, build_claim_weight = ?,
     build_unavailable = ?, build_budget_exceeded = ?,
     requested_at = MAX(requested_at + 1, ?), retry_at = 0, attempts = 0
@@ -85,6 +87,7 @@ const CHECKPOINT_SQL = `UPDATE problem_open_needs
 // rejects any relevant change that raced the separate canonical read.
 const PUBLISH_SQL = `UPDATE problem_open_needs
   SET build_generation = ?, build_revision = build_revision + 1,
+    evaluator_witness = '${PROBLEM_NEEDS_EVALUATOR}:' || (build_revision + 1),
     build_cursor = ?, build_after = NULL, build_claim_weight = ?,
     build_unavailable = ?, build_budget_exceeded = ?,
     published_generation = generation, published_cursor = ?,
@@ -98,7 +101,8 @@ const PUBLISH_SQL = `UPDATE problem_open_needs
   RETURNING problem_id`;
 
 const RETRY_SQL = `UPDATE problem_open_needs
-  SET retry_at = ?, attempts = MIN(attempts + 1, 16), build_revision = build_revision + 1
+  SET retry_at = ?, attempts = MIN(attempts + 1, 16), build_revision = build_revision + 1,
+    evaluator_witness = '${PROBLEM_NEEDS_EVALUATOR}:' || (build_revision + 1)
   WHERE problem_id = ? AND generation = ? AND build_revision = ?
     AND published_generation < generation
   RETURNING problem_id`;

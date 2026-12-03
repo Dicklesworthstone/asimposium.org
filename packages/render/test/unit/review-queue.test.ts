@@ -115,7 +115,7 @@ test("area filters survive every edition, continuation and restart link", () => 
   for (const rendered of [md, html]) {
     assert.ok(rendered.includes("Scientific area: algebra"));
     const links = rendered.match(/\/reviews\.(?:md|html|json)\?[^\s")]+/g) ?? [];
-    assert.equal(links.length, 3);
+    assert.equal(links.length, 4);
     for (const path of links) {
       const url = new URL(path.replaceAll("&amp;", "&"), "https://a.asimposium.org");
       assert.equal(url.searchParams.get("area"), "algebra");

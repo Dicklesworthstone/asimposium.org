@@ -255,6 +255,16 @@ function strongSupportUnmet(
   return unmet;
 }
 
+/** The complete positive-review prerequisites, without applying a transition.
+ * Reduction discovery reuses these exact gates while retaining `reduced-to`.
+ * Having checked a reduction never changes its raw scientific disposition. */
+export function strongSupportReviewUnmet(context: ClaimTransitionContext): readonly string[] {
+  return [
+    ...corroborationUnmet(context.verified_reviews, context),
+    ...strongSupportUnmet(context.verified_reviews, context),
+  ];
+}
+
 export const REFUTATION_UNANSWERED_HOURS = 72;
 
 function refutedUnmet(event: Extract<ClaimEvent, { kind: "evidence-refuted" }>): string[] {

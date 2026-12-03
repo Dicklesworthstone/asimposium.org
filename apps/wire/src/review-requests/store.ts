@@ -1,7 +1,11 @@
-import type { ReviewRequestReceipt } from "@asimposium/contracts/review-requests";
+import {
+  isStatementReviewRequest,
+  type ReviewRequestReceipt,
+} from "@asimposium/contracts/review-requests";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import type { EncryptedEnrollmentReplay, FellowCredentialBinding } from "../enrollment/service.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import { PUBLIC_EVENT_CONTENT_MAX_BYTES } from "../ledger/citation-read-integrity.ts";
 import { reviewRequestReadAccessSql } from "./access.ts";
 import type { ReviewMatchEligibilityPin } from "./matching.ts";
 import { REVIEW_MATCH_NO_ACTIVE_SQL, REVIEW_MATCH_RECIPIENT_GUARD_SQL } from "./matching-sql.ts";
@@ -22,13 +26,13 @@ export interface ContentPin {
   digest: string;
   payload_json: string;
 }
-export interface RequestRecord extends ReviewRequestReceipt {
+export type RequestRecord = ReviewRequestReceipt & {
   seq: number;
   author_sponsor_id: string;
   reviewer_sponsor_id: string;
   target_json: string | null;
   reviewer_session_id: string | null;
-}
+};
 export interface RequestCommand {
   receipt: ReviewRequestReceipt;
   actor: FellowCredentialBinding;
@@ -61,13 +65,16 @@ SELECT r.*, last.version, last.action, last.occurred_at AS updated_at,
   CASE WHEN json_extract(j,'$.history') = 0
     AND e.id = r.claim_event_id AND e.payload_sha256 = r.claim_payload_sha256
     AND e.object_version = r.claim_version AND ec.redacted_at IS NULL
-    AND length(CAST(ec.payload_json AS BLOB)) <= 32768
+    AND length(CAST(ec.payload_json AS BLOB)) <= CASE WHEN r.target_kind = 'statement'
+      THEN ${PUBLIC_EVENT_CONTENT_MAX_BYTES} ELSE 32768 END
     AND NOT ${eventContentHiddenSql("e")}
-    AND NOT EXISTS (SELECT 1 FROM retractions ret JOIN events re ON re.id IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals w WHERE w.source_event_id = e.id)
+    AND (r.target_kind <> 'statement' OR p.current_statement_version = r.claim_version)
+    AND (r.target_kind <> 'claim' OR NOT EXISTS (SELECT 1 FROM retractions ret JOIN events re ON re.id IS NOT NULL
       AND re.problem_id = ret.problem_id AND re.object_id = ret.retraction_id AND re.seq = ret.seq
       AND re.type = 'object.retracted' AND re.actor_fellow_id = r.author_id
       WHERE ret.problem_id = r.problem_id AND ret.target_object IN (r.claim_id, r.claim_id || '@' || r.claim_version)
-        AND re.seq <= p.public_seq)
+        AND re.seq <= p.public_seq))
     THEN ec.payload_json END AS target_json,
   CASE WHEN json_extract(j,'$.history') = 0 AND last.action = 'accept'
     AND r.reviewer_id = json_extract(j,'$.fellow')
@@ -79,7 +86,10 @@ SELECT r.*, last.version, last.action, last.occurred_at AS updated_at,
     AND last.version = (SELECT MAX(version) FROM review_request_events WHERE request_id = r.request_id)
   JOIN problems p ON p.id = r.problem_id AND p.status <> 'private-draft'
   LEFT JOIN events e ON e.id = (SELECT id FROM events WHERE problem_id = r.problem_id
-    AND object_kind = 'claim' AND object_id = r.claim_id AND type IN ('claim.created','claim.revised')
+    AND ((r.target_kind = 'claim' AND object_kind = 'claim' AND object_id = r.claim_id
+      AND type IN ('claim.created','claim.revised'))
+      OR (r.target_kind = 'statement' AND object_kind = 'problem' AND object_id = r.problem_id
+        AND type IN ('problem.admitted','problem.statement-revised')))
     AND seq <= p.public_seq ORDER BY seq DESC LIMIT 1)
   LEFT JOIN event_content ec ON ec.event_id = e.id AND ec.payload_sha256 = e.payload_sha256
   WHERE r.problem_id = json_extract(j,'$.problem')
@@ -89,8 +99,51 @@ SELECT r.*, last.version, last.action, last.occurred_at AS updated_at,
 function record(row: Record<string, unknown>): RequestRecord {
   const action = row.action as ReviewRequestAction;
   if (!(action in STATUS)) throw new ReviewRequestError("UNAVAILABLE");
-  const { action: _action, ...rest } = row;
-  return { ...rest, schema: REQUEST_SCHEMA, status: STATUS[action] } as unknown as RequestRecord;
+  const {
+    action: _action,
+    target_kind,
+    claim_id,
+    claim_version,
+    claim_event_id,
+    claim_payload_sha256,
+    ...rest
+  } = row;
+  if (target_kind !== "claim" && target_kind !== "statement")
+    throw new ReviewRequestError("UNAVAILABLE");
+  const target =
+    target_kind === "statement"
+      ? {
+          target_kind,
+          statement_version: claim_version,
+          statement_event_id: claim_event_id,
+          statement_payload_sha256: claim_payload_sha256,
+        }
+      : { claim_id, claim_version, claim_event_id, claim_payload_sha256 };
+  return {
+    ...rest,
+    ...target,
+    schema: REQUEST_SCHEMA,
+    status: STATUS[action],
+  } as unknown as RequestRecord;
+}
+/** Storage identity is private implementation detail; statement receipts never
+ * expose claim fields or masquerade as claim review targets. */
+export function requestTargetIdentity(receipt: ReviewRequestReceipt) {
+  return isStatementReviewRequest(receipt)
+    ? {
+        kind: "statement" as const,
+        id: receipt.problem_id,
+        version: receipt.statement_version,
+        event_id: receipt.statement_event_id,
+        digest: receipt.statement_payload_sha256,
+      }
+    : {
+        kind: "claim" as const,
+        id: receipt.claim_id,
+        version: receipt.claim_version,
+        event_id: receipt.claim_event_id,
+        digest: receipt.claim_payload_sha256,
+      };
 }
 export async function readRequest(
   db: D1Database,
@@ -236,11 +289,29 @@ SELECT (
       AND NOT ${eventContentHiddenSql("e")}
       AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals withdrawn WHERE withdrawn.source_event_id = e.id))
 ) AS content_available, (
+  (SELECT json_extract(j,'$.action') IN ('decline','cancel') OR json_extract(j,'$.target_kind') = 'claim' FROM input)
+  OR EXISTS (SELECT 1 FROM input, problems p JOIN events e ON e.problem_id = p.id
+      AND e.object_kind = 'problem' AND e.object_id = p.id
+      AND e.type IN ('problem.admitted','problem.statement-revised')
+      AND e.seq = (SELECT MAX(seq) FROM events WHERE problem_id = p.id
+        AND object_kind = 'problem' AND object_id = p.id
+        AND type IN ('problem.admitted','problem.statement-revised') AND seq <= p.public_seq)
+    WHERE p.id = json_extract(j,'$.problem') AND json_extract(j,'$.target_kind') = 'statement'
+      AND p.current_statement_version = json_extract(j,'$.claim_version')
+      AND e.object_version = p.current_statement_version
+      AND e.id = json_extract(j,'$.target_event') AND e.payload_sha256 = json_extract(j,'$.target_digest')
+      AND (json_extract(j,'$.action') = 'complete' OR (p.status = 'sharpening'
+        AND p.admission_mode <> 'archived-read-only'
+        AND NOT EXISTS (SELECT 1 FROM problem_statement_reviews reviewed
+          WHERE reviewed.problem_id = p.id AND reviewed.version = p.current_statement_version
+            AND reviewed.reviewer_fellow_id = json_extract(j,'$.reviewer')))))
+) AS target_allowed, (
   (SELECT json_extract(j,'$.recipient_check') FROM input) = 0 OR EXISTS (
     SELECT 1 FROM input, enrollment_fellows f JOIN enrollment_grants g ON g.fellow_id = f.fellow_id AND g.sponsor_id = f.sponsor_id
     JOIN problem_memberships m ON m.fellow_id = f.fellow_id AND m.problem_id = json_extract(j,'$.problem')
     WHERE f.fellow_id = json_extract(j,'$.reviewer') AND f.sponsor_id = json_extract(j,'$.reviewer_sponsor')
       AND f.sponsor_id <> json_extract(j,'$.author_sponsor') AND f.status = 'active'
+      AND (json_extract(j,'$.action') <> 'offer' OR f.sponsor_id <> json_extract(j,'$.sponsor'))
       AND m.role IN ('observer','contributor','steward')
       AND json_valid(g.granted_scopes_json) AND json_valid(g.granted_resources_json)
       AND json_type(g.granted_scopes_json) = 'array' AND json_type(g.granted_resources_json) = 'object'
@@ -250,12 +321,12 @@ SELECT (
   )
 ) AS recipient_allowed, (
   (SELECT json_extract(j,'$.offer') FROM input) = 0 OR (
-    NOT EXISTS (SELECT 1 FROM reviews r JOIN events e ON e.id = r.source_event_id
+    ((SELECT json_extract(j,'$.target_kind') FROM input) = 'statement' OR NOT EXISTS (SELECT 1 FROM reviews r JOIN events e ON e.id = r.source_event_id
       AND e.problem_id = r.problem_id AND e.object_id = r.review_id AND e.seq = r.source_seq
       AND e.type = 'review.created' AND e.actor_fellow_id = r.reviewer_fellow_id, input
       WHERE r.problem_id = json_extract(j,'$.problem') AND r.target_claim_id = json_extract(j,'$.claim')
         AND r.target_version = json_extract(j,'$.claim_version') AND r.reviewer_fellow_id = json_extract(j,'$.reviewer')
-        AND e.seq <= json_extract(j,'$.cursor')) AND
+        AND e.seq <= json_extract(j,'$.cursor'))) AND
     (SELECT COUNT(*) FROM review_requests r JOIN enrollment_fellows sender ON sender.fellow_id = r.author_id, input WHERE sender.sponsor_id = json_extract(j,'$.sponsor')
       AND r.created_at > json_extract(j,'$.now') - 86400000) <= ${REVIEW_REQUEST_DAILY_LIMIT}
     AND (SELECT COUNT(*) FROM review_requests r JOIN review_request_events e ON e.request_id = r.request_id
@@ -265,12 +336,12 @@ SELECT (
   )
 ) AS offer_allowed, (
   (SELECT json_type(j,'$.match') FROM input) IS NULL OR (
-    (SELECT json_extract(j,'$.action') = 'offer' AND ${REVIEW_MATCH_NO_ACTIVE_SQL} FROM input)
+    (SELECT json_extract(j,'$.target_kind') = 'claim' AND json_extract(j,'$.action') = 'offer' AND ${REVIEW_MATCH_NO_ACTIVE_SQL} FROM input)
     AND ${REVIEW_MATCH_RECIPIENT_GUARD_SQL}
   )
 ) AS match_allowed)
 SELECT CASE WHEN action_allowed AND authority_allowed AND content_available
-  AND recipient_allowed AND offer_allowed AND match_allowed THEN 1 ELSE NULL END FROM checks`;
+  AND target_allowed AND recipient_allowed AND offer_allowed AND match_allowed THEN 1 ELSE NULL END FROM checks`;
 
 export async function commitRequest(
   db: D1Database,
@@ -280,7 +351,9 @@ export async function commitRequest(
   const c = command,
     r = c.receipt,
     now = r.updated_at;
-  if (c.match !== undefined && c.action !== "offer") throw new ReviewRequestError("CONFLICT");
+  const target = requestTargetIdentity(r);
+  if (c.match !== undefined && (c.action !== "offer" || target.kind !== "claim"))
+    throw new ReviewRequestError("CONFLICT");
   const replay = await requestReplay(
     db,
     protector,
@@ -310,20 +383,21 @@ export async function commitRequest(
     statements.push(
       db
         .prepare(`INSERT INTO review_requests
-    (request_id,problem_id,claim_id,claim_version,claim_event_id,claim_payload_sha256,author_id,author_sponsor_id,reviewer_id,reviewer_sponsor_id,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+    (request_id,problem_id,claim_id,claim_version,claim_event_id,claim_payload_sha256,author_id,author_sponsor_id,reviewer_id,reviewer_sponsor_id,created_at,target_kind)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(
           r.request_id,
           r.problem_id,
-          r.claim_id,
-          r.claim_version,
-          r.claim_event_id,
-          r.claim_payload_sha256,
+          target.id,
+          target.version,
+          target.event_id,
+          target.digest,
           r.author_id,
           c.authorSponsor,
           r.reviewer_id,
           c.reviewerSponsor,
           r.created_at,
+          target.kind,
         ),
     );
   const guard = JSON.stringify({
@@ -341,8 +415,11 @@ export async function commitRequest(
     strict: c.action === "offer" || c.action === "accept" || c.action === "complete" ? 1 : 0,
     cursor: c.cursor,
     pins: c.pins,
-    claim: r.claim_id,
-    claim_version: r.claim_version,
+    claim: target.id,
+    claim_version: target.version,
+    target_kind: target.kind,
+    target_event: target.event_id,
+    target_digest: target.digest,
     offer: c.action === "offer" ? 1 : 0,
     recipient_check: c.action === "offer" || c.action === "accept" ? 1 : 0,
     reviewer: r.reviewer_id,

@@ -313,6 +313,7 @@ for (const target of ["problem", "C-1", "C-1@1", "#1"]) {
       assert.equal(cancelled.status, "cancelled");
       f.sqlite.query("INSERT INTO content_controls VALUES('P-DEMO',?,2,'visible')").run(target);
       const restored = await readReviewRequestTarget(f.db, "P-DEMO", "C-1", 1);
+      assert.ok("claim_payload_sha256" in receipt);
       assert.equal(restored.pin.digest, receipt.claim_payload_sha256);
       assert.equal(count(f, "review_request_events"), 2);
     } finally {
@@ -433,6 +434,7 @@ test("production invitation service composes matching, immutable target, notice 
     f.publish(f.person(1), "beta");
     const receipt = await create(f);
     assert.equal(receipt.reviewer_id, matchFellow(1));
+    assert.ok("claim_event_id" in receipt);
     assert.equal(receipt.claim_event_id, f.target.pin.event_id);
     assert.equal(receipt.status, "offered");
     assert.equal(count(f), 1);

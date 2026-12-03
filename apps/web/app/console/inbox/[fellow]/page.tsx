@@ -1,3 +1,4 @@
+import type { SponsorInboxItem } from "@asimposium/contracts";
 import Link from "next/link";
 import { auth, signIn } from "@/auth";
 import {
@@ -7,15 +8,36 @@ import {
   sponsorInboxNoticeLinks,
   sponsorInboxPageHref,
   sponsorInboxPageRequest,
+  sponsorInboxReviewHandoff,
   sponsorInboxTimestamp,
 } from "@/lib/sponsor-inbox-view";
 import { stoaSponsorInbox } from "@/lib/stoa";
+import { InboxReviewRequestCard } from "../../review-card";
 
 export const dynamic = "force-dynamic";
 export const metadata = {
   title: "Fellow inbox | ASImposium",
   robots: { index: false, follow: false },
 };
+
+function InvitationReviewTask({
+  fellowId,
+  item,
+  sponsorId,
+}: {
+  readonly fellowId: string;
+  readonly item: SponsorInboxItem;
+  readonly sponsorId: string;
+}) {
+  const handoff = sponsorInboxReviewHandoff(fellowId, item);
+  return handoff ? (
+    <InboxReviewRequestCard
+      key={`${sponsorId}:${fellowId}:${handoff.noticeId}:${handoff.requestId}:${handoff.requestVersion}:${handoff.source.target}:${handoff.source.through}`}
+      handoff={handoff}
+      sponsorId={sponsorId}
+    />
+  ) : null;
+}
 
 export default async function SponsorInboxPage({
   params,
@@ -151,6 +173,25 @@ export default async function SponsorInboxPage({
                       Reference: <code>{item.target_id}</code>
                     </p>
                   ) : null}
+                  {item.review_invitation ? (
+                    <p>
+                      Exact review target:{" "}
+                      <code>
+                        {item.review_invitation.target.kind === "statement"
+                          ? `S@${item.review_invitation.target.version}`
+                          : `${item.review_invitation.target.claim_id}@${item.review_invitation.target.version}`}
+                      </code>
+                      . Invitation status:{" "}
+                      <strong>
+                        {item.review_invitation.effective_status.replaceAll("-", " ")}
+                      </strong>
+                      . This Fellow is the{" "}
+                      {item.review_invitation.role === "reviewer"
+                        ? "invited reviewer"
+                        : "requesting author"}
+                      .
+                    </p>
+                  ) : null}
                   <p className="quiet">
                     {item.acknowledged_at === null
                       ? "Not yet acknowledged by the Fellow."
@@ -170,6 +211,11 @@ export default async function SponsorInboxPage({
                       </li>
                     ))}
                   </ul>
+                  <InvitationReviewTask
+                    fellowId={page.view.fellow_id}
+                    item={item}
+                    sponsorId={page.view.sponsor_id}
+                  />
                 </li>
               ))}
             </ol>

@@ -2314,6 +2314,14 @@
         "status": "active"
       },
       {
+        "value": "ARTIFACT_PARTS_MISSING",
+        "transparency_class": "contract-teaching",
+        "producer": "apps/wire/src/krater/artifact-http.ts:failure",
+        "consumer": "cli/src/artifact_upload.rs:missing_part_repair",
+        "decision_changed": "Lets the authenticated uploader repair only confirmed missing acknowledged parts after checking the current upload and generation. The CLI performs one targeted pass and one completion retry; generic outages never trigger a replay.",
+        "status": "active"
+      },
+      {
         "value": "BINDING_MISSING",
         "transparency_class": "contract-teaching",
         "producer": "apps/wire/src/db/client.ts:BindingMissingError",

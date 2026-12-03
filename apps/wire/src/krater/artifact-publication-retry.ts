@@ -3,6 +3,8 @@ import {
   ArtifactPublicationRetryRequestSchema,
 } from "@asimposium/contracts/artifact-publications";
 import { authorizeFellowWrite, type FellowCredentialBinding } from "../enrollment/service.ts";
+import { ArtifactInspectionError } from "./artifact-inspection.ts";
+import { readPublicationBytes } from "./artifact-publication-bytes.ts";
 import {
   livePublicationPin,
   PUBLICATION_LIVE_PIN_SQL,
@@ -187,6 +189,24 @@ export async function retryArtifactPublication(
       }).decision !== "allow"
     )
       return fail("NOT_ALLOWED");
+    if (job.failure_code === "content-unavailable") {
+      // Restoring storage must recover the exact original consent, including
+      // the complete classifier input. An absent, altered or invalid object
+      // cannot consume a recovery generation or acquire release authority.
+      try {
+        const content = await readPublicationBytes(options.privateBucket, job);
+        if (
+          content.artifact.sha256 !== job.sha256 ||
+          content.artifact.size !== job.size_bytes ||
+          content.artifact.contentType !== job.content_type ||
+          content.screeningSha256 !== job.screening_sha256
+        )
+          return fail("CONFLICT");
+      } catch (error) {
+        if (error instanceof ArtifactInspectionError) return fail("CONFLICT");
+        throw error;
+      }
+    }
     const pin = await livePublicationPin(db, job);
     if (!pin) return fail("CONFLICT");
     if (job.review_case_id && job.review_state === "approved") {
@@ -228,11 +248,12 @@ export async function retryArtifactPublication(
       .prepare(`INSERT INTO artifact_publication_retries (${columns.join(",")})
       SELECT ${columns.map(() => "?").join(",")} WHERE EXISTS (
         SELECT 1 FROM artifact_publication_jobs j WHERE j.publication_id = ? AND j.state = 'held'
-          AND j.failure_code = 'binding-unavailable' AND j.retry_generation = ? AND j.updated_at = ?
+          AND j.failure_code = ? AND j.retry_generation = ? AND j.updated_at = ?
       ) AND ${PUBLICATION_LIVE_PIN_SQL}`)
       .bind(
         ...values,
         publicationId,
+        job.failure_code,
         job.retry_generation,
         job.updated_at,
         ...publicationPinBindings(job, pin),

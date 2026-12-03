@@ -26,6 +26,10 @@ const migration = readFileSync(
   new URL("../../../../db/migrations/0167_problem_open_needs.sql", import.meta.url),
   "utf8",
 );
+const reductionMigration = readFileSync(
+  new URL("../../../../db/migrations/0173_reduction_review_needs.sql", import.meta.url),
+  "utf8",
+);
 const instant = (sequence: number) =>
   new Date(Date.UTC(2026, 10, 1) + sequence * 1000).toISOString();
 const after = (sequence: number) => reviewQueueAfter(instant(sequence), `EV-${sequence}`);
@@ -48,13 +52,16 @@ interface NeedsRow {
   requested_at: number;
   retry_at: number;
   attempts: number;
+  evaluator_witness?: string;
 }
 
 /** Production migration, triggers, aggregate SQL and CAS execute on SQLite.
  * Page-reader fixtures below isolate the durable consumer; the final test
  * also exercises the actual canonical scientific reader. Neither replaces
  * the separate native Workerd/D1 integration journey. */
-function fixture(options: { problems?: string[]; migrate?: boolean } = {}) {
+function fixture(
+  options: { problems?: string[]; migrate?: boolean; reductionMigration?: boolean } = {},
+) {
   const sql = new Database(":memory:");
   sql.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE problems(id TEXT PRIMARY KEY, public_seq INTEGER, status TEXT,
@@ -79,7 +86,10 @@ function fixture(options: { problems?: string[]; migrate?: boolean } = {}) {
     CREATE TABLE directive_disclosure_records(problem_id TEXT);
     CREATE TABLE directive_disclosure_targets(problem_id TEXT, invalidated INTEGER,
       last_event_id TEXT);`);
-  if (options.migrate !== false) sql.exec(migration);
+  if (options.migrate !== false) {
+    sql.exec(migration);
+    if (options.reductionMigration !== false) sql.exec(reductionMigration);
+  }
   for (const problem of options.problems ?? [PROBLEM_ID])
     sql.prepare("INSERT INTO problems VALUES(?,10,'active',0,'open')").run(problem);
 
@@ -220,6 +230,182 @@ function deferred<T>() {
 }
 
 describe("bounded problem-needs projection on real SQLite", () => {
+  test("the reduction-needs migration invalidates completed scores and pending old-algorithm pages", async () => {
+    const f = fixture({
+      problems: ["P-COMPLETE", "P-PENDING"],
+      reductionMigration: false,
+    });
+    try {
+      const width = REVIEW_QUEUE_PAGE_SIZE;
+      // These are the pre-cutover writer's three UPDATE shapes, including its
+      // generation/revision CAS but no evaluator witness. They establish only
+      // rebuildable cache state on the actual old schema, never scientific truth.
+      const legacyUpdate = (operation: "checkpoint" | "publish" | "retry", row: NeedsRow) => {
+        const assignments =
+          operation === "checkpoint"
+            ? `build_generation=generation, build_revision=build_revision+1,
+               build_cursor=10, build_after='${after(width)}', build_claim_weight=6,
+               requested_at=MAX(requested_at+1,${NOW}), retry_at=0, attempts=0`
+            : operation === "publish"
+              ? `build_generation=generation, build_revision=build_revision+1,
+                 build_cursor=10, build_after=NULL, build_claim_weight=6,
+                 published_generation=generation, published_cursor=10,
+                 open_move_weight=6, retry_at=0, attempts=0`
+              : `retry_at=${NOW + 1000}, attempts=MIN(attempts+1,16),
+                 build_revision=build_revision+1`;
+        return f.sql
+          .prepare(`UPDATE problem_open_needs SET ${assignments}
+            WHERE problem_id=? AND generation=? AND build_revision=?
+              AND published_generation<generation`)
+          .run(row.problem_id, row.generation, row.build_revision);
+      };
+      assert.equal(legacyUpdate("publish", f.row("P-COMPLETE")).changes, 1);
+      assert.equal(legacyUpdate("checkpoint", f.row("P-PENDING")).changes, 1);
+      assert.equal(legacyUpdate("retry", f.row("P-PENDING")).changes, 1);
+      let prematureReads = 0;
+      const oldSchema = await projectProblemNeeds(
+        f.db,
+        async (_db, problem, cursor) => {
+          prematureReads++;
+          return page(problem, cursor);
+        },
+        { maxPages: 1, now: () => NOW + 2000 },
+      );
+      assert.equal(
+        oldSchema.enabled,
+        false,
+        "the corrected consumer refuses a schema without its writer fence",
+      );
+      assert.equal(prematureReads, 0);
+      const complete = f.row("P-COMPLETE");
+      const pending = f.row("P-PENDING");
+      assert.equal(complete.open_move_weight, 6);
+      assert.equal(pending.build_after, after(width));
+      assert.equal(pending.attempts, 1);
+      assert.ok(pending.retry_at > NOW);
+      const snapshot = f.snapshot();
+      const sourceHeads = f.sql.prepare("SELECT * FROM problems ORDER BY id").all();
+      f.sql.exec(reductionMigration);
+      assert.equal(
+        f.snapshot(),
+        snapshot + 1,
+        "old directory continuation cuts are invalidated immediately",
+      );
+      for (const previous of [complete, pending]) {
+        const current = f.row(previous.problem_id);
+        assert.equal(current.generation, previous.generation + 1);
+        assert.equal(current.published_generation, previous.published_generation);
+        assert.equal(current.build_generation, previous.build_generation);
+        assert.equal(current.retry_at, 0);
+        assert.equal(current.attempts, 0);
+        assert.equal(
+          current.build_revision,
+          previous.build_revision,
+          "the migration cannot rewind checkpoint ownership",
+        );
+        assert.equal(
+          current.open_move_weight,
+          previous.open_move_weight,
+          "only a complete fresh census may replace a published score",
+        );
+      }
+      assert.deepEqual(f.sql.prepare("SELECT * FROM problems ORDER BY id").all(), sourceHeads);
+      assert.equal(
+        legacyUpdate("publish", pending).changes,
+        0,
+        "an in-flight acknowledgement from the previous generation loses its CAS",
+      );
+      const rejectOldWriter = (problem: string) => {
+        const before = f.row(problem);
+        const cursor = f.snapshot();
+        for (const operation of ["checkpoint", "publish", "retry"] as const) {
+          assert.throws(
+            () => legacyUpdate(operation, before),
+            /PROBLEM_NEEDS_EVALUATOR_MISMATCH/,
+            "an old Worker cannot consume a freshly observed generation with its previous algorithm",
+          );
+          assert.deepEqual(
+            f.row(problem),
+            before,
+            "the rejected update leaves every cache field unchanged",
+          );
+          assert.equal(f.snapshot(), cursor);
+        }
+      };
+      rejectOldWriter("P-COMPLETE");
+      rejectOldWriter("P-PENDING");
+      const restarted: string[] = [];
+      const refreshed = await projectProblemNeeds(
+        f.db,
+        async (_db, problem, cursor, boundary) => {
+          assert.equal(boundary, undefined, "the new eligibility rule cannot reuse an old prefix");
+          restarted.push(problem);
+          return page(
+            problem,
+            cursor,
+            problem === "P-PENDING"
+              ? {
+                  next: after(width),
+                  omitted: [{ reason: "not_review_ready", count: width }],
+                }
+              : {},
+          );
+        },
+        { maxPages: 2, now: () => NOW + 2001 },
+      );
+      assert.equal(refreshed.published, 1);
+      assert.equal(refreshed.advanced, 1);
+      assert.deepEqual(restarted.sort(), ["P-COMPLETE", "P-PENDING"]);
+      for (const problem of restarted) {
+        const current = f.row(problem);
+        assert.equal(
+          current.evaluator_witness,
+          `reduction-review-needs-v1:${current.build_revision}`,
+        );
+      }
+      assert.equal(f.row("P-PENDING").build_claim_weight, 0);
+      rejectOldWriter("P-PENDING");
+      const newFailure = await projectProblemNeeds(
+        f.db,
+        async () => {
+          throw new Error("A current evaluator's next page is temporarily unavailable");
+        },
+        { maxPages: 1, now: () => NOW + 2002 },
+      );
+      assert.equal(newFailure.retry, 1, "the current evaluator can still record a bounded retry");
+      const retry = f.row("P-PENDING");
+      assert.equal(retry.attempts, 1);
+      assert.ok(retry.retry_at > NOW + 2002);
+      assert.equal(retry.evaluator_witness, `reduction-review-needs-v1:${retry.build_revision}`);
+      rejectOldWriter("P-PENDING");
+      const final = await projectProblemNeeds(
+        f.db,
+        async (_db, problem, cursor, boundary) => {
+          assert.equal(problem, "P-PENDING");
+          assert.equal(boundary, after(width));
+          return page(problem, cursor);
+        },
+        { maxPages: 1, now: () => NOW + 4000 },
+      );
+      assert.equal(final.published, 1);
+      const committed = [f.row("P-COMPLETE"), f.row("P-PENDING")];
+      assert.ok(
+        committed.every(
+          (row) => row.open_move_weight === 0 && row.generation === row.published_generation,
+        ),
+      );
+      assert.equal(legacyUpdate("publish", pending).changes, 0);
+      assert.deepEqual([f.row("P-COMPLETE"), f.row("P-PENDING")], committed);
+      assert.equal(
+        f.snapshot(),
+        snapshot + 3,
+        "one migration cut and two complete publications advance the directory",
+      );
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("a late migration enables the consumer without caching its earlier absence", async () => {
     const f = fixture({ migrate: false });
     try {
@@ -233,10 +419,14 @@ describe("bounded problem-needs projection on real SQLite", () => {
       assert.equal(f.snapshot(), 100);
       f.sql.exec(migration);
       assert.equal(f.snapshot(), 101, "cutover invalidates the old ranking algorithm");
+      assert.equal((await projectProblemNeeds(f.db, reader)).enabled, false);
+      assert.equal(reads, 0, "the evaluator fence must exist before using the current writer");
+      f.sql.exec(reductionMigration);
+      assert.equal(f.snapshot(), 102, "the reduction algorithm invalidates earlier discovery cuts");
       const report = await projectProblemNeeds(f.db, reader, { now: () => NOW });
       assert.equal(report.published, 1);
       assert.equal(f.row().open_move_weight, 3);
-      assert.equal(f.snapshot(), 102);
+      assert.equal(f.snapshot(), 103);
     } finally {
       f.sql.close();
     }

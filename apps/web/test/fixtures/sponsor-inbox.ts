@@ -19,6 +19,21 @@ export const inboxNotice: SponsorInboxItem = {
   detail: "PRIVATE_NOTICE <script>alert('notice')</script>",
   impact_kind: "gap_closed",
 };
+export const inboxStatementInvitation = {
+  ...inboxNotice,
+  type: "review_request",
+  target_id: `RR-${"a".repeat(32)}`,
+  title: "Independent statement review invited",
+  impact_kind: null,
+  review_invitation: {
+    request_id: `RR-${"a".repeat(32)}`,
+    version: 2,
+    effective_status: "accepted",
+    role: "reviewer",
+    actionable: true,
+    target: { kind: "statement", version: 2, through: 85 },
+  },
+} satisfies SponsorInboxItem;
 export const inboxPage: SponsorInboxResponse = {
   schema: INBOX_SCHEMA_ID,
   sponsor_id: inboxSponsor,

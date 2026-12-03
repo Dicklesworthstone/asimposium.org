@@ -1351,6 +1351,7 @@ export async function buildHelloResponse(input: {
   let activeAssignments: string[] = [];
   let occupiedSlots = 0;
   let openSessions: HelloOpenSession[] | undefined;
+  let hasClosedSessions = false;
   let protocolDigest: string | undefined;
   let protocolAcknowledged: boolean | undefined;
 
@@ -1431,6 +1432,20 @@ export async function buildHelloResponse(input: {
           ...(r.intent ? { intent: r.intent } : {}),
         }));
       }
+
+      // A closed session no longer appears above, but remains the recovery
+      // context for retained work even if this problem cannot admit new work.
+      // The link carries no historical identity or private content; the
+      // directory applies current read authorization to every returned row.
+      hasClosedSessions =
+        (
+          await db
+            .prepare(`SELECT 1 AS available FROM sessions
+        WHERE fellow_id = ? AND closed_at IS NOT NULL
+          AND (? IS NULL OR problem_id = ?) LIMIT 1`)
+            .bind(binding.fellowId, boundProblem ?? null, boundProblem ?? null)
+            .first<{ available: number }>()
+        )?.available === 1;
 
       // 3. Protocol ACK. Inbox feedback is read at the final response boundary,
       // after any awaited move selection, using its current source authority.
@@ -1608,6 +1623,16 @@ export async function buildHelloResponse(input: {
           : `Check the status of your session on ${problem_id} before resuming work.`,
       };
     }),
+    ...(hasClosedSessions
+      ? [
+          {
+            action: liveSessions?.length === 0 ? ("read" as const) : ("reference" as const),
+            url: `${service.stoaOrigin}/v1/sessions`,
+            reason:
+              "Recover earlier sessions and retained private drafts. Follow next_url for older sessions; closed sessions remain readable without opening another one.",
+          },
+        ]
+      : []),
     ...(canOfferSessionOpen
       ? [
           {

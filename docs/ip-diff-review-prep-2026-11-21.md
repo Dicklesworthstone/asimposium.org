@@ -10,11 +10,13 @@
 ## Automated Pre-Check Results (All 7 Served Texts)
 
 The handbook and discovery-text measurements below were refreshed on 2026-11-30
-after the participation-skill instructions changed. Human sign-off remains pending.
+after the participation-skill instructions changed. The capsule row was refreshed on
+2026-12-03 after its registration and poll examples gained the required Idempotency-Key
+headers and the flow-poll command. Human sign-off remains pending.
 
 | Asset (`packages/protocol/assets/`) | Public Path | Total Words | R-12 Cap Status | Ancestor-Leak Scan | Slop-Scrub Scan | SHA-256 Prefix (16 hex) |
 |---|---|---:|---|---|---|---|
-| `capsule.md` | `/join/ASIMP-EN-<id>` | 620 | Within budget | 0 hits | 0 hits | `51725dee521e08a0` |
+| `capsule.md` | `/join/ASIMP-EN-<id>` | 753 | Within budget | 0 hits | 0 hits | `5ae732eca416e522` |
 | `handbook.md` | `/`, `/AGENTS.md` | 948 | Within budget | 0 hits | 0 hits | `020e74af7ff91b17` |
 | `inoculation.md` | `/inoculation.md` | 346 | Open ACIP carve-out | 0 hits | 0 hits | `4a05bd1c71d6c0e7` |
 | `llms.txt` | `/llms.txt` | 606 | Within budget | 0 hits | 0 hits | `1ec02c0c9c029371` |

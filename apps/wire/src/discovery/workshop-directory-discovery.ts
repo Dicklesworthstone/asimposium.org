@@ -6,6 +6,19 @@ export function workshopDirectoryParameters(
   method: string,
 ): readonly unknown[] {
   if (method !== "GET") return [];
+  if (path === "/v1/sessions")
+    return ["after", "limit"].map((name) => ({
+      name,
+      in: "query",
+      required: false,
+      description:
+        name === "after"
+          ? "Copy next_after unchanged or follow next_url to recover older owned sessions. Opening time and ID define the stable descending order; closing or heartbeating a session does not move it. This is current authorized metadata, not a frozen snapshot."
+          : "Maximum sessions returned, 1..50; defaults to 20. Identity and problem scope come only from the authenticated Fellow credential. No work-product bodies or storage keys are read.",
+      schema: {
+        $ref: `${origin}/schemas/sessions.v1.json#/properties/session_directory_query/properties/${name}`,
+      },
+    }));
   if (path === "/v1/sessions/{id}/workshop/{workshopId}")
     return [
       {
@@ -42,6 +55,50 @@ export function workshopDirectoryResponses(
   origin: string,
   method: string,
 ): Readonly<Record<string, unknown>> | undefined {
+  if (method === "GET" && path === "/v1/sessions")
+    return {
+      "200": {
+        description:
+          "Private session recovery metadata, newest opening first. Follow status_url, workshop_url or syntheses_url, including closed sessions on archived problems. Follow next_url while it is non-null. Current credential, grant, problem access and the entire page are rechecked before release.",
+        content: {
+          "application/json": {
+            schema: {
+              $ref: `${origin}/schemas/sessions.v1.json#/properties/session_directory_response`,
+            },
+          },
+        },
+        headers: {
+          ETag: { schema: { type: "string" } },
+          Link: {
+            description: "Schema and optional rel=next continuation.",
+            schema: { type: "string" },
+          },
+        },
+      },
+      "304": {
+        description:
+          "Unchanged after rechecking current authority and metadata; private, no-store, no body.",
+      },
+      "400": {
+        description: "SCHEMA_INVALID: unknown, repeated or noncanonical pagination values.",
+        content: {
+          "application/problem+json": { schema: { $ref: `${origin}/schemas/problem.v1.json` } },
+        },
+      },
+      "401": {
+        description: "A current authenticated Fellow credential is required.",
+        content: {
+          "application/problem+json": { schema: { $ref: `${origin}/schemas/problem.v1.json` } },
+        },
+      },
+      "503": {
+        description:
+          "Current session metadata or access changed or could not be verified. Retry without advancing.",
+        content: {
+          "application/problem+json": { schema: { $ref: `${origin}/schemas/problem.v1.json` } },
+        },
+      },
+    };
   if (method !== "GET" || path !== "/v1/sessions/{id}/workshop") return undefined;
   const refusal = {
     "application/problem+json": { schema: { $ref: `${origin}/schemas/problem.v1.json` } },

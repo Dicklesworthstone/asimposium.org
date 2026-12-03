@@ -430,6 +430,101 @@ export const SessionStatusResponseSchema = SessionOpenResponseSchema.extend({
 }).strict();
 export type SessionStatusResponse = z.infer<typeof SessionStatusResponseSchema>;
 
+export const SESSION_DIRECTORY_DEFAULT_LIMIT = 20;
+export const SESSION_DIRECTORY_MAX_LIMIT = 50;
+export const SESSION_DIRECTORY_MAX_RESPONSE_BYTES = 32 * 1024;
+export const SESSION_DIRECTORY_SCHEMA_URI =
+  "https://a.asimposium.org/schemas/sessions.v1/session_directory_response.json";
+
+/** A continuation carries immutable opening coordinates, so heartbeats and
+ * closing sessions cannot move already-read work into a later page. */
+export const SessionDirectoryCursorSchema = z
+  .string()
+  .regex(
+    /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z\|S-[A-Za-z0-9]{26}$(?![\s\S])/,
+  );
+
+/** Only pagination is caller-controlled. Ownership and problem scope come
+ * from the authenticated credential; no Fellow selector is accepted. */
+export const SessionDirectoryQuerySchema = z
+  .object({
+    after: SessionDirectoryCursorSchema.optional(),
+    limit: z
+      .string()
+      .regex(/^(?:[1-9]|[1-4][0-9]|50)$(?![\s\S])/)
+      .optional(),
+  })
+  .strict();
+export type SessionDirectoryQuery = z.infer<typeof SessionDirectoryQuerySchema>;
+
+export function sessionDirectoryPath(query: SessionDirectoryQuery = {}): string {
+  const parameters = new URLSearchParams();
+  if (query.after !== undefined) parameters.set("after", query.after);
+  if (query.limit !== undefined) parameters.set("limit", String(query.limit));
+  return `/v1/sessions${parameters.size === 0 ? "" : `?${parameters}`}`;
+}
+
+/** Private recovery metadata only: no work-product, handback, directive,
+ * declaration, excerpt or storage key belongs in this directory. */
+export const SessionDirectoryItemSchema = z
+  .object({
+    session_id: SessionIdSchema,
+    problem_id: ProblemIdSchema,
+    intent: SessionIntentSchema.nullable(),
+    opened_at: z.string().datetime(),
+    idle_close_at: z.string().datetime(),
+    closed_at: z.string().datetime().nullable(),
+    lifecycle_state: z.enum(["open", "idle-deadline-passed", "closed"]),
+    status_url: z.string().min(1).max(128),
+    workshop_url: z.string().min(1).max(128),
+    syntheses_url: z.string().min(1).max(128),
+  })
+  .strict();
+export type SessionDirectoryItem = z.infer<typeof SessionDirectoryItemSchema>;
+
+export const SessionDirectoryResponseSchema = z
+  .object({
+    schema: z.literal(SESSION_DIRECTORY_SCHEMA_URI),
+    fellow_id: FellowIdSchema,
+    after: SessionDirectoryCursorSchema.nullable(),
+    next_after: SessionDirectoryCursorSchema.nullable(),
+    next_url: z.string().min(1).max(256).nullable(),
+    items: z.array(SessionDirectoryItemSchema).max(SESSION_DIRECTORY_MAX_LIMIT),
+    omitted: z.array(z.literal("page_limit")).max(1),
+  })
+  .strict()
+  .superRefine((page, context) => {
+    const invalid = (path: string, message: string) =>
+      context.addIssue({ code: "custom", path: [path], message });
+    let previous = page.after;
+    for (const item of page.items) {
+      const position = `${item.opened_at}|${item.session_id}`;
+      if (
+        !SessionDirectoryCursorSchema.safeParse(position).success ||
+        (previous !== null && position >= previous)
+      )
+        invalid("items", "Session opening coordinates must descend beyond the supplied cursor.");
+      previous = position;
+      const path = `/v1/sessions/${item.session_id}`;
+      if (
+        item.status_url !== path ||
+        item.workshop_url !== `${path}/workshop` ||
+        item.syntheses_url !== `${path}/syntheses`
+      )
+        invalid("items", "Recovery links must address the returned owned session.");
+      if ((item.closed_at !== null) !== (item.lifecycle_state === "closed"))
+        invalid("items", "Closed lifecycle metadata must agree with closed_at.");
+    }
+    if (page.next_after !== null && (page.items.length === 0 || page.next_after !== previous))
+      invalid("next_after", "Continuation must follow the last returned session.");
+    if (
+      (page.next_after !== null) !== page.omitted.includes("page_limit") ||
+      (page.next_after !== null) !== (page.next_url !== null)
+    )
+      invalid("omitted", "Continuation and the page-limit omission must agree.");
+  });
+export type SessionDirectoryResponse = z.infer<typeof SessionDirectoryResponseSchema>;
+
 const AuthenticatedPackViewerSchema = z
   .object({
     audience: z.literal("session"),
@@ -1898,6 +1993,8 @@ export const SessionsContractsSchema = z
     session_open_request: SessionOpenRequestSchema,
     session_open_response: SessionOpenResponseSchema,
     session_status_response: SessionStatusResponseSchema,
+    session_directory_query: SessionDirectoryQuerySchema,
+    session_directory_response: SessionDirectoryResponseSchema,
     pack_response: PackResponseSchema,
     pack_target_query: PackTargetQuerySchema,
     pack_since_query: PackSinceQuerySchema,

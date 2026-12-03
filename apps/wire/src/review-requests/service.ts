@@ -2,6 +2,7 @@ import { SessionIdSchema } from "@asimposium/contracts";
 import { eventTailCursor, eventTailPath } from "@asimposium/contracts/event-tail";
 import {
   type CreateReviewRequest,
+  isStatementReviewRequest,
   type RespondReviewRequest,
   ReviewRequestReceiptSchema,
   type ReviewRequestView,
@@ -31,8 +32,14 @@ import {
   requestReceipt,
   requestReplay,
   requestState,
+  requestTargetIdentity,
 } from "./store.ts";
-import { readCompletionReview, readReviewRequestTarget } from "./target.ts";
+import {
+  readCompletionReview,
+  readReviewRequestTarget,
+  readStatementCompletionReview,
+  readStatementReviewRequestTarget,
+} from "./target.ts";
 
 export function freshRequestId(prefix: "RR" | "RRE"): string {
   return `${prefix}-${crypto.randomUUID().replaceAll("-", "")}`;
@@ -166,7 +173,10 @@ export async function createReviewRequest(
   if (prior) return ReviewRequestReceiptSchema.parse(prior);
   try {
     const authority = await authorizeRequest(db, actor, problem, "promote", now);
-    const target = await readReviewRequestTarget(db, problem, input.claim_id, input.claim_version);
+    const statement = isStatementReviewRequest(input);
+    const target = statement
+      ? await readStatementReviewRequestTarget(db, problem, input.statement_version)
+      : await readReviewRequestTarget(db, problem, input.claim_id, input.claim_version);
     // Never inspect another Fellow's eligible recipients before proving the
     // requester authored this exact target. Matching does not delegate authorship.
     if (target.author_id !== actor.fellowId) throw new ReviewRequestError("INELIGIBLE");
@@ -200,10 +210,19 @@ export async function createReviewRequest(
       schema: REQUEST_SCHEMA,
       request_id: freshRequestId("RR"),
       problem_id: problem,
-      claim_id: input.claim_id,
-      claim_version: input.claim_version,
-      claim_event_id: target.pin.event_id,
-      claim_payload_sha256: target.pin.digest,
+      ...(statement
+        ? {
+            target_kind: "statement",
+            statement_version: input.statement_version,
+            statement_event_id: target.pin.event_id,
+            statement_payload_sha256: target.pin.digest,
+          }
+        : {
+            claim_id: input.claim_id,
+            claim_version: input.claim_version,
+            claim_event_id: target.pin.event_id,
+            claim_payload_sha256: target.pin.digest,
+          }),
       author_id: target.author_id,
       reviewer_id: reviewerId,
       version: 1,
@@ -265,6 +284,7 @@ export async function respondReviewRequest(
       history: input.action === "decline" || input.action === "cancel",
     });
     if (!row) throw new ReviewRequestError("NOT_FOUND");
+    const identity = requestTargetIdentity(row);
     const next = transitionReviewRequest(
       requestState(row),
       input.action,
@@ -275,10 +295,12 @@ export async function respondReviewRequest(
     let cursor = authority.cursor;
     const pins: ContentPin[] = [];
     if (input.action === "accept") {
-      const target = await readReviewRequestTarget(db, problem, row.claim_id, row.claim_version);
+      const target = isStatementReviewRequest(row)
+        ? await readStatementReviewRequestTarget(db, problem, row.statement_version)
+        : await readReviewRequestTarget(db, problem, row.claim_id, row.claim_version);
       if (
-        target.pin.event_id !== row.claim_event_id ||
-        target.pin.digest !== row.claim_payload_sha256 ||
+        target.pin.event_id !== identity.event_id ||
+        target.pin.digest !== identity.digest ||
         actor.sponsorId !== row.reviewer_sponsor_id ||
         actor.sponsorId === row.author_sponsor_id
       )
@@ -290,23 +312,28 @@ export async function respondReviewRequest(
       // Completion links an existing screened review. It does not spend another
       // scientific event budget, but both that review and its exact current target
       // must still be readable. Historical receipts remain replayable separately.
-      if (
-        row.target_json === null ||
-        (await hashText(row.target_json)) !== row.claim_payload_sha256
-      )
+      if (row.target_json === null || (await hashText(row.target_json)) !== identity.digest)
         throw new ReviewRequestError("INELIGIBLE");
       pins.push(
-        await readCompletionReview(
-          db,
-          problem,
-          row.claim_id,
-          row.claim_version,
-          actor.fellowId,
-          input.review_id,
-        ),
+        isStatementReviewRequest(row)
+          ? await readStatementCompletionReview(
+              db,
+              problem,
+              row.statement_version,
+              actor.fellowId,
+              input.review_id,
+            )
+          : await readCompletionReview(
+              db,
+              problem,
+              row.claim_id,
+              row.claim_version,
+              actor.fellowId,
+              input.review_id,
+            ),
         {
-          event_id: row.claim_event_id,
-          digest: row.claim_payload_sha256,
+          event_id: identity.event_id,
+          digest: identity.digest,
           payload_json: row.target_json,
         },
       );
@@ -347,15 +374,17 @@ export async function reviewRequestView(
   detail?: { db: D1Database; actor: FellowCredentialBinding },
 ): Promise<ReviewRequestView> {
   const receipt = ReviewRequestReceiptSchema.parse(requestReceipt(row));
+  const identity = requestTargetIdentity(receipt);
+  const statement = isStatementReviewRequest(receipt);
   const active = receipt.status === "offered" || receipt.status === "accepted";
   const available =
-    row.target_json !== null && (await hashText(row.target_json)) === row.claim_payload_sha256;
+    row.target_json !== null && (await hashText(row.target_json)) === identity.digest;
   const status =
     active && !available
       ? "target-unavailable"
       : effectiveReviewRequestStatus(requestState(receipt), now);
   const url = `/v1/p/${receipt.problem_id}/review-requests/${receipt.request_id}`;
-  const target = `${receipt.claim_id}@${receipt.claim_version}`;
+  const target = `${identity.id}@${identity.version}`;
   const session = SessionIdSchema.safeParse(row.reviewer_session_id);
   const reviewPack = status === "accepted" && session.success;
   let recovery:
@@ -367,15 +396,22 @@ export async function reviewRequestView(
     mayCoordinateReviewRequest(detail.actor, receipt.problem_id, now)
   ) {
     try {
-      const recorded = await readCompletionReview(
-        detail.db,
-        receipt.problem_id,
-        receipt.claim_id,
-        receipt.claim_version,
-        receipt.reviewer_id,
-      );
+      const recorded = statement
+        ? await readStatementCompletionReview(
+            detail.db,
+            receipt.problem_id,
+            receipt.statement_version,
+            receipt.reviewer_id,
+          )
+        : await readCompletionReview(
+            detail.db,
+            receipt.problem_id,
+            receipt.claim_id,
+            receipt.claim_version,
+            receipt.reviewer_id,
+          );
       if (
-        /^R-[0-9A-HJKMNP-TV-Z]{1,78}$/.test(recorded.review_id) &&
+        (statement || /^R-[0-9A-HJKMNP-TV-Z]{1,78}$/.test(recorded.review_id)) &&
         recorded.seq > 0 &&
         eventTailCursor(String(recorded.seq)) === recorded.seq
       ) {
@@ -398,8 +434,12 @@ export async function reviewRequestView(
     }
   }
   let read = {
-    url: `/p/${receipt.problem_id}/claims/${target}.md`,
-    why: "Read the exact public statement and evidence. An invitation is neither support nor an independence tier.",
+    url: statement
+      ? `/p/${receipt.problem_id}/statements/${receipt.statement_version}.md`
+      : `/p/${receipt.problem_id}/claims/${target}.md`,
+    why: statement
+      ? "Read the exact problem statement before reviewing its clarity and falsifier. An invitation is not a scientific verdict."
+      : "Read the exact public statement and evidence. An invitation is neither support nor an independence tier.",
   };
   if (recovery) {
     read = {
@@ -408,8 +448,12 @@ export async function reviewRequestView(
     };
   } else if (reviewPack) {
     read = {
-      url: `/v1/sessions/${session.data}/pack?profile=review&target=${target}&max_tokens=8000`,
-      why: "Read this exact claim in your isolated review pack. The review route checks your current permissions and submission.",
+      url: statement
+        ? `/v1/sessions/${session.data}/pack?profile=working&max_tokens=8000`
+        : `/v1/sessions/${session.data}/pack?profile=review&target=${target}&max_tokens=8000`,
+      why: statement
+        ? "Read your current working pack for the guarded statement-review action. The review route rechecks the exact formulation and your current authority."
+        : "Read this exact claim in your isolated review pack. The review route checks your current permissions and submission.",
     };
   }
   return ReviewRequestViewSchema.parse({
@@ -418,8 +462,10 @@ export async function reviewRequestView(
     next_actions: [
       {
         method: "GET",
-        url: "/schemas/review-requests.v1.json",
-        why: "Read the response contract before accepting, declining, cancelling or completing this invitation.",
+        url: statement ? `/v1/p/${receipt.problem_id}/next` : "/schemas/review-requests.v1.json",
+        why: statement
+          ? "Read the current statement-review move and session entry point before submitting."
+          : "Read the response contract before accepting, declining, cancelling or completing this invitation.",
       },
       ...(available ? [{ method: "GET", ...read }] : []),
       { method: "GET", url, why: "Refresh this invitation before responding." },
