@@ -574,14 +574,22 @@ describe("hello's first next_action is validated before the driver follows it", 
   const helloWith = (first: unknown): unknown => ({ next_actions: [first, { action: "read" }] });
   const safeFirst = { action: "read", url: `${localOrigin}/protocol.md`, reason: "the rules" };
 
-  test("accepts the exact read action the Worker composes from its trusted origin", () => {
-    expect(firstSafeReadUrl(helloWith(safeFirst), localOrigin)).toBe(`${localOrigin}/protocol.md`);
-  });
+  test.each(["read", "reference"])(
+    "accepts the exact public %s action the Worker composes from its trusted origin",
+    (action) => {
+      expect(firstSafeReadUrl(helloWith({ ...safeFirst, action }), localOrigin)).toBe(
+        `${localOrigin}/protocol.md`,
+      );
+    },
+  );
 
   for (const path of SAFE_FIRST_READ_PATHS) {
-    test(`accepts the allow-listed path ${path}`, () => {
+    test.each(["read", "reference"])(`accepts %s for the allow-listed path ${path}`, (action) => {
       expect(
-        firstSafeReadUrl(helloWith({ ...safeFirst, url: `${localOrigin}${path}` }), localOrigin),
+        firstSafeReadUrl(
+          helloWith({ ...safeFirst, action, url: `${localOrigin}${path}` }),
+          localOrigin,
+        ),
       ).toBe(`${localOrigin}${path}`);
     });
   }
@@ -613,6 +621,10 @@ describe("hello's first next_action is validated before the driver follows it", 
     ["a trailing slash", { ...safeFirst, url: `${localOrigin}/protocol.md/` }],
     ["a write action", { ...safeFirst, action: "write" }],
     ["a promote action", { ...safeFirst, action: "promote" }],
+    [
+      "a reference to the private standalone acknowledgment endpoint",
+      { action: "reference", url: `${localOrigin}/v1/protocol/ack`, request: { method: "POST" } },
+    ],
     ["a missing action verb", { url: `${localOrigin}/protocol.md` }],
     ["a non-string url", { action: "read", url: 42 }],
     ["an unparseable url", { action: "read", url: "not-a-url" }],
@@ -620,6 +632,16 @@ describe("hello's first next_action is validated before the driver follows it", 
     ["an array action entry", []],
   ])("PLANTED: %s is refused without a follow-up request", (_label, first) => {
     expect(() => firstSafeReadUrl(helloWith(first), localOrigin)).toThrow("next-action-unsafe");
+    if (
+      first !== null &&
+      typeof first === "object" &&
+      "action" in first &&
+      first.action === "read"
+    ) {
+      expect(() =>
+        firstSafeReadUrl(helloWith({ ...first, action: "reference" }), localOrigin),
+      ).toThrow("next-action-unsafe");
+    }
   });
 
   test.each([
@@ -641,18 +663,23 @@ describe("hello's first next_action is validated before the driver follows it", 
       expect(parsed.origin).toBe(localOrigin);
       expect(hostile).not.toBe(`${localOrigin}/protocol.md`);
 
-      expect(() =>
-        firstSafeReadUrl(helloWith({ ...safeFirst, url: hostile }), localOrigin),
-      ).toThrow("next-action-unsafe");
+      for (const action of ["read", "reference"]) {
+        expect(() =>
+          firstSafeReadUrl(helloWith({ ...safeFirst, action, url: hostile }), localOrigin),
+        ).toThrow("next-action-unsafe");
+      }
     },
   );
 
-  test("returns the raw canonical string it was given, not a reparse of it", () => {
-    const canonical = `${localOrigin}/skill.md`;
-    expect(firstSafeReadUrl(helloWith({ ...safeFirst, url: canonical }), localOrigin)).toBe(
-      canonical,
-    );
-  });
+  test.each(["read", "reference"])(
+    "returns the raw canonical %s string without reparsing",
+    (action) => {
+      const canonical = `${localOrigin}/skill.md`;
+      expect(
+        firstSafeReadUrl(helloWith({ ...safeFirst, action, url: canonical }), localOrigin),
+      ).toBe(canonical);
+    },
+  );
 
   test.each([
     ["an absent next_actions list", {}],

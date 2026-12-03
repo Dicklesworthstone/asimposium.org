@@ -200,7 +200,11 @@ export function firstSafeReadUrl(hello: unknown, origin: string): string {
     throw new Error("next-action-unsafe");
   }
   const { action, url } = first as { action?: unknown; url?: unknown };
-  if (action !== "read" || typeof url !== "string") throw new Error("next-action-unsafe");
+  // Inline rules make their public URL an optional reference. Both action
+  // classes still require the same exact canonical public href below.
+  if ((action !== "read" && action !== "reference") || typeof url !== "string") {
+    throw new Error("next-action-unsafe");
+  }
 
   const canonical = SAFE_FIRST_READ_PATHS.map((path) => `${base.origin}${path}`);
   if (!canonical.includes(url)) throw new Error("next-action-unsafe");
