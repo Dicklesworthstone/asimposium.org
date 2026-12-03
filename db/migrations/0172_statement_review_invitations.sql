@@ -1,3 +1,4 @@
+-- asimposium:allow-destructive
 -- Private statement review invitations reuse the existing participant, replay,
 -- capacity and decline boundaries. Existing claim rows and receipts are unchanged.
 -- The claim_* storage columns hold the target identity; statement rows use the

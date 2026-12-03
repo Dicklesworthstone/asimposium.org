@@ -170,8 +170,9 @@ async function runDiscovery() {
     const schemas = (await readdir(generatedDirectory))
       .filter((name) => name.endsWith(".schema.json") && !privateSchemas.has(name))
       .sort();
-    assert.equal(schemas.length, 28, "public schema artifact census includes workshop-directory");
+    assert.equal(schemas.length, 29, "public schema artifact census includes review-requests");
     assert.ok(schemas.includes("workshop-directory.schema.json"));
+    assert.ok(schemas.includes("review-requests.schema.json"));
     let bytes = 0;
     for (const name of schemas) {
       const expected = await readFile(`${generatedDirectory}/${name}`);
@@ -1027,8 +1028,8 @@ async function runDiscovery() {
   }
   const empty = await call("/now.json");
   assert.deepEqual(empty.events, []);
-  // Migration 0167 invalidates old ranking continuations before any public event.
-  assert.equal(empty.cursor, 1);
+  // Migrations 0167 and 0173 each invalidate ranking continuations without a public event.
+  assert.equal(empty.cursor, 2);
   if (screenMode === "science") {
     await scientificJourney({
       call,

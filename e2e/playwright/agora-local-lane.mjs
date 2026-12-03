@@ -3870,9 +3870,21 @@ async function main() {
         const newDirectives = afterDirective.filter(
           (item) => !beforeDirective.some((before) => before.id === item.id),
         );
+        const routedTask =
+          newDirectives.length === 1
+            ? await target.env.DB.prepare(
+                "SELECT sponsor_id,fellow_id,problem_id,verb FROM sponsor_directives WHERE notice_id = ?",
+              )
+                .bind(newDirectives[0].id)
+                .first()
+            : null;
         record(
           "private review task: a real click delivers exactly one focus directive only to the invited Fellow",
           newDirectives.length === 1 &&
+            routedTask?.sponsor_id === "usr_agora_lane_reviewer" &&
+            routedTask.fellow_id === reviewerFellowId &&
+            routedTask.problem_id === problemId &&
+            routedTask.verb === "focus" &&
             JSON.stringify(newDirectives[0]).includes(`exact claim ${claimId}@1`) &&
             JSON.stringify([await inbox(authorToken), await inbox(spareToken)]) ===
               JSON.stringify(otherInboxes),
