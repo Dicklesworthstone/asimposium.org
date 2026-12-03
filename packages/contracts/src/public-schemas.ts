@@ -14,9 +14,6 @@
 import artifactPublicationsSchemaModule from "../generated/artifact-publications.schema.json" with {
   type: "json",
 };
-import artifactUploadsSchemaModule from "../generated/artifact-uploads.schema.json" with {
-  type: "json",
-};
 import citationsSchemaModule from "../generated/citations.schema.json" with { type: "json" };
 import conflictsSchemaModule from "../generated/conflicts.schema.json" with { type: "json" };
 
@@ -40,7 +37,6 @@ import researchProjectsSchemaModule from "../generated/research-projects.schema.
   type: "json",
 };
 import retractionsSchemaModule from "../generated/retractions.schema.json" with { type: "json" };
-import reviewQueueSchemaModule from "../generated/review-queue.schema.json" with { type: "json" };
 import rubricsSchemaModule from "../generated/rubrics.schema.json" with { type: "json" };
 import scientificWithdrawalsSchemaModule from "../generated/scientific-withdrawals.schema.json" with {
   type: "json",
@@ -54,6 +50,7 @@ import workshopDirectorySchemaModule from "../generated/workshop-directory.schem
 import { generateSponsorDataExportSchema } from "./account-export.ts";
 import { generateAdminReportDetailSchema, generateSponsorSuspensionsSchema } from "./admin.ts";
 import { generateScreeningAppealsSchema } from "./appeals.ts";
+import { generateArtifactUploadsSchema } from "./artifact-uploads.ts";
 import { generateClaimsListSchema } from "./claims-list.ts";
 import { generateCommentarySchema } from "./commentary.ts";
 import { generateDirectiveDisclosuresSchema } from "./directive-disclosures.ts";
@@ -68,6 +65,7 @@ import { generateReportsSchema } from "./moderation.ts";
 import { generateProofGapsSchema } from "./proof-gaps-schema.ts";
 import { generateReadinessSchema } from "./readiness.ts";
 import { generateResearchListsSchema } from "./research-lists.ts";
+import { generatedReviewQueueArtifact } from "./review-queue-artifact.ts";
 import { generateReviewRequestsSchema } from "./review-requests-artifact.ts";
 import { generateSponsorActivitySchema } from "./sponsor-activity.ts";
 import { generateSponsorFollowsSchema } from "./sponsor-follows.ts";
@@ -195,10 +193,8 @@ function canonicalSchemaText(value: unknown, source: string): string {
   // formatJson's two-space indentation. Every generator includes one newline.
   const compact =
     source === "generated/artifact-publications.schema.json" ||
-    source === "generated/artifact-uploads.schema.json" ||
     source === "generated/scientific-withdrawals.schema.json" ||
-    source === "generated/event-tail.schema.json" ||
-    source === "generated/review-queue.schema.json";
+    source === "generated/event-tail.schema.json";
   return `${JSON.stringify(value, null, compact ? undefined : 2)}\n`;
 }
 
@@ -228,10 +224,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "artifact-uploads",
     served_at: "/schemas/artifact-uploads.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(
-      artifactUploadsSchemaModule,
-      "generated/artifact-uploads.schema.json",
-    ),
+    body: generateArtifactUploadsSchema(),
   }),
   Object.freeze({
     id: "citations",
@@ -424,7 +417,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "review-queue",
     served_at: "/schemas/review-queue.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(reviewQueueSchemaModule, "generated/review-queue.schema.json"),
+    body: generatedReviewQueueArtifact().content,
   }),
   Object.freeze({
     id: "review-requests",
