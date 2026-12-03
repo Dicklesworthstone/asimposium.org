@@ -947,7 +947,7 @@ describe("face wire format", () => {
     ]);
     expect(body.not_yet).toEqual([
       "complete rate-limit budget coverage across every write class",
-      "measured platform statistics",
+      "external edge-cache, Sentry, usability, and hosted Workers AI telemetry in /stats",
     ]);
   });
 

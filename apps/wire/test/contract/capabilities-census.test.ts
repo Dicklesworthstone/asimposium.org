@@ -248,14 +248,25 @@ function availabilityConflicts(body: CapabilityAvailability): string[] {
   return [
     { name: "leases", read: "GET /v1/sessions/{id}/leases", label: /\bleases\b/i },
     { name: "event tails", read: "GET /p/{id}/events.json", label: /\bevent[ -]tails?\b/i },
+    // /stats is measured; only named external telemetry may remain withheld.
+    { name: "statistics", read: "GET /stats.json", label: /\b(?:measured|platform) statistics\b/i },
   ]
     .filter((feature) => operations.has(feature.read) && feature.label.test(withheld))
     .map((feature) => feature.name);
 }
 
 describe("capabilities disclosure census over every mounted router (asimposiumorg-phg.1.2)", () => {
-  test("mounted leases and event tails cannot also be declared unimplemented", async () => {
+  test("mounted leases, event tails and statistics cannot also be declared unimplemented", async () => {
     const body = await servedCapabilities();
+    expect(body.operations).toContainEqual(
+      expect.objectContaining({ method: "GET", path: "/stats.json" }),
+    );
+    expect(
+      availabilityConflicts({
+        ...body,
+        not_yet: [...body.not_yet, "measured platform statistics"],
+      }),
+    ).toEqual(["statistics"]);
     expect(body.operations).toContainEqual(
       expect.objectContaining({ method: "GET", path: "/v1/sessions/{id}/leases" }),
     );

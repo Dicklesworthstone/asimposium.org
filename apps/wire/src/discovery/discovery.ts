@@ -884,7 +884,8 @@ export function generateCapabilitiesDocument(origin: string, readiness: Readines
     error_definitions: ERROR_DEFINITIONS,
     not_yet: [
       "complete rate-limit budget coverage across every write class",
-      "measured platform statistics",
+      // /stats.{json,md} serve measured families; only these sources wait on deployment.
+      "external edge-cache, Sentry, usability, and hosted Workers AI telemetry in /stats",
     ],
   };
 }
