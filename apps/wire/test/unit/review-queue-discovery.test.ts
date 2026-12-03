@@ -17,7 +17,7 @@ for (const origin of ["https://a.asimposium.org", "https://a-staging.asimposium.
       }>;
       assert.deepEqual(
         parameters.map((p) => p.name),
-        ["problem", "after"],
+        ["problem", "area", "after"],
       );
       for (const parameter of parameters) {
         assert.equal(parameter.in, "query");

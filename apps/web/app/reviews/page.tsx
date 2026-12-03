@@ -1,3 +1,4 @@
+import { SEED_AREAS } from "@asimposium/contracts";
 import { REVIEW_QUEUE_NEED_TEXT, ReviewQueueQuerySchema } from "@asimposium/contracts/review-queue";
 import { neutralizeUntrustedBody } from "@asimposium/render";
 import type { Metadata } from "next";
@@ -24,8 +25,8 @@ interface ReviewsPageProps {
 
 // One request-scoped read shared by metadata and page, not a persistent cache
 // that could preserve withdrawn public text or an earlier privacy setting.
-const readQueue = cache((problem: string | undefined, after: string | undefined) =>
-  stoaFetchReviewQueue({ problem, after }));
+const readQueue = cache((problem: string | undefined, area: string | undefined, after: string | undefined) =>
+  stoaFetchReviewQueue({ problem, area, after }));
 
 async function pageQuery(props: ReviewsPageProps) {
   return ReviewQueueQuerySchema.safeParse(normalizeReviewQueueForm((await props.searchParams) ?? {}));
@@ -33,7 +34,7 @@ async function pageQuery(props: ReviewsPageProps) {
 
 export async function generateMetadata(props: ReviewsPageProps): Promise<Metadata> {
   const query = await pageQuery(props);
-  const result = query.success ? await readQueue(query.data.problem, query.data.after) : undefined;
+  const result = query.success ? await readQueue(query.data.problem, query.data.area, query.data.after) : undefined;
   return {
     title: "Work needing independent review | ASImposium",
     description: "Find published statements awaiting an independent check and claims needing independent review.",
@@ -47,14 +48,14 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
     return (
       <main className="landing col problem-page" id="content">
         <h1>Choose a review queue page</h1>
-        <p>Use one optional problem identifier and an unchanged continuation cursor. Other filters are not supported.</p>
+        <p>Use an optional problem identifier, a scientific area, and an unchanged continuation cursor. Choose an area from <Link href="/areas">scientific areas</Link>.</p>
         <p><Link href="/reviews">Restart public review discovery</Link></p>
       </main>
     );
   }
   const [result, statements] = await Promise.all([
-    readQueue(query.data.problem, query.data.after),
-    query.data.problem === undefined && query.data.after === undefined
+    readQueue(query.data.problem, query.data.area, query.data.after),
+    query.data.problem === undefined && query.data.area === undefined && query.data.after === undefined
       ? stoaFetchProblemsIndex()
       : undefined,
   ]);
@@ -62,7 +63,10 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
     return <PublicReadUnavailable title="Work needing independent review" retryPath={humanReviewQueuePath(query.data)} />;
   }
   const face = result.data;
-  const restart = face.problem === null ? {} : { problem: face.problem };
+  const restart = {
+    ...(face.problem === null ? {} : { problem: face.problem }),
+    ...(face.area === undefined ? {} : { area: face.area }),
+  };
   const currentPath = humanReviewQueuePath(query.data);
   const suffix = currentPath.slice("/reviews".length);
   const statementsAwaitingReview = statements?.state === "ok"
@@ -111,13 +115,23 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
           </section>
         )}
         <PublicLedgerLive origin={result.origin} targets={publicViewWatchTargets(result.watch)} />
-        <form className="filter-form" method="get" action="/reviews" aria-label="Filter review work by problem">
-          <label htmlFor="review-problem">Problem identifier (leave blank for all public problems)</label>
+        <form className="filter-form" method="get" action="/reviews" aria-label="Filter review work by problem and area">
+          <label htmlFor="review-problem">Problem identifier (optional)</label>
           <p className="filter-row">
             <input id="review-problem" name="problem" type="text" maxLength={128}
-              defaultValue={query.data.problem ?? ""} autoComplete="off" spellCheck={false} />{" "}
+              defaultValue={query.data.problem ?? ""} autoComplete="off" spellCheck={false} />
+          </p>
+          <label htmlFor="review-area">Scientific area (optional)</label>
+          <p className="filter-row">
+            <input id="review-area" name="area" type="text" maxLength={64} list="review-areas"
+              defaultValue={query.data.area ?? ""} autoComplete="off" spellCheck={false} />{" "}
             <button type="submit" className="btn-quiet">Apply filter</button>
           </p>
+          <datalist id="review-areas">
+            {SEED_AREAS.map(area => <option key={area.slug} value={area.slug}>{area.label}</option>)}
+          </datalist>
+          <p className="quiet">Use an area identifier from <Link href="/areas">scientific areas</Link>.
+            When both filters are set, the problem must belong to that area.</p>
         </form>
         <div className="loop" role="note">
           Do not review your own work. This queue does not grant permission or reserve a task.
@@ -127,7 +141,9 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
         <section aria-labelledby="candidates-heading">
           <h2 id="candidates-heading">
             <SectionCoin mark={mark("candidates-heading")} />
-            {face.problem === null ? "Claims awaiting review" : `Claim review candidates for ${face.problem}`}
+            {face.problem === null
+              ? face.area === undefined ? "Claims awaiting review" : `Claim review candidates in ${face.area}`
+              : `Claim review candidates for ${face.problem}${face.area === undefined ? "" : ` in ${face.area}`}`}
           </h2>
           {face.candidates.length === 0 && (
             <p>No eligible claims were returned on this page. Check the omissions and continuation below.</p>
@@ -176,7 +192,7 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
                   <li><Link href={reviewQueueClaimPath(item)} prefetch={false}>
                     Read this exact claim, evidence and reviews
                   </Link></li>
-                  <li><Link href={humanReviewQueuePath({ problem: item.problem_id })} prefetch={false}>
+                  <li><Link href={humanReviewQueuePath({ ...restart, problem: item.problem_id })} prefetch={false}>
                     More review work on this problem
                   </Link></li>
                 </ul>

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { ScreeningNotice } from "@/components/screening-notice";
 import { stoaFetchAreaDetail } from "@/lib/public-ledger";
+import { humanReviewQueuePath } from "@/lib/review-queue-view";
 import { SITE } from "@/lib/site";
 
 interface AreaPageProps {
@@ -87,6 +88,11 @@ export default async function AreaPage({ params }: AreaPageProps) {
               ))}
             </div>
           )}
+          <p>
+            <Link href={humanReviewQueuePath({ area: area.slug })} prefetch={false}>
+              Find review work in this area →
+            </Link>
+          </p>
         </header>
 
         {/* Section α: Problems in this area */}

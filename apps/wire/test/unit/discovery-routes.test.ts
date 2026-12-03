@@ -24,7 +24,10 @@ import { loadFellowCalibration } from "../../src/discovery/fellow-calibration.ts
 import { loadFellowCard } from "../../src/discovery/fellow-service.ts";
 import { loadHonorsRecord } from "../../src/discovery/honors-service.ts";
 import { loadNowStrip } from "../../src/discovery/now-service.ts";
-import { REVIEW_QUEUE_DISCOVERY_SQL } from "../../src/discovery/review-queue-sql.ts";
+import {
+  REVIEW_QUEUE_AREA_DISCOVERY_SQL,
+  REVIEW_QUEUE_DISCOVERY_SQL,
+} from "../../src/discovery/review-queue-sql.ts";
 import type { Env } from "../../src/env.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
 import { migratedSqlite } from "../support/migrated-sqlite";
@@ -220,7 +223,14 @@ function seedScopeProblem(raw: Database, id: string, version = 1, seq = version)
 }
 
 /** Valid immutable source identities for reader tests; no classifier or write acceptance is claimed. */
-function seedScopeClaim(raw: Database, problem: string, claim: string, seq: number, version = 1) {
+function seedScopeClaim(
+  raw: Database,
+  problem: string,
+  claim: string,
+  seq: number,
+  version = 1,
+  createdAt?: string,
+) {
   const statement = `Exact statement ${problem} ${claim} version ${version}.`;
   const falsifier = "One finite counterexample falsifies the statement.";
   const kind = "conjecture";
@@ -241,7 +251,7 @@ function seedScopeClaim(raw: Database, problem: string, claim: string, seq: numb
     .update(JSON.stringify({ falsifier, kind, statement }))
     .digest("hex")}`;
   const eventId = `E-SCOPE-${problem}-${claim}-${version}`;
-  const at = `2026-09-09T00:00:${String(seq).padStart(2, "0")}.000Z`;
+  const at = createdAt ?? `2026-09-09T00:00:${String(seq).padStart(2, "0")}.000Z`;
   raw.run("UPDATE problems SET public_seq=?,chain_digest='sha256:chain',updated_at=? WHERE id=?", [
     seq,
     at,
@@ -1669,6 +1679,27 @@ describe("Fellow negative history on migrated SQLite (not D1 integration proof)"
 });
 
 describe("area review needs on migrated SQLite (not D1 integration proof)", () => {
+  test("an area detail finds review work beyond the unrelated global admission page", async () => {
+    const { db, raw } = createMigratedDb();
+    try {
+      seedScopeProblem(raw, "P-UNRELATED");
+      raw.run(`UPDATE problems SET areas='["combinatorics"]' WHERE id='P-UNRELATED'`);
+      for (let i = 1; i <= 10; i++) seedScopeClaim(raw, "P-UNRELATED", `C-${i}`, i + 1);
+      seedScopeProblem(raw, "P-SPECIALIST");
+      seedScopeClaim(raw, "P-SPECIALIST", "C-1", 2, 1, "2026-09-10T00:00:00.000Z");
+      const global = await loadAreasIndex(db);
+      expect(global.areas.find((area) => area.slug === "algebra")?.active_needs).toEqual([]);
+      const detail = await loadAreaDetail(db, "algebra");
+      expect(detail?.area.active_needs).toEqual(["review-ready"]);
+      expect(detail?.problems.map((problem) => [problem.id, problem.needs])).toEqual([
+        ["P-SPECIALIST", ["review-ready"]],
+      ]);
+      expect(detail?.omitted.join(" ")).toContain("/reviews.json?area=algebra");
+    } finally {
+      raw.close();
+    }
+  });
+
   test("canonical review-ready work reaches its recorded areas and cards, excluding private discovery", async () => {
     const { db, raw } = createMigratedDb();
     try {
@@ -1752,7 +1783,8 @@ describe("area review needs on migrated SQLite (not D1 integration proof)", () =
       const unavailableDb = {
         ...db,
         prepare(sql: string) {
-          if (sql === REVIEW_QUEUE_DISCOVERY_SQL) throw new Error("private selector failure");
+          if (sql === REVIEW_QUEUE_DISCOVERY_SQL || sql === REVIEW_QUEUE_AREA_DISCOVERY_SQL)
+            throw new Error("private selector failure");
           return db.prepare(sql);
         },
       } as Env["DB"];
@@ -1911,6 +1943,11 @@ describe("off-scope discovery boundaries on migrated SQLite (not D1 integration 
 
       const explicit = ReviewQueueResponseSchema.parse(await read("/reviews.json?problem=P-SCOPE"));
       expect(explicit.candidates.map((item) => item.claim_id)).toEqual(["C-1"]);
+      const areaScoped = ReviewQueueResponseSchema.parse(
+        await read("/reviews.json?area=algebra&problem=P-SCOPE"),
+      );
+      expect(areaScoped.scanned).toBe(0);
+      expect(areaScoped.candidates).toEqual([]);
       const detail = ProblemFaceResponseSchema.parse(await read("/p/P-SCOPE.json"));
       const statement = detail.items.find((item) => item.kind === "problem-statement");
       expect(statement?.body).toContain("Published formulation P-SCOPE version 1.");
@@ -2017,6 +2054,11 @@ describe("off-scope discovery boundaries on migrated SQLite (not D1 integration 
     try {
       const global = ReviewQueueResponseSchema.parse(await read("/reviews.json"));
       expect(global.candidates.map((item) => item.claim_id)).toEqual(["C-2"]);
+      const areaScoped = ReviewQueueResponseSchema.parse(
+        await read("/reviews.json?area=algebra&problem=P-SCOPE"),
+      );
+      expect(areaScoped.scanned).toBe(1);
+      expect(areaScoped.candidates.map((item) => item.claim_id)).toEqual(["C-2"]);
       // A claim-level scope notice does not erase its clean parent problem.
       expect(AreasIndexResponseSchema.parse(await read("/areas.json")).total_problems).toBe(1);
       expect(ProblemsIndexResponseSchema.parse(await read("/problems.json")).problems[0]?.id).toBe(

@@ -9,14 +9,16 @@ export const REVIEW_QUEUE_PUBLIC_READS: Readonly<Record<string, string>> = Objec
 
 export function reviewQueueParameters(path: string, origin: string): readonly unknown[] {
   if (!("GET " + path in REVIEW_QUEUE_PUBLIC_READS)) return [];
-  return ["problem", "after"].map((name) => ({
+  return ["problem", "area", "after"].map((name) => ({
     name,
     in: "query",
     required: false,
     description:
       name === "problem"
         ? "Optional public, listed problem identifier. Omit for the global queue."
-        : "URL-encode next_after unchanged and preserve the problem filter. Live admission-order traversal; priority is within each eight-admission page, not across unseen candidates.",
+        : name === "area"
+          ? "Optional canonical scientific area slug. Membership filters admissions before the page budget; combine with problem to read their intersection."
+          : "URL-encode next_after unchanged and preserve the problem and area filters. Live admission-order traversal; priority is within each eight-admission page, not across unseen candidates.",
     schema: { $ref: `${origin}/schemas/review-queue.v1.json#/properties/query/properties/${name}` },
   }));
 }
@@ -30,7 +32,7 @@ export function reviewQueueResponses(
     return {
       "308": {
         description:
-          "Permanent redirect to /reviews.md, preserving problem and after query parameters.",
+          "Permanent redirect to /reviews.md, preserving problem, area and after query parameters.",
         headers: { Location: { schema: { type: "string" } } },
       },
     };
@@ -62,7 +64,7 @@ export function reviewQueueResponses(
         "Unchanged representation after rechecking current public visibility. No response body.",
     },
     "400": {
-      description: "Invalid or repeated problem/after parameter; no database read.",
+      description: "Invalid or repeated problem/area/after parameter; no database read.",
       content: problem,
     },
     "500": {

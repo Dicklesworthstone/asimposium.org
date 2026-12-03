@@ -2935,6 +2935,7 @@ describe("Discovery Fetchers and Agora Pages (W8.2)", () => {
     expect(html).toContain("P-4DSP");
     expect(html).toContain("review-ready");
     expect(html).toContain("area/topology-and-geometry.md");
+    expect(html).toContain('href="/reviews?area=topology-and-geometry"');
   });
 
   test("AreaPage preserves unavailable needs and listing limits alongside real cards", async () => {

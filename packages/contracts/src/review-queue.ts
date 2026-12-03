@@ -4,6 +4,7 @@ import {
   ProblemIndexTimestampSchema,
   PublicLedgerProblemIdSchema,
 } from "./ledger.ts";
+import { AreaSlugSchema } from "./problem-taxonomy.ts";
 import {
   parseReviewQueueAfter,
   REVIEW_QUEUE_AFTER_PATTERN,
@@ -21,6 +22,7 @@ export * from "./review-queue-model.ts";
 export const ReviewQueueQuerySchema = z
   .object({
     problem: PublicLedgerProblemIdSchema.optional(),
+    area: AreaSlugSchema.optional(),
     after: z.string().max(153).regex(REVIEW_QUEUE_AFTER_PATTERN).optional(),
   })
   .strict()
@@ -99,6 +101,7 @@ export const ReviewQueueResponseSchema = z
     schema: z.literal(REVIEW_QUEUE_SCHEMA_ID),
     policy: z.literal("review-discovery-v1"),
     problem: PublicLedgerProblemIdSchema.nullable(),
+    area: AreaSlugSchema.optional(),
     candidates: z.array(ReviewQueueItemSchema).max(REVIEW_QUEUE_PAGE_SIZE),
     scanned: z.number().int().min(0).max(REVIEW_QUEUE_PAGE_SIZE),
     next_after: z.string().max(153).regex(REVIEW_QUEUE_AFTER_PATTERN).nullable(),

@@ -25,6 +25,7 @@ import {
 } from "./review-queue-admissions";
 import { rankReviewQueue, reviewNeed } from "./review-queue-selection";
 import {
+  REVIEW_QUEUE_AREA_METADATA_SQL,
   REVIEW_QUEUE_DISCOVERY_METADATA_SQL,
   REVIEW_QUEUE_KNOWN_PROBLEM_METADATA_SQL,
   REVIEW_QUEUE_MAX_DEPENDENTS,
@@ -233,13 +234,23 @@ export async function readReviewQueue(
   const statements = scanned.flatMap((row) => [
     db
       .prepare(
-        snapshot?.includeUnlisted === true
-          ? REVIEW_QUEUE_KNOWN_PROBLEM_METADATA_SQL
-          : excludeOffScope
-            ? REVIEW_QUEUE_DISCOVERY_METADATA_SQL
-            : REVIEW_QUEUE_METADATA_SQL,
+        query.area !== undefined
+          ? REVIEW_QUEUE_AREA_METADATA_SQL
+          : snapshot?.includeUnlisted === true
+            ? REVIEW_QUEUE_KNOWN_PROBLEM_METADATA_SQL
+            : excludeOffScope
+              ? REVIEW_QUEUE_DISCOVERY_METADATA_SQL
+              : REVIEW_QUEUE_METADATA_SQL,
       )
-      .bind(row.cursor, row.cursor, row.cursor, row.head_id, row.problem_id, row.cursor),
+      .bind(
+        row.cursor,
+        row.cursor,
+        row.cursor,
+        row.head_id,
+        row.problem_id,
+        row.cursor,
+        ...(query.area === undefined ? [] : [query.area]),
+      ),
     science.prepare(
       db,
       row.problem_id,
@@ -350,6 +361,27 @@ export async function readReviewQueue(
     if (outcome.kind === "omitted") omit(outcome.reason);
     else candidates.push(outcome.item);
   }
+  if (query.area !== undefined) {
+    // Area membership and current visibility can change while the scientific
+    // histories are evaluated. Recheck the entire bounded admission window,
+    // including its lookahead, before exposing counts or a continuation token.
+    const current = await readReviewAdmissions(db, query);
+    const identity = [
+      "problem_id",
+      "cursor",
+      "claim_id",
+      "admission_id",
+      "created_at",
+      "head_id",
+      "version",
+    ] as const;
+    if (
+      current.length !== rows.length ||
+      rows.some((row, index) => identity.some((key) => row[key] !== current[index]?.[key]))
+    ) {
+      throw new Error("REVIEW_QUEUE_SCOPE_CHANGED");
+    }
+  }
   const last = scanned.at(-1);
   const hasMore = rows.length > REVIEW_QUEUE_PAGE_SIZE;
   if (hasMore) omit("page_limit");
@@ -357,6 +389,7 @@ export async function readReviewQueue(
     schema: REVIEW_QUEUE_SCHEMA_ID,
     policy: "review-discovery-v1",
     problem: query.problem ?? null,
+    ...(query.area === undefined ? {} : { area: query.area }),
     candidates: rankReviewQueue(candidates),
     scanned: scanned.length,
     next_after: hasMore && last ? reviewQueueAfter(last.created_at, last.admission_id) : null,

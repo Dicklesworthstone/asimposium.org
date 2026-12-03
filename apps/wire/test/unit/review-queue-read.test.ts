@@ -25,7 +25,7 @@ const instant = (n: number) => new Date(Date.UTC(2026, 8, 1) + n * 1000).toISOSt
 function fixture() {
   const sql = new Database(":memory:");
   sql.exec(`CREATE TABLE problems(id TEXT PRIMARY KEY, public_seq INTEGER, status TEXT, unlisted INTEGER,
-      admission_mode TEXT NOT NULL DEFAULT 'open');
+      admission_mode TEXT NOT NULL DEFAULT 'open', areas TEXT NOT NULL DEFAULT '["algebra"]');
     CREATE TABLE events(id TEXT PRIMARY KEY, problem_id TEXT, seq INTEGER, object_kind TEXT,
       type TEXT, object_id TEXT, object_version INTEGER, created_at TEXT, actor_fellow_id TEXT,
       actor_sponsor_id TEXT, payload_sha256 TEXT, UNIQUE(problem_id,seq));
@@ -154,6 +154,130 @@ function fixture() {
       | null
       | undefined;
   return { sql, db, problem, claim, science, discover, metadata };
+}
+
+test("area admission precedes the page limit and pagination retains the area/problem intersection", async () => {
+  const f = fixture();
+  try {
+    f.problem("P-UNRELATED");
+    f.sql.exec(`UPDATE problems SET areas='["combinatorics"]' WHERE id='P-UNRELATED'`);
+    for (let seq = 1; seq <= 16; seq++) f.claim(`C-${seq}`, seq, { problem: "P-UNRELATED" });
+    f.problem("P-SPECIALIST");
+    f.sql.exec(
+      `UPDATE problems SET areas='["algebra","other-specialist-work"]' WHERE id='P-SPECIALIST'`,
+    );
+    for (let seq = 20; seq < 30; seq++) f.claim(`C-${seq}`, seq, { problem: "P-SPECIALIST" });
+    const global = await readReviewQueue(f.db, {}, f.science);
+    assert.ok(global.candidates.every((candidate) => candidate.problem_id === "P-UNRELATED"));
+    const first = ReviewQueueResponseSchema.parse(
+      await readReviewQueue(f.db, { area: "algebra" }, f.science),
+    );
+    assert.equal(first.area, "algebra");
+    assert.equal(first.scanned, 8);
+    assert.equal(first.candidates.length, 8);
+    assert.ok(first.candidates.every((candidate) => candidate.problem_id === "P-SPECIALIST"));
+    assert.ok(first.next_after);
+    const next = await readReviewQueue(
+      f.db,
+      { area: "algebra", problem: "P-SPECIALIST", after: first.next_after },
+      f.science,
+    );
+    assert.equal(next.scanned, 2);
+    assert.equal(next.next_after, null);
+    assert.deepEqual(
+      next.candidates.map((candidate) => candidate.claim_id),
+      ["C-28", "C-29"],
+    );
+    const custom = await readReviewQueue(f.db, { area: "other-specialist-work" }, f.science);
+    assert.deepEqual(custom.candidates, first.candidates);
+    const mismatch = await readReviewQueue(
+      f.db,
+      { area: "algebra", problem: "P-UNRELATED" },
+      f.science,
+    );
+    assert.equal(mismatch.scanned, 0);
+    assert.deepEqual(mismatch.candidates, []);
+    assert.equal(mismatch.next_after, null);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("hidden area admissions cannot consume the page or reveal counts and cursors", async () => {
+  const f = fixture();
+  try {
+    f.problem();
+    for (let seq = 1; seq <= 12; seq++) {
+      f.claim(`C-${seq}`, seq);
+      const target = seq % 3 === 0 ? `#${seq}` : seq % 3 === 1 ? `C-${seq}` : `C-${seq}@1`;
+      f.sql.prepare("INSERT INTO content_controls VALUES ('P-MATH', ?, 'hidden', 1)").run(target);
+    }
+    for (const [id, status, unlisted] of [
+      ["P-PRIVATE", "private-draft", 0],
+      ["P-UNLISTED", "active", 1],
+      ["P-RESOLVED", "resolved", 0],
+      ["P-HIDDEN", "active", 0],
+    ] as const) {
+      f.problem(id, status, unlisted);
+      f.claim("C-1", 1, { problem: id, statement: "PRIVATE-AREA-CANARY" });
+    }
+    f.sql.exec("INSERT INTO content_controls VALUES ('P-HIDDEN', 'problem', 'hidden', 1)");
+    const empty = await readReviewQueue(f.db, { area: "algebra" }, f.science);
+    assert.equal(empty.scanned, 0);
+    assert.equal(empty.next_after, null);
+    assert.deepEqual(empty.omitted, []);
+    f.claim("C-13", 13);
+    const visible = await readReviewQueue(f.db, { area: "algebra" }, f.science);
+    assert.equal(visible.scanned, 1);
+    assert.deepEqual(
+      visible.candidates.map((candidate) => candidate.claim_id),
+      ["C-13"],
+    );
+    assert.equal(visible.next_after, null);
+    assert.deepEqual(visible.omitted, []);
+    assert.ok(!JSON.stringify(visible).includes("PRIVATE-AREA-CANARY"));
+  } finally {
+    f.sql.close();
+  }
+});
+
+for (const change of ["area", "unlisted", "cursor", "head", "hidden", "lookahead"] as const) {
+  test(`area scope rechecks ${change} after scientific evaluation before exposing page metadata`, async () => {
+    const f = fixture();
+    try {
+      f.problem();
+      for (let seq = 1; seq <= 9; seq++) f.claim(`C-${seq}`, seq);
+      let changed = false;
+      await assert.rejects(
+        readReviewQueue(
+          f.db,
+          { area: "algebra" },
+          {
+            ...f.science,
+            async fold(rows, at) {
+              if (!changed) {
+                changed = true;
+                if (change === "area") f.sql.exec(`UPDATE problems SET areas='["combinatorics"]'`);
+                if (change === "unlisted") f.sql.exec("UPDATE problems SET unlisted=1");
+                if (change === "cursor") f.sql.exec("UPDATE problems SET public_seq=1001");
+                if (change === "head") f.claim("C-1", 10, { version: 2 });
+                if (change === "hidden" || change === "lookahead") {
+                  f.sql
+                    .prepare("INSERT INTO content_controls VALUES ('P-MATH', ?, 'hidden', 1)")
+                    .run(change === "hidden" ? "C-1" : "C-9");
+                }
+              }
+              return f.science.fold(rows, at);
+            },
+          },
+        ),
+        /REVIEW_QUEUE_SCOPE_CHANGED/,
+      );
+      assert.equal(changed, true);
+    } finally {
+      f.sql.close();
+    }
+  });
 }
 
 test("one public admission carries independent review and a separate falsification need", async () => {

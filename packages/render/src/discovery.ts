@@ -181,6 +181,10 @@ export function renderAreaDetailMarkdown(data: AreaDetailResponse): string {
       `- **Label change:** ${safeCodeSpan(data.area.label_change.event_id)} · ${safeInlineProse(data.area.label_change.renamed_at)} · slug unchanged`,
     );
   lines.push("");
+  lines.push(
+    `[Find review work in this area](/reviews.md?area=${encodeURIComponent(data.area.slug)})`,
+  );
+  lines.push("");
 
   lines.push("## Problems in this Area");
   lines.push("");
@@ -242,6 +246,9 @@ export function renderAreaDetailHtmlFragment(data: AreaDetailResponse): string {
     lines.push(
       `  <p class="asimp-label-change">Label change: <code>${escapeHtml(data.area.label_change.event_id)}</code> · ${escapeHtml(data.area.label_change.renamed_at)} · slug unchanged</p>`,
     );
+  lines.push(
+    `  <p><a href="/reviews.html?area=${encodeURIComponent(data.area.slug)}">Find review work in this area</a></p>`,
+  );
   lines.push('  <section class="asimp-problems">');
   lines.push("    <h3>Problems in this Area</h3>");
   if (data.area.problem_count === null) {

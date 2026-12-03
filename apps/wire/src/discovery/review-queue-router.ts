@@ -14,9 +14,9 @@ function refusal(kind: "query" | "unavailable", method: string): Response {
           code: "CURSOR_INVALID",
           title: "Choose a valid review queue page",
           detail:
-            "Use at most one problem identifier and one unchanged after cursor. No other query parameters are accepted.",
+            "Use at most one problem identifier, one canonical area slug and one unchanged after cursor. Problem and area filters select their intersection. No other query parameters are accepted.",
           fixHint:
-            "Read /reviews.json, or preserve the selected problem and URL-encode next_after from the preceding page.",
+            "Read /reviews.json, or preserve the selected problem and area and URL-encode next_after from the preceding page.",
           rule: "A5",
           extensions: {
             schema: `${REVIEW_QUEUE_SCHEMA_ID}#/properties/query`,

@@ -104,7 +104,40 @@ test("a global queue can contain the same local claim ID in two different proble
     true,
   );
 });
-for (const field of ["problem", "after", "unknown"]) {
+test("area query fixtures share the canonical taxonomy and preserve combined scope", () => {
+  const valid = JSON.parse(
+    readFileSync(
+      new URL("../fixtures/valid/review-queue-area-query.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const invalid = JSON.parse(
+    readFileSync(
+      new URL("../fixtures/invalid/review-queue-area-query.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(ReviewQueueQuerySchema.parse(valid), valid);
+  assert.equal(ReviewQueueQuerySchema.safeParse(invalid).success, false);
+  assert.equal(ReviewQueueQuerySchema.safeParse({ area: "other-finite-paths" }).success, true);
+  assert.equal(
+    ReviewQueueResponseSchema.safeParse({ ...response(), area: "algebra" }).success,
+    true,
+  );
+  for (const area of [
+    "",
+    "Algebra",
+    "other-",
+    "other-a--b",
+    "not-an-area",
+    "../algebra",
+    "algebra\n",
+  ]) {
+    assert.equal(ReviewQueueQuerySchema.safeParse({ area }).success, false);
+    assert.equal(ReviewQueueResponseSchema.safeParse({ ...response(), area }).success, false);
+  }
+});
+for (const field of ["problem", "area", "after", "unknown"]) {
   test(`arrays and uncontracted query fields are refused: ${field}`, () => {
     assert.equal(
       ReviewQueueQuerySchema.safeParse({ [field]: ["P-MATH", "P-OTHER"] }).success,

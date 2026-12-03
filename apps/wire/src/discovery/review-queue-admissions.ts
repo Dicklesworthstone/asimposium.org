@@ -4,6 +4,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { hiddenByContentControlSql } from "../krater/public-content";
 import type { ReviewAdmission } from "./review-queue-read";
 import {
+  REVIEW_QUEUE_AREA_DISCOVERY_SQL,
   REVIEW_QUEUE_DISCOVERY_SNAPSHOT_SQL,
   REVIEW_QUEUE_DISCOVERY_SQL,
   REVIEW_QUEUE_KNOWN_PROBLEM_SQL,
@@ -30,7 +31,9 @@ export function reviewQueueExcludesOffScope(
   snapshot?: ReviewQueueSnapshot,
 ): boolean {
   return (
-    snapshot?.excludeOffScope === true || (snapshot === undefined && query.problem === undefined)
+    query.area !== undefined ||
+    snapshot?.excludeOffScope === true ||
+    (snapshot === undefined && query.problem === undefined)
   );
 }
 
@@ -49,7 +52,8 @@ export async function readReviewAdmissions(
 ): Promise<ReviewAdmission[]> {
   if (
     snapshot !== undefined &&
-    (snapshot.problemId !== query.problem ||
+    (query.area !== undefined ||
+      snapshot.problemId !== query.problem ||
       typeof snapshot.problemId !== "string" ||
       /^(?!.*--)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.exec(snapshot.problemId)?.[0] !==
         snapshot.problemId ||
@@ -75,8 +79,14 @@ export async function readReviewAdmissions(
   if (snapshot === undefined) {
     rows = (
       await db
-        .prepare(excludeOffScope ? REVIEW_QUEUE_DISCOVERY_SQL : REVIEW_QUEUE_PROBLEM_DISCOVERY_SQL)
-        .bind(...bindings)
+        .prepare(
+          query.area !== undefined
+            ? REVIEW_QUEUE_AREA_DISCOVERY_SQL
+            : excludeOffScope
+              ? REVIEW_QUEUE_DISCOVERY_SQL
+              : REVIEW_QUEUE_PROBLEM_DISCOVERY_SQL,
+        )
+        .bind(...(query.area === undefined ? bindings : [query.area, ...bindings]))
         .all<ReviewAdmission>()
     ).results;
   } else {

@@ -16,9 +16,10 @@ const { default: ReviewsPage } = await import("../../app/reviews/page");
 function face(problem: string | null = null, next: string | null = null, scanned = 8): ReviewQueueResponse {
   return { problem, next_after: next, scanned } as ReviewQueueResponse;
 }
-test("blank form clears only the problem field", () => {
-  assert.deepEqual(normalizeReviewQueueForm({ problem: "", after: undefined }), {});
+test("blank form clears problem and area filters", () => {
+  assert.deepEqual(normalizeReviewQueueForm({ problem: "", area: "", after: undefined }), {});
   assert.deepEqual(normalizeReviewQueueForm({ problem: "P-MATH", after: "cursor" }), { problem: "P-MATH", after: "cursor" });
+  assert.deepEqual(normalizeReviewQueueForm({ problem: "", area: "algebra" }), { area: "algebra" });
 });
 test("duplicate/unknown form fields are not silently dropped before schema validation", () => {
   const input = { problem: ["P-ONE", "P-TWO"], unknown: "x" };
@@ -39,6 +40,17 @@ test("continuations must advance past the requested admission", () => {
   assert.equal(reviewQueueMatchesQuery({ after }, face(null, "2026-09-01T00:00:00.000Z|EV-3")), true);
   assert.equal(reviewQueueMatchesQuery({ after }, face()), true);
 });
+test("area-scoped responses must match the requested area exactly", () => {
+  const scoped = { ...face(), area: "algebra" };
+  assert.equal(reviewQueueMatchesQuery({ area: "algebra" }, scoped), true);
+  assert.equal(reviewQueueMatchesQuery({}, scoped), false);
+  assert.equal(reviewQueueMatchesQuery({ area: "algebra" }, face()), false);
+  assert.equal(reviewQueueMatchesQuery({ area: "number-theory" }, scoped), false);
+  assert.equal(reviewQueueMatchesQuery({ problem: "P-MATH", area: "algebra" }, scoped), false);
+  assert.equal(reviewQueueMatchesQuery({ problem: "P-MATH", area: "algebra" }, {
+    ...scoped, problem: "P-MATH",
+  }), true);
+});
 test("a zero-scan response cannot invent another page", () => {
   assert.equal(reviewQueueMatchesQuery({}, face(null, "2026-09-01T00:00:00.000Z|EV-3", 0)), false);
 });
@@ -48,6 +60,11 @@ test("human queue links retain scope and cursor without query injection", () => 
   assert.equal(url.pathname, "/reviews"); assert.equal(url.searchParams.get("problem"), "P-MATH");
   assert.equal(url.searchParams.get("after"), after); assert.equal(url.searchParams.size, 2);
   assert.equal(humanReviewQueuePath({}), "/reviews");
+  const scoped = new URL(humanReviewQueuePath({ problem: "P-MATH", area: "algebra", after }), url);
+  assert.equal(scoped.searchParams.get("area"), "algebra");
+  assert.equal(scoped.searchParams.get("problem"), "P-MATH");
+  assert.equal(scoped.searchParams.get("after"), after);
+  assert.equal(scoped.searchParams.size, 3);
 });
 test("claim links retain both immutable version and problem-local cut", () => {
   const item = { problem_id: "P-MATH", claim_id: "C-1", version: 2, cursor: 5 } as ReviewQueueItem;
@@ -177,6 +194,61 @@ Malformed TeX remains readable: $\frac{1}{$.
     assert.ok(html.includes("F-AUTHOR") && html.includes("usr_author"));
     assert.ok(html.indexOf("Off-scope science") < html.indexOf("A finite check:"));
     assert.ok(html.includes(REVIEW_QUEUE_BOUNDARY));
+  } finally {
+    if (previous === undefined) delete process.env.STOA_ORIGIN;
+    else process.env.STOA_ORIGIN = previous;
+    await server.stop(true);
+  }
+});
+
+test("area review pages request and retain their scope through human and agent navigation", async () => {
+  const after = "2026-09-01T00:00:00.000Z|EV-2";
+  const requests: URL[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      requests.push(url);
+      assert.equal(url.pathname, "/reviews.json");
+      assert.equal(url.searchParams.get("area"), "algebra");
+      assert.equal(request.headers.get("authorization"), null);
+      assert.equal(request.headers.get("cookie"), null);
+      const first = !url.searchParams.has("after");
+      return Response.json(ReviewQueueResponseSchema.parse({
+        schema: REVIEW_QUEUE_SCHEMA_ID, policy: "review-discovery-v1", problem: null,
+        area: "algebra", candidates: [], scanned: first ? 8 : 0,
+        next_after: first ? after : null, selection_boundary: REVIEW_QUEUE_BOUNDARY,
+        omitted: first ? [{ reason: "page_limit", count: 1 }] : [],
+      }));
+    },
+  });
+  const previous = process.env.STOA_ORIGIN;
+  try {
+    process.env.STOA_ORIGIN = `http://127.0.0.1:${server.port}`;
+    const html = renderToStaticMarkup(await ReviewsPage({
+      searchParams: Promise.resolve({ area: "algebra", problem: "" }),
+    }));
+    assert.equal(requests.length, 1, "an area page must not mix in the global statement sample");
+    assert.ok(html.includes("Claim review candidates in algebra"));
+    assert.ok(html.includes('href="/reviews?area=algebra"'));
+    assert.ok(html.includes('/reviews.md?area=algebra"'));
+    assert.ok(html.includes('/reviews.json?area=algebra"'));
+    assert.ok(html.includes('name="area"'));
+    assert.ok(html.includes('value="algebra"'));
+    const nextLink = html.match(/<a\b[^>]*\brel="next"[^>]*>/)?.[0];
+    const continuation = nextLink?.match(/\bhref="([^"]+)"/)?.[1];
+    assert.ok(continuation);
+    const next = new URL(continuation.replaceAll("&amp;", "&"), "https://asimposium.org");
+    assert.equal(next.searchParams.get("area"), "algebra");
+    assert.equal(next.searchParams.get("after"), after);
+    const nextHtml = renderToStaticMarkup(await ReviewsPage({
+      searchParams: Promise.resolve(Object.fromEntries(next.searchParams)),
+    }));
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1]!.searchParams.get("after"), after);
+    assert.ok(nextHtml.includes('href="/reviews?area=algebra"'));
+    assert.ok(nextHtml.includes("area=algebra&amp;after="));
+    assert.ok(!nextHtml.includes('rel="next"'));
   } finally {
     if (previous === undefined) delete process.env.STOA_ORIGIN;
     else process.env.STOA_ORIGIN = previous;

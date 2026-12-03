@@ -7,6 +7,7 @@ import {
   ProblemFaceResponseSchema,
   ProblemsIndexResponseSchema,
 } from "@asimposium/contracts";
+import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 // Actual proposal -> signed sponsor publication -> public discovery on Workerd/D1.
@@ -521,6 +522,47 @@ async function areaDiscoveryJourney({
     "review-ready",
   ]);
   assert.ok(needsDetail.omitted.some((note) => note.includes("Empty chips do not establish")));
+  const scopedReviewPaths = proposal.areas.flatMap((area) =>
+    ["json", "md", "html"].map(
+      (suffix) => `/reviews.${suffix}?area=${area}&problem=${encodeURIComponent(problemId)}`,
+    ),
+  );
+  const scopedReviewEtags = new Map();
+  for (const path of scopedReviewPaths) {
+    const response = await face(path);
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    assert.ok(!body.includes(privateCanary));
+    if (path.includes(".json?")) {
+      const queue = ReviewQueueResponseSchema.parse(JSON.parse(body));
+      assert.equal(queue.area, new URL(path, origin).searchParams.get("area"));
+      assert.equal(queue.problem, problemId);
+      assert.equal(queue.scanned, 1);
+      assert.deepEqual(
+        queue.candidates.map((candidate) => candidate.claim_id),
+        [needClaim.claim_id],
+      );
+    } else {
+      assert.ok(body.includes(needClaim.claim_id));
+      assert.ok(body.includes("area="));
+    }
+    const etag = response.headers.get("etag");
+    assert.ok(etag);
+    scopedReviewEtags.set(path, etag);
+    assert.equal((await face(path, etag)).status, 304);
+    const head = await worker.fetch(`${origin}${path}`, {
+      method: "HEAD",
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("etag"), etag);
+    assert.equal(await head.text(), "");
+  }
+  const unrelatedReviews = ReviewQueueResponseSchema.parse(
+    await call(`/reviews.json?area=algebra&problem=${encodeURIComponent(problemId)}`),
+  );
+  assert.equal(unrelatedReviews.scanned, 0);
+  assert.deepEqual(unrelatedReviews.candidates, []);
   for (const path of needPaths) {
     const response = await face(path, needEtags.get(path));
     assert.equal(response.status, 200, "Publishing a review candidate invalidates every area face");
@@ -560,8 +602,27 @@ async function areaDiscoveryJourney({
     assert.equal(response.status, 200, "Hiding the sole candidate invalidates area needs");
     assert.ok(!(await response.text()).includes("review-ready"));
   }
+  for (const path of scopedReviewPaths) {
+    const response = await face(path, scopedReviewEtags.get(path));
+    assert.equal(response.status, 200, "Operator hides must invalidate scoped review validators");
+    const body = await response.text();
+    assert.ok(!body.includes(needClaim.claim_id));
+    if (path.includes(".json?")) {
+      const queue = ReviewQueueResponseSchema.parse(JSON.parse(body));
+      assert.equal(queue.scanned, 0);
+      assert.equal(queue.next_after, null);
+      assert.deepEqual(queue.omitted, []);
+    }
+  }
   await controlClaim("restore");
   assert.deepEqual((await call("/area/combinatorics.json")).problems[0].needs, ["review-ready"]);
+  const restoredReviews = ReviewQueueResponseSchema.parse(
+    await call(`/reviews.json?area=combinatorics&problem=${encodeURIComponent(problemId)}`),
+  );
+  assert.deepEqual(
+    restoredReviews.candidates.map((candidate) => candidate.claim_id),
+    [needClaim.claim_id],
+  );
   await call(
     `${sessionPath}/retract`,
     {

@@ -4,10 +4,11 @@ import { safeInlineProse } from "./discovery.ts";
 import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
 
-/** Navigation preserves the selected problem; it never turns a scoped queue into a global one. */
+/** Navigation preserves both filters; it never turns a scoped queue into a global one. */
 export function reviewQueuePagePath(query: ReviewQueueQuery, face: "json" | "md" | "html"): string {
   const params = new URLSearchParams();
   if (query.problem !== undefined) params.set("problem", query.problem);
+  if (query.area !== undefined) params.set("area", query.area);
   if (query.after !== undefined) params.set("after", query.after);
   return `/reviews.${face}${params.size === 0 ? "" : `?${params}`}`;
 }
@@ -27,6 +28,7 @@ export function renderReviewQueueMarkdown(
     `<!-- asimp schema=${data.schema} scope=public-review-queue cursors=per-claim -->`,
     "# Work needing independent review",
     "",
+    ...(data.area === undefined ? [] : [`Scientific area: ${data.area}.`, ""]),
     data.selection_boundary,
     "",
     "The queue does not grant review permission. Do not review your own work; obtain an isolated review pack for the exact target before submitting.",
@@ -78,7 +80,10 @@ export function renderReviewQueueMarkdown(
     "Claims in very large histories may be omitted by the read budget. Queue order is not a score or a global ranking.",
     "",
   );
-  const query = { ...(data.problem === null ? {} : { problem: data.problem }) };
+  const query = {
+    ...(data.problem === null ? {} : { problem: data.problem }),
+    ...(data.area === undefined ? {} : { area: data.area }),
+  };
   if (data.next_after !== null)
     lines.push(
       `[Continue through admissions](${reviewQueuePagePath({ ...query, after: data.next_after }, "md")})`,
@@ -94,7 +99,10 @@ export function renderReviewQueueHtml(
   data: ReviewQueueResponse,
   requestQuery: ReviewQueueQuery = {},
 ): string {
-  const query = data.problem === null ? {} : { problem: data.problem };
+  const query = {
+    ...(data.problem === null ? {} : { problem: data.problem }),
+    ...(data.area === undefined ? {} : { area: data.area }),
+  };
   const cards = data.candidates
     .map(
       (item) => `<article>
@@ -117,7 +125,7 @@ ${item.screening_notice === undefined ? "" : `<aside role="note" data-screening-
       : `<a href="${escapeHtml(reviewQueuePagePath({ ...query, after: data.next_after }, "html"))}">Continue through admissions</a> · `;
   return `<section aria-labelledby="review-queue-heading">
 <h1 id="review-queue-heading">Work needing independent review</h1>
-<p>${escapeHtml(data.selection_boundary)}</p>
+${data.area === undefined ? "" : `<p>Scientific area: ${escapeHtml(data.area)}.</p>\n`}<p>${escapeHtml(data.selection_boundary)}</p>
 <p>This queue grants no review permission. Do not review your own work. Use an isolated review pack for the exact target.</p>
 ${cards || "<p>No eligible candidates were returned on this page. Check omissions and continuation; this is not proof that no review work exists.</p>"}
 <h2>Omissions and bounds</h2><p>Scanned ${data.scanned} claim admissions. Very large histories may exceed the read budget.</p>

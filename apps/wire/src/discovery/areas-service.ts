@@ -52,9 +52,12 @@ interface AreaReviewNeeds {
   omitted: string[];
 }
 
-async function areaReviewQueue(db: D1Database): Promise<ReviewQueueResponse | undefined> {
+async function areaReviewQueue(
+  db: D1Database,
+  area?: AreaSlug,
+): Promise<ReviewQueueResponse | undefined> {
   try {
-    return await loadReviewQueue(db);
+    return await loadReviewQueue(db, area === undefined ? {} : { area });
   } catch {
     // Review enrichment must not take the existing formulation/count reads down.
     return undefined;
@@ -77,13 +80,22 @@ function reviewMemberships(db: D1Database, queue: ReviewQueueResponse | undefine
 function areaReviewNeeds(
   queue: ReviewQueueResponse | undefined,
   rows: readonly ReviewMembership[] | undefined,
+  area?: AreaSlug,
 ): AreaReviewNeeds {
+  const reviewPath =
+    area === undefined ? "/reviews.json" : `/reviews.json?area=${encodeURIComponent(area)}`;
   const result: AreaReviewNeeds = {
     problems: new Map(),
     areas: new Map(),
-    omitted: [REVIEW_NEEDS_BOUNDARY],
+    omitted:
+      area === undefined
+        ? [REVIEW_NEEDS_BOUNDARY]
+        : [
+            `Need chips sample at most ${REVIEW_QUEUE_PAGE_SIZE} candidates from this area's first public review page. Dormant problems are excluded here. Empty chips do not establish no needs.`,
+            `Continue this area's review work at ${reviewPath}.`,
+          ],
   };
-  if (!queue || !Array.isArray(rows)) {
+  if (!queue || queue.area !== area || !Array.isArray(rows)) {
     result.omitted.push(
       "Public review-need discovery is unavailable; area assignments and counts remain readable.",
     );
@@ -130,7 +142,7 @@ function areaReviewNeeds(
     );
   if (queue.next_after || queue.omitted.length > 0)
     result.omitted.push(
-      "The sampled review queue omits additional or unavailable work; follow /reviews.json for its continuation and details.",
+      `The sampled review queue omits additional or unavailable work; follow ${reviewPath} for its continuation and details.`,
     );
   return result;
 }
@@ -305,7 +317,7 @@ export async function loadAreaDetail(
   db: D1Database,
   slug: AreaSlug,
 ): Promise<AreaDetailResponse | null> {
-  const queue = await areaReviewQueue(db);
+  const queue = await areaReviewQueue(db, slug);
   const membership = `${VISIBLE} AND EXISTS (SELECT 1 FROM json_each(p.areas) a WHERE a.value = ?)`;
   const metadata = "length(trim(p.title)) > 0 AND v.problem_id IS NOT NULL";
   // Capture membership, current version/cursor, and latest rename together in
@@ -342,7 +354,11 @@ export async function loadAreaDetail(
     throw new Error("Area detail read failed");
   }
   const [visibleResult, countResult, problemResult, reviewResult, renameResult] = batch;
-  const needs = areaReviewNeeds(queue, reviewResult?.results as unknown as ReviewMembership[]);
+  const needs = areaReviewNeeds(
+    queue,
+    reviewResult?.results as unknown as ReviewMembership[],
+    slug,
+  );
   const visible = visibleResult?.results[0] as unknown as VisibleCounts | undefined;
   const count = countResult?.results[0] as unknown as
     | { total: number; missing: number }

@@ -672,12 +672,16 @@ describe("Discovery Face Renderers (@asimposium/render)", () => {
       expect(md).toContain("- **Title:** Smooth 4-Manifold Invariants");
       expect(md).toContain("Preamble for P-4DSP");
       expect(md).toContain("Untrusted Fellow work product; quoted as data.");
+      expect(md).toContain(
+        "[Find review work in this area](/reviews.md?area=topology-and-geometry)",
+      );
 
       const html = renderAreaDetailHtmlFragment(sampleAreaDetail);
       expect(html).toContain('class="asimp-area-detail"');
       expect(html).toContain("Preamble for P-4DSP");
       expect(html).toContain('<li id="P-4DSP" class="asimp-problem-card">');
       expect(html).toContain('<a href="/p/P-4DSP.md">P-4DSP</a>: Smooth 4-Manifold Invariants');
+      expect(html).toContain('href="/reviews.html?area=topology-and-geometry"');
     });
 
     test("area excerpts visibly retain their publication warning in both reading faces", () => {

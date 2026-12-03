@@ -7,7 +7,12 @@ export const REVIEW_QUEUE_MAX_DEPENDENTS = 32;
 
 /** The scope CTE changes only the captured cut. Both entry points use the
  * identical admission/head/count query and the same scientific evaluator. */
-function discoverySql(scope: string, knownProblem = false, excludeOffScope = false): string {
+function discoverySql(
+  scope: string,
+  knownProblem = false,
+  excludeOffScope = false,
+  areaScoped = false,
+): string {
   return `
 WITH review_scope AS (${scope})
   SELECT p.id AS problem_id, p.cursor,
@@ -30,6 +35,13 @@ WITH review_scope AS (${scope})
     }
     AND p.status NOT IN ('private-draft', 'resolved', 'retired', 'archived')
     AND p.admission_mode <> 'archived-read-only'
+    ${
+      areaScoped
+        ? `AND EXISTS (SELECT 1 FROM json_each(p.areas) area WHERE area.value = ?)
+      AND NOT ${eventContentHiddenSql("h")}
+      AND NOT ${eventContentHiddenSql("a")}`
+        : ""
+    }
     AND (? IS NULL OR p.id = ?)
     AND (a.created_at > ? OR (a.created_at = ? AND a.id > ?))
   ORDER BY a.created_at ASC, a.id ASC LIMIT ?`;
@@ -42,6 +54,15 @@ export const REVIEW_QUEUE_DISCOVERY_SQL = discoverySql(
 );
 export const REVIEW_QUEUE_PROBLEM_DISCOVERY_SQL = discoverySql(
   "SELECT p.*, p.public_seq AS cursor FROM problems p",
+);
+/** Area membership narrows admission before the page budget, so unrelated
+ * problems cannot exhaust a specialist's sample. It always retains global
+ * discovery visibility even when a problem filter is also supplied. */
+export const REVIEW_QUEUE_AREA_DISCOVERY_SQL = discoverySql(
+  "SELECT p.*, p.public_seq AS cursor FROM problems p",
+  false,
+  true,
+  true,
 );
 
 /** Internal, problem-scoped pack/next reads. No public query field can select
@@ -57,7 +78,7 @@ export const REVIEW_QUEUE_KNOWN_PROBLEM_SQL = discoverySql(SNAPSHOT_SCOPE, true)
 /** Body and dependency metadata are read in the same D1 batch as the shared
  * scientific fold. Present-day visibility/redaction wins over captured cursors.
  * Dependency edges are declarations, not proof of the implied mathematics. */
-function metadataSql(knownProblem = false, excludeOffScope = false): string {
+function metadataSql(knownProblem = false, excludeOffScope = false, areaScoped = false): string {
   return `
 SELECT p.id AS problem_id, h.id AS event_id, h.object_id AS claim_id,
   h.object_version AS version, h.seq, h.payload_sha256,
@@ -123,8 +144,11 @@ WHERE p.id = ? AND ${knownProblem ? "p.unlisted IN (0, 1)" : "p.unlisted = 0"}
   -- withhold retained bytes, including when a broader object was restored.
   AND NOT ${eventContentHiddenSql("h")}
   AND NOT ${eventContentHiddenSql("a")}
+  ${areaScoped ? "AND EXISTS (SELECT 1 FROM json_each(p.areas) area WHERE area.value = ?)" : ""}
 LIMIT 1`;
 }
 export const REVIEW_QUEUE_METADATA_SQL = metadataSql();
 export const REVIEW_QUEUE_DISCOVERY_METADATA_SQL = metadataSql(false, true);
 export const REVIEW_QUEUE_KNOWN_PROBLEM_METADATA_SQL = metadataSql(true);
+/** A reclassification after admission withholds the old area's card. */
+export const REVIEW_QUEUE_AREA_METADATA_SQL = metadataSql(false, true, true);

@@ -99,3 +99,27 @@ test("an excluded page remains traversable and never claims the queue is globall
   assert.ok(md.includes("Continue through admissions"));
   assert.ok(md.includes("does not establish that no review work exists"));
 });
+
+test("area filters survive every edition, continuation and restart link", () => {
+  const data = { ...fixture(), area: "algebra" };
+  const after = "2026-08-31T00:00:00.000Z|EV-1";
+  for (const format of ["json", "md", "html"] as const) {
+    const path = reviewQueuePagePath({ problem: "P-MATH", area: data.area, after }, format);
+    const url = new URL(path, "https://a.asimposium.org");
+    assert.equal(url.searchParams.get("area"), "algebra");
+    assert.equal(url.searchParams.get("problem"), "P-MATH");
+    assert.equal(url.searchParams.get("after"), after);
+  }
+  const md = renderReviewQueueMarkdown(data, { after });
+  const html = renderReviewQueueHtml(data, { after });
+  for (const rendered of [md, html]) {
+    assert.ok(rendered.includes("Scientific area: algebra"));
+    const links = rendered.match(/\/reviews\.(?:md|html|json)\?[^\s")]+/g) ?? [];
+    assert.equal(links.length, 3);
+    for (const path of links) {
+      const url = new URL(path.replaceAll("&amp;", "&"), "https://a.asimposium.org");
+      assert.equal(url.searchParams.get("area"), "algebra");
+      assert.equal(url.searchParams.get("problem"), "P-MATH");
+    }
+  }
+});

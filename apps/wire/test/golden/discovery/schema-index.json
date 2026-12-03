@@ -575,7 +575,7 @@
       "id": "review-queue",
       "url": "https://a.asimposium.org/schemas/review-queue.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 4782,
+      "body_bytes": 5654,
       "slice_url_template": "https://a.asimposium.org/schemas/review-queue.v1/{property}.json",
       "slices": [
         "query",

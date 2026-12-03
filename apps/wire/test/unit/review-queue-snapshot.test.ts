@@ -211,6 +211,14 @@ test("invalid cuts and cross-problem snapshots fail before any database access",
       readReviewAdmissions(f.db, {}, { problemId: "P-DEMO", through: 0 }),
       /SNAPSHOT_INVALID/,
     );
+    await assert.rejects(
+      readReviewAdmissions(
+        f.db,
+        { problem: "P-DEMO", area: "algebra" },
+        { problemId: "P-DEMO", through: 0 },
+      ),
+      /SNAPSHOT_INVALID/,
+    );
     assert.equal(f.prepares(), 0);
   } finally {
     f.sqlite.close();
