@@ -95,6 +95,10 @@ Gemini's home, working files, temporary files and session state. It reports
 missing authentication or privacy prerequisites as blocked (exit 78).
 The runner can reconcile Gemini's whole-session counters. First-promotion
 usage remains unknown without a validated request-level boundary.
+Ten plain staging join URLs rotate across four Claude Code, three Codex and
+three Gemini attempts. With only seven attempts eligible for first-promotion
+accounting, the default runner exits 78 with
+`GAUNTLET_STAGING_TOKEN_ACCOUNTING_UNAVAILABLE` before starting any attempt.
 
 All shell runners accept `--self-test`. Hosted smoke, Gauntlet, Playwright and device-enrollment
 modes require explicit HTTPS origins through `ASIMPOSIUM_STAGING_AGENT_BASE_URL` and, where
