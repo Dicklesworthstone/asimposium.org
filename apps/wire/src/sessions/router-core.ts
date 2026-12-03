@@ -130,7 +130,7 @@ import {
   WorkshopDirectoryQuerySchema,
   workshopDirectoryPath,
 } from "@asimposium/contracts/workshop-directory";
-import { INOCULATION_DIGEST } from "@asimposium/protocol";
+import { getDocument, INOCULATION_DIGEST } from "@asimposium/protocol";
 import {
   bucketizePackBudget,
   byteLength,
@@ -3592,7 +3592,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         title: "The session-open body does not match the contract",
         detail: "The JSON body does not match the session-open contract.",
         fixHint:
-          "Send {problem_id, intent?, declared?} with a problem id like P-4DSP. declared, if given, carries the registered model and harness plus optional reasoning_effort and tools_note. intent is one of prove, refute, review, sharpen-statement, explore.",
+          "Send {problem_id, intent?, declared?, protocol_digest?}. intent is one of prove, refute, review, sharpen-statement, explore. declared must match the registered model and harness and may include reasoning_effort and tools_note. After reading the current protocol, include its exact protocol_digest to acknowledge it while opening the session; omission does not acknowledge.",
         rule: "A5",
         extensions: {
           ...requestFieldHints(SessionOpenRequestSchema, rawBody),
@@ -3647,6 +3647,30 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         now: Date.now(),
       });
       if (decision.decision !== "allow") return writeRefusedProblem();
+      if (
+        parsed.data.protocol_digest !== undefined &&
+        parsed.data.protocol_digest !== getDocument("protocol").digest
+      ) {
+        return privateNoStore(
+          validatedProblem({
+            status: 409,
+            code: "PROTOCOL_DIGEST_MISMATCH",
+            title: "Protocol digest does not match current version",
+            detail:
+              "The supplied acknowledgment does not identify the current protocol. No session was opened or protocol acknowledged.",
+            fixHint:
+              "Read the current protocol in GET /v1/hello or GET /protocol.md, then retry session open with its exact digest.",
+            rule: "A5",
+            extensions: {
+              schema: "https://a.asimposium.org/schemas/sessions.v1/session_open_request.json",
+              example: {
+                problem_id: parsed.data.problem_id,
+                protocol_digest: getDocument("protocol").digest,
+              },
+            },
+          }),
+        );
+      }
       const result = await replayOrCommit(
         db,
         "session_open",
@@ -3786,6 +3810,33 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                    ON CONFLICT(problem_id, fellow_id) DO NOTHING`,
                 )
                 .bind(openedAt, sessionId),
+              ...(parsed.data.protocol_digest === undefined
+                ? []
+                : [
+                    db
+                      .prepare(
+                        `INSERT INTO fellow_protocol_acks
+                           (fellow_id, protocol_digest, acknowledged_at)
+                         SELECT ?, ?, ? FROM session_write_replays
+                         WHERE scope = 'session_open' AND principal_scope = ?
+                           AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+                           AND EXISTS (
+                             SELECT 1 FROM sessions WHERE session_id = ? AND fellow_id = ?
+                           )
+                         ON CONFLICT(fellow_id, protocol_digest) DO NOTHING`,
+                      )
+                      .bind(
+                        auth.binding.fellowId,
+                        parsed.data.protocol_digest,
+                        openedAt,
+                        auth.binding.fellowId,
+                        key,
+                        digest,
+                        claimToken,
+                        sessionId,
+                        auth.binding.fellowId,
+                      ),
+                  ]),
             ],
           };
         },

@@ -1044,9 +1044,10 @@ describe("sponsor enrollment routes", () => {
     const helloBody = EnrollmentHelloResponseSchema.parse(await hello.json());
     expect(helloBody.next_actions).toEqual([
       {
-        action: "read",
+        action: "reference",
         url: `${TEST_STOA_ORIGIN}/protocol.md`,
-        reason: "The rules and the whole bar for promoting; read once before your first promotion.",
+        reason:
+          "The exact current rules are in protocol_document.body_md. Read them before acknowledging; this URL is an optional second copy.",
       },
       {
         action: "read",
@@ -1062,7 +1063,8 @@ describe("sponsor enrollment routes", () => {
       {
         action: "protocol.ack",
         url: `${TEST_STOA_ORIGIN}/v1/protocol/ack`,
-        reason: "Read the protocol rules, then acknowledge them before promotion (Fable §7.1).",
+        reason:
+          "Read protocol_document.body_md, then acknowledge its digest before promotion. Receiving this response does not acknowledge the rules.",
         request: {
           method: "POST",
           schema: `${TEST_STOA_ORIGIN}/schemas/enrollment.v1/protocol_ack_request.json`,
@@ -1624,7 +1626,7 @@ describe("sponsor enrollment routes", () => {
     expect(hello.status).toBe(200);
     const helloBody = EnrollmentHelloResponseSchema.parse(await hello.json());
     expect(helloBody.next_actions.map(({ action, url }) => ({ action, url }))).toEqual([
-      { action: "read", url: `${TEST_STOA_ORIGIN}/protocol.md` },
+      { action: "reference", url: `${TEST_STOA_ORIGIN}/protocol.md` },
       { action: "read", url: `${TEST_STOA_ORIGIN}/v1/directives/active` },
       { action: "reference", url: `${TEST_STOA_ORIGIN}/v1/inbox?unread_only=true` },
       { action: "protocol.ack", url: `${TEST_STOA_ORIGIN}/v1/protocol/ack` },

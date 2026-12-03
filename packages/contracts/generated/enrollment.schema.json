@@ -3052,6 +3052,33 @@
         "protocol_acknowledged": {
           "type": "boolean"
         },
+        "protocol_document": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "body_md": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32768
+            }
+          },
+          "required": [
+            "version",
+            "digest",
+            "body_md"
+          ],
+          "additionalProperties": false
+        },
         "next_actions": {
           "maxItems": 8,
           "type": "array",

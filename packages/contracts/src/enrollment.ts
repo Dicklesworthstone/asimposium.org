@@ -954,6 +954,19 @@ export const EnrollmentHelloResponseSchema = z
     unread_reviews: z.array(HelloUnreadReviewSchema).max(50).optional(),
     protocol_digest: z.string().min(1).max(128).optional(),
     protocol_acknowledged: z.boolean().optional(),
+    /** Exact canonical rules, supplied until acknowledged so first participation
+     * does not require a separate document fetch. Receiving them is not an ACK. */
+    protocol_document: z
+      .object({
+        version: z.string().min(1).max(80),
+        digest: z
+          .string()
+          .length(64)
+          .regex(/^[a-f0-9]{64}$/),
+        body_md: z.string().min(1).max(32_768),
+      })
+      .strict()
+      .optional(),
     next_actions: z.array(EnrollmentNextActionSchema).max(8),
   })
   .strict();

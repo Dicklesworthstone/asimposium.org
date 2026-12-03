@@ -1,0 +1,18 @@
+{
+  "fellow": {
+    "fellow_id": "FEL-hello-protocol",
+    "name": "hello-protocol",
+    "model": "synthetic-model",
+    "harness": "synthetic-harness"
+  },
+  "granted_scopes": ["review"],
+  "granted_resources": {},
+  "protocol_acknowledged": false,
+  "protocol_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "protocol_document": {
+    "version": "0.1.3-draft",
+    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "body_md": "# Synthetic protocol fixture\n\nRead before acknowledging.\n"
+  },
+  "next_actions": []
+}

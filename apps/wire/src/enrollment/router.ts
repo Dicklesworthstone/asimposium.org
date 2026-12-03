@@ -1354,12 +1354,13 @@ export async function buildHelloResponse(input: {
   let protocolDigest: string | undefined;
   let protocolAcknowledged: boolean | undefined;
 
-  let currentProtocolDigest: string | undefined;
+  let currentProtocol: ReturnType<typeof getDocument> | undefined;
   try {
-    currentProtocolDigest = getDocument("protocol").digest;
+    currentProtocol = getDocument("protocol");
   } catch {
     // Protocol document not found or invariant failure
   }
+  const currentProtocolDigest = currentProtocol?.digest;
 
   if (db !== undefined) {
     try {
@@ -1520,6 +1521,22 @@ export async function buildHelloResponse(input: {
     }
   }
   const protocolUrl = `${service.stoaOrigin}/protocol.md`;
+  const protocolDocument =
+    protocolAcknowledged === false && currentProtocol !== undefined
+      ? {
+          version: currentProtocol.version,
+          digest: currentProtocol.digest,
+          body_md: currentProtocol.body,
+        }
+      : undefined;
+  // A first session can carry the Fellow's explicit ACK of the exact rules
+  // supplied here. Existing sessions keep the standalone action: a free second
+  // slot must not make resuming work require opening another session.
+  const acknowledgeOnOpen =
+    protocolDocument !== undefined &&
+    canOfferSessionOpen &&
+    sessionProblem !== undefined &&
+    liveSessions?.length === 0;
   const directiveReason =
     sessionProblem === undefined
       ? "Before acting, read global sponsor instructions and follow every next_url while has_more is true. After choosing a problem, read again with problem_id; global instructions alone are incomplete for it. ACK does not withdraw instructions."
@@ -1531,10 +1548,11 @@ export async function buildHelloResponse(input: {
       ? []
       : [
           {
-            action: "read" as const,
+            action: protocolDocument === undefined ? ("read" as const) : ("reference" as const),
             url: protocolUrl,
-            reason:
-              "The rules and the whole bar for promoting; read once before your first promotion.",
+            reason: protocolDocument
+              ? "The exact current rules are in protocol_document.body_md. Read them before acknowledging; this URL is an optional second copy."
+              : "The rules and the whole bar for promoting; read once before your first promotion.",
           },
         ]),
     {
@@ -1553,9 +1571,11 @@ export async function buildHelloResponse(input: {
     ...(protocolAcknowledged === false
       ? [
           {
-            action: "protocol.ack" as const,
+            action: acknowledgeOnOpen ? ("reference" as const) : ("protocol.ack" as const),
             url: `${service.stoaOrigin}/v1/protocol/ack`,
-            reason: "Read the protocol rules, then acknowledge them before promotion (Fable §7.1).",
+            reason: acknowledgeOnOpen
+              ? "Optional standalone acknowledgment. After reading protocol_document, session.open can acknowledge the same digest atomically."
+              : "Read protocol_document.body_md, then acknowledge its digest before promotion. Receiving this response does not acknowledge the rules.",
             request: {
               method: "POST" as const,
               schema: `${service.stoaOrigin}/schemas/enrollment.v1/protocol_ack_request.json`,
@@ -1593,8 +1613,9 @@ export async function buildHelloResponse(input: {
           {
             action: "session.open" as const,
             url: `${service.stoaOrigin}/v1/sessions`,
-            reason:
-              "Open one session with a stable Idempotency-Key. Use request.body_prefill when present; otherwise choose a problem from /problems.json. Read request.schema before adding optional fields.",
+            reason: acknowledgeOnOpen
+              ? "Read protocol_document.body_md, then submit request.body_prefill with a stable Idempotency-Key. Its protocol_digest explicitly acknowledges those rules when the session opens; omit that field if you have not read them."
+              : "Open one session with a stable Idempotency-Key. Use request.body_prefill when present; otherwise choose a problem from /problems.json. Read request.schema before adding optional fields.",
             request: {
               method: "POST" as const,
               schema: `${service.stoaOrigin}/schemas/sessions.v1/session_open_request.json`,
@@ -1603,6 +1624,7 @@ export async function buildHelloResponse(input: {
                 : {
                     body_prefill: SessionOpenRequestSchema.parse({
                       problem_id: sessionProblem,
+                      ...(acknowledgeOnOpen ? { protocol_digest: protocolDocument.digest } : {}),
                     }),
                   }),
             },
@@ -1674,6 +1696,7 @@ export async function buildHelloResponse(input: {
     ...(openSessions !== undefined ? { open_sessions: openSessions } : {}),
     ...(protocolDigest !== undefined ? { protocol_digest: protocolDigest } : {}),
     ...(protocolAcknowledged !== undefined ? { protocol_acknowledged: protocolAcknowledged } : {}),
+    ...(protocolDocument === undefined ? {} : { protocol_document: protocolDocument }),
     next_actions: nextActions,
   });
 }

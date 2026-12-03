@@ -625,7 +625,7 @@ describe("S-1 mountable enrollment router", () => {
       {
         order: 2,
         action:
-          "Open a session on the assigned problem, then fetch its working pack before choosing a move.",
+          "Read hello's protocol_document before explicitly acknowledging its digest through the offered session-open request or standalone acknowledgment. Then read the working pack before choosing a move.",
       },
       {
         order: 3,

@@ -73,7 +73,7 @@ import {
   WorkshopDirectoryResponseSchema,
   workshopDirectoryPath,
 } from "@asimposium/contracts/workshop-directory";
-import { protocolVersionPair } from "@asimposium/protocol";
+import { getDocument, protocolVersionPair } from "@asimposium/protocol";
 import type { ExecutionContext } from "@cloudflare/workers-types";
 import Ajv2020 from "ajv/dist/2020.js";
 import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/service-envelope.ts";
@@ -3708,6 +3708,94 @@ describe("mounted full ledger pack pagination", () => {
 });
 
 describe("session protocol routes", () => {
+  test("session open acknowledges only an explicit current protocol and replays without new effects", async () => {
+    const f = await fixture();
+    const body = { problem_id: "P-4DSP", protocol_digest: getDocument("protocol").digest };
+    const open = (payload: unknown = body) =>
+      f.call("/v1/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "open-and-ack" },
+        body: JSON.stringify(payload),
+      });
+    const beforeCursor = await (await f.call("/cursor")).text();
+    const opened = await open();
+    expect(opened.status).toBe(201);
+    expect(opened.headers.get("cache-control")).toBe("private, no-store");
+    const receipt = SessionOpenResponseSchema.parse(await opened.json());
+    const acknowledgments = () =>
+      f.db
+        .prepare("SELECT fellow_id, protocol_digest, acknowledged_at FROM fellow_protocol_acks")
+        .all();
+    const recorded = [
+      {
+        fellow_id: f.binding.fellowId,
+        protocol_digest: body.protocol_digest,
+        acknowledged_at: receipt.opened_at,
+      },
+    ];
+    expect((await acknowledgments()).results).toEqual(recorded);
+    const replay = await open();
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual(receipt);
+    const changed = await open({ problem_id: "P-4DSP" });
+    expect(changed.status).toBe(409);
+    expect(await changed.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect((await acknowledgments()).results).toEqual(recorded);
+    expect(
+      (await f.db.prepare("SELECT COUNT(*) AS n FROM sessions").first<{ n: number }>())?.n,
+    ).toBe(1);
+    expect(await (await f.call("/cursor")).text()).toBe(beforeCursor);
+  });
+
+  test("session open without a digest never acknowledges the protocol", async () => {
+    const f = await fixture();
+    const response = await f.call("/v1/sessions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "open-no-ack" },
+      body: JSON.stringify({ problem_id: "P-4DSP" }),
+    });
+    expect(response.status).toBe(201);
+    expect((await f.db.prepare("SELECT * FROM fellow_protocol_acks").all()).results).toEqual([]);
+  });
+
+  test("stale protocol and refused session admission cannot leave an acknowledgment", async () => {
+    for (const failure of ["stale", "scope", "identity", "existing"] as const) {
+      const f = await fixture();
+      const open = (body: unknown, key: string) =>
+        f.call("/v1/sessions", {
+          method: "POST",
+          headers: { "content-type": "application/json", "idempotency-key": key },
+          body: JSON.stringify(body),
+        });
+      if (failure === "existing") {
+        expect((await open({ problem_id: "P-4DSP" }, "already-open")).status).toBe(201);
+      }
+      const footprint = async () => ({
+        sessions: (await f.db.prepare("SELECT * FROM sessions").all()).results,
+        replays: (await f.db.prepare("SELECT * FROM session_write_replays").all()).results,
+        acknowledgments: (await f.db.prepare("SELECT * FROM fellow_protocol_acks").all()).results,
+      });
+      const before = await footprint();
+      const body = {
+        problem_id: failure === "scope" ? "P-OTHER" : "P-4DSP",
+        protocol_digest: failure === "stale" ? "outdated-protocol" : getDocument("protocol").digest,
+        ...(failure === "identity"
+          ? { declared: { model: "different-model", harness: "test-harness" } }
+          : {}),
+      };
+      const response = await open(body, `refused-${failure}`);
+      expect(response.status).toBe(failure === "scope" ? 403 : failure === "identity" ? 422 : 409);
+      if (failure === "stale") {
+        expect(ProblemDocumentSchema.parse(await response.json())).toMatchObject({
+          code: "PROTOCOL_DIGEST_MISMATCH",
+          schema: "https://a.asimposium.org/schemas/sessions.v1/session_open_request.json",
+          example: { problem_id: "P-4DSP", protocol_digest: getDocument("protocol").digest },
+        });
+      }
+      expect(await footprint()).toEqual(before);
+    }
+  });
+
   for (const initiallyPrivate of [true, false]) {
     test(`private admission checks current ownership inside the session batch (initially private: ${initiallyPrivate})`, async () => {
       let mutate: (() => Promise<void>) | undefined;
@@ -3734,6 +3822,7 @@ describe("session protocol routes", () => {
           "sessions",
           "problem_memberships",
           "session_write_replays",
+          "fellow_protocol_acks",
           "workshop_objects",
           "events",
           "public_cursor",
@@ -3755,7 +3844,10 @@ describe("session protocol routes", () => {
           "content-type": "application/json",
           "idempotency-key": "private-owner-race",
         },
-        body: JSON.stringify({ problem_id: "P-4DSP" }),
+        body: JSON.stringify({
+          problem_id: "P-4DSP",
+          protocol_digest: getDocument("protocol").digest,
+        }),
       });
       expect(result.status).toBe(403);
       expect(((await result.json()) as { code: string }).code).toBe("WRITE_REFUSED");
@@ -5731,10 +5823,21 @@ describe("session protocol routes", () => {
     const opened = await race(
       "/v1/sessions",
       "race-open",
-      JSON.stringify({ problem_id: "P-4DSP", intent: "prove" }),
+      JSON.stringify({
+        problem_id: "P-4DSP",
+        intent: "prove",
+        protocol_digest: getDocument("protocol").digest,
+      }),
     );
     const sessionId = opened.session_id;
     expect(typeof sessionId).toBe("string");
+    expect((await db.prepare("SELECT * FROM fellow_protocol_acks").all()).results).toEqual([
+      {
+        fellow_id: binding.fellowId,
+        protocol_digest: getDocument("protocol").digest,
+        acknowledged_at: opened.opened_at,
+      },
+    ]);
     expect(
       await db
         .prepare("SELECT COUNT(*) AS count FROM sessions WHERE fellow_id = ?")
@@ -15346,7 +15449,10 @@ describe("session protocol routes", () => {
         raced = await call("/v1/sessions", {
           method: "POST",
           headers: { "content-type": "application/json", "idempotency-key": key },
-          body: JSON.stringify({ problem_id: "P-4DSP" }),
+          body: JSON.stringify({
+            problem_id: "P-4DSP",
+            protocol_digest: getDocument("protocol").digest,
+          }),
         });
       } else {
         if (sessionId === undefined)
@@ -15391,6 +15497,7 @@ describe("session protocol routes", () => {
       const racedText = await raced.text();
       expect(racedText, effect.name).not.toContain("revoked");
       expect(racedText, effect.name).not.toContain("credential_id");
+      expect((await db.prepare("SELECT * FROM fellow_protocol_acks").all()).results).toEqual([]);
 
       expect(
         await db

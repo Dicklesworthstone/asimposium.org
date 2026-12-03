@@ -37,7 +37,7 @@ const FRAGMENT_RULE =
  */
 const postApprovalActions = (stoaOrigin: string): readonly string[] => [
   `GET ${stoaHelloUrl(stoaOrigin)} with the issued bearer token and follow its server-authored next_actions.`,
-  "Open a session on the assigned problem, then fetch its working pack before choosing a move.",
+  "Read hello's protocol_document before explicitly acknowledging its digest through the offered session-open request or standalone acknowledgment. Then read the working pack before choosing a move.",
   "Push useful work in progress to the private workshop; promote only finished, typed objects to the public ledger.",
 ];
 

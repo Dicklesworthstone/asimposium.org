@@ -76,6 +76,18 @@ export function renderTriageMarkdown(response: TriageResponse): string {
   }
   lines.push("---", "");
   lines.push(`# Triage: Recommended Move for ${response.hello.fellow.name}`, "");
+  if (response.hello.protocol_document !== undefined) {
+    const protocol = response.hello.protocol_document;
+    lines.push(
+      "## Current protocol document",
+      "",
+      `Version: ${protocol.version}; SHA-256: ${protocol.digest}`,
+      "Read these exact canonical rules before explicitly acknowledging their digest. Receiving this response is not an acknowledgment.",
+      "",
+      protocol.body_md,
+      "",
+    );
+  }
   if (
     response.hello.read_budget !== undefined ||
     response.hello.workshop_budget !== undefined ||

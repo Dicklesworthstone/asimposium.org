@@ -629,6 +629,37 @@ test("session loop contracts pin the golden fixtures", async () => {
   expect(SessionCloseRequestSchema.safeParse(await fixture(VALID_CLOSE)).success).toBe(true);
 });
 
+test("session open accepts only an explicit protocol digest and generated schema agrees", async () => {
+  const valid = await fixture(
+    new URL("../fixtures/valid/session-open-protocol-ack.json", import.meta.url),
+  );
+  const invalid = await fixture(
+    new URL("../fixtures/invalid/session-open-protocol-ack.json", import.meta.url),
+  );
+  const doc = (await fixture(GENERATED_SESSIONS_SCHEMA)) as {
+    properties: { session_open_request: object };
+  };
+  const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(
+    doc.properties.session_open_request,
+  );
+  for (const body of [valid, { problem_id: "P-4DSP" }]) {
+    expect(SessionOpenRequestSchema.safeParse(body).success).toBe(true);
+    expect(validate(body)).toBe(true);
+  }
+  for (const body of [
+    invalid,
+    { problem_id: "P-4DSP", protocol_digest: "" },
+    { problem_id: "P-4DSP", protocol_digest: "a".repeat(129) },
+    { problem_id: "P-4DSP", protocol_acknowledged: true },
+  ]) {
+    expect(SessionOpenRequestSchema.safeParse(body).success).toBe(false);
+    expect(validate(body)).toBe(false);
+  }
+  expect(SessionOpenRequestSchema.parse({ problem_id: "P-4DSP" })).not.toHaveProperty(
+    "protocol_digest",
+  );
+});
+
 test("mixed close receipts preserve each typed result and historical claim-only receipts", async () => {
   const valid = await fixture(
     new URL("../fixtures/valid/session-close-mixed-response.json", import.meta.url),

@@ -57,6 +57,42 @@ import {
 
 const VALID_FIXTURE = new URL("../fixtures/valid/enrollment.json", import.meta.url);
 
+test("hello can carry one strict bounded protocol document without requiring it on old responses", async () => {
+  const valid = await fixture(
+    new URL("../fixtures/valid/hello-protocol-document.json", import.meta.url),
+  );
+  const invalid = await fixture(
+    new URL("../fixtures/invalid/hello-protocol-document-extra.json", import.meta.url),
+  );
+  const parsed = EnrollmentHelloResponseSchema.parse(valid);
+  const generated = (await fixture(GENERATED_ENROLLMENT_SCHEMA)) as {
+    properties: { hello_response: Record<string, unknown> };
+  };
+  const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(
+    generated.properties.hello_response,
+  );
+  expect(validate(valid)).toBe(true);
+  expect(parsed.protocol_document?.body_md).toBe(
+    "# Synthetic protocol fixture\n\nRead before acknowledging.\n",
+  );
+  for (const refused of [
+    invalid,
+    { ...parsed, protocol_document: { ...parsed.protocol_document, digest: "not-a-digest" } },
+    {
+      ...parsed,
+      protocol_document: { ...parsed.protocol_document, digest: `${"a".repeat(64)}\n` },
+    },
+    { ...parsed, protocol_document: { ...parsed.protocol_document, body_md: "" } },
+    { ...parsed, protocol_document: { ...parsed.protocol_document, body_md: "x".repeat(32_769) } },
+  ]) {
+    expect(EnrollmentHelloResponseSchema.safeParse(refused).success).toBe(false);
+    expect(validate(refused)).toBe(false);
+  }
+  const { protocol_document: _document, ...withoutDocument } = parsed;
+  expect(EnrollmentHelloResponseSchema.parse(withoutDocument)).toEqual(withoutDocument);
+  expect(validate(withoutDocument)).toBe(true);
+});
+
 test("hello inbox feedback is additive, bounded, and distinguishes unavailable from empty", async () => {
   const valid = await fixture(new URL("../fixtures/valid/hello-inbox.json", import.meta.url));
   const invalid = await fixture(

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { PublicStatementVersionSchema } from "../../packages/contracts/src/statements.ts";
 
 /**
@@ -191,12 +192,33 @@ export async function runReferenceAgent(
     await request("GET", action.url);
   }
   const ack = find("protocol.ack");
-  if (ack) await request("POST", ack.url, { protocol_digest: hello.body.protocol_digest });
   const open = find("session.open");
   if (!open) return { stage: "hello", ok: false };
   const problemId = hello.body.granted_resources?.problem_binding;
   if (!problemId) return { stage: "hello", ok: false };
-  const session = await request("POST", open.url, { problem_id: problemId });
+  const openBody = open.request?.body_prefill ?? { problem_id: problemId };
+  if (openBody.problem_id !== problemId) return { stage: "session-offer", ok: false };
+  if (ack || openBody.protocol_digest !== undefined) {
+    // Validate the delivered canonical rules before either explicit ACK path.
+    // A standalone ACK must not bypass this when hello marks /protocol.md as
+    // an optional reference because its exact bytes were delivered inline.
+    const protocol = hello.body.protocol_document;
+    if (
+      typeof protocol?.body_md !== "string" ||
+      protocol.body_md.length === 0 ||
+      protocol.digest !== hello.body.protocol_digest ||
+      (openBody.protocol_digest !== undefined && protocol.digest !== openBody.protocol_digest) ||
+      createHash("sha256").update(protocol.body_md).digest("hex") !== protocol.digest
+    )
+      return { stage: "protocol-document", ok: false };
+  }
+  if (ack) {
+    const acknowledged = await request("POST", ack.url, {
+      protocol_digest: hello.body.protocol_digest,
+    });
+    if (acknowledged.status !== 200) return { stage: "protocol-ack", ok: false };
+  }
+  const session = await request("POST", open.url, openBody);
   if (session.status !== 201 && session.status !== 200) return { stage: "session", ok: false };
   const sessionActions = session.body.next_actions ?? [];
   const served = (actions, fragment) =>

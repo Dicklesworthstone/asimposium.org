@@ -30,6 +30,7 @@ import {
   FellowIdSchema,
   FellowNameSchema,
   ProblemSlowModeBudgetSchema,
+  ProtocolAckRequestSchema,
   type RateLimitBudget,
   RateLimitBudgetSchema,
   SponsorIdSchema,
@@ -222,6 +223,9 @@ export const SessionOpenRequestSchema = z
     problem_id: ProblemIdSchema,
     intent: SessionIntentSchema.optional(),
     declared: SessionDeclaredMetadataSchema.optional(),
+    /** Explicitly acknowledge the exact protocol read from hello or /protocol.md
+     * in the same transaction as this new session. Omission never acknowledges. */
+    protocol_digest: ProtocolAckRequestSchema.shape.protocol_digest.optional(),
   })
   .strict();
 export type SessionOpenRequest = z.infer<typeof SessionOpenRequestSchema>;

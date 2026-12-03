@@ -610,7 +610,25 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
       origin + "/v1/directives/active?problem_id=P-ASSIGNED",
     );
     const open = first.next_actions.find((a) => a.action === "session.open");
-    expect(open?.request?.body_prefill).toEqual({ problem_id: "P-ASSIGNED" });
+    expect(open?.request?.body_prefill).toEqual({
+      problem_id: "P-ASSIGNED",
+      protocol_digest: getDocument("protocol").digest,
+    });
+    expect(open?.reason).toContain("explicitly acknowledges");
+    expect(first.protocol_acknowledged).toBe(false);
+    expect(first.next_actions.some((action) => action.action === "protocol.ack")).toBe(false);
+    expect(
+      first.next_actions.find((action) => action.url.endsWith("/v1/protocol/ack")),
+    ).toMatchObject({
+      action: "reference",
+      request: { body_prefill: { protocol_digest: getDocument("protocol").digest } },
+    });
+    expect(
+      await db
+        .prepare("SELECT 1 FROM fellow_protocol_acks WHERE fellow_id=?")
+        .bind(fellow.fellowId)
+        .first(),
+    ).toBeNull();
     if (!open?.request) throw new Error("Missing session-open continuation");
     const opened = await app.fetch(
       new Request(open.url, {
@@ -626,7 +644,10 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
     );
     expect(opened.status, await opened.clone().text()).toBe(201);
     const { session_id: sessionId } = (await opened.json()) as { session_id: string };
-    const resume = (await hello()).next_actions.find((a) => a.url.includes(sessionId));
+    const afterOpen = await hello();
+    expect(afterOpen.protocol_acknowledged).toBe(true);
+    expect(afterOpen.protocol_document).toBeUndefined();
+    const resume = afterOpen.next_actions.find((a) => a.url.includes(sessionId));
     expect(resume?.url).toBe(origin + "/v1/sessions/" + sessionId + "/pack?profile=working");
     if (!resume) throw new Error("Missing working pack continuation");
     const pack = await app.fetch(new Request(resume.url, { headers }), env);
@@ -721,7 +742,7 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
       expect(hello.open_sessions).toEqual([]);
       expect(
         hello.next_actions.find((a) => a.action === "session.open")?.request?.body_prefill,
-      ).toEqual({ problem_id: "P-ACTIVE" });
+      ).toEqual({ problem_id: "P-ACTIVE", protocol_digest: getDocument("protocol").digest });
     }
 
     await db
@@ -777,6 +798,11 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
     expect(parsed.fellow.fellow_id).toBe(fellow.fellowId);
     expect(parsed.protocol_acknowledged).toBe(false);
     expect(parsed.protocol_digest).toBeDefined();
+    expect(parsed.protocol_document).toEqual({
+      version: getDocument("protocol").version,
+      digest: getDocument("protocol").digest,
+      body_md: getDocument("protocol").body,
+    });
 
     // Check assignments
     expect(parsed.assignments).toBeDefined();
@@ -795,12 +821,15 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
     // Check unread reviews is empty array
     expect(parsed.unread_reviews).toEqual([]);
 
-    // Check next_actions includes protocol ACK when not acknowledged
+    // An existing session retains the standalone ACK even with a second slot.
     expect(parsed.next_actions.some((a) => a.action === "protocol.ack")).toBe(true);
+    expect(
+      parsed.next_actions.find((a) => a.action === "session.open")?.request?.body_prefill,
+    ).toEqual({ problem_id: "P-TEST2" });
   });
 
   test("POST /v1/protocol/ack validates digest and persists acknowledgment", async () => {
-    const { app, env, enrollFellow } = await createTestHarness();
+    const { app, env, enrollFellow, db } = await createTestHarness();
     const fellow = await enrollFellow();
 
     const expectedDigest = sha256Hex(getDocument("protocol").body);
@@ -815,6 +844,32 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
     const helloBeforeData = (await helloBefore.json()) as any;
     expect(helloBeforeData.protocol_acknowledged).toBe(false);
     expect(helloBeforeData.protocol_digest).toBe(expectedDigest);
+    const protocolRead = await app.fetch(new Request("https://a.asimposium.org/protocol.md"), env);
+    expect(protocolRead.status).toBe(200);
+    const protocolBody = await protocolRead.text();
+    expect(helloBeforeData.protocol_document).toEqual({
+      version: getDocument("protocol").version,
+      digest: sha256Hex(protocolBody),
+      body_md: protocolBody,
+    });
+    expect(
+      await db
+        .prepare("SELECT 1 FROM fellow_protocol_acks WHERE fellow_id=?")
+        .bind(fellow.fellowId)
+        .first(),
+    ).toBeNull();
+    const triage = await app.fetch(
+      new Request("https://a.asimposium.org/v1/triage", {
+        headers: { authorization: `Bearer ${fellow.token}`, accept: "text/markdown" },
+      }),
+      env,
+    );
+    expect(triage.status).toBe(200);
+    const triageMarkdown = await triage.text();
+    expect(triageMarkdown).toContain(protocolBody);
+    expect(triageMarkdown.indexOf(protocolBody)).toBeLessThan(
+      triageMarkdown.indexOf("## Next actions"),
+    );
 
     // Mismatched digest returns 409
     const ackMismatch = await app.fetch(
@@ -863,6 +918,7 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
     );
     const helloAfterData = (await helloAfter.json()) as any;
     expect(helloAfterData.protocol_acknowledged).toBe(true);
+    expect(helloAfterData.protocol_document).toBeUndefined();
     expect(helloAfterData.next_actions.some((a: any) => a.action === "protocol.ack")).toBe(false);
 
     // Re-acking the same digest is idempotent
