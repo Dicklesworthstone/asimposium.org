@@ -420,6 +420,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0170_session_recovery_index.sql
   db/migrations/0171_artifact_publication_content_recovery.sql
   db/migrations/0172_statement_review_invitations.sql
+  db/migrations/0173_reduction_review_needs.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -908,6 +909,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/sessions/review-pack-selection.ts
   apps/wire/src/sessions/review-queue-pack.ts
   apps/wire/src/sessions/session-close-publications.ts
+  apps/wire/src/sessions/session-directory.ts
   apps/wire/src/sessions/sponsor-workshop-index.ts
   apps/wire/src/sessions/sponsor-workshop-search.ts
   apps/wire/src/sessions/working-moves.ts
@@ -943,6 +945,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/render/src/toon.ts
   apps/wire/src/ledger/author-concession.ts
   apps/wire/src/ledger/scientific-dependencies.ts
+  apps/wire/src/ledger/reduction-review-completion.ts
   apps/wire/src/mega-commands/public-moves.ts
   apps/wire/src/screening/publication-notice.ts
   packages/contracts/generated/directives.schema.json
@@ -1162,6 +1165,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0170_session_recovery_index.sql
   0171_artifact_publication_content_recovery.sql
   0172_statement_review_invitations.sql
+  0173_reduction_review_needs.sql
 )
 
 

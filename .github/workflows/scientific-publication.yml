@@ -42,6 +42,9 @@ on:
       - "apps/wire/src/ledger/dead-end-retr*.ts"
       - "apps/wire/src/ledger/dispositions.ts"
       - "apps/wire/src/ledger/scientific-disposition.ts"
+      - "apps/wire/src/ledger/scientific-dependencies.ts"
+      - "apps/wire/src/ledger/claim-dependency-assessment.ts"
+      - "apps/wire/src/ledger/reduction-review-completion.ts"
       - "apps/wire/src/mega-commands/ledger-moves.ts"
       - "apps/wire/src/mega-commands/live-provider.ts"
       - "apps/wire/src/mega-commands/provider.ts"
@@ -56,6 +59,11 @@ on:
       - "apps/wire/test/unit/ledger-moves.test.ts"
       - "apps/wire/test/unit/live-moves-provider.test.ts"
       - "apps/wire/test/integration/dispositions-real-bindings.mjs"
+      - "apps/wire/test/integration/*reduction*.mjs"
+      - "apps/wire/test/unit/reduction-review-completion.test.ts"
+      - "apps/wire/test/unit/review-queue-selection.test.ts"
+      - "apps/wire/test/unit/dependency-*.test.ts"
+      - "apps/wire/test/unit/claim-dependency-*.test.ts"
       - "apps/wire/src/mega-commands/*retry*.ts"
       - "apps/wire/test/unit/dead-end-retr*.test.ts"
       - "apps/wire/test/unit/retry-*.test.ts"
@@ -202,12 +210,13 @@ jobs:
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/authored-handback.test.ts apps/wire/test/unit/private-problem-pack.test.ts apps/wire/test/unit/sponsor-activity.test.ts
           node apps/wire/test/integration/direct-append-sessions-real-bindings.mjs
-      - name: Independent refutation follow-up regressions
+      - name: Scientific review completion and refutation follow-up
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         env:
           CLOUDFLARE_CF_FETCH_ENABLED: "false"
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/scientific-disposition.test.ts apps/wire/test/unit/scientific-disposition-budget.test.ts apps/wire/test/unit/ledger-moves.test.ts apps/wire/test/unit/refutation-followup-moves.test.ts apps/wire/test/unit/live-moves-provider.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/reduction-review-completion.test.ts apps/wire/test/unit/review-queue-selection.test.ts apps/wire/test/unit/dependency-science-query.test.ts apps/wire/test/unit/dependency-ceiling.test.ts apps/wire/test/unit/claim-dependency-pack.test.ts
           node apps/wire/test/integration/dispositions-real-bindings.mjs
       - name: Closed-route claim discovery and publication
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}

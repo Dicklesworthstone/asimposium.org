@@ -2,6 +2,11 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { offScopeProblemSql, offScopePublicationSql } from "./public-scope.ts";
 
+/** Must match migration0173's writer fence. Pairing the evaluator with each
+ * checkpoint revision prevents an older Worker from continuing a corrected
+ * prefix or publishing its obsolete scientific-need selection after rollout. */
+export const PROBLEM_NEEDS_EVALUATOR = "reduction-review-needs-v1";
+
 /** Source-authored SQL using the problems table by its full name. The
  * materialized directory and its freshness guard share this admission rule. */
 export const PROBLEM_NEEDS_VISIBLE_SCOPE_SQL = `problems.status <> 'private-draft'
@@ -52,6 +57,7 @@ export const PROBLEM_NEEDS_SCHEMA_OBJECTS = [
   ["index", "problem_open_needs_pending"],
   ["index", "problem_open_needs_rank"],
   ["trigger", "problem_needs_checkpoint_revision"],
+  ["trigger", "problem_needs_evaluator_witness"],
   ["trigger", "problem_needs_publish"],
   ["trigger", "problem_needs_problem_insert"],
   ["trigger", "problem_needs_problem_change"],

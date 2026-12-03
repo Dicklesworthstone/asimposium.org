@@ -36,6 +36,7 @@ export function reviewNeed(
   // advertise a tier from an incomplete history or mutate the scientific fold.
   if (fold.stale) return { need: "recheck-stale-inputs", bestRecordedTier: "none" };
   if (fold.disposition === "strongly-supported") return undefined;
+  if (fold.disposition === "reduced-to" && fold.reductionReviewComplete === true) return undefined;
   let bestRecordedTier: ReviewQueueTier = "none";
   let best = -1;
   for (const review of fold.context.verified_reviews) {

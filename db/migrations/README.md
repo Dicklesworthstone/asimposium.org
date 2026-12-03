@@ -1,7 +1,15 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0172_statement_review_invitations.sql`.
+schema through `0173_reduction_review_needs.sql`.
+
+Migration `0173_reduction_review_needs.sql` rebuilds discovery rankings under
+the completed-reduction review rule. It invalidates old generations and directory
+continuations while preserving checkpoint revisions. A reduction leaves inferred
+review needs only after its own checks and every current pinned premise are
+complete; its recorded scientific disposition remains `reduced-to`. Each new
+checkpoint carries the evaluator and revision witness required by the database,
+so a Worker using the previous rule cannot consume the rebuild during rollout.
 
 Migration `0172_statement_review_invitations.sql` extends private review
 invitations to exact statement versions. Existing claim receipts and invitation

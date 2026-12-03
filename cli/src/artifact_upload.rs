@@ -1283,7 +1283,10 @@ mod tests {
             assert_eq!(completions, 1);
             assert!(result.stdout.is_empty());
             if version == "9.0.0" {
-                assert_eq!(puts, 0, "an incompatible response must not authorize repair");
+                assert_eq!(
+                    puts, 0,
+                    "an incompatible response must not authorize repair"
+                );
                 assert_eq!(result.exit_code, 2);
                 assert!(result.stderr.contains("incompatible protocol version"));
                 assert!(notice.is_none());
@@ -1349,7 +1352,10 @@ mod tests {
                     }
                     return fetched(face);
                 }
-                assert_eq!(request.method, "POST", "plant {plant} must never write a part");
+                assert_eq!(
+                    request.method, "POST",
+                    "plant {plant} must never write a part"
+                );
                 completions += 1;
                 let mut problem = repair_problem(&bytes, &[1]);
                 match plant {

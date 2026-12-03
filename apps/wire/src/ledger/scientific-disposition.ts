@@ -162,6 +162,10 @@ export type ScientificDisposition = CurrentClaimDispositionFold & {
   /** Every recorded review in this fold, for the computed review-state facet. */
   reviewFacets: readonly RecordedReviewFacet[];
   directiveDisclosure: PublicClaimState["directive_disclosure"];
+  /** Internal discovery fact from the complete exact-version premise snapshot.
+   * A checked reduction may leave the review queue without changing its raw
+   * disposition, evidence ceiling, honors or terminal-frontier eligibility. */
+  reductionReviewComplete?: true;
   /** Exact-version novelty from the complete verified timeline, never a page
    * of display candidates. Correctness reviews cannot establish this facet. */
   novelty?: PublicClaimState["novelty"];

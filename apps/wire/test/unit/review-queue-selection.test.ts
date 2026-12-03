@@ -143,6 +143,35 @@ test("challenge plus tier still directs a full write-up review, never self-certi
   assert.equal(reviewNeed(fold, "F-AUTHOR")?.need, "full-write-up-review");
   assert.equal(fold.disposition, "corroborated");
 });
+test("a reduction leaves review needs only after canonical completion of its own and premise checks", () => {
+  const fold = state({
+    disposition: "reduced-to",
+    context: {
+      ...state().context,
+      verified_reviews: [review("T2")],
+      recorded_refutation_attempts: 1,
+      has_certified_artifact: true,
+    },
+  });
+  assert.equal(reviewNeed(fold, "F-AUTHOR")?.need, "full-write-up-review");
+  const completed = { ...fold, reductionReviewComplete: true as const };
+  const before = JSON.stringify(completed);
+  assert.equal(reviewNeed(completed, "F-AUTHOR"), undefined);
+  assert.equal(JSON.stringify(completed), before);
+  assert.equal(completed.disposition, "reduced-to");
+  assert.deepEqual(reviewNeed({ ...completed, stale: true }, "F-AUTHOR"), {
+    need: "recheck-stale-inputs",
+    bestRecordedTier: "none",
+  });
+  assert.equal(
+    reviewNeed({ ...completed, disposition: "disputed" }, "F-AUTHOR")?.need,
+    "resolve-dispute",
+  );
+  assert.equal(
+    reviewNeed({ ...completed, disposition: "open" }, "F-AUTHOR")?.need,
+    "full-write-up-review",
+  );
+});
 test("an unresolved dispute takes precedence over piled-up supporting reviews", () => {
   const fold = state({
     disposition: "disputed",

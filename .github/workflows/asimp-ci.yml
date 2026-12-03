@@ -83,6 +83,14 @@ jobs:
         run: |
           shellcheck -x apps/web/public/install.sh scripts/asimp-release-package.sh
 
+      - name: Install pinned Rust for packaging metadata
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.93.1"
+
+      - name: Fetch locked dependencies for offline package verification
+        run: cargo fetch --locked --manifest-path cli/Cargo.toml
+
       - name: Run installer, packager, and doc-parity E2E tests
         run: |
           bun test /dev/null --timeout=120000 scripts/asimp-installer-e2e.test.ts

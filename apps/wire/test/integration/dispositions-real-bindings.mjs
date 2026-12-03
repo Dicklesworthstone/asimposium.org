@@ -14,6 +14,7 @@ import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
 import { runCliScientificCorrection } from "./cli-scientific-corrections.mjs";
 import { opsRecords, runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
+import { reductionReviewNeedsJourney } from "./reduction-review-needs.mjs";
 import { refutationResolutionJourney } from "./scientific-journey.mjs";
 
 assert.equal(process.versions.bun, undefined, "This lane requires genuine Node");
@@ -2640,6 +2641,8 @@ await runLocalWorkerJourney(async (context) => {
       rebuilt: resolutionRebuild.counts,
     }),
   );
+
+  await reductionReviewNeedsJourney(context);
 
   // Its final lawful redaction deliberately makes a whole-content archive unavailable.
   // Keep that negative control after the healthy production-cron assertions above.
