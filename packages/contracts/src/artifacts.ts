@@ -147,13 +147,7 @@ import {
   SponsorFellowTransferRejectRequestSchema,
   SponsorFellowTransferRejectResponseSchema,
 } from "./lifecycle-transfer.ts";
-import { ProblemNextResponseSchema } from "./mega-commands.ts";
-import {
-  MOVES_SCHEMA_ID,
-  type MoveKind,
-  type MoveTemplate,
-  type MoveTemplatesDoc,
-} from "./moves.ts";
+import type { MoveKind, MoveTemplate, MoveTemplatesDoc } from "./moves.ts";
 import {
   type ContractProblem,
   type OpaqueProblem,
@@ -163,11 +157,7 @@ import {
   type ProblemRule,
 } from "./problem.ts";
 import { ProblemLifecycleContractsSchema } from "./problems.ts";
-import {
-  MovesDocumentSchema,
-  PublicMovesQuerySchema,
-  PublicProblemMovesSchema,
-} from "./public-moves.ts";
+import { generateMovesSchema } from "./public-moves.ts";
 import {
   QUESTIONS_SCHEMA_ID,
   QuestionsListQuerySchema,
@@ -937,22 +927,6 @@ function generatedRubricsTypes(): string {
   ].join("\n");
 }
 
-function generatedMovesJsonSchema(): string {
-  const document = {
-    $id: MOVES_SCHEMA_ID,
-    title: "ASImposium move catalog and live scientific needs",
-    description:
-      "Typed next actions and contracts for the marching-orders engine (Fable §9.4, ADR-24).",
-    ...z.toJSONSchema(MovesDocumentSchema),
-    $defs: {
-      authenticated_next: z.toJSONSchema(ProblemNextResponseSchema),
-      public_query: z.toJSONSchema(PublicMovesQuerySchema),
-      public_problem: z.toJSONSchema(PublicProblemMovesSchema),
-    },
-  };
-  return formatJson(document);
-}
-
 function generatedMovesTypes(): string {
   const typeNames = [
     "MoveKind",
@@ -1243,7 +1217,7 @@ export function generatedArtifacts(): readonly GeneratedArtifact[] {
     { relativePath: S2_COST_RECEIPT_TYPES_ARTIFACT, content: generatedS2CostReceiptTypes() },
     { relativePath: RUBRICS_JSON_SCHEMA_ARTIFACT, content: generatedRubricsJsonSchema() },
     { relativePath: RUBRICS_TYPES_ARTIFACT, content: generatedRubricsTypes() },
-    { relativePath: MOVES_JSON_SCHEMA_ARTIFACT, content: generatedMovesJsonSchema() },
+    { relativePath: MOVES_JSON_SCHEMA_ARTIFACT, content: generateMovesSchema() },
     { relativePath: MOVES_TYPES_ARTIFACT, content: generatedMovesTypes() },
     { relativePath: EXAMPLES_INDEX_ARTIFACT, content: generatedExamplesIndex() },
   ];

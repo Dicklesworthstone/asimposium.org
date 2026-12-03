@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { PublicLedgerProblemIdSchema } from "./ledger.ts";
 import { ProblemNextResponseSchema } from "./mega-commands.ts";
-import { MoveDiscoveryOmissionSchema, MoveTemplatesDocSchema } from "./moves.ts";
+import { MOVES_SCHEMA_ID, MoveDiscoveryOmissionSchema, MoveTemplatesDocSchema } from "./moves.ts";
 
 export const PUBLIC_MOVES_PAGE_SIZE = 4;
 
@@ -59,3 +59,20 @@ export const PublicMovesResponseSchema = MoveTemplatesDocSchema.extend({
   discovery: PublicMoveDiscoverySchema,
 });
 export type PublicMovesResponse = z.infer<typeof PublicMovesResponseSchema>;
+
+/** Shared by artifact generation and the Worker; never reads corpus files. */
+export function generateMovesSchema(): string {
+  const document = {
+    $id: MOVES_SCHEMA_ID,
+    title: "ASImposium move catalog and live scientific needs",
+    description:
+      "Typed next actions and contracts for the marching-orders engine (Fable §9.4, ADR-24).",
+    ...z.toJSONSchema(MovesDocumentSchema),
+    $defs: {
+      authenticated_next: z.toJSONSchema(ProblemNextResponseSchema),
+      public_query: z.toJSONSchema(PublicMovesQuerySchema),
+      public_problem: z.toJSONSchema(PublicProblemMovesSchema),
+    },
+  };
+  return `${JSON.stringify(document, null, 2)}\n`;
+}

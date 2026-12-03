@@ -11,9 +11,6 @@
 
 /// <reference path="./assets.d.ts" />
 
-import artifactPublicationsSchemaModule from "../generated/artifact-publications.schema.json" with {
-  type: "json",
-};
 import citationsSchemaModule from "../generated/citations.schema.json" with { type: "json" };
 import conflictsSchemaModule from "../generated/conflicts.schema.json" with { type: "json" };
 
@@ -23,33 +20,23 @@ import enrollmentSchemaModule from "../generated/enrollment.schema.json" with { 
 import enrollmentCapsuleSchemaModule from "../generated/enrollment-capsule.schema.json" with {
   type: "json",
 };
-import eventTailSchemaModule from "../generated/event-tail.schema.json" with { type: "json" };
 import inboxSchemaModule from "../generated/inbox.schema.json" with { type: "json" };
 import internalHealthSchemaModule from "../generated/internal-health.schema.json" with {
   type: "json",
 };
 import ledgerSchemaModule from "../generated/ledger.schema.json" with { type: "json" };
-import movesSchemaModule from "../generated/moves.schema.json" with { type: "json" };
 import problemSchemaModule from "../generated/problem.schema.json" with { type: "json" };
 import problemsSchemaModule from "../generated/problems.schema.json" with { type: "json" };
 import questionsSchemaModule from "../generated/questions.schema.json" with { type: "json" };
-import researchProjectsSchemaModule from "../generated/research-projects.schema.json" with {
-  type: "json",
-};
 import retractionsSchemaModule from "../generated/retractions.schema.json" with { type: "json" };
 import rubricsSchemaModule from "../generated/rubrics.schema.json" with { type: "json" };
-import scientificWithdrawalsSchemaModule from "../generated/scientific-withdrawals.schema.json" with {
-  type: "json",
-};
 import screeningSchemaModule from "../generated/screening.schema.json" with { type: "json" };
 import sessionsSchemaModule from "../generated/sessions.schema.json" with { type: "json" };
 import synthesesSchemaModule from "../generated/syntheses.schema.json" with { type: "json" };
-import workshopDirectorySchemaModule from "../generated/workshop-directory.schema.json" with {
-  type: "json",
-};
 import { generateSponsorDataExportSchema } from "./account-export.ts";
 import { generateAdminReportDetailSchema, generateSponsorSuspensionsSchema } from "./admin.ts";
 import { generateScreeningAppealsSchema } from "./appeals.ts";
+import { generateArtifactPublicationsSchema } from "./artifact-publications.ts";
 import { generateArtifactUploadsSchema } from "./artifact-uploads.ts";
 import { generateClaimsListSchema } from "./claims-list.ts";
 import { generateCommentarySchema } from "./commentary.ts";
@@ -57,19 +44,24 @@ import { generateDirectiveDisclosuresSchema } from "./directive-disclosures.ts";
 import { generateDirectivesSchema } from "./directives.ts";
 import { generateDiscriminationSchema } from "./discrimination.ts";
 import { generateErrorDictionarySchema } from "./error-dictionary.ts";
+import { generatedEventTailArtifact } from "./event-tail-artifact.ts";
 import { generateFormalRecordsSchema } from "./formal-records.ts";
 import { generateFrictionSchema } from "./formalization-friction.ts";
 import { generateHypothesesSchema } from "./hypotheses-schema.ts";
 import { generateIntegrityCasesSchema } from "./integrity-cases.ts";
 import { generateReportsSchema } from "./moderation.ts";
 import { generateProofGapsSchema } from "./proof-gaps-schema.ts";
+import { generateMovesSchema } from "./public-moves.ts";
 import { generateReadinessSchema } from "./readiness.ts";
 import { generateResearchListsSchema } from "./research-lists.ts";
+import { generateResearchProjectsSchema } from "./research-projects.ts";
 import { generatedReviewQueueArtifact } from "./review-queue-artifact.ts";
 import { generateReviewRequestsSchema } from "./review-requests-artifact.ts";
+import { generateScientificWithdrawalsSchema } from "./scientific-withdrawals.ts";
 import { generateSponsorActivitySchema } from "./sponsor-activity.ts";
 import { generateSponsorFollowsSchema } from "./sponsor-follows.ts";
 import { generateStatementsSchema } from "./statements.ts";
+import { generateWorkshopDirectorySchema } from "./workshop-directory.ts";
 import { generateWorkshopSearchSchema } from "./workshop-search.ts";
 
 /** Deliberate, closed inventory of source-generated schemas without file copies. */
@@ -188,13 +180,7 @@ function canonicalSchemaText(value: unknown, source: string): string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new TypeError(`${source} was not bundled as a JSON schema object`);
   }
-  // These generators use compact JSON; all other file-backed schemas use
-  // formatJson's two-space indentation. Every generator includes one newline.
-  const compact =
-    source === "generated/artifact-publications.schema.json" ||
-    source === "generated/scientific-withdrawals.schema.json" ||
-    source === "generated/event-tail.schema.json";
-  return `${JSON.stringify(value, null, compact ? undefined : 2)}\n`;
+  return `${JSON.stringify(value, null, 2)}\n`;
 }
 
 const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
@@ -214,10 +200,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "artifact-publications",
     served_at: "/schemas/artifact-publications.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(
-      artifactPublicationsSchemaModule,
-      "generated/artifact-publications.schema.json",
-    ),
+    body: generateArtifactPublicationsSchema(),
   }),
   Object.freeze({
     id: "artifact-uploads",
@@ -305,7 +288,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "event-tail",
     served_at: "/schemas/event-tail.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(eventTailSchemaModule, "generated/event-tail.schema.json"),
+    body: generatedEventTailArtifact().content,
   }),
   Object.freeze({
     id: "formal-records",
@@ -353,7 +336,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "moves",
     served_at: "/schemas/moves.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(movesSchemaModule, "generated/moves.schema.json"),
+    body: generateMovesSchema(),
   }),
   Object.freeze({
     id: "problem",
@@ -401,10 +384,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "research-projects",
     served_at: "/schemas/research-projects.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(
-      researchProjectsSchemaModule,
-      "generated/research-projects.schema.json",
-    ),
+    body: generateResearchProjectsSchema(),
   }),
   Object.freeze({
     id: "retractions",
@@ -434,10 +414,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "scientific-withdrawals",
     served_at: "/schemas/scientific-withdrawals.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(
-      scientificWithdrawalsSchemaModule,
-      "generated/scientific-withdrawals.schema.json",
-    ),
+    body: generateScientificWithdrawalsSchema(),
   }),
   Object.freeze({
     id: "screening",
@@ -491,10 +468,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "workshop-directory",
     served_at: "/schemas/workshop-directory.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(
-      workshopDirectorySchemaModule,
-      "generated/workshop-directory.schema.json",
-    ),
+    body: generateWorkshopDirectorySchema(),
   }),
   Object.freeze({
     id: "workshop-search",
