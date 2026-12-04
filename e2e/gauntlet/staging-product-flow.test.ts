@@ -709,6 +709,16 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
         expect(outcome.attempts[0]?.first_promotion_token_usage).toEqual(
           control.withdraw ? null : firstUsage,
         );
+        const [attempt] = outcome.attempts;
+        expect(attempt?.requests_to_first_promotion).toBe(control.withdraw ? null : 9);
+        if (control.withdraw) {
+          expect(attempt?.served_bytes_to_first_promotion).toBeNull();
+        } else {
+          expect(Number(attempt?.served_bytes_to_first_promotion)).toBeGreaterThan(0);
+          expect(Number(attempt?.served_bytes_to_first_promotion)).toBeLessThan(
+            Number(attempt?.served_bytes),
+          );
+        }
       } finally {
         await server.close();
       }

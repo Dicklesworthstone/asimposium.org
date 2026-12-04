@@ -7,13 +7,19 @@
  * and scores strictly from server-derived state + anonymous public faces.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeSync } from "node:fs";
 import {
   parseJoinUrlsFile,
   runStagingCohort,
   type StagingJoinEntry,
   validateStagingAgentOrigin,
 } from "./staging-product-flow.mjs";
+
+function finish(exitCode: number, code: string): void {
+  process.exitCode = exitCode;
+  // The shell receives only the terminal code on fd 3. Progress stays on stdout.
+  if (process.argv[2] === "--wrapper-diagnostic") writeSync(3, code);
+}
 
 const allowLoopback = process.env.GAUNTLET_ALLOW_LOOPBACK === "1";
 const originCheck = validateStagingAgentOrigin(process.env.ASIMPOSIUM_STAGING_AGENT_BASE_URL, {
@@ -26,14 +32,14 @@ if (!originCheck.ok) {
       code: originCheck.code,
     })}\n`,
   );
-  process.exitCode = originCheck.exitCode;
+  finish(originCheck.exitCode, originCheck.code);
 } else {
   const urlsFile = process.env.GAUNTLET_JOIN_URLS_FILE;
   if (urlsFile === undefined || urlsFile.trim() === "") {
     process.stdout.write(
       `${JSON.stringify({ status: "blocked", code: "GAUNTLET_JOIN_URLS_FILE_MISSING" })}\n`,
     );
-    process.exitCode = 78;
+    finish(78, "GAUNTLET_JOIN_URLS_FILE_MISSING");
   } else {
     let rawContent: string | undefined;
     try {
@@ -42,7 +48,7 @@ if (!originCheck.ok) {
       process.stdout.write(
         `${JSON.stringify({ status: "blocked", code: "GAUNTLET_JOIN_URLS_UNREADABLE" })}\n`,
       );
-      process.exitCode = 78;
+      finish(78, "GAUNTLET_JOIN_URLS_UNREADABLE");
     }
     if (rawContent !== undefined) {
       let entries: StagingJoinEntry[] | undefined;
@@ -59,7 +65,7 @@ if (!originCheck.ok) {
             ? "GAUNTLET_JOIN_URLS_EMPTY"
             : "GAUNTLET_JOIN_URL_INVALID";
         process.stdout.write(`${JSON.stringify({ status: "fail", code })}\n`);
-        process.exitCode = 64;
+        finish(64, code);
       }
       if (entries !== undefined) {
         const outcome = await runStagingCohort({
@@ -70,7 +76,7 @@ if (!originCheck.ok) {
             process.stdout.write(`${JSON.stringify(record)}\n`);
           },
         });
-        process.exitCode = outcome.exitCode;
+        finish(outcome.exitCode, outcome.code);
       }
     }
   }

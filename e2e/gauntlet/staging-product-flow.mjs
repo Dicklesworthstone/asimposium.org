@@ -813,11 +813,10 @@ export async function runStagingCohort({
       secretSeenInPaths: snap.secretSeenInPaths,
     });
 
+    const verifiedPromotion = firstPromotion(snap, entry, publicClaims);
     const boundaryVerified =
       typeof runner === "function" ||
-      (measuredPromotion &&
-        firstPromotion(snap, entry, publicClaims)?.started_order ===
-          measuredPromotion.started_order);
+      (verifiedPromotion && verifiedPromotion.started_order === measuredPromotion?.started_order);
     const tokensUsed =
       boundaryVerified &&
       typeof runOutcome?.tokensUsed === "number" &&
@@ -833,6 +832,14 @@ export async function runStagingCohort({
       tokensUsed,
       stageReached: deepestStateStage(verdict.reached),
     };
+    // Count responses delivered to the agent through the verified promotion receipt.
+    const throughPromotion = verifiedPromotion
+      ? snap.observations.filter(
+          (observation) =>
+            observation.completed_order !== null &&
+            observation.completed_order <= verifiedPromotion.completed_order,
+        )
+      : null;
     const attemptSummary = {
       type: "attempt",
       attempt_index: entry.attemptIndex,
@@ -845,6 +852,9 @@ export async function runStagingCohort({
       first_promotion_token_usage:
         tokensUsed > 0 ? (runOutcome?.firstPromotionTokenUsage ?? null) : null,
       served_bytes: snap.servedBytes,
+      served_bytes_to_first_promotion:
+        throughPromotion?.reduce((sum, observation) => sum + observation.bytes, 0) ?? null,
+      requests_to_first_promotion: throughPromotion?.length ?? null,
       stage_reached: result.stageReached,
       reached: verdict.reached,
       failures:

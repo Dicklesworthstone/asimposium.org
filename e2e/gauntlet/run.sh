@@ -171,16 +171,20 @@ if ! e2e_probe_public_path "$ASIMPOSIUM_STAGING_AGENT_BASE_URL" "/"; then
 fi
 
 staging_status=0
-bun "$repository_root/e2e/gauntlet/run-gauntlet.ts" || staging_status=$?
+# Capture the terminal code on fd 3 while streaming the runner's stdout on fd 4.
+{
+  staging_code="$(bun "$repository_root/e2e/gauntlet/run-gauntlet.ts" --wrapper-diagnostic 3>&1 >&4 4>&-)" || staging_status=$?
+} 4>&1
+if [[ ! "$staging_code" =~ ^[A-Z][A-Z0-9_]{0,79}$ ]]; then staging_code=""; fi
 case "$staging_status" in
   0)
     e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "pass" "GAUNTLET_STAGING_PASS" "$reproduce"
     ;;
   78)
-    e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "blocked" "GAUNTLET_STAGING_HARNESS_UNAVAILABLE" "$reproduce"
+    e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "blocked" "${staging_code:-GAUNTLET_STAGING_BLOCKED}" "$reproduce"
     ;;
   64)
-    e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "GAUNTLET_STAGING_CONFIG_INVALID" "$reproduce"
+    e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "${staging_code:-GAUNTLET_STAGING_CONFIG_INVALID}" "$reproduce"
     ;;
   *)
     e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "GAUNTLET_STAGING_FAILED" "$reproduce"

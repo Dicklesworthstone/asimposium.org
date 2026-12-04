@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import { HARNESS_ADAPTERS } from "./adapters.ts";
 import { assignHarnesses, runGauntlet } from "./orchestrate.ts";
@@ -142,6 +142,49 @@ describe("canonical local gauntlet command dispatch (unit only)", () => {
 });
 
 describe("the gauntlet orchestrator", () => {
+  test("the staging shell keeps the direct runner's token-accounting diagnosis", () => {
+    const directory = mkdtempSync(resolve(tmpdir(), "gauntlet-staging-dispatch-"));
+    const origin = "https://gauntlet-staging.invalid";
+    const urlsFile = resolve(directory, "join-urls");
+    writeFileSync(
+      urlsFile,
+      Array.from(
+        { length: 10 },
+        (_, index) => `${origin}/join/ASIMP-EN-fixture${index}#v1.fixture-secret-${index}`,
+      ).join("\n"),
+    );
+    // Only the initial handbook probe is doubled. The shell runs the real Bun CLI.
+    writeFileSync(resolve(directory, "curl"), "#!/bin/bash\nprintf '200\\t'\n", {
+      mode: 0o700,
+    });
+    const result = spawnSync("/bin/bash", [resolve(import.meta.dir, "run.sh")], {
+      cwd: resolve(import.meta.dir, "../.."),
+      encoding: "utf8",
+      env: {
+        PATH: `${directory}:${dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+        ASIMPOSIUM_E2E_RUN_ID: "gauntlet-staging-dispatch-unit",
+        ASIMPOSIUM_STAGING_AGENT_BASE_URL: origin,
+        GAUNTLET_JOIN_URLS_FILE: urlsFile,
+        GAUNTLET_PROBLEM_ID: "P-STG-1",
+        GAUNTLET_SPONSOR_ID: "U-STG-1",
+      },
+      timeout: 5000,
+    });
+    expect(result.status, result.stderr).toBe(78);
+    expect(result.stderr).toBe("");
+    const [preflight, diagnostic] = result.stdout
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(preflight).toEqual({
+      status: "blocked",
+      code: "GAUNTLET_STAGING_TOKEN_ACCOUNTING_UNAVAILABLE",
+      measurable_attempts: 7,
+      required_completions: 8,
+    });
+    expect(diagnostic).toMatchObject({ status: preflight.status, code: preflight.code });
+  });
+
   test("harnesses rotate across the adapters (diversity is structural)", () => {
     expect(assignHarnesses(6)).toEqual([
       "claude-code",
