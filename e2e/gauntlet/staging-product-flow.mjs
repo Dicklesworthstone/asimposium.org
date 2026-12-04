@@ -31,7 +31,12 @@ import {
 } from "../../packages/contracts/src/sessions.ts";
 import { HARNESS_ADAPTERS } from "./adapters.ts";
 import { runHarnessAgent, supportsFirstPromotionAccounting } from "./harness-agent.mjs";
-import { GAUNTLET_PASS_FRACTION, GAUNTLET_REQUIRED_ATTEMPTS, scoreGauntlet } from "./scorecard.ts";
+import {
+  GAUNTLET_MIN_HARNESS_COUNT,
+  GAUNTLET_PASS_FRACTION,
+  GAUNTLET_REQUIRED_ATTEMPTS,
+  scoreGauntlet,
+} from "./scorecard.ts";
 import { GAUNTLET_STAGES, gauntletVerdict } from "./state-verdict.mjs";
 
 const FORBIDDEN_PRODUCTION_HOSTS = new Set([
@@ -704,11 +709,24 @@ export async function runStagingCohort({
   const results = [];
   const attempts = [];
 
-  if (
-    entries.length === GAUNTLET_REQUIRED_ATTEMPTS &&
-    harnessAgent === runHarnessAgent &&
-    typeof runner !== "function"
-  ) {
+  if (harnessAgent === runHarnessAgent && typeof runner !== "function") {
+    const issues = [];
+    const harnesses = new Set(entries.map((entry) => entry.harness));
+    const supportedHarnesses = new Set(HARNESS_ADAPTERS.map((adapter) => adapter.harness));
+    if (entries.length !== GAUNTLET_REQUIRED_ATTEMPTS) issues.push("attempt_count");
+    if (new Set(entries.map((entry) => entry.enrollmentId)).size !== entries.length) {
+      issues.push("duplicate_enrollment");
+    }
+    if ([...harnesses].some((harness) => !supportedHarnesses.has(harness))) {
+      issues.push("unknown_harness");
+    }
+    if (harnesses.size < GAUNTLET_MIN_HARNESS_COUNT) issues.push("insufficient_harness_diversity");
+    if (issues.length > 0) {
+      const code = "GAUNTLET_STAGING_COHORT_INVALID";
+      emit({ status: "fail", code, issues });
+      return { ok: false, exitCode: 64, code, results, scorecard: null, attempts };
+    }
+
     const measurableAttempts = entries.filter((entry) =>
       supportsFirstPromotionAccounting(entry.harness),
     ).length;

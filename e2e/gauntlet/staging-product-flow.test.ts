@@ -610,21 +610,54 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     }
   });
 
-  test("real harness rotation stops before approval when only seven attempts can be measured", async () => {
+  test("real staging preflight rejects invalid or unmeasurable cohorts before approval", async () => {
     const targetOrigin = "https://gauntlet-staging.invalid";
-    const entries = parseJoinUrlsFile(
+    const oversized = parseJoinUrlsFile(
       Array.from(
-        { length: 10 },
+        { length: 11 },
         (_, i) => `${targetOrigin}/join/ASIMP-EN-fixture${i}#v1.fixture-secret-${i}`,
       ).join("\n"),
       { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID },
     );
+    const entries = oversized.slice(0, 10);
     const records: Record<string, unknown>[] = [];
     let approvalCalls = 0;
     const approveEnrollment = () => {
       approvalCalls += 1;
       throw new Error("test stops before the harness launches");
     };
+    for (const [supplied, issue] of [
+      [entries.slice(0, -1), "attempt_count"],
+      [oversized, "attempt_count"],
+      [
+        entries.map((entry, i) =>
+          i === 1 ? { ...entry, enrollmentId: "ASIMP-EN-fixture0" } : entry,
+        ),
+        "duplicate_enrollment",
+      ],
+      [
+        entries.map((entry, i) => (i === 1 ? { ...entry, harness: "unknown" } : entry)),
+        "unknown_harness",
+      ],
+      [
+        entries.map((entry) =>
+          entry.harness === "gemini" ? { ...entry, harness: "claude-code" } : entry,
+        ),
+        "insufficient_harness_diversity",
+      ],
+    ] as const) {
+      const rejected: Record<string, unknown>[] = [];
+      const outcome = await runStagingCohort({
+        targetOrigin,
+        entries: supplied,
+        approveEnrollment,
+        emit: (record) => rejected.push(record),
+      });
+      expect(outcome).toMatchObject({ ok: false, exitCode: 64, attempts: [] });
+      expect(rejected).toEqual([
+        { status: "fail", code: "GAUNTLET_STAGING_COHORT_INVALID", issues: [issue] },
+      ]);
+    }
     const outcome = await runStagingCohort({
       targetOrigin,
       entries,
