@@ -103,6 +103,7 @@ export function runStagingCohort(options: {
   ) => Promise<{
     readonly unavailable?: boolean;
     readonly tokens?: number | null;
+    readonly tokenUsage?: Readonly<Record<string, number | boolean | string>> | null;
     readonly firstPromotionTokenUsage?: { readonly totalTokens: number } | null;
   }>;
   readonly emit?: (record: Record<string, unknown>) => void;

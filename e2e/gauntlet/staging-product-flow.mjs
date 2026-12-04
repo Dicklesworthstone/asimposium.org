@@ -782,6 +782,7 @@ export async function runStagingCohort({
               ? harnessResult.firstPromotionTokenUsage.totalTokens
               : 0,
           wholeSessionTokens: harnessResult.tokens ?? null,
+          wholeSessionTokenUsage: harnessResult.tokenUsage ?? null,
           firstPromotionTokenUsage: harnessResult.firstPromotionTokenUsage ?? null,
         };
       }
@@ -840,7 +841,9 @@ export async function runStagingCohort({
       completed,
       tokens_used: tokensUsed,
       whole_session_tokens: runOutcome?.wholeSessionTokens ?? null,
-      first_promotion_token_usage: runOutcome?.firstPromotionTokenUsage ?? null,
+      whole_session_token_usage: runOutcome?.wholeSessionTokenUsage ?? null,
+      first_promotion_token_usage:
+        tokensUsed > 0 ? (runOutcome?.firstPromotionTokenUsage ?? null) : null,
       served_bytes: snap.servedBytes,
       stage_reached: result.stageReached,
       reached: verdict.reached,

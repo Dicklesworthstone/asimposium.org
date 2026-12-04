@@ -313,6 +313,9 @@ async function startLoopbackStagingServer(
     origin,
     mint,
     approve,
+    withdrawClaims() {
+      publicClaims.length = 0;
+    },
     cardRead,
     close: () =>
       new Promise<void>((resolve) => {
@@ -657,9 +660,10 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
 
   test("default harness path scores first-promotion usage, keeps whole-session usage separate, and fails closed without the boundary", async () => {
     for (const control of [
-      { first: 14_200, whole: 90_000, passed: true, completed: 10 },
-      { first: 26_000, whole: 27_000, passed: false, completed: 10 },
-      { first: null, whole: 14_200, passed: false, completed: 0 },
+      { first: 14_200, whole: 90_000, withdraw: false, passed: true, completed: 10 },
+      { first: 26_000, whole: 27_000, withdraw: false, passed: false, completed: 10 },
+      { first: null, whole: 14_200, withdraw: false, passed: false, completed: 0 },
+      { first: 14_200, whole: 90_000, withdraw: true, passed: false, completed: 0 },
     ]) {
       const server = await startLoopbackStagingServer();
       try {
@@ -667,6 +671,20 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
           Array.from({ length: 10 }, (_, i) => server.mint(i).joinUrl).join("\n"),
           { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID },
         );
+        const wholeUsage = {
+          scope: "whole_session",
+          totalTokens: control.whole,
+          cachedInputTokens: 500,
+          uncachedTokens: control.whole - 500,
+        };
+        const firstUsage =
+          control.first === null
+            ? null
+            : {
+                scope: "first_promotion",
+                totalTokens: control.first,
+                uncachedTokens: control.first,
+              };
         const outcome = await runStagingCohort({
           targetOrigin: server.origin,
           allowLoopback: true,
@@ -675,17 +693,22 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
           harnessAgent: async (_harness, joinUrl, options) => {
             await scriptedAgentLoop(joinUrl, PROBLEM_ID);
             expect(options.firstPromotionAt()).toBeNumber();
+            if (control.withdraw) server.withdrawClaims();
             return {
               tokens: control.whole,
-              firstPromotionTokenUsage:
-                control.first === null ? null : { totalTokens: control.first },
+              tokenUsage: wholeUsage,
+              firstPromotionTokenUsage: firstUsage,
             };
           },
         });
         expect(outcome.scorecard?.passed).toBe(control.passed);
         expect(outcome.scorecard?.completed).toBe(control.completed);
-        expect(outcome.scorecard?.medianTokens).toBe(control.first ?? 0);
+        expect(outcome.scorecard?.medianTokens).toBe(control.withdraw ? 0 : (control.first ?? 0));
         expect(outcome.attempts[0]?.whole_session_tokens).toBe(control.whole);
+        expect(outcome.attempts[0]?.whole_session_token_usage).toEqual(wholeUsage);
+        expect(outcome.attempts[0]?.first_promotion_token_usage).toEqual(
+          control.withdraw ? null : firstUsage,
+        );
       } finally {
         await server.close();
       }
