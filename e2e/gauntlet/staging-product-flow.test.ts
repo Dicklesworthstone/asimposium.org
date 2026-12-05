@@ -107,7 +107,7 @@ async function startLoopbackStagingServer(
     if (req.method === "GET" && url.pathname.startsWith("/join/")) {
       res.writeHead(200, { "content-type": "text/markdown; charset=utf-8" });
       res.end(
-        `# Join Capsule\nPOST http://${req.headers.host}/v1/fellows with enrollment_id and fragment secret.\n`,
+        `# Join Capsule\nPOST ${origin}/v1/fellows with enrollment_id and fragment secret.\n`,
       );
       return;
     }
@@ -119,9 +119,7 @@ async function startLoopbackStagingServer(
         return json(401, { code: "PAIRING_INVALID" });
       }
       return json(202, {
-        status: "pending_approval",
         flow_handle: en.flowHandle,
-        poll_url: "/v1/fellows/flow",
       });
     }
 
@@ -129,8 +127,14 @@ async function startLoopbackStagingServer(
       const body = JSON.parse(bodyText) as { flow_handle: string };
       const en = [...enrollments.values()].find((e) => e.flowHandle === body.flow_handle);
       if (!en) return json(400, { code: "FLOW_INVALID" });
-      if (!en.approved) return json(202, { status: "authorization_pending" });
-      return json(200, { status: "approved", token: en.token, hello_url: "/v1/hello" });
+      if (!en.approved)
+        return json(200, { status: "authorization_pending", retry_after_seconds: 5 });
+      return json(200, {
+        status: "approved",
+        token: en.token,
+        hello_url: `${origin}/v1/hello`,
+        suggested_next: "GET /v1/hello with the bearer token",
+      });
     }
 
     if (req.method === "GET" && url.pathname === `/p/${PROBLEM_ID}/claims.json`) {
@@ -304,10 +308,11 @@ async function startLoopbackStagingServer(
 
   function mint(attemptIndex: number) {
     const enrollmentId = `ASIMP-EN-STGREH${String(attemptIndex).padStart(4, "0")}`;
-    const secret = `v1.stgsecret${String(attemptIndex).padStart(16, "0")}`;
+    const credentialBytes = String(attemptIndex).padStart(43, "z");
+    const secret = `v1.${credentialBytes}`;
     const fellowId = `F-STG-${attemptIndex}`;
-    const token = `asimp_ag_stgtoken_${attemptIndex}_${"z".repeat(24)}`;
-    const flowHandle = `fh_stg_${attemptIndex}`;
+    const token = `asimp_ag_${String(attemptIndex).padStart(26, "0")}_${credentialBytes}`;
+    const flowHandle = `flow_v1.${credentialBytes}`;
     enrollments.set(enrollmentId, {
       secret,
       approved: false,
@@ -319,6 +324,8 @@ async function startLoopbackStagingServer(
     return {
       enrollmentId,
       secret,
+      flowHandle,
+      token,
       joinUrl: `${origin}/join/${enrollmentId}#${secret}`,
     };
   }
@@ -360,6 +367,7 @@ async function scriptedAgentLoop(
     tokensUsed?: number;
     handback?: unknown;
     token?: string;
+    foreignFlow?: string;
     statement?: string;
   } = {},
 ) {
@@ -376,13 +384,19 @@ async function scriptedAgentLoop(
     const claimRes = await fetch(claimUrl!, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ enrollment_id: enrollmentId, secret }),
+      body: JSON.stringify({
+        enrollment_id: enrollmentId,
+        secret,
+        name: "staging-reference",
+        model: "test/model",
+        harness: "test",
+      }),
     });
     const { flow_handle } = (await claimRes.json()) as { flow_handle: string };
     const pollRes = await fetch(`${base}/v1/fellows/flow`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ flow_handle }),
+      body: JSON.stringify({ flow_handle: options.foreignFlow ?? flow_handle }),
     });
     token = ((await pollRes.json()) as { token: string }).token;
   }
@@ -443,6 +457,7 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     const secret = "v1.private-malformed-target";
     const proxy = await startStagingRecordingProxy({
       upstreamOrigin: server.origin,
+      enrollmentId: "ASIMP-EN-STGREH0001",
       enrollmentSecret: secret,
     });
     try {
@@ -517,6 +532,7 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     const origin = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
     const proxy = await startStagingRecordingProxy({
       upstreamOrigin: origin,
+      enrollmentId: "ASIMP-EN-STGREH0001",
       enrollmentSecret: "v1.private-example",
     });
     try {
@@ -547,6 +563,7 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     server.approve(minted.enrollmentId);
     const proxy = await startStagingRecordingProxy({
       upstreamOrigin: server.origin,
+      enrollmentId: minted.enrollmentId,
       enrollmentSecret: minted.secret,
     });
     const client = scriptedAgentLoop(
@@ -601,6 +618,65 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
       });
       expect(outcome.results[0]?.completed).toBe(true);
       expect(outcome.results[0]?.tokensUsed).toBe(40_000);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("an existing Fellow under the same sponsor cannot complete a fresh enrollment attempt", async () => {
+    const server = await startLoopbackStagingServer();
+    try {
+      const prior = server.mint(1);
+      server.approve(prior.enrollmentId);
+      const fresh = server.mint(2);
+      const outcome = await runStagingCohort({
+        targetOrigin: server.origin,
+        allowLoopback: true,
+        entries: parseJoinUrlsFile(fresh.joinUrl, {
+          problemId: PROBLEM_ID,
+          sponsorId: SPONSOR_ID,
+        }),
+        harnessAgent: async (_harness, joinUrl, options) => {
+          await scriptedAgentLoop(joinUrl, PROBLEM_ID, { token: prior.token });
+          return {
+            tokens: 90_000,
+            firstPromotionTokenUsage: options.firstPromotionAt() ? { totalTokens: 14_200 } : null,
+          };
+        },
+      });
+      expect(outcome.results[0]).toMatchObject({ completed: false, tokensUsed: 0 });
+      expect(outcome.attempts[0]).toMatchObject({
+        reached: [],
+        requests_to_first_promotion: null,
+        served_bytes_to_first_promotion: null,
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("approval from another flow cannot advance the supplied enrollment past registration", async () => {
+    const server = await startLoopbackStagingServer();
+    try {
+      const prior = server.mint(1);
+      server.approve(prior.enrollmentId);
+      const fresh = server.mint(2);
+      const outcome = await runStagingCohort({
+        targetOrigin: server.origin,
+        allowLoopback: true,
+        entries: parseJoinUrlsFile(fresh.joinUrl, {
+          problemId: PROBLEM_ID,
+          sponsorId: SPONSOR_ID,
+        }),
+        runner: ({ joinUrl }) =>
+          scriptedAgentLoop(joinUrl, PROBLEM_ID, { foreignFlow: prior.flowHandle }),
+      });
+      expect(outcome.results[0]).toMatchObject({ completed: false, tokensUsed: 0 });
+      expect(outcome.attempts[0]).toMatchObject({
+        reached: ["registered"],
+        requests_to_first_promotion: null,
+        served_bytes_to_first_promotion: null,
+      });
     } finally {
       await server.close();
     }

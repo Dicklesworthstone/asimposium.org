@@ -20,6 +20,21 @@ interface PromotionReceipt {
   readonly seq: number;
 }
 
+interface StagingObservation {
+  readonly at?: number;
+  readonly has_falsifier?: boolean;
+  readonly started_order: number;
+  readonly completed_order: number | null;
+  readonly claim_id: string | null;
+  readonly claim_receipt?: PromotionReceipt | null;
+  readonly method: string;
+  readonly path: string;
+  readonly status: number;
+  readonly code: string | null;
+  readonly bytes: number;
+  readonly injected: boolean;
+}
+
 export function validateStagingAgentOrigin(
   rawOrigin: string | undefined,
   options?: { readonly allowLoopback?: boolean },
@@ -32,6 +47,7 @@ export function parseJoinUrlsFile(
 
 export function startStagingRecordingProxy(options: {
   readonly upstreamOrigin: string;
+  readonly enrollmentId: string;
   readonly enrollmentSecret: string;
   readonly injectFirstPromoteRefusal?: boolean;
 }): Promise<{
@@ -45,20 +61,8 @@ export function startStagingRecordingProxy(options: {
       readonly has_handback: boolean;
       readonly workshop_objects: number;
     }[];
-    readonly observations: readonly {
-      readonly at?: number;
-      readonly has_falsifier?: boolean;
-      readonly started_order: number;
-      readonly completed_order: number | null;
-      readonly claim_id: string | null;
-      readonly claim_receipt?: PromotionReceipt | null;
-      readonly method: string;
-      readonly path: string;
-      readonly status: number;
-      readonly code: string | null;
-      readonly bytes: number;
-      readonly injected: boolean;
-    }[];
+    readonly observations: readonly StagingObservation[];
+    readonly evidence: readonly StagingObservation[];
     readonly injected: boolean;
     readonly secretSeenInPaths: boolean;
     readonly servedBytes: number;

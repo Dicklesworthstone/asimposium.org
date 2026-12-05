@@ -1,6 +1,13 @@
 /** Real Workerd rehearsal of the staging observer; no model/OAuth/hosted G-C claim. */
 import assert from "node:assert/strict";
-import { approvePending, mintEnrollment, SPONSOR, setUpProblem } from "./local-product-flow.mjs";
+import {
+  approvePending,
+  enrollSetupFellow,
+  fellowPost,
+  mintEnrollment,
+  SPONSOR,
+  setUpProblem,
+} from "./local-product-flow.mjs";
 import { startLocalTarget, USER_AGENT } from "./local-target.mjs";
 import { runReferenceAgent } from "./reference-agent.mjs";
 import { parseJoinUrlsFile, runStagingCohort } from "./staging-product-flow.mjs";
@@ -90,6 +97,37 @@ try {
       }),
     );
   }
+
+  const sponsorId = `${SPONSOR}_observer4`;
+  const prior = await enrollSetupFellow(target, sponsorId, "previous-observer-fellow", ["promote"]);
+  const fresh = await mintEnrollment(target, ["promote"], problemId, sponsorId);
+  const entries = parseJoinUrlsFile(fresh.join_url, { problemId, sponsorId });
+  const outcome = await runStagingCohort({
+    targetOrigin: target.origin,
+    allowLoopback: true,
+    entries,
+    runner: async ({ proxyOrigin }) => {
+      const hello = await fetch(`${proxyOrigin}/v1/hello`, {
+        headers: { "user-agent": USER_AGENT, authorization: `Bearer ${prior.token}` },
+      });
+      assert.equal(hello.status, 200, "the earlier Fellow's real bearer still works");
+      const { protocol_digest } = await hello.json();
+      const opened = await fellowPost(
+        { origin: proxyOrigin },
+        "/v1/sessions",
+        { problem_id: problemId, protocol_digest },
+        prior.token,
+      );
+      assert.equal(opened.status, 201, "the earlier Fellow can really open a session");
+      return { tokensUsed: 0 };
+    },
+  });
+  assert.deepEqual(outcome.attempts[0].reached, []);
+  assert.equal(outcome.attempts[0].requests_to_first_promotion, null);
+  assert.equal(outcome.attempts[0].served_bytes_to_first_promotion, null);
+  console.log(
+    JSON.stringify({ mode: "existing-fellow", state_loop: "correctly-incomplete", checks: "pass" }),
+  );
 } finally {
   await target.close();
 }

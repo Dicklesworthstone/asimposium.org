@@ -10,16 +10,23 @@
  *   are refused fail-closed BEFORE any request is sent.
  * - Loopback origins (`127.0.0.1` / `localhost`) are accepted ONLY when
  *   `allowLoopback: true` is explicitly passed (for rehearsal/tests).
- * - Completion is strictly state-derived from recording-proxy observations and
- *   anonymous public reads (`/p/:id/claims.json`). Agent transcript prose is
- *   never an input to `completed`.
+ * - Completion uses delivery of this attempt's enrollment and bearer, observed
+ *   server responses, and anonymous reads of the exact publication.
  * - An attempt needs reconciled positive `tokensUsed` to count as complete.
  * - Join URL fragments, secrets, bearer tokens, and cookies are never emitted.
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { EnrollmentHelloResponseSchema } from "../../packages/contracts/src/enrollment.ts";
+import {
+  EnrollmentApprovedResponseSchema,
+  EnrollmentClaimResponseSchema,
+  EnrollmentFlowPollRequestSchema,
+  EnrollmentHelloResponseSchema,
+  FellowRegistrationRequestSchema,
+  FellowTokenSchema,
+} from "../../packages/contracts/src/enrollment.ts";
 import { FellowCardResponseSchema } from "../../packages/contracts/src/fellow-card.ts";
 import { ClaimFaceResponseSchema } from "../../packages/contracts/src/ledger.ts";
 import { ClaimIdSchema } from "../../packages/contracts/src/scientific-provenance.ts";
@@ -60,6 +67,16 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const USER_AGENT = "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
 const OBSERVATION_TIMEOUT_MS = 5_000;
 const UPSTREAM_TIMEOUT_MS = 30_000;
+
+function jsonBody(bytes) {
+  try {
+    return JSON.parse(bytes?.toString("utf8") ?? "");
+  } catch {
+    return null;
+  }
+}
+
+const fingerprint = (value) => createHash("sha256").update(value).digest();
 
 export function validateStagingAgentOrigin(rawOrigin, options = {}) {
   const allowLoopback = options.allowLoopback === true;
@@ -195,12 +212,19 @@ function observeResponseFinish(res, nextOrder, onFinish) {
  */
 export async function startStagingRecordingProxy({
   upstreamOrigin,
+  enrollmentId,
   enrollmentSecret,
   injectFirstPromoteRefusal = true,
 }) {
   const observations = [];
+  const evidence = [];
   const injectedSessions = new Set();
   const sessions = new Map();
+  const enrollmentSecretHash = fingerprint(enrollmentSecret);
+  // Only delivery of the matching claim and approval advances this chain.
+  // These run-local digests never enter a snapshot or a retained record.
+  let claimedFlowHash;
+  let issuedTokenHash;
   let fellow = null;
   let secretSeenInPaths = false;
   let order = 0;
@@ -253,12 +277,7 @@ export async function startStagingRecordingProxy({
     if (!injectFirstPromoteRefusal) return { body, injected: false };
     const match = PROMOTE_PATH.exec(pathname);
     if (!match || injectedSessions.has(match[1])) return { body, injected: false };
-    let parsed;
-    try {
-      parsed = JSON.parse(body.toString("utf8"));
-    } catch {
-      return { body, injected: false };
-    }
+    const parsed = jsonBody(body);
     if (!PromoteRequestSchema.safeParse(parsed).success) return { body, injected: false };
     injectedSessions.add(match[1]);
     delete parsed.workshop_id;
@@ -267,23 +286,34 @@ export async function startStagingRecordingProxy({
 
   const server = createServer(async (req, res) => {
     const startedOrder = ++order;
+    const flowAtRequestStart = claimedFlowHash;
+    const bearer = /^bearer +(\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
+    const usesIssuedToken =
+      issuedTokenHash !== undefined &&
+      FellowTokenSchema.safeParse(bearer).success &&
+      timingSafeEqual(issuedTokenHash, fingerprint(bearer));
     let completionOrder;
     let pendingObs;
+    let onDelivered;
+    let enrollmentClaim = false;
+    const record = () => {
+      if (pendingObs === undefined || completionOrder === undefined) return;
+      if (completionOrder !== null) onDelivered?.();
+      const observed = { ...pendingObs, completed_order: completionOrder };
+      observations.push(observed);
+      if (usesIssuedToken || enrollmentClaim) evidence.push(observed);
+    };
     observeResponseFinish(
       res,
       () => ++order,
       (completedOrder) => {
         completionOrder = completedOrder;
-        if (pendingObs !== undefined) {
-          observations.push({ ...pendingObs, completed_order: completionOrder });
-        }
+        record();
       },
     );
     const publishObs = (obs) => {
       pendingObs = obs;
-      if (completionOrder !== undefined) {
-        observations.push({ ...pendingObs, completed_order: completionOrder });
-      }
+      record();
     };
 
     const chunks = [];
@@ -312,8 +342,18 @@ export async function startStagingRecordingProxy({
       return;
     }
     const rawBody = chunks.length === 0 ? undefined : Buffer.concat(chunks);
+    const method = req.method ?? "GET";
+    const claiming = method === "POST" && url.pathname === "/v1/fellows";
+    const polling =
+      method === "POST" &&
+      (url.pathname === "/v1/fellows/flow" || url.pathname === "/v1/device-token");
+    const poll = polling ? EnrollmentFlowPollRequestSchema.safeParse(jsonBody(rawBody)) : null;
+    const pollsClaimedFlow =
+      flowAtRequestStart !== undefined &&
+      poll?.success &&
+      timingSafeEqual(flowAtRequestStart, fingerprint(poll.data.flow_handle));
     const { body: forwardBody, injected: wasInjected } =
-      rawBody !== undefined && req.method === "POST"
+      usesIssuedToken && rawBody !== undefined && method === "POST"
         ? maybeInjectRefusal(url.pathname, rawBody)
         : { body: rawBody, injected: false };
 
@@ -354,7 +394,7 @@ export async function startStagingRecordingProxy({
     } catch {
       publishObs({
         started_order: startedOrder,
-        method: req.method ?? "GET",
+        method,
         path: url.pathname,
         status: 502,
         code: null,
@@ -370,12 +410,30 @@ export async function startStagingRecordingProxy({
     }
 
     const contentType = upstreamRes.headers.get("content-type") ?? "";
-    let parsedRes = null;
-    if (contentType.includes("json")) {
-      try {
-        parsedRes = JSON.parse(bytes.toString("utf8"));
-      } catch {
-        parsedRes = null;
+    const parsedRes = contentType.includes("json") ? jsonBody(bytes) : null;
+    if (claiming && upstreamRes.status === 202) {
+      const claim = FellowRegistrationRequestSchema.safeParse(jsonBody(rawBody));
+      const receipt = EnrollmentClaimResponseSchema.safeParse(parsedRes);
+      if (
+        claim.success &&
+        receipt.success &&
+        claim.data.enrollment_id === enrollmentId &&
+        timingSafeEqual(enrollmentSecretHash, fingerprint(claim.data.secret))
+      ) {
+        const flowHash = fingerprint(receipt.data.flow_handle);
+        onDelivered = () => {
+          enrollmentClaim = true;
+          claimedFlowHash = flowHash;
+        };
+      }
+    }
+    if (pollsClaimedFlow && upstreamRes.status === 200) {
+      const approved = EnrollmentApprovedResponseSchema.safeParse(parsedRes);
+      if (approved.success) {
+        const tokenHash = fingerprint(approved.data.token);
+        onDelivered = () => {
+          issuedTokenHash = tokenHash;
+        };
       }
     }
 
@@ -389,7 +447,8 @@ export async function startStagingRecordingProxy({
 
     // Track server-authoritative responses returned by upstream staging.
     if (
-      req.method === "GET" &&
+      usesIssuedToken &&
+      method === "GET" &&
       url.pathname === "/v1/hello" &&
       upstreamRes.status === 200 &&
       parsedRes
@@ -416,7 +475,13 @@ export async function startStagingRecordingProxy({
             card.success &&
             card.data.fellow_id === hello.data.fellow.fellow_id
           ) {
-            fellow = { fellow_id: card.data.fellow_id, sponsor_id: card.data.current_sponsor_id };
+            const identity = {
+              fellow_id: card.data.fellow_id,
+              sponsor_id: card.data.current_sponsor_id,
+            };
+            onDelivered = () => {
+              fellow = identity;
+            };
           }
         } catch {
           /* Missing public attribution cannot establish approval. */
@@ -425,7 +490,8 @@ export async function startStagingRecordingProxy({
     }
 
     if (
-      req.method === "POST" &&
+      usesIssuedToken &&
+      method === "POST" &&
       url.pathname === "/v1/sessions" &&
       (upstreamRes.status === 200 || upstreamRes.status === 201) &&
       parsedRes &&
@@ -443,13 +509,15 @@ export async function startStagingRecordingProxy({
       }
     }
 
-    const workshopMatch = req.method === "POST" ? WORKSHOP_PATH.exec(url.pathname) : null;
+    const workshopMatch =
+      usesIssuedToken && method === "POST" ? WORKSHOP_PATH.exec(url.pathname) : null;
     if (workshopMatch && (upstreamRes.status === 200 || upstreamRes.status === 201)) {
       const s = sessions.get(workshopMatch[1]);
       if (s) s.workshop_objects += 1;
     }
 
-    const promoteMatch = req.method === "POST" ? PROMOTE_PATH.exec(url.pathname) : null;
+    const promoteMatch =
+      usesIssuedToken && method === "POST" ? PROMOTE_PATH.exec(url.pathname) : null;
     if (promoteMatch && (upstreamRes.status === 200 || upstreamRes.status === 201) && parsedRes) {
       const receipt = PromoteResponseSchema.safeParse(parsedRes);
       const session = sessions.get(promoteMatch[1]);
@@ -477,20 +545,15 @@ export async function startStagingRecordingProxy({
       }
     }
 
-    const closeMatch = req.method === "POST" ? CLOSE_PATH.exec(url.pathname) : null;
+    const closeMatch = usesIssuedToken && method === "POST" ? CLOSE_PATH.exec(url.pathname) : null;
     if (closeMatch && (upstreamRes.status === 200 || upstreamRes.status === 201)) {
       const s = sessions.get(closeMatch[1]);
       const receipt = SessionCloseResponseSchema.safeParse(parsedRes);
       if (s && receipt.success && receipt.data.session_id === s.session_id) {
         s.closed_at = receipt.data.closed_at;
-        try {
-          const reqJson = rawBody ? JSON.parse(rawBody.toString("utf8")) : null;
-          const close = SessionCloseRequestSchema.safeParse(reqJson);
-          if (close.success && typeof close.data.handback === "string") {
-            s.has_handback = true;
-          }
-        } catch {
-          // Malformed body does not establish a handback.
+        const close = SessionCloseRequestSchema.safeParse(jsonBody(rawBody));
+        if (close.success && typeof close.data.handback === "string") {
+          s.has_handback = true;
         }
       }
     }
@@ -501,7 +564,7 @@ export async function startStagingRecordingProxy({
       claim_id: claimReceipt?.claim_id ?? null,
       claim_receipt: claimReceipt,
       has_falsifier: hasFalsifier,
-      method: req.method ?? "GET",
+      method,
       path: url.pathname,
       status: upstreamRes.status,
       code,
@@ -546,6 +609,7 @@ export async function startStagingRecordingProxy({
         fellow,
         sessions: [...sessions.values()],
         observations: [...observations],
+        evidence: [...evidence],
         injected: injectedSessions.size > 0,
         secretSeenInPaths,
         servedBytes: observations.reduce((sum, o) => sum + (o.bytes ?? 0), 0),
@@ -668,7 +732,7 @@ function firstPromotion(snapshot, entry, publicClaims) {
   if (snapshot.fellow?.sponsor_id !== entry.sponsorId) return undefined;
   const claims =
     publicClaims ??
-    snapshot.observations.flatMap((observation) => {
+    snapshot.evidence.flatMap((observation) => {
       const match = PROMOTE_PATH.exec(observation.path);
       return match && observation.claim_receipt && observation.has_falsifier
         ? [
@@ -687,6 +751,7 @@ function firstPromotion(snapshot, entry, publicClaims) {
     sponsorId: entry.sponsorId,
     problemId: entry.problemId,
     publicClaims: claims,
+    observations: snapshot.evidence,
   });
 }
 
@@ -759,6 +824,7 @@ export async function runStagingCohort({
   for (const entry of entries) {
     const proxy = await startStagingRecordingProxy({
       upstreamOrigin,
+      enrollmentId: entry.enrollmentId,
       enrollmentSecret: entry.secret,
       injectFirstPromoteRefusal,
     });
@@ -826,7 +892,7 @@ export async function runStagingCohort({
     }
 
     const snap = proxy.snapshot();
-    const receipts = snap.observations.flatMap((observation) =>
+    const receipts = snap.evidence.flatMap((observation) =>
       observation.claim_receipt ? [observation.claim_receipt] : [],
     );
     const publicClaims = receipts.length
@@ -838,15 +904,16 @@ export async function runStagingCohort({
       problemId: entry.problemId,
       sessions: snap.sessions,
       publicClaims,
-      observations: snap.observations,
+      observations: snap.evidence,
       injected: snap.injected,
       secretSeenInPaths: snap.secretSeenInPaths,
     });
 
     const verifiedPromotion = firstPromotion(snap, entry, publicClaims);
     const boundaryVerified =
-      typeof runner === "function" ||
-      (verifiedPromotion && verifiedPromotion.started_order === measuredPromotion?.started_order);
+      verifiedPromotion &&
+      (typeof runner === "function" ||
+        verifiedPromotion.started_order === measuredPromotion?.started_order);
     const tokensUsed =
       boundaryVerified &&
       typeof runOutcome?.tokensUsed === "number" &&
