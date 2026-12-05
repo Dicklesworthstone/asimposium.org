@@ -3,6 +3,9 @@ import Ajv2020 from "ajv/dist/2020.js";
 import {
   escapeFts5Query,
   parseExactReference,
+  SCIENTIFIC_SEARCH_KINDS,
+  type ScientificExactReferenceTarget,
+  scientificSearchPath,
   SearchQueryRequestSchema,
   SearchResponseSchema,
 } from "../../src/search.ts";
@@ -50,6 +53,9 @@ describe("W6.8 Search contracts", () => {
       ["valid/search-filtered-request.json", true],
       ["invalid/search-private-status.json", false],
       ["invalid/search-invalid-area.json", false],
+      ["valid/search-scoped-scientific.json", true],
+      ["valid/search-versioned-citation.json", true],
+      ["invalid/search-unscoped-scientific.json", false],
     ] as const) {
       const query = await Bun.file(new URL(`../fixtures/${path}`, import.meta.url)).json();
       expect(SearchQueryRequestSchema.safeParse(query).success).toBe(valid);
@@ -97,6 +103,110 @@ describe("W6.8 Search contracts", () => {
   });
 
   describe("parseExactReference", () => {
+    const scientificTargets = [
+      { objectKind: "hypothesis", id: "H-1" },
+      { objectKind: "evidence", id: "E-1" },
+      { objectKind: "review", id: "R-1" },
+      { objectKind: "gap", id: "G-1" },
+      { objectKind: "conflict", id: "CF-1" },
+      { objectKind: "citation", id: "L-1" },
+      { objectKind: "dead-end", id: "DE-1" },
+      { objectKind: "synthesis", id: "SYNTH-1" },
+      { objectKind: "question", id: "Q-1" },
+      { objectKind: "retraction", id: "R-1" },
+    ] as const;
+
+    test("exact scientific citations preserve their object kind across human and agent faces", () => {
+      expect(scientificTargets.map((target) => target.objectKind)).toEqual(SCIENTIFIC_SEARCH_KINDS);
+      for (const item of scientificTargets) {
+        const target: ScientificExactReferenceTarget = {
+          kind: "scientific", problemId: "P-ALPHA", ...item,
+        };
+        if (item.objectKind !== "retraction") {
+          for (const q of [
+            `P-ALPHA#${item.id}`,
+            `P-ALPHA/${item.id}`,
+            `https://a.asimposium.org/p/P-ALPHA#${item.id}`,
+          ]) expect(parseExactReference(q)).toEqual(target);
+        }
+        for (const format of ["human", "md", "json"] as const) {
+          const path = scientificSearchPath(target, format);
+          for (const prefix of ["", "https://asimposium.org", "https://a-staging.asimposium.org"]) {
+            expect(parseExactReference(prefix + path)).toEqual(target);
+          }
+        }
+      }
+      // Reviews and retractions have overlapping legacy R- identifiers. A
+      // retraction needs its explicit route; a lookup must never guess.
+      expect(parseExactReference("P-ALPHA#R-1")).toMatchObject({ objectKind: "review" });
+      expect(parseExactReference("/r/p/P-ALPHA/retractions/R-1")).toMatchObject({
+        objectKind: "retraction", id: "R-1",
+      });
+    });
+
+    test("scientific citation readers preserve supported versions and snapshot selectors", () => {
+      const citation: ScientificExactReferenceTarget = {
+        kind: "scientific", objectKind: "citation", problemId: "P-ALPHA", id: "L-1",
+        version: 2, through: 41,
+      };
+      expect(parseExactReference("/p/P-ALPHA/citations/L-1%402.json?through=41")).toEqual(citation);
+      expect(parseExactReference(scientificSearchPath(citation, "md"))).toEqual(citation);
+      for (const format of ["human", "md", "json"] as const) {
+        expect(parseExactReference(scientificSearchPath({
+          kind: "scientific", objectKind: "synthesis", problemId: "P-ALPHA", id: "SYNTH-1", version: 1,
+        }, format))).toMatchObject({ objectKind: "synthesis", version: 1 });
+      }
+      for (const [objectKind, segment, id] of [
+        ["gap", "gaps", "G-1"],
+        ["conflict", "conflicts", "CF-1"],
+        ["question", "questions", "Q-1"],
+        ["retraction", "retractions", "R-1"],
+      ] as const) {
+        const expected = { kind: "scientific", objectKind, problemId: "P-ALPHA", id, through: 41 };
+        for (const q of [
+          `/p/P-ALPHA/${segment}.md?target=${id}&through=41`,
+          `/p/P-ALPHA/${segment}?through=41&target=${id}`,
+          `/r/p/P-ALPHA/${segment}/${id}?through=41`,
+        ]) expect(parseExactReference(q)).toEqual(expected);
+      }
+      expect(parseExactReference("/p/P-ALPHA/hypotheses/H-1.md?through=0")).toMatchObject({
+        objectKind: "hypothesis", through: 0,
+      });
+      expect(parseExactReference("/p/P-ALPHA/dead-ends.json?target=DE-1&include_superseded=true"))
+        .toMatchObject({ objectKind: "dead-end", id: "DE-1" });
+    });
+
+    test("scientific reference parsing refuses unsupported selectors without advancing to a head", () => {
+      for (const q of [
+        "P-ALPHA#H-1@2", "P-ALPHA#E-1@1", "P-ALPHA#G-1@2", "P-ALPHA#SYNTH-1@2",
+        "P-ALPHA#L-1@0", "P-ALPHA#L-1@01", "P-ALPHA#L-1@9007199254740992",
+        "/p/P-ALPHA/evidence/E-1.md?through=2",
+        "/p/P-ALPHA/reviews/R-1.md?through=2",
+        "/p/P-ALPHA/syntheses/SYNTH-1.md?through=2",
+        "/p/P-ALPHA/dead-ends.md?target=DE-1&through=2",
+        "/p/P-ALPHA/gaps.md?target=G-1&target=G-2",
+        "/p/P-ALPHA/gaps.md?target=G-1&after=2",
+        "/p/P-ALPHA/gaps.md?target=G-1&through=9007199254740992",
+        "/p/P-ALPHA/conflicts.md?target=CF-1&status=open",
+        "/p/P-ALPHA/questions.md?target=Q-1&through=-1",
+        "/p/P-ALPHA/questions.md?target=Q-1&through=01",
+        "/p/P-ALPHA/questions.md?target=Q-1&through=1&through=2",
+        "/p/P-ALPHA/retractions.md?target=R-1&cursor=1",
+        "/p/P-ALPHA/hypotheses/H-invalid.md",
+        "/p/P-ALPHA/evidence/E-1.html",
+        "/p/P-ALPHA/gaps.md?target=E-1",
+        "/p/P-ALPHA/citations/L-1%2F..",
+        "/p/P-ALPHA/citations/%ZZ",
+        "https://evil.example/p/P-ALPHA/hypotheses/H-1.md",
+        "https://asimposium.org.evil.example/p/P-ALPHA/hypotheses/H-1.md",
+        "https://evil@asimposium.org/p/P-ALPHA/hypotheses/H-1.md",
+        "/p/P--ALPHA/hypotheses/H-1.md",
+      ]) expect(parseExactReference(q)).toBeNull();
+      expect(() => scientificSearchPath({
+        kind: "scientific", objectKind: "evidence", problemId: "P-ALPHA", id: "E-1", through: 1,
+      })).toThrow("Invalid scientific search reference");
+    });
+
     test("resolves scoped formulation references and canonical citation URLs", () => {
       for (const q of ["P-ALPHA#S@2", "P-ALPHA/S@2", "/p/P-ALPHA/statements/2.csl.json"]) {
         expect(parseExactReference(q)).toEqual({
@@ -304,6 +414,17 @@ describe("W6.8 Search contracts", () => {
   });
 
   describe("SearchQueryRequestSchema", () => {
+    test("scientific kind filters are accepted while bare object references teach their scope", () => {
+      for (const kind of SCIENTIFIC_SEARCH_KINDS) {
+        expect(SearchQueryRequestSchema.safeParse({ q: "P-ALPHA#H-1", kind }).success).toBe(true);
+      }
+      for (const q of ["H-1", "E-1", "R-1", "G-1", "CF-1", "L-1@2", "DE-1", "SYNTH-1", "Q-1"]) {
+        const parsed = SearchQueryRequestSchema.safeParse({ q });
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) expect(parsed.error.issues[0]?.message).toContain("enclosing problem");
+      }
+      expect(SearchQueryRequestSchema.safeParse({ q: "the G-1 proof gap" }).success).toBe(true);
+    });
     test("requires enclosing problem for a local claim reference", () => {
       for (const q of ["C-1", " C-9999 ", "C-1@2"]) {
         const result = SearchQueryRequestSchema.safeParse({ q });
@@ -376,6 +497,35 @@ describe("W6.8 Search contracts", () => {
   });
 
   describe("SearchResponseSchema", () => {
+    test("served search schema accepts exact scientific reader paths and refuses a widened selector", async () => {
+      const schema = await Bun.file(new URL("../../generated/ledger.schema.json", import.meta.url)).json();
+      const validate = new Ajv2020({ strict: false }).compile(schema.properties.search_response);
+      for (const [path, expected] of [
+        ["valid/search-scientific-response.json", true],
+        ["invalid/search-scientific-reader.json", false],
+      ] as const) {
+        const response = await Bun.file(new URL(`../fixtures/${path}`, import.meta.url)).json();
+        expect(SearchResponseSchema.safeParse(response).success).toBe(expected);
+        expect(validate(response)).toBe(expected);
+      }
+      for (const [objectKind, id] of [
+        ["hypothesis", "H-1"], ["evidence", "E-1"], ["review", "R-1"], ["gap", "G-1"],
+        ["conflict", "CF-1"], ["citation", "L-1"], ["dead-end", "DE-1"], ["synthesis", "SYNTH-1"],
+        ["question", "Q-1"], ["retraction", "R-1"],
+      ] as const) {
+        const target: ScientificExactReferenceTarget = { kind: "scientific", objectKind, problemId: "P-ALPHA", id };
+        const response = {
+          q: scientificSearchPath(target), source_cursor: 12, total_matches: 1,
+          items: [{ kind: objectKind, id, problem_id: "P-ALPHA", snippet: "Published record.",
+            url: "https://asimposium.org" + scientificSearchPath(target),
+            read_url: scientificSearchPath(target, "md"), match_type: "exact_reference",
+            score_explanation: "exact_scientific_reference" }],
+          omitted: [], next_actions: [],
+        };
+        expect(SearchResponseSchema.safeParse(response).success).toBe(true);
+        expect(validate(response)).toBe(true);
+      }
+    });
     test("served JSON Schema and Zod agree on search result reader paths", async () => {
       const valid = {
         q: "riemann hypothesis",
