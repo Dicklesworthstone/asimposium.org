@@ -6,17 +6,22 @@ const ENTRY = "bundle/gemini.js";
 const SCOPE = "/usr/bin/systemd-run";
 const BWRAP = "/usr/bin/bwrap";
 const NODE = "/usr/bin/node";
+const SYSTEM_SETTINGS = "/etc/gemini-cli/settings.json";
 
 export const GEMINI_SANDBOX_ENTERED = "ASIMPOSIUM_GEMINI_SANDBOX_ENTERED";
 
 // Check the current process's effective cgroup before allowing even the CLI
 // initialization to run. A tmpfs on a host with swap can otherwise hit disk.
+// Gemini's usage statistics are separate from its OpenTelemetry switch.
 const CHECK_SCOPE = `
   IFS=: read -r hierarchy controllers scope </proc/self/cgroup
   [ "$hierarchy" = 0 ]
   [ -n "$scope" ]
   IFS= read -r swap <"/sys/fs/cgroup$scope/memory.swap.max"
   [ "$swap" = 0 ]
+  exec 9<<'ASIMPOSIUM_GEMINI_SETTINGS'
+{"privacy":{"usageStatisticsEnabled":false}}
+ASIMPOSIUM_GEMINI_SETTINGS
   exec "$@"
 `;
 
@@ -94,6 +99,7 @@ export function geminiSandboxLaunch(argv, source = process.env) {
     XDG_RUNTIME_DIR: `${scratch}/run`,
     TMPDIR: `${scratch}/tmp`,
     GEMINI_TELEMETRY_ENABLED: "false",
+    GEMINI_CLI_SYSTEM_SETTINGS_PATH: SYSTEM_SETTINGS,
     LANG: "C.UTF-8",
   };
   const directories = ["home", "config", "state", "cache", "data", "run", "tmp", "work"].flatMap(
@@ -110,6 +116,7 @@ export function geminiSandboxLaunch(argv, source = process.env) {
     ["--ro-bind", "/etc/ssl/certs", "/etc/ssl/certs"],
     ["--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf"],
     ["--ro-bind", "/etc/hosts", "/etc/hosts"],
+    ["--ro-bind-data", "9", SYSTEM_SETTINGS],
     ["--ro-bind", installation.bundle, "/opt/gemini/bundle"],
     ["--ro-bind", installation.manifest, "/opt/gemini/package.json"],
     ["--perms", "0700", "--size", String(256 * 1024 * 1024), "--tmpfs", scratch],

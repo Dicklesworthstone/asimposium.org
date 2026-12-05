@@ -32,7 +32,7 @@ test.skipIf(process.env.ASIMPOSIUM_GAUNTLET_GEMINI_KERNEL_TEST !== "1")(
     );
     writeFileSync(
       join(installation, "bundle", "gemini.js"),
-      `const { existsSync, statSync, statfsSync, writeFileSync } = require("node:fs");
+      `const { closeSync, existsSync, openSync, readFileSync, statSync, statfsSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const [mode, outside, url] = process.argv.slice(2);
 const names = ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "TMPDIR"];
@@ -46,6 +46,13 @@ function rejects(path) {
 (async () => {
   const empty = files.every(path => !existsSync(path));
   if (mode === "seed") for (const path of files) writeFileSync(path, "synthetic-canary");
+  const settingsPath = process.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH;
+  const settings = settingsPath ? JSON.parse(readFileSync(settingsPath, "utf8")) : {};
+  let settingsReadOnly = false;
+  if (settingsPath) {
+    try { closeSync(openSync(settingsPath, "r+")); }
+    catch (error) { settingsReadOnly = error.code === "EROFS"; }
+  }
   const response = await fetch(url, { headers: { "user-agent": "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)" } });
   console.log(JSON.stringify({
     empty,
@@ -57,6 +64,8 @@ function rejects(path) {
     repoAbsent: !existsSync("/data/projects/asimposium.org"),
     parentEnvironmentAbsent: process.env.HOST_ONLY_CANARY === undefined && process.env.DBUS_SESSION_BUS_ADDRESS === undefined,
     providerCredentialPresent: typeof process.env.GEMINI_API_KEY === "string",
+    usageStatisticsDisabled: settings.privacy?.usageStatisticsEnabled === false,
+    settingsReadOnly,
     loopback: response.ok
   }));
 })().catch(() => { process.exitCode = 1; });`,
@@ -88,6 +97,8 @@ function rejects(path) {
           repoAbsent: true,
           parentEnvironmentAbsent: true,
           providerCredentialPresent: true,
+          usageStatisticsDisabled: true,
+          settingsReadOnly: true,
           loopback: true,
         });
       }
