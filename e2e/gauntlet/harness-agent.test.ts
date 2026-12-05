@@ -448,7 +448,10 @@ process.stdin.on("end",async()=>{
     );
     const run = await runHarnessAgent("codex", "https://unit.example/join/synthetic#v1.synthetic", {
       timeoutMs: 5000,
-      firstPromotionAt: () => base + 30,
+      firstPromotionAt: async () => {
+        await Promise.resolve();
+        return base + 30;
+      },
       spawnProcess: (_binary, args, options) =>
         spawn(process.execPath, [fixture, ...args], options),
     });

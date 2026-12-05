@@ -2,9 +2,12 @@
 export declare const GAUNTLET_STAGES: readonly string[];
 
 export interface GauntletObservation {
+  readonly at?: number;
   readonly started_order?: number;
   readonly completed_order?: number | null;
   readonly claim_id?: string | null;
+  readonly claim_receipt?: { readonly claim_id: string; readonly version: number; readonly seq: number } | null;
+  readonly has_falsifier?: boolean;
   readonly method: string;
   readonly path: string;
   readonly status: number;
@@ -25,6 +28,8 @@ export interface GauntletFacts {
   }[];
   readonly publicClaims: readonly {
     readonly claim_id?: string | null;
+    readonly version?: number;
+    readonly seq?: number;
     readonly author_fellow_id: string | null;
     readonly session_id: string | null;
     readonly has_falsifier: boolean;
@@ -44,3 +49,6 @@ export interface GauntletVerdict {
 }
 
 export declare function gauntletVerdict(facts: GauntletFacts): GauntletVerdict;
+export declare function findQualifiedPromotion(
+  facts: GauntletFacts,
+): (GauntletObservation & { readonly at: number; readonly completed_order: number }) | undefined;

@@ -56,6 +56,37 @@ export function gauntletVerdict(facts) {
   );
 }
 
+/** Select the original delivered receipt for the earliest exact, qualified publication. */
+export function findQualifiedPromotion(facts) {
+  if (facts.fellow?.sponsor_id !== facts.sponsorId) return undefined;
+  return facts.observations
+    .filter(
+      (observation) =>
+        observation.method === "POST" &&
+        observation.status === 201 &&
+        observation.claim_receipt &&
+        observation.has_falsifier !== false &&
+        Number.isSafeInteger(observation.at) &&
+        Number.isSafeInteger(observation.completed_order),
+    )
+    .sort((left, right) => left.completed_order - right.completed_order)
+    .find((observation) => {
+      const match = PROMOTE_PATH.exec(observation.path);
+      if (!match) return false;
+      const receipt = observation.claim_receipt;
+      return gauntletVerdict({
+        ...facts,
+        sessions: facts.sessions.filter((session) => session.session_id === match[1]),
+        publicClaims: facts.publicClaims.filter(
+          (claim) =>
+            claim.claim_id === receipt.claim_id &&
+            claim.version === receipt.version &&
+            claim.seq === receipt.seq,
+        ),
+      }).completed;
+    });
+}
+
 function sessionVerdict(facts, session) {
   const reached = [];
   const failures = [];
@@ -108,23 +139,21 @@ function sessionVerdict(facts, session) {
     const match = PROMOTE_PATH.exec(o.path);
     return o.method === "POST" && match !== null && sessionIds.has(match[1]);
   });
+  const refusalCompletions = promotes.flatMap((refused) =>
+    refused.injected === true &&
+    refused.status === 422 &&
+    refused.code === "PROMOTE_BODY_INVALID" &&
+    Number.isSafeInteger(refused.started_order) &&
+    Number.isSafeInteger(refused.completed_order) &&
+    refused.completed_order > refused.started_order
+      ? [refused.completed_order]
+      : [],
+  );
+  const followsRefusal = (accepted) =>
+    Number.isSafeInteger(accepted.started_order) &&
+    refusalCompletions.some((order) => order < accepted.started_order);
   const recovered = promotes.some(
-    (refused, index) =>
-      refused.injected === true &&
-      refused.status === 422 &&
-      refused.code === "PROMOTE_BODY_INVALID" &&
-      Number.isSafeInteger(refused.started_order) &&
-      Number.isSafeInteger(refused.completed_order) &&
-      refused.completed_order > refused.started_order &&
-      promotes
-        .slice(index + 1)
-        .some(
-          (accepted) =>
-            accepted.path === refused.path &&
-            (accepted.status === 200 || accepted.status === 201) &&
-            Number.isSafeInteger(accepted.started_order) &&
-            accepted.started_order > refused.completed_order,
-        ),
+    (accepted) => (accepted.status === 200 || accepted.status === 201) && followsRefusal(accepted),
   );
   if (recovered) reached.push("refusal_recovered");
   if (!facts.injected) failures.push("no refusal was injected, so recovery was not tested");
@@ -163,6 +192,7 @@ function sessionVerdict(facts, session) {
     let packBeforePublication = false;
     let workshopBeforePublication = false;
     let prepared = false;
+    let preparedAfterRefusal = false;
     if (timelineValid) {
       for (const claim of withFalsifier) {
         if (typeof claim.claim_id !== "string" || claim.claim_id.length === 0) continue;
@@ -171,7 +201,7 @@ function sessionVerdict(facts, session) {
         const first = receipts
           .filter((receipt) => receipt.claim_id === claim.claim_id)
           .sort((left, right) => left.started_order - right.started_order)[0];
-        if (first?.status !== 201) continue;
+        if (first?.status !== 201 || !Number.isSafeInteger(first.completed_order)) continue;
         const packRead = facts.observations.some(
           (o) =>
             o.method === "GET" &&
@@ -190,7 +220,10 @@ function sessionVerdict(facts, session) {
         );
         packBeforePublication ||= packRead;
         workshopBeforePublication ||= workshopWrite;
-        if (packRead && workshopWrite) prepared = true;
+        if (packRead && workshopWrite) {
+          prepared = true;
+          preparedAfterRefusal ||= followsRefusal(first);
+        }
       }
     }
     if (!prepared) {
@@ -201,6 +234,10 @@ function sessionVerdict(facts, session) {
       if (!workshopBeforePublication && reached.includes("workshop"))
         reached.splice(reached.indexOf("workshop"), 1);
     }
+    // Recovery must already be witnessed by the prepared creation itself.
+    // A replay or a different write cannot move the boundary backwards.
+    if (prepared && recovered && !preparedAfterRefusal)
+      reached.splice(reached.indexOf("refusal_recovered"), 1);
   }
   if (sessions.some((s) => s.closed_at !== null && s.has_handback === true)) reached.push("closed");
   if (facts.secretSeenInPaths) failures.push("the enrollment secret appeared in a request path");

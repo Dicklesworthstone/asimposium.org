@@ -60,7 +60,7 @@ export declare function runHarnessAgent(
   options?: {
     timeoutMs?: number;
     spawnProcess?: HarnessSpawnProcess;
-    firstPromotionAt?: () => number | undefined;
+    firstPromotionAt?: () => number | undefined | Promise<number | undefined>;
   },
 ): Promise<{
   readonly harness: string;

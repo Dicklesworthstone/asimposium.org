@@ -37,7 +37,7 @@ import {
   GAUNTLET_REQUIRED_ATTEMPTS,
   scoreGauntlet,
 } from "./scorecard.ts";
-import { GAUNTLET_STAGES, gauntletVerdict } from "./state-verdict.mjs";
+import { findQualifiedPromotion, GAUNTLET_STAGES, gauntletVerdict } from "./state-verdict.mjs";
 
 const FORBIDDEN_PRODUCTION_HOSTS = new Set([
   "a.asimposium.org",
@@ -682,38 +682,12 @@ function firstPromotion(snapshot, entry, publicClaims) {
           ]
         : [];
     });
-  return [...snapshot.observations]
-    .sort((left, right) => left.at - right.at || left.started_order - right.started_order)
-    .find((observation) => {
-      const match = PROMOTE_PATH.exec(observation.path);
-      const receipt = observation.claim_receipt;
-      return (
-        observation.method === "POST" &&
-        observation.status === 201 &&
-        receipt &&
-        observation.has_falsifier &&
-        Number.isSafeInteger(observation.completed_order) &&
-        match &&
-        snapshot.sessions.some(
-          (session) => session.session_id === match[1] && session.problem_id === entry.problemId,
-        ) &&
-        gauntletVerdict({
-          fellow: snapshot.fellow,
-          sponsorId: entry.sponsorId,
-          problemId: entry.problemId,
-          sessions: snapshot.sessions.filter((session) => session.session_id === match[1]),
-          publicClaims: claims.filter(
-            (claim) =>
-              claim.claim_id === receipt.claim_id &&
-              claim.version === receipt.version &&
-              claim.seq === receipt.seq,
-          ),
-          observations: snapshot.observations,
-          injected: snapshot.injected,
-          secretSeenInPaths: snapshot.secretSeenInPaths,
-        }).completed
-      );
-    });
+  return findQualifiedPromotion({
+    ...snapshot,
+    sponsorId: entry.sponsorId,
+    problemId: entry.problemId,
+    publicClaims: claims,
+  });
 }
 
 /**

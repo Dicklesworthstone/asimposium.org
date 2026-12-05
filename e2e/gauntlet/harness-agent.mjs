@@ -583,7 +583,7 @@ export async function runHarnessAgent(
         try {
           firstPromotionTokenUsage = collector.usage(
             harness === "codex" ? parseCodexExecUsage(stdout) : parseClaudeCodeUsage(stdout),
-            firstPromotionAt(),
+            await firstPromotionAt(),
           );
         } catch {
           // A missing server boundary cannot turn partial telemetry into a budget.

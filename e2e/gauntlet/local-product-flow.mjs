@@ -31,7 +31,8 @@ import {
 import { HARNESSES, retainedRouteTemplate, runHarnessAgent } from "./harness-agent.mjs";
 import { startLocalTarget, USER_AGENT } from "./local-target.mjs";
 import { REFERENCE_AGENT_MODES, runReferenceAgent } from "./reference-agent.mjs";
-import { GAUNTLET_STAGES, gauntletVerdict } from "./state-verdict.mjs";
+import { fetchAnonymousPublicClaims } from "./staging-product-flow.mjs";
+import { findQualifiedPromotion, GAUNTLET_STAGES, gauntletVerdict } from "./state-verdict.mjs";
 
 function selectedAgents(args) {
   if (args.length === 0) return REFERENCE_AGENT_MODES;
@@ -50,13 +51,6 @@ function selectedAgents(args) {
 
 export const SPONSOR = "usr_gauntlet_local_sponsor";
 const REVIEW_SPONSOR = "usr_gauntlet_local_reviewer";
-const CONJECTURE_CLASS = new Set([
-  "conjecture",
-  "counterexample-claim",
-  "bound",
-  "theorem-attempt",
-]);
-
 function emit(record) {
   console.log(JSON.stringify(record));
 }
@@ -377,36 +371,20 @@ export async function setUpProblem(target, variant = 0) {
   return problemId;
 }
 
-/** The claim face's `claim-detail` item carries the published record as JSON. */
-function readClaimFace(claimFace) {
-  const detail = (Array.isArray(claimFace.items) ? claimFace.items : []).find(
-    (item) => item.kind === "claim-detail",
-  );
-  let claim = {};
-  try {
-    claim = JSON.parse(detail?.body ?? "{}");
-  } catch {
-    claim = {};
-  }
-  return {
-    claim_id: typeof claim.claim_id === "string" ? claim.claim_id : null,
-    author_fellow_id: typeof claim.fellow === "string" ? claim.fellow : null,
-    session_id: typeof claim.session === "string" ? claim.session : null,
-    has_falsifier: typeof claim.falsifier === "string" && claim.falsifier.trim().length > 0,
-    conjecture_class: CONJECTURE_CLASS.has(claim.kind),
-  };
-}
-
 /**
  * What the site served the agent: all bytes, and the bytes and requests up to
- * and including its first successful promotion (Fable §16.1 "to first valid
+ * and including its first qualified promotion (Fable §16.1 "to first valid
  * promotion"). A proxy for the site's share of the token budget, not the
  * harness's own token accounting.
  */
-function servedBudget(observations, realHarness = false) {
-  const firstPromotion = observations.findIndex(
-    (o) => o.method === "POST" && /\/promote$/.test(o.path) && o.status >= 200 && o.status < 300,
-  );
+function servedBudget(observations, firstPromotion, realHarness = false) {
+  const throughPromotion = firstPromotion
+    ? observations.filter(
+        (o) =>
+          Number.isSafeInteger(o.completed_order) &&
+          o.completed_order <= firstPromotion.completed_order,
+      )
+    : null;
   const bytes = (list) => list.reduce((sum, o) => sum + (o.bytes ?? 0), 0);
   // Heaviest routes first (route shape only), so a budget overrun names its cause.
   const byRoute = {};
@@ -425,9 +403,8 @@ function servedBudget(observations, realHarness = false) {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 8),
     served_bytes: bytes(observations),
-    served_bytes_to_first_promotion:
-      firstPromotion < 0 ? null : bytes(observations.slice(0, firstPromotion + 1)),
-    requests_to_first_promotion: firstPromotion < 0 ? null : firstPromotion + 1,
+    served_bytes_to_first_promotion: throughPromotion === null ? null : bytes(throughPromotion),
+    requests_to_first_promotion: throughPromotion?.length ?? null,
   };
 }
 
@@ -486,23 +463,22 @@ async function gatherFacts(
     has_handback: typeof session.handback === "string" && session.handback.trim().length > 0,
     workshop_objects: workshopCounts.get(session.session_id) ?? 0,
   }));
-  // The anonymous public face is the authority for what was published.
-  const face = await fetch(`${target.origin}/p/${problemId}.json`, {
+  const receipts = observations.flatMap((observation) =>
+    observation.claim_receipt?.problem_id === problemId ? [observation.claim_receipt] : [],
+  );
+  // Qualify the exact anonymous publication named by the receipt.
+  const publicClaims = receipts.length
+    ? await fetchAnonymousPublicClaims(target.origin, problemId, receipts)
+    : [];
+  const [claim] = publicClaims;
+  const suffix = claim ? `/claims/${claim.claim_id}@${claim.version}.json` : ".json";
+  const face = await fetch(`${target.origin}/p/${encodeURIComponent(problemId)}${suffix}`, {
     headers: { "user-agent": USER_AGENT },
-  }).then((response) => response.json());
-  // The digest lists claim ids; each claim's own anonymous face carries kind,
-  // falsifier and attribution, following the digest's server-authored links.
-  const claimIds = (Array.isArray(face.items) ? face.items : [])
-    .filter((item) => item.kind === "claim")
-    .map((item) => item.id);
-  const claims = [];
-  for (const id of claimIds) {
-    const claimFace = await fetch(`${target.origin}/p/${problemId}/claims/${id}.json`, {
-      headers: { "user-agent": USER_AGENT },
-    }).then((response) => response.json());
-    claims.push(claimFace);
-  }
-  const publicClaims = claims.map(readClaimFace);
+    redirect: "error",
+    signal: AbortSignal.timeout(5_000),
+  })
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null);
   return {
     facts: {
       fellow: fellow ?? null,
@@ -514,10 +490,9 @@ async function gatherFacts(
       injected: observations.some((o) => o.injected === true),
       secretSeenInPaths: observations.some((o) => o.path.includes(secret)),
     },
-    faceClaimKeys: claims[0] ? Object.keys(claims[0]) : Object.keys(face),
-    faceSample: process.env.GAUNTLET_DEBUG_FACE
-      ? JSON.stringify(claims[0] ?? face).slice(0, 3000)
-      : undefined,
+    faceClaimKeys: Object.keys(face ?? {}),
+    faceSample:
+      process.env.GAUNTLET_DEBUG_FACE && face ? JSON.stringify(face).slice(0, 3000) : undefined,
   };
 }
 
@@ -567,6 +542,14 @@ async function main() {
       );
       const secret = minted.join_url.slice(minted.join_url.indexOf("#") + 1);
       const observationsFrom = target.observations.length;
+      const evidenceInput = {
+        enrollmentId: minted.enrollment_id,
+        problemId: attemptProblem,
+        observationsFrom,
+        secret,
+        sponsorId: attemptSponsor,
+      };
+      let gathered;
       let agentDone = false;
       const approvalTrace = {};
       const approval =
@@ -582,16 +565,12 @@ async function main() {
             );
       const agentOutcome = isHarness
         ? await runHarnessAgent(mode.slice(8), minted.join_url, {
-            firstPromotionAt: () =>
-              target.observations
-                .slice(observationsFrom)
-                .find(
-                  (observation) =>
-                    observation.sponsor !== true &&
-                    observation.method === "POST" &&
-                    /^\/v1\/sessions\/[^/]+\/promote$/.test(observation.path) &&
-                    (observation.status === 200 || observation.status === 201),
-                )?.at,
+            firstPromotionAt: async () => {
+              agentDone = true;
+              await approval;
+              gathered = await gatherFacts(target, evidenceInput);
+              return findQualifiedPromotion(gathered.facts)?.at;
+            },
           }).then((run) => ({
             stage: run.timedOut ? "timeout" : `exit-${run.exitCode}`,
             ok: run.exitCode === 0,
@@ -655,14 +634,10 @@ async function main() {
           "the production idle sweep actually closes the control session",
         );
       }
-      const { facts, faceClaimKeys, faceSample } = await gatherFacts(target, {
-        enrollmentId: minted.enrollment_id,
-        problemId: attemptProblem,
-        observationsFrom,
-        secret,
-        sponsorId: attemptSponsor,
-      });
+      const { facts, faceClaimKeys, faceSample } =
+        gathered ?? (await gatherFacts(target, evidenceInput));
       const verdict = gauntletVerdict(facts);
+      const verifiedPromotion = findQualifiedPromotion(facts);
       if (mode === "no-pack") {
         assert.ok(
           !facts.observations.some((o) => /\/pack$/.test(o.path)),
@@ -886,7 +861,8 @@ async function main() {
               o.code === "MISSING_FALSIFIER" &&
               o.injected !== true,
           ));
-      const firstPromotion = isHarness ? agentOutcome.first_promotion_token_usage : null;
+      const firstPromotion =
+        isHarness && verifiedPromotion ? agentOutcome.first_promotion_token_usage : null;
       const record = {
         attempt: index,
         agent: isHarness ? mode : `reference:${mode}`,
@@ -921,7 +897,7 @@ async function main() {
         agent_reported_stage: agentOutcome.stage,
         approval: approvalTrace,
         requests: facts.observations.length,
-        ...servedBudget(facts.observations, isHarness),
+        ...servedBudget(facts.observations, verifiedPromotion, isHarness),
         // Model API requests are counted by the reconciled provider intervals.
         // Keep these separate from HTTP requests to the site and CLI turns.
         model_requests_to_first_promotion: firstPromotion?.requests ?? null,

@@ -5,7 +5,7 @@
  * Wrangler's test harness, and puts a recording HTTP proxy in front of it. The
  * proxy is the only origin an agent is given. It records, per request, the
  * method, path (no query), status, problem `code`, response lifecycle ordinals
- * and the contract-validated public claim ID; it never records headers
+ * and the contract-validated publication receipt; it never records headers
  * or bodies, because the enrollment secret travels in a POST body and bearer
  * tokens travel in headers.
  *
@@ -246,7 +246,7 @@ export async function startLocalTarget({
         return;
       }
       let code = null;
-      let claimId = null;
+      let claimReceipt = null;
       let firstClaimFormulation = null;
       if ((response.headers.get("content-type") ?? "").includes("json") && response.status >= 400) {
         try {
@@ -262,7 +262,10 @@ export async function startLocalTarget({
       ) {
         try {
           const receipt = PromoteResponseSchema.safeParse(JSON.parse(bytes.toString("utf8")));
-          if (receipt.success) claimId = receipt.data.claim_id;
+          if (receipt.success) {
+            const { claim_id, version, seq, problem_id } = receipt.data;
+            claimReceipt = { claim_id, version, seq, problem_id };
+          }
         } catch {
           // An unverified receipt cannot establish a preparation/publication link.
         }
@@ -284,7 +287,8 @@ export async function startLocalTarget({
       }
       publishObservation({
         started_order: startedOrder,
-        claim_id: claimId,
+        claim_id: claimReceipt?.claim_id ?? null,
+        claim_receipt: claimReceipt,
         at: Date.now(),
         method: req.method,
         path: url.pathname,

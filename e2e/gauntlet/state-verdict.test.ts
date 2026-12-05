@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { GAUNTLET_STAGES, gauntletVerdict } from "./state-verdict.mjs";
+import { findQualifiedPromotion, GAUNTLET_STAGES, gauntletVerdict } from "./state-verdict.mjs";
 
 const sponsorId = "usr_s";
 const problemId = "P-X";
@@ -100,6 +100,61 @@ describe("state-derived gauntlet verdict", () => {
         publicClaims: [...complete.publicClaims, { ...publicClaim, claim_id: "C-2" }],
       }).completed,
     ).toBe(true);
+  });
+  test("accounting skips unprepared, replayed and undelivered publications and pins the exact receipt", () => {
+    const observations = [
+      obs("GET", "/v1/hello", 200),
+      obs("POST", "/v1/sessions/S-1/promote", 422, "PROMOTE_BODY_INVALID", true),
+      obs("POST", "/v1/sessions/S-1/promote", 201),
+      obs("GET", "/v1/sessions/S-1/pack", 200),
+      obs("POST", "/v1/sessions/S-1/promote", 200),
+      obs("POST", "/v1/sessions/S-1/workshop", 201),
+      obs("POST", "/v1/sessions/S-1/promote", 201, null, false, "C-2"),
+    ].map((item) => ({
+      ...item,
+      at: item.completed_order * 10,
+      claim_receipt: item.claim_id
+        ? { claim_id: item.claim_id, version: 1, seq: item.claim_id === "C-1" ? 4 : 7 }
+        : null,
+    }));
+    const early = { ...publicClaim, version: 1, seq: 4 };
+    const qualified = { ...publicClaim, claim_id: "C-2", version: 1, seq: 7 };
+    const facts = { ...complete, observations, publicClaims: [early, qualified] };
+    expect(findQualifiedPromotion(facts)).toEqual(observations.at(-1));
+    for (const changed of [
+      { ...qualified, seq: 8 },
+      { ...qualified, version: 2 },
+    ]) {
+      expect(findQualifiedPromotion({ ...facts, publicClaims: [early, changed] })).toBeUndefined();
+    }
+    expect(
+      findQualifiedPromotion({ ...facts, sessions: [{ ...closedSession, has_handback: false }] }),
+    ).toBeUndefined();
+    expect(
+      findQualifiedPromotion({
+        ...facts,
+        observations: observations.map((item) =>
+          item.claim_id === "C-2" ? { ...item, completed_order: null } : item,
+        ),
+      }),
+    ).toBeUndefined();
+  });
+  test("a later replay cannot qualify a creation that started before refusal delivery", () => {
+    const observations = fullObservations.map((item) => ({
+      ...item,
+      at: item.completed_order * 10,
+      started_order: item.started_order * 10,
+      completed_order: item.injected ? 115 : item.completed_order * 10,
+      claim_receipt: item.claim_id ? { claim_id: item.claim_id, version: 1, seq: 4 } : null,
+    }));
+    const replay = obs("POST", "/v1/sessions/S-1/promote", 200);
+    const facts = {
+      ...complete,
+      observations: [...observations, { ...replay, started_order: 130, completed_order: 140 }],
+      publicClaims: [{ ...publicClaim, version: 1, seq: 4 }],
+    };
+    expect(gauntletVerdict(facts).missing).toEqual(["refusal_recovered"]);
+    expect(findQualifiedPromotion(facts)).toBeUndefined();
   });
   test("a replay without the original creation witness cannot prove new publication", () => {
     const observations = fullObservations.map((observation) =>
