@@ -17,22 +17,36 @@ import {
 const PROBLEM_ID = "P-STAGING-REHEARSAL";
 const SPONSOR_ID = "usr_staging_rehearsal_sponsor";
 
-function publicClaimFace(problem: string, claimId: string, fellow: string, session: string) {
+function publicClaimFace(
+  problem: string,
+  claimId: string,
+  fellow: string,
+  session: string,
+  {
+    version = 1,
+    seq = 2,
+    falsifier = "Exhibit an integer n with 2n mod 2 != 0.",
+    kind = "conjecture",
+  } = {},
+) {
   return {
     ...claimFaceFixture,
     problem,
-    claim_state: { ...claimFaceFixture.claim_state, claim_id: claimId },
+    cursor: Math.max(claimFaceFixture.cursor, seq),
+    claim_state: { ...claimFaceFixture.claim_state, claim_id: claimId, version },
     items: [
       {
         ...claimFaceFixture.items[0],
-        id: `${claimId}@1`,
+        id: `${claimId}@${version}`,
         body: JSON.stringify({
+          problem,
           claim_id: claimId,
-          version: 1,
-          kind: "conjecture",
+          version,
+          seq,
+          kind,
           fellow,
           session,
-          falsifier: "Exhibit an integer n with 2n mod 2 != 0.",
+          falsifier,
         }),
       },
     ],
@@ -73,7 +87,10 @@ async function startLoopbackStagingServer(
     falsifier: string;
     author_fellow_id: string;
     session_id: string;
+    seq: number;
   }> = [];
+  let advancePublicVersion = false;
+  let wrongPublicSequence = false;
   let seq = 0;
 
   const server = createServer(async (req, res) => {
@@ -127,25 +144,26 @@ async function startLoopbackStagingServer(
         claims: publicClaims.map((claim) => ({ id: claim.claim_id })),
       });
     }
-    const publicClaim = /^\/p\/[^/]+\/claims\/(C-[0-9]+)\.json$/.exec(url.pathname);
+    const publicClaim = /^\/p\/[^/]+\/claims\/(C-[0-9]+)(?:@(1|2))?\.json$/.exec(url.pathname);
     if (req.method === "GET" && publicClaim) {
       const claim = publicClaims.find((entry) => entry.claim_id === publicClaim[1]);
       if (!claim) return json(404, {});
-      const face = publicClaimFace(
-        PROBLEM_ID,
-        claim.claim_id,
-        claim.author_fellow_id,
-        claim.session_id,
+      const later = advancePublicVersion && publicClaim[2] !== "1";
+      return json(
+        200,
+        publicClaimFace(
+          PROBLEM_ID,
+          claim.claim_id,
+          claim.author_fellow_id,
+          later ? `S-${"9".repeat(26)}` : claim.session_id,
+          {
+            version: later ? 2 : 1,
+            seq: claim.seq + Number(later || wrongPublicSequence),
+            falsifier: claim.falsifier,
+            kind: claim.kind,
+          },
+        ),
       );
-      face.items[0]!.body = JSON.stringify({
-        claim_id: claim.claim_id,
-        version: 1,
-        kind: claim.kind,
-        fellow: claim.author_fellow_id,
-        session: claim.session_id,
-        falsifier: claim.falsifier,
-      });
-      return json(200, face);
     }
     const fellowCard = /^\/a\/([^/]+)\.json$/.exec(url.pathname);
     if (req.method === "GET" && fellowCard) {
@@ -251,6 +269,7 @@ async function startLoopbackStagingServer(
         falsifier: body.falsifier ?? "Exhibit an integer n >= 1 where 2n mod 2 != 0.",
         author_fellow_id: session.fellowId,
         session_id: promoteMatch[1]!,
+        seq,
       });
       return json(201, {
         claim_id: claimId,
@@ -315,6 +334,12 @@ async function startLoopbackStagingServer(
     approve,
     withdrawClaims() {
       publicClaims.length = 0;
+    },
+    advancePublicVersion() {
+      advancePublicVersion = true;
+    },
+    changePublishedSequence() {
+      wrongPublicSequence = true;
     },
     cardRead,
     close: () =>
@@ -620,6 +645,9 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
       { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID },
     );
     const entries = oversized.slice(0, 10);
+    const eightMeasurable = entries.map((entry, index) =>
+      index === 2 ? { ...entry, harness: "codex" } : entry,
+    );
     const records: Record<string, unknown>[] = [];
     let approvalCalls = 0;
     const approveEnrollment = () => {
@@ -644,6 +672,14 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
           entry.harness === "gemini" ? { ...entry, harness: "claude-code" } : entry,
         ),
         "insufficient_harness_diversity",
+      ],
+      [
+        eightMeasurable.map((entry, i) =>
+          i === 1
+            ? { ...entry, joinUrl: entry.joinUrl.replace(targetOrigin, "https://other.invalid") }
+            : entry,
+        ),
+        "join_origin_mismatch",
       ],
     ] as const) {
       const rejected: Record<string, unknown>[] = [];
@@ -682,13 +718,42 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
       },
     ]);
 
-    const eightMeasurable = entries.map((entry, index) =>
-      index === 2 ? { ...entry, harness: "codex" } : entry,
-    );
     await expect(
       runStagingCohort({ targetOrigin, entries: eightMeasurable, approveEnrollment }),
     ).rejects.toThrow("test stops before the harness launches");
     expect(approvalCalls).toBe(1);
+  });
+
+  test("the final public read verifies the version and sequence written by the measured promotion", async () => {
+    for (const finish of ["advancePublicVersion", "changePublishedSequence"] as const) {
+      const server = await startLoopbackStagingServer();
+      try {
+        const minted = server.mint(1);
+        const result = await runStagingCohort({
+          targetOrigin: server.origin,
+          allowLoopback: true,
+          entries: parseJoinUrlsFile(minted.joinUrl, {
+            problemId: PROBLEM_ID,
+            sponsorId: SPONSOR_ID,
+          }),
+          approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+          harnessAgent: async (_harness, joinUrl, options) => {
+            await scriptedAgentLoop(joinUrl, PROBLEM_ID);
+            expect(options.firstPromotionAt()).toBeNumber();
+            server[finish]();
+            return { firstPromotionTokenUsage: { totalTokens: 12_300 } };
+          },
+        });
+        const valid = finish === "advancePublicVersion";
+        expect(result.results[0]).toMatchObject({
+          completed: valid,
+          tokensUsed: valid ? 12_300 : 0,
+        });
+        expect(result.attempts[0]?.requests_to_first_promotion).toBe(valid ? 9 : null);
+      } finally {
+        await server.close();
+      }
+    }
   });
 
   test("default harness path scores first-promotion usage, keeps whole-session usage separate, and fails closed without the boundary", async () => {
@@ -793,6 +858,14 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
         sponsorId: SPONSOR_ID,
       }),
     ).toThrow("STAGING_ORIGIN_PRODUCTION_FORBIDDEN");
+    for (const unsafe of [
+      "https://user@gauntlet-staging.invalid/join/ASIMP-EN-example#v1.example-secret",
+      "https://gauntlet-staging.invalid/join/ASIMP-EN-example?extra=1#v1.example-secret",
+    ]) {
+      expect(() =>
+        parseJoinUrlsFile(unsafe, { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID }),
+      ).toThrow("GAUNTLET_JOIN_URL_INVALID");
+    }
   });
 
   test("receipt claims are verified directly even when the first page is unavailable or busy", async () => {
@@ -820,6 +893,8 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
         expect(claims).toEqual([
           {
             claim_id: "C-999",
+            version: 1,
+            seq: 2,
             author_fellow_id: "F-OWN",
             session_id: "S-OWN",
             has_falsifier: true,
@@ -1017,6 +1092,8 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
       expect(claims).toEqual([
         {
           claim_id: "C-1",
+          version: 1,
+          seq: 2,
           author_fellow_id: "F-REAL-1",
           session_id: "S-REAL-1",
           has_falsifier: true,

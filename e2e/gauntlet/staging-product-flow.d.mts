@@ -14,6 +14,12 @@ export type OriginValidation =
   | { readonly ok: true; readonly origin: string }
   | { readonly ok: false; readonly exitCode: 64 | 78; readonly code: string };
 
+interface PromotionReceipt {
+  readonly claim_id: string;
+  readonly version: number;
+  readonly seq: number;
+}
+
 export function validateStagingAgentOrigin(
   rawOrigin: string | undefined,
   options?: { readonly allowLoopback?: boolean },
@@ -45,6 +51,7 @@ export function startStagingRecordingProxy(options: {
       readonly started_order: number;
       readonly completed_order: number | null;
       readonly claim_id: string | null;
+      readonly claim_receipt?: PromotionReceipt | null;
       readonly method: string;
       readonly path: string;
       readonly status: number;
@@ -62,13 +69,12 @@ export function startStagingRecordingProxy(options: {
 export function fetchAnonymousPublicClaims(
   upstreamOrigin: string,
   problemId: string,
-  receiptClaimIds?: readonly string[],
+  claimReferences?: readonly (string | PromotionReceipt)[],
   outerSignal?: AbortSignal,
 ): Promise<
-  Array<{
-    readonly claim_id: string | null;
-    readonly author_fellow_id: string | null;
-    readonly session_id: string | null;
+  Array<PromotionReceipt & {
+    readonly author_fellow_id: string;
+    readonly session_id: string;
     readonly has_falsifier: boolean;
     readonly conjecture_class: boolean;
   }>

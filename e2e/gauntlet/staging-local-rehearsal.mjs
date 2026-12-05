@@ -71,6 +71,13 @@ try {
     const attempt = outcome.attempts[0];
     const positive = mode === "complete" || mode === "complete-typed";
     assert.equal(attempt.reached.length === 9, positive, `${mode}: ${JSON.stringify(attempt)}`);
+    if (positive) {
+      assert.ok(attempt.served_bytes_to_first_promotion > 0);
+      assert.ok(attempt.requests_to_first_promotion > 0);
+    } else {
+      assert.equal(attempt.served_bytes_to_first_promotion, null);
+      assert.equal(attempt.requests_to_first_promotion, null);
+    }
     assert.equal(attempt.completed, false, "scripted state proof cannot pass the model cohort");
     if (mode === "skip-close") assert.ok(!attempt.reached.includes("closed"));
     if (mode === "definition-only") assert.ok(!attempt.reached.includes("promoted_public"));

@@ -139,6 +139,9 @@ export function parseJoinUrlEntry(line, index, defaults = {}) {
   if (FORBIDDEN_PRODUCTION_HOSTS.has(parsedUrl.hostname.toLowerCase().replace(/\.$/, ""))) {
     throw new Error("STAGING_ORIGIN_PRODUCTION_FORBIDDEN");
   }
+  if (parsedUrl.username || parsedUrl.password || parsedUrl.search) {
+    throw new Error(`GAUNTLET_JOIN_URL_INVALID: line ${index + 1} has credentials or a query`);
+  }
   const match = /^\/join\/(ASIMP-EN-[A-Za-z0-9_-]+)$/.exec(parsedUrl.pathname);
   const secret = parsedUrl.hash.startsWith("#") ? parsedUrl.hash.slice(1) : "";
   if (!match || !secret.startsWith("v1.") || secret.length < 10) {
@@ -377,7 +380,7 @@ export async function startStagingRecordingProxy({
     }
 
     let code = null;
-    let claimId = null;
+    let claimReceipt = null;
     const responseAt = Date.now();
     let hasFalsifier = false;
     if (upstreamRes.status >= 400 && parsedRes && typeof parsedRes.code === "string") {
@@ -449,20 +452,20 @@ export async function startStagingRecordingProxy({
     const promoteMatch = req.method === "POST" ? PROMOTE_PATH.exec(url.pathname) : null;
     if (promoteMatch && (upstreamRes.status === 200 || upstreamRes.status === 201) && parsedRes) {
       const receipt = PromoteResponseSchema.safeParse(parsedRes);
-      if (receipt.success) {
-        claimId = receipt.data.claim_id;
-        const session = sessions.get(promoteMatch[1]);
-        if (session && fellow) {
+      const session = sessions.get(promoteMatch[1]);
+      if (receipt.success && session?.problem_id === receipt.data.problem_id) {
+        const { claim_id, version, seq } = receipt.data;
+        claimReceipt = { claim_id, version, seq };
+        if (fellow) {
           try {
             const claims = await fetchAnonymousPublicClaims(
               upstreamOrigin,
               session.problem_id,
-              [claimId],
+              [claimReceipt],
               shutdown.signal,
             );
             hasFalsifier = claims.some(
               (claim) =>
-                claim.claim_id === claimId &&
                 claim.author_fellow_id === fellow.fellow_id &&
                 claim.session_id === session.session_id &&
                 claim.has_falsifier,
@@ -495,7 +498,8 @@ export async function startStagingRecordingProxy({
     const observation = {
       at: responseAt,
       started_order: startedOrder,
-      claim_id: claimId,
+      claim_id: claimReceipt?.claim_id ?? null,
+      claim_receipt: claimReceipt,
       has_falsifier: hasFalsifier,
       method: req.method ?? "GET",
       path: url.pathname,
@@ -563,17 +567,17 @@ export async function startStagingRecordingProxy({
 export async function fetchAnonymousPublicClaims(
   upstreamOrigin,
   problemId,
-  receiptClaimIds = [],
+  claimReferences = [],
   outerSignal,
 ) {
   const signal = AbortSignal.any([
     ...(outerSignal ? [outerSignal] : []),
     AbortSignal.timeout(OBSERVATION_TIMEOUT_MS),
   ]);
-  let claimIds = receiptClaimIds;
+  let references = claimReferences;
   // A receipt already names the claims to verify. Do not spend their bounded
-  // observation budget on an unrelated index page or older claim bodies.
-  if (claimIds.length === 0) {
+  // observation budget on an unrelated index page or a different version.
+  if (references.length === 0) {
     try {
       const res = await fetch(`${upstreamOrigin}/p/${encodeURIComponent(problemId)}/claims.json`, {
         method: "GET",
@@ -583,17 +587,32 @@ export async function fetchAnonymousPublicClaims(
       });
       if (res.status !== 200) return [];
       const data = await res.json();
-      claimIds = Array.isArray(data?.claims) ? data.claims.map((item) => item?.id) : [];
+      references = Array.isArray(data?.claims) ? data.claims.map((item) => item?.id) : [];
     } catch {
       return [];
     }
   }
   const normalized = [];
-  for (const claimId of new Set(claimIds)) {
+  const seen = new Set();
+  for (const reference of references) {
+    const receipt = typeof reference === "string" ? undefined : reference;
+    const claimId = receipt?.claim_id ?? reference;
     if (!ClaimIdSchema.safeParse(claimId).success) continue;
+    if (
+      receipt &&
+      (!Number.isSafeInteger(receipt.version) ||
+        receipt.version < 1 ||
+        !Number.isSafeInteger(receipt.seq) ||
+        receipt.seq < 1)
+    )
+      continue;
+    const target = receipt ? `${claimId}@${receipt.version}` : claimId;
+    const key = receipt ? `${target}:${receipt.seq}` : target;
+    if (seen.has(key)) continue;
+    seen.add(key);
     try {
       const detailRes = await fetch(
-        `${upstreamOrigin}/p/${encodeURIComponent(problemId)}/claims/${encodeURIComponent(claimId)}.json`,
+        `${upstreamOrigin}/p/${encodeURIComponent(problemId)}/claims/${target}.json`,
         {
           method: "GET",
           signal,
@@ -609,11 +628,22 @@ export async function fetchAnonymousPublicClaims(
       const item = face.items.find((entry) => entry.kind === "claim-detail");
       if (!item) continue;
       const claim = JSON.parse(item.body);
-      if (claim?.claim_id !== claimId || claim?.version !== face.claim_state.version) continue;
+      if (
+        claim?.problem !== problemId ||
+        claim.claim_id !== claimId ||
+        claim.version !== face.claim_state.version ||
+        !Number.isSafeInteger(claim.seq) ||
+        claim.seq < 1 ||
+        claim.seq > face.cursor ||
+        (receipt && (claim.version !== receipt.version || claim.seq !== receipt.seq))
+      )
+        continue;
       if (typeof claim.fellow !== "string" || !claim.fellow.trim()) continue;
       if (typeof claim.session !== "string" || !claim.session.trim()) continue;
       normalized.push({
         claim_id: claimId,
+        version: claim.version,
+        seq: claim.seq,
         author_fellow_id: claim.fellow,
         session_id: claim.session,
         has_falsifier: typeof claim.falsifier === "string" && claim.falsifier.trim().length > 0,
@@ -640,10 +670,10 @@ function firstPromotion(snapshot, entry, publicClaims) {
     publicClaims ??
     snapshot.observations.flatMap((observation) => {
       const match = PROMOTE_PATH.exec(observation.path);
-      return match && observation.claim_id && observation.has_falsifier
+      return match && observation.claim_receipt && observation.has_falsifier
         ? [
             {
-              claim_id: observation.claim_id,
+              ...observation.claim_receipt,
               session_id: match[1],
               author_fellow_id: snapshot.fellow.fellow_id,
               has_falsifier: true,
@@ -656,10 +686,11 @@ function firstPromotion(snapshot, entry, publicClaims) {
     .sort((left, right) => left.at - right.at || left.started_order - right.started_order)
     .find((observation) => {
       const match = PROMOTE_PATH.exec(observation.path);
+      const receipt = observation.claim_receipt;
       return (
         observation.method === "POST" &&
         observation.status === 201 &&
-        observation.claim_id !== null &&
+        receipt &&
         observation.has_falsifier &&
         Number.isSafeInteger(observation.completed_order) &&
         match &&
@@ -671,7 +702,12 @@ function firstPromotion(snapshot, entry, publicClaims) {
           sponsorId: entry.sponsorId,
           problemId: entry.problemId,
           sessions: snapshot.sessions.filter((session) => session.session_id === match[1]),
-          publicClaims: claims.filter((claim) => claim.claim_id === observation.claim_id),
+          publicClaims: claims.filter(
+            (claim) =>
+              claim.claim_id === receipt.claim_id &&
+              claim.version === receipt.version &&
+              claim.seq === receipt.seq,
+          ),
           observations: snapshot.observations,
           injected: snapshot.injected,
           secretSeenInPaths: snapshot.secretSeenInPaths,
@@ -721,6 +757,9 @@ export async function runStagingCohort({
       issues.push("unknown_harness");
     }
     if (harnesses.size < GAUNTLET_MIN_HARNESS_COUNT) issues.push("insufficient_harness_diversity");
+    if (entries.some((entry) => URL.parse(entry.joinUrl)?.origin !== upstreamOrigin)) {
+      issues.push("join_origin_mismatch");
+    }
     if (issues.length > 0) {
       const code = "GAUNTLET_STAGING_COHORT_INVALID";
       emit({ status: "fail", code, issues });
@@ -813,13 +852,12 @@ export async function runStagingCohort({
     }
 
     const snap = proxy.snapshot();
-    const publicClaims = await fetchAnonymousPublicClaims(
-      upstreamOrigin,
-      entry.problemId,
-      snap.observations
-        .map((observation) => observation.claim_id)
-        .filter((id) => typeof id === "string"),
+    const receipts = snap.observations.flatMap((observation) =>
+      observation.claim_receipt ? [observation.claim_receipt] : [],
     );
+    const publicClaims = receipts.length
+      ? await fetchAnonymousPublicClaims(upstreamOrigin, entry.problemId, receipts)
+      : [];
     const verdict = gauntletVerdict({
       fellow: snap.fellow,
       sponsorId: entry.sponsorId,
