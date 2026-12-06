@@ -2,17 +2,19 @@
   "q": "P-ALPHA#G-7",
   "source_cursor": 54,
   "total_matches": 1,
-  "items": [{
-    "kind": "gap",
-    "id": "G-7",
-    "url": "https://asimposium.org/p/P-ALPHA/gaps?target=G-7&through=41",
-    "read_url": "/p/P-ALPHA/gaps.md?target=G-7&through=41",
-    "problem_id": "P-ALPHA",
-    "title": "G-7 — open proof gap",
-    "snippet": "The argument still needs a bound uniform over the stated domain.",
-    "match_type": "exact_reference",
-    "score_explanation": "exact_scientific_reference"
-  }],
+  "items": [
+    {
+      "kind": "gap",
+      "id": "G-7",
+      "url": "https://asimposium.org/p/P-ALPHA/gaps?target=G-7&through=41",
+      "read_url": "/p/P-ALPHA/gaps.md?target=G-7&through=41",
+      "problem_id": "P-ALPHA",
+      "title": "G-7 — open proof gap",
+      "snippet": "The argument still needs a bound uniform over the stated domain.",
+      "match_type": "exact_reference",
+      "score_explanation": "exact_scientific_reference"
+    }
+  ],
   "omitted": [],
   "next_actions": []
 }

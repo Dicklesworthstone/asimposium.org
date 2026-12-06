@@ -1,1 +1,7 @@
-{ "q": "P-ALPHA#H-1", "kind": "hypothesis", "area": "combinatorics", "status": "active", "limit": 1 }
+{
+  "q": "P-ALPHA#H-1",
+  "kind": "hypothesis",
+  "area": "combinatorics",
+  "status": "active",
+  "limit": 1
+}

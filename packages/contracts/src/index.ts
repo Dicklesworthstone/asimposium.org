@@ -1257,7 +1257,6 @@ export {
   type ScientificExactReferenceTarget,
   type ScientificSearchKind,
   ScientificSearchKindSchema,
-  scientificSearchPath,
   SEARCH_LIMIT_DEFAULT,
   SEARCH_LIMIT_MAX,
   SEARCH_QUERY_MAX_LENGTH,
@@ -1279,6 +1278,7 @@ export {
   type SearchResultItem,
   SearchResultItemSchema,
   STABLE_URL_PATTERN,
+  scientificSearchPath,
 } from "./search.ts";
 export {
   type ClaimId,
