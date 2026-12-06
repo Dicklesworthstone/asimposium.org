@@ -155,7 +155,6 @@ describe("the gauntlet orchestrator", () => {
           join_url: `${origin}/join/${enrollmentId(index)}#v1.fixture-secret-${index}`,
           problem_id: "P-STG-1",
           sponsor_id: "usr_stage",
-          harness: index < 4 ? "claude-code" : index < 8 ? "codex" : "gemini",
         }),
       ).join("\n"),
     );
@@ -168,7 +167,7 @@ describe("the gauntlet orchestrator", () => {
       cwd: resolve(import.meta.dir, "../.."),
       encoding: "utf8" as const,
       env: {
-        PATH: `${directory}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        PATH: directory,
         ASIMPOSIUM_STAGING_AGENT_BASE_URL: origin,
         GAUNTLET_JOIN_URLS_FILE: urlsFile,
       },
@@ -218,15 +217,25 @@ describe("the gauntlet orchestrator", () => {
       },
     });
     expect(external.status, external.stderr).toBe(78);
-    expect(existsSync(marker)).toBe(true);
+    expect(JSON.parse(external.stdout)).toEqual({
+      status: "blocked",
+      code: "GAUNTLET_STAGING_HARNESS_UNAVAILABLE",
+      prerequisites: [
+        { harness: "codex", reason: "binary-unavailable" },
+        { harness: "gemini", reason: "auth" },
+      ],
+    });
+    expect(existsSync(marker)).toBe(false);
   });
 
   test("the staging shell keeps the direct runner's token-accounting diagnosis", () => {
     const directory = mkdtempSync(resolve(tmpdir(), "gauntlet-staging-dispatch-"));
     const origin = "https://gauntlet-staging.invalid";
-    const joinUrls = Array.from(
-      { length: 10 },
-      (_, index) => `${origin}/join/ASIMP-EN-fixture${index}#v1.fixture-secret-${index}`,
+    const joinUrls = Array.from({ length: 10 }, (_, index) =>
+      JSON.stringify({
+        join_url: `${origin}/join/ASIMP-EN-fixture${index}#v1.fixture-secret-${index}`,
+        harness: HARNESS_ADAPTERS[index % HARNESS_ADAPTERS.length]?.harness,
+      }),
     ).join("\n");
     // Only the initial handbook probe is doubled. The shell runs the real Bun CLI.
     writeFileSync(resolve(directory, "curl"), "#!/bin/bash\nprintf '200\\t'\n", {

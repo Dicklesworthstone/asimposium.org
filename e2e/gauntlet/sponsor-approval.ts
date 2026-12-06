@@ -63,7 +63,13 @@ function readSponsorState(directory: string, sponsorId: string) {
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     const stat = fstatSync(fd);
-    if (!stat.isFile() || (stat.mode & 0o077) !== 0 || stat.size > MAX_STORAGE_BYTES) {
+    const owner = process.geteuid?.();
+    if (
+      !stat.isFile() ||
+      (owner !== undefined && stat.uid !== owner) ||
+      (stat.mode & 0o077) !== 0 ||
+      stat.size > MAX_STORAGE_BYTES
+    ) {
       throw new Error("invalid storage state file");
     }
     const bytes = readFileSync(fd);

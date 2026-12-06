@@ -78,9 +78,9 @@ Current scope:
   using the normal staging origin and join-file settings. Transfer only that
   roster to the sponsor account. There, set `ASIMPOSIUM_STAGING_AGORA_BASE_URL`
   and `GAUNTLET_SPONSOR_STATES_DIR`, then run
-  `bun e2e/gauntlet/approve-staging.ts sponsor-roster.json`. Use one owner-only
-  Playwright storage-state file named `<sponsor_id>.json` for each designated
-  sponsor. Once the sponsor command reports `waiting`, run
+  `bun e2e/gauntlet/approve-staging.ts sponsor-roster.json`. For each designated
+  sponsor, use an owner-only Playwright state file named `<sponsor_id>.json`
+  owned by the account running this command. Once it reports `waiting`, run
   `GAUNTLET_EXTERNAL_SPONSOR_APPROVAL=1 bash e2e/gauntlet/run.sh --target staging`
   on the evaluator with no sponsor states present. The sponsor command acts
   through the exact Agora proposal card and verifies its problem binding. The
@@ -112,10 +112,12 @@ Gemini's home, working files, temporary files and session state. It reports
 missing authentication or privacy prerequisites as blocked (exit 78).
 The runner can reconcile Gemini's whole-session counters. First-promotion
 usage remains unknown without a validated request-level boundary.
-Ten plain staging join URLs rotate across four Claude Code, three Codex and
-three Gemini attempts. With only seven attempts eligible for first-promotion
-accounting, the default runner exits 78 with
-`GAUNTLET_STAGING_TOKEN_ACCOUNTING_UNAVAILABLE` before starting any attempt.
+Ten plain staging join URLs assign four Claude Code, four Codex and two Gemini
+attempts. Assignments are fixed before any work begins. Explicit `harness`
+assignments are honored, and a roster with fewer than eight attempts eligible
+for first-promotion accounting exits 78 with
+`GAUNTLET_STAGING_TOKEN_ACCOUNTING_UNAVAILABLE`. The evaluator checks launch
+prerequisites for all selected harnesses before spending any model usage.
 
 All shell runners accept `--self-test`. Hosted smoke, Gauntlet, Playwright and device-enrollment
 modes require explicit HTTPS origins through `ASIMPOSIUM_STAGING_AGENT_BASE_URL` and, where

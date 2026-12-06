@@ -16,10 +16,10 @@
  */
 import { spawn } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { GEMINI_SANDBOX_ENTERED, geminiSandboxLaunch } from "./gemini-sandbox.mjs";
 import {
   claudeUsageToFirstPromotion,
@@ -470,6 +470,29 @@ export async function startClaudeUsageCollector() {
 
 export function supportsFirstPromotionAccounting(harness) {
   return harness === "codex" || harness === "claude-code";
+}
+
+/** Check what can be determined before starting any model or sponsor traffic. */
+export function harnessStartupProblem(harness) {
+  if (!Object.hasOwn(HARNESSES, harness)) return "binary-unavailable";
+  const spec = HARNESSES[harness];
+  if (spec.privacyUnavailable) return "privacy-prerequisite";
+  if (harness === "gemini") return geminiSandboxLaunch(spec.argv()).unavailable ?? null;
+
+  const directories = (process.env.PATH ?? "/usr/bin:/bin").split(delimiter);
+  // Relative entries are evaluated by spawn in that attempt's scratch directory.
+  if (directories.some((directory) => !isAbsolute(directory))) return null;
+  for (const directory of directories) {
+    const executable = join(directory, spec.binary);
+    try {
+      if (!statSync(executable).isFile()) continue;
+      accessSync(executable, constants.X_OK);
+      return null;
+    } catch {
+      // Another PATH entry may contain the executable.
+    }
+  }
+  return "binary-unavailable";
 }
 
 export async function runHarnessAgent(

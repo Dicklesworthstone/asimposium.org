@@ -37,7 +37,11 @@ import {
   SessionCloseResponseSchema,
 } from "../../packages/contracts/src/sessions.ts";
 import { HARNESS_ADAPTERS } from "./adapters.ts";
-import { runHarnessAgent, supportsFirstPromotionAccounting } from "./harness-agent.mjs";
+import {
+  harnessStartupProblem,
+  runHarnessAgent,
+  supportsFirstPromotionAccounting,
+} from "./harness-agent.mjs";
 import {
   GAUNTLET_MIN_HARNESS_COUNT,
   GAUNTLET_PASS_FRACTION,
@@ -67,6 +71,21 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const USER_AGENT = "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
 const OBSERVATION_TIMEOUT_MS = 5_000;
 const UPSTREAM_TIMEOUT_MS = 30_000;
+
+// Choose the full schedule before seeing any outcomes. Keep two Gemini
+// attempts while its request-level accounting remains unavailable.
+const DEFAULT_STAGING_HARNESSES = [
+  "claude-code",
+  "codex",
+  "gemini",
+  "claude-code",
+  "codex",
+  "gemini",
+  "claude-code",
+  "codex",
+  "codex",
+  "claude-code",
+];
 
 function jsonBody(bytes) {
   try {
@@ -170,7 +189,7 @@ export function parseJoinUrlEntry(line, index, defaults = {}) {
     );
   }
   const defaultHarness =
-    HARNESS_ADAPTERS[index % HARNESS_ADAPTERS.length]?.harness ?? "claude-code";
+    DEFAULT_STAGING_HARNESSES[index % DEFAULT_STAGING_HARNESSES.length] ?? "claude-code";
   return {
     attemptIndex: index,
     joinUrl,
@@ -790,10 +809,11 @@ export async function runStagingCohort({
   const upstreamOrigin = originCheck.origin;
   const results = [];
   const attempts = [];
+  const launchesRealHarnesses = harnessAgent === runHarnessAgent && typeof runner !== "function";
+  const harnesses = new Set(entries.map((entry) => entry.harness));
 
-  if (harnessAgent === runHarnessAgent && typeof runner !== "function") {
+  if (launchesRealHarnesses) {
     const issues = [];
-    const harnesses = new Set(entries.map((entry) => entry.harness));
     const supportedHarnesses = new Set(HARNESS_ADAPTERS.map((adapter) => adapter.harness));
     if (entries.length !== GAUNTLET_REQUIRED_ATTEMPTS) issues.push("attempt_count");
     if (new Set(entries.map((entry) => entry.enrollmentId)).size !== entries.length) {
@@ -829,6 +849,17 @@ export async function runStagingCohort({
   }
 
   const approve = prepareEnrollmentApproval ? await prepareEnrollmentApproval() : approveEnrollment;
+  if (launchesRealHarnesses) {
+    const prerequisites = [...harnesses].flatMap((harness) => {
+      const reason = harnessStartupProblem(harness);
+      return reason === null ? [] : [{ harness, reason }];
+    });
+    if (prerequisites.length > 0) {
+      const code = "GAUNTLET_STAGING_HARNESS_UNAVAILABLE";
+      emit({ status: "blocked", code, prerequisites });
+      return { ok: false, exitCode: 78, code, results, scorecard: null, attempts };
+    }
+  }
   for (const entry of entries) {
     const proxy = await startStagingRecordingProxy({
       upstreamOrigin,

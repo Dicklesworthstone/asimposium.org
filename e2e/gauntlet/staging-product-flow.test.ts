@@ -713,20 +713,31 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
 
   test("real staging preflight rejects invalid or unmeasurable cohorts before approval", async () => {
     const targetOrigin = "https://gauntlet-staging.invalid";
+    const urls = Array.from(
+      { length: 11 },
+      (_, i) => `${targetOrigin}/join/ASIMP-EN-fixture${i}#v1.fixture-secret-${i}`,
+    );
+    const defaults = { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID };
+    const previousRotation = ["claude-code", "codex", "gemini"];
     const oversized = parseJoinUrlsFile(
-      Array.from(
-        { length: 11 },
-        (_, i) => `${targetOrigin}/join/ASIMP-EN-fixture${i}#v1.fixture-secret-${i}`,
-      ).join("\n"),
-      { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID },
+      urls
+        .map((join_url, index) =>
+          JSON.stringify({
+            join_url,
+            harness: previousRotation[index % previousRotation.length],
+          }),
+        )
+        .join("\n"),
+      defaults,
     );
     const entries = oversized.slice(0, 10);
-    const eightMeasurable = entries.map((entry, index) =>
-      index === 2 ? { ...entry, harness: "codex" } : entry,
-    );
+    const eightMeasurable = parseJoinUrlsFile(urls.slice(0, 10).join("\n"), defaults);
+    expect(eightMeasurable.filter((entry) => entry.harness === "claude-code")).toHaveLength(4);
+    expect(eightMeasurable.filter((entry) => entry.harness === "codex")).toHaveLength(4);
+    expect(eightMeasurable.filter((entry) => entry.harness === "gemini")).toHaveLength(2);
     const records: Record<string, unknown>[] = [];
     let approvalCalls = 0;
-    const approveEnrollment = () => {
+    const prepareEnrollmentApproval = async () => {
       approvalCalls += 1;
       throw new Error("test stops before the harness launches");
     };
@@ -762,7 +773,7 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
       const outcome = await runStagingCohort({
         targetOrigin,
         entries: supplied,
-        approveEnrollment,
+        prepareEnrollmentApproval,
         emit: (record) => rejected.push(record),
       });
       expect(outcome).toMatchObject({ ok: false, exitCode: 64, attempts: [] });
@@ -773,7 +784,7 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     const outcome = await runStagingCohort({
       targetOrigin,
       entries,
-      approveEnrollment,
+      prepareEnrollmentApproval,
       emit: (record) => records.push(record),
     });
     expect(approvalCalls).toBe(0);
@@ -795,7 +806,7 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     ]);
 
     await expect(
-      runStagingCohort({ targetOrigin, entries: eightMeasurable, approveEnrollment }),
+      runStagingCohort({ targetOrigin, entries: eightMeasurable, prepareEnrollmentApproval }),
     ).rejects.toThrow("test stops before the harness launches");
     expect(approvalCalls).toBe(1);
   });

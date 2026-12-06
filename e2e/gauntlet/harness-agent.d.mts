@@ -54,6 +54,10 @@ export declare function startClaudeUsageCollector(): Promise<{
 
 export declare function supportsFirstPromotionAccounting(harness: string): boolean;
 
+export declare function harnessStartupProblem(
+  harness: string,
+): "auth" | "privacy-prerequisite" | "binary-unavailable" | null;
+
 export declare function runHarnessAgent(
   harness: string,
   joinUrl: string,
