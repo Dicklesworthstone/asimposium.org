@@ -167,7 +167,7 @@ describe("the gauntlet orchestrator", () => {
       cwd: resolve(import.meta.dir, "../.."),
       encoding: "utf8" as const,
       env: {
-        PATH: directory,
+        PATH: `${directory}:.`,
         ASIMPOSIUM_STAGING_AGENT_BASE_URL: origin,
         GAUNTLET_JOIN_URLS_FILE: urlsFile,
       },

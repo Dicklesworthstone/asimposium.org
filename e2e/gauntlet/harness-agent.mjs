@@ -16,7 +16,7 @@
  */
 import { spawn } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { accessSync, constants, mkdtempSync, statSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, realpathSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
@@ -480,11 +480,20 @@ export function harnessStartupProblem(harness) {
   if (harness === "gemini") return geminiSandboxLaunch(spec.argv()).unavailable ?? null;
 
   const directories = (process.env.PATH ?? "/usr/bin:/bin").split(delimiter);
-  // Relative entries are evaluated by spawn in that attempt's scratch directory.
-  if (directories.some((directory) => !isAbsolute(directory))) return null;
+  let scratchParent;
   for (const directory of directories) {
-    const executable = join(directory, spec.binary);
     try {
+      let path = directory;
+      if (!isAbsolute(path)) {
+        // The attempt's cwd is empty. A relative entry must first climb out
+        // of it before it can contain a binary.
+        const parentEntry = /^(?:\.\/+)*\.\.(?:\/+|$)/.exec(path);
+        if (!parentEntry) continue;
+        scratchParent ??= realpathSync(tmpdir());
+        path = `${scratchParent}/${path.slice(parentEntry[0].length)}`;
+      }
+      // Preserve unresolved components so the kernel checks them as spawn does.
+      const executable = `${path}/${spec.binary}`;
       if (!statSync(executable).isFile()) continue;
       accessSync(executable, constants.X_OK);
       return null;
