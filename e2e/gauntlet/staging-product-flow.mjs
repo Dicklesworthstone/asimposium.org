@@ -17,7 +17,7 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
 import {
   EnrollmentApprovedResponseSchema,
@@ -230,6 +230,7 @@ export async function startStagingRecordingProxy({
   let order = 0;
   let proxyOrigin;
   const shutdown = new AbortController();
+  const registration = new EventEmitter();
 
   // Change transport addresses, never schema identities or untrusted work products.
   const remapAction = (value) =>
@@ -424,6 +425,7 @@ export async function startStagingRecordingProxy({
         onDelivered = () => {
           enrollmentClaim = true;
           claimedFlowHash = flowHash;
+          registration.emit("submitted");
         };
       }
     }
@@ -604,6 +606,10 @@ export async function startStagingRecordingProxy({
   let closed = false;
   return {
     origin: proxyOrigin,
+    async waitForRegistration(signal) {
+      signal.throwIfAborted();
+      if (claimedFlowHash === undefined) await once(registration, "submitted", { signal });
+    },
     snapshot() {
       return {
         fellow,
@@ -765,6 +771,7 @@ export async function runStagingCohort({
   allowLoopback = false,
   injectFirstPromoteRefusal = true,
   approveEnrollment,
+  prepareEnrollmentApproval,
   runner,
   harnessAgent = runHarnessAgent,
   emit = () => {},
@@ -821,6 +828,7 @@ export async function runStagingCohort({
     }
   }
 
+  const approve = prepareEnrollmentApproval ? await prepareEnrollmentApproval() : approveEnrollment;
   for (const entry of entries) {
     const proxy = await startStagingRecordingProxy({
       upstreamOrigin,
@@ -832,14 +840,17 @@ export async function runStagingCohort({
     let runOutcome;
     let measuredPromotion;
     let approvalPromise = Promise.resolve();
+    const approval = new AbortController();
     try {
-      if (typeof approveEnrollment === "function") {
+      if (approve) {
         approvalPromise = Promise.resolve(
-          approveEnrollment({
+          approve({
             enrollmentId: entry.enrollmentId,
             sponsorId: entry.sponsorId,
             problemId: entry.problemId,
             attemptIndex: entry.attemptIndex,
+            signal: approval.signal,
+            waitForRegistration: proxy.waitForRegistration,
           }),
         );
         // Attach immediately; the agent may fail before the sponsor poll settles.
@@ -884,6 +895,7 @@ export async function runStagingCohort({
         };
       }
     } finally {
+      approval.abort();
       try {
         await approvalPromise;
       } finally {

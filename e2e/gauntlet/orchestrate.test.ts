@@ -142,6 +142,43 @@ describe("canonical local gauntlet command dispatch (unit only)", () => {
 });
 
 describe("the gauntlet orchestrator", () => {
+  test("a measurable staging roster needs sponsor state before any harness starts", () => {
+    const directory = mkdtempSync(resolve(tmpdir(), "gauntlet-sponsor-preflight-"));
+    const origin = "https://a-staging.asimposium.org";
+    const urlsFile = resolve(directory, "join-urls");
+    const marker = resolve(directory, "started");
+    writeFileSync(
+      urlsFile,
+      Array.from({ length: 10 }, (_, index) =>
+        JSON.stringify({
+          join_url: `${origin}/join/ASIMP-EN-fixture${index}#v1.fixture-secret-${index}`,
+          problem_id: "P-STG-1",
+          sponsor_id: "usr_stage",
+          harness: index < 4 ? "claude-code" : index < 8 ? "codex" : "gemini",
+        }),
+      ).join("\n"),
+    );
+    writeFileSync(resolve(directory, "claude"), `#!/bin/sh\nprintf started > '${marker}'\n`, {
+      mode: 0o700,
+    });
+    const result = spawnSync(process.execPath, [resolve(import.meta.dir, "run-gauntlet.ts")], {
+      cwd: resolve(import.meta.dir, "../.."),
+      encoding: "utf8",
+      env: {
+        PATH: `${directory}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        ASIMPOSIUM_STAGING_AGENT_BASE_URL: origin,
+        GAUNTLET_JOIN_URLS_FILE: urlsFile,
+      },
+      timeout: 5000,
+    });
+    expect(result.status, result.stderr).toBe(78);
+    expect(JSON.parse(result.stdout)).toEqual({
+      status: "blocked",
+      code: "GAUNTLET_STAGING_SPONSOR_STATES_MISSING",
+    });
+    expect(existsSync(marker)).toBe(false);
+  });
+
   test("the staging shell keeps the direct runner's token-accounting diagnosis", () => {
     const directory = mkdtempSync(resolve(tmpdir(), "gauntlet-staging-dispatch-"));
     const origin = "https://gauntlet-staging.invalid";

@@ -8,6 +8,7 @@
  */
 
 import { readFileSync, writeSync } from "node:fs";
+import { StagingApprovalUnavailable, startStagingSponsorApproval } from "./sponsor-approval.ts";
 import {
   parseJoinUrlsFile,
   runStagingCohort,
@@ -68,15 +69,35 @@ if (!originCheck.ok) {
         finish(64, code);
       }
       if (entries !== undefined) {
-        const outcome = await runStagingCohort({
-          targetOrigin: originCheck.origin,
-          entries,
-          allowLoopback,
-          emit: (record) => {
-            process.stdout.write(`${JSON.stringify(record)}\n`);
-          },
-        });
-        finish(outcome.exitCode, outcome.code);
+        const cohort = entries;
+        let sponsors: Awaited<ReturnType<typeof startStagingSponsorApproval>> | undefined;
+        try {
+          const outcome = await runStagingCohort({
+            targetOrigin: originCheck.origin,
+            entries: cohort,
+            allowLoopback,
+            prepareEnrollmentApproval: async () => {
+              sponsors = await startStagingSponsorApproval({
+                agoraOrigin: process.env.ASIMPOSIUM_STAGING_AGORA_BASE_URL,
+                agentOrigin: originCheck.origin,
+                statesDirectory: process.env.GAUNTLET_SPONSOR_STATES_DIR,
+                sponsorIds: cohort.map((entry) => entry.sponsorId),
+                allowLoopback,
+              });
+              return sponsors.approveEnrollment;
+            },
+            emit: (record) => {
+              process.stdout.write(`${JSON.stringify(record)}\n`);
+            },
+          });
+          finish(outcome.exitCode, outcome.code);
+        } catch (error) {
+          if (!(error instanceof StagingApprovalUnavailable)) throw error;
+          process.stdout.write(`${JSON.stringify({ status: "blocked", code: error.message })}\n`);
+          finish(78, error.message);
+        } finally {
+          await sponsors?.close();
+        }
       }
     }
   }

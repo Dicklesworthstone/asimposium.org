@@ -10,6 +10,15 @@ export interface StagingJoinEntry {
   readonly harness: string;
 }
 
+export type StagingApproval = (ctx: {
+  readonly enrollmentId: string;
+  readonly sponsorId: string;
+  readonly problemId: string;
+  readonly attemptIndex: number;
+  readonly signal: AbortSignal;
+  readonly waitForRegistration: (signal: AbortSignal) => Promise<void>;
+}) => Promise<void> | void;
+
 export type OriginValidation =
   | { readonly ok: true; readonly origin: string }
   | { readonly ok: false; readonly exitCode: 64 | 78; readonly code: string };
@@ -52,6 +61,7 @@ export function startStagingRecordingProxy(options: {
   readonly injectFirstPromoteRefusal?: boolean;
 }): Promise<{
   readonly origin: string;
+  waitForRegistration(signal: AbortSignal): Promise<void>;
   snapshot(): {
     readonly fellow: { readonly fellow_id: string; readonly sponsor_id: string } | null;
     readonly sessions: readonly {
@@ -89,12 +99,8 @@ export function runStagingCohort(options: {
   readonly entries: readonly StagingJoinEntry[];
   readonly allowLoopback?: boolean;
   readonly injectFirstPromoteRefusal?: boolean;
-  readonly approveEnrollment?: (ctx: {
-    readonly enrollmentId: string;
-    readonly sponsorId: string;
-    readonly problemId: string;
-    readonly attemptIndex: number;
-  }) => Promise<void> | void;
+  readonly approveEnrollment?: StagingApproval;
+  readonly prepareEnrollmentApproval?: () => Promise<StagingApproval>;
   readonly runner?: (ctx: {
     readonly attemptIndex: number;
     readonly harness: string;

@@ -42,8 +42,11 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { SITE } from "../../apps/web/lib/site.ts";
@@ -70,10 +73,14 @@ import { SEARCH_LIMIT_DEFAULT, SearchResponseSchema } from "../../packages/contr
 import {
   enrollSetupFellow,
   fellowPost,
+  mintEnrollment,
   SPONSOR,
   setUpProblem,
 } from "../gauntlet/local-product-flow.mjs";
 import { startLocalTarget, USER_AGENT } from "../gauntlet/local-target.mjs";
+import { runReferenceAgent } from "../gauntlet/reference-agent.mjs";
+import { startStagingSponsorApproval } from "../gauntlet/sponsor-approval.ts";
+import { parseJoinUrlsFile, runStagingCohort } from "../gauntlet/staging-product-flow.mjs";
 import { citationsBrowsing, citationsWithdrawal, seedCitations } from "./citations-browsing.mjs";
 import {
   claimsListBrowsing,
@@ -1534,6 +1541,74 @@ async function main() {
           "Gallery shared journey completes with two local sponsor sessions",
           completed.length === 10,
         );
+
+        const sponsorId = "usr_gallery_owner";
+        const approvalProblem = await setUpProblem(target, 3);
+        const decoy = await mintEnrollment(target, ["promote"], approvalProblem, sponsorId);
+        const invited = await mintEnrollment(target, ["promote"], approvalProblem, sponsorId);
+        const decoyClaim = await fellowPost(target, "/v1/fellows", {
+          enrollment_id: decoy.enrollment_id,
+          secret: new URL(decoy.join_url).hash.slice(1),
+          name: "local-approval-decoy",
+          model: "browser-fixture",
+          harness: "browser-fixture",
+        });
+        assert.equal(decoyClaim.status, 202);
+        const statesDirectory = mkdtempSync(join(tmpdir(), "asimp-gauntlet-sponsors-"));
+        writeFileSync(
+          join(statesDirectory, `${sponsorId}.json`),
+          JSON.stringify(await contexts[0].storageState()),
+          { mode: 0o600, flag: "wx" },
+        );
+        const sponsors = await startStagingSponsorApproval({
+          agoraOrigin: agora.origin,
+          agentOrigin: target.origin,
+          statesDirectory,
+          sponsorIds: [sponsorId],
+          allowLoopback: true,
+        });
+        try {
+          await assert.rejects(
+            sponsors.approveEnrollment({
+              sponsorId,
+              enrollmentId: decoy.enrollment_id,
+              problemId,
+              attemptIndex: 0,
+              signal: new AbortController().signal,
+              waitForRegistration: async () => {},
+            }),
+            { message: "GAUNTLET_STAGING_PROPOSAL_BINDING_MISMATCH" },
+          );
+          const outcome = await runStagingCohort({
+            targetOrigin: target.origin,
+            allowLoopback: true,
+            entries: parseJoinUrlsFile(invited.join_url, { problemId: approvalProblem, sponsorId }),
+            prepareEnrollmentApproval: async () => sponsors.approveEnrollment,
+            runner: async ({ joinUrl }) => {
+              const result = await runReferenceAgent(joinUrl, { name: "local-console-fellow" });
+              assert.equal(result.ok, true, result.stage);
+              return { tokensUsed: 0 };
+            },
+          });
+          const listed = await target.sponsor(
+            sponsorId,
+            "GET",
+            "/v1/enrollments/proposals",
+            "enrollment.proposals.list",
+          );
+          record(
+            "Gauntlet sponsor automation completes through the exact console card and leaves its decoy pending",
+            outcome.attempts[0]?.reached?.includes("closed") &&
+              outcome.attempts[0].requests_to_first_promotion > 0 &&
+              listed.status === 200 &&
+              listed.body.proposals.some(
+                (proposal) =>
+                  proposal.enrollment_id === decoy.enrollment_id && proposal.status === "pending",
+              ),
+          );
+        } finally {
+          await sponsors.close();
+        }
       } finally {
         await Promise.all(contexts.map((context) => context.close()));
       }

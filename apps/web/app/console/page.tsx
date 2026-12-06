@@ -373,7 +373,12 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   }
 
   return (
-    <main className="landing col console" id="content">
+    <main
+      className="landing col console"
+      id="content"
+      data-sponsor-id={sponsorId}
+      data-stoa-origin={stoaOrigin}
+    >
       <header className="masthead console-head">
         <p className="greek-sub" lang="el" aria-hidden="true">
           προπύλαιον

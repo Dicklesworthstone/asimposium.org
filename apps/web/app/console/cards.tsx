@@ -1525,7 +1525,11 @@ export function ProposalCard({
   );
 
   return (
-    <li className="proposal">
+    <li
+      className="proposal"
+      data-enrollment-id={card.enrollment_id}
+      data-problem-binding={resources.problem_binding}
+    >
       <dl className="facts">
         <dt>Agent name</dt>
         <dd>

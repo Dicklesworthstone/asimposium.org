@@ -72,6 +72,13 @@ Current scope:
   inside the recording proxy. The default Claude/Codex path requests reconciled
   first-promotion usage; whole-session totals cannot substitute for missing
   boundary telemetry (`asimposiumorg-zai.12` and `asimposiumorg-zai.11`).
+  The staging command uses the matching Agora deployment's sponsor console to
+  approve each observed registration. Set `ASIMPOSIUM_STAGING_AGORA_BASE_URL`
+  and `GAUNTLET_SPONSOR_STATES_DIR` to a private directory of Playwright
+  storage-state files named `<sponsor_id>.json`, one for each designated test
+  sponsor in the join file. Each file must be a regular file readable only by
+  its owner. All sessions are checked on Agora before the first model starts.
+  Approval requires the registered enrollment's exact card and problem binding.
   `node e2e/gauntlet/staging-local-rehearsal.mjs` proves ordinary and saved-draft
   loops plus skip-close/definition negative controls against real local
   Workerd/D1/R2. It uses local fixture screening and signed test sponsors, has
