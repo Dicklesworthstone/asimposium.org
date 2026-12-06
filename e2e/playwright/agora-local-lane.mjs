@@ -1543,7 +1543,7 @@ async function main() {
         );
 
         const sponsorId = "usr_gallery_owner";
-        const approvalProblem = await setUpProblem(target, 3);
+        const approvalProblem = await setUpProblem(target, 6);
         const decoy = await mintEnrollment(target, ["promote"], approvalProblem, sponsorId);
         const invited = await mintEnrollment(target, ["promote"], approvalProblem, sponsorId);
         const decoyClaim = await fellowPost(target, "/v1/fellows", {

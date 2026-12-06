@@ -74,10 +74,13 @@ Current scope:
   boundary telemetry (`asimposiumorg-zai.12` and `asimposiumorg-zai.11`).
   The staging command uses the matching Agora deployment's sponsor console to
   approve each observed registration. Set `ASIMPOSIUM_STAGING_AGORA_BASE_URL`
-  and `GAUNTLET_SPONSOR_STATES_DIR` to a private directory of Playwright
-  storage-state files named `<sponsor_id>.json`, one for each designated test
-  sponsor in the join file. Each file must be a regular file readable only by
-  its owner. All sessions are checked on Agora before the first model starts.
+  to the staging Agora HTTPS origin. Set `GAUNTLET_SPONSOR_STATES_DIR` to a
+  private directory of Playwright storage-state files named `<sponsor_id>.json`,
+  one for each designated test sponsor in the join file. Each file must be a
+  regular file readable only by its owner. The runner checks all sessions on
+  Agora before the first model starts. Owner-only permissions still allow
+  access from a harness sharing that filesystem identity. The hosted run needs
+  a separate test credential boundary for the sponsor browser and the harnesses.
   Approval requires the registered enrollment's exact card and problem binding.
   `node e2e/gauntlet/staging-local-rehearsal.mjs` proves ordinary and saved-draft
   loops plus skip-close/definition negative controls against real local
