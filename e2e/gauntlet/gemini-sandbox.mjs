@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -67,7 +68,7 @@ function resolveBundle(configured) {
   return null;
 }
 
-export function geminiSandboxLaunch(argv, source = process.env) {
+function sandboxLaunch(command, source, credentialEnv = {}) {
   if (!source.GEMINI_API_KEY?.trim()) return { unavailable: "auth" };
   const uid = process.getuid?.();
   if (process.platform !== "linux" || uid === undefined || uid === 0) {
@@ -157,9 +158,7 @@ export function geminiSandboxLaunch(argv, source = process.env) {
       "-c",
       START_GEMINI,
       "asimposium-gemini",
-      NODE,
-      `/opt/gemini/${ENTRY}`,
-      ...argv,
+      ...command,
     ],
     // systemd-run needs only its user bus before entering Bubblewrap. The
     // provider key is inherited through the environment, never argv or files.
@@ -167,7 +166,32 @@ export function geminiSandboxLaunch(argv, source = process.env) {
       PATH: environment.PATH,
       XDG_RUNTIME_DIR: `/run/user/${uid}`,
       DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/${uid}/bus`,
-      GEMINI_API_KEY: source.GEMINI_API_KEY,
+      ...credentialEnv,
     },
   };
+}
+
+export function geminiSandboxLaunch(argv, source = process.env) {
+  return sandboxLaunch([NODE, `/opt/gemini/${ENTRY}`, ...argv], source, {
+    GEMINI_API_KEY: source.GEMINI_API_KEY,
+  });
+}
+
+export function geminiSandboxStartupProblem(source = process.env) {
+  // Use the real scope, cgroup check, and mounts. Never start Gemini or pass
+  // credentials to the probe process.
+  const launch = sandboxLaunch(["/usr/bin/true"], source);
+  if (launch.unavailable) return launch.unavailable;
+  const result = spawnSync(launch.binary, launch.argv, {
+    cwd: "/",
+    env: launch.env,
+    stdio: ["ignore", "ignore", "pipe"],
+    encoding: "utf8",
+    timeout: 5_000,
+    killSignal: "SIGKILL",
+    maxBuffer: 16 * 1024,
+  });
+  return result.status === 0 && result.stderr?.split("\n").includes(GEMINI_SANDBOX_ENTERED)
+    ? null
+    : "privacy-prerequisite";
 }

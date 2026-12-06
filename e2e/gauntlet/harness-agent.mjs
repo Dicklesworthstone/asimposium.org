@@ -20,7 +20,11 @@ import { accessSync, constants, mkdtempSync, realpathSync, statSync } from "node
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { GEMINI_SANDBOX_ENTERED, geminiSandboxLaunch } from "./gemini-sandbox.mjs";
+import {
+  GEMINI_SANDBOX_ENTERED,
+  geminiSandboxLaunch,
+  geminiSandboxStartupProblem,
+} from "./gemini-sandbox.mjs";
 import {
   claudeUsageToFirstPromotion,
   parseClaudeCodeUsage,
@@ -477,7 +481,7 @@ export function harnessStartupProblem(harness) {
   if (!Object.hasOwn(HARNESSES, harness)) return "binary-unavailable";
   const spec = HARNESSES[harness];
   if (spec.privacyUnavailable) return "privacy-prerequisite";
-  if (harness === "gemini") return geminiSandboxLaunch(spec.argv()).unavailable ?? null;
+  if (harness === "gemini") return geminiSandboxStartupProblem();
 
   const directories = (process.env.PATH ?? "/usr/bin:/bin").split(delimiter);
   let scratchParent;

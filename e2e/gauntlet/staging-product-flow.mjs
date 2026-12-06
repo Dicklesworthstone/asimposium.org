@@ -905,10 +905,16 @@ export async function runStagingCohort({
           },
         });
         if (harnessResult.unavailable) {
+          const code = "GAUNTLET_STAGING_HARNESS_UNAVAILABLE";
+          emit({
+            status: "blocked",
+            code,
+            prerequisites: [{ harness: entry.harness, reason: harnessResult.unavailable }],
+          });
           return {
             ok: false,
             exitCode: 78,
-            code: "GAUNTLET_STAGING_HARNESS_UNAVAILABLE",
+            code,
             results,
             scorecard: null,
             attempts,

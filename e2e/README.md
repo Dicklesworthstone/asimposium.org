@@ -117,7 +117,8 @@ attempts. Assignments are fixed before any work begins. Explicit `harness`
 assignments are honored, and a roster with fewer than eight attempts eligible
 for first-promotion accounting exits 78 with
 `GAUNTLET_STAGING_TOKEN_ACCOUNTING_UNAVAILABLE`. The evaluator checks launch
-prerequisites for all selected harnesses before spending any model usage.
+prerequisites before starting any model. For Gemini it runs an inert command
+inside the same no-swap sandbox, without passing the provider key to the probe.
 
 All shell runners accept `--self-test`. Hosted smoke, Gauntlet, Playwright and device-enrollment
 modes require explicit HTTPS origins through `ASIMPOSIUM_STAGING_AGENT_BASE_URL` and, where

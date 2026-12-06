@@ -5,7 +5,11 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { GEMINI_SANDBOX_ENTERED, geminiSandboxLaunch } from "./gemini-sandbox.mjs";
+import {
+  GEMINI_SANDBOX_ENTERED,
+  geminiSandboxLaunch,
+  geminiSandboxStartupProblem,
+} from "./gemini-sandbox.mjs";
 
 const run = promisify(execFile);
 const testKey = "synthetic-local-transport-test-key";
@@ -15,6 +19,7 @@ test("Gemini preflight blocks without an explicit provider credential", () => {
   expect(geminiSandboxLaunch(["--version"], { GEMINI_API_KEY: " " })).toEqual({
     unavailable: "auth",
   });
+  expect(geminiSandboxStartupProblem({})).toBe("auth");
 });
 
 // This path deliberately requires a real Bubblewrap/user-cgroup host. The
@@ -75,6 +80,32 @@ function rejects(path) {
 })().catch(() => { process.exitCode = 1; });`,
     );
 
+    // The fixture bundle requires a loopback endpoint. Startup preflight can
+    // succeed without one because the sandbox runs only its inert command.
+    const provider = {
+      ASIMPOSIUM_GAUNTLET_GEMINI_PACKAGE: installation,
+      GEMINI_API_KEY: testKey,
+    };
+    expect(geminiSandboxStartupProblem(provider)).toBeNull();
+    const noUserBus = await run(
+      "/usr/bin/bwrap",
+      [
+        "--unshare-user",
+        "--unshare-net",
+        "--die-with-parent",
+        "--ro-bind",
+        "/",
+        "/",
+        "--tmpfs",
+        `/run/user/${process.getuid?.()}`,
+        process.execPath,
+        "--eval",
+        `import { geminiSandboxStartupProblem } from ${JSON.stringify(new URL("./gemini-sandbox.mjs", import.meta.url).href)};
+process.stdout.write(String(geminiSandboxStartupProblem()));`,
+      ],
+      { env: provider, cwd: "/", timeout: 10_000 },
+    );
+    expect(noUserBus.stdout).toBe("privacy-prerequisite");
     const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") });
     const sponsorFd = openSync(sponsorState, "r");
     const sponsorChannel = `/proc/${process.pid}/fd/${sponsorFd}`;
@@ -83,8 +114,7 @@ function rejects(path) {
         const launch = geminiSandboxLaunch(
           [mode, outside, http.url.href, sponsorState, sponsorChannel],
           {
-            ASIMPOSIUM_GAUNTLET_GEMINI_PACKAGE: installation,
-            GEMINI_API_KEY: testKey,
+            ...provider,
             HOST_ONLY_CANARY: "synthetic-parent-environment",
           },
         );
@@ -113,10 +143,7 @@ function rejects(path) {
           loopback: true,
         });
       }
-      const withoutSwapLimit = geminiSandboxLaunch(["seed", outside, http.url.href], {
-        ASIMPOSIUM_GAUNTLET_GEMINI_PACKAGE: installation,
-        GEMINI_API_KEY: testKey,
-      });
+      const withoutSwapLimit = geminiSandboxLaunch(["seed", outside, http.url.href], provider);
       assert(!("unavailable" in withoutSwapLimit));
       const args = withoutSwapLimit.argv.map((arg) =>
         arg === "--property=MemorySwapMax=0" ? "--property=MemorySwapMax=infinity" : arg,
