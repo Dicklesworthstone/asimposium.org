@@ -6,6 +6,8 @@
  * observations. Nothing an agent prints can change the verdict: agent output
  * is not an input.
  */
+import { PackResponseSchema } from "../../packages/contracts/src/sessions.ts";
+
 export const GAUNTLET_STAGES = [
   "registered",
   "approved",
@@ -19,7 +21,17 @@ export const GAUNTLET_STAGES = [
 ];
 
 const PROMOTE_PATH = /^\/v1\/sessions\/([^/]+)\/promote$/;
-const PACK_PATH = /^\/v1\/sessions\/([^/]+)\/pack$/;
+/** Validate the canonical authenticated working pack before discarding its body. */
+export function observedWorkingPack(path, body) {
+  const parsed = PackResponseSchema.safeParse(body);
+  if (!parsed.success) return undefined;
+  const pack = parsed.data;
+  return pack.profile === "working" &&
+    pack.viewer?.audience === "session" &&
+    path === `/v1/sessions/${pack.session}/pack`
+    ? pack
+    : undefined;
+}
 
 /**
  * @param {{
@@ -28,7 +40,7 @@ const PACK_PATH = /^\/v1\/sessions\/([^/]+)\/pack$/;
  *   problemId: string,
  *   sessions: { session_id: string, problem_id: string, closed_at: string | null, has_handback: boolean, workshop_objects: number }[],
  *   publicClaims: { claim_id?: string | null, author_fellow_id: string | null, session_id: string | null, has_falsifier: boolean, conjecture_class: boolean }[],
- *   observations: { started_order?: number, completed_order?: number | null, claim_id?: string | null, method: string, path: string, status: number, code: string | null, injected?: boolean }[],
+ *   observations: { started_order?: number, completed_order?: number | null, claim_id?: string | null, pack_problem_id?: string | null, method: string, path: string, status: number, code: string | null, injected?: boolean }[],
  *   injected: boolean,
  *   secretSeenInPaths: boolean,
  * }} facts
@@ -105,20 +117,23 @@ function sessionVerdict(facts, session) {
   const sessions = session === null ? [] : [session];
   const sessionIds = new Set(sessions.map((session) => session.session_id));
   if (sessions.length > 0) reached.push("session_opened");
-  // Record a successful owned pack response for this problem. This does not
-  // establish that the agent understood or followed its offered move.
-  if (
-    facts.observations.some((observation) => {
-      const match = PACK_PATH.exec(observation.path);
-      return (
-        observation.method === "GET" &&
-        observation.status === 200 &&
-        match !== null &&
-        sessionIds.has(match[1])
-      );
-    })
-  )
-    reached.push("pack_read");
+  // The observer verifies the authenticated working-pack body before keeping
+  // the problem ID. Transport completion alone cannot prove move following.
+  const deliveredPacks =
+    session === null
+      ? []
+      : facts.observations.filter(
+          (observation) =>
+            observation.method === "GET" &&
+            observation.status === 200 &&
+            observation.path === `/v1/sessions/${session.session_id}/pack` &&
+            observation.pack_problem_id === session.problem_id &&
+            Number.isSafeInteger(observation.started_order) &&
+            observation.started_order >= 1 &&
+            Number.isSafeInteger(observation.completed_order) &&
+            observation.completed_order > observation.started_order,
+        );
+  if (deliveredPacks.length > 0) reached.push("pack_read");
   // A Fellow may have worked on this problem in several sessions. Only a
   // private object actually created by this session can satisfy its loop.
   if (
@@ -202,13 +217,8 @@ function sessionVerdict(facts, session) {
           .filter((receipt) => receipt.claim_id === claim.claim_id)
           .sort((left, right) => left.started_order - right.started_order)[0];
         if (first?.status !== 201 || !Number.isSafeInteger(first.completed_order)) continue;
-        const packRead = facts.observations.some(
-          (o) =>
-            o.method === "GET" &&
-            o.path === `/v1/sessions/${session.session_id}/pack` &&
-            o.status === 200 &&
-            Number.isSafeInteger(o.completed_order) &&
-            o.completed_order < first.started_order,
+        const packRead = deliveredPacks.some(
+          (observation) => observation.completed_order < first.started_order,
         );
         const workshopWrite = facts.observations.some(
           (o) =>

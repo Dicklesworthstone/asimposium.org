@@ -60,6 +60,7 @@ function publicClaimFace(
 async function startLoopbackStagingServer(
   options: {
     closeReceipt?: "wrong-session" | "malformed";
+    packResponse?: "malformed" | "wrong-session" | "wrong-problem" | "other-profile" | "public";
     stallCard?: boolean;
     stallClaims?: boolean;
   } = {},
@@ -230,13 +231,31 @@ async function startLoopbackStagingServer(
       return json(201, { session_id: sessionId, problem_id: body.problem_id });
     }
 
-    const packMatch = /^\/v1\/sessions\/([^/]+)\/pack$/.exec(url.pathname);
-    if (req.method === "GET" && packMatch && sessions.has(packMatch[1]!)) {
+    const packSessionId = /^\/v1\/sessions\/([^/]+)\/pack$/.exec(url.pathname)?.[1];
+    const packSession = packSessionId === undefined ? undefined : sessions.get(packSessionId);
+    if (req.method === "GET" && packSession) {
+      if (options.packResponse === "malformed") return json(200, { cursor: seq });
       return json(200, {
-        problem_id: PROBLEM_ID,
-        profile: "working",
+        schema: "asimposium.pack.v1",
+        face: "json",
+        kind: "pack",
+        session: options.packResponse === "wrong-session" ? `S-${"z".repeat(26)}` : packSessionId,
+        problem: options.packResponse === "wrong-problem" ? "P-FOREIGN" : packSession.problemId,
+        profile: options.packResponse === "other-profile" ? "orient" : "working",
         cursor: seq,
+        fingerprint: "fnv1a64:0000000000000000",
+        title: "Working pack",
+        preamble: "Consider the current problem.",
+        items: [],
         omitted: [],
+        next_actions: [],
+        degraded: [],
+        viewer:
+          options.packResponse === "public"
+            ? { audience: "public", membership: "none", effective_permissions: [] }
+            : { audience: "session", membership: "contributor", effective_permissions: ["read"] },
+        budget_tokens: 2500,
+        tokens_estimate: 140,
       });
     }
 
@@ -622,6 +641,34 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
       await server.close();
     }
   });
+
+  test.each(["malformed", "wrong-session", "wrong-problem", "other-profile", "public"] as const)(
+    "HTTP 200 with pack variant %s cannot qualify a publication",
+    async (packResponse) => {
+      const server = await startLoopbackStagingServer({ packResponse });
+      try {
+        const minted = server.mint(1);
+        const outcome = await runStagingCohort({
+          targetOrigin: server.origin,
+          allowLoopback: true,
+          entries: parseJoinUrlsFile(minted.joinUrl, {
+            problemId: PROBLEM_ID,
+            sponsorId: SPONSOR_ID,
+          }),
+          approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+          runner: ({ joinUrl }) => scriptedAgentLoop(joinUrl, PROBLEM_ID),
+        });
+        expect(outcome.attempts[0]?.reached).toContain("promoted_public");
+        expect(outcome.attempts[0]?.reached).toContain("closed");
+        expect(outcome.attempts[0]?.reached).not.toContain("pack_read");
+        expect(outcome.attempts[0]?.missing).toEqual(["pack_read"]);
+        expect(outcome.results[0]).toMatchObject({ completed: false, tokensUsed: 0 });
+        expect(outcome.attempts[0]?.requests_to_first_promotion).toBeNull();
+      } finally {
+        await server.close();
+      }
+    },
+  );
 
   test("an existing Fellow under the same sponsor cannot complete a fresh enrollment attempt", async () => {
     const server = await startLoopbackStagingServer();

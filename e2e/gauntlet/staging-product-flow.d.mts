@@ -1,3 +1,4 @@
+import type { runHarnessAgent } from "./harness-agent.mjs";
 import type { GauntletResult, GauntletScorecard } from "./scorecard.ts";
 
 export interface StagingJoinEntry {
@@ -32,6 +33,7 @@ interface PromotionReceipt {
 interface StagingObservation {
   readonly at?: number;
   readonly has_falsifier?: boolean;
+  readonly pack_problem_id?: string | null;
   readonly started_order: number;
   readonly completed_order: number | null;
   readonly claim_id: string | null;
@@ -117,7 +119,7 @@ export function runStagingCohort(options: {
       readonly firstPromotionAt: () => number | undefined;
     },
   ) => Promise<{
-    readonly unavailable?: boolean;
+    readonly unavailable?: Awaited<ReturnType<typeof runHarnessAgent>>["unavailable"];
     readonly tokens?: number | null;
     readonly tokenUsage?: Readonly<Record<string, number | boolean | string>> | null;
     readonly firstPromotionTokenUsage?: { readonly totalTokens: number } | null;

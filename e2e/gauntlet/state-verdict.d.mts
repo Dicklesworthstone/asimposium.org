@@ -1,5 +1,8 @@
 /** Types for state-verdict.mjs (the runner is plain Node ESM; tests are TypeScript). */
+import type { PackResponse } from "../../packages/contracts/src/sessions.ts";
+
 export declare const GAUNTLET_STAGES: readonly string[];
+export declare function observedWorkingPack(path: string, body: unknown): PackResponse | undefined;
 
 export interface GauntletObservation {
   readonly at?: number;
@@ -8,6 +11,7 @@ export interface GauntletObservation {
   readonly claim_id?: string | null;
   readonly claim_receipt?: { readonly claim_id: string; readonly version: number; readonly seq: number } | null;
   readonly has_falsifier?: boolean;
+  readonly pack_problem_id?: string | null;
   readonly method: string;
   readonly path: string;
   readonly status: number;

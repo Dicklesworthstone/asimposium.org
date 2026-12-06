@@ -34,6 +34,7 @@ import {
   PromoteResponseSchema,
 } from "../../packages/contracts/src/sessions.ts";
 import { firstClaimOffer, hasExactFirstClaimFormulation } from "./reference-agent.mjs";
+import { observedWorkingPack } from "./state-verdict.mjs";
 
 export const USER_AGENT =
   "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
@@ -247,6 +248,7 @@ export async function startLocalTarget({
       }
       let code = null;
       let claimReceipt = null;
+      let packProblemId = null;
       let firstClaimFormulation = null;
       if ((response.headers.get("content-type") ?? "").includes("json") && response.status >= 400) {
         try {
@@ -270,19 +272,18 @@ export async function startLocalTarget({
           // An unverified receipt cannot establish a preparation/publication link.
         }
       }
-      const packPath = /^\/v1\/sessions\/([^/]+)\/pack$/.exec(url.pathname);
-      if (req.method === "GET" && packPath && response.status === 200) {
+      if (req.method === "GET" && url.pathname.endsWith("/pack") && response.status === 200) {
         try {
-          const pack = JSON.parse(bytes.toString("utf8"));
-          const preparation = firstClaimOffer(pack)?.contract.preparation;
-          if (
-            typeof pack?.problem === "string" &&
-            hasExactFirstClaimFormulation(pack, preparation, pack.problem, packPath[1])
-          ) {
-            firstClaimFormulation = pack.problem;
+          const pack = observedWorkingPack(url.pathname, JSON.parse(bytes.toString("utf8")));
+          if (pack) {
+            packProblemId = pack.problem;
+            const preparation = firstClaimOffer(pack)?.contract.preparation;
+            if (hasExactFirstClaimFormulation(pack, preparation, pack.problem, pack.session)) {
+              firstClaimFormulation = pack.problem;
+            }
           }
         } catch {
-          // Unverified responses cannot establish the committed formulation.
+          // Unverified responses cannot establish pack access or the formulation.
         }
       }
       publishObservation({
@@ -292,6 +293,7 @@ export async function startLocalTarget({
         at: Date.now(),
         method: req.method,
         path: url.pathname,
+        pack_problem_id: packProblemId,
         first_claim_formulation: firstClaimFormulation,
         status: response.status,
         code,

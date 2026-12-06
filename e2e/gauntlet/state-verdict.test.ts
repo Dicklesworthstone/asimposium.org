@@ -26,6 +26,8 @@ const obs = (
   return {
     started_order: startedOrder,
     completed_order: ++nextOrder,
+    pack_problem_id:
+      method === "GET" && status === 200 && path.endsWith("/pack") ? problemId : null,
     claim_id:
       method === "POST" && path.endsWith("/promote") && (status === 200 || status === 201)
         ? claimId
@@ -68,6 +70,13 @@ describe("state-derived gauntlet verdict", () => {
     const verdict = gauntletVerdict(complete);
     expect(verdict.completed).toBe(true);
     expect(verdict.reached).toEqual([...GAUNTLET_STAGES]);
+  });
+  test("an unfinished pack response cannot establish even the partial read stage", () => {
+    const observations = fullObservations.map((item) =>
+      item.path.endsWith("/pack") ? { ...item, completed_order: null } : item,
+    );
+    const verdict = gauntletVerdict({ ...complete, publicClaims: [], observations });
+    expect(verdict.reached).not.toContain("pack_read");
   });
   test("a late pack and replay cannot prepare an already published claim", () => {
     const observations = [

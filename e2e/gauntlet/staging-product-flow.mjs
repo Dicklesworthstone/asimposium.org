@@ -48,7 +48,12 @@ import {
   GAUNTLET_REQUIRED_ATTEMPTS,
   scoreGauntlet,
 } from "./scorecard.ts";
-import { findQualifiedPromotion, GAUNTLET_STAGES, gauntletVerdict } from "./state-verdict.mjs";
+import {
+  findQualifiedPromotion,
+  GAUNTLET_STAGES,
+  gauntletVerdict,
+  observedWorkingPack,
+} from "./state-verdict.mjs";
 
 const FORBIDDEN_PRODUCTION_HOSTS = new Set([
   "a.asimposium.org",
@@ -579,12 +584,20 @@ export async function startStagingRecordingProxy({
       }
     }
 
+    const pack =
+      usesIssuedToken &&
+      method === "GET" &&
+      upstreamRes.status === 200 &&
+      url.pathname.endsWith("/pack")
+        ? observedWorkingPack(url.pathname, parsedRes)
+        : undefined;
     const observation = {
       at: responseAt,
       started_order: startedOrder,
       claim_id: claimReceipt?.claim_id ?? null,
       claim_receipt: claimReceipt,
       has_falsifier: hasFalsifier,
+      pack_problem_id: pack?.problem ?? null,
       method,
       path: url.pathname,
       status: upstreamRes.status,
@@ -1003,6 +1016,7 @@ export async function runStagingCohort({
       requests_to_first_promotion: throughPromotion?.length ?? null,
       stage_reached: result.stageReached,
       reached: verdict.reached,
+      missing: verdict.missing,
       failures:
         tokensUsed > 0
           ? verdict.failures

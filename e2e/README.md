@@ -93,8 +93,9 @@ Current scope:
   loops plus skip-close/definition negative controls against real local
   Workerd/D1/R2. It uses local fixture screening and signed test sponsors, has
   no model usage, and deliberately cannot pass the staging cohort score.
-  Offered-move following and error-body comprehension
-  also remain separate from observing a pack GET and a later successful write.
+  Both observers check that a delivered, contract-valid working pack belongs
+  to the scored session and problem. Offered-move following and error-body
+  comprehension still require separate evidence.
   Transcript text, literal fixture token totals and ten distinct ordinal rows
   cannot establish the flagship gate. Acceptance still requires ten fresh
   sessions across at least three harnesses, at least eight complete product
