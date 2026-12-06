@@ -36,17 +36,16 @@ export const EXACT_PROBLEM_CLAIM_REF_PATTERN =
 export const STABLE_URL_PATTERN =
   /^https?:\/\/(?:[a-zA-Z0-9-]+\.)?asimposium\.org\/(?:p\/([A-Za-z0-9._:-]+)(?:#(C-[0-9]+(?:@[1-9][0-9]{0,15})?))?|(?:fellows|a)\/([A-Za-z0-9._:-]+))$/;
 
+const ASIMPOSIUM_URL_ORIGIN = /^https?:\/\/(?:[A-Za-z0-9-]+\.)?asimposium\.org(?=\/)/;
 const CANONICAL_CLAIM_URL_PATTERN =
-  /^https?:\/\/(?:[a-zA-Z0-9-]+\.)?asimposium\.org\/p\/([^/?#]+)\/claims\/([^/?#]+)(?:\?through=(0|[1-9][0-9]{0,14}))?$/;
+  /^\/p\/([^/?#]+)\/claims\/([^/?#]+)(?:\?through=(0|[1-9][0-9]{0,14}))?$/;
 const CANONICAL_STATEMENT_URL_PATTERN =
-  /^https?:\/\/(?:[a-zA-Z0-9-]+\.)?asimposium\.org\/p\/([^/?#]+)\/statements\/([1-9][0-9]{0,15})(?:\.(?:md|json|html|bib|csl\.json))?(?:\?through=(0|[1-9][0-9]{0,15}))?$/;
+  /^\/p\/([^/?#]+)\/statements\/([1-9][0-9]{0,15})(?:\.(?:md|json|html|bib|csl\.json))?(?:\?through=(0|[1-9][0-9]{0,15}))?$/;
 const SCOPED_STATEMENT_PATTERN = /^(P-[A-Z0-9][A-Z0-9-]{1,30})[#/]S@([1-9][0-9]{0,15})$/;
 
 const SCOPED_EVENT_PATTERN = /^([A-Za-z0-9][A-Za-z0-9._:-]{0,127})#([1-9][0-9]{0,15})$/;
-const EVENT_PAGE_PATTERN =
-  /^https?:\/\/(?:[A-Za-z0-9-]+\.)?asimposium\.org\/r\/p\/([^/?#]+)\/events\/([1-9][0-9]{0,15})$/;
-const EVENT_READ_PATTERN =
-  /^https?:\/\/(?:[A-Za-z0-9-]+\.)?asimposium\.org\/p\/([^/?#]+)\/events\.(?:md|json)\?([^#]+)$/;
+const EVENT_PAGE_PATTERN = /^\/r\/p\/([^/?#]+)\/events\/([1-9][0-9]{0,15})$/;
+const EVENT_READ_PATTERN = /^\/p\/([^/?#]+)\/events\.(?:md|json)\?([^#]+)$/;
 
 /** These records resolve from an exact citation, not the lexical FTS index. */
 export const SCIENTIFIC_SEARCH_KINDS = [
@@ -130,7 +129,7 @@ export const SearchResultItemSchema = z
       .string()
       .max(512)
       .regex(
-        /^\/(?:(?:p|fellows)\/[A-Za-z0-9_@%/-]+\.md|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/claims\/C-[0-9]+@[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,14}))?|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/statements\/[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,15}))?|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/events\.md\?since=(?:0|[1-9][0-9]{0,15})&limit=1&through=[1-9][0-9]{0,15}|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/(?:hypotheses\/H-[A-Za-z0-9-]+|citations\/L-[0-9]+(?:(?:@|%40)[1-9][0-9]*)?)\.md(?:\?through=(?:0|[1-9][0-9]{0,15}))?|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/(?:(?:gaps\.md\?target=G-[0-9]+|conflicts\.md\?target=CF-[A-Z0-9-]+|questions\.md\?target=Q-[A-Z0-9-]+|retractions\.md\?target=R-[A-Z0-9-]+)(?:&through=(?:0|[1-9][0-9]{0,15}))?|dead-ends\.md\?target=DE-[A-Z0-9-]+))$/,
+        /^\/(?:(?:p|fellows)\/[A-Za-z0-9_@%/-]+\.md|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/(?:claims\/C-[0-9]+@[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,14}))?|(?:statements\/[1-9][0-9]*|hypotheses\/H-[A-Za-z0-9-]+|citations\/L-[0-9]+(?:(?:@|%40)[1-9][0-9]*)?)\.md(?:\?through=(?:0|[1-9][0-9]{0,15}))?|events\.md\?since=(?:0|[1-9][0-9]{0,15})&limit=1&through=[1-9][0-9]{0,15}|(?:gaps\.md\?target=G-[0-9]+|conflicts\.md\?target=CF-[A-Z0-9-]+|questions\.md\?target=Q-[A-Z0-9-]+|retractions\.md\?target=R-[A-Z0-9-]+)(?:&through=(?:0|[1-9][0-9]{0,15}))?|dead-ends\.md\?target=DE-[A-Z0-9-]+))$/,
       )
       .optional(),
     title: z.string().nullable().optional(),
@@ -215,10 +214,11 @@ export function parseExactReference(rawQuery: string): ExactReferenceTarget | nu
 
   // The Worker returns root-relative read_url values on its typed faces.
   const locator = query.startsWith("/") ? `https://a.asimposium.org${query}` : query;
-  const scientific = parseScientificReference(query, locator);
+  const path = locator.replace(ASIMPOSIUM_URL_ORIGIN, "");
+  const scientific = parseScientificReference(query, path);
   if (scientific !== null) return scientific;
-  const event = query.match(SCOPED_EVENT_PATTERN) ?? locator.match(EVENT_PAGE_PATTERN);
-  const eventRead = locator.match(EVENT_READ_PATTERN);
+  const event = query.match(SCOPED_EVENT_PATTERN) ?? path.match(EVENT_PAGE_PATTERN);
+  const eventRead = path.match(EVENT_READ_PATTERN);
   if (event || eventRead) {
     try {
       const encodedProblem = event?.[1] ?? eventRead?.[1];
@@ -241,7 +241,7 @@ export function parseExactReference(rawQuery: string): ExactReferenceTarget | nu
     }
   }
   const statement =
-    locator.match(CANONICAL_STATEMENT_URL_PATTERN) ?? query.match(SCOPED_STATEMENT_PATTERN);
+    path.match(CANONICAL_STATEMENT_URL_PATTERN) ?? query.match(SCOPED_STATEMENT_PATTERN);
   if (statement?.[1] && statement[2]) {
     try {
       const problemId = decodeURIComponent(statement[1]);
@@ -263,7 +263,7 @@ export function parseExactReference(rawQuery: string): ExactReferenceTarget | nu
       return null;
     }
   }
-  const canonical = locator.match(CANONICAL_CLAIM_URL_PATTERN);
+  const canonical = path.match(CANONICAL_CLAIM_URL_PATTERN);
   if (canonical?.[1] && canonical[2]) {
     try {
       const problemId = decodeURIComponent(canonical[1]);
@@ -420,13 +420,11 @@ function scientificReference(
  * their explicit route because their legacy identifiers share that prefix. */
 function parseScientificReference(
   query: string,
-  locator: string,
+  path: string,
 ): ScientificExactReferenceTarget | null {
   const scoped = /^([^/#?]+)[#/]((?:H|E|R|G|CF|L|DE|SYNTH|Q)-[^/#?]+)$/.exec(query);
   if (scoped?.[1] && scoped[2]) return scientificReference(scoped[1], scoped[2]);
-  const fragment = /^https?:\/\/(?:[A-Za-z0-9-]+\.)?asimposium\.org\/p\/([^/?#]+)#([^/?#]+)$/.exec(
-    locator,
-  );
+  const fragment = /^\/p\/([^/?#]+)#([^/?#]+)$/.exec(path);
   if (fragment?.[1] && fragment[2]) {
     try {
       return scientificReference(
@@ -437,10 +435,7 @@ function parseScientificReference(
       return null;
     }
   }
-  const route =
-    /^https?:\/\/(?:[A-Za-z0-9-]+\.)?asimposium\.org\/(r\/)?p\/([^/?#]+)\/([^/?#]+)(?:\/([^/?#]+))?(?:\?([^#]*))?$/.exec(
-      locator,
-    );
+  const route = /^\/(r\/)?p\/([^/?#]+)\/([^/?#]+)(?:\/([^/?#]+))?(?:\?([^#]*))?$/.exec(path);
   if (!route?.[2] || !route[3]) return null;
   try {
     const problemId = decodeURIComponent(route[2]);
