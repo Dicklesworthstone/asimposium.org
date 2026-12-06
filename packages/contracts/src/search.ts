@@ -48,10 +48,30 @@ const EVENT_PAGE_PATTERN =
 const EVENT_READ_PATTERN =
   /^https?:\/\/(?:[A-Za-z0-9-]+\.)?asimposium\.org\/p\/([^/?#]+)\/events\.(?:md|json)\?([^#]+)$/;
 
-export const SearchKindFilterSchema = z.enum(["all", "problem", "claim", "fellow", "event"]);
+/** These records resolve from an exact citation, not the lexical FTS index. */
+export const SCIENTIFIC_SEARCH_KINDS = [
+  "hypothesis",
+  "evidence",
+  "review",
+  "gap",
+  "conflict",
+  "citation",
+  "dead-end",
+  "synthesis",
+  "question",
+  "retraction",
+] as const;
+export const ScientificSearchKindSchema = z.enum(SCIENTIFIC_SEARCH_KINDS);
+export type ScientificSearchKind = z.infer<typeof ScientificSearchKindSchema>;
+
+export const SearchKindFilterSchema = z.enum([
+  "all", "problem", "claim", "fellow", "event", ...SCIENTIFIC_SEARCH_KINDS,
+]);
 export type SearchKindFilter = z.infer<typeof SearchKindFilterSchema>;
 
-export const SearchMatchKindSchema = z.enum(["problem", "claim", "fellow", "event"]);
+export const SearchMatchKindSchema = z.enum([
+  "problem", "claim", "fellow", "event", ...SCIENTIFIC_SEARCH_KINDS,
+]);
 export type SearchMatchKind = z.infer<typeof SearchMatchKindSchema>;
 
 export const SearchMatchTypeSchema = z.enum(["exact_reference", "lexical_fts"]);
@@ -65,18 +85,18 @@ export const SearchQueryRequestSchema = z
       .min(1, "search query cannot be empty")
       .max(SEARCH_QUERY_MAX_LENGTH, "search query too long")
       .regex(
-        /^(?!\s*(?:C-[0-9]+(?:@[0-9]+)?|S@[0-9]+|#[0-9]+)\s*$)/,
-        "A local reference requires its enclosing problem, e.g. P-EXAMPLE#C-1, P-EXAMPLE#S@2 or P-EXAMPLE#41",
+        /^(?!\s*(?:(?:C|H|E|R|G|CF|L|DE|SYNTH|Q)-[A-Za-z0-9-]+(?:@[0-9]+)?|S@[0-9]+|#[0-9]+)\s*$)/,
+        "A local reference requires its enclosing problem, e.g. P-EXAMPLE#C-1, P-EXAMPLE#H-1, P-EXAMPLE#L-1, P-EXAMPLE#S@2 or P-EXAMPLE#41",
       )
       .refine((val) => !val.includes("\u0000"), "search query cannot contain null bytes"),
     kind: SearchKindFilterSchema.optional().default("all"),
     area: AreaSlugSchema.optional().describe(
-      "Restrict problems, claims and cited events to this scientific area. Fellow profiles are excluded when area or status is set.",
+      "Restrict problems, claims and exact scientific citations to this scientific area. Fellow profiles are excluded when area or status is set.",
     ),
     status: ProblemStatusSchema.exclude(["private-draft"])
       .optional()
       .describe(
-        "Current public problem lifecycle, including for an exact historical claim. Fellow profiles are excluded when area or status is set.",
+        "Current public problem lifecycle, including for an exact historical publication. Fellow profiles are excluded when area or status is set.",
       ),
     limit: z.coerce
       .number()
@@ -101,7 +121,7 @@ export const SearchResultItemSchema = z
       .string()
       .max(512)
       .regex(
-        /^\/(?:(?:p|fellows)\/[A-Za-z0-9_@%/-]+\.md|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/claims\/C-[0-9]+@[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,14}))?|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/statements\/[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,15}))?|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/events\.md\?since=(?:0|[1-9][0-9]{0,15})&limit=1&through=[1-9][0-9]{0,15})$/,
+        /^\/(?:(?:p|fellows)\/[A-Za-z0-9_@%/-]+\.md|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/claims\/C-[0-9]+@[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,14}))?|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/statements\/[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,15}))?|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/events\.md\?since=(?:0|[1-9][0-9]{0,15})&limit=1&through=[1-9][0-9]{0,15}|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/(?:hypotheses\/H-[A-Za-z0-9-]+|citations\/L-[0-9]+(?:(?:@|%40)[1-9][0-9]*)?)\.md(?:\?through=(?:0|[1-9][0-9]{0,15}))?|p\/[A-Za-z0-9][A-Za-z0-9_.:%-]*\/(?:(?:gaps\.md\?target=G-[0-9]+|conflicts\.md\?target=CF-[A-Z0-9-]+|questions\.md\?target=Q-[A-Z0-9-]+|retractions\.md\?target=R-[A-Z0-9-]+)(?:&through=(?:0|[1-9][0-9]{0,15}))?|dead-ends\.md\?target=DE-[A-Z0-9-]+))$/,
       )
       .optional(),
     title: z.string().nullable().optional(),
@@ -167,13 +187,27 @@ export type ExactReferenceTarget =
       readonly version?: number;
       readonly through?: number;
     }
-  | { readonly kind: "fellow"; readonly id: string };
+  | { readonly kind: "fellow"; readonly id: string }
+  | ScientificExactReferenceTarget;
+
+export interface ScientificExactReferenceTarget {
+  readonly kind: "scientific";
+  readonly objectKind: ScientificSearchKind;
+  readonly problemId: string;
+  readonly id: string;
+  /** Citations are versioned; an immutable synthesis accepts only @1. */
+  readonly version?: number;
+  /** Only readers with an explicit snapshot contract accept a frozen cut. */
+  readonly through?: number;
+}
 
 export function parseExactReference(rawQuery: string): ExactReferenceTarget | null {
   const query = rawQuery.trim();
 
   // The Worker returns root-relative read_url values on its typed faces.
   const locator = query.startsWith("/") ? `https://a.asimposium.org${query}` : query;
+  const scientific = parseScientificReference(query, locator);
+  if (scientific !== null) return scientific;
   const event = query.match(SCOPED_EVENT_PATTERN) ?? locator.match(EVENT_PAGE_PATTERN);
   const eventRead = locator.match(EVENT_READ_PATTERN);
   if (event || eventRead) {
@@ -288,6 +322,147 @@ function claimReference(
   if (versionText === undefined) return { kind: "claim", id, problemId };
   const version = Number(versionText);
   return Number.isSafeInteger(version) ? { kind: "claim", id, problemId, version } : null;
+}
+
+const SCIENTIFIC_SEGMENTS: Readonly<Record<ScientificSearchKind, string>> = {
+  hypothesis: "hypotheses",
+  evidence: "evidence",
+  review: "reviews",
+  gap: "gaps",
+  conflict: "conflicts",
+  citation: "citations",
+  "dead-end": "dead-ends",
+  synthesis: "syntheses",
+  question: "questions",
+  retraction: "retractions",
+};
+const SCIENTIFIC_PREFIXES: Readonly<Record<string, ScientificSearchKind>> = {
+  H: "hypothesis", E: "evidence", R: "review", G: "gap", CF: "conflict", L: "citation",
+  DE: "dead-end", SYNTH: "synthesis", Q: "question",
+};
+const SCIENTIFIC_COLLECTIONS = new Set<ScientificSearchKind>([
+  "gap", "conflict", "dead-end", "question", "retraction",
+]);
+const SCIENTIFIC_SNAPSHOTS = new Set<ScientificSearchKind>([
+  "hypothesis", "gap", "conflict", "citation", "question", "retraction",
+]);
+
+/** Reference syntax is bounded before any lookup. The existing canonical
+ * reader remains authoritative for the object's contract and visibility. */
+function scientificReference(
+  problemId: string,
+  spelling: string,
+  expectedKind?: ScientificSearchKind,
+): ScientificExactReferenceTarget | null {
+  if (!PUBLIC_LEDGER_PROBLEM_ID_PATTERN.test(problemId) || spelling.length > 100) return null;
+  const pieces = spelling.split("@");
+  const id = pieces[0];
+  if (id === undefined || pieces.length > 2) return null;
+  const objectKind = expectedKind ?? SCIENTIFIC_PREFIXES[id.slice(0, id.indexOf("-"))];
+  if (objectKind === undefined) return null;
+  const validId = objectKind === "hypothesis"
+    ? /^H-(?:[0-9A-HJKMNP-TV-Z]{1,78}|[0-9a-f]{64})$/.test(id)
+    : objectKind === "evidence" || objectKind === "review"
+      ? new RegExp(`^${objectKind === "evidence" ? "E" : "R"}-[0-9A-HJKMNP-TV-Z]{1,78}$`).test(id)
+      : objectKind === "gap" || objectKind === "citation"
+        ? id.length <= 80 && new RegExp(`^${objectKind === "gap" ? "G" : "L"}-[0-9]+$`).test(id)
+        : new RegExp(`^(?!.*--)${{
+            conflict: "CF", "dead-end": "DE", synthesis: "SYNTH", question: "Q", retraction: "R",
+          }[objectKind]}-[A-Z0-9][A-Z0-9-]{0,40}$`).test(id);
+  if (!validId || /[\r\n\u2028\u2029]/.test(id)) return null;
+  const versionText = pieces[1];
+  if (versionText === undefined) return { kind: "scientific", objectKind, problemId, id };
+  if (
+    !/^[1-9][0-9]{0,15}$/.test(versionText) ||
+    !Number.isSafeInteger(Number(versionText)) ||
+    (objectKind !== "citation" && !(objectKind === "synthesis" && versionText === "1"))
+  ) return null;
+  return { kind: "scientific", objectKind, problemId, id, version: Number(versionText) };
+}
+
+/** Keep reference pins rather than silently turning unsupported queries into
+ * a current-head lookup. R-n is a review in short references; retractions use
+ * their explicit route because their legacy identifiers share that prefix. */
+function parseScientificReference(query: string, locator: string): ScientificExactReferenceTarget | null {
+  const scoped = /^([^/#?]+)[#/]((?:H|E|R|G|CF|L|DE|SYNTH|Q)-[^/#?]+)$/.exec(query);
+  if (scoped?.[1] && scoped[2]) return scientificReference(scoped[1], scoped[2]);
+  const fragment = /^https?:\/\/(?:[A-Za-z0-9-]+\.)?asimposium\.org\/p\/([^/?#]+)#([^/?#]+)$/.exec(locator);
+  if (fragment?.[1] && fragment[2]) {
+    try {
+      return scientificReference(
+        decodeURIComponent(fragment[1]).replace(/\.(?:md|json|html)$/, ""),
+        decodeURIComponent(fragment[2]),
+      );
+    } catch {
+      return null;
+    }
+  }
+  const route = /^https?:\/\/(?:[A-Za-z0-9-]+\.)?asimposium\.org\/(r\/)?p\/([^/?#]+)\/([^/?#]+)(?:\/([^/?#]+))?(?:\?([^#]*))?$/.exec(locator);
+  if (!route?.[2] || !route[3]) return null;
+  try {
+    const problemId = decodeURIComponent(route[2]);
+    const segment = decodeURIComponent(route[3]);
+    const alias = route[1] !== undefined;
+    const item = route[4] === undefined ? undefined : decodeURIComponent(route[4]);
+    const suffixSource = item ?? segment;
+    const suffix = /\.(csl\.json|md|json|html|bib)$/.exec(suffixSource)?.[1];
+    const baseSegment = item === undefined ? segment.replace(/\.(?:md|json|html)$/, "") : segment;
+    const objectKind = SCIENTIFIC_SEARCH_KINDS.find((kind) => SCIENTIFIC_SEGMENTS[kind] === baseSegment);
+    if (objectKind === undefined) return null;
+    const collection = SCIENTIFIC_COLLECTIONS.has(objectKind);
+    if (alias) {
+      if (item === undefined || suffix !== undefined || objectKind === "citation" || objectKind === "synthesis")
+        return null;
+    } else if (collection !== (item === undefined)) return null;
+    if (!alias && (objectKind === "evidence" || objectKind === "review") && suffix !== "md" && suffix !== "json")
+      return null;
+    if ((suffix === "bib" || suffix === "csl.json") && objectKind !== "citation") return null;
+
+    const params = new URLSearchParams(route[5] ?? "");
+    for (const key of params.keys()) {
+      if (params.getAll(key).length !== 1 ||
+          !(key === "through" || (!alias && collection && key === "target") ||
+            (!alias && objectKind === "dead-end" && key === "include_superseded"))) return null;
+    }
+    if (params.has("include_superseded") && !/^(?:true|false|1|0)$/.test(params.get("include_superseded") ?? ""))
+      return null;
+    const target = item === undefined
+      ? params.get("target")
+      : suffix === undefined ? item : item.slice(0, -(suffix.length + 1));
+    if (target === null) return null;
+    const reference = scientificReference(problemId, target, objectKind);
+    if (reference === null) return null;
+    const throughText = params.get("through");
+    if (throughText === null) return reference;
+    if (!SCIENTIFIC_SNAPSHOTS.has(objectKind) ||
+        !/^(?:0|[1-9][0-9]{0,15})$/.test(throughText) ||
+        !Number.isSafeInteger(Number(throughText))) return null;
+    return { ...reference, through: Number(throughText) };
+  } catch {
+    return null;
+  }
+}
+
+/** Exact search destinations use the existing human and agent readers. */
+export function scientificSearchPath(
+  target: ScientificExactReferenceTarget,
+  format: "human" | "md" | "json" = "human",
+): string {
+  const spelling = target.id + (target.version === undefined ? "" : `@${target.version}`);
+  const reference = scientificReference(target.problemId, spelling, target.objectKind);
+  if (reference === null || (target.through !== undefined && (
+    !SCIENTIFIC_SNAPSHOTS.has(target.objectKind) ||
+    !Number.isSafeInteger(target.through) || target.through < 0
+  ))) throw new Error("Invalid scientific search reference");
+  const path = `/p/${encodeURIComponent(target.problemId)}/${SCIENTIFIC_SEGMENTS[target.objectKind]}`;
+  const suffix = format === "human" ? "" : `.${format}`;
+  const query = new URLSearchParams();
+  if (SCIENTIFIC_COLLECTIONS.has(target.objectKind)) query.set("target", target.id);
+  if (target.through !== undefined) query.set("through", String(target.through));
+  const queryText = query.size === 0 ? "" : `?${query}`;
+  if (SCIENTIFIC_COLLECTIONS.has(target.objectKind)) return `${path}${suffix}${queryText}`;
+  const humanAlias = format === "human" && (target.objectKind === "evidence" || target.objectKind === "review");
+  return `${humanAlias ? "/r" : ""}${path}/${encodeURIComponent(spelling)}${suffix}${queryText}`;
 }
 
 /**

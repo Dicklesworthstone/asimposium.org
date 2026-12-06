@@ -1,0 +1,17 @@
+{
+  "q": "P-ALPHA#G-7",
+  "source_cursor": 54,
+  "total_matches": 1,
+  "items": [{
+    "kind": "gap",
+    "id": "G-7",
+    "url": "https://asimposium.org/p/P-ALPHA/gaps?target=G-7",
+    "read_url": "/p/P-ALPHA/gaps.md?target=G-7&target=G-8",
+    "problem_id": "P-ALPHA",
+    "snippet": "A widened reader must not represent an exact lookup.",
+    "match_type": "exact_reference",
+    "score_explanation": "exact_scientific_reference"
+  }],
+  "omitted": [],
+  "next_actions": []
+}
