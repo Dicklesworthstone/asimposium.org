@@ -106,9 +106,28 @@ export async function startStagingSponsorApproval(options: {
         serviceWorkers: "block",
         userAgent: USER_AGENT,
       });
-      await context.route("**/*", (route) =>
-        URL.parse(route.request().url())?.origin === agora ? route.continue() : route.abort(),
-      );
+      await context.route("**/*", async (route) => {
+        const abort = () => route.abort("blockedbyclient").catch(() => {});
+        if (URL.parse(route.request().url())?.origin !== agora) return abort();
+
+        // Chromium follows redirects from continued requests without routing the next hop.
+        const response = await route
+          .fetch({ maxRedirects: 0, timeout: CONSOLE_TIMEOUT_MS })
+          .catch(() => null);
+        if (!response) return abort();
+        try {
+          if (response.status() >= 300 && response.status() < 400 && response.headers().location) {
+            await abort();
+          } else {
+            await route.fulfill({ response });
+          }
+        } catch {
+          await abort();
+        } finally {
+          await response.dispose().catch(() => {});
+        }
+      });
+      await context.routeWebSocket("**/*", (socket) => socket.close());
       const page = await context.newPage();
       page.setDefaultTimeout(CONSOLE_TIMEOUT_MS);
       await openSponsorConsole(page, url, stoa, sponsorId);

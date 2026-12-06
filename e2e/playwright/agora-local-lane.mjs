@@ -43,6 +43,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -1560,6 +1561,36 @@ async function main() {
           JSON.stringify(await contexts[0].storageState()),
           { mode: 0o600, flag: "wx" },
         );
+        let redirectedRequests = 0;
+        const destination = createHttpServer((_request, response) => {
+          redirectedRequests++;
+          response.end();
+        });
+        const redirectingConsole = createHttpServer((_request, response) => {
+          response.writeHead(302, { location: `http://127.0.0.1:${destination.address().port}` });
+          response.end();
+        });
+        try {
+          await new Promise((resolve) => destination.listen(0, "127.0.0.1", resolve));
+          await new Promise((resolve) => redirectingConsole.listen(0, "127.0.0.1", resolve));
+          await assert.rejects(
+            startStagingSponsorApproval({
+              agoraOrigin: `http://127.0.0.1:${redirectingConsole.address().port}`,
+              agentOrigin: target.origin,
+              statesDirectory,
+              sponsorIds: [sponsorId],
+              allowLoopback: true,
+            }),
+            { message: "GAUNTLET_STAGING_SPONSOR_CONSOLE_UNAVAILABLE" },
+          );
+          record(
+            "Gauntlet sponsor preflight never contacts the redirected origin",
+            redirectedRequests === 0,
+          );
+        } finally {
+          redirectingConsole.close();
+          destination.close();
+        }
         const sponsors = await startStagingSponsorApproval({
           agoraOrigin: agora.origin,
           agentOrigin: target.origin,
