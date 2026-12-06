@@ -100,7 +100,7 @@ export function runStagingCohort(options: {
   readonly allowLoopback?: boolean;
   readonly injectFirstPromoteRefusal?: boolean;
   readonly approveEnrollment?: StagingApproval;
-  readonly prepareEnrollmentApproval?: () => Promise<StagingApproval>;
+  readonly prepareEnrollmentApproval?: () => Promise<StagingApproval | void>;
   readonly runner?: (ctx: {
     readonly attemptIndex: number;
     readonly harness: string;

@@ -42,12 +42,14 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { SITE } from "../../apps/web/lib/site.ts";
@@ -1154,12 +1156,12 @@ async function startAgora(stoaOrigin, signingEnv) {
     if (child.exitCode !== null || child.signalCode !== null) break;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  await stopAgora(child);
+  await stopChild(child);
   throw new Error(`next ${developmentMode ? "dev" : "start"} did not come up: ${log}`);
 }
 
-async function stopAgora(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+async function stopChild(child) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise((resolve) => child.once("exit", resolve));
   const deadline = setTimeout(() => child.kill("SIGKILL"), 10_000);
   child.kill("SIGTERM");
@@ -1610,11 +1612,46 @@ async function main() {
             }),
             { message: "GAUNTLET_STAGING_PROPOSAL_BINDING_MISMATCH" },
           );
+        } finally {
+          await sponsors.close();
+        }
+
+        const rosterPath = join(statesDirectory, "roster.json");
+        writeFileSync(
+          rosterPath,
+          JSON.stringify({
+            agent_origin: target.origin,
+            approvals: [
+              { enrollment_id: invited.enrollment_id, problem_id: approvalProblem, sponsor_id: sponsorId },
+            ],
+          }),
+          { flag: "wx" },
+        );
+        const approvalChild = spawn(
+          process.execPath,
+          [`${root}e2e/gauntlet/approve-staging.ts`, rosterPath],
+          {
+            env: {
+              ...process.env,
+              ASIMPOSIUM_STAGING_AGORA_BASE_URL: agora.origin,
+              GAUNTLET_SPONSOR_STATES_DIR: statesDirectory,
+              GAUNTLET_ALLOW_LOOPBACK: "1",
+            },
+            stdio: ["ignore", "pipe", "inherit"],
+          },
+        );
+        const lines = createInterface({ input: approvalChild.stdout });
+        const ended = once(approvalChild, "close");
+        try {
+          const [firstLine] = await Promise.race([
+            once(lines, "line", { signal: AbortSignal.timeout(30_000) }),
+            ended.then(() => []),
+          ]);
+          assert.equal(JSON.parse(firstLine ?? "null")?.status, "waiting");
           const outcome = await runStagingCohort({
             targetOrigin: target.origin,
             allowLoopback: true,
             entries: parseJoinUrlsFile(invited.join_url, { problemId: approvalProblem, sponsorId }),
-            prepareEnrollmentApproval: async () => sponsors.approveEnrollment,
             runner: async ({ joinUrl }) => {
               const result = await runReferenceAgent(joinUrl, { name: "local-console-fellow" });
               assert.equal(result.ok, true, result.stage);
@@ -1627,9 +1664,11 @@ async function main() {
             "/v1/enrollments/proposals",
             "enrollment.proposals.list",
           );
+          const [approvalExit] = await ended;
           record(
-            "Gauntlet sponsor automation completes through the exact console card and leaves its decoy pending",
-            outcome.attempts[0]?.reached?.includes("closed") &&
+            "The separate Gauntlet sponsor process approves the exact card and leaves its decoy pending",
+            approvalExit === 0 &&
+              outcome.attempts[0]?.reached?.includes("closed") &&
               outcome.attempts[0].requests_to_first_promotion > 0 &&
               listed.status === 200 &&
               listed.body.proposals.some(
@@ -1638,7 +1677,8 @@ async function main() {
               ),
           );
         } finally {
-          await sponsors.close();
+          lines.close();
+          await stopChild(approvalChild);
         }
       } finally {
         await Promise.all(contexts.map((context) => context.close()));
@@ -4670,7 +4710,7 @@ async function main() {
     await searchPaginationBrowsing({ browser, agora, target });
   } finally {
     await browser?.close();
-    await stopAgora(agora?.child);
+    await stopChild(agora?.child);
     await target.close();
   }
   const failed = results.filter((r) => !r.pass);

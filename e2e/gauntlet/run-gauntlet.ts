@@ -8,7 +8,8 @@
  */
 
 import { readFileSync, writeSync } from "node:fs";
-import { StagingApprovalUnavailable, startStagingSponsorApproval } from "./sponsor-approval.ts";
+import { validateStagingOrigin } from "../playwright/target-surfaces.helpers.ts";
+import { parseSponsorApprovalRoster, StagingApprovalUnavailable } from "./sponsor-approval.ts";
 import {
   parseJoinUrlsFile,
   runStagingCohort,
@@ -22,83 +23,89 @@ function finish(exitCode: number, code: string): void {
   if (process.argv[2] === "--wrapper-diagnostic") writeSync(3, code);
 }
 
-const allowLoopback = process.env.GAUNTLET_ALLOW_LOOPBACK === "1";
-const originCheck = validateStagingAgentOrigin(process.env.ASIMPOSIUM_STAGING_AGENT_BASE_URL, {
-  allowLoopback,
-});
-if (!originCheck.ok) {
+function report(exitCode: 64 | 78, code: string): void {
   process.stdout.write(
-    `${JSON.stringify({
-      status: originCheck.exitCode === 78 ? "blocked" : "fail",
-      code: originCheck.code,
-    })}\n`,
+    `${JSON.stringify({ status: exitCode === 78 ? "blocked" : "fail", code })}\n`,
   );
-  finish(originCheck.exitCode, originCheck.code);
-} else {
+  finish(exitCode, code);
+}
+
+async function main(): Promise<void> {
+  const allowLoopback = process.env.GAUNTLET_ALLOW_LOOPBACK === "1";
+  const originCheck = validateStagingAgentOrigin(process.env.ASIMPOSIUM_STAGING_AGENT_BASE_URL, {
+    allowLoopback,
+  });
+  if (!originCheck.ok) return report(originCheck.exitCode, originCheck.code);
   const urlsFile = process.env.GAUNTLET_JOIN_URLS_FILE;
-  if (urlsFile === undefined || urlsFile.trim() === "") {
-    process.stdout.write(
-      `${JSON.stringify({ status: "blocked", code: "GAUNTLET_JOIN_URLS_FILE_MISSING" })}\n`,
-    );
-    finish(78, "GAUNTLET_JOIN_URLS_FILE_MISSING");
-  } else {
-    let rawContent: string | undefined;
-    try {
-      rawContent = readFileSync(urlsFile, "utf8");
-    } catch {
-      process.stdout.write(
-        `${JSON.stringify({ status: "blocked", code: "GAUNTLET_JOIN_URLS_UNREADABLE" })}\n`,
-      );
-      finish(78, "GAUNTLET_JOIN_URLS_UNREADABLE");
+  if (!urlsFile?.trim()) return report(78, "GAUNTLET_JOIN_URLS_FILE_MISSING");
+  let rawContent: string;
+  try {
+    rawContent = readFileSync(urlsFile === "-" ? 0 : urlsFile, "utf8");
+  } catch {
+    return report(78, "GAUNTLET_JOIN_URLS_UNREADABLE");
+  }
+  let entries: StagingJoinEntry[];
+  try {
+    entries = parseJoinUrlsFile(rawContent, {
+      problemId: process.env.GAUNTLET_PROBLEM_ID,
+      sponsorId: process.env.GAUNTLET_SPONSOR_ID,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "GAUNTLET_JOIN_URL_INVALID";
+    const code = message.startsWith("STAGING_ORIGIN_PRODUCTION_FORBIDDEN")
+      ? "STAGING_ORIGIN_PRODUCTION_FORBIDDEN"
+      : message.startsWith("GAUNTLET_JOIN_URLS_EMPTY")
+        ? "GAUNTLET_JOIN_URLS_EMPTY"
+        : "GAUNTLET_JOIN_URL_INVALID";
+    return report(64, code);
+  }
+
+  const roster = parseSponsorApprovalRoster({
+    agent_origin: originCheck.origin,
+    approvals: entries.map(({ enrollmentId, problemId, sponsorId }) => ({
+      enrollment_id: enrollmentId,
+      problem_id: problemId,
+      sponsor_id: sponsorId,
+    })),
+  });
+  if (process.argv[2] === "--sponsor-roster") {
+    if (!roster || entries.some((entry) => new URL(entry.joinUrl).origin !== originCheck.origin)) {
+      return report(64, "GAUNTLET_SPONSOR_ROSTER_INVALID");
     }
-    if (rawContent !== undefined) {
-      let entries: StagingJoinEntry[] | undefined;
-      try {
-        entries = parseJoinUrlsFile(rawContent, {
-          problemId: process.env.GAUNTLET_PROBLEM_ID,
-          sponsorId: process.env.GAUNTLET_SPONSOR_ID,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "GAUNTLET_JOIN_URL_INVALID";
-        const code = message.startsWith("STAGING_ORIGIN_PRODUCTION_FORBIDDEN")
-          ? "STAGING_ORIGIN_PRODUCTION_FORBIDDEN"
-          : message.startsWith("GAUNTLET_JOIN_URLS_EMPTY")
-            ? "GAUNTLET_JOIN_URLS_EMPTY"
-            : "GAUNTLET_JOIN_URL_INVALID";
-        process.stdout.write(`${JSON.stringify({ status: "fail", code })}\n`);
-        finish(64, code);
-      }
-      if (entries !== undefined) {
-        const cohort = entries;
-        let sponsors: Awaited<ReturnType<typeof startStagingSponsorApproval>> | undefined;
-        try {
-          const outcome = await runStagingCohort({
-            targetOrigin: originCheck.origin,
-            entries: cohort,
-            allowLoopback,
-            prepareEnrollmentApproval: async () => {
-              sponsors = await startStagingSponsorApproval({
-                agoraOrigin: process.env.ASIMPOSIUM_STAGING_AGORA_BASE_URL,
-                agentOrigin: originCheck.origin,
-                statesDirectory: process.env.GAUNTLET_SPONSOR_STATES_DIR,
-                sponsorIds: cohort.map((entry) => entry.sponsorId),
-                allowLoopback,
-              });
-              return sponsors.approveEnrollment;
-            },
-            emit: (record) => {
-              process.stdout.write(`${JSON.stringify(record)}\n`);
-            },
-          });
-          finish(outcome.exitCode, outcome.code);
-        } catch (error) {
-          if (!(error instanceof StagingApprovalUnavailable)) throw error;
-          process.stdout.write(`${JSON.stringify({ status: "blocked", code: error.message })}\n`);
-          finish(78, error.message);
-        } finally {
-          await sponsors?.close();
+    process.stdout.write(`${JSON.stringify(roster)}\n`);
+    return finish(0, "GAUNTLET_SPONSOR_ROSTER_EXPORTED");
+  }
+
+  try {
+    const outcome = await runStagingCohort({
+      targetOrigin: originCheck.origin,
+      entries,
+      allowLoopback,
+      prepareEnrollmentApproval: async () => {
+        if (process.env.GAUNTLET_SPONSOR_STATES_DIR?.trim()) {
+          throw new StagingApprovalUnavailable("GAUNTLET_STAGING_SPONSOR_STATES_ON_EVALUATOR");
         }
-      }
-    }
+        if (process.env.GAUNTLET_EXTERNAL_SPONSOR_APPROVAL !== "1") {
+          throw new StagingApprovalUnavailable("GAUNTLET_EXTERNAL_SPONSOR_APPROVAL_REQUIRED");
+        }
+        if (!roster) throw new StagingApprovalUnavailable("GAUNTLET_SPONSOR_ROSTER_INVALID");
+        try {
+          validateStagingOrigin("ASIMPOSIUM_STAGING_AGENT_BASE_URL", originCheck.origin, {
+            allowLoopbackRehearsal: allowLoopback,
+          });
+        } catch {
+          throw new StagingApprovalUnavailable("GAUNTLET_STAGING_SPONSOR_ORIGIN_INVALID");
+        }
+      },
+      emit: (record) => {
+        process.stdout.write(`${JSON.stringify(record)}\n`);
+      },
+    });
+    finish(outcome.exitCode, outcome.code);
+  } catch (error) {
+    if (!(error instanceof StagingApprovalUnavailable)) throw error;
+    report(78, error.message);
   }
 }
+
+await main();

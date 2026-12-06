@@ -142,54 +142,92 @@ describe("canonical local gauntlet command dispatch (unit only)", () => {
 });
 
 describe("the gauntlet orchestrator", () => {
-  test("a measurable staging roster needs sponsor state before any harness starts", () => {
+  test("the evaluator exports only approval targets and refuses local sponsor state", () => {
     const directory = mkdtempSync(resolve(tmpdir(), "gauntlet-sponsor-preflight-"));
     const origin = "https://a-staging.asimposium.org";
     const urlsFile = resolve(directory, "join-urls");
     const marker = resolve(directory, "started");
+    const enrollmentId = (index: number) => `ASIMP-EN-${String(index).padStart(10, "0")}`;
     writeFileSync(
       urlsFile,
       Array.from({ length: 10 }, (_, index) =>
         JSON.stringify({
-          join_url: `${origin}/join/ASIMP-EN-fixture${index}#v1.fixture-secret-${index}`,
+          join_url: `${origin}/join/${enrollmentId(index)}#v1.fixture-secret-${index}`,
           problem_id: "P-STG-1",
           sponsor_id: "usr_stage",
           harness: index < 4 ? "claude-code" : index < 8 ? "codex" : "gemini",
         }),
       ).join("\n"),
     );
-    writeFileSync(resolve(directory, "claude"), `#!/bin/sh\nprintf started > '${marker}'\n`, {
-      mode: 0o700,
-    });
-    const result = spawnSync(process.execPath, [resolve(import.meta.dir, "run-gauntlet.ts")], {
+    writeFileSync(
+      resolve(directory, "claude"),
+      `#!/bin/sh\nprintf started > '${marker}'\nprintf '%s\\n' '{"is_error":true,"api_error_status":401}'\nexit 1\n`,
+      { mode: 0o700 },
+    );
+    const options = {
       cwd: resolve(import.meta.dir, "../.."),
-      encoding: "utf8",
+      encoding: "utf8" as const,
       env: {
         PATH: `${directory}:${dirname(process.execPath)}:/usr/bin:/bin`,
         ASIMPOSIUM_STAGING_AGENT_BASE_URL: origin,
         GAUNTLET_JOIN_URLS_FILE: urlsFile,
       },
       timeout: 5000,
-    });
+    };
+    const command = resolve(import.meta.dir, "run-gauntlet.ts");
+    const result = spawnSync(process.execPath, [command], options);
     expect(result.status, result.stderr).toBe(78);
     expect(JSON.parse(result.stdout)).toEqual({
       status: "blocked",
-      code: "GAUNTLET_STAGING_SPONSOR_STATES_MISSING",
+      code: "GAUNTLET_EXTERNAL_SPONSOR_APPROVAL_REQUIRED",
+    });
+
+    const shared = spawnSync(process.execPath, [command], {
+      ...options,
+      env: {
+        ...options.env,
+        GAUNTLET_EXTERNAL_SPONSOR_APPROVAL: "1",
+        GAUNTLET_SPONSOR_STATES_DIR: directory,
+      },
+    });
+    expect(shared.status, shared.stderr).toBe(78);
+    expect(JSON.parse(shared.stdout)).toEqual({
+      status: "blocked",
+      code: "GAUNTLET_STAGING_SPONSOR_STATES_ON_EVALUATOR",
+    });
+
+    const exported = spawnSync(process.execPath, [command, "--sponsor-roster"], options);
+    expect(exported.status, exported.stderr).toBe(0);
+    expect(JSON.parse(exported.stdout)).toEqual({
+      agent_origin: origin,
+      approvals: Array.from({ length: 10 }, (_, index) => ({
+        enrollment_id: enrollmentId(index),
+        problem_id: "P-STG-1",
+        sponsor_id: "usr_stage",
+      })),
     });
     expect(existsSync(marker)).toBe(false);
+
+    const external = spawnSync(process.execPath, [command], {
+      ...options,
+      input: readFileSync(urlsFile, "utf8"),
+      env: {
+        ...options.env,
+        GAUNTLET_EXTERNAL_SPONSOR_APPROVAL: "1",
+        GAUNTLET_JOIN_URLS_FILE: "-",
+      },
+    });
+    expect(external.status, external.stderr).toBe(78);
+    expect(existsSync(marker)).toBe(true);
   });
 
   test("the staging shell keeps the direct runner's token-accounting diagnosis", () => {
     const directory = mkdtempSync(resolve(tmpdir(), "gauntlet-staging-dispatch-"));
     const origin = "https://gauntlet-staging.invalid";
-    const urlsFile = resolve(directory, "join-urls");
-    writeFileSync(
-      urlsFile,
-      Array.from(
-        { length: 10 },
-        (_, index) => `${origin}/join/ASIMP-EN-fixture${index}#v1.fixture-secret-${index}`,
-      ).join("\n"),
-    );
+    const joinUrls = Array.from(
+      { length: 10 },
+      (_, index) => `${origin}/join/ASIMP-EN-fixture${index}#v1.fixture-secret-${index}`,
+    ).join("\n");
     // Only the initial handbook probe is doubled. The shell runs the real Bun CLI.
     writeFileSync(resolve(directory, "curl"), "#!/bin/bash\nprintf '200\\t'\n", {
       mode: 0o700,
@@ -197,11 +235,12 @@ describe("the gauntlet orchestrator", () => {
     const result = spawnSync("/bin/bash", [resolve(import.meta.dir, "run.sh")], {
       cwd: resolve(import.meta.dir, "../.."),
       encoding: "utf8",
+      input: joinUrls,
       env: {
         PATH: `${directory}:${dirname(process.execPath)}:${process.env.PATH ?? ""}`,
         ASIMPOSIUM_E2E_RUN_ID: "gauntlet-staging-dispatch-unit",
         ASIMPOSIUM_STAGING_AGENT_BASE_URL: origin,
-        GAUNTLET_JOIN_URLS_FILE: urlsFile,
+        GAUNTLET_JOIN_URLS_FILE: "-",
         GAUNTLET_PROBLEM_ID: "P-STG-1",
         GAUNTLET_SPONSOR_ID: "U-STG-1",
       },

@@ -72,16 +72,23 @@ Current scope:
   inside the recording proxy. The default Claude/Codex path requests reconciled
   first-promotion usage; whole-session totals cannot substitute for missing
   boundary telemetry (`asimposiumorg-zai.12` and `asimposiumorg-zai.11`).
-  The staging command uses the matching Agora deployment's sponsor console to
-  approve each observed registration. Set `ASIMPOSIUM_STAGING_AGORA_BASE_URL`
-  to the staging Agora HTTPS origin. Set `GAUNTLET_SPONSOR_STATES_DIR` to a
-  private directory of Playwright storage-state files named `<sponsor_id>.json`,
-  one for each designated test sponsor in the join file. Each file must be a
-  regular file readable only by its owner. The runner checks all sessions on
-  Agora before the first model starts. Owner-only permissions still allow
-  access from a harness sharing that filesystem identity. The hosted run needs
-  a separate test credential boundary for the sponsor browser and the harnesses.
-  Approval requires the registered enrollment's exact card and problem binding.
+  Run sponsor approval on a separate host or under an isolated OS account.
+  Export the enrollment, sponsor and problem IDs from the evaluator with
+  `bun e2e/gauntlet/run-gauntlet.ts --sponsor-roster > sponsor-roster.json`
+  using the normal staging origin and join-file settings. Transfer only that
+  roster to the sponsor account. There, set `ASIMPOSIUM_STAGING_AGORA_BASE_URL`
+  and `GAUNTLET_SPONSOR_STATES_DIR`, then run
+  `bun e2e/gauntlet/approve-staging.ts sponsor-roster.json`. Use one owner-only
+  Playwright storage-state file named `<sponsor_id>.json` for each designated
+  sponsor. Once the sponsor command reports `waiting`, run
+  `GAUNTLET_EXTERNAL_SPONSOR_APPROVAL=1 bash e2e/gauntlet/run.sh --target staging`
+  on the evaluator with no sponsor states present. The sponsor command acts
+  through the exact Agora proposal card and verifies its problem binding. The
+  evaluator still requires delivery of the exact registration and its bearer
+  before scoring any subsequent promotion.
+  Set `GAUNTLET_JOIN_URLS_FILE=-` in either evaluator command to read the join
+  list from standard input. Pipe it from a trusted provisioning account to
+  avoid placing the complete cohort's invitation secrets on the evaluator disk.
   `node e2e/gauntlet/staging-local-rehearsal.mjs` proves ordinary and saved-draft
   loops plus skip-close/definition negative controls against real local
   Workerd/D1/R2. It uses local fixture screening and signed test sponsors, has

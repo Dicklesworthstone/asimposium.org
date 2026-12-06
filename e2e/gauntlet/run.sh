@@ -160,7 +160,7 @@ if [[ -z "${GAUNTLET_JOIN_URLS_FILE:-}" ]]; then
   exit 78
 fi
 
-if [[ ! -r "$GAUNTLET_JOIN_URLS_FILE" ]]; then
+if [[ "$GAUNTLET_JOIN_URLS_FILE" != "-" && ! -r "$GAUNTLET_JOIN_URLS_FILE" ]]; then
   e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "blocked" "GAUNTLET_JOIN_URLS_UNREADABLE" "$reproduce"
   exit 78
 fi

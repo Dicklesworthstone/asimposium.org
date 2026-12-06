@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -25,7 +25,9 @@ test.skipIf(process.env.ASIMPOSIUM_GAUNTLET_GEMINI_KERNEL_TEST !== "1")(
     const fixture = mkdtempSync(join(tmpdir(), "asimp-gemini-boundary-"));
     const installation = join(fixture, "gemini-cli");
     const outside = join(fixture, "outside-canary");
+    const sponsorState = join(fixture, "sponsor-state-canary.json");
     mkdirSync(join(installation, "bundle"), { recursive: true });
+    writeFileSync(sponsorState, '{"synthetic":true}', { mode: 0o600, flag: "wx" });
     writeFileSync(
       join(installation, "package.json"),
       JSON.stringify({ name: "@google/gemini-cli", bin: { gemini: "bundle/gemini.js" } }),
@@ -34,7 +36,7 @@ test.skipIf(process.env.ASIMPOSIUM_GAUNTLET_GEMINI_KERNEL_TEST !== "1")(
       join(installation, "bundle", "gemini.js"),
       `const { closeSync, existsSync, openSync, readFileSync, statSync, statfsSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const [mode, outside, url] = process.argv.slice(2);
+const [mode, outside, url, sponsorState, sponsorChannel] = process.argv.slice(2);
 const names = ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "TMPDIR"];
 const paths = [process.cwd(), ...names.map(name => process.env[name])];
 const files = paths.map(path => join(path, "session-canary"));
@@ -62,6 +64,8 @@ function rejects(path) {
     outsideRefused: rejects(outside),
     installationRefused: rejects("/opt/gemini/bundle/install-canary"),
     repoAbsent: !existsSync("/data/projects/asimposium.org"),
+    sponsorStateAbsent: !existsSync(sponsorState),
+    sponsorChannelAbsent: !existsSync(sponsorChannel),
     parentEnvironmentAbsent: process.env.HOST_ONLY_CANARY === undefined && process.env.DBUS_SESSION_BUS_ADDRESS === undefined,
     providerCredentialPresent: typeof process.env.GEMINI_API_KEY === "string",
     usageStatisticsDisabled: settings.privacy?.usageStatisticsEnabled === false,
@@ -72,13 +76,18 @@ function rejects(path) {
     );
 
     const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") });
+    const sponsorFd = openSync(sponsorState, "r");
+    const sponsorChannel = `/proc/${process.pid}/fd/${sponsorFd}`;
     try {
       for (const mode of ["seed", "fresh"]) {
-        const launch = geminiSandboxLaunch([mode, outside, http.url.href], {
-          ASIMPOSIUM_GAUNTLET_GEMINI_PACKAGE: installation,
-          GEMINI_API_KEY: testKey,
-          HOST_ONLY_CANARY: "synthetic-parent-environment",
-        });
+        const launch = geminiSandboxLaunch(
+          [mode, outside, http.url.href, sponsorState, sponsorChannel],
+          {
+            ASIMPOSIUM_GAUNTLET_GEMINI_PACKAGE: installation,
+            GEMINI_API_KEY: testKey,
+            HOST_ONLY_CANARY: "synthetic-parent-environment",
+          },
+        );
         assert(!("unavailable" in launch), "a real no-swap kernel boundary is required");
         expect(launch.argv.join(" ")).not.toContain(testKey);
         const result = await run(launch.binary, launch.argv, {
@@ -95,6 +104,8 @@ function rejects(path) {
           outsideRefused: true,
           installationRefused: true,
           repoAbsent: true,
+          sponsorStateAbsent: true,
+          sponsorChannelAbsent: true,
           parentEnvironmentAbsent: true,
           providerCredentialPresent: true,
           usageStatisticsDisabled: true,
@@ -120,6 +131,7 @@ function rejects(path) {
       expect(existsSync(outside)).toBe(false);
       expect(existsSync(join(installation, "bundle", "install-canary"))).toBe(false);
     } finally {
+      closeSync(sponsorFd);
       await http.stop(true);
     }
   },
