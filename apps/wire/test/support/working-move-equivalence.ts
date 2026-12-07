@@ -84,8 +84,8 @@ export function assertWorkingMoveEquivalent(
 }
 
 export function assertWorkingMovesEquivalent(
-  actual: { primary_move: NextMoveCandidate | null; alternatives: NextMoveCandidate[] },
-  canonical: { primary_move: NextMoveCandidate | null; alternatives: NextMoveCandidate[] },
+  actual: { primary_move: NextMoveCandidate | null; alternatives: readonly NextMoveCandidate[] },
+  canonical: { primary_move: NextMoveCandidate | null; alternatives: readonly NextMoveCandidate[] },
   sessionId: string,
 ): void {
   assertWorkingMoveEquivalent(actual.primary_move, canonical.primary_move, sessionId);
