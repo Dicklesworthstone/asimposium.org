@@ -1,7 +1,13 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0174_versioned_claim_dependency_cycles.sql`.
+schema through `0175_exact_dependency_visibility_admission.sql`.
+
+Migration `0175_exact_dependency_visibility_admission.sql` rechecks the current
+visibility of every exact pinned premise, including transitive premises, inside
+the claim publication transaction. A claim-wide restoration still respects
+independent version and event controls. Historical receipts and ledger-only
+restoration keep their existing replay behavior.
 
 Migration `0174_versioned_claim_dependency_cycles.sql` keeps the append-only
 claim dependency index usable when a revision removes or reverses an older

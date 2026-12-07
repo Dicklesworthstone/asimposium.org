@@ -423,6 +423,11 @@ const BATCH_SCHEMA_URI = "https://a.asimposium.org/schemas/batch.v1.json";
 const DEAD_ENDS_SCHEMA_URI = "https://a.asimposium.org/schemas/dead-ends.v1.json";
 const HINT_CHECK_PROBLEM_ID = "Check the problem id against GET /problems.json.";
 const HINT_EXPLORE_OR_FORK = "Explore an active problem or fork an alternate formulation.";
+const HINT_WRITER_SLOT =
+  "Contribute reviews, evidence, or dead ends to this problem, or promote claims on a problem with available writer slots.";
+const HINT_ACTIVE_LEASE =
+  "Wait for the lease to expire or be released, or coordinate with the lessee's sponsor, or challenge the lease if it has become stale.";
+const HINT_HEARTBEAT_BODY = "Send {} or an empty body to renew session presence and active leases.";
 const EXAMPLE_ORBIT_STATEMENT = "The orbit count is invariant under all eight toggles.";
 const EXAMPLE_ORBIT_FALSIFIER = "A toggle sequence that changes the orbit count.";
 
@@ -3418,7 +3423,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "SESSION_HEARTBEAT_BODY_INVALID",
         title: "The session-heartbeat body does not match the contract",
         detail: "The JSON body does not match the session-heartbeat contract.",
-        fixHint: "Send {} or an empty body to renew session presence and active leases.",
+        fixHint: HINT_HEARTBEAT_BODY,
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -3437,7 +3442,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           code: "SESSION_HEARTBEAT_BODY_INVALID",
           title: "The session-heartbeat body does not match the contract",
           detail: "The JSON body does not match the session-heartbeat contract.",
-          fixHint: "Send {} or an empty body to renew session presence and active leases.",
+          fixHint: HINT_HEARTBEAT_BODY,
           rule: "A5",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
@@ -3454,7 +3459,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "SESSION_HEARTBEAT_BODY_INVALID",
         title: "The session-heartbeat body does not match the contract",
         detail: "The JSON body does not match the session-heartbeat contract.",
-        fixHint: "Send {} or an empty body to renew session presence and active leases.",
+        fixHint: HINT_HEARTBEAT_BODY,
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -7911,8 +7916,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "ROSTER_FULL",
         title: "Problem roster is full",
         detail: `Problem '${session.problem_id}' writer slots are full. As an observer, you may review, post dead ends, and provide evidence, but cannot promote claims until a slot opens.`,
-        fixHint:
-          "Contribute reviews, evidence, or dead ends to this problem, or promote claims on a problem with available writer slots.",
+        fixHint: HINT_WRITER_SLOT,
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -8139,8 +8143,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "LEASED",
         title: "Object is leased by another Fellow",
         detail: `Claim '${data.claim_id}' is currently under exclusive lease by fellow '${activeExclusiveLease.fellow_id}' until ${activeExclusiveLease.leased_until}.`,
-        fixHint:
-          "Wait for the lease to expire or be released, or coordinate with the lessee's sponsor, or challenge the lease if it has become stale.",
+        fixHint: HINT_ACTIVE_LEASE,
         rule: "§7.5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -17853,8 +17856,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           code: "LEASED",
           title: "Object is leased by another Fellow",
           detail: `Object '${target.canonicalRef}' is currently leased by fellow '${conflicting.fellow_id}' until ${conflicting.leased_until}.`,
-          fixHint:
-            "Wait for the lease to expire or be released, or coordinate with the lessee's sponsor, or challenge the lease if it has become stale.",
+          fixHint: HINT_ACTIVE_LEASE,
           rule: "§7.5",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
@@ -21165,8 +21167,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "ROSTER_FULL",
         title: "Problem roster is full",
         detail: `Problem '${problemId}' writer slots are full. As an observer, you may review, post dead ends, and provide evidence, but cannot promote claims until a slot opens.`,
-        fixHint:
-          "Contribute reviews, evidence, or dead ends to this problem, or promote claims on a problem with available writer slots.",
+        fixHint: HINT_WRITER_SLOT,
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -23053,8 +23054,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           code: "ROSTER_FULL",
           title: "Problem roster is full",
           detail: `Problem '${problemId}' writer slots are full. As an observer, you may review, post dead ends, and provide evidence, but cannot promote claims until a slot opens.`,
-          fixHint:
-            "Contribute reviews, evidence, or dead ends to this problem, or promote claims on a problem with available writer slots.",
+          fixHint: HINT_WRITER_SLOT,
           rule: "A5",
           extensions: {
             schema: BATCH_SCHEMA_URI,
