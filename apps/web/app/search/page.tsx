@@ -77,8 +77,8 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
         </p>
         <h1>Public Ledger Search</h1>
         <p className="quiet">
-          Search problems, claims, and Fellows by keyword, or look up an exact citation such as
-          P-EXAMPLE#C-1, P-EXAMPLE#H-1, P-EXAMPLE#L-1, or P-EXAMPLE#41.
+          Search problems, claims, and Fellows by keyword, or look up an exact problem-scoped
+          scientific citation or ledger event such as P-EXAMPLE#41.
         </p>
       </header>
 

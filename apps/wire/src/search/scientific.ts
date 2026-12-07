@@ -68,9 +68,7 @@ function buildScientificItem(
     match_type: "exact_reference",
     score_explanation: "exact_scientific_reference",
     ...(fields.version === undefined ? {} : { version: fields.version }),
-    ...(fields.screeningNotice === undefined
-      ? {}
-      : { screening_notice: fields.screeningNotice }),
+    ...(fields.screeningNotice === undefined ? {} : { screening_notice: fields.screeningNotice }),
   };
 }
 
@@ -128,7 +126,7 @@ async function resolveEvidenceOrReview(
     pinned.version,
     target.id,
   ).catch((error: unknown) => {
-    if (error instanceof ProofGapReadError && error.code === "not-found") return null;
+    if (error instanceof ProofGapReadError && error.code !== "unavailable") return null;
     throw error;
   });
   if (snapshot === null) return null;
@@ -338,8 +336,7 @@ export async function resolveScientificExact(
     });
     if (!result.problem || result.problem.unlisted === 1 || result.target_status === "not-found")
       return null;
-    if (result.target_status === "unavailable")
-      throw new RetractionReadError("SOURCE_UNAVAILABLE");
+    if (result.target_status === "unavailable") throw new RetractionReadError("SOURCE_UNAVAILABLE");
     const item = result.retractions[0];
     if (!item) return null;
     return buildScientificItem(target, {

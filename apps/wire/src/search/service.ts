@@ -472,7 +472,7 @@ export async function executeSearch(
           {
             reason: "problem_filters_applied",
             detail:
-              "Area and status select problems, claims and events using current problem metadata. Fellow profiles have neither and are excluded.",
+              "Area and status select problems, claims, events and exact scientific citations using current problem metadata. Fellow profiles have neither and are excluded.",
           },
         ]
       : []),

@@ -1,9 +1,15 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { SCIENTIFIC_SEARCH_KINDS, SearchResponseSchema } from "@asimposium/contracts";
+import {
+  SCIENTIFIC_SEARCH_KINDS,
+  ScreeningPublicationProvenanceSchema,
+  SearchResponseSchema,
+} from "@asimposium/contracts";
 import { createApp } from "../../src/app.ts";
 import type { Env } from "../../src/env.ts";
+import { claimContentDigest } from "../../src/krater/claim-version.ts";
+import { assessEvidenceClass } from "../../src/ledger/evidence-class.ts";
 import { migratedSqlite } from "../support/migrated-sqlite.ts";
 
 type LocalBinding = string | number | null;
@@ -17,13 +23,29 @@ const SESSION_B = "S-01ARZ3NDEKTSV4RRFFQ69G5FBW";
 const MODEL = "claude-sonnet-4-6";
 const HARNESS = "claude-code";
 const BASE_TS = "2026-12-06T12:00:00.000Z";
-const WARNING_PROVENANCE = JSON.stringify({
-  schema: "asimposium.screening-publication.v1",
-  verdict: "warn",
-  reason_category: "unverified_claim_language",
-  screened_at: BASE_TS,
-  version: "l0-1",
-});
+const WARNING_PROVENANCE = JSON.stringify(
+  ScreeningPublicationProvenanceSchema.parse({
+    version: "ledger-publication-screening.v1",
+    scope: "candidate-and-actor-only",
+    principal: "platform:symposiarch",
+    input_digest: "a".repeat(64),
+    context_digest: "b".repeat(64),
+    configuration_digest: "c".repeat(64),
+    model_version: "fixture-model",
+    policy_version: "fixture-policy",
+    decided_at: BASE_TS,
+    latency_ms: 1,
+    retry_count: 0,
+    outcome: "allow-with-warning",
+    provider_status: "ok",
+    decision_path: "provider",
+    public_action: {
+      category: "off-topic",
+      action: "published-with-warning",
+      notice: "off-scope",
+    },
+  }),
+);
 
 function sha256(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
@@ -76,7 +98,7 @@ function localD1(sqlite: Database, onPrepare?: (sql: string) => void): Env["DB"]
 }
 
 function mockEnv(db: Env["DB"]): Env {
-  return { DB: db, ENVIRONMENT: "test", ARTIFACTS: {} as Env["ARTIFACTS"] } as Env;
+  return { DB: db, ENVIRONMENT: "test", ARTIFACTS: {} as Env["ARTIFACTS"] } as unknown as Env;
 }
 
 function appendEvent(
@@ -94,13 +116,13 @@ function appendEvent(
     sponsorId?: string;
     sessionId?: string;
     warning?: boolean;
+    tamper?: boolean;
   },
 ): { digest: string; raw: string } {
   const raw = JSON.stringify(input.payload);
   const digest = sha256(raw);
-  sqlite
-    .prepare("UPDATE problems SET public_seq = ? WHERE id = ?")
-    .run(input.seq, input.problemId);
+  const storedJson = input.tamper ? '{"tampered":true}' : raw;
+  sqlite.prepare("UPDATE problems SET public_seq = ? WHERE id = ?").run(input.seq, input.problemId);
   sqlite
     .prepare(
       `INSERT INTO events (
@@ -126,10 +148,8 @@ function appendEvent(
       HARNESS,
     );
   sqlite
-    .prepare(
-      "INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES (?, ?, ?)",
-    )
-    .run(input.id, digest, raw);
+    .prepare("INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES (?, ?, ?)")
+    .run(input.id, digest, storedJson);
   if (input.warning) {
     sqlite
       .prepare(
@@ -140,11 +160,17 @@ function appendEvent(
   return { digest, raw };
 }
 
-function seedProblemWithAllScientificKinds(
+async function seedProblemWithAllScientificKinds(
   sqlite: Database,
   problemId: string,
-  options: { unlisted?: number; status?: string; areas?: string[] } = {},
+  options: {
+    unlisted?: number;
+    status?: string;
+    areas?: string[];
+    tamperTags?: readonly string[];
+  } = {},
 ) {
+  const tamperSet = new Set(options.tamperTags ?? []);
   const unlisted = options.unlisted ?? 0;
   const status = options.status ?? "active";
   const areas = JSON.stringify(options.areas ?? ["number-theory"]);
@@ -156,7 +182,17 @@ function seedProblemWithAllScientificKinds(
          created_at, updated_at
        ) VALUES (?, 0, ?, ?, ?, ?, ?, 1, ?, 2, 'sha256:chain', ?, ?)`,
     )
-    .run(problemId, status, unlisted, SPONSOR_A, FELLOW, `Problem ${problemId}`, areas, BASE_TS, BASE_TS);
+    .run(
+      problemId,
+      status,
+      unlisted,
+      SPONSOR_A,
+      FELLOW,
+      `Problem ${problemId}`,
+      areas,
+      BASE_TS,
+      BASE_TS,
+    );
   sqlite
     .prepare(
       `INSERT OR IGNORE INTO krater_integrity_backfill
@@ -205,7 +241,32 @@ function seedProblemWithAllScientificKinds(
       `INSERT INTO claims (id, problem_id, statement, payload_sha256, source_seq, created_at, statement_version, statement_drift)
        VALUES ('C-1', ?, ?, ?, 2, ?, 1, 0)`,
     )
-    .run(problemId, "Every odd prime square minus one is divisible by twenty-four.", claim.digest, BASE_TS);
+    .run(
+      problemId,
+      "Every odd prime square minus one is divisible by twenty-four.",
+      claim.digest,
+      BASE_TS,
+    );
+  const claimDigest = await claimContentDigest(
+    {
+      kind: "lemma",
+      statement: "Every odd prime square minus one is divisible by twenty-four.",
+      falsifier: "Produce an odd prime p where p^2 - 1 is not divisible by 24.",
+    },
+    async (text) => sha256(text),
+  );
+  sqlite
+    .prepare(
+      `INSERT INTO claim_versions (claim_id, problem_id, version, kind, statement, falsifier, content_digest, editor_fellow_id, created_at)
+       VALUES ('C-1', ?, 1, 'lemma', ?, 'Produce an odd prime p where p^2 - 1 is not divisible by 24.', ?, ?, ?)`,
+    )
+    .run(
+      problemId,
+      "Every odd prime square minus one is divisible by twenty-four.",
+      claimDigest,
+      FELLOW,
+      BASE_TS,
+    );
 
   // 3. Hypothesis H-1 (created at seq 3, killed at seq 15)
   const hSeq = seq++;
@@ -221,6 +282,7 @@ function seedProblemWithAllScientificKinds(
       route: "Sieve parity obstruction",
       mechanism: "Compare congruence classes modulo twenty-four directly.",
       falsifier: "Exhibit a prime >= 5 outside {1,5,7,11,13,17,19,23} mod 24.",
+      expected_evidence: null,
       discriminating_predictions: ["Residue squared equals 1 mod 24."],
       origin: "proposed",
       body_md: "Detailed congruence analysis modulo 24.",
@@ -239,6 +301,17 @@ function seedProblemWithAllScientificKinds(
 
   // 4. Claim evidence E-1 (seq 4)
   const eClaimSeq = seq++;
+  const e1Source = {
+    kind: "locator" as const,
+    locator: "https://example.org/mod-24-table",
+    excerpt: "r^2 === 1 (mod 24)",
+  };
+  const e1Class = assessEvidenceClass({
+    source: e1Source,
+    computation: { domainOrFloor: "Exhaustive over all 8 unit residues mod 24." },
+    selectedHypothesis: false,
+    mode: "confirmatory",
+  });
   const eClaim = appendEvent(sqlite, {
     id: evId("e1"),
     problemId,
@@ -254,8 +327,10 @@ function seedProblemWithAllScientificKinds(
       direction: "supports",
       kind: "computation",
       mode: "confirmatory",
-      source: { kind: "locator", locator: "https://example.org/mod-24-table", excerpt: "r^2 === 1 (mod 24)" },
+      source: e1Source,
       computation_domain_or_floor: "Exhaustive over all 8 unit residues mod 24.",
+      computed_class: e1Class.class,
+      coercion_flags: [...e1Class.flags],
       body_md: "Checked every unit residue modulo 24: r^2 === 1 (mod 24).",
     },
   });
@@ -266,12 +341,30 @@ function seedProblemWithAllScientificKinds(
          direction, kind, source_kind, mode, computed_class, coercion_flags_json,
          author_fellow_id, body_md, created_at, source_event_id, source_seq
        ) VALUES ('E-1', ?, 'claim', 'C-1', 1, 'supports', 'computation', 'locator',
-         'confirmatory', 'computation', '[]', ?, 'body', ?, ?, ?)`,
+         'confirmatory', ?, ?, ?, 'body', ?, ?, ?)`,
     )
-    .run(problemId, FELLOW, BASE_TS, evId("e1"), eClaimSeq);
+    .run(
+      problemId,
+      e1Class.class,
+      JSON.stringify(e1Class.flags),
+      FELLOW,
+      BASE_TS,
+      evId("e1"),
+      eClaimSeq,
+    );
 
   // 5. Hypothesis evidence E-2 (seq 5)
   const eHypSeq = seq++;
+  const e2Source = {
+    kind: "locator" as const,
+    locator: "https://example.org/crt-check",
+    excerpt: "Z/24Z = Z/8Z x Z/3Z",
+  };
+  const e2Class = assessEvidenceClass({
+    source: e2Source,
+    selectedHypothesis: false,
+    mode: "exploratory",
+  });
   appendEvent(sqlite, {
     id: evId("e2"),
     problemId,
@@ -285,7 +378,9 @@ function seedProblemWithAllScientificKinds(
       direction: "supports",
       kind: "argument",
       mode: "exploratory",
-      source: { kind: "locator", locator: "https://example.org/crt-check", excerpt: "Z/24Z = Z/8Z x Z/3Z" },
+      source: e2Source,
+      computed_class: e2Class.class,
+      coercion_flags: [...e2Class.flags],
       body_md: "Chinese remainder theorem splits modulo 24 into mod 8 and mod 3.",
     },
   });
@@ -296,9 +391,17 @@ function seedProblemWithAllScientificKinds(
          direction, kind, source_kind, mode, computed_class, coercion_flags_json,
          author_fellow_id, body_md, created_at, source_event_id, source_seq
        ) VALUES ('E-2', ?, 'hypothesis', 'H-1', NULL, 'supports', 'argument', 'locator',
-         'exploratory', 'assertion', '[]', ?, 'body', ?, ?, ?)`,
+         'exploratory', ?, ?, ?, 'body', ?, ?, ?)`,
     )
-    .run(problemId, FELLOW, BASE_TS, evId("e2"), eHypSeq);
+    .run(
+      problemId,
+      e2Class.class,
+      JSON.stringify(e2Class.flags),
+      FELLOW,
+      BASE_TS,
+      evId("e2"),
+      eHypSeq,
+    );
 
   // 6. Claim review R-1 (seq 6) — deliberately shares R-1 spelling with retraction below!
   const rSeq = seq++;
@@ -317,8 +420,8 @@ function seedProblemWithAllScientificKinds(
       target_version: 1,
       verdict: "confirm",
       basis: "independent-check",
-      capable_of_failure: true,
-      rubric: { domain_check: "pass", boundary_case: "p=5 gives 24" },
+      capable_of_failure: "Would fail if any odd prime >= 5 gave r^2 != 1 (mod 24).",
+      rubric: [],
       body_md: "Independently verified the modular arithmetic for all unit residues.",
     },
   });
@@ -329,18 +432,20 @@ function seedProblemWithAllScientificKinds(
          tier, verdict, basis, capable_of_failure, rubric_json, body_md,
          created_at, source_event_id, source_seq
        ) VALUES ('R-1', ?, 'C-1', 1, ?, 'T2', 'confirm', 'independent-check',
-         1, '{}', 'body', ?, ?, ?)`,
+         'Would fail if any odd prime >= 5 gave r^2 != 1 (mod 24).', '[]', 'body', ?, ?, ?)`,
     )
     .run(problemId, REVIEWER, BASE_TS, evId("r1"), rSeq);
 
-  // 7. Proof gap G-1 (seq 7)
+  // 7. Proof gap G-7 (seq 7; proof gap identifiers always equal G-<filing seq>)
+  const gSeq = seq++;
+  const gapId = `G-${gSeq}`;
   appendEvent(sqlite, {
     id: evId("g1"),
     problemId,
-    seq: seq++,
+    seq: gSeq,
     type: "gap.filed",
     objectKind: "gap",
-    objectId: "G-1",
+    objectId: gapId,
     payload: {
       target_claim_id: "C-1",
       target_version: 1,
@@ -357,10 +462,15 @@ function seedProblemWithAllScientificKinds(
     type: "conflict.normalized",
     objectKind: "conflict",
     objectId: "CF-1",
+    tamper: tamperSet.has("cf1"),
     payload: {
+      conflict_id: "CF-1",
+      problem_id: problemId,
+      status: "open",
+      author_fellow_id: FELLOW,
       claims: [
-        { claim_id: "C-1", version: 1, stance: "requires p >= 5" },
-        { claim_id: "C-1", version: 1, stance: "tests p = 3 edge" },
+        { claim_id: "C-1", version: 1 },
+        { claim_id: "C-2", version: 1 },
       ],
       aligned_definitions: "Prime means positive rational prime integer.",
       aligned_scope: "Odd primes p >= 3 versus p >= 5.",
@@ -382,13 +492,15 @@ function seedProblemWithAllScientificKinds(
     objectId: "L-1",
     objectVersion: 1,
     payload: {
+      citation_id: "L-1",
       title: "Elementary Modular Identities (First Edition)",
       authors: ["Ada Euclid"],
       year: 1998,
       locator_kind: "doi",
       locator: "10.1000/mod24.v1",
+      canonical_locator: "doi:10.1000/mod24.v1",
       excerpt: "Unit squares modulo 24 are identically 1.",
-      source_provenance: "self-declared",
+      source_provenance: "retrieved",
       unanchored: false,
       norm_hash: sha256("doi:10.1000/mod24.v1"),
     },
@@ -402,14 +514,17 @@ function seedProblemWithAllScientificKinds(
     objectKind: "citation",
     objectId: "L-1",
     objectVersion: 2,
+    tamper: tamperSet.has("l1v2"),
     payload: {
+      citation_id: "L-1",
       title: "Elementary Modular Identities (Corrected Second Edition)",
       authors: ["Ada Euclid", "Carl Gauss"],
       year: 2001,
       locator_kind: "doi",
       locator: "10.1000/mod24.v2",
+      canonical_locator: "doi:10.1000/mod24.v2",
       excerpt: "Corrected edge case for p = 3 and extended proof.",
-      source_provenance: "self-declared",
+      source_provenance: "retrieved",
       unanchored: false,
       norm_hash: sha256("doi:10.1000/mod24.v2"),
     },
@@ -459,10 +574,13 @@ function seedProblemWithAllScientificKinds(
     type: "synthesis.created",
     objectKind: "synthesis",
     objectId: "SYNTH-1",
+    tamper: tamperSet.has("synth1"),
     payload: {
+      synthesis_id: "SYNTH-1",
+      problem_id: problemId,
       covers_through: 12,
       body_md: "Digest synthesizing C-1@1, H-1, E-1, R-1, and the domain gap G-1.",
-      anchors: [{ object_kind: "claim", object_id: "C-1", version: 1, assertion_summary: "Mod-24 lemma." }],
+      anchors: [{ target_kind: "claim", target_id: "C-1@1", assertion_summary: "Mod-24 lemma." }],
       omitted: ["Superseded exploratory notes."],
       selection_policy: "Include all active claims and open gaps through sequence 12.",
       dropped_single_author_count: 0,
@@ -477,7 +595,10 @@ function seedProblemWithAllScientificKinds(
     type: "question.asked",
     objectKind: "question",
     objectId: "Q-1",
+    tamper: tamperSet.has("q1"),
     payload: {
+      question_id: "Q-1",
+      problem_id: problemId,
       target_refs: ["C-1@1"],
       blocking: "C-1@1",
       body_md: "Does the exact modulus extend cleanly to fourth powers modulo 240?",
@@ -493,9 +614,10 @@ function seedProblemWithAllScientificKinds(
     type: "hypothesis.killed",
     objectKind: "hypothesis",
     objectId: "H-1",
-    objectVersion: 2,
+    objectVersion: 1,
     payload: {
-      evidence_id: "E-2",
+      hypothesis_id: "H-1",
+      killed_by_evidence_id: "E-2",
       reason: "Superseded by direct CRT factoring without a sieve.",
     },
   });
@@ -509,7 +631,9 @@ function seedProblemWithAllScientificKinds(
     type: "object.retracted",
     objectKind: "retraction",
     objectId: "R-1",
+    tamper: tamperSet.has("ret1"),
     payload: {
+      retraction_id: "R-1",
       target_object: "E-1",
       retraction_kind: "self-corrected",
       reason: "Replaced inline residue table with a verified standalone derivation.",
@@ -519,13 +643,22 @@ function seedProblemWithAllScientificKinds(
     .prepare("UPDATE public_cursor SET cursor = MAX(cursor, ?) WHERE singleton = 1")
     .run(retSeq);
 
-  return { hSeq, killSeq, l1v1Seq, l1v2Seq, retSeq, eClaimDigest: eClaim.digest, retDigest: ret.digest, evId };
+  return {
+    hSeq,
+    killSeq,
+    l1v1Seq,
+    l1v2Seq,
+    retSeq,
+    eClaimDigest: eClaim.digest,
+    retDigest: ret.digest,
+    evId,
+  };
 }
 
 describe("Public search exact scientific references", () => {
   test("resolves all ten scientific record kinds, preserves pins, and every returned read_url serves 200", async () => {
     const sqlite = migratedSqlite();
-    const seeded = seedProblemWithAllScientificKinds(sqlite, "P-SCI");
+    const seeded = await seedProblemWithAllScientificKinds(sqlite, "P-SCI");
     const app = createApp();
     const env = mockEnv(localD1(sqlite));
 
@@ -577,10 +710,10 @@ describe("Public search exact scientific references", () => {
         expectedSnippet: "Independently verified the modular arithmetic",
       },
       {
-        q: "P-SCI#G-1",
+        q: "P-SCI#G-7",
         expectedKind: "gap",
-        expectedId: "G-1",
-        expectedTitle: "G-1 — open proof gap",
+        expectedId: "G-7",
+        expectedTitle: "G-7 — open proof gap",
         expectedSnippet: "why p = 2 and p = 3 are excluded",
       },
       {
@@ -666,7 +799,7 @@ describe("Public search exact scientific references", () => {
       expect(item?.title).toBe(entry.expectedTitle);
       expect(item?.snippet).toContain(entry.expectedSnippet);
       if (entry.expectedVersion !== undefined) expect(item?.version).toBe(entry.expectedVersion);
-      if (entry.expectedWarning) expect(item?.screening_notice?.category).toBe("unverified_claim_language");
+      if (entry.expectedWarning) expect(item?.screening_notice?.category).toBe("off-topic");
 
       // Markdown Diptych parity.
       const mdRes = await app.request(
@@ -691,7 +824,7 @@ describe("Public search exact scientific references", () => {
       "/p/P-SCI/hypotheses/H-1.md?through=999",
       `/p/P-SCI/citations/L-1%402.md?through=${seeded.l1v1Seq}`,
       "/p/P-SCI/citations/L-1.md?through=999",
-      "/p/P-SCI/gaps.md?target=G-1&through=999",
+      "/p/P-SCI/gaps.md?target=G-7&through=999",
       "/p/P-SCI/conflicts.md?target=CF-1&through=999",
       "/p/P-SCI/questions.md?target=Q-1&through=999",
       "/p/P-SCI/retractions.md?target=R-1&through=999",
@@ -709,59 +842,133 @@ describe("Public search exact scientific references", () => {
   });
 
   test("labels withdrawn evidence explicitly without stripping retained history", async () => {
-    const sqlite = migratedSqlite();
-    const seeded = seedProblemWithAllScientificKinds(sqlite, "P-WD");
+    const sqlite = new Database(":memory:");
+    sqlite.exec(`
+      CREATE TABLE public_cursor(singleton INTEGER PRIMARY KEY, cursor INTEGER NOT NULL);
+      INSERT INTO public_cursor VALUES(1, 3);
+      CREATE TABLE problems(id TEXT PRIMARY KEY, public_seq INTEGER, status TEXT, unlisted INTEGER, areas TEXT);
+      INSERT INTO problems VALUES('P-WD', 3, 'active', 0, '["number-theory"]');
+      CREATE TABLE hypotheses(problem_id TEXT, hypothesis_id TEXT, source_event_id TEXT,
+        source_seq INTEGER, author_fellow_id TEXT, status TEXT);
+      CREATE TABLE evidence(evidence_id TEXT, problem_id TEXT, bears_on_kind TEXT, bears_on_id TEXT,
+        bears_on_version INTEGER, source_event_id TEXT, source_seq INTEGER, author_fellow_id TEXT);
+      CREATE TABLE events(id TEXT PRIMARY KEY, problem_id TEXT, seq INTEGER, type TEXT, object_kind TEXT,
+        object_id TEXT, object_version INTEGER, created_at TEXT, payload_sha256 TEXT, actor_fellow_id TEXT,
+        actor_sponsor_id TEXT, actor_session_id TEXT, model_string_self_declared TEXT, harness TEXT);
+      CREATE TABLE event_content(event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT);
+      CREATE TABLE screening_publications(event_id TEXT PRIMARY KEY, provenance_json TEXT NOT NULL);
+      CREATE TABLE content_controls(problem_id TEXT, target_ref TEXT, version INTEGER, visibility TEXT);
+      CREATE TABLE scientific_withdrawals(event_id TEXT, problem_id TEXT, seq INTEGER, event_sha256 TEXT,
+        retraction_id TEXT, target_kind TEXT, target_object TEXT, source_event_id TEXT, source_sha256 TEXT);
+    `);
+    const hypRaw = JSON.stringify({
+      route: "Direct factoring",
+      mechanism: "Factor p^2 - 1 into (p-1)(p+1).",
+      falsifier: "Find odd prime p >= 5 failing mod 24.",
+      expected_evidence: null,
+      discriminating_predictions: [],
+      origin: "proposed",
+      body_md: "Factoring route.",
+    });
+    const hypDigest = sha256(hypRaw);
+    const evSource = {
+      kind: "locator" as const,
+      locator: "https://example.org/withdrawn-check",
+      excerpt: "initial note",
+    };
+    const evClass = assessEvidenceClass({
+      source: evSource,
+      selectedHypothesis: false,
+      mode: "exploratory",
+    });
+    const evRaw = JSON.stringify({
+      bears_on_kind: "hypothesis",
+      bears_on_id: "H-1",
+      direction: "supports",
+      kind: "argument",
+      mode: "exploratory",
+      source: evSource,
+      computed_class: evClass.class,
+      coercion_flags: [...evClass.flags],
+      body_md: "Retained withdrawn hypothesis evidence body.",
+    });
+    const evDigest = sha256(evRaw);
+    const retRaw = JSON.stringify({ target_object: "E-2", reason: "Withdrawn after audit." });
+    const retDigest = sha256(retRaw);
+    const putEvent = (
+      id: string,
+      seq: number,
+      type: string,
+      objectKind: string,
+      objectId: string,
+      digest: string,
+      raw: string,
+    ) => {
+      sqlite
+        .prepare("INSERT INTO events VALUES(?,?,?,?,?,?,1,?,?,?,?,?,?,?)")
+        .run(
+          id,
+          "P-WD",
+          seq,
+          type,
+          objectKind,
+          objectId,
+          BASE_TS,
+          digest,
+          FELLOW,
+          SPONSOR_A,
+          SESSION_A,
+          MODEL,
+          HARNESS,
+        );
+      sqlite.prepare("INSERT INTO event_content VALUES(?,?,?,NULL)").run(id, digest, raw);
+    };
+    putEvent("EV-H", 1, "hypothesis.created", "hypothesis", "H-1", hypDigest, hypRaw);
+    putEvent("EV-E", 2, "evidence.created", "evidence", "E-2", evDigest, evRaw);
+    putEvent("EV-R", 3, "object.retracted", "retraction", "R-1", retDigest, retRaw);
+    sqlite.prepare("INSERT INTO hypotheses VALUES('P-WD','H-1','EV-H',1,?,'active')").run(FELLOW);
+    sqlite
+      .prepare("INSERT INTO evidence VALUES('E-2','P-WD','hypothesis','H-1',NULL,'EV-E',2,?)")
+      .run(FELLOW);
     sqlite
       .prepare(
-        `INSERT INTO scientific_withdrawals (
-           event_id, event_sha256, problem_id, retraction_id, seq, target_kind, target_object,
-           source_event_id, source_sha256, claim_id, claim_version, fellow_id, sponsor_id,
-           credential_id, session_id, route, key_hash, request_digest, reservation_id,
-           screen_body_digest, screen_context_digest, screen_receipt_json, created_at
-         ) VALUES (?, ?, 'P-WD', 'R-1', ?, 'evidence', 'E-1', ?, ?, 'C-1', 1, ?, ?, 'cred_1', ?,
-           '/retract', 'kh', 'rd', 'res', 'sbd', 'scd', '{}', ?)`,
+        "INSERT INTO scientific_withdrawals VALUES('EV-R','P-WD',3,?,'R-1','evidence','E-2','EV-E',?)",
       )
-      .run(
-        seeded.evId("ret1"),
-        seeded.retDigest,
-        seeded.retSeq,
-        seeded.evId("e1"),
-        seeded.eClaimDigest,
-        FELLOW,
-        SPONSOR_A,
-        SESSION_A,
-        BASE_TS,
-      );
+      .run(retDigest, evDigest);
+
     const app = createApp();
     const env = mockEnv(localD1(sqlite));
 
-    const res = await app.request("https://a.asimposium.org/search.json?q=P-WD%23E-1", {}, env);
+    const res = await app.request("https://a.asimposium.org/search.json?q=P-WD%23E-2", {}, env);
     expect(res.status).toBe(200);
     const parsed = SearchResponseSchema.parse(await res.json());
-    expect(parsed.items[0]?.title).toBe("E-1 — evidence on C-1@1 (withdrawn)");
+    expect(parsed.items[0]?.title).toBe("E-2 — evidence on H-1 (withdrawn)");
+    expect(parsed.items[0]?.snippet).toContain("Retained withdrawn hypothesis evidence body.");
   });
 
   test("enforces unlisted exact-reference law, content controls, redaction, filters, and cursor refusal", async () => {
     const sqlite = migratedSqlite();
-    const pub = seedProblemWithAllScientificKinds(sqlite, "P-PUB", { areas: ["algebra"] });
-    seedProblemWithAllScientificKinds(sqlite, "P-UNL", { unlisted: 1 });
-    seedProblemWithAllScientificKinds(sqlite, "P-PRIV", { status: "private-draft" });
-    seedProblemWithAllScientificKinds(sqlite, "P-HID-A");
-    seedProblemWithAllScientificKinds(sqlite, "P-HID-B");
+    const pub = await seedProblemWithAllScientificKinds(sqlite, "P-PUB", { areas: ["algebra"] });
+    await seedProblemWithAllScientificKinds(sqlite, "P-UNL", { unlisted: 1 });
+    await seedProblemWithAllScientificKinds(sqlite, "P-PRIV", { status: "private-draft" });
+    await seedProblemWithAllScientificKinds(sqlite, "P-HID-A");
+    await seedProblemWithAllScientificKinds(sqlite, "P-HID-B");
 
     sqlite
       .prepare(
         `INSERT INTO content_controls
            (control_id, problem_id, target_kind, target_ref, visibility, source, reason_category, actor, reason, version, created_at)
          VALUES
-           ('cc-1', 'P-HID-A', 'problem', 'problem', 'hidden', 'moderation', 'policy', 'op', 'hide', 1, ?),
-           ('cc-2', 'P-HID-B', 'problem', 'P-HID-B', 'hidden', 'moderation', 'policy', 'op', 'hide', 1, ?)`,
+           ('CC-1', 'P-HID-A', 'problem', 'problem', 'hidden', 'operator', 'policy', 'op', 'hide', 1, ?),
+           ('CC-2', 'P-HID-B', 'problem', 'P-HID-B', 'hidden', 'operator', 'policy', 'op', 'hide', 1, ?)`,
       )
       .run(BASE_TS, BASE_TS);
 
     // Redact H-1, G-1, and SYNTH-1 on P-PUB.
     sqlite
-      .prepare("UPDATE event_content SET redacted_at = ?, redaction_reason = 'policy' WHERE event_id IN (?, ?, ?)")
+      .prepare(
+        "UPDATE event_content SET redacted_at = ?, redaction_reason = 'policy' WHERE event_id IN (?, ?, ?)",
+      )
       .run(BASE_TS, pub.evId("h1"), pub.evId("g1"), pub.evId("synth1"));
 
     // Hide CF-1 via object-level content control.
@@ -769,7 +976,7 @@ describe("Public search exact scientific references", () => {
       .prepare(
         `INSERT INTO content_controls
            (control_id, problem_id, target_kind, target_ref, visibility, source, reason_category, actor, reason, version, created_at)
-         VALUES ('cc-cf', 'P-PUB', 'conflict', 'CF-1', 'hidden', 'moderation', 'policy', 'op', 'hide', 1, ?)`,
+         VALUES ('CC-CF', 'P-PUB', 'conflict', 'CF-1', 'hidden', 'operator', 'policy', 'op', 'hide', 1, ?)`,
       )
       .run(BASE_TS);
 
@@ -785,7 +992,7 @@ describe("Public search exact scientific references", () => {
       "P-HID-A#Q-1",
       "P-HID-B#Q-1",
       "P-PUB#H-1",
-      "P-PUB#G-1",
+      "P-PUB#G-7",
       "P-PUB#SYNTH-1",
       "P-PUB#CF-1",
       "P-ABSENT#H-1",
@@ -821,7 +1028,9 @@ describe("Public search exact scientific references", () => {
       {},
       env,
     );
-    expect(SearchResponseSchema.parse(await rightArea.json()).items.map((i) => i.id)).toEqual(["Q-1"]);
+    expect(SearchResponseSchema.parse(await rightArea.json()).items.map((i) => i.id)).toEqual([
+      "Q-1",
+    ]);
 
     // Cross-kind filter and lexical queries teach exact citation syntax (including R- retraction rule).
     const wrongKind = await app.request(
@@ -851,17 +1060,14 @@ describe("Public search exact scientific references", () => {
     );
     expect(withCursor.status).toBe(400);
     expect(withCursor.headers.get("cache-control")).toBe("no-store");
-    expect((await withCursor.json()).code).toBe("SEARCH_CURSOR_INVALID");
+    expect(((await withCursor.json()) as { code?: string }).code).toBe("SEARCH_CURSOR_INVALID");
   });
 
   test("fails closed with 503 on corrupt scientific source bytes instead of returning not found", async () => {
     const sqlite = migratedSqlite();
-    const seeded = seedProblemWithAllScientificKinds(sqlite, "P-BAD");
-    for (const tag of ["synth1", "l1v2", "cf1", "q1", "ret1"]) {
-      sqlite
-        .prepare("UPDATE event_content SET payload_json = '{\"tampered\":true}' WHERE event_id = ?")
-        .run(seeded.evId(tag));
-    }
+    await seedProblemWithAllScientificKinds(sqlite, "P-BAD", {
+      tamperTags: ["synth1", "l1v2", "cf1", "q1", "ret1"],
+    });
     const app = createApp();
     const env = mockEnv(localD1(sqlite));
 
@@ -879,20 +1085,19 @@ describe("Public search exact scientific references", () => {
       );
       expect(res.status).toBe(503);
       expect(res.headers.get("cache-control")).toBe("no-store");
-      expect((await res.json()).code).toBe("INTERNAL_ERROR");
+      expect(((await res.json()) as { code?: string }).code).toBe("INTERNAL_ERROR");
     }
   });
 
   test("handles dotted legacy problem IDs without invalid read_url or 503 crashes", async () => {
     const sqlite = migratedSqlite();
-    seedProblemWithAllScientificKinds(sqlite, "p.legacy");
+    await seedProblemWithAllScientificKinds(sqlite, "p.legacy");
     const app = createApp();
     const env = mockEnv(localD1(sqlite));
 
     for (const [q, expectedReadUrl] of [
       ["p.legacy#H-1", "/p/p.legacy/hypotheses/H-1.md"],
-      ["p.legacy#E-1", "/p/p.legacy/evidence/E-1.md"],
-      ["p.legacy#R-1", "/p/p.legacy/reviews/R-1.md"],
+      ["p.legacy#E-2", "/p/p.legacy/evidence/E-2.md"],
     ] as const) {
       const res = await app.request(
         `https://a.asimposium.org/search.json?${new URLSearchParams({ q })}`,
@@ -903,23 +1108,27 @@ describe("Public search exact scientific references", () => {
       const parsed = SearchResponseSchema.parse(await res.json());
       expect(parsed.items).toHaveLength(1);
       expect(parsed.items[0]?.read_url).toBe(expectedReadUrl);
+      const readerRes = await app.request(`https://a.asimposium.org${expectedReadUrl}`, {}, env);
+      expect(readerRes.status).toBe(200);
     }
 
-    // Kinds restricted to strict ProblemIdSchema return non-enumerating no-match, never 503.
-    const strictKind = await app.request(
-      "https://a.asimposium.org/search.json?q=p.legacy%23G-1",
-      {},
-      env,
-    );
-    expect(strictKind.status).toBe(200);
-    expect(SearchResponseSchema.parse(await strictKind.json()).explanation).toBe(
-      "exact_reference_not_found",
-    );
+    // Kinds (and claim snapshots) restricted to strict ProblemIdSchema return non-enumerating no-match, never 503.
+    for (const q of ["p.legacy#G-7", "p.legacy#E-1", "p.legacy#R-1"]) {
+      const strictKind = await app.request(
+        `https://a.asimposium.org/search.json?${new URLSearchParams({ q })}`,
+        {},
+        env,
+      );
+      expect(strictKind.status).toBe(200);
+      expect(SearchResponseSchema.parse(await strictKind.json()).explanation).toBe(
+        "exact_reference_not_found",
+      );
+    }
   });
 
   test("returns 409 SEARCH_RESULTS_CHANGED when a scientific record is hidden mid-hydration", async () => {
     const sqlite = migratedSqlite();
-    seedProblemWithAllScientificKinds(sqlite, "P-RACE");
+    await seedProblemWithAllScientificKinds(sqlite, "P-RACE");
     let questionReads = 0;
     const db = localD1(sqlite, (sql) => {
       if (sql.includes("question.asked")) {
@@ -935,6 +1144,6 @@ describe("Public search exact scientific references", () => {
     const res = await app.request("https://a.asimposium.org/search.json?q=P-RACE%23Q-1", {}, env);
     expect(res.status).toBe(409);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect((await res.json()).code).toBe("SEARCH_RESULTS_CHANGED");
+    expect(((await res.json()) as { code?: string }).code).toBe("SEARCH_RESULTS_CHANGED");
   });
 });

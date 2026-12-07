@@ -717,6 +717,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/split/policy.ts
   apps/wire/src/search/router.ts
   apps/wire/src/search/markdown.ts
+  apps/wire/src/search/scientific.ts
   apps/wire/src/search/service.ts
   apps/wire/src/search/continuation.ts
   apps/wire/src/search/index-health.ts
