@@ -26,7 +26,7 @@ import {
   screeningNoticeText,
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
-import { readSynthesisPage } from "./synthesis-read.ts";
+import { readSynthesisPage, SynthesisReadError } from "./synthesis-read.ts";
 
 export { computeDroppedSingleAuthorCount } from "./synthesis-minority.ts";
 export {
@@ -151,6 +151,31 @@ export async function loadSingleSynthesis(
       stale: item.materialEventsSince > 0,
     },
   };
+}
+
+/** Exact public lookup for search: keeps withheld syntheses non-enumerating
+ * while failing closed on corrupt or oversized source bytes. */
+export async function loadDiscoverableSynthesis(
+  db: D1Database,
+  problemId: string,
+  synthesisId: string,
+): Promise<SynthesisItem | null> {
+  const page = await readSynthesisPage(
+    db,
+    problemId,
+    { synthesisId, sourceDiagnostics: true },
+    decodeSynthesis,
+  );
+  if (!page.found || page.unlisted) return null;
+  const item = page.items[0];
+  if (item) return item.synthesis;
+  if (
+    page.sourceDiagnostics &&
+    page.sourceDiagnostics.examined > page.sourceDiagnostics.intentionallyWithheld
+  ) {
+    throw new SynthesisReadError("SOURCE_UNAVAILABLE");
+  }
+  return null;
 }
 
 /**

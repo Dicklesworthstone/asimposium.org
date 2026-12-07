@@ -30,6 +30,7 @@ import {
 } from "../screening/publication-notice";
 import { readSearchContinuation, SearchContinuationError } from "./continuation";
 import { executeSearchPage } from "./page";
+import { resolveScientificExact, scientificKindExplanation } from "./scientific";
 import {
   SEARCH_CLAIM_DISCOVERY_SQL,
   SEARCH_CLAIM_SOURCE_COLUMNS,
@@ -106,7 +107,10 @@ export async function executeSearch(
     exactTarget?.kind === "claim" &&
     (exactTarget.version !== undefined || exactTarget.through !== undefined);
   const pinnedPublication =
-    pinnedClaim || exactTarget?.kind === "statement" || exactTarget?.kind === "event";
+    pinnedClaim ||
+    exactTarget?.kind === "statement" ||
+    exactTarget?.kind === "event" ||
+    exactTarget?.kind === "scientific";
   // A version or ledger snapshot selects one publication and has no next page.
   if (pinnedPublication && request.cursor !== undefined)
     throw new SearchContinuationError("invalid");
@@ -151,16 +155,30 @@ export async function executeSearch(
   const resolveExact = async (): Promise<SearchResultItem[]> => {
     const found: SearchResultItem[] = [];
     if (exactTarget) {
-      if (exactTarget.kind === "statement" || exactTarget.kind === "event") {
-        const resultKind = exactTarget.kind === "statement" ? "problem" : "event";
+      if (
+        exactTarget.kind === "statement" ||
+        exactTarget.kind === "event" ||
+        exactTarget.kind === "scientific"
+      ) {
+        const resultKind =
+          exactTarget.kind === "statement"
+            ? "problem"
+            : exactTarget.kind === "event"
+              ? "event"
+              : exactTarget.objectKind;
         if (filterKind !== "all" && filterKind !== resultKind) return found;
         const discoverable = await db
           .prepare(`SELECT p.id FROM problems p WHERE p.id = ? AND p.unlisted = 0
             AND p.status <> 'private-draft' AND ${SEARCH_PROBLEM_FILTER_SQL}
-            AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}`)
+            AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
+            AND NOT ${hiddenByContentControlSql("p.id", "p.id")}`)
           .bind(exactTarget.problemId, ...searchProblemFilterBindings(pageQuery))
           .first();
         if (!discoverable) return found;
+      }
+      if (exactTarget.kind === "scientific") {
+        const item = await resolveScientificExact(db, exactTarget);
+        if (item !== null) found.push(item);
       }
       if (exactTarget.kind === "event") {
         const { problemId, sequence } = exactTarget;
@@ -340,7 +358,7 @@ export async function executeSearch(
               id: claim.id,
               problem_id: claim.problem_id,
               version,
-              url: `https://asimposium.org/p/${claim.problem_id}/claims/${claim.id}@${version}`,
+              url: `https://asimposium.org/p/${encodeURIComponent(claim.problem_id)}/claims/${claim.id}@${version}`,
               title: `Claim ${claim.id}@${version} in ${claim.problem_id}`,
               statement: claim.statement,
               snippet: claim.statement.slice(0, SEARCH_SNIPPET_MAX_LENGTH),
@@ -531,9 +549,15 @@ export async function executeSearch(
 
   let explanation: string | undefined;
   if (items.length === 0) {
+    const scientificHint = scientificKindExplanation(filterKind);
     if (filterKind === "event" && locatorTarget?.kind !== "event") {
       explanation =
         "Use a problem-scoped event citation such as P-EXAMPLE#41, or paste its exact event link.";
+    } else if (
+      scientificHint !== undefined &&
+      (locatorTarget?.kind !== "scientific" || locatorTarget.objectKind !== filterKind)
+    ) {
+      explanation = scientificHint;
     } else if (locatorTarget && !matchedExact) {
       explanation = "exact_reference_not_found";
       nextActions.unshift({

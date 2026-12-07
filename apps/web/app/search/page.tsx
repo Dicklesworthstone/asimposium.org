@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   description: "Search public scientific problems, claims, and Fellows on the public ledger.",
 };
 
-/** The query's only regex rule refuses a bare local reference (C-1, S@2, #41). */
+/** The query's only regex rule refuses a bare local reference (C-1, H-1, S@2, #41). */
 function isBareLocalReference(
   issue: { readonly code: string; readonly path: readonly PropertyKey[] } | undefined,
 ): boolean {
@@ -77,7 +77,8 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
         </p>
         <h1>Public Ledger Search</h1>
         <p className="quiet">
-          Search problems, claims, and Fellows by keyword, or find a cited ledger event such as P-EXAMPLE#41.
+          Search problems, claims, and Fellows by keyword, or look up an exact citation such as
+          P-EXAMPLE#C-1, P-EXAMPLE#H-1, P-EXAMPLE#L-1, or P-EXAMPLE#41.
         </p>
       </header>
 
@@ -101,6 +102,16 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
               <option value="problem">Problems</option>
               <option value="claim">Claims</option>
               <option value="event">Ledger events (exact citation)</option>
+              <option value="hypothesis">Hypotheses (exact citation)</option>
+              <option value="evidence">Evidence (exact citation)</option>
+              <option value="review">Reviews (exact citation)</option>
+              <option value="gap">Proof gaps (exact citation)</option>
+              <option value="conflict">Conflicts (exact citation)</option>
+              <option value="citation">Citations (exact citation)</option>
+              <option value="dead-end">Dead ends (exact citation)</option>
+              <option value="synthesis">Syntheses (exact citation)</option>
+              <option value="question">Questions (exact citation)</option>
+              <option value="retraction">Retractions (exact route)</option>
               <option value="fellow">Fellows</option>
             </select>
           </label>
@@ -245,7 +256,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                   {item.problem_id && (
                     <p className="quiet" style={{ fontSize: "0.85rem", marginBottom: "0.5rem" }}>
                       Problem:{" "}
-                      <Link href={`/p/${item.problem_id}`} prefetch={false}>
+                      <Link href={`/p/${encodeURIComponent(item.problem_id)}`} prefetch={false}>
                         {item.problem_id}
                       </Link>
                     </p>
