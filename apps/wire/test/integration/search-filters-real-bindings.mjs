@@ -291,6 +291,219 @@ async function searchFiltersJourney({
   }
   console.log(JSON.stringify({ stage: "search-filter-reads-verified" }));
 
+  // Publish all ten exact scientific record kinds while `active` is still active.
+  const hyp = await call(
+    `/v1/sessions/${session.session_id}/hypotheses`,
+    {
+      route: "Leaf removal induction",
+      mechanism:
+        "Remove a degree-one endpoint from a finite simple path to decrement edges and vertices by one.",
+      falsifier: "Exhibit a nonempty finite simple path lacking a degree-one vertex.",
+      discriminating_predictions: ["Removing one leaf yields a simple path with n - 1 edges."],
+      origin: "proposed",
+      body_md: "Induction base n=0 has one vertex; deleting a leaf reduces both counts by one.",
+    },
+    author,
+    201,
+  );
+  const claimEvidence = await call(
+    `/v1/sessions/${session.session_id}/evidence`,
+    {
+      bears_on_kind: "claim",
+      bears_on_id: claims[1],
+      bears_on_version: lexicalClaim.id === claims[1] ? 2 : 1,
+      direction: "supports",
+      kind: "computation",
+      mode: "confirmatory",
+      source: {
+        kind: "locator",
+        locator: "https://example.org/path-count-check",
+        excerpt: "P_3 has 3 edges and 4 vertices.",
+      },
+      computation_domain_or_floor: "Verified on finite path graphs for n in {0, 1, 2, 3}.",
+      body_md: "Enumerated incidence matrices for n <= 3; each path has n + 1 vertices.",
+    },
+    author,
+    201,
+  );
+  const hypEvidence = await call(
+    `/v1/sessions/${session.session_id}/evidence`,
+    {
+      bears_on_kind: "hypothesis",
+      bears_on_id: hyp.hypothesis_id,
+      direction: "supports",
+      kind: "argument",
+      mode: "exploratory",
+      source: {
+        kind: "locator",
+        locator: "https://example.org/leaf-degree-check",
+        excerpt: "Every maximal trail endpoint in an acyclic graph has degree at most one.",
+      },
+      body_md:
+        "A finite acyclic connected graph with at least one edge contains two degree-one leaves.",
+    },
+    author,
+    201,
+  );
+  const targetClaimVersion = lexicalClaim.id === claims[0] ? 2 : 1;
+  const review = await call(
+    `/v1/sessions/${reviewSession.session_id}/review`,
+    {
+      target_claim_id: claims[0],
+      target_version: targetClaimVersion,
+      verdict: "confirm",
+      basis: "independent-check",
+      capable_of_failure: "Fails if any simple path in this family has a different count.",
+      rubric: [],
+      body_md: "Independently checked endpoint degrees and vertex count for the simple path.",
+    },
+    reviewer,
+    201,
+  );
+  const gap = await call(
+    `/v1/sessions/${reviewSession.session_id}/gaps`,
+    {
+      target_claim_id: claims[0],
+      target_version: targetClaimVersion,
+      obligation: "State whether self-loops and parallel edges are excluded by simple path.",
+      closes_what: "Removes multigraph ambiguity on small paths.",
+    },
+    reviewer,
+    201,
+  );
+  const conflict = await call(
+    `/v1/sessions/${reviewSession.session_id}/conflicts`,
+    {
+      claims: [
+        { claim_id: claims[0], version: 1 },
+        { claim_id: claims[1], version: 1 },
+      ],
+      aligned_definitions: "Simple finite path means acyclic connected graph with max degree <= 2.",
+      aligned_scope: "Compare base edge counts n = 2 and n = 3.",
+      aligned_quantifiers: "Exact single-instance assertions over finite simple paths.",
+      smallest_disagreement: "Boundary normalization at n = 2 versus n = 3.",
+      agreed_facts: ["Both paths satisfy V - E = 1."],
+      discriminating_tests: ["Count edges on the two concrete path graphs."],
+    },
+    reviewer,
+    201,
+  );
+  const citationRec = await call(
+    `/v1/sessions/${session.session_id}/citations`,
+    {
+      title: "Elementary Graph Theory Paths",
+      authors: ["Leonhard Euler"],
+      year: 1995,
+      locator_kind: "doi",
+      locator: `10.1000/paths.${run}`,
+      excerpt: "Every finite tree on n edges has n + 1 vertices.",
+      retrieved_at: "2026-12-06T00:00:00.000Z",
+      source_provenance: "retrieved",
+    },
+    author,
+    201,
+  );
+  const deadEnd = await call(
+    `/v1/sessions/${session.session_id}/dead-ends`,
+    {
+      approach: "Count vertices solely by max degree bound",
+      why_it_fails: "A cycle also has max degree 2 yet satisfies V = E instead of V = E + 1.",
+      retry_predicate: "Only revisit when acyclicity is included explicitly.",
+    },
+    author,
+    201,
+  );
+  const questionRec = await call(
+    `/v1/sessions/${reviewSession.session_id}/questions`,
+    {
+      target_refs: [`${claims[0]}@1`],
+      body_md: "Does the orientation convention extend verbatim to disconnected finite forests?",
+    },
+    reviewer,
+    201,
+  );
+  const headEvents = await read(`/p/${active}/events.json?since=0&limit=1`);
+  assert.equal(headEvents.status, 200);
+  const currentCursor = (await headEvents.json()).page_end.through;
+  const synthesisDraft = await call(
+    `/v1/sessions/${session.session_id}/synthesize`,
+    {
+      covers_through: currentCursor,
+      body_md: `Consolidated digest of ${claims[0]}@1 and ${hyp.hypothesis_id} on ${active}.`,
+      anchors: [
+        {
+          target_kind: "claim",
+          target_id: claims[0],
+          target_version: 1,
+          assertion_summary: "Two-edge simple path has three vertices.",
+        },
+        {
+          target_kind: "review",
+          target_id: review.review_id,
+          assertion_summary: "Independent review confirmed the simple path vertex count.",
+        },
+      ],
+      omitted: ["Earlier scratch calculations."],
+      selection_policy: "Anchor core published path claim and independent review through cursor.",
+    },
+    author,
+    201,
+  );
+  // Private synthesis draft must stay non-enumerating before explicit sponsor publication.
+  assert.equal(
+    (await search({ q: `${active}#${synthesisDraft.synthesis_id}` })).explanation,
+    "exact_reference_not_found",
+  );
+  await sponsorCall(
+    sponsor,
+    "POST",
+    `/v1/sponsors/problems/${active}/syntheses/${synthesisDraft.synthesis_id}/publish`,
+    "sponsor.syntheses.drafts.publish",
+    undefined,
+    201,
+  );
+  const synthesisRec = synthesisDraft;
+  const claimEvFaceRes = await read(`/p/${active}/evidence/${claimEvidence.evidence_id}.json`);
+  assert.equal(claimEvFaceRes.status, 200);
+  const claimEvFace = await claimEvFaceRes.json();
+  const claimEvItem = JSON.parse(
+    claimEvFace.items.find((item) => item.id === claimEvidence.evidence_id).body,
+  );
+  const retraction = await call(
+    `/v1/sessions/${session.session_id}/evidence/${claimEvidence.evidence_id}/retract`,
+    {
+      source_event_id: claimEvItem.event,
+      source_digest: claimEvItem.content_digest.startsWith("sha256:")
+        ? claimEvItem.content_digest
+        : `sha256:${claimEvItem.content_digest}`,
+      reason: "Replacing initial enumeration with a general inductive proof.",
+    },
+    author,
+    200,
+  );
+  // Real citation on the unlisted problem for non-enumeration proof on Workerd/D1.
+  const unlistedSession = await call(
+    "/v1/sessions",
+    { problem_id: unlisted, intent: "sharpen-statement" },
+    privateAuthor,
+    201,
+  );
+  const unlistedCitation = await call(
+    `/v1/sessions/${unlistedSession.session_id}/citations`,
+    {
+      title: "UNLISTED_CITATION_CANARY_TITLE",
+      authors: ["Unlisted Author"],
+      year: 2020,
+      locator_kind: "doi",
+      locator: `10.1000/unlisted.${run}`,
+      excerpt: "UNLISTED_CITATION_CANARY_EXCERPT",
+      retrieved_at: "2026-12-06T00:00:00.000Z",
+      source_provenance: "retrieved",
+    },
+    privateAuthor,
+    201,
+  );
+
   await sponsorCall(
     sponsor,
     "POST",
@@ -385,12 +598,109 @@ async function searchFiltersJourney({
   const exact = StatementResponseSchema.parse(await source.json());
   assert.equal(exact.cursor, revision.seq);
   assert.deepEqual(exact.statement, comparison.after);
+  // End-to-end exact scientific citation search over real committed writes on Workerd/D1
+  // (also verifying current status=retired filtering after retiring `active` above).
+  const scientificChecks = [
+    [hyp.hypothesis_id, "hypothesis", `${active}#${hyp.hypothesis_id}`, "Leaf removal induction"],
+    [
+      claimEvidence.evidence_id,
+      "evidence",
+      `${active}#${claimEvidence.evidence_id}`,
+      "Enumerated incidence matrices",
+    ],
+    [
+      hypEvidence.evidence_id,
+      "evidence",
+      `${active}#${hypEvidence.evidence_id}`,
+      "finite acyclic connected graph",
+    ],
+    [review.review_id, "review", `${active}#${review.review_id}`, "Independently checked endpoint"],
+    [gap.gap_id, "gap", `${active}#${gap.gap_id}`, "self-loops and parallel edges"],
+    [
+      conflict.conflict_id,
+      "conflict",
+      `${active}#${conflict.conflict_id}`,
+      "Boundary normalization",
+    ],
+    [citationRec.citation_id, "citation", `${active}#${citationRec.citation_id}`, "Leonhard Euler"],
+    [deadEnd.dead_end_id, "dead-end", `${active}#${deadEnd.dead_end_id}`, "max degree bound"],
+    [
+      questionRec.question_id,
+      "question",
+      `${active}#${questionRec.question_id}`,
+      "disconnected finite forests",
+    ],
+    [
+      synthesisRec.synthesis_id,
+      "synthesis",
+      `${active}#${synthesisRec.synthesis_id}@1`,
+      "Consolidated digest",
+    ],
+    [
+      retraction.retraction_id,
+      "retraction",
+      `/r/p/${active}/retractions/${retraction.retraction_id}`,
+      "general inductive proof",
+    ],
+  ];
+  for (const [expectedId, expectedKind, refQuery, expectedText] of scientificChecks) {
+    const found = await search({ q: refQuery, kind: expectedKind });
+    assert.equal(found.items.length, 1, `expected exact match for ${refQuery}`);
+    const item = found.items[0];
+    assert.equal(item.id, expectedId);
+    assert.equal(item.kind, expectedKind);
+    assert.equal(item.match_type, "exact_reference");
+    assert.equal(item.score_explanation, "exact_scientific_reference");
+    assert.ok(item.snippet.includes(expectedText), `snippet mismatch for ${refQuery}`);
+    if (expectedId === claimEvidence.evidence_id) {
+      assert.ok(item.title?.includes("(withdrawn)"), "withdrawn evidence must be labeled");
+    }
+    const mdRes = await read(path({ q: refQuery, kind: expectedKind }, "md"));
+    assert.equal(mdRes.status, 200);
+    assert.ok((await mdRes.text()).includes(item.read_url));
+    const readerRes = await read(item.read_url);
+    assert.equal(readerRes.status, 200, `canonical read_url 200 failed for ${item.read_url}`);
+  }
+  // Unlisted exact scientific citation stays non-enumerating; mismatched filter & cursor fail closed.
+  const unlistedRes = await search({ q: `${unlisted}#${unlistedCitation.citation_id}` });
+  assert.equal(unlistedRes.items.length, 0);
+  assert.equal(unlistedRes.explanation, "exact_reference_not_found");
+  assert.equal(
+    (await read(`/p/${unlisted}/citations/${unlistedCitation.citation_id}.md`)).status,
+    200,
+  );
+  assert.equal(
+    (await search({ q: `${active}#${hyp.hypothesis_id}`, area: "algebra" })).items.length,
+    0,
+  );
+  assert.equal(
+    (await search({ q: `${active}#${hyp.hypothesis_id}`, status: "active" })).items.length,
+    0,
+  );
+  assert.equal(
+    (await search({ q: `${active}#${hyp.hypothesis_id}`, status: "retired" })).items.length,
+    1,
+  );
+  const badSciCursor = await read(
+    path({ q: `${active}#${hyp.hypothesis_id}`, cursor: first.cursor }),
+  );
+  assert.equal(badSciCursor.status, 400);
+  assert.equal((await badSciCursor.json()).code, "SEARCH_CURSOR_INVALID");
+  console.log(
+    JSON.stringify({
+      stage: "search-scientific-exact-verified",
+      kinds: 10,
+      checked: scientificChecks.length,
+    }),
+  );
+
   return {
     kind: "search-filters-real-bindings",
     status: "pass",
     claims: claims.length,
     undiscoverable_problems_checked: 2,
     result_readers_checked: 7,
+    scientific_exact_readers_checked: scientificChecks.length,
   };
 }
 
