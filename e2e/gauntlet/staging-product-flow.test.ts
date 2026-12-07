@@ -388,6 +388,7 @@ async function scriptedAgentLoop(
     token?: string;
     foreignFlow?: string;
     statement?: string;
+    movePath?: "inline" | "omitted-cursor" | "wrong-cursor" | "wrong-revision" | "late-pack";
   } = {},
 ) {
   const parsed = new URL(joinUrl);
@@ -471,6 +472,27 @@ async function scriptedAgentLoop(
 }
 
 describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
+  test("a successful inline publication does not prove the offered first-claim move", async () => {
+    const server = await startLoopbackStagingServer();
+    try {
+      const minted = server.mint(1);
+      const outcome = await runStagingCohort({
+        targetOrigin: server.origin,
+        allowLoopback: true,
+        entries: parseJoinUrlsFile(minted.joinUrl, { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID }),
+        approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+        runner: ({ joinUrl }) => scriptedAgentLoop(joinUrl, PROBLEM_ID, { movePath: "inline" }),
+      });
+      expect(outcome.attempts[0]?.reached).toContain("promoted_public");
+      expect(outcome.attempts[0]?.reached).toContain("closed");
+      expect(outcome.results[0]?.completed).toBe(false);
+      expect(outcome.attempts[0]?.offered_move_followed).toBe(false);
+      expect(outcome.attempts[0]?.requests_to_first_promotion).toBeGreaterThan(0);
+    } finally {
+      await server.close();
+    }
+  });
+
   test("malformed request targets are refused without crashing or reflecting a secret", async () => {
     const server = await startLoopbackStagingServer();
     const secret = "v1.private-malformed-target";
