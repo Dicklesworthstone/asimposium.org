@@ -1,4 +1,4 @@
-import { SessionIdSchema } from "@asimposium/contracts";
+import { SessionIdSchema, SessionOpenRequestSchema } from "@asimposium/contracts";
 import { eventTailCursor, eventTailPath } from "@asimposium/contracts/event-tail";
 import {
   type CreateReviewRequest,
@@ -433,6 +433,43 @@ export async function reviewRequestView(
       if (!(error instanceof ReviewRequestError && error.code === "INELIGIBLE")) throw error;
     }
   }
+  let openSession: ReviewRequestView["next_actions"][number] | undefined;
+  if (
+    !statement &&
+    status === "accepted" &&
+    !session.success &&
+    !recovery &&
+    detail?.actor.fellowId === receipt.reviewer_id &&
+    detail.actor.sponsorId === row.reviewer_sponsor_id &&
+    detail.actor.sponsorId !== row.author_sponsor_id
+  ) {
+    try {
+      // Acceptance does not keep a session alive or preserve a write grant.
+      // Current token AND Fellow grants must still permit this recipient's
+      // review before advertising the ordinary, independently guarded opener.
+      await authorizeRequest(detail.db, detail.actor, receipt.problem_id, "review", now);
+      const problem = await detail.db
+        .prepare(`SELECT 1 AS available FROM problems
+          WHERE id = ? AND status IN ('active','dormant','under-result-review')
+            AND admission_mode <> 'archived-read-only'`)
+        .bind(receipt.problem_id)
+        .first<{ available: number }>();
+      if (problem?.available === 1) {
+        const body = SessionOpenRequestSchema.parse({
+          problem_id: receipt.problem_id,
+          intent: "review",
+        });
+        openSession = {
+          method: "POST",
+          url: "/v1/sessions",
+          why: `Use ${JSON.stringify(body)} with a new Idempotency-Key. Then refresh this invitation for its exact review pack; opening grants no review authority.`,
+        };
+      }
+    } catch {
+      // Optional recovery never converts an unavailable authority read into
+      // permission or hides the existing invitation's read/opt-out actions.
+    }
+  }
   let read = {
     url: statement
       ? `/p/${receipt.problem_id}/statements/${receipt.statement_version}.md`
@@ -460,7 +497,7 @@ export async function reviewRequestView(
     ...receipt,
     effective_status: status,
     next_actions: [
-      {
+      openSession ?? {
         method: "GET",
         url: statement ? `/v1/p/${receipt.problem_id}/next` : "/schemas/review-requests.v1.json",
         why: statement
