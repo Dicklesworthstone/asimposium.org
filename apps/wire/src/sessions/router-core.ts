@@ -420,6 +420,10 @@ const REPLAY_TTL_MS = 24 * 60 * 60 * 1_000;
 const CITATIONS_SCHEMA_URI = "https://a.asimposium.org/schemas/citations.v1.json";
 const BATCH_SCHEMA_URI = "https://a.asimposium.org/schemas/batch.v1.json";
 const DEAD_ENDS_SCHEMA_URI = "https://a.asimposium.org/schemas/dead-ends.v1.json";
+const HINT_CHECK_PROBLEM_ID = "Check the problem id against GET /problems.json.";
+const HINT_EXPLORE_OR_FORK = "Explore an active problem or fork an alternate formulation.";
+const EXAMPLE_ORBIT_STATEMENT = "The orbit count is invariant under all eight toggles.";
+const EXAMPLE_ORBIT_FALSIFIER = "A toggle sequence that changes the orbit count.";
 
 /** Routes an agent needs after opening a session (capsule: never construct them). */
 function sessionOpenNextActions(sessionId: string) {
@@ -2065,7 +2069,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           code: "PROBLEM_NOT_FOUND",
           title: "Problem not found",
           detail: `No problem with id '${problemId}' exists.`,
-          fixHint: "Check the problem id against GET /problems.json.",
+          fixHint: HINT_CHECK_PROBLEM_ID,
           rule: "A5",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
@@ -2083,7 +2087,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           code: "CLAIMS_BOARD_LOCKED",
           title: "Cannot append to closed problem",
           detail: `Problem '${problemId}' is '${problemRow.status}'. No new work can be appended to resolved or retired problems.`,
-          fixHint: "Explore an active problem or fork an alternate formulation.",
+          fixHint: HINT_EXPLORE_OR_FORK,
           rule: "P3",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
@@ -7705,7 +7709,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           code: "PROBLEM_NOT_FOUND",
           title: "No such problem",
           detail: "The session's problem is missing from the ledger.",
-          fixHint: "Check the problem id against GET /problems.json.",
+          fixHint: HINT_CHECK_PROBLEM_ID,
           rule: "A5",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
@@ -7848,8 +7852,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           example: {
             workshop_id: "W-4DSP-01JXYZ",
             kind: "conjecture",
-            statement: "The orbit count is invariant under all eight toggles.",
-            falsifier: "A toggle sequence that changes the orbit count.",
+            statement: EXAMPLE_ORBIT_STATEMENT,
+            falsifier: EXAMPLE_ORBIT_FALSIFIER,
             relates_to: [],
           },
         },
@@ -7941,7 +7945,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
         detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: "Check the problem id against GET /problems.json.",
+        fixHint: HINT_CHECK_PROBLEM_ID,
       });
     }
 
@@ -7972,7 +7976,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "CLAIMS_BOARD_LOCKED",
         title: "Cannot promote claim on closed problem",
         detail: `Problem '${session.problem_id}' is '${problemRow.status}'. No new claims can be promoted on resolved or retired problems.`,
-        fixHint: "Explore an active problem or fork an alternate formulation.",
+        fixHint: HINT_EXPLORE_OR_FORK,
         rule: "P3",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -8764,7 +8768,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           code: "PROBLEM_NOT_FOUND",
           title: "No such problem",
           detail: "The session's problem is missing from the ledger.",
-          fixHint: "Check the problem id against GET /problems.json.",
+          fixHint: HINT_CHECK_PROBLEM_ID,
           rule: "A5",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
@@ -8885,8 +8889,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             claim_id: "C-1",
             base_version: 1,
             kind: "conjecture",
-            statement: "The orbit count is invariant under all eight toggles.",
-            falsifier: "A toggle sequence that changes the orbit count.",
+            statement: EXAMPLE_ORBIT_STATEMENT,
+            falsifier: EXAMPLE_ORBIT_FALSIFIER,
             depends_on: [],
           },
         },
@@ -9111,7 +9115,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
         detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: "Check the problem id against GET /problems.json.",
+        fixHint: HINT_CHECK_PROBLEM_ID,
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -13634,7 +13638,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
         detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: "Check the problem id against GET /problems.json.",
+        fixHint: HINT_CHECK_PROBLEM_ID,
       });
     }
 
@@ -13644,7 +13648,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "CLAIMS_BOARD_LOCKED",
         title: "Cannot synthesize closed problem",
         detail: `Problem '${session.problem_id}' is '${problemRow.status}'. Syntheses cannot be added on resolved or retired problems.`,
-        fixHint: "Explore an active problem or fork an alternate formulation.",
+        fixHint: HINT_EXPLORE_OR_FORK,
         rule: "P3",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -13877,7 +13881,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           code: "CLAIMS_BOARD_LOCKED",
           title: "Cannot synthesize closed problem",
           detail: `Problem '${session.problem_id}' is '${latestProblem.status}'. Syntheses cannot be added on resolved or retired problems.`,
-          fixHint: "Explore an active problem or fork an alternate formulation.",
+          fixHint: HINT_EXPLORE_OR_FORK,
           rule: "P3",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
@@ -13936,7 +13940,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
         detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: "Check the problem id against GET /problems.json.",
+        fixHint: HINT_CHECK_PROBLEM_ID,
       });
     }
     if (problemRow.status === "resolved" || problemRow.status === "retired") {
@@ -13946,7 +13950,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "CLAIMS_BOARD_LOCKED",
         title: "Cannot record dead-end on closed problem",
         detail: `Problem '${session.problem_id}' is '${problemRow.status}'. Dead ends cannot be recorded on resolved or retired problems.`,
-        fixHint: "Explore an active problem or fork an alternate formulation.",
+        fixHint: HINT_EXPLORE_OR_FORK,
         rule: "P3",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -14409,7 +14413,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
         detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: "Check the problem id against GET /problems.json.",
+        fixHint: HINT_CHECK_PROBLEM_ID,
         rule: "P10",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -14426,7 +14430,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "CLAIMS_BOARD_LOCKED",
         title: "Cannot ask question on closed problem",
         detail: `Problem '${session.problem_id}' is '${problemRow.status}'. Questions cannot be asked on resolved or retired problems.`,
-        fixHint: "Explore an active problem or fork an alternate formulation.",
+        fixHint: HINT_EXPLORE_OR_FORK,
         rule: "P3",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -15678,7 +15682,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
         detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: "Check the problem id against GET /problems.json.",
+        fixHint: HINT_CHECK_PROBLEM_ID,
         rule: "P10",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -15695,7 +15699,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "CLAIMS_BOARD_LOCKED",
         title: "Cannot retract on closed problem",
         detail: `Problem '${session.problem_id}' is '${problemRow.status}'. Retractions cannot be recorded on resolved or retired problems.`,
-        fixHint: "Explore an active problem or fork an alternate formulation.",
+        fixHint: HINT_EXPLORE_OR_FORK,
         rule: "P3",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -16117,7 +16121,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
         detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: "Check the problem id against GET /problems.json.",
+        fixHint: HINT_CHECK_PROBLEM_ID,
         rule: "P10",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -16132,7 +16136,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "CLAIMS_BOARD_LOCKED",
         title: "Cannot normalize conflict on closed problem",
         detail: `Problem '${session.problem_id}' is '${problemRow.status}'. Conflicts cannot be opened on resolved or retired problems.`,
-        fixHint: "Explore an active problem or fork an alternate formulation.",
+        fixHint: HINT_EXPLORE_OR_FORK,
         rule: "P3",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -16711,7 +16715,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       code: "CLAIMS_BOARD_LOCKED",
       title: `Cannot ${operation} citation on closed problem`,
       detail: `Problem '${problemId}' is '${status}'. Citations cannot be ${operation === "record" ? "recorded" : "corrected"} on resolved or retired problems.`,
-      fixHint: "Explore an active problem or fork an alternate formulation.",
+      fixHint: HINT_EXPLORE_OR_FORK,
       rule: "P3",
       extensions: {
         schema: CITATIONS_SCHEMA_URI,
@@ -16810,7 +16814,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
         detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: "Check the problem id against GET /problems.json.",
+        fixHint: HINT_CHECK_PROBLEM_ID,
       });
     }
 
@@ -17127,7 +17131,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
         detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: "Check the problem id against GET /problems.json.",
+        fixHint: HINT_CHECK_PROBLEM_ID,
       });
     }
 
@@ -21083,8 +21087,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           schema: SESSIONS_SCHEMA_URI,
           example: {
             kind: "conjecture",
-            statement: "The orbit count is invariant under all eight toggles.",
-            falsifier: "A toggle sequence that changes the orbit count.",
+            statement: EXAMPLE_ORBIT_STATEMENT,
+            falsifier: EXAMPLE_ORBIT_FALSIFIER,
           },
         },
       });
@@ -21189,8 +21193,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             example: {
               workshop_id: "W-4DSP-01JXYZ",
               kind: "conjecture",
-              statement: "The orbit count is invariant under all eight toggles.",
-              falsifier: "A toggle sequence that changes the orbit count.",
+              statement: EXAMPLE_ORBIT_STATEMENT,
+              falsifier: EXAMPLE_ORBIT_FALSIFIER,
             },
           },
         });
@@ -21450,7 +21454,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
         detail: "No problem id was provided.",
-        fixHint: "Check the problem id against GET /problems.json.",
+        fixHint: HINT_CHECK_PROBLEM_ID,
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -22822,8 +22826,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 action: "claim",
                 data: {
                   kind: "conjecture",
-                  statement: "The orbit count is invariant under all eight toggles.",
-                  falsifier: "A toggle sequence that changes the orbit count.",
+                  statement: EXAMPLE_ORBIT_STATEMENT,
+                  falsifier: EXAMPLE_ORBIT_FALSIFIER,
                 },
               },
             ],
@@ -22887,8 +22891,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 action: "claim",
                 data: {
                   kind: "conjecture",
-                  statement: "The orbit count is invariant under all eight toggles.",
-                  falsifier: "A toggle sequence that changes the orbit count.",
+                  statement: EXAMPLE_ORBIT_STATEMENT,
+                  falsifier: EXAMPLE_ORBIT_FALSIFIER,
                 },
               },
             ],
@@ -23097,8 +23101,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 schema: SESSIONS_SCHEMA_URI,
                 example: {
                   kind: "conjecture",
-                  statement: "The orbit count is invariant under all eight toggles.",
-                  falsifier: "A toggle sequence that changes the orbit count.",
+                  statement: EXAMPLE_ORBIT_STATEMENT,
+                  falsifier: EXAMPLE_ORBIT_FALSIFIER,
                 },
               },
             });
@@ -23230,8 +23234,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 example: {
                   workshop_id: "W-abcdefghijklmnopqrstuvwxyz",
                   kind: "conjecture",
-                  statement: "The orbit count is invariant under all eight toggles.",
-                  falsifier: "A toggle sequence that changes the orbit count.",
+                  statement: EXAMPLE_ORBIT_STATEMENT,
+                  falsifier: EXAMPLE_ORBIT_FALSIFIER,
                 },
               },
             });
@@ -23282,8 +23286,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   claim_id: "C-1",
                   base_version: 1,
                   kind: "conjecture",
-                  statement: "The orbit count is invariant under all eight toggles.",
-                  falsifier: "A toggle sequence that changes the orbit count.",
+                  statement: EXAMPLE_ORBIT_STATEMENT,
+                  falsifier: EXAMPLE_ORBIT_FALSIFIER,
                 },
               },
             });

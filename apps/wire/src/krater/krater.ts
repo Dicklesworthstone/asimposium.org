@@ -24,6 +24,8 @@ function chainRetryBackoff(retryCount: number): Promise<void> {
 const MAX_INTEGRITY_BACKFILL_EVENTS = 512;
 const REDACTION_REASONS = new Set(["legal", "privacy", "severe-safety"]);
 const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const SEQ_PREDECESSOR_ERROR =
+  "Krater sequence allocation refuses an inexact or exhausted predecessor.";
 
 /** The sole chain formula accepted by current writes, reads, replay, and exports. */
 export const KRATER_CHAIN_VERSION = 2 as const;
@@ -1275,9 +1277,7 @@ export async function backfillKraterIntegrity(
   }
   const publicSeq = requireStoredSequence(rawHead.public_seq, "problem cursor", true);
   if (publicSeq >= Number.MAX_SAFE_INTEGER) {
-    throw new KraterSequenceExhaustedError(
-      "Krater sequence allocation refuses an inexact or exhausted predecessor.",
-    );
+    throw new KraterSequenceExhaustedError(SEQ_PREDECESSOR_ERROR);
   }
   const storedBackfill = await readIntegrityBackfill(db, problemId, cost);
   const emptyHeadHasExactGenesis =
@@ -1742,9 +1742,7 @@ export async function writeClaim(
       before.public_seq < 0 ||
       before.public_seq >= Number.MAX_SAFE_INTEGER
     ) {
-      throw new KraterSequenceExhaustedError(
-        "Krater sequence allocation refuses an inexact or exhausted predecessor.",
-      );
+      throw new KraterSequenceExhaustedError(SEQ_PREDECESSOR_ERROR);
     }
     // This candidate is cryptographic input derived from a durable predecessor.
     // SQLite, not this value, allocates the stored sequence below.
@@ -2286,9 +2284,7 @@ export async function writeClaimRevision(
       before.public_seq < 0 ||
       before.public_seq >= Number.MAX_SAFE_INTEGER
     ) {
-      throw new KraterSequenceExhaustedError(
-        "Krater sequence allocation refuses an inexact or exhausted predecessor.",
-      );
+      throw new KraterSequenceExhaustedError(SEQ_PREDECESSOR_ERROR);
     }
     const candidateSeq = before.public_seq + 1;
     const payloadJson = canonicalRevisionPayload({
@@ -2765,9 +2761,7 @@ async function prepareLedgerEventStatements(
     before.public_seq < 0 ||
     before.public_seq >= Number.MAX_SAFE_INTEGER
   )
-    throw new KraterSequenceExhaustedError(
-      "Krater sequence allocation refuses an inexact or exhausted predecessor.",
-    );
+    throw new KraterSequenceExhaustedError(SEQ_PREDECESSOR_ERROR);
   const candidateSeq = before.public_seq + 1;
   const payloadSha256 = await sha256Hex(input.payloadJson);
   const nextRowDigest = await eventEnvelopeRowDigest({
@@ -3248,9 +3242,7 @@ export async function writeLedgerBatch(
         head.public_seq < 0 ||
         head.public_seq >= Number.MAX_SAFE_INTEGER
       )
-        throw new KraterSequenceExhaustedError(
-          "Krater sequence allocation refuses an inexact or exhausted predecessor.",
-        );
+        throw new KraterSequenceExhaustedError(SEQ_PREDECESSOR_ERROR);
       const resolved =
         member.resolveForAttempt === undefined
           ? member
@@ -3433,9 +3425,7 @@ export async function writeGapEvent(
       before.public_seq < 0 ||
       before.public_seq >= Number.MAX_SAFE_INTEGER
     ) {
-      throw new KraterSequenceExhaustedError(
-        "Krater sequence allocation refuses an inexact or exhausted predecessor.",
-      );
+      throw new KraterSequenceExhaustedError(SEQ_PREDECESSOR_ERROR);
     }
     const candidateSeq = before.public_seq + 1;
     const gapId = input.mode === "filed" ? `G-${candidateSeq}` : input.gapId;
@@ -3736,9 +3726,7 @@ export async function writeRelationEvent(
       before.public_seq < 0 ||
       before.public_seq >= Number.MAX_SAFE_INTEGER
     ) {
-      throw new KraterSequenceExhaustedError(
-        "Krater sequence allocation refuses an inexact or exhausted predecessor.",
-      );
+      throw new KraterSequenceExhaustedError(SEQ_PREDECESSOR_ERROR);
     }
     const candidateSeq = before.public_seq + 1;
     const objectId = `${input.sourceClaimId}@${input.sourceVersion}-${input.kind}-${input.targetRef}`;
@@ -3998,9 +3986,7 @@ export async function writeRelationDisputeEvent(
       before.public_seq < 0 ||
       before.public_seq >= Number.MAX_SAFE_INTEGER
     ) {
-      throw new KraterSequenceExhaustedError(
-        "Krater sequence allocation refuses an inexact or exhausted predecessor.",
-      );
+      throw new KraterSequenceExhaustedError(SEQ_PREDECESSOR_ERROR);
     }
     const candidateSeq = before.public_seq + 1;
     const objectId = `${input.sourceClaimId}@${input.sourceVersion}-${input.kind}-${input.targetRef}`;
