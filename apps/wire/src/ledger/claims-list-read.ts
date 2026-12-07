@@ -110,13 +110,17 @@ export async function loadClaimsList(
     .prepare(ADMISSIONS_SQL)
     .bind(problem, cursor, problem, after)
     .all<Admission>();
-  if (!selection.success || selection.results.length > CLAIMS_LIST_PAGE_SIZE + 1)
+  if (
+    selection.success !== true ||
+    !Array.isArray(selection.results) ||
+    selection.results.length > CLAIMS_LIST_PAGE_SIZE + 1
+  )
     throw new ClaimsListReadError("unavailable");
   let previous = after;
   const ids = new Set<string>();
   for (const row of selection.results) {
     if (
-      !/^C-[0-9]+$(?![\s\S])/.test(row.id) ||
+      typeof row.id !== "string" ||
       ids.has(row.id) ||
       !Number.isSafeInteger(row.source_seq) ||
       row.source_seq <= previous ||
@@ -129,7 +133,10 @@ export async function loadClaimsList(
     ids.add(row.id);
     previous = row.source_seq;
   }
-  const admitted = selection.results.slice(0, CLAIMS_LIST_PAGE_SIZE);
+  const page = selection.results.slice(0, CLAIMS_LIST_PAGE_SIZE);
+  // Older probes used identifiers that the public claim face cannot address.
+  // Keep their publication sequence in the page and leave their data unread.
+  const admitted = page.filter(({ id }) => /^C-[0-9]+$(?![\s\S])/.test(id));
   const sourceStatement = db
     .prepare(`SELECT e.object_id AS id, e.seq AS source_seq,
     e.object_version AS version, e.id AS event_id, e.payload_sha256, e.created_at,
@@ -166,6 +173,7 @@ export async function loadClaimsList(
     throw new ClaimsListReadError("unavailable");
   const claims: ClaimListEntry[] = [];
   const omitted = new Set<ClaimsListResponse["omitted"][number]>();
+  if (admitted.length < page.length) omitted.add("content_unavailable");
   for (const [index, row] of sources.entries()) {
     const admission = admitted[index];
     if (
@@ -233,7 +241,7 @@ export async function loadClaimsList(
       ...(notice === undefined ? {} : { screening_notice: notice }),
     });
   }
-  const scanned = admitted.at(-1)?.source_seq ?? after;
+  const scanned = page.at(-1)?.source_seq ?? after;
   const next = selection.results.length > CLAIMS_LIST_PAGE_SIZE ? scanned : null;
   if (next !== null) omitted.add("page_limit");
   return {

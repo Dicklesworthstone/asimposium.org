@@ -8,7 +8,7 @@ import {
   ProblemNextResponseSchema,
 } from "@asimposium/contracts";
 import { ClaimsListResponseSchema } from "@asimposium/contracts/claims-list";
-import { parseClaimsListToon } from "@asimposium/render/claims-list";
+import { CLAIMS_LIST_OMISSIONS, parseClaimsListToon } from "@asimposium/render/claims-list";
 import { ensureProblem, writeLedgerEvent } from "../../src/krater/krater.ts";
 import { appendClaimsListFixture } from "../support/claims-list-fixture.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
@@ -19,6 +19,7 @@ assert.equal(process.versions.bun, undefined, "This lane requires genuine Node")
 // These fixtures exercise collection selection and controls; they are not proof
 // of scientific admission, sponsor enrollment, model screening or deployed caching.
 const problem = "P-CLAIMS-PAGES";
+const legacyProblem = "claims-legacy-probe";
 
 /** Consume served Markdown controls, not an internal composition object.
  * The renderer prevents public source bodies from forging these delimiters. */
@@ -54,7 +55,76 @@ function publicFullPage(body) {
   return { control, records };
 }
 
+async function checkLegacyCollection({ call, worker, env, origin, userAgent }) {
+  const time = "2026-10-27T12:00:00.000Z";
+  const legacyId = "legacy-probe-claim";
+  await ensureProblem(env.DB, legacyProblem, time);
+  await env.DB.prepare("UPDATE problems SET status='active' WHERE id=?").bind(legacyProblem).run();
+  await writeLedgerEvent(
+    env.DB,
+    {
+      problemId: legacyProblem,
+      eventId: "EV-LEGACY-CLAIM-PROBE",
+      idempotencyKey: "claims-legacy-probe",
+      requestDigest: "a".repeat(64),
+      eventType: "claim.created",
+      objectKind: "claim",
+      objectId: legacyId,
+      objectVersion: 1,
+      createdAt: time,
+      payloadJson: "{}",
+      attribution: {
+        fellowId: "F-CLAIMS-FIXTURE",
+        sponsorId: "usr_claims_fixture",
+        sessionId: "S-CLAIMS-FIXTURE",
+        modelSelfDeclared: "synthetic",
+        harness: "read-fixture",
+      },
+    },
+    { statementsAfterEvent: () => [] },
+  );
+
+  const base = `/p/${legacyProblem}/claims`;
+  const list = async (query) => ClaimsListResponseSchema.parse(await call(`${base}.json?${query}`));
+  const before = await list("through=0");
+  assert.deepEqual([before.count, before.scanned_through, before.omitted], [0, 0, []]);
+  const atLegacy = await list("through=1");
+  assert.deepEqual(atLegacy.claims, []);
+  assert.deepEqual([atLegacy.scanned_through, atLegacy.next_after], [1, null]);
+  assert.deepEqual(atLegacy.omitted, ["content_unavailable"]);
+  for (const suffix of [".md?through=1", ".html?through=1", "?format=toon&through=1"]) {
+    const response = await worker.fetch(`${origin}${base}${suffix}`, {
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    assert.ok(!body.includes(legacyId));
+    if (suffix.startsWith("?")) assert.deepEqual(parseClaimsListToon(body), atLegacy);
+    else assert.ok(body.includes(CLAIMS_LIST_OMISSIONS.content_unavailable));
+  }
+
+  for (let number = 1; number <= 8; number++) {
+    await appendClaimsListFixture(env.DB, legacyProblem, number);
+  }
+  const mixed = await list("through=9");
+  assert.deepEqual(
+    mixed.claims.map(({ id }) => id),
+    ["C-1", "C-2", "C-3", "C-4", "C-5", "C-6", "C-7"],
+  );
+  assert.deepEqual([mixed.scanned_through, mixed.next_after], [8, 8]);
+  assert.deepEqual(mixed.omitted, ["content_unavailable", "page_limit"]);
+  const tail = await list("through=9&after=8");
+  assert.deepEqual(
+    tail.claims.map(({ id }) => id),
+    ["C-8"],
+  );
+  assert.deepEqual([tail.scanned_through, tail.next_after, tail.omitted], [9, null, []]);
+  assert.deepEqual(await list("through=1"), atLegacy);
+  console.log(JSON.stringify({ stage: "legacy-claims-collection", status: "pass" }));
+}
+
 async function claimsListJourney({ call, enroll, worker, env, origin, userAgent }) {
+  await checkLegacyCollection({ call, worker, env, origin, userAgent });
   await ensureProblem(env.DB, problem, "2026-10-27T12:00:00.000Z");
   await env.DB.prepare(
     "UPDATE problems SET title='Claims pagination fixture',status='active' WHERE id=?",
@@ -666,7 +736,7 @@ runLocalWorkerJourney(
   process.argv.includes("--formatter-failure") ? claimsToonRecoveryJourney : claimsListJourney,
   {
     // Explicit source/projection fixtures above bypass the publication writers.
-    projectionParitySeeded: (id) => id === problem,
+    projectionParitySeeded: (id) => id === problem || id === legacyProblem,
     // These two fixtures exercise undisclosed/private and legacy unsupported
     // envelope policies; neither is emitted by a current public writer.
     laneEventTypes: ["workshop.updated", "problem.published"],
