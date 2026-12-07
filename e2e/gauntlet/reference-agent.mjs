@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { PublicStatementVersionSchema } from "../../packages/contracts/src/statements.ts";
+import {
+  PublicStatementVersionSchema,
+  statementVersionPath,
+} from "../../packages/contracts/src/statements.ts";
 
 /**
  * Scripted reference agent for the local gauntlet (bead asimposiumorg-g5h0).
@@ -110,7 +113,7 @@ export function hasExactFirstClaimFormulation(pack, preparation, problemId, sess
 
 export async function runReferenceAgent(
   joinUrl,
-  { mode = "complete", name, bound = 1000, log = () => {} } = {},
+  { mode = "complete", name, bound = 1000, usePackStatementAction = false, log = () => {} } = {},
 ) {
   if (!REFERENCE_AGENT_MODES.includes(mode)) throw new Error(`unknown mode ${mode}`);
   const hash = joinUrl.indexOf("#");
@@ -266,7 +269,14 @@ export async function runReferenceAgent(
           session.body.session_id,
         )
       ) {
-        const formulation = await request(read.method, read.path);
+        const jsonPath = statementVersionPath(problemId, typedPreparation.statement_version, "json");
+        const action = usePackStatementAction
+          ? packActions.find(
+              ({ method, url }) => method === "GET" && url.startsWith(`${jsonPath}?through=`),
+            )
+          : { method: read.method, url: read.path };
+        if (!action) return { stage: "exact-formulation-action", ok: false };
+        const formulation = await request(action.method, action.url);
         if (formulation.status !== 200) return { stage: "exact-formulation", ok: false };
       }
       workshopUrl = workshop.path.replace("{id}", session.body.session_id);

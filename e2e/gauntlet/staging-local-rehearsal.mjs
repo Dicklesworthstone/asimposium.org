@@ -21,8 +21,11 @@ try {
     "skip-close",
     "definition-only",
     "complete-typed-separate",
+    "complete-typed-pack-json",
   ].entries()) {
-    const separate = mode === "complete-typed-separate";
+    const usePackStatementAction = mode === "complete-typed-pack-json";
+    const separate = mode === "complete-typed-separate" || usePackStatementAction;
+    const format = usePackStatementAction ? "json" : "md";
     // Push the total above the pack's 18,000-character item limit while each
     // field stays within its contract. The Worker must compose the fallback.
     const attemptProblem =
@@ -73,8 +76,9 @@ try {
           const result = await runReferenceAgent(joinUrl, {
             mode: separate ? "complete-typed" : mode,
             name: `staging-observer-${index}`,
+            usePackStatementAction,
             log: ({ method, path, status }) => {
-              if (method === "GET" && path === `/p/${attemptProblem}/statements/1.md`) {
+              if (method === "GET" && path === `/p/${attemptProblem}/statements/1.${format}`) {
                 statementReads.push(status);
               }
             },
@@ -82,7 +86,7 @@ try {
           assert.equal(
             result.ok,
             true,
-            `reference agent ${mode} reaches its intended stopping point`,
+            `reference agent ${mode} reaches its intended stopping point (${result.stage})`,
           );
           // This scripted rehearsal supplies no real model telemetry. Deliberately
           // withhold tokens: state stages can pass, but no G-C completion can pass.
@@ -113,6 +117,7 @@ try {
         state_loop: positive ? "complete" : "correctly-incomplete",
         offered_move_followed: attempt.offered_move_followed,
         separate_statement_reads: statementReads.length,
+        ...(separate ? { statement_face: format } : {}),
         checks: "pass",
         model_tokens: "unavailable",
       }),
