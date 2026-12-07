@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { ClaimFaceResponseSchema } from "@asimposium/contracts";
 import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
 import { type Projection, renderAllFaces } from "@asimposium/render";
-import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
+import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import { createReviewQueueRoutes } from "../../src/discovery/review-queue-router.ts";
 import {
   loadReviewQueue,
@@ -15,7 +15,11 @@ import { loadDeadEndRetryPage } from "../../src/ledger/dead-end-retry-service.ts
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
 import { createLedgerFaceRoutes } from "../../src/ledger-face";
 import { selectFormalizeMove } from "../../src/mega-commands/formalize-moves.ts";
-import { readPublicClaimSnapshot, readTargetClaimPack } from "../../src/sessions/ledger-pack";
+import {
+  readPackClaimHeads,
+  readPublicClaimSnapshot,
+  readTargetClaimPack,
+} from "../../src/sessions/ledger-pack";
 import { installEmptyDirectiveDisclosureTables } from "../support/directive-disclosure-read.ts";
 
 const databases: Database[] = [];
@@ -162,6 +166,76 @@ function control(
     WHERE problem_id = ? AND target_ref = ?`)
     .run(problem, target, visibility, problem, target);
 }
+
+const unconfirmedReads = [
+  { name: "failed empty read", result: { success: false, results: [] } },
+  { name: "missing success receipt", result: { results: [] } },
+  { name: "missing result rows", result: { success: true } },
+  { name: "null result rows", result: { success: true, results: null } },
+] as const;
+
+for (const { name, result } of unconfirmedReads) {
+  test(`claim discovery rejects a ${name} instead of reporting an empty ledger`, async () => {
+    const f = fixture();
+    await f.add(1);
+    expect(await readPackClaimHeads(f.d1, "P-PACK", 1, 20)).toEqual([
+      { id: "C-1", source_seq: 1, version: 1, statement: "Proposition 1." },
+    ]);
+    const unreadable = {
+      prepare: () => ({ bind: () => ({ all: async () => result }) }),
+    } as unknown as D1Database;
+    await expect(readPackClaimHeads(unreadable, "P-PACK", 1, 20)).rejects.toThrow(
+      "Claim heads unavailable",
+    );
+    // An actually successful zero-row read still represents an empty cut.
+    expect(await readPackClaimHeads(f.d1, "P-PACK", 0, 20)).toEqual([]);
+  });
+
+  test(`exact claim context rejects a ${name} anywhere in its scientific snapshot`, async () => {
+    const f = fixture();
+    await f.chain();
+    const originalBatch = f.d1.batch.bind(f.d1);
+    let faultAt = 0;
+    f.d1.batch = (async (statements: D1PreparedStatement[]) => {
+      const results = await originalBatch(statements);
+      results[faultAt] = result as unknown as D1Result;
+      return results;
+    }) as D1Database["batch"];
+    // Every constituent is mandatory: target, evidence, reviews, premise
+    // closure and assessment, relations, proof gaps, and scientific timeline.
+    for (faultAt = 0; faultAt < 8; faultAt++) {
+      if (faultAt < 7) {
+        await expect(readTargetClaimPack(f.d1, "P-PACK", 3, "C-3@1")).rejects.toThrow(
+          "Target claim snapshot unavailable",
+        );
+      }
+      await expect(readPublicClaimSnapshot(f.d1, "P-PACK", 3, "C-3", 1)).rejects.toThrow(
+        "Claim scientific timeline unavailable",
+      );
+    }
+  });
+}
+
+test("failed claim-head reads cannot quote retained result rows", async () => {
+  const f = fixture();
+  await f.add(1, [], "UNCONFIRMED_CLAIM_SOURCE");
+  const originalPrepare = f.d1.prepare.bind(f.d1);
+  // Fault injection deliberately violates D1's success-only receipt type.
+  f.d1.prepare = ((sql: string) => {
+    const statement = originalPrepare(sql);
+    return {
+      bind(...values: unknown[]) {
+        const bound = statement.bind(...values);
+        return {
+          all: async () => ({ ...(await bound.all()), success: false }),
+        };
+      },
+    };
+  }) as unknown as D1Database["prepare"];
+  await expect(readPackClaimHeads(f.d1, "P-PACK", 1, 20)).rejects.toThrow(
+    "Claim heads unavailable",
+  );
+});
 
 test("the production claim pack composes direct and transitive records in one batch", async () => {
   const f = fixture();

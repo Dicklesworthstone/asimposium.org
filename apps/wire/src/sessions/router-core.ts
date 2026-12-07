@@ -4806,25 +4806,27 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    const orientation =
+    // These bounded readers share the captured ledger cursor and do not
+    // depend on one another. Read them together, then preserve the established
+    // candidate order; own-handback precedence still comes from stable_prefix.
+    // Each reader retains its existing explicit unavailable/omitted behavior.
+    const [orientation, questions, frontier, sharedHandoff] = await Promise.all([
       profile === "orient" || profile === "working"
-        ? await readOrientationPack(db, session.problem_id, cursor, since)
-        : { candidates: [], omitted: [], actions: [] };
+        ? readOrientationPack(db, session.problem_id, cursor, since)
+        : { candidates: [], omitted: [], actions: [] },
+      profile === "orient" || profile === "working"
+        ? readQuestionPack(db, session.problem_id, cursor)
+        : { candidates: [], omitted: [], actions: [] },
+      !isPrivateDraft && (profile === "orient" || profile === "working")
+        ? readResearchFrontierPack(db, session.problem_id, cursor)
+        : { candidates: [], omitted: [], actions: [] },
+      !isPrivateDraft && (profile === "orient" || profile === "working")
+        ? readSharedHandoffPack(db, session.problem_id, cursor)
+        : { candidates: [], omitted: [], actions: [] },
+    ]);
     candidates.push(...orientation.candidates);
-    const questions =
-      profile === "orient" || profile === "working"
-        ? await readQuestionPack(db, session.problem_id, cursor)
-        : { candidates: [], omitted: [], actions: [] };
     candidates.push(...questions.candidates);
-    const frontier =
-      !isPrivateDraft && (profile === "orient" || profile === "working")
-        ? await readResearchFrontierPack(db, session.problem_id, cursor)
-        : { candidates: [], omitted: [], actions: [] };
     candidates.push(...frontier.candidates);
-    const sharedHandoff =
-      !isPrivateDraft && (profile === "orient" || profile === "working")
-        ? await readSharedHandoffPack(db, session.problem_id, cursor)
-        : { candidates: [], omitted: [], actions: [] };
     candidates.push(...sharedHandoff.candidates);
 
     // An untargeted claim read uses the same exact-version composer as an
@@ -4906,6 +4908,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           parallel_safe: number;
           status: "active" | "challenged";
         }>();
+      if (!activeLeases.success || !Array.isArray(activeLeases.results))
+        throw new Error("Current pack leases are unavailable");
       leasesTruncated = activeLeases.results.length > PACK_LEASE_CANDIDATE_LIMIT;
       const selectedLeases = activeLeases.results.slice(0, PACK_LEASE_CANDIDATE_LIMIT);
       hasLeaseContext = selectedLeases.length > 0;
@@ -5017,6 +5021,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             parallel_safe: number;
             status: "active" | "challenged";
           }>();
+        if (!claimLeases.success || !Array.isArray(claimLeases.results))
+          throw new Error("Current claim leases are unavailable");
         const leaseMap = new Map(claimLeases.results.map((lease) => [lease.object_id, lease]));
 
         for (const [index, claim] of selectedClaims.entries()) {
@@ -5128,32 +5134,36 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         });
       }
     }
-    const ledgerSection = await readLedgerPackSection(db, session.problem_id, cursor, profile);
+    // Profile gates keep this to at most two active public readers. Preserve
+    // all source checks and the final private-authority recheck; only their
+    // independent round trips overlap, never the later action decisions.
+    const [ledgerSection, claimGraphSection, formalRecords, deadEndSection, reviewQueue] =
+      await Promise.all([
+        readLedgerPackSection(db, session.problem_id, cursor, profile),
+        profile === "claim-graph"
+          ? readClaimGraphPack(db, session.problem_id, cursor)
+          : { candidates: [], omitted: [] },
+        // Fable §7.3: formal artifacts, friction and verification accompany gaps.
+        profile === "formal"
+          ? readFormalRecordSection(db, session.problem_id, cursor, {
+              records: loadFormalRecords,
+              neutralize: (body) => neutralizeUntrustedBody(body).text,
+            })
+          : { candidates: [], omitted: [] },
+        readDeadEndPack(db, session.problem_id, cursor, profile),
+        profile === "review-queue"
+          ? readReviewQueuePack(db, session.problem_id, cursor, {
+              fellowId: auth.binding.fellowId,
+              sponsorId: auth.binding.sponsorId,
+            })
+          : ({ candidates: [], omitted: [], targets: [] } as Awaited<
+              ReturnType<typeof readReviewQueuePack>
+            >),
+      ]);
     candidates.push(...ledgerSection.candidates);
-    const claimGraphSection =
-      profile === "claim-graph"
-        ? await readClaimGraphPack(db, session.problem_id, cursor)
-        : { candidates: [], omitted: [] };
     candidates.push(...claimGraphSection.candidates);
-    // Fable §7.3: the formal profile also carries formal artifacts, friction
-    // reports and verification records, beside the proof-gap section.
-    const formalRecords =
-      profile === "formal"
-        ? await readFormalRecordSection(db, session.problem_id, cursor, {
-            records: loadFormalRecords,
-            neutralize: (body) => neutralizeUntrustedBody(body).text,
-          })
-        : { candidates: [], omitted: [] };
     candidates.push(...formalRecords.candidates);
-    const deadEndSection = await readDeadEndPack(db, session.problem_id, cursor, profile);
     candidates.push(...deadEndSection.candidates);
-    const reviewQueue =
-      profile === "review-queue"
-        ? await readReviewQueuePack(db, session.problem_id, cursor, {
-            fellowId: auth.binding.fellowId,
-            sponsorId: auth.binding.sponsorId,
-          })
-        : { candidates: [], omitted: [], targets: [] };
     if (profile === "review-queue") candidates.push(...reviewQueue.candidates);
 
     // Fable §7.3: orient / working profile surfaces the synthesis-staleness line
@@ -5220,6 +5230,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           created_at: string;
           current_version: number;
         }>();
+      if (!deadEnds.success || !Array.isArray(deadEnds.results))
+        throw new Error("Private dead-end notes are unavailable");
       const deadEndRows = (deadEnds.results ?? []).slice(0, 10);
       if ((deadEnds.results ?? []).length > 10) {
         graveyardOmissions.push({ reason: "candidate_limit", detail: "own-workshop-dead-ends" });
@@ -5271,6 +5283,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           created_at: string;
           current_version: number;
         }>();
+      if (!heads.success || !Array.isArray(heads.results))
+        throw new Error("Private workshop heads are unavailable");
       const headRows = heads.results ?? [];
       // j9hw: one extra open row decides disclosure. Archived/discarded work
       // remains in private history, without displacing resumable objects or

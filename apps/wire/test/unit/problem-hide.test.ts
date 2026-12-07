@@ -3,7 +3,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { SponsorProblemHideReceiptSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { hiddenByContentControlSql } from "../../src/krater/public-content.ts";
+import {
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../../src/krater/public-content.ts";
 import { sponsorProblemHideHttp } from "../../src/moderation/problem-hide.ts";
 import { applyOperatorControl } from "../../src/moderation/store.ts";
 
@@ -123,11 +126,11 @@ function fixture() {
           .get(PROBLEM) !== null
       );
     },
-    operator(visibility: "hidden" | "visible") {
+    operator(visibility: "hidden" | "visible", targetRef = "problem") {
       return applyOperatorControl(db, "operator-fixture", {
         problemId: PROBLEM,
         targetKind: "problem",
-        targetRef: "problem",
+        targetRef,
         visibility,
         reason: "A separately reviewed operator decision.",
       });
@@ -138,6 +141,49 @@ function fixture() {
 const EMPTY = { controls: 0, logs: 0, operator_audits: 0, receipts: 0, cursor: 0 };
 
 describe("owner problem hiding", () => {
+  test("both whole-problem target spellings apply, and restoring one never overrides the other", async () => {
+    const f = fixture();
+    expect(f.publicVisible()).toBe(true);
+    await f.operator("hidden", PROBLEM);
+    expect(f.publicVisible()).toBe(false);
+    await f.operator("visible");
+    expect(f.publicVisible()).toBe(false);
+    await f.operator("hidden");
+    await f.operator("visible", PROBLEM);
+    expect(f.publicVisible()).toBe(false);
+    await f.operator("visible");
+    expect(f.publicVisible()).toBe(true);
+  });
+
+  test("whole-problem aliases hide event bodies without broadening exact object or foreign-scope checks", async () => {
+    const f = fixture();
+    const eventHidden = (problem: string, object: string) =>
+      f.sql
+        .query(`SELECT ${eventContentHiddenSql("e")} AS hidden
+        FROM (SELECT ? AS problem_id, ? AS object_id, 1 AS object_version, 4 AS seq) e`)
+        .get(problem, object);
+    const exactHidden = (object: string) =>
+      f.sql.query(`SELECT ${hiddenByContentControlSql("?1", "?2")} AS hidden`).get(PROBLEM, object);
+    await applyOperatorControl(f.db, "operator-fixture", {
+      problemId: PROBLEM,
+      targetKind: "claim",
+      targetRef: "C-1",
+      visibility: "hidden",
+      reason: "Hide just this claim.",
+    });
+    expect(f.publicVisible()).toBe(true);
+    expect(exactHidden("C-1")).toEqual({ hidden: 1 });
+    expect(exactHidden("C-2")).toEqual({ hidden: 0 });
+    expect(eventHidden(PROBLEM, "C-1")).toEqual({ hidden: 1 });
+    expect(eventHidden(PROBLEM, "C-2")).toEqual({ hidden: 0 });
+    await f.operator("hidden", PROBLEM);
+    expect(eventHidden(PROBLEM, "C-2")).toEqual({ hidden: 1 });
+    expect(eventHidden("P-OTHER", "C-1")).toEqual({ hidden: 0 });
+    await f.operator("visible", PROBLEM);
+    expect(eventHidden(PROBLEM, "C-2")).toEqual({ hidden: 0 });
+    expect(eventHidden(PROBLEM, "C-1")).toEqual({ hidden: 1 });
+  });
+
   test("commits one attributable hide, private receipt and coarse log on the shared visibility path", async () => {
     const f = fixture();
     expect(f.publicVisible()).toBe(true);

@@ -139,8 +139,11 @@ export async function readPackClaimHeads(
     cursor,
     limit,
   ).all<PackClaimContentRow>();
+  // An unavailable read is not an empty ledger: the working pack must not
+  // invent a first-claim opportunity or silently drop existing scientific work.
+  assertBatchResults([result], 1, "Claim heads unavailable");
   return Promise.all(
-    (result.results ?? []).map(async (row): Promise<PackClaimHead> => {
+    result.results.map(async (row): Promise<PackClaimHead> => {
       const payload = await verifiedCitationContent(problemId, row, PUBLIC_EVENT_CONTENT_MAX_BYTES);
       const boundToVersion =
         Number.isSafeInteger(row.version) &&
@@ -415,10 +418,7 @@ function assertBatchResults(
 ): void {
   if (
     results.length !== expectedLength ||
-    results.some(
-      (part) =>
-        !part || (part as { success?: boolean }).success === false || !Array.isArray(part.results),
-    )
+    results.some((part) => !part || part.success !== true || !Array.isArray(part.results))
   ) {
     throw new Error(message);
   }

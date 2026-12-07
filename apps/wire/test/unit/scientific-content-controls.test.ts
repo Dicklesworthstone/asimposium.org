@@ -4,7 +4,7 @@ import { PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL } from "../../src/krater/public-cont
 import { prepareScientificContentGuards } from "../../src/ledger/scientific-content-guards.ts";
 import { scientificContentFixture } from "./scientific-content-controls-fixture.ts";
 
-const scopes = ["problem", "C-1", "C-1@1", "#1"];
+const scopes = ["problem", "P-DEMO", "C-1", "C-1@1", "#1"];
 for (const target of scopes) {
   test(`current claim availability honors ${target}, including a later restore`, () => {
     const f = scientificContentFixture();

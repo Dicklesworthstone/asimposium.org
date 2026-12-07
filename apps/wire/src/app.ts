@@ -4,7 +4,9 @@ import {
   isTrustedAgoraOrigin,
   isTrustedStoaOrigin,
   LateProducerDegradedFaceSchema,
+  ProblemIdSchema,
   PUBLIC_RESOURCE_REGISTRY,
+  PublicLedgerProblemIdSchema,
   PublicMovesQuerySchema,
   type ReadinessStatus,
   RouteRecoveryActionSchema,
@@ -72,7 +74,7 @@ import { redactPathname } from "./http/redact";
 import { varyOnAccept } from "./http/vary";
 import { createInboxRouter } from "./inbox/router";
 import { createCheckpointFaceRoutes } from "./krater/checkpoint-face.ts";
-import { checkedD1Rows, hiddenByContentControlSql } from "./krater/public-content";
+import { hiddenByContentControlSql } from "./krater/public-content";
 import { createEventTailRoutes } from "./ledger/event-tail-router";
 import { createEvidenceListRoutes } from "./ledger/evidence-list-http.ts";
 import { createHypothesesRoutes } from "./ledger/hypotheses-router";
@@ -1175,47 +1177,47 @@ export function isPublicResourceFace(pathname: string): boolean {
   return PUBLIC_FACE_PATTERNS.some((pattern) => pattern.test(pathname));
 }
 
-function decodePathSegment(segment: string | undefined): string | undefined {
-  if (segment === undefined) return undefined;
-  try {
-    const value = decodeURIComponent(segment);
-    return value.includes("/") ? undefined : value;
-  } catch {
-    return segment;
-  }
-}
-
 /** The problem (and claim, for a claim face) a public `/p/...` path addresses. */
 function hiddenFaceTarget(
   pathname: string,
 ): { readonly problemId: string; readonly claimId?: string } | undefined {
-  const [, raw1, raw2, raw3, raw4] = pathname.split("/");
-  const s1 = decodePathSegment(raw1);
-  const s2 = decodePathSegment(raw2);
-  const s3 = decodePathSegment(raw3);
-  // Authenticated per-problem reads follow the problem-level hide too
-  // (asimposiumorg-gyue): a hidden problem's title and move text stay withheld.
-  if (s1 === "v1" && (s2 === "problems" || s2 === "p") && s3 !== undefined) {
-    const authenticated = /^(P-[A-Z0-9][A-Z0-9-]{1,30})(?=$|\.)/.exec(s3);
-    if (authenticated?.[1] !== undefined) return { problemId: authenticated[1] };
-  }
-  if (s1 !== "p" || s2 === undefined) return undefined;
-  // Event tails, feeds and waits enforce a problem hide inside their own
-  // snapshot SQL (ledger/event-tail-read.ts), so the agent polling path keeps
-  // its single read.
-  if (raw4 === undefined && s3 !== undefined && /^(?:events|feed)(?:$|\.)/.test(s3)) {
+  // Match Hono's decoded segments without turning an encoded slash into a
+  // new route boundary. Invalid scopes remain the owning router's refusal.
+  let segments: string[];
+  try {
+    const rawSegments = pathname.split("/");
+    if (rawSegments.shift() !== "") return undefined;
+    segments = rawSegments.map((segment) => decodeURIComponent(segment));
+  } catch {
     return undefined;
   }
-  const problemMatch = /^(P-[A-Z0-9][A-Z0-9-]{1,30})(?=$|\.)/.exec(s2);
-  if (problemMatch?.[1] === undefined) return undefined;
-  if (s3 === "claims") {
-    const s4 = decodePathSegment(raw4);
-    const claimMatch = s4 === undefined ? null : /^(C-[0-9]+)(?=$|[.@])/.exec(s4);
-    if (claimMatch?.[1] !== undefined) {
-      return { problemId: problemMatch[1], claimId: claimMatch[1] };
-    }
-  }
-  return { problemId: problemMatch[1] };
+  if (segments.some((segment) => segment.includes("/"))) return undefined;
+  const publicFace = segments[0] === "p";
+  const problemSlot = publicFace
+    ? 1
+    : segments[0] === "v1" && (segments[1] === "problems" || segments[1] === "p")
+      ? 2
+      : undefined;
+  if (problemSlot === undefined) return undefined;
+  const segment = segments[problemSlot];
+  if (segment === undefined) return undefined;
+  // Only a terminal public problem face carries its format on the ID slot.
+  // A dotted legacy ID before /hypotheses, /claims, etc. stays intact.
+  const problemId =
+    publicFace && segments.length === 2 ? segment.replace(/\.(?:md|json|html)$/, "") : segment;
+  if (
+    !PublicLedgerProblemIdSchema.safeParse(problemId).success &&
+    !ProblemIdSchema.safeParse(problemId).success
+  )
+    return undefined;
+  // Authenticated per-problem reads also withhold a hidden scope's content.
+  if (!publicFace) return { problemId };
+  const tail = segments.slice(2).join("/");
+  // Event tails and feeds enforce the same control in their snapshot SQL,
+  // retaining the polling path's single read, including encoded spellings.
+  if (/^(?:events|feed)(?:$|\.)/.test(tail)) return undefined;
+  const claim = /^claims\/(C-[0-9]+)(?=$|[.@])/.exec(tail);
+  return claim?.[1] === undefined ? { problemId } : { problemId, claimId: claim[1] };
 }
 
 async function faceIsHidden(
@@ -1223,29 +1225,28 @@ async function faceIsHidden(
   problemId: string,
   claimId: string | undefined,
 ): Promise<boolean> {
-  try {
-    const result = await db
-      .prepare(
-        `SELECT
+  const result = await db
+    .prepare(
+      `SELECT
            ${hiddenByContentControlSql("?1", "'problem'")} AS problem_hidden,
            CASE WHEN ?2 IS NULL THEN 0 ELSE ${hiddenByContentControlSql("?1", "?2")} END AS claim_hidden`,
-      )
-      .bind(problemId, claimId ?? null)
-      .all<{ problem_hidden: number; claim_hidden: number }>();
-    const rows = checkedD1Rows(result, "Content control visibility check failed");
-    const row = rows[0];
-    if (
-      rows.length !== 1 ||
-      (row?.problem_hidden !== 0 && row?.problem_hidden !== 1) ||
-      (row?.claim_hidden !== 0 && row?.claim_hidden !== 1)
-    ) {
-      throw new Error("Content control visibility check failed");
-    }
-    return row.problem_hidden === 1 || row.claim_hidden === 1;
-  } catch (error) {
-    if (String(error).includes("no such table: content_controls")) return false;
-    throw error;
-  }
+    )
+    .bind(problemId, claimId ?? null)
+    .all<{ problem_hidden: number; claim_hidden: number }>();
+  const row = result?.results?.[0];
+  // This final authority check also runs before returning 304. A failed D1
+  // result, absent schema or malformed row is unavailable moderation state,
+  // never evidence that a previously readable representation remains public.
+  if (
+    result?.success !== true ||
+    !Array.isArray(result.results) ||
+    result.results.length !== 1 ||
+    !row ||
+    (row.problem_hidden !== 0 && row.problem_hidden !== 1) ||
+    (row.claim_hidden !== 0 && row.claim_hidden !== 1)
+  )
+    throw new Error("PUBLIC_CONTENT_CONTROL_READ_UNAVAILABLE");
+  return row.problem_hidden === 1 || row.claim_hidden === 1;
 }
 
 export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env }> {
