@@ -2641,6 +2641,58 @@ describe("SearchPage Server Component & stoaFetchSearch", () => {
     expect(html).toContain("Public Ledger Search");
     expect(html).toContain("Keyword, record ID, or link");
     expect(html).toContain("Search query");
+    for (const kind of [
+      "hypothesis",
+      "evidence",
+      "review",
+      "gap",
+      "conflict",
+      "citation",
+      "dead-end",
+      "synthesis",
+      "question",
+      "retraction",
+    ]) {
+      expect(html).toContain(`value="${kind}"`);
+    }
+  });
+
+  test("SearchPage encodes problem links and preserves exact scientific kind selection", async () => {
+    setMockFetch(async (input) => {
+      const requested = String(input);
+      expect(requested).toContain("kind=evidence");
+      return new Response(
+        JSON.stringify({
+          q: "p:legacy#E-1",
+          source_cursor: 7,
+          total_matches: 1,
+          items: [
+            {
+              kind: "evidence",
+              id: "E-1",
+              problem_id: "p:legacy",
+              url: "https://asimposium.org/r/p/p%3Alegacy/evidence/E-1",
+              read_url: "/p/p%3Alegacy/evidence/E-1.md",
+              title: "E-1 — evidence on C-1@1",
+              snippet: "Verified matrix witness for C-1@1.",
+              match_type: "exact_reference",
+              score_explanation: "exact_scientific_reference",
+            },
+          ],
+          omitted: [],
+          next_actions: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    const html = renderToStaticMarkup(
+      await SearchPage({
+        searchParams: Promise.resolve({ q: "p:legacy#E-1", kind: "evidence" }),
+      }),
+    );
+    expect(html).toContain('<option value="evidence" selected="">');
+    expect(html).toContain('href="/r/p/p%3Alegacy/evidence/E-1"');
+    expect(html).toContain('href="/p/p%3Alegacy"');
   });
 
   test("SearchPage teaches missing claim scope without a fetch or an outage claim", async () => {

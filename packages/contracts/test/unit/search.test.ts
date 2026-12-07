@@ -625,6 +625,12 @@ describe("W6.8 Search contracts", () => {
       for (const [readUrl, accepted] of [
         [item?.read_url, true],
         [undefined, true],
+        ["/p/p.legacy/evidence/E-1.md", true],
+        ["/p/p.legacy/reviews/R-1.md", true],
+        ["/p/p.legacy/syntheses/SYNTH-1.md", true],
+        ["/p/p.legacy/syntheses/SYNTH-1%401.md", true],
+        ["/p/p.legacy/syntheses/SYNTH-1%402.md", false],
+        ["/p/..%2Fsecret/evidence/E-1.md", false],
         ["https://asimposium.org/p/P-1.md", false],
         ["/p/P-1/claims/C-1.json", false],
       ] as const) {

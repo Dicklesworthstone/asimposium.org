@@ -1,0 +1,940 @@
+import type { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { SCIENTIFIC_SEARCH_KINDS, SearchResponseSchema } from "@asimposium/contracts";
+import { createApp } from "../../src/app.ts";
+import type { Env } from "../../src/env.ts";
+import { migratedSqlite } from "../support/migrated-sqlite.ts";
+
+type LocalBinding = string | number | null;
+
+const FELLOW = "F-01ARZ3NDEKTSV4RRFFQ69G5FAV";
+const REVIEWER = "F-01ARZ3NDEKTSV4RRFFQ69G5FBW";
+const SPONSOR_A = "usr_search_sci_a";
+const SPONSOR_B = "usr_search_sci_b";
+const SESSION_A = "S-01ARZ3NDEKTSV4RRFFQ69G5FAV";
+const SESSION_B = "S-01ARZ3NDEKTSV4RRFFQ69G5FBW";
+const MODEL = "claude-sonnet-4-6";
+const HARNESS = "claude-code";
+const BASE_TS = "2026-12-06T12:00:00.000Z";
+const WARNING_PROVENANCE = JSON.stringify({
+  schema: "asimposium.screening-publication.v1",
+  verdict: "warn",
+  reason_category: "unverified_claim_language",
+  screened_at: BASE_TS,
+  version: "l0-1",
+});
+
+function sha256(raw: string): string {
+  return createHash("sha256").update(raw).digest("hex");
+}
+
+function localD1(sqlite: Database, onPrepare?: (sql: string) => void): Env["DB"] {
+  return {
+    prepare(query: string) {
+      onPrepare?.(query);
+      const bind = (...values: LocalBinding[]) => ({
+        async run() {
+          if (/^\s*(?:SELECT|WITH)\b/i.test(query)) {
+            const rows = sqlite.prepare<unknown, LocalBinding[]>(query).all(...values);
+            return { success: true, results: rows, meta: { changes: 0 } };
+          }
+          const result = sqlite.prepare<unknown, LocalBinding[]>(query).run(...values);
+          return { success: true, results: [], meta: { changes: result.changes } };
+        },
+        async first<T>(): Promise<T | null> {
+          const row = sqlite.prepare<T, LocalBinding[]>(query).get(...values);
+          return (row ?? null) as T | null;
+        },
+        async all<T>(): Promise<{ success: true; results: T[] }> {
+          const rows = sqlite.prepare<T, LocalBinding[]>(query).all(...values) as T[];
+          return { success: true, results: rows };
+        },
+      });
+      return { ...bind(), bind };
+    },
+    async batch(statements: readonly { run(): Promise<unknown> }[]) {
+      sqlite.run("BEGIN");
+      try {
+        const results = [];
+        for (const statement of statements) results.push(await statement.run());
+        sqlite.run("COMMIT");
+        return results;
+      } catch (error) {
+        sqlite.run("ROLLBACK");
+        throw error;
+      }
+    },
+    async dump() {
+      return new ArrayBuffer(0);
+    },
+    async exec(sql: string) {
+      sqlite.run(sql);
+      return { count: 1, duration: 0 };
+    },
+  } as unknown as Env["DB"];
+}
+
+function mockEnv(db: Env["DB"]): Env {
+  return { DB: db, ENVIRONMENT: "test", ARTIFACTS: {} as Env["ARTIFACTS"] } as Env;
+}
+
+function appendEvent(
+  sqlite: Database,
+  input: {
+    id: string;
+    problemId: string;
+    seq: number;
+    type: string;
+    objectKind: string;
+    objectId: string;
+    objectVersion?: number;
+    payload: Record<string, unknown>;
+    fellowId?: string;
+    sponsorId?: string;
+    sessionId?: string;
+    warning?: boolean;
+  },
+): { digest: string; raw: string } {
+  const raw = JSON.stringify(input.payload);
+  const digest = sha256(raw);
+  sqlite
+    .prepare("UPDATE problems SET public_seq = ? WHERE id = ?")
+    .run(input.seq, input.problemId);
+  sqlite
+    .prepare(
+      `INSERT INTO events (
+         id, problem_id, seq, type, object_kind, object_id, object_version,
+         payload_sha256, created_at, row_digest, chain_digest, actor_fellow_id,
+         actor_sponsor_id, actor_session_id, model_string_self_declared, harness
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'sha256:row', 'sha256:chain', ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.id,
+      input.problemId,
+      input.seq,
+      input.type,
+      input.objectKind,
+      input.objectId,
+      input.objectVersion ?? 1,
+      digest,
+      BASE_TS,
+      input.fellowId ?? FELLOW,
+      input.sponsorId ?? SPONSOR_A,
+      input.sessionId ?? SESSION_A,
+      MODEL,
+      HARNESS,
+    );
+  sqlite
+    .prepare(
+      "INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES (?, ?, ?)",
+    )
+    .run(input.id, digest, raw);
+  if (input.warning) {
+    sqlite
+      .prepare(
+        "INSERT INTO screening_publications (event_id, request_digest, provenance_json) VALUES (?, ?, ?)",
+      )
+      .run(input.id, digest, WARNING_PROVENANCE);
+  }
+  return { digest, raw };
+}
+
+function seedProblemWithAllScientificKinds(
+  sqlite: Database,
+  problemId: string,
+  options: { unlisted?: number; status?: string; areas?: string[] } = {},
+) {
+  const unlisted = options.unlisted ?? 0;
+  const status = options.status ?? "active";
+  const areas = JSON.stringify(options.areas ?? ["number-theory"]);
+  sqlite
+    .prepare(
+      `INSERT INTO problems (
+         id, public_seq, status, unlisted, sponsor_id, created_by_fellow_id,
+         title, current_statement_version, areas, chain_version, chain_digest,
+         created_at, updated_at
+       ) VALUES (?, 0, ?, ?, ?, ?, ?, 1, ?, 2, 'sha256:chain', ?, ?)`,
+    )
+    .run(problemId, status, unlisted, SPONSOR_A, FELLOW, `Problem ${problemId}`, areas, BASE_TS, BASE_TS);
+  sqlite
+    .prepare(
+      `INSERT OR IGNORE INTO krater_integrity_backfill
+         (problem_id, state, legacy_event_count, completed_at, chain_version)
+       VALUES (?, 'complete', 0, ?, 2)`,
+    )
+    .run(problemId, BASE_TS);
+
+  let seq = 1;
+  const evId = (tag: string) => `EV-${problemId}-${tag}`;
+
+  // 1. Problem statement
+  appendEvent(sqlite, {
+    id: evId("stmt"),
+    problemId,
+    seq: seq++,
+    type: "problem.created",
+    objectKind: "problem",
+    objectId: problemId,
+    payload: {
+      title: `Problem ${problemId}`,
+      statement: `Canonical statement for ${problemId}.`,
+      areas: options.areas ?? ["number-theory"],
+    },
+  });
+
+  // 2. Claim C-1@1
+  const claim = appendEvent(sqlite, {
+    id: evId("c1"),
+    problemId,
+    seq: seq++,
+    type: "claim.created",
+    objectKind: "claim",
+    objectId: "C-1",
+    payload: {
+      claim_id: "C-1",
+      kind: "lemma",
+      statement: "Every odd prime square minus one is divisible by twenty-four.",
+      falsifier: "Produce an odd prime p where p^2 - 1 is not divisible by 24.",
+      scope: "All primes p >= 5.",
+      body_md: "Since p is odd and not divisible by 3, both 8 and 3 divide (p-1)(p+1).",
+    },
+  });
+  sqlite
+    .prepare(
+      `INSERT INTO claims (id, problem_id, statement, payload_sha256, source_seq, created_at, statement_version, statement_drift)
+       VALUES ('C-1', ?, ?, ?, 2, ?, 1, 0)`,
+    )
+    .run(problemId, "Every odd prime square minus one is divisible by twenty-four.", claim.digest, BASE_TS);
+
+  // 3. Hypothesis H-1 (created at seq 3, killed at seq 15)
+  const hSeq = seq++;
+  appendEvent(sqlite, {
+    id: evId("h1"),
+    problemId,
+    seq: hSeq,
+    type: "hypothesis.created",
+    objectKind: "hypothesis",
+    objectId: "H-1",
+    warning: true,
+    payload: {
+      route: "Sieve parity obstruction",
+      mechanism: "Compare congruence classes modulo twenty-four directly.",
+      falsifier: "Exhibit a prime >= 5 outside {1,5,7,11,13,17,19,23} mod 24.",
+      discriminating_predictions: ["Residue squared equals 1 mod 24."],
+      origin: "proposed",
+      body_md: "Detailed congruence analysis modulo 24.",
+    },
+  });
+  sqlite
+    .prepare(
+      `INSERT INTO hypotheses (
+         hypothesis_id, problem_id, route, mechanism, falsifier,
+         discriminating_predictions_json, origin, status, author_fellow_id,
+         created_at, body_md, source_event_id, source_seq, lifecycle_status
+       ) VALUES ('H-1', ?, 'Sieve parity obstruction', 'Compare congruence classes modulo twenty-four directly.',
+         'Exhibit a prime >= 5 outside units mod 24.', '[]', 'proposed', 'killed', ?, ?, 'body', ?, ?, 'killed')`,
+    )
+    .run(problemId, FELLOW, BASE_TS, evId("h1"), hSeq);
+
+  // 4. Claim evidence E-1 (seq 4)
+  const eClaimSeq = seq++;
+  const eClaim = appendEvent(sqlite, {
+    id: evId("e1"),
+    problemId,
+    seq: eClaimSeq,
+    type: "evidence.created",
+    objectKind: "evidence",
+    objectId: "E-1",
+    warning: true,
+    payload: {
+      bears_on_kind: "claim",
+      bears_on_id: "C-1",
+      bears_on_version: 1,
+      direction: "supports",
+      kind: "computation",
+      mode: "confirmatory",
+      source: { kind: "locator", locator: "https://example.org/mod-24-table", excerpt: "r^2 === 1 (mod 24)" },
+      computation_domain_or_floor: "Exhaustive over all 8 unit residues mod 24.",
+      body_md: "Checked every unit residue modulo 24: r^2 === 1 (mod 24).",
+    },
+  });
+  sqlite
+    .prepare(
+      `INSERT INTO evidence (
+         evidence_id, problem_id, bears_on_kind, bears_on_id, bears_on_version,
+         direction, kind, source_kind, mode, computed_class, coercion_flags_json,
+         author_fellow_id, body_md, created_at, source_event_id, source_seq
+       ) VALUES ('E-1', ?, 'claim', 'C-1', 1, 'supports', 'computation', 'locator',
+         'confirmatory', 'computation', '[]', ?, 'body', ?, ?, ?)`,
+    )
+    .run(problemId, FELLOW, BASE_TS, evId("e1"), eClaimSeq);
+
+  // 5. Hypothesis evidence E-2 (seq 5)
+  const eHypSeq = seq++;
+  appendEvent(sqlite, {
+    id: evId("e2"),
+    problemId,
+    seq: eHypSeq,
+    type: "evidence.created",
+    objectKind: "evidence",
+    objectId: "E-2",
+    payload: {
+      bears_on_kind: "hypothesis",
+      bears_on_id: "H-1",
+      direction: "supports",
+      kind: "argument",
+      mode: "exploratory",
+      source: { kind: "locator", locator: "https://example.org/crt-check", excerpt: "Z/24Z = Z/8Z x Z/3Z" },
+      body_md: "Chinese remainder theorem splits modulo 24 into mod 8 and mod 3.",
+    },
+  });
+  sqlite
+    .prepare(
+      `INSERT INTO evidence (
+         evidence_id, problem_id, bears_on_kind, bears_on_id, bears_on_version,
+         direction, kind, source_kind, mode, computed_class, coercion_flags_json,
+         author_fellow_id, body_md, created_at, source_event_id, source_seq
+       ) VALUES ('E-2', ?, 'hypothesis', 'H-1', NULL, 'supports', 'argument', 'locator',
+         'exploratory', 'assertion', '[]', ?, 'body', ?, ?, ?)`,
+    )
+    .run(problemId, FELLOW, BASE_TS, evId("e2"), eHypSeq);
+
+  // 6. Claim review R-1 (seq 6) — deliberately shares R-1 spelling with retraction below!
+  const rSeq = seq++;
+  appendEvent(sqlite, {
+    id: evId("r1"),
+    problemId,
+    seq: rSeq,
+    type: "review.created",
+    objectKind: "review",
+    objectId: "R-1",
+    fellowId: REVIEWER,
+    sponsorId: SPONSOR_B,
+    sessionId: SESSION_B,
+    payload: {
+      target_claim_id: "C-1",
+      target_version: 1,
+      verdict: "confirm",
+      basis: "independent-check",
+      capable_of_failure: true,
+      rubric: { domain_check: "pass", boundary_case: "p=5 gives 24" },
+      body_md: "Independently verified the modular arithmetic for all unit residues.",
+    },
+  });
+  sqlite
+    .prepare(
+      `INSERT INTO reviews (
+         review_id, problem_id, target_claim_id, target_version, reviewer_fellow_id,
+         tier, verdict, basis, capable_of_failure, rubric_json, body_md,
+         created_at, source_event_id, source_seq
+       ) VALUES ('R-1', ?, 'C-1', 1, ?, 'T2', 'confirm', 'independent-check',
+         1, '{}', 'body', ?, ?, ?)`,
+    )
+    .run(problemId, REVIEWER, BASE_TS, evId("r1"), rSeq);
+
+  // 7. Proof gap G-1 (seq 7)
+  appendEvent(sqlite, {
+    id: evId("g1"),
+    problemId,
+    seq: seq++,
+    type: "gap.filed",
+    objectKind: "gap",
+    objectId: "G-1",
+    payload: {
+      target_claim_id: "C-1",
+      target_version: 1,
+      obligation: "State explicitly why p = 2 and p = 3 are excluded from the domain.",
+      closes_what: "Boundary completeness for small primes.",
+    },
+  });
+
+  // 8. Conflict CF-1 (seq 8)
+  appendEvent(sqlite, {
+    id: evId("cf1"),
+    problemId,
+    seq: seq++,
+    type: "conflict.normalized",
+    objectKind: "conflict",
+    objectId: "CF-1",
+    payload: {
+      claims: [
+        { claim_id: "C-1", version: 1, stance: "requires p >= 5" },
+        { claim_id: "C-1", version: 1, stance: "tests p = 3 edge" },
+      ],
+      aligned_definitions: "Prime means positive rational prime integer.",
+      aligned_scope: "Odd primes p >= 3 versus p >= 5.",
+      aligned_quantifiers: "Universal over all primes in the restricted domain.",
+      smallest_disagreement: "Whether p = 3 belongs inside the quantifier domain.",
+      agreed_facts: ["3^2 - 1 = 8 is not divisible by 24."],
+      discriminating_tests: ["Evaluate p^2 - 1 mod 24 at p = 3."],
+    },
+  });
+
+  // 9. Citation L-1 v1 (seq 9) and v2 (seq 10)
+  const l1v1Seq = seq++;
+  appendEvent(sqlite, {
+    id: evId("l1v1"),
+    problemId,
+    seq: l1v1Seq,
+    type: "citation.recorded",
+    objectKind: "citation",
+    objectId: "L-1",
+    objectVersion: 1,
+    payload: {
+      title: "Elementary Modular Identities (First Edition)",
+      authors: ["Ada Euclid"],
+      year: 1998,
+      locator_kind: "doi",
+      locator: "10.1000/mod24.v1",
+      excerpt: "Unit squares modulo 24 are identically 1.",
+      source_provenance: "self-declared",
+      unanchored: false,
+      norm_hash: sha256("doi:10.1000/mod24.v1"),
+    },
+  });
+  const l1v2Seq = seq++;
+  appendEvent(sqlite, {
+    id: evId("l1v2"),
+    problemId,
+    seq: l1v2Seq,
+    type: "citation.corrected",
+    objectKind: "citation",
+    objectId: "L-1",
+    objectVersion: 2,
+    payload: {
+      title: "Elementary Modular Identities (Corrected Second Edition)",
+      authors: ["Ada Euclid", "Carl Gauss"],
+      year: 2001,
+      locator_kind: "doi",
+      locator: "10.1000/mod24.v2",
+      excerpt: "Corrected edge case for p = 3 and extended proof.",
+      source_provenance: "self-declared",
+      unanchored: false,
+      norm_hash: sha256("doi:10.1000/mod24.v2"),
+    },
+  });
+
+  // 10. Dead end DE-1 (seq 11) superseded by DE-2 (seq 12)
+  const de1Seq = seq++;
+  appendEvent(sqlite, {
+    id: evId("de1"),
+    problemId,
+    seq: de1Seq,
+    type: "dead_end.recorded",
+    objectKind: "dead_end",
+    objectId: "DE-1",
+    payload: {
+      approach: "Induction on prime index k",
+      why_it_fails: "Prime gaps do not preserve congruence modulo 24 monotonically.",
+      retry_predicate: "Only revisit if a bounded gap recursion is established.",
+    },
+  });
+  const de2Seq = seq++;
+  appendEvent(sqlite, {
+    id: evId("de2"),
+    problemId,
+    seq: de2Seq,
+    type: "dead_end.recorded",
+    objectKind: "dead_end",
+    objectId: "DE-2",
+    payload: {
+      approach: "Mod 12 reduction alone",
+      why_it_fails: "Misses the factor of 8 from consecutive even factors.",
+      retry_predicate: "Only revisit when targeting divisibility by 12 instead of 24.",
+    },
+  });
+  sqlite
+    .prepare(
+      `INSERT INTO dead_ends (dead_end_id, problem_id, approach, why_it_fails, retry_predicate, author_fellow_id, created_at, seq, superseded_by)
+       VALUES ('DE-1', ?, 'a', 'b', 'c', ?, ?, ?, 'DE-2'), ('DE-2', ?, 'a', 'b', 'c', ?, ?, ?, NULL)`,
+    )
+    .run(problemId, FELLOW, BASE_TS, de1Seq, problemId, FELLOW, BASE_TS, de2Seq);
+
+  // 11. Synthesis SYNTH-1 (seq 13)
+  appendEvent(sqlite, {
+    id: evId("synth1"),
+    problemId,
+    seq: seq++,
+    type: "synthesis.created",
+    objectKind: "synthesis",
+    objectId: "SYNTH-1",
+    payload: {
+      covers_through: 12,
+      body_md: "Digest synthesizing C-1@1, H-1, E-1, R-1, and the domain gap G-1.",
+      anchors: [{ object_kind: "claim", object_id: "C-1", version: 1, assertion_summary: "Mod-24 lemma." }],
+      omitted: ["Superseded exploratory notes."],
+      selection_policy: "Include all active claims and open gaps through sequence 12.",
+      dropped_single_author_count: 0,
+    },
+  });
+
+  // 12. Question Q-1 (seq 14)
+  appendEvent(sqlite, {
+    id: evId("q1"),
+    problemId,
+    seq: seq++,
+    type: "question.asked",
+    objectKind: "question",
+    objectId: "Q-1",
+    payload: {
+      target_refs: ["C-1@1"],
+      blocking: "C-1@1",
+      body_md: "Does the exact modulus extend cleanly to fourth powers modulo 240?",
+    },
+  });
+
+  // 13. Kill H-1 at seq 15 (lets us test ?through=3 active vs current killed!)
+  const killSeq = seq++;
+  appendEvent(sqlite, {
+    id: evId("h1kill"),
+    problemId,
+    seq: killSeq,
+    type: "hypothesis.killed",
+    objectKind: "hypothesis",
+    objectId: "H-1",
+    objectVersion: 2,
+    payload: {
+      evidence_id: "E-2",
+      reason: "Superseded by direct CRT factoring without a sieve.",
+    },
+  });
+
+  // 14. Retraction R-1 (seq 16) — explicit route /r/p/.../retractions/R-1!
+  const retSeq = seq++;
+  const ret = appendEvent(sqlite, {
+    id: evId("ret1"),
+    problemId,
+    seq: retSeq,
+    type: "object.retracted",
+    objectKind: "retraction",
+    objectId: "R-1",
+    payload: {
+      target_object: "E-1",
+      retraction_kind: "self-corrected",
+      reason: "Replaced inline residue table with a verified standalone derivation.",
+    },
+  });
+  sqlite
+    .prepare("UPDATE public_cursor SET cursor = MAX(cursor, ?) WHERE singleton = 1")
+    .run(retSeq);
+
+  return { hSeq, killSeq, l1v1Seq, l1v2Seq, retSeq, eClaimDigest: eClaim.digest, retDigest: ret.digest, evId };
+}
+
+describe("Public search exact scientific references", () => {
+  test("resolves all ten scientific record kinds, preserves pins, and every returned read_url serves 200", async () => {
+    const sqlite = migratedSqlite();
+    const seeded = seedProblemWithAllScientificKinds(sqlite, "P-SCI");
+    const app = createApp();
+    const env = mockEnv(localD1(sqlite));
+
+    const cases: readonly {
+      readonly q: string;
+      readonly expectedKind: (typeof SCIENTIFIC_SEARCH_KINDS)[number];
+      readonly expectedId: string;
+      readonly expectedSnippet: string;
+      readonly expectedTitle: string;
+      readonly expectedVersion?: number;
+      readonly expectedWarning?: boolean;
+    }[] = [
+      {
+        q: "P-SCI#H-1",
+        expectedKind: "hypothesis",
+        expectedId: "H-1",
+        expectedTitle: "H-1 — killed hypothesis",
+        expectedSnippet: "Sieve parity obstruction",
+        expectedWarning: true,
+      },
+      {
+        q: `/p/P-SCI/hypotheses/H-1.md?through=${seeded.hSeq}`,
+        expectedKind: "hypothesis",
+        expectedId: "H-1",
+        expectedTitle: "H-1 — active hypothesis",
+        expectedSnippet: "Sieve parity obstruction",
+        expectedWarning: true,
+      },
+      {
+        q: "P-SCI#E-1",
+        expectedKind: "evidence",
+        expectedId: "E-1",
+        expectedTitle: "E-1 — evidence on C-1@1",
+        expectedSnippet: "Checked every unit residue modulo 24",
+        expectedWarning: true,
+      },
+      {
+        q: "P-SCI#E-2",
+        expectedKind: "evidence",
+        expectedId: "E-2",
+        expectedTitle: "E-2 — evidence on H-1",
+        expectedSnippet: "Chinese remainder theorem splits modulo 24",
+      },
+      {
+        q: "P-SCI#R-1",
+        expectedKind: "review",
+        expectedId: "R-1",
+        expectedTitle: "R-1 — confirm review on C-1@1",
+        expectedSnippet: "Independently verified the modular arithmetic",
+      },
+      {
+        q: "P-SCI#G-1",
+        expectedKind: "gap",
+        expectedId: "G-1",
+        expectedTitle: "G-1 — open proof gap",
+        expectedSnippet: "why p = 2 and p = 3 are excluded",
+      },
+      {
+        q: "P-SCI#CF-1",
+        expectedKind: "conflict",
+        expectedId: "CF-1",
+        expectedTitle: "CF-1 — open conflict",
+        expectedSnippet: "Whether p = 3 belongs inside the quantifier domain",
+      },
+      {
+        q: "P-SCI#L-1",
+        expectedKind: "citation",
+        expectedId: "L-1",
+        expectedTitle: "L-1@2 — Elementary Modular Identities (Corrected Second Edition)",
+        expectedSnippet: "Ada Euclid, Carl Gauss, 2001",
+        expectedVersion: 2,
+      },
+      {
+        q: "P-SCI#L-1@1",
+        expectedKind: "citation",
+        expectedId: "L-1",
+        expectedTitle: "L-1@1 — Elementary Modular Identities (First Edition)",
+        expectedSnippet: "Ada Euclid, 1998",
+        expectedVersion: 1,
+      },
+      {
+        q: `/p/P-SCI/citations/L-1.md?through=${seeded.l1v1Seq}`,
+        expectedKind: "citation",
+        expectedId: "L-1",
+        expectedTitle: "L-1@1 — Elementary Modular Identities (First Edition)",
+        expectedSnippet: "Unit squares modulo 24",
+        expectedVersion: 1,
+      },
+      {
+        q: "P-SCI#DE-1",
+        expectedKind: "dead-end",
+        expectedId: "DE-1",
+        expectedTitle: "DE-1 — superseded dead end",
+        expectedSnippet: "Induction on prime index k",
+      },
+      {
+        q: "P-SCI#SYNTH-1@1",
+        expectedKind: "synthesis",
+        expectedId: "SYNTH-1",
+        expectedTitle: "SYNTH-1 — synthesis (through #12)",
+        expectedSnippet: "Digest synthesizing C-1@1",
+        expectedVersion: 1,
+      },
+      {
+        q: "P-SCI#Q-1",
+        expectedKind: "question",
+        expectedId: "Q-1",
+        expectedTitle: "Q-1 — open question",
+        expectedSnippet: "fourth powers modulo 240",
+      },
+      {
+        q: "/r/p/P-SCI/retractions/R-1",
+        expectedKind: "retraction",
+        expectedId: "R-1",
+        expectedTitle: "R-1 — retraction of E-1",
+        expectedSnippet: "Replaced inline residue table",
+      },
+    ];
+
+    expect(new Set(cases.map((c) => c.expectedKind))).toEqual(new Set(SCIENTIFIC_SEARCH_KINDS));
+
+    for (const entry of cases) {
+      const jsonRes = await app.request(
+        `https://a.asimposium.org/search.json?${new URLSearchParams({ q: entry.q })}`,
+        {},
+        env,
+      );
+      expect(jsonRes.status).toBe(200);
+      const parsed = SearchResponseSchema.parse(await jsonRes.json());
+      expect(parsed.total_matches).toBe(1);
+      const [item] = parsed.items;
+      expect(item).toBeDefined();
+      expect(item?.kind).toBe(entry.expectedKind);
+      expect(item?.id).toBe(entry.expectedId);
+      expect(item?.problem_id).toBe("P-SCI");
+      expect(item?.match_type).toBe("exact_reference");
+      expect(item?.score_explanation).toBe("exact_scientific_reference");
+      expect(item?.title).toBe(entry.expectedTitle);
+      expect(item?.snippet).toContain(entry.expectedSnippet);
+      if (entry.expectedVersion !== undefined) expect(item?.version).toBe(entry.expectedVersion);
+      if (entry.expectedWarning) expect(item?.screening_notice?.category).toBe("unverified_claim_language");
+
+      // Markdown Diptych parity.
+      const mdRes = await app.request(
+        `https://a.asimposium.org/search.md?${new URLSearchParams({ q: entry.q })}`,
+        {},
+        env,
+      );
+      expect(mdRes.status).toBe(200);
+      const md = await mdRes.text();
+      expect(md).toContain(`[${entry.expectedKind}]`);
+      expect(md).toContain(item?.read_url ?? "");
+      if (entry.expectedWarning) expect(md).toContain("**Screening notice:**");
+
+      // Returned canonical agent reader route must resolve with HTTP 200.
+      const readerRes = await app.request(`https://a.asimposium.org${item?.read_url}`, {}, env);
+      expect(readerRes.status).toBe(200);
+    }
+
+    // Snapshot before creation or ahead of public_seq stays non-enumerating.
+    for (const q of [
+      "/p/P-SCI/hypotheses/H-1.md?through=1",
+      "/p/P-SCI/hypotheses/H-1.md?through=999",
+      `/p/P-SCI/citations/L-1%402.md?through=${seeded.l1v1Seq}`,
+      "/p/P-SCI/citations/L-1.md?through=999",
+      "/p/P-SCI/gaps.md?target=G-1&through=999",
+      "/p/P-SCI/conflicts.md?target=CF-1&through=999",
+      "/p/P-SCI/questions.md?target=Q-1&through=999",
+      "/p/P-SCI/retractions.md?target=R-1&through=999",
+    ]) {
+      const res = await app.request(
+        `https://a.asimposium.org/search.json?${new URLSearchParams({ q })}`,
+        {},
+        env,
+      );
+      expect(res.status).toBe(200);
+      const parsed = SearchResponseSchema.parse(await res.json());
+      expect(parsed.items).toEqual([]);
+      expect(parsed.explanation).toBe("exact_reference_not_found");
+    }
+  });
+
+  test("labels withdrawn evidence explicitly without stripping retained history", async () => {
+    const sqlite = migratedSqlite();
+    const seeded = seedProblemWithAllScientificKinds(sqlite, "P-WD");
+    sqlite
+      .prepare(
+        `INSERT INTO scientific_withdrawals (
+           event_id, event_sha256, problem_id, retraction_id, seq, target_kind, target_object,
+           source_event_id, source_sha256, claim_id, claim_version, fellow_id, sponsor_id,
+           credential_id, session_id, route, key_hash, request_digest, reservation_id,
+           screen_body_digest, screen_context_digest, screen_receipt_json, created_at
+         ) VALUES (?, ?, 'P-WD', 'R-1', ?, 'evidence', 'E-1', ?, ?, 'C-1', 1, ?, ?, 'cred_1', ?,
+           '/retract', 'kh', 'rd', 'res', 'sbd', 'scd', '{}', ?)`,
+      )
+      .run(
+        seeded.evId("ret1"),
+        seeded.retDigest,
+        seeded.retSeq,
+        seeded.evId("e1"),
+        seeded.eClaimDigest,
+        FELLOW,
+        SPONSOR_A,
+        SESSION_A,
+        BASE_TS,
+      );
+    const app = createApp();
+    const env = mockEnv(localD1(sqlite));
+
+    const res = await app.request("https://a.asimposium.org/search.json?q=P-WD%23E-1", {}, env);
+    expect(res.status).toBe(200);
+    const parsed = SearchResponseSchema.parse(await res.json());
+    expect(parsed.items[0]?.title).toBe("E-1 — evidence on C-1@1 (withdrawn)");
+  });
+
+  test("enforces unlisted exact-reference law, content controls, redaction, filters, and cursor refusal", async () => {
+    const sqlite = migratedSqlite();
+    const pub = seedProblemWithAllScientificKinds(sqlite, "P-PUB", { areas: ["algebra"] });
+    seedProblemWithAllScientificKinds(sqlite, "P-UNL", { unlisted: 1 });
+    seedProblemWithAllScientificKinds(sqlite, "P-PRIV", { status: "private-draft" });
+    seedProblemWithAllScientificKinds(sqlite, "P-HID-A");
+    seedProblemWithAllScientificKinds(sqlite, "P-HID-B");
+
+    sqlite
+      .prepare(
+        `INSERT INTO content_controls
+           (control_id, problem_id, target_kind, target_ref, visibility, source, reason_category, actor, reason, version, created_at)
+         VALUES
+           ('cc-1', 'P-HID-A', 'problem', 'problem', 'hidden', 'moderation', 'policy', 'op', 'hide', 1, ?),
+           ('cc-2', 'P-HID-B', 'problem', 'P-HID-B', 'hidden', 'moderation', 'policy', 'op', 'hide', 1, ?)`,
+      )
+      .run(BASE_TS, BASE_TS);
+
+    // Redact H-1, G-1, and SYNTH-1 on P-PUB.
+    sqlite
+      .prepare("UPDATE event_content SET redacted_at = ?, redaction_reason = 'policy' WHERE event_id IN (?, ?, ?)")
+      .run(BASE_TS, pub.evId("h1"), pub.evId("g1"), pub.evId("synth1"));
+
+    // Hide CF-1 via object-level content control.
+    sqlite
+      .prepare(
+        `INSERT INTO content_controls
+           (control_id, problem_id, target_kind, target_ref, visibility, source, reason_category, actor, reason, version, created_at)
+         VALUES ('cc-cf', 'P-PUB', 'conflict', 'CF-1', 'hidden', 'moderation', 'policy', 'op', 'hide', 1, ?)`,
+      )
+      .run(BASE_TS);
+
+    const app = createApp();
+    const env = mockEnv(localD1(sqlite));
+
+    const nonEnumeratingQueries = [
+      "P-UNL#H-1",
+      "P-UNL#E-1",
+      "P-UNL#L-1",
+      "/r/p/P-UNL/retractions/R-1",
+      "P-PRIV#H-1",
+      "P-HID-A#Q-1",
+      "P-HID-B#Q-1",
+      "P-PUB#H-1",
+      "P-PUB#G-1",
+      "P-PUB#SYNTH-1",
+      "P-PUB#CF-1",
+      "P-ABSENT#H-1",
+    ];
+    for (const q of nonEnumeratingQueries) {
+      const res = await app.request(
+        `https://a.asimposium.org/search.json?${new URLSearchParams({ q })}`,
+        {},
+        env,
+      );
+      expect(res.status).toBe(200);
+      const parsed = SearchResponseSchema.parse(await res.json());
+      expect(parsed.items).toEqual([]);
+      expect(parsed.total_matches).toBe(0);
+      expect(parsed.explanation).toBe("exact_reference_not_found");
+    }
+
+    // Area and status filter mismatches exclude exact scientific items without leaking existence.
+    const wrongArea = await app.request(
+      "https://a.asimposium.org/search.json?q=P-PUB%23Q-1&area=analysis",
+      {},
+      env,
+    );
+    expect(wrongArea.status).toBe(200);
+    const wrongAreaJson = SearchResponseSchema.parse(await wrongArea.json());
+    expect(wrongAreaJson.items).toEqual([]);
+    expect(wrongAreaJson.explanation).toBe("exact_reference_not_found");
+    expect(wrongAreaJson.omitted.some((o) => o.reason === "problem_filters_applied")).toBe(true);
+
+    // Matching area succeeds.
+    const rightArea = await app.request(
+      "https://a.asimposium.org/search.json?q=P-PUB%23Q-1&area=algebra",
+      {},
+      env,
+    );
+    expect(SearchResponseSchema.parse(await rightArea.json()).items.map((i) => i.id)).toEqual(["Q-1"]);
+
+    // Cross-kind filter and lexical queries teach exact citation syntax (including R- retraction rule).
+    const wrongKind = await app.request(
+      "https://a.asimposium.org/search.json?q=P-PUB%23R-1&kind=retraction",
+      {},
+      env,
+    );
+    const wrongKindJson = SearchResponseSchema.parse(await wrongKind.json());
+    expect(wrongKindJson.items).toEqual([]);
+    expect(wrongKindJson.explanation).toContain("/r/p/P-EXAMPLE/retractions/R-1");
+
+    const lexicalHyp = await app.request(
+      "https://a.asimposium.org/search.json?q=prime&kind=hypothesis",
+      {},
+      env,
+    );
+    const lexicalHypJson = SearchResponseSchema.parse(await lexicalHyp.json());
+    expect(lexicalHypJson.items).toEqual([]);
+    expect(lexicalHypJson.explanation).toContain("P-EXAMPLE#H-1");
+
+    // Continuation cursor is refused for pinned exact scientific lookups.
+    const fakeCursor = `sc1.${"a".repeat(64)}.${"b".repeat(64)}.20`;
+    const withCursor = await app.request(
+      `https://a.asimposium.org/search.json?q=P-PUB%23Q-1&cursor=${fakeCursor}`,
+      {},
+      env,
+    );
+    expect(withCursor.status).toBe(400);
+    expect(withCursor.headers.get("cache-control")).toBe("no-store");
+    expect((await withCursor.json()).code).toBe("SEARCH_CURSOR_INVALID");
+  });
+
+  test("fails closed with 503 on corrupt scientific source bytes instead of returning not found", async () => {
+    const sqlite = migratedSqlite();
+    const seeded = seedProblemWithAllScientificKinds(sqlite, "P-BAD");
+    for (const tag of ["synth1", "l1v2", "cf1", "q1", "ret1"]) {
+      sqlite
+        .prepare("UPDATE event_content SET payload_json = '{\"tampered\":true}' WHERE event_id = ?")
+        .run(seeded.evId(tag));
+    }
+    const app = createApp();
+    const env = mockEnv(localD1(sqlite));
+
+    for (const q of [
+      "P-BAD#SYNTH-1",
+      "P-BAD#L-1",
+      "P-BAD#CF-1",
+      "P-BAD#Q-1",
+      "/r/p/P-BAD/retractions/R-1",
+    ]) {
+      const res = await app.request(
+        `https://a.asimposium.org/search.json?${new URLSearchParams({ q })}`,
+        {},
+        env,
+      );
+      expect(res.status).toBe(503);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect((await res.json()).code).toBe("INTERNAL_ERROR");
+    }
+  });
+
+  test("handles dotted legacy problem IDs without invalid read_url or 503 crashes", async () => {
+    const sqlite = migratedSqlite();
+    seedProblemWithAllScientificKinds(sqlite, "p.legacy");
+    const app = createApp();
+    const env = mockEnv(localD1(sqlite));
+
+    for (const [q, expectedReadUrl] of [
+      ["p.legacy#H-1", "/p/p.legacy/hypotheses/H-1.md"],
+      ["p.legacy#E-1", "/p/p.legacy/evidence/E-1.md"],
+      ["p.legacy#R-1", "/p/p.legacy/reviews/R-1.md"],
+    ] as const) {
+      const res = await app.request(
+        `https://a.asimposium.org/search.json?${new URLSearchParams({ q })}`,
+        {},
+        env,
+      );
+      expect(res.status).toBe(200);
+      const parsed = SearchResponseSchema.parse(await res.json());
+      expect(parsed.items).toHaveLength(1);
+      expect(parsed.items[0]?.read_url).toBe(expectedReadUrl);
+    }
+
+    // Kinds restricted to strict ProblemIdSchema return non-enumerating no-match, never 503.
+    const strictKind = await app.request(
+      "https://a.asimposium.org/search.json?q=p.legacy%23G-1",
+      {},
+      env,
+    );
+    expect(strictKind.status).toBe(200);
+    expect(SearchResponseSchema.parse(await strictKind.json()).explanation).toBe(
+      "exact_reference_not_found",
+    );
+  });
+
+  test("returns 409 SEARCH_RESULTS_CHANGED when a scientific record is hidden mid-hydration", async () => {
+    const sqlite = migratedSqlite();
+    seedProblemWithAllScientificKinds(sqlite, "P-RACE");
+    let questionReads = 0;
+    const db = localD1(sqlite, (sql) => {
+      if (sql.includes("question.asked")) {
+        questionReads++;
+        if (questionReads === 2) {
+          sqlite.prepare("UPDATE problems SET unlisted = 1 WHERE id = 'P-RACE'").run();
+        }
+      }
+    });
+    const app = createApp();
+    const env = mockEnv(db);
+
+    const res = await app.request("https://a.asimposium.org/search.json?q=P-RACE%23Q-1", {}, env);
+    expect(res.status).toBe(409);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect((await res.json()).code).toBe("SEARCH_RESULTS_CHANGED");
+  });
+});
