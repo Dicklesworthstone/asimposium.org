@@ -90,6 +90,7 @@ import {
   SessionDirectoryQuerySchema,
   SessionHeartbeatRequestSchema,
   SessionHeartbeatResponseSchema,
+  type SessionIntent,
   SessionIntentSchema,
   SessionOpenRequestSchema,
   type SessionOpenResponse,
@@ -310,6 +311,7 @@ import {
   readableHypothesisTarget,
 } from "./hypothesis-lifecycle.ts";
 import { expireIdleSessions, idleSessionNoticeId } from "./idle";
+import { prioritizeSessionContext, sessionIntentPackActions } from "./intent-context.ts";
 import {
   authoredHandbackSql,
   releaseDirectAppendSessions,
@@ -449,13 +451,17 @@ function sessionCloseNextAction(sessionId: string): SessionOpenResponse["next_ac
   };
 }
 
-function sessionOpenNextActions(sessionId: string): SessionOpenResponse["next_actions"] {
+function sessionOpenNextActions(
+  sessionId: string,
+  intent?: SessionIntent,
+): SessionOpenResponse["next_actions"] {
   return [
     {
       method: "GET" as const,
       url: `/v1/sessions/${sessionId}/pack?profile=working`,
       why: "Read the working pack for the current formulation, exact routes and complete write examples. Request-schema links describe other request shapes.",
     },
+    ...sessionIntentPackActions(sessionId, intent),
     {
       method: "POST" as const,
       url: `/v1/sessions/${sessionId}/workshop`,
@@ -3344,6 +3350,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           canRead = false;
         }
       }
+      const statusIntent = SessionIntentSchema.safeParse(row.intent);
       const nextActions: SessionOpenResponse["next_actions"] =
         canRead && lifecycle === "open"
           ? [
@@ -3352,6 +3359,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 url: `/v1/sessions/${row.session_id}/pack?profile=working`,
                 why: "Read the current pack before continuing this open session.",
               },
+              ...sessionIntentPackActions(
+                row.session_id,
+                statusIntent.success ? statusIntent.data : undefined,
+              ),
               sessionCloseNextAction(row.session_id),
             ]
           : [
@@ -3831,7 +3842,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             opened_at: openedAt,
             idle_close_at: idleCloseAt,
             provenance,
-            next_actions: sessionOpenNextActions(sessionId),
+            next_actions: sessionOpenNextActions(sessionId, parsed.data.intent),
           });
           return {
             value,
@@ -5555,10 +5566,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           .filter((item) => item.reason.endsWith("_unavailable"))
           .map((item) => item.reason),
       ],
-      candidates,
+      candidates:
+        profile === "working"
+          ? prioritizeSessionContext(
+              candidates,
+              sessionIntent.success ? sessionIntent.data : undefined,
+            )
+          : candidates,
       // wqlf: an exhausted grant-wide event budget makes both write
       // affordances unusable, so the pack must not advertise them.
       action_candidates: [
+        ...(profile === "working"
+          ? sessionIntentPackActions(
+              session.session_id,
+              sessionIntent.success ? sessionIntent.data : undefined,
+            ).map((action) => ({ ...action, public_read: false }))
+          : []),
         ...(targetParam !== null &&
         targetSection.candidates.some((item) => item.kind === "claim-detail")
           ? [
