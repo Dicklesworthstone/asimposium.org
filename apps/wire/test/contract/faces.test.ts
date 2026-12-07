@@ -3793,7 +3793,7 @@ describe("W6.1 public faces: TOON, full pack, orders/moves, and claims", () => {
         expect(await restored.text()).toContain("CURRENT-WITHDRAWN-SOURCE-CANARY");
       }
 
-      setControl("problem", "hidden", 1);
+      setControl("problem", "hidden", 3);
       for (const suffix of suffixes) {
         const hidden = await read(suffix);
         expect(hidden.status).toBe(404);

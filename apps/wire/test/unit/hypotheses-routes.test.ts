@@ -5,10 +5,11 @@ import { createApp } from "../../src/app";
 import type { Env } from "../../src/env";
 
 // Mounted application seam; reader SQL is exercised by hypotheses-read.test.
-function fixture(hypothesisId = "H-1") {
+function fixture(hypothesisId = "H-1", problemId = "P-DEMO") {
   let reads = 0,
     hidden = false,
     withdrawn = false;
+  const moderationTargets: [unknown, unknown][] = [];
   let moderationResult: unknown = {
     success: true,
     results: [{ problem_hidden: 0, claim_hidden: 0 }],
@@ -39,11 +40,16 @@ function fixture(hypothesisId = "H-1") {
     prepare(query: string) {
       // The gateway's moderation read (app.ts faceIsHidden) answers "nothing
       // hidden" and stays outside this fixture's snapshot-read accounting.
-      if (query.includes("FROM content_controls hidden_control")) {
+      if (query.includes("AS problem_hidden")) {
         return {
-          bind() {
+          bind(scope: unknown, claim: unknown) {
+            moderationTargets.push([scope, claim]);
             return {
               all: async () => {
+                // A different problem is visible: querying a canonical prefix
+                // cannot stand in for checking the actual legacy problem.
+                if (scope !== problemId)
+                  return { success: true, results: [{ problem_hidden: 0, claim_hidden: 0 }] };
                 if (moderationResult instanceof Error) throw moderationResult;
                 return moderationResult;
               },
@@ -60,7 +66,7 @@ function fixture(hypothesisId = "H-1") {
     },
     async batch() {
       const row = {
-        problem_id: "P-DEMO",
+        problem_id: problemId,
         hypothesis_id: hypothesisId,
         creations: 1,
         ...event,
@@ -79,7 +85,7 @@ function fixture(hypothesisId = "H-1") {
         last_harness_self_declared: "harness",
       };
       return [
-        { results: hidden ? [] : [{ id: "P-DEMO", public_seq: 1, cursor: 1, unlisted: 0 }] },
+        { results: hidden ? [] : [{ id: problemId, public_seq: 1, cursor: 1, unlisted: 0 }] },
         { results: [row] },
       ];
     },
@@ -94,6 +100,7 @@ function fixture(hypothesisId = "H-1") {
     get: (path: string, init?: RequestInit) =>
       app.fetch(new Request(`https://a.asimposium.org${path}`, init), env),
     reads: () => reads,
+    moderationTargets: () => moderationTargets,
     hide: () => {
       hidden = true;
     },
@@ -251,4 +258,65 @@ test("a successful late moderation hide overrides a previously cacheable respons
     expect(hidden.headers.get("cache-control")).toBe("no-store");
     expect(await hidden.json()).toMatchObject({ code: "CONTENT_HIDDEN" });
   }
+});
+
+for (const [problemId, path] of [
+  ["P-DEMO", "/p/%50-DEMO/hypotheses.json"],
+  ["p.legacy", "/p/p.legacy/hypotheses.json"],
+  ["P-DEMO.legacy", "/p/P-DEMO.legacy/hypotheses/H-1.json"],
+  ["P-DEMO.md", "/p/P-DEMO.md/hypotheses.json"],
+  ["p:legacy", "/%70/p%3Alegacy/hypotheses.json"],
+] as const) {
+  test(`the accepted ${path} spelling rechecks its complete decoded problem scope`, async () => {
+    const f = fixture("H-1", problemId);
+    const before = await f.get(path);
+    expect(before.status).toBe(200);
+    expect(await before.text()).toContain("Published work product");
+    const etag = before.headers.get("etag");
+    if (etag === null) throw new Error("The visible hypothesis has no validator.");
+    expect((await f.get(path, { headers: { "if-none-match": etag } })).status).toBe(304);
+    for (const [state, status, code] of [
+      [
+        { success: true, results: [{ problem_hidden: 1, claim_hidden: 0 }] },
+        403,
+        "CONTENT_HIDDEN",
+      ],
+      [
+        { success: false, results: [{ problem_hidden: 0, claim_hidden: 0 }] },
+        503,
+        "INTERNAL_ERROR",
+      ],
+    ] as const) {
+      f.moderation(state);
+      for (const method of ["GET", "HEAD"]) {
+        const response = await f.get(path, { method, headers: { "if-none-match": etag } });
+        expect(response.status).toBe(status);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(response.headers.get("etag")).toBeNull();
+        const body = await response.text();
+        expect(body).not.toContain("Published work product");
+        expect(body).not.toContain("Distinct route");
+        if (method === "HEAD") expect(body).toBe("");
+        else expect(JSON.parse(body)).toMatchObject({ code, status });
+      }
+    }
+    expect(f.moderationTargets()).toEqual(Array.from({ length: 6 }, () => [problemId, null]));
+  });
+}
+
+test("rejected encoded scopes and redirects perform no scientific or moderation reads", async () => {
+  const f = fixture();
+  for (const [path, status] of [
+    ["/p/P-DEMO%2Fchild/hypotheses.json", 400],
+    ["/p/P-DEMO%252Fchild/hypotheses.json", 400],
+    ["/p/P-DEMO%ZZ/hypotheses.json", 400],
+    ["/p%2FP-DEMO/hypotheses.json", 404],
+    ["/%70/%50-DEMO/hypotheses", 308],
+  ] as const) {
+    const response = await f.get(path);
+    expect(response.status).toBe(status);
+    expect(await response.text()).not.toContain("Published work product");
+  }
+  expect(f.reads()).toBe(0);
+  expect(f.moderationTargets()).toEqual([]);
 });

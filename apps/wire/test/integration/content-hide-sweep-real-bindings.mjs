@@ -789,21 +789,33 @@ await runLocalWorkerJourney(
       [sharpener, watcher],
       "sharpen-statement",
     );
-    const checkRecordedReads = async (scope, canary, visible, label, readers) => {
+    const checkRecordedReads = async (
+      scope,
+      canary,
+      visible,
+      label,
+      readers,
+      legacyProblemHidden = false,
+    ) => {
       const references = [...recordedReads].filter(
         ([, item]) => item.scope === scope && item.canary === canary,
       );
       assert.ok(references.length > 0, "the hidden-read check has a proven positive reference");
       for (const [path, item] of references) {
         // The formulation reader omits a hidden problem at its SQL boundary.
-        // Exact claim reads instead return the explicit content-control refusal.
+        // A problem-ID control also removes exact claim heads at their SQL
+        // boundary; other claim controls reach the explicit visibility refusal.
         const pathname = new URL(path, origin).pathname;
         const formulation =
           pathname === `/p/${scope}.md` ||
           (pathname.startsWith(`/p/${scope}/statements/`) &&
             /^[1-9][0-9]*\.md$/.test(pathname.slice(`/p/${scope}/statements/`.length)));
-        const hiddenStatus = formulation ? 404 : 403;
-        const hiddenCode = formulation ? "PROBLEM_NOT_FOUND" : "CONTENT_HIDDEN";
+        const hiddenStatus = formulation || legacyProblemHidden ? 404 : 403;
+        const hiddenCode = formulation
+          ? "PROBLEM_NOT_FOUND"
+          : legacyProblemHidden
+            ? "CLAIM_NOT_FOUND"
+            : "CONTENT_HIDDEN";
         for (const reader of [undefined, ...readers]) {
           const response = await raw(path, reader);
           assert.equal(
@@ -1127,10 +1139,14 @@ await runLocalWorkerJourney(
       "legacy problem target hidden",
       true,
     );
-    await checkRecordedReads(problem, CLAIM_CANARY, false, "legacy problem target hidden", [
-      author,
-      claimWatcher,
-    ]);
+    await checkRecordedReads(
+      problem,
+      CLAIM_CANARY,
+      false,
+      "legacy problem target hidden",
+      [author, claimWatcher],
+      true,
+    );
     await legacyProblemControl("visible");
     await sweep(titleFaces, TITLE_CANARY, true, "legacy problem target restored");
     await sweep(claimFaces, CLAIM_CANARY, true, "legacy problem target restored");

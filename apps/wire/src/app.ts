@@ -4,7 +4,9 @@ import {
   isTrustedAgoraOrigin,
   isTrustedStoaOrigin,
   LateProducerDegradedFaceSchema,
+  ProblemIdSchema,
   PUBLIC_RESOURCE_REGISTRY,
+  PublicLedgerProblemIdSchema,
   PublicMovesQuerySchema,
   type ReadinessStatus,
   RouteRecoveryActionSchema,
@@ -1179,24 +1181,43 @@ export function isPublicResourceFace(pathname: string): boolean {
 function hiddenFaceTarget(
   pathname: string,
 ): { readonly problemId: string; readonly claimId?: string } | undefined {
-  // Event tails, feeds and waits enforce a problem hide inside their own
-  // snapshot SQL (ledger/event-tail-read.ts), so the agent polling path keeps
-  // its single read.
-  if (/^\/p\/[^/]+\/(?:events|feed)(?:$|\.)/.test(pathname)) return undefined;
-  // Authenticated per-problem reads follow the problem-level hide too
-  // (asimposiumorg-gyue): a hidden problem's title and move text stay withheld.
-  const authenticated = /^\/v1\/(?:problems|p)\/(P-[A-Z0-9][A-Z0-9-]{1,30})(?=$|[./])/.exec(
-    pathname,
-  );
-  if (authenticated?.[1] !== undefined) return { problemId: authenticated[1] };
-  const match =
-    /^\/p\/(P-[A-Z0-9][A-Z0-9-]{1,30})(?=$|[./])(?:\.[a-z]+)?(?:\/claims\/(C-[0-9]+)(?=$|[.@]))?/.exec(
-      pathname,
-    );
-  if (match?.[1] === undefined) return undefined;
-  return match[2] === undefined
-    ? { problemId: match[1] }
-    : { problemId: match[1], claimId: match[2] };
+  // Match Hono's decoded segments without turning an encoded slash into a
+  // new route boundary. Invalid scopes remain the owning router's refusal.
+  let segments: string[];
+  try {
+    const rawSegments = pathname.split("/");
+    if (rawSegments.shift() !== "") return undefined;
+    segments = rawSegments.map((segment) => decodeURIComponent(segment));
+  } catch {
+    return undefined;
+  }
+  if (segments.some((segment) => segment.includes("/"))) return undefined;
+  const publicFace = segments[0] === "p";
+  const problemSlot = publicFace
+    ? 1
+    : segments[0] === "v1" && (segments[1] === "problems" || segments[1] === "p")
+      ? 2
+      : undefined;
+  if (problemSlot === undefined) return undefined;
+  const segment = segments[problemSlot];
+  if (segment === undefined) return undefined;
+  // Only a terminal public problem face carries its format on the ID slot.
+  // A dotted legacy ID before /hypotheses, /claims, etc. stays intact.
+  const problemId =
+    publicFace && segments.length === 2 ? segment.replace(/\.(?:md|json|html)$/, "") : segment;
+  if (
+    !PublicLedgerProblemIdSchema.safeParse(problemId).success &&
+    !ProblemIdSchema.safeParse(problemId).success
+  )
+    return undefined;
+  // Authenticated per-problem reads also withhold a hidden scope's content.
+  if (!publicFace) return { problemId };
+  const tail = segments.slice(2).join("/");
+  // Event tails and feeds enforce the same control in their snapshot SQL,
+  // retaining the polling path's single read, including encoded spellings.
+  if (/^(?:events|feed)(?:$|\.)/.test(tail)) return undefined;
+  const claim = /^claims\/(C-[0-9]+)(?=$|[.@])/.exec(tail);
+  return claim?.[1] === undefined ? { problemId } : { problemId, claimId: claim[1] };
 }
 
 async function faceIsHidden(
