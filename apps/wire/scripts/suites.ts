@@ -84,9 +84,9 @@ type Suite = ImplementedSuite | PendingSuite;
 const SUITES: Record<string, Suite> = {
   unit: {
     status: "implemented",
-    dirs: ["test/unit", "test/split"],
+    dirs: ["test/unit", "test/split", "src/krater"],
     covers:
-      "the Worker fetch handler, binding probes, response envelopes, the Drizzle/D1 client seam, and the pure S-3 split-policy/service contract",
+      "the Worker fetch handler, binding probes, response envelopes, the Drizzle/D1 client seam, colocated Krater ledger and Worker tests, and the S-3 split-policy/service contract",
   },
   contract: {
     status: "implemented",

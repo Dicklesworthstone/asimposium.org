@@ -401,7 +401,7 @@ describe("S2 local harness boundary", () => {
     expect(await response.json()).toEqual({ status: "ready", run_id: HARNESS_RUN_ID });
   });
 
-  test("a timed-out pre-commit plant needs a correlated Worker acceptance observation", async () => {
+  test("a pre-commit probe streams its correlated acceptance observation", async () => {
     const env = harnessEnv({
       capability: "enabled",
       token: HARNESS_CAPABILITY,
@@ -426,17 +426,43 @@ describe("S2 local harness boundary", () => {
       env,
       context(),
     );
-    expect(aborted.status).toBe(499);
+    const accepted = {
+      request_id: observationId,
+      accepted_before_commit: true,
+      transaction_entered: false,
+    };
+    expect(aborted.status).toBe(202);
+    expect(aborted.headers.get("content-type")).toBe("application/x-ndjson");
+    expect(aborted.headers.get("cache-control")).toBe("no-store");
+    expect(await aborted.text()).toBe(`${JSON.stringify(accepted)}\n`);
     const observation = await worker.fetch(
       harnessRequest(`/__s2/abort-observation?request_id=${encodeURIComponent(observationId)}`),
       env,
       context(),
     );
     expect(observation.status).toBe(200);
-    expect(await observation.json()).toEqual({
-      request_id: observationId,
-      accepted_before_commit: true,
-      transaction_entered: false,
+    expect(await observation.json()).toEqual(accepted);
+  });
+
+  test("a request already aborted before commit receives the typed refusal", async () => {
+    const response = await worker.fetch(
+      harnessRequest("/__s2/write", HARNESS_CAPABILITY, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+        signal: AbortSignal.abort(),
+      }),
+      harnessEnv({ capability: "enabled", token: HARNESS_CAPABILITY, runId: HARNESS_RUN_ID }),
+      context(),
+    );
+    expect(response.status).toBe(499);
+    expect(response.headers.get("content-type")).toBe("application/problem+json; charset=utf-8");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({
+      status: 499,
+      code: "KRATER_REQUEST_ABORTED",
+      rule: "K-S2-IDEMPOTENCY",
+      schema: "krater.v0.read",
     });
   });
 
@@ -741,7 +767,9 @@ describe("S2 local harness boundary", () => {
     const runner = readFileSync(join(REPOSITORY_ROOT, "scripts", "e2e-s2-krater.sh"), "utf8");
     expect(runner).toContain('readonly S2_BIND_IP="127.0.0.1"');
     expect(runner).toContain('token="$(random_hex 32)" || return 1'); // ubs:ignore — shell-source assertion proves fresh randomness; it contains no token value.
-    expect(runner).toContain(`env "\${S2_WRANGLER}" dev apps/wire/src/krater/worker.ts`);
+    expect(runner).toContain(
+      'env "WRANGLER_LOG_PATH=${log}" "${S2_WRANGLER}" dev apps/wire/src/krater/worker.ts',
+    );
     expect(runner).toContain(`--ip "\${S2_BIND_IP}"`);
     expect(runner).toContain(`--var "S2_HARNESS_TOKEN:\${token}"`);
   });
