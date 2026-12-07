@@ -504,15 +504,17 @@ async function scriptedAgentLoop(
   let cursor = options.skipPack || options.movePath === "late-pack" ? undefined : await readPack();
   const draft = await workshop();
   if (options.movePath === "late-pack") cursor = await readPack();
+  if (options.movePath === "omitted-cursor") cursor = undefined;
+  if (options.movePath === "wrong-cursor") cursor = (cursor ?? 0) + 1;
   const { workshop_id, version } = earlierDraft ?? draft;
-  const promotePayload = options.movePath === "inline"
-    ? { workshop_id, ...publication }
-    : {
-        workshop_id,
-        expected_workshop_version: options.movePath === "wrong-revision" ? version + 1 : version,
-        client_context_cursor: options.movePath === "omitted-cursor" ? undefined
-          : options.movePath === "wrong-cursor" ? (cursor ?? 0) + 1 : cursor,
-      };
+  const promotePayload =
+    options.movePath === "inline"
+      ? { workshop_id, ...publication }
+      : {
+          workshop_id,
+          expected_workshop_version: options.movePath === "wrong-revision" ? version + 1 : version,
+          client_context_cursor: cursor,
+        };
   const firstPromote = await fetch(`${base}/v1/sessions/${session_id}/promote`, {
     method: "POST",
     headers: auth,
@@ -549,16 +551,25 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     { offer: "other-move" },
     { offer: "no-formulation" },
   ] as const)("an unwitnessed move cannot earn staging completion (%j)", async (control) => {
-    const server = await startLoopbackStagingServer("offer" in control ? { offer: control.offer } : {});
+    const server = await startLoopbackStagingServer(
+      "offer" in control ? { offer: control.offer } : {},
+    );
     try {
       const minted = server.mint(1);
       const outcome = await runStagingCohort({
         targetOrigin: server.origin,
         allowLoopback: true,
-        entries: parseJoinUrlsFile(minted.joinUrl, { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID }),
+        entries: parseJoinUrlsFile(minted.joinUrl, {
+          problemId: PROBLEM_ID,
+          sponsorId: SPONSOR_ID,
+        }),
         approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
         runner: ({ joinUrl }) =>
-          scriptedAgentLoop(joinUrl, PROBLEM_ID, "movePath" in control ? { movePath: control.movePath } : {}),
+          scriptedAgentLoop(
+            joinUrl,
+            PROBLEM_ID,
+            "movePath" in control ? { movePath: control.movePath } : {},
+          ),
       });
       expect(outcome.attempts[0]?.reached).toContain("promoted_public");
       expect(outcome.attempts[0]?.reached).toContain("closed");

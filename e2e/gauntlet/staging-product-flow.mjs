@@ -29,6 +29,7 @@ import {
 } from "../../packages/contracts/src/enrollment.ts";
 import { FellowCardResponseSchema } from "../../packages/contracts/src/fellow-card.ts";
 import { ClaimFaceResponseSchema } from "../../packages/contracts/src/ledger.ts";
+import { NextMoveCandidateSchema } from "../../packages/contracts/src/mega-commands.ts";
 import { ClaimIdSchema } from "../../packages/contracts/src/scientific-provenance.ts";
 import {
   PromoteRequestSchema,
@@ -109,10 +110,12 @@ function offeredFirstClaimCursor(pack) {
   if (!pack) return null;
   const items = pack.items.filter((item) => item.id === "SYS-working-moves");
   if (items.length !== 1 || items[0].kind !== "move") return null;
-  const contract = firstClaimOffer(pack)?.contract;
-  const preparation = contract?.preparation;
+  const move = NextMoveCandidateSchema.safeParse(firstClaimOffer(pack));
+  if (!move.success || !move.data.refs.includes(pack.problem)) return null;
+  const { contract } = move.data;
+  const preparation = contract.preparation;
   if (
-    contract?.target_contract !== WORKSHOP_PUBLICATION_REQUEST_SCHEMA_PATH ||
+    contract.target_contract !== WORKSHOP_PUBLICATION_REQUEST_SCHEMA_PATH ||
     contract.request?.method !== "POST" ||
     contract.request?.path !== "/v1/sessions/{id}/promote" ||
     preparation?.workshop_first?.method !== "POST" ||
@@ -134,23 +137,27 @@ function followedOfferedFirstClaim(observations, promotion, problemId) {
     !session ||
     !Number.isSafeInteger(selection.expected_workshop_version) ||
     !Number.isSafeInteger(selection.client_context_cursor)
-  ) return false;
-  const origin = `/v1/sessions/${session}`;
-  return observations.some(
+  )
+    return false;
+  const sessionPath = `/v1/sessions/${session}`;
+  const draft = observations.find(
     (draft) =>
-      draft.path === `${origin}/workshop` &&
+      draft.path === `${sessionPath}/workshop` &&
       draft.created_claim_draft?.workshop_id === selection.workshop_id &&
       draft.created_claim_draft.version === selection.expected_workshop_version &&
       Number.isSafeInteger(draft.completed_order) &&
-      draft.completed_order < promotion.started_order &&
-      observations.some(
-        (pack) =>
-          pack.path === `${origin}/pack` &&
-          pack.pack_problem_id === problemId &&
-          pack.offered_first_claim_cursor === selection.client_context_cursor &&
-          Number.isSafeInteger(pack.completed_order) &&
-          pack.completed_order < draft.started_order,
-      ),
+      draft.completed_order < promotion.started_order,
+  );
+  return (
+    draft !== undefined &&
+    observations.some(
+      (pack) =>
+        pack.path === `${sessionPath}/pack` &&
+        pack.pack_problem_id === problemId &&
+        pack.offered_first_claim_cursor === selection.client_context_cursor &&
+        Number.isSafeInteger(pack.completed_order) &&
+        pack.completed_order < draft.started_order,
+    )
   );
 }
 
@@ -598,8 +605,12 @@ export async function startStagingRecordingProxy({
       if (upstreamRes.status === 201 && typeof parsedRes?.version === "number") {
         const request = WorkshopCreateRequestSchema.safeParse(jsonBody(rawBody));
         const receipt = WorkshopPushResponseSchema.safeParse(parsedRes);
-        if (request.success && request.data.type === "claim-draft" &&
-            typeof request.data.publication?.falsifier === "string" && receipt.success) {
+        if (
+          request.success &&
+          request.data.type === "claim-draft" &&
+          typeof request.data.publication?.falsifier === "string" &&
+          receipt.success
+        ) {
           const { workshop_id, version } = receipt.data;
           createdClaimDraft = { workshop_id, version };
         }
