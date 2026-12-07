@@ -39,7 +39,8 @@ function publicClaimFace(
     seq = 2,
     falsifier = "Exhibit an integer n with 2n mod 2 != 0.",
     kind = "conjecture",
-  } = {},
+    statement,
+  }: { version?: number; seq?: number; falsifier?: string; kind?: string; statement?: string } = {},
 ) {
   return {
     ...claimFaceFixture,
@@ -59,6 +60,7 @@ function publicClaimFace(
           fellow,
           session,
           falsifier,
+          statement,
         }),
       },
     ],
@@ -81,6 +83,8 @@ async function startLoopbackStagingServer(
       | "wrong-cursor"
       | "wrong-etag"
       | "omitted-content"
+      | "missing-statement"
+      | "blank-statement"
       | "not-modified";
     alternativeOffer?:
       | "first"
@@ -254,6 +258,12 @@ async function startLoopbackStagingServer(
         options.closedOffer && CLOSED_CLAIMS.find(({ claim_id }) => claim_id === publicClaim[1]);
       if (closed) {
         const corrupt = closed === CLOSED_CLAIMS[1] ? options.closedResponse : undefined;
+        const statement =
+          corrupt === "missing-statement"
+            ? undefined
+            : corrupt === "blank-statement"
+              ? " "
+              : "The square of 2 is divisible by four.";
         const face = publicClaimFace(
           PROBLEM_ID,
           closed.claim_id,
@@ -262,6 +272,7 @@ async function startLoopbackStagingServer(
           {
             version: corrupt === "wrong-version" ? 2 : closed.version,
             seq: STATEMENT_PUBLICATION_SEQ,
+            ...(statement === undefined ? {} : { statement }),
           },
         );
         const body = JSON.stringify({
@@ -806,6 +817,8 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     { closedReads: "all", closedResponse: "wrong-cursor", followed: false },
     { closedReads: "all", closedResponse: "wrong-etag", followed: false },
     { closedReads: "all", closedResponse: "omitted-content", followed: false },
+    { closedReads: "all", closedResponse: "missing-statement", followed: false },
+    { closedReads: "all", closedResponse: "blank-statement", followed: false },
     { closedReads: "all", closedResponse: "not-modified", followed: false },
   ] as const)("replacement claims need every offered closed route (%j)", async (control) => {
     const server = await startLoopbackStagingServer({ closedOffer: "valid", ...control });

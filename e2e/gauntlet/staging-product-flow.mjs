@@ -296,7 +296,10 @@ function exactClosedRouteDelivery(response, bytes, path, parsedBody) {
   )
     return null;
   try {
-    return claimFaceDetail(face) ? { path, disposition } : null;
+    const detail = claimFaceDetail(face);
+    return typeof detail?.statement === "string" && detail.statement.trim()
+      ? { path, disposition }
+      : null;
   } catch {
     return null;
   }
