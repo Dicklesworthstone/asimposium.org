@@ -1,6 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import type { ProblemExportEvent } from "./export.ts";
 import type { KraterCheckpoint } from "./krater.ts";
+import { checkedD1Rows } from "./public-content.ts";
 
 const PAGE = 200;
 export interface BackupSnapshotCut {
@@ -140,9 +141,9 @@ export async function readBackupSnapshot(
       WHERE e.problem_id = ? AND e.seq > ? AND e.seq <= ? ORDER BY e.seq LIMIT ?`)
       .bind(problemId, after, cut.cursor, limit)
       .all<EventRow>();
-    if (!Array.isArray(page.results) || page.results.length !== limit)
-      throw new Error("BACKUP_EVENT_PREFIX_INCOMPLETE");
-    for (const row of page.results) {
+    const eventRows = checkedD1Rows(page, "BACKUP_EVENT_PREFIX_INCOMPLETE");
+    if (eventRows.length !== limit) throw new Error("BACKUP_EVENT_PREFIX_INCOMPLETE");
+    for (const row of eventRows) {
       const { payloadJson, contentSha256, redactedAt, sidecarProblem, sidecarSeq, ...event } = row;
       if (
         row.seq !== after + 1 ||
@@ -183,9 +184,9 @@ export async function readBackupSnapshot(
       ORDER BY c.checkpoint_seq LIMIT ?`)
       .bind(problemId, after, cut.cursor, PAGE)
       .all<KraterCheckpoint>();
-    if (!Array.isArray(page.results) || page.results.length > PAGE)
-      throw new Error("BACKUP_CHECKPOINT_PAGE_INVALID");
-    for (const pin of page.results) {
+    const checkpointRows = checkedD1Rows(page, "BACKUP_CHECKPOINT_PAGE_INVALID");
+    if (checkpointRows.length > PAGE) throw new Error("BACKUP_CHECKPOINT_PAGE_INVALID");
+    for (const pin of checkpointRows) {
       if (
         !Number.isSafeInteger(pin.checkpointSeq) ||
         pin.checkpointSeq <= after ||

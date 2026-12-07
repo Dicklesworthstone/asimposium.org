@@ -5,6 +5,7 @@ import { createApp } from "../../src/app.ts";
 import { CommentaryService } from "../../src/commentary/service.ts";
 import { readHonorsDagContexts } from "../../src/discovery/honors-context.ts";
 import { readReviewAdmissions } from "../../src/discovery/review-queue-admissions.ts";
+import { readEmailOutboxHealth } from "../../src/email/transactional-email.ts";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import type { Env } from "../../src/env.ts";
 import {
@@ -15,14 +16,37 @@ import {
   publicRoomStreamHead,
   registerWorkshopRoom,
 } from "../../src/herald/outbox.ts";
+import { deliverDispositionChanges } from "../../src/inbox/disposition-change.ts";
+import { deliverInboxEvents } from "../../src/inbox/event-delivery.ts";
+import {
+  currentSponsorFollowRows,
+  listSponsorFollowRows,
+} from "../../src/inbox/sponsor-follows.ts";
 import { notifyProblemFollowersOfStatementRevision } from "../../src/inbox/store.ts";
+import { type BackupBucket, backupProblemsPage } from "../../src/krater/backup.ts";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
+import { captureDatabaseSql } from "../../src/krater/database-backup.ts";
+import { doctorProblemIdentifiers } from "../../src/krater/doctor.ts";
+import { readProblemLog } from "../../src/krater/projection-replay.ts";
+import { readDeletionJournalRecords } from "../../src/krater/retention.ts";
 import {
   countWithheldExportPayloads,
   type PublicExportDatabase,
   PublicExportUnavailableError,
   readPublicExportCut,
 } from "../../src/ledger/event-export-snapshot.ts";
+import { readPublicEventFeed } from "../../src/ledger/event-feed-read.ts";
+import {
+  type EventTailDatabase,
+  EventTailReadError,
+  readPublicEventTail,
+} from "../../src/ledger/event-tail-read.ts";
+import {
+  readPublishedProblemFormulation,
+  readPublishedProblemFormulations,
+} from "../../src/ledger/problem-formulation-read.ts";
+import { readPublishedProblemResolution } from "../../src/ledger/problem-resolution-read.ts";
+import { findStaleRoutes } from "../../src/ledger/stale-route.ts";
 import {
   operatorScreeningAppeals,
   sponsorScreeningCases,
@@ -33,6 +57,7 @@ import {
 } from "../../src/moderation/integrity-read.ts";
 import { sponsorPostures } from "../../src/moderation/posture.ts";
 import { hiddenTargets, listModerationLog, listOperatorAudit } from "../../src/moderation/store.ts";
+import { markDormantProblems } from "../../src/problems/dormancy.ts";
 import { listExternalExpertReviews } from "../../src/problems/external-expert-reviews.ts";
 import { readPublicProblemRoster } from "../../src/problems/public-roster.ts";
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
@@ -445,5 +470,71 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
     await expect(store.fellowsBySponsor("SP-1", now)).rejects.toThrow();
     await expect(store.sponsorFellowCapAudit("SP-1")).rejects.toThrow();
     await expect(store.listRebinds("SP-1", now)).rejects.toThrow();
+  });
+
+  test("Wave 33: backup, retention journal, doctor, replay, polling, stale-route, inbox, email, dormancy, and herald retry fail closed", async () => {
+    const badDb = failedAllDb();
+    const dummyBucket: BackupBucket = { put: async () => undefined };
+
+    await expect(readDeletionJournalRecords(badDb)).rejects.toThrow("DELETION_JOURNAL_UNAVAILABLE");
+    await expect(backupProblemsPage(badDb, dummyBucket, "2026-12-07")).rejects.toThrow(
+      "BACKUP_PROBLEMS_UNAVAILABLE",
+    );
+    await expect(captureDatabaseSql(badDb)).rejects.toThrow("DATABASE_BACKUP_SCHEMA_UNAVAILABLE");
+    await expect(doctorProblemIdentifiers(badDb)).rejects.toThrow("DOCTOR_AUDIT_UNAVAILABLE");
+    await expect(readProblemLog(badDb, "P-1")).rejects.toThrow("PROJECTION_LOG_UNAVAILABLE");
+
+    const tailDb = badDb as unknown as EventTailDatabase;
+    await expect(readPublicEventTail(tailDb, "P-1", { since: 0, limit: 10 })).rejects.toThrow(
+      EventTailReadError,
+    );
+    await expect(readPublicEventFeed(tailDb, "P-1")).rejects.toThrow(EventTailReadError);
+
+    await expect(
+      findStaleRoutes(badDb, "P-1", [{ kind: "claim", ref: "C-1", claimId: "C-1" }]),
+    ).rejects.toThrow("D1 read failed");
+    await expect(readPublishedProblemFormulation(badDb, "P-1", 1)).rejects.toThrow(
+      "D1 read failed",
+    );
+    await expect(
+      readPublishedProblemFormulations(badDb, [{ problem_id: "P-1", through: 1 }]),
+    ).rejects.toThrow("D1 read failed");
+    await expect(readPublishedProblemResolution(badDb, "P-1", 1)).rejects.toThrow("D1 read failed");
+
+    await expect(deliverInboxEvents(badDb)).rejects.toThrow("D1 read failed");
+    await expect(deliverDispositionChanges(badDb)).rejects.toThrow("D1 read failed");
+    await expect(listSponsorFollowRows(badDb, "SP-1")).rejects.toThrow("D1 read failed");
+    await expect(currentSponsorFollowRows(badDb, "SP-1", ["P-1"])).rejects.toThrow(
+      "D1 read failed",
+    );
+    await expect(readEmailOutboxHealth(badDb)).rejects.toThrow("D1 read failed");
+    await expect(markDormantProblems(badDb, { now: 1_800_000_000_000 })).rejects.toThrow(
+      "D1 read failed",
+    );
+
+    // Herald retry backoff write returning { success: false } must throw instead of
+    // claiming report.retry++ succeeded.
+    const heraldRetryFailDb: HeraldDatabase = {
+      prepare: (sql) => ({
+        bind: () => ({
+          all: async <T>() => {
+            if (sql.includes("SELECT problem_id")) {
+              return {
+                success: true,
+                results: [{ problem_id: "P-1", generation: 1, attempts: 0 }] as unknown as T[],
+              };
+            }
+            return { success: false, results: [] as T[] };
+          },
+        }),
+      }),
+    };
+    const failingNs: HeraldNamespace = {
+      idFromName: (name) => name,
+      get: () => ({ fetch: async () => new Response(null, { status: 503 }) }),
+    };
+    await expect(
+      deliverHeraldRooms(heraldRetryFailDb, failingNs, () => 1_700_000_000_000),
+    ).rejects.toThrow("HERALD_DELIVERY_UNAVAILABLE");
   });
 });

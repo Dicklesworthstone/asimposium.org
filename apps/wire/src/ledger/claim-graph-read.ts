@@ -1,5 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
 import type { ClaimDependencySnapshot } from "./claim-dependency-snapshot.ts";
 import {
   computeDependencyCeilings,
@@ -308,12 +308,12 @@ export async function readClaimGraph(
     cursor < 0
   )
     throw new Error("An exact problem and public cursor are required.");
-  const rows = (
+  const rows = checkedD1Rows(
     await db
       .prepare(CLAIM_GRAPH_ROOTS_SQL)
       .bind(JSON.stringify({ problem, cursor }))
-      .all<GraphRootRow>()
-  ).results;
+      .all<GraphRootRow>(),
+  );
   if (
     !Array.isArray(rows) ||
     rows.length > CLAIM_GRAPH_ROOT_LIMIT + 1 ||

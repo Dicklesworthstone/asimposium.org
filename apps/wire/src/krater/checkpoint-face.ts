@@ -14,6 +14,7 @@ import {
 import { type Context, Hono } from "hono";
 import type { Env } from "../env";
 import { checkpointVerifyKeys } from "./checkpoint-signing.ts";
+import { checkedD1Rows } from "./public-content.ts";
 
 const PAGE = 500;
 const PROBLEM = /^P-[A-Z0-9][A-Z0-9-]{1,40}$/;
@@ -79,10 +80,11 @@ export async function readCheckpointSignatures(
       signature: string;
       signed_at: string;
     }>();
-  let page = (rows.results ?? []).slice(0, PAGE);
+  const sigRows = checkedD1Rows(rows, "CHECKPOINT_SIGNATURES_UNAVAILABLE");
+  let page = sigRows.slice(0, PAGE);
   // The public cursor is a checkpoint sequence, not (sequence,key). Never
   // split a rotated checkpoint's signatures across that cursor boundary.
-  const overflow = rows.results?.[PAGE];
+  const overflow = sigRows[PAGE];
   if (overflow && page.at(-1)?.checkpoint_seq === overflow.checkpoint_seq) {
     page = page.filter((row) => row.checkpoint_seq !== overflow.checkpoint_seq);
     if (page.length === 0) throw new Error("CHECKPOINT_SIGNATURE_PAGE_OVERFLOW");

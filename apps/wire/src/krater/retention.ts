@@ -29,6 +29,7 @@ import {
 } from "./content-control-retention.ts";
 import { parseProblemExport } from "./export.ts";
 import { canonicalJson, sha256Hex } from "./krater.ts";
+import { checkedD1Rows } from "./public-content.ts";
 import {
   ALLOWED_SCRATCH_PATTERNS,
   FORBIDDEN_RESTORE_TARGET_PATTERNS,
@@ -685,7 +686,7 @@ export async function readDeletionJournalRecords(
     .prepare("SELECT seq, record_json, control_digest FROM deletion_journal ORDER BY seq")
     .all<{ seq: number; record_json: string; control_digest: string }>();
   const records: RetentionControlRecord[] = [];
-  for (const row of rows.results ?? []) {
+  for (const row of checkedD1Rows(rows, "DELETION_JOURNAL_UNAVAILABLE")) {
     const verified = await verifyRetentionControlRecord(JSON.parse(row.record_json));
     if (!verified.valid || verified.record.controlDigest !== row.control_digest) {
       throw new RetentionError(

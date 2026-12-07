@@ -159,7 +159,10 @@ export async function deliverHeraldRooms(
       const retryAt =
         failedAt +
         Math.min(HERALD_DELIVERY_LIMITS.maxBackoffMs, 1000 * 2 ** Math.min(row.attempts, 6));
-      await db.prepare(HERALD_RETRY_SQL).bind(retryAt, row.problem_id, row.generation).all();
+      checkedD1Rows(
+        await db.prepare(HERALD_RETRY_SQL).bind(retryAt, row.problem_id, row.generation).all(),
+        "HERALD_DELIVERY_UNAVAILABLE",
+      );
       report.retry++;
     }
   }
@@ -331,10 +334,13 @@ export async function deliverWorkshopRooms(
       const retryAt =
         failedAt +
         Math.min(HERALD_DELIVERY_LIMITS.maxBackoffMs, 1000 * 2 ** Math.min(row.attempts, 6));
-      await db
-        .prepare(HERALD_WORKSHOP_RETRY_SQL)
-        .bind(retryAt, row.fellow_id, row.problem_id, row.generation)
-        .all();
+      checkedD1Rows(
+        await db
+          .prepare(HERALD_WORKSHOP_RETRY_SQL)
+          .bind(retryAt, row.fellow_id, row.problem_id, row.generation)
+          .all(),
+        "HERALD_WORKSHOP_DELIVERY_UNAVAILABLE",
+      );
       report.retry++;
     }
   }

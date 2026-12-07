@@ -17,6 +17,7 @@
 import type { StaleRouteEntry } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope";
+import { checkedD1Rows } from "../krater/public-content";
 
 type Db = D1Database;
 
@@ -173,7 +174,7 @@ export async function findStaleRoutes(
     .bind(JSON.stringify({ problem: problemId, references: unique }))
     .all<{ ref: string; closure_json: string }>();
   // The JSON is assembled by this query, not supplied by a ledger author.
-  return rows.results.map((row) => ({ ref: row.ref, ...JSON.parse(row.closure_json) }));
+  return checkedD1Rows(rows).map((row) => ({ ref: row.ref, ...JSON.parse(row.closure_json) }));
 }
 
 /** The preflight read and the policy screen observe different snapshots.

@@ -198,6 +198,7 @@ import {
 } from "../krater/krater";
 import { KRATER_OUTBOX_NUDGE_DEADLINE_MS, requestKraterOutbox } from "../krater/outbox-do";
 import {
+  checkedD1Rows,
   eventContentHiddenSql,
   PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL,
 } from "../krater/public-content";
@@ -1782,7 +1783,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       )
       .bind(fellowId)
       .all<{ session_id: string }>();
-    return (rows.results ?? []).map((row) => row.session_id);
+    return checkedD1Rows(rows).map((row) => row.session_id);
   }
 
   /** The 0037 trigger aborts the batch with this message at commit time. */
@@ -3541,7 +3542,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             }>();
 
           const renewedLeases = Array.from(
-            new Set([...(activeObjectLeases.results ?? []).map((r) => r.object_ref)]),
+            new Set([...checkedD1Rows(activeObjectLeases).map((r) => r.object_ref)]),
           ).sort();
 
           const responsePayload = SessionHeartbeatResponseSchema.parse({
@@ -3811,7 +3812,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             )
             .bind(auth.binding.fellowId)
             .all<{ session_id: string }>();
-          const openIds = (openElsewhere.results ?? []).map((row) => row.session_id);
+          const openIds = checkedD1Rows(openElsewhere).map((row) => row.session_id);
           if (openIds.length >= 2) throw new SessionCapReachedError(openIds);
           const now = new Date();
           const sessionId = mintId("S");
@@ -7176,7 +7177,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         )
         .bind(problemId, ...resolvedDeps)
         .all<{ id: string }>();
-      const known = new Set((found.results ?? []).map((row) => row.id));
+      const known = new Set(checkedD1Rows(found).map((row) => row.id));
       const missing = resolvedDeps.filter((dep) => !known.has(dep));
       if (missing.length > 0) {
         return validatedProblem({
@@ -8272,7 +8273,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         )
         .bind(session.problem_id, ...resolvedDeps)
         .all<{ id: string }>();
-      const known = new Set((found.results ?? []).map((row) => row.id));
+      const known = new Set(checkedD1Rows(found).map((row) => row.id));
       const missing = resolvedDeps.filter((dep) => !known.has(dep));
       if (missing.length > 0) {
         return validatedProblem({
@@ -14760,7 +14761,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     // Preserve the dedicated endpoint's renewal behavior only for the same
     // session's sole exclusive reservation. A different session cannot take
     // over a lease, and legacy overlaps cannot be resolved by renewal.
-    const held = activeLeases.results.length === 1 ? activeLeases.results[0] : undefined;
+    const activeLeaseRows = checkedD1Rows(activeLeases);
+    const held = activeLeaseRows.length === 1 ? activeLeaseRows[0] : undefined;
     const renewal =
       held?.fellow_id === auth.binding.fellowId &&
       held.sponsor_id === auth.binding.sponsorId &&
@@ -17843,7 +17845,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         status: string;
       }>();
 
-    const activeRows = activeLeases.results ?? [];
+    const activeRows = checkedD1Rows(activeLeases);
     if (activeRows.length > 0) {
       const alreadyHeldByCaller = activeRows.find((r) => r.fellow_id === auth.binding.fellowId);
       if (alreadyHeldByCaller) {
@@ -18164,7 +18166,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         challenged_at: string | null;
       }>();
 
-    const leases: LeaseItem[] = (rows.results ?? []).map((r) => ({
+    const leases: LeaseItem[] = checkedD1Rows(rows).map((r) => ({
       lease_id: r.lease_id,
       session_id: r.session_id,
       problem_id: r.problem_id,
@@ -20572,7 +20574,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           state: string;
           ledger_intent_json: string | null;
         }>();
-      const rows = objects.results ?? [];
+      const rows = checkedD1Rows(objects);
       let hasMore = rows.length > SPONSOR_WORKSHOP_PAGE_LIMIT;
       const pageRows = hasMore ? rows.slice(0, SPONSOR_WORKSHOP_PAGE_LIMIT) : rows;
       if (selection !== undefined && pageRows.length !== 1) return sponsorWorkshopNotFound();

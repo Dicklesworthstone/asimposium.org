@@ -9,6 +9,7 @@ import { type BackupSnapshotLimits, readBackupSnapshot } from "./backup-snapshot
 import { checkpointVerifyKeys, verifyCheckpointSignature } from "./checkpoint-signing.ts";
 import { serializeProblemExport, verifyProblemExportSegment } from "./export.ts";
 import { checkpointDigest, genesisChainDigest } from "./krater.ts";
+import { checkedD1Rows } from "./public-content.ts";
 
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -159,7 +160,7 @@ export async function backupProblemSegment(input: {
     .all<{ seq: number; chainDigest: string; bytes: number | null }>();
   let bytes = 0;
   let cut: { cursor: number; chainDigest: string } | null = null;
-  for (const row of rows.results) {
+  for (const row of checkedD1Rows(rows, "BACKUP_CONTENT_UNAVAILABLE")) {
     if (row.bytes === null || !Number.isSafeInteger(row.bytes) || row.bytes < 0)
       throw new Error("BACKUP_CONTENT_UNAVAILABLE");
     if (bytes + row.bytes > limits.maxPayloadBytes) break;

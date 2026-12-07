@@ -1,6 +1,6 @@
 import type { ScreeningPublicationNotice } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import {
   type ClaimRelationKindName,
@@ -292,7 +292,7 @@ export async function readClaimRelations(
     .prepare(CLAIM_RELATIONS_READ_SQL)
     .bind(JSON.stringify({ problem: problemId, cursor, relationSeq: options.relationSeq ?? null }))
     .all<RelationRow>();
-  const rows = result.results;
+  const rows = checkedD1Rows(result);
   if (
     !Array.isArray(rows) ||
     rows.length > CLAIM_RELATION_READ_LIMIT + 1 ||

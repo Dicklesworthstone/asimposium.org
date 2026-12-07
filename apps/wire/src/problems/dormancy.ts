@@ -7,6 +7,7 @@ import {
   sha256Hex,
   writeLedgerEvent,
 } from "../krater/krater.ts";
+import { checkedD1Rows } from "../krater/public-content.ts";
 
 export const PROBLEM_DORMANCY_QUIET_DAYS = 45;
 export const PROBLEM_DORMANCY_QUIET_MS = PROBLEM_DORMANCY_QUIET_DAYS * 86_400_000;
@@ -49,14 +50,15 @@ export async function markDormantProblems(
     ORDER BY last_material_at, id LIMIT ?`)
     .bind(cutoff, limit + 1)
     .all<QuietProblem>();
+  const candidateRows = checkedD1Rows(candidates);
   const result = {
     examined: 0,
     dormant: 0,
     raced: 0,
     failed: 0,
-    hasMore: candidates.results.length > limit,
+    hasMore: candidateRows.length > limit,
   };
-  for (const problem of candidates.results.slice(0, limit)) {
+  for (const problem of candidateRows.slice(0, limit)) {
     result.examined++;
     try {
       const payload = ProblemDormancyEventSchema.parse({

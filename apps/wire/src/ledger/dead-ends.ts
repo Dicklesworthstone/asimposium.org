@@ -16,7 +16,11 @@ import { directiveDisclosureCompleteSql } from "../directives/disclosure-store.t
 import { validatedProblem } from "../http/envelope";
 import { claimContentDigest } from "../krater/claim-version";
 import type { KraterAtomicSettlement } from "../krater/krater";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import { SESSIONS_SCHEMA_URL } from "../sessions/refusal-schema.ts";
 import { normalizeClaimStatement, sha256Hex } from "../split/policy";
@@ -890,7 +894,7 @@ export async function prepareDeadEndTriggers(
   // hash-bound negative records, and remove predecessors superseded by the
   // prefix, so a later scientific transition is neither lost nor delivered
   // to a route this same checkpoint already replaced.
-  const activeCandidates = new Map(candidates.results.map((row) => [row.dead_end_id, row]));
+  const activeCandidates = new Map(checkedD1Rows(candidates).map((row) => [row.dead_end_id, row]));
   let previousSequence = preceding[0] === undefined ? sequence - 1 : preceding[0].sequence - 1;
   for (const previous of preceding) {
     if (previous.sequence <= previousSequence || previous.sequence >= sequence)
@@ -945,7 +949,7 @@ export async function prepareDeadEndTriggers(
       claimId,
       version: Number.MAX_SAFE_INTEGER,
     }).all<ScientificRow>();
-    const rows = [...result.results];
+    const rows = [...checkedD1Rows(result)];
     let head = rows
       .filter((row) => row.object_id === claimId && row.type.startsWith("claim."))
       .at(-1);
@@ -1095,7 +1099,7 @@ export async function loadFiredDeadEndTriggers(
     .bind(problemId, through ?? null, MAX_DEAD_ENDS_PER_PAGE)
     .all<FiredDeadEndTrigger>();
 
-  return (rows.results ?? [])
+  return checkedD1Rows(rows)
     .flatMap((row) => {
       const source = sourceById.get(row.dead_end_id);
       if (!source || source.retry_when?.kind !== row.trigger_kind) return [];

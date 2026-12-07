@@ -21,6 +21,7 @@ import {
 import { readCheckpointSignatures } from "./checkpoint-face.ts";
 import { checkpointVerifyKeys, verifyCheckpointSignature } from "./checkpoint-signing.ts";
 import { EXPORT_FORMAT, serializeProblemExport, verifyProblemExportChain } from "./export.ts";
+import { checkedD1Rows } from "./public-content.ts";
 
 /** The minimal bucket surface the backup writer needs. */
 export interface BackupBucket {
@@ -231,7 +232,8 @@ export async function backupProblemsPage(
     )
     .bind(options.after ?? "", limit + 1)
     .all<{ id: string; title: string | null }>();
-  const page = (rows.results ?? []).slice(0, limit);
+  const allRows = checkedD1Rows(rows, "BACKUP_PROBLEMS_UNAVAILABLE");
+  const page = allRows.slice(0, limit);
   const written: BackupProblemResult[] = [];
   let resumeAfter = options.after ?? null;
   for (const problem of page) {
@@ -265,6 +267,6 @@ export async function backupProblemsPage(
     ok: true,
     written,
     datePrefix,
-    next: (rows.results ?? []).length > limit ? (page.at(-1)?.id ?? null) : null,
+    next: allRows.length > limit ? (page.at(-1)?.id ?? null) : null,
   };
 }

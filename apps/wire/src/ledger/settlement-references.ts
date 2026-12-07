@@ -1,5 +1,5 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import {
   checkedScientificPayload,
   type ScientificContentIdentity,
@@ -93,8 +93,9 @@ export async function findSettlementReference(
       payload_json: string;
       claim_statement: string | null;
     }>();
-  if (rows.results.length !== 1) return null;
-  const row = rows.results[0];
+  const found = checkedD1Rows(rows);
+  if (found.length !== 1) return null;
+  const row = found[0];
   if (row === undefined) return null;
   try {
     const payload = await checkedScientificPayload(row);

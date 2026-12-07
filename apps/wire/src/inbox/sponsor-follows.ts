@@ -5,7 +5,7 @@ import {
   type SponsorFollowRequest,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
 
 export const SPONSOR_FOLLOW_PUBLIC_SQL = `p.status <> 'private-draft'
   AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
@@ -173,7 +173,7 @@ export async function listSponsorFollowRows(db: D1Database, sponsor: string, aft
     .prepare(SPONSOR_FOLLOW_LIST_SQL)
     .bind(sponsor, after, SPONSOR_FOLLOW_PAGE_SIZE + 1)
     .all<SponsorFollowRow>();
-  return rows.results;
+  return checkedD1Rows(rows);
 }
 
 /** Recheck current preference and public visibility after activity reads, so
@@ -193,5 +193,5 @@ export async function currentSponsorFollowRows(
     ORDER BY f.problem_id ASC`)
     .bind(sponsor, JSON.stringify(problems))
     .all<SponsorFollowRow>();
-  return rows.results;
+  return checkedD1Rows(rows);
 }

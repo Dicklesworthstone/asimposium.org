@@ -26,6 +26,7 @@ import { constantTimeEqual } from "../auth/canonical.ts";
 import type { Env } from "../env.ts";
 import { bodyLooksSecretShaped } from "../krater/cas.ts";
 import { sha256Hex } from "../krater/krater.ts";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import { scanTextForCredentials } from "../screening/credential-scan.ts";
 
 export const TRANSACTIONAL_EMAIL_PROVIDER = "resend" as const;
@@ -837,16 +838,18 @@ export async function drainTransactionalEmailOutbox(
       .run();
   }
 
-  const { results } = await db
-    .prepare(
-      `SELECT id, idempotency_key, sponsor_id, email_class, recipient_hash, subject, text_body, html_body, action_url, list_unsubscribe_url, attempts, max_attempts
+  const results = checkedD1Rows(
+    await db
+      .prepare(
+        `SELECT id, idempotency_key, sponsor_id, email_class, recipient_hash, subject, text_body, html_body, action_url, list_unsubscribe_url, attempts, max_attempts
        FROM transactional_email_outbox
        WHERE state = 'pending' AND next_retry_at <= ?
        ORDER BY (last_error_code IS 'DELIVERY_IN_FLIGHT') DESC, id ASC
        LIMIT ?`,
-    )
-    .bind(nowIso, limit)
-    .all<OutboxRow>();
+      )
+      .bind(nowIso, limit)
+      .all<OutboxRow>(),
+  );
 
   let delivered = 0;
   let retried = 0;
@@ -1156,9 +1159,11 @@ export interface EmailOutboxHealth {
 
 /** Visible console/operator outbox health snapshot (never leaks recipient emails or bodies). */
 export async function readEmailOutboxHealth(db: D1Database): Promise<EmailOutboxHealth> {
-  const { results } = await db
-    .prepare(`SELECT state, COUNT(*) AS cnt FROM transactional_email_outbox GROUP BY state`)
-    .all<{ state: string; cnt: number }>();
+  const results = checkedD1Rows(
+    await db
+      .prepare(`SELECT state, COUNT(*) AS cnt FROM transactional_email_outbox GROUP BY state`)
+      .all<{ state: string; cnt: number }>(),
+  );
   const counts = new Map(results.map((r) => [r.state, Number(r.cnt)]));
   const pending = counts.get("pending") ?? 0;
   const delivered = counts.get("delivered") ?? 0;

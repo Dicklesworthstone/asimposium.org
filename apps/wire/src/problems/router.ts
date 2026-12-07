@@ -666,7 +666,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
         }
       >();
 
-    const briefs = rows.results.map((r) => ({
+    const briefs = checkedD1Rows(rows).map((r) => ({
       id: r.id,
       sponsor_id: r.sponsor_id,
       version: r.version,
@@ -724,7 +724,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
         created_at: string;
         updated_at: string;
       }>();
-    const problems = (rows.results ?? []).map((row) => ({
+    const problems = checkedD1Rows(rows).map((row) => ({
       ...row,
       unlisted: row.unlisted === 1,
     }));

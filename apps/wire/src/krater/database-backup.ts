@@ -13,6 +13,7 @@ import {
   checkpointVerifyKeys,
 } from "./checkpoint-signing.ts";
 import { canonicalJson, sha256Hex } from "./krater.ts";
+import { checkedD1Rows } from "./public-content.ts";
 import { KraterRestoreRefusedError, validateScratchTarget } from "./restore.ts";
 import {
   applyDeletionJournal,
@@ -157,8 +158,14 @@ function rowsQuery(table: Table, columns: Column[], budget: number | null): stri
 }
 
 export async function captureDatabaseSql(db: D1Database) {
-  const rawSchema = (await db.prepare(schemaQuery).all<SchemaRow>()).results;
-  const roster = (await db.prepare("PRAGMA table_list").all<Table>()).results;
+  const rawSchema = checkedD1Rows(
+    await db.prepare(schemaQuery).all<SchemaRow>(),
+    "DATABASE_BACKUP_SCHEMA_UNAVAILABLE",
+  );
+  const roster = checkedD1Rows(
+    await db.prepare("PRAGMA table_list").all<Table>(),
+    "DATABASE_BACKUP_SCHEMA_UNAVAILABLE",
+  );
   const tables = roster
     .filter(
       (t) =>

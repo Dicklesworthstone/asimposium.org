@@ -10,6 +10,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import { claimContentDigest } from "./claim-version.ts";
+import { checkedD1Rows } from "./public-content.ts";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MAX_STATEMENT_BYTES = 8_192;
@@ -888,7 +889,7 @@ async function firstRowMeasured<T>(
 ): Promise<T | null> {
   const result = await prepared.all<T>();
   recordD1Result(cost, result);
-  return result.results[0] ?? null;
+  return checkedD1Rows(result)[0] ?? null;
 }
 
 function settleCost(

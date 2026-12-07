@@ -1,6 +1,10 @@
 import type { DeadEndRetryWhen, RecordDeadEndRequest } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 
 /** Discovery reads the existing firing index; it never fires a trigger or
  * changes the negative result. Prose and projection reasons are not predicates. */
@@ -189,12 +193,12 @@ export async function readDeadEndRetries(
     .first<{ cursor: number }>();
   if (!head || !Number.isSafeInteger(head.cursor) || head.cursor < through)
     throw new Error("RETRY_SNAPSHOT_UNAVAILABLE");
-  const rows = (
+  const rows = checkedD1Rows(
     await db
       .prepare(scope === undefined ? RETRY_PAGE_SQL : RETRY_MEMBER_PAGE_SQL)
       .bind(problem, ...member, through, through, after?.seq ?? 0, after?.seq ?? 0, after?.id ?? "")
-      .all<RetryAdmission>()
-  ).results;
+      .all<RetryAdmission>(),
+  );
   if (!Array.isArray(rows) || rows.length > RETRY_PAGE_SIZE + 1)
     throw new Error("RETRY_ADMISSIONS_INVALID");
   const items: VerifiedDeadEndRetry[] = [];

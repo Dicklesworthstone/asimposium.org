@@ -22,6 +22,7 @@ import {
 } from "../enrollment/service.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { sha256Hex } from "../krater/krater.ts";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import { normHash } from "../split/policy.ts";
 import { problemBoundariesRequired, problemBoundaryFields } from "./boundaries.ts";
 
@@ -429,18 +430,17 @@ export async function listStatementProposals(
     .bind(problemId, sponsorId, sponsorId, sponsorId, sponsorId)
     .first();
   if (!allowed) return statementProposalAbsent();
-  const rows =
-    (
-      await db
-        .prepare(`SELECT r.proposal_id,r.base_statement_version,r.fellow_id,r.sponsor_id,
+  const rows = checkedD1Rows(
+    await db
+      .prepare(`SELECT r.proposal_id,r.base_statement_version,r.fellow_id,r.sponsor_id,
     r.session_id,r.model_self_declared,r.harness,r.created_at,r.accepted_statement_version
     FROM problem_statement_proposals r JOIN problems p ON p.id = r.problem_id
     WHERE r.problem_id = ? AND r.proposal_id > ? AND ${SPONSOR_LIVE}
       AND (p.sponsor_id = ? OR EXISTS(SELECT 1 FROM problem_stewards WHERE problem_id = p.id AND sponsor_id = ?))
     ORDER BY r.proposal_id LIMIT 17`)
-        .bind(problemId, after ?? "", sponsorId, sponsorId, sponsorId, sponsorId)
-        .all<ProposalRow>()
-    ).results ?? [];
+      .bind(problemId, after ?? "", sponsorId, sponsorId, sponsorId, sponsorId)
+      .all<ProposalRow>(),
+  );
   const hasMore = rows.length > 16,
     page = rows.slice(0, 16);
   return json(

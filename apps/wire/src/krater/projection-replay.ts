@@ -12,6 +12,7 @@ import { isObjectLevelEvent } from "../mega-commands/materiality.ts";
 import { normHash } from "../split/policy.ts";
 import { claimContentDigest } from "./claim-version.ts";
 import { eventChainMatches, type KraterEvent } from "./krater.ts";
+import { checkedD1Rows } from "./public-content.ts";
 
 /**
  * W2.6 (79n): rebuild ledger projection rows from the event log alone.
@@ -1167,7 +1168,7 @@ function toLogEvent(row: LogRow): LogEvent {
 
 export async function readProblemLog(db: D1Database, problemId: string): Promise<LogEvent[]> {
   const result = await db.prepare(LOG_SELECT).bind(problemId).all<LogRow>();
-  return result.results.map(toLogEvent);
+  return checkedD1Rows(result, "PROJECTION_LOG_UNAVAILABLE").map(toLogEvent);
 }
 
 /** A problem's log and every replayed table, read together. */

@@ -1,6 +1,6 @@
 import { AskQuestionRequestSchema, QuestionIdSchema } from "@asimposium/contracts/questions";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import {
   checkedScientificPayload,
   type ScientificContentIdentity,
@@ -144,8 +144,9 @@ export async function questionAnswerWitnesses(
       ORDER BY e.seq LIMIT 2`)
     .bind(problemId, questionId)
     .all<{ event_id: string; payload_sha256: string; payload_json: string }>();
-  if (rows.results.length !== 1) return null;
-  const row = rows.results[0];
+  const foundRows = checkedD1Rows(rows);
+  if (foundRows.length !== 1) return null;
+  const row = foundRows[0];
   if (!row) return null;
   try {
     const payload = await checkedScientificPayload(row);

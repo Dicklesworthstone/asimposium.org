@@ -82,7 +82,8 @@ async function readableDuplicate(
         ORDER BY e.id LIMIT ?`)
       .bind(fullHash, after, pageSize)
       .all<FormulationRow>();
-    for (const row of checkedD1Rows(candidates, "Duplicate statement check failed")) {
+    const candidateRows = checkedD1Rows(candidates, "Duplicate statement check failed");
+    for (const row of candidateRows) {
       const formulation = await verifyPublishedProblemFormulation(row.problem_id, row.seq, row);
       if (!formulation || `sha256:${await normHash(formulation.problem.statement)}` !== fullHash)
         continue;
@@ -100,8 +101,8 @@ async function readableDuplicate(
         .first<{ id: string }>();
       if (current) return current;
     }
-    if (candidates.results.length < pageSize) return null;
-    const last = candidates.results.at(-1);
+    if (candidateRows.length < pageSize) return null;
+    const last = candidateRows.at(-1);
     if (!last) return null;
     after = last.id;
   }

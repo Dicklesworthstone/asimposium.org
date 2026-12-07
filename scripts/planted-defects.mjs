@@ -449,8 +449,9 @@ export const PLANTS = [
     id: "formal-records-unwired",
     bead: "kw85",
     file: "apps/wire/src/sessions/router-core.ts",
-    find: '    const formalRecords =\n      profile === "formal"',
-    replace: '    const formalRecords =\n      (profile as string) === "PLANTED-never"',
+    find: '        profile === "formal"\n          ? readFormalRecordSection(',
+    replace:
+      '        (profile as string) === "PLANTED-never"\n          ? readFormalRecordSection(',
     command: LANE("packs"),
   },
   {
@@ -1705,8 +1706,8 @@ export const PLANTS = [
     bead: "gyue",
     file: "apps/wire/src/app.ts",
     // /v1/problems/:id and /v1/p/:id/* serve a hidden problem.
-    find: "  if (authenticated?.[1] !== undefined) return { problemId: authenticated[1] };",
-    replace: "",
+    find: "  if (!publicFace) return { problemId };",
+    replace: "  if (!publicFace) return undefined;",
     command: LANE("content-hide-sweep"),
   },
   {

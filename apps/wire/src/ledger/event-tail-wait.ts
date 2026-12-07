@@ -5,6 +5,7 @@ import {
 import {
   type EventTailDatabase,
   EventTailReadError,
+  eventTailRows,
   PROBLEM_NOT_HIDDEN_SQL,
   readPublicEventTail,
 } from "./event-tail-read.ts";
@@ -222,10 +223,11 @@ export async function readPublicEventTailWithWait(
         signal,
         readBudget,
       );
-      if (head.results.length === 0) return null;
-      const row = head.results[0];
+      const headRows = eventTailRows(head);
+      if (headRows.length === 0) return null;
+      const row = headRows[0];
       if (
-        head.results.length !== 1 ||
+        headRows.length !== 1 ||
         !row ||
         !Number.isSafeInteger(row.public_seq) ||
         row.public_seq < initial.page.page_end.through ||

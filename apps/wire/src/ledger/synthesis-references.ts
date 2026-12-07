@@ -1,6 +1,10 @@
 import type { SynthesisAnchor } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 import { SYNTHESIS_ANCHOR_EVENT_TYPES as ANCHOR_TYPES } from "./synthesis-events.ts";
 
 const MAX_ANCHORS = 1000;
@@ -108,7 +112,7 @@ export async function validateSynthesisAnchors(
           : anchor.target_kind,
     event_types: ANCHOR_TYPES[anchor.target_kind],
   }));
-  const selected = (
+  const selected = checkedD1Rows(
     await db
       .prepare(`SELECT CAST(a.key AS INTEGER) AS anchor_index,
     (SELECT e.id FROM events e WHERE e.problem_id = ? AND e.seq <= ?
@@ -122,8 +126,8 @@ export async function validateSynthesisAnchors(
       ORDER BY e.seq DESC LIMIT 1) AS event_id
     FROM json_each(?) a ORDER BY CAST(a.key AS INTEGER)`)
       .bind(problemId, coversThrough, JSON.stringify(requests))
-      .all<AnchorRow>()
-  ).results;
+      .all<AnchorRow>(),
+  );
   if (
     !Array.isArray(selected) ||
     selected.length !== anchors.length ||
@@ -138,7 +142,7 @@ export async function validateSynthesisAnchors(
   const rows =
     ids.length === 0
       ? []
-      : (
+      : checkedD1Rows(
           await db
             .prepare(`
     WITH admitted AS MATERIALIZED (
@@ -161,8 +165,8 @@ export async function validateSynthesisAnchors(
       AND b.source_bytes <= ${MAX_SOURCE_BYTES} AND b.total_bytes <= ${MAX_TOTAL_SOURCE_BYTES}
     ORDER BY b.seq`)
             .bind(JSON.stringify(ids), problemId, coversThrough)
-            .all<SourceRow>()
-        ).results;
+            .all<SourceRow>(),
+        );
   const available = new Map<string, SourceRow>();
   for (const row of rows) {
     if (

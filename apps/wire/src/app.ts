@@ -1215,7 +1215,7 @@ function hiddenFaceTarget(
   const tail = segments.slice(2).join("/");
   // Event tails and feeds enforce the same control in their snapshot SQL,
   // retaining the polling path's single read, including encoded spellings.
-  if (/^(?:events|feed)(?:$|\.)/.test(tail)) return undefined;
+  if (segments.length === 3 && /^(?:events|feed)(?:$|\.)/.test(tail)) return undefined;
   const claim = /^claims\/(C-[0-9]+)(?=$|[.@])/.exec(tail);
   return claim?.[1] === undefined ? { problemId } : { problemId, claimId: claim[1] };
 }

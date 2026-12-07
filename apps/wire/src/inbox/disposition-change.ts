@@ -1,7 +1,7 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { directiveDisclosureCompleteSql } from "../directives/disclosure-store.ts";
 import { sha256Hex } from "../krater/krater.ts";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { DEPENDENCY_SOURCE_BYTES } from "../ledger/claim-dependency-closure.ts";
 import { displayClaimDisposition, reviewStateFromRecordedReviews } from "../ledger/dispositions";
 import {
@@ -245,7 +245,7 @@ function advanceTarget(
  * also advances past unrelated/unchanged candidates, without dropping a graph
  * branch at a recursion cap or revisiting a diamond once per incoming edge. */
 async function dependentPage(db: D1Database, job: Job, directClaim: string, limit: number) {
-  return db
+  const page = await db
     .prepare(`SELECT e.object_id AS claimId, e.object_version AS version,
       e.seq AS dependentSeq
     FROM events e JOIN problems p ON p.id = e.problem_id
@@ -266,6 +266,8 @@ async function dependentPage(db: D1Database, job: Job, directClaim: string, limi
     ORDER BY e.seq LIMIT ?`)
     .bind(job.problem_id, directClaim, job.dependent_after_seq, job.seq, job.seq, limit + 1)
     .all<DeliveryTarget>();
+  checkedD1Rows(page);
+  return page;
 }
 
 /** Recheck current visibility inside the notice transaction as well as in the
@@ -326,7 +328,7 @@ export async function deliverDispositionChanges(
     pending: 0,
   };
   let dependentBudget = DISPOSITION_CHANGE_DEPENDENT_LIMIT;
-  for (const job of jobs.results) {
+  for (const job of checkedD1Rows(jobs)) {
     result.examined++;
     const startedAt = Date.now();
     const log = (state: string, extra: Record<string, unknown> = {}) =>
@@ -492,14 +494,13 @@ export async function deliverDispositionChanges(
           : standingChanged
             ? `${claimLabel} on ${job.problem_id} changed scientific standing at ledger sequence ${job.seq} (${job.type}). Its displayed disposition is ${current.disposition}; review state ${prior?.review_state ?? "unavailable"} → ${current.review_state}; stale ${prior?.stale ?? false} → ${current.stale}; directive disclosure ${prior?.directive_disclosure ?? "unavailable"} → ${current.directive_disclosure}. Read the claim and the source record before relying on its standing.`
             : `A sponsor disclosure for ${claimLabel} on ${job.problem_id} was ${job.disclosure_decision === "withdraw" ? "withdrawn" : "updated"} at ledger sequence ${job.seq}. Its current computed disposition is ${to}. Read the claim and this disclosure revision before relying on its standing.`;
-        const hasMore = recipients.results.length > DISPOSITION_CHANGE_RECIPIENT_LIMIT;
+        const recipientRows = checkedD1Rows(recipients);
+        const hasMore = recipientRows.length > DISPOSITION_CHANGE_RECIPIENT_LIMIT;
         const statements = await Promise.all(
-          recipients.results
-            .slice(0, DISPOSITION_CHANGE_RECIPIENT_LIMIT)
-            .map(async ({ fellow_id }) =>
-              db
-                .prepare(
-                  `INSERT INTO fellow_inbox_notices (
+          recipientRows.slice(0, DISPOSITION_CHANGE_RECIPIENT_LIMIT).map(async ({ fellow_id }) =>
+            db
+              .prepare(
+                `INSERT INTO fellow_inbox_notices (
                  id, fellow_id, problem_id, notice_type, seq, title, detail,
                  impact_kind, caused_by_event_id, target_id, acknowledged_at, expires_at, created_at
                )
@@ -516,29 +517,29 @@ export async function deliverDispositionChanges(
                    WHERE n.fellow_id = ? AND n.problem_id = ? AND n.notice_type = 'disposition_change'
                      AND n.caused_by_event_id = ? AND n.target_id = ?)
                ON CONFLICT (id) DO NOTHING`,
-                )
-                .bind(
-                  await noticeId(job.event_id, claimId, fellow_id),
-                  fellow_id,
-                  job.problem_id,
-                  fellow_id,
-                  title,
-                  detail,
-                  job.event_id,
-                  claimId,
-                  now,
-                  job.event_id,
-                  fellow_id,
-                  job.problem_id,
-                  claimId,
-                  afterState.currentVersion,
-                  job.seq,
-                  fellow_id,
-                  job.problem_id,
-                  job.event_id,
-                  claimId,
-                ),
-            ),
+              )
+              .bind(
+                await noticeId(job.event_id, claimId, fellow_id),
+                fellow_id,
+                job.problem_id,
+                fellow_id,
+                title,
+                detail,
+                job.event_id,
+                claimId,
+                now,
+                job.event_id,
+                fellow_id,
+                job.problem_id,
+                claimId,
+                afterState.currentVersion,
+                job.seq,
+                fellow_id,
+                job.problem_id,
+                job.event_id,
+                claimId,
+              ),
+          ),
         );
         const progress = hasMore ? [] : [advanceTarget(db, job, target, now, standingChanged)];
         // A new private instruction can invalidate coverage without changing

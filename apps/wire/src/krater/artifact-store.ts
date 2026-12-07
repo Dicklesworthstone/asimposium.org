@@ -17,6 +17,7 @@ import {
   artifactStagingKey,
   presignArtifactPut,
 } from "./artifact-presign.ts";
+import { checkedD1Rows } from "./public-content.ts";
 
 export type ArtifactFailure =
   | "NOT_FOUND"
@@ -633,14 +634,15 @@ export async function readArtifactResumableProgress(db: D1Database, row: Artifac
     .bind(row.upload_id)
     .first();
   if (!mode) return undefined;
-  const parts = (
+  const parts = checkedD1Rows(
     await db
       .prepare(
         "SELECT part_number, size_bytes, sha256 FROM artifact_upload_parts WHERE upload_id = ? AND acknowledged_at IS NOT NULL ORDER BY part_number",
       )
       .bind(row.upload_id)
-      .all<ArtifactUploadedPart>()
-  ).results;
+      .all<ArtifactUploadedPart>(),
+    "ARTIFACT_PARTS_UNAVAILABLE",
+  );
   const total = Math.ceil(row.size_bytes / ARTIFACT_PART_SIZE_BYTES);
   for (const part of parts)
     if (part.size_bytes !== partSize(row, part.part_number)) return fail("UNAVAILABLE");

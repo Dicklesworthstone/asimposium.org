@@ -1,5 +1,6 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import type { ReviewQueueScience } from "../discovery/review-queue-read.ts";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import type { RetryAdmission } from "./dead-end-retries.ts";
 import type { ScientificRow } from "./scientific-disposition.ts";
 
@@ -55,11 +56,11 @@ export async function verifyRetryClaimTransition(
     budget.bytes > RETRY_SCIENCE_MAX_BYTES
   )
     return "unavailable";
-  const rows = (
+  const rows = checkedD1Rows(
     await science
       .prepare(db, row.problem_id, through, 1, { claimId: claim, version: Number.MAX_SAFE_INTEGER })
-      .all<ScientificRow>()
-  ).results;
+      .all<ScientificRow>(),
+  );
   if (
     !Array.isArray(rows) ||
     rows.length !== budget.events ||

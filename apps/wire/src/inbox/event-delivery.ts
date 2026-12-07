@@ -2,7 +2,11 @@ import { EvidenceRequestSchema } from "@asimposium/contracts";
 import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
 import { AskQuestionRequestSchema, QuestionIdSchema } from "@asimposium/contracts/questions";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 import { loadPublicHypothesisItem } from "../ledger/hypotheses-service.ts";
 import { loadHypothesisEvidenceItem } from "../ledger/hypothesis-evidence-read.ts";
 import type { ScientificContentIdentity } from "../ledger/scientific-checks.ts";
@@ -461,15 +465,16 @@ export async function deliverInboxEvents(
     WHERE q.state = 'pending' ORDER BY q.updated_at, q.id LIMIT ?`)
     .bind(MAX_SOURCE_BYTES, INBOX_DELIVERY_JOB_LIMIT)
     .all<DeliveryJob>();
+  const jobRows = checkedD1Rows(jobs);
   const result: InboxDeliveryResult = {
-    examined: jobs.results.length,
+    examined: jobRows.length,
     notices: 0,
     completed: 0,
     suppressed: 0,
     quarantined: 0,
     failed: 0,
   };
-  for (const job of jobs.results) {
+  for (const job of jobRows) {
     const jobStartedAt = Date.now();
     try {
       if (
@@ -590,10 +595,11 @@ export async function deliverInboxEvents(
               INBOX_DELIVERY_RECIPIENT_LIMIT + 1,
             )
             .all<{ fellow_id: string }>();
-      let recipients = candidates.results
+      const candidateRows = checkedD1Rows(candidates);
+      let recipients = candidateRows
         .slice(0, INBOX_DELIVERY_RECIPIENT_LIMIT)
         .map((row) => row.fellow_id);
-      let hasMore = candidates.results.length > INBOX_DELIVERY_RECIPIENT_LIMIT;
+      let hasMore = candidateRows.length > INBOX_DELIVERY_RECIPIENT_LIMIT;
       let deliveryTemplate = template;
       if (template.questionRecipients) {
         const witnesses: DeliveryWitness[] = [];

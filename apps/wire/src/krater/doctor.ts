@@ -17,6 +17,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 
 import type { ClaimProjection, KraterEvent } from "./krater.ts";
 import { eventChainMatches, KRATER_CHAIN_VERSION, replayClaimProjections } from "./krater.ts";
+import { checkedD1Rows } from "./public-content.ts";
 
 /**
  * The doctor is a whole-problem, dry-run comparison. Refuse a larger request
@@ -133,13 +134,12 @@ export async function doctorProblemIdentifiers(
     )
     .bind(MAX_PROBLEM_ID_AUDIT_FINDINGS + 1)
     .all<{ id: string }>();
-  const invalidProblemIds = (rows.results ?? [])
-    .slice(0, MAX_PROBLEM_ID_AUDIT_FINDINGS)
-    .map((row) => row.id);
+  const foundRows = checkedD1Rows(rows, "DOCTOR_AUDIT_UNAVAILABLE");
+  const invalidProblemIds = foundRows.slice(0, MAX_PROBLEM_ID_AUDIT_FINDINGS).map((row) => row.id);
   return {
     sound: invalidProblemIds.length === 0,
     invalidProblemIds,
-    truncated: (rows.results?.length ?? 0) > MAX_PROBLEM_ID_AUDIT_FINDINGS,
+    truncated: foundRows.length > MAX_PROBLEM_ID_AUDIT_FINDINGS,
   };
 }
 

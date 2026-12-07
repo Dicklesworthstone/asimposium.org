@@ -5,7 +5,7 @@ import {
   type ScreeningPublicationNotice,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import {
   type CitationContentRow,
@@ -102,9 +102,10 @@ export async function readPublishedProblemFormulation(
 ): Promise<PublishedProblemFormulation | undefined> {
   if (!Number.isSafeInteger(through) || through < 0) return undefined;
   const result = await db.prepare(FORMULATION_SQL).bind(through, problemId).all<FormulationRow>();
-  capture?.(FORMULATION_SQL, [through, problemId], result.results);
-  const row = result.results[0];
-  if (result.results.length !== 1 || row === undefined) {
+  const rows = checkedD1Rows(result);
+  capture?.(FORMULATION_SQL, [through, problemId], rows);
+  const row = rows[0];
+  if (rows.length !== 1 || row === undefined) {
     return undefined;
   }
   return verifyPublishedProblemFormulation(problemId, through, row);
@@ -138,11 +139,12 @@ export async function readPublishedProblemFormulations(
     .prepare(FORMULATION_PAGE_SQL)
     .bind(JSON.stringify(targets))
     .all<FormulationRow>();
-  if (result.results.length > targets.length)
+  const rows = checkedD1Rows(result);
+  if (rows.length > targets.length)
     throw new Error("Problem formulation page returned too many sources.");
   const seen = new Set<string>();
   const rowsToVerify: { readonly row: FormulationRow; readonly through: number }[] = [];
-  for (const row of result.results) {
+  for (const row of rows) {
     const through = throughByProblem.get(row.problem_id);
     if (through === undefined || seen.has(row.problem_id))
       throw new Error("Problem formulation page returned a foreign or duplicate source.");

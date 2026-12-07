@@ -23,6 +23,7 @@ import {
   writeLedgerEvent,
 } from "../krater/krater";
 import {
+  checkedD1Rows,
   eventContentHiddenSql,
   PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL,
 } from "../krater/public-content";
@@ -879,16 +880,15 @@ export async function applyPublicProblemGovernance(
   // so a concurrent draft-path change aborts the publish (ism6).
   let stewardsAsRead: string | null = null;
   if (publishing) {
-    const stewardRows =
-      (
-        await db
-          .prepare(
-            `SELECT sponsor_id, is_founding, created_at FROM problem_stewards
+    const stewardRows = checkedD1Rows(
+      await db
+        .prepare(
+          `SELECT sponsor_id, is_founding, created_at FROM problem_stewards
               WHERE problem_id = ? ORDER BY sponsor_id`,
-          )
-          .bind(problem.id)
-          .all<{ sponsor_id: string; is_founding: number; created_at: string }>()
-      ).results ?? [];
+        )
+        .bind(problem.id)
+        .all<{ sponsor_id: string; is_founding: number; created_at: string }>(),
+    );
     stewardsAsRead =
       stewardRows.length === 0
         ? null

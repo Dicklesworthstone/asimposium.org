@@ -23,6 +23,16 @@ import {
   type PublicEventEnvelope,
 } from "../../../../packages/contracts/src/event-tail-model.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+
+export function eventTailRows<T>(
+  result: { readonly success?: boolean; readonly results?: T[] } | null | undefined,
+): T[] {
+  if (!result || result.success === false || !Array.isArray(result.results)) {
+    throw new EventTailReadError("EVENT_TAIL_UNAVAILABLE");
+  }
+  return result.results;
+}
+
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 
 /** Structural read-only subset implemented by the real D1 binding. */
@@ -352,12 +362,13 @@ export async function readPublicEventTail(
     .prepare(EVENT_TAIL_SELECT)
     .bind(query.through ?? null, problemId, query.since, query.limit + 1)
     .all<TailRow>();
+  const resultRows = eventTailRows(result);
   capture?.(
     EVENT_TAIL_SELECT,
     [query.through ?? null, problemId, query.since, query.limit + 1],
-    result.results,
+    resultRows,
   );
-  const first = result.results[0];
+  const first = resultRows[0];
   if (first === undefined) return null;
   if (
     first.problem_id !== problemId ||

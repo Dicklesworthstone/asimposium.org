@@ -5,7 +5,7 @@ import {
   SynthesisItemSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import {
   type CitationContentRow,
@@ -72,9 +72,10 @@ export async function readPublishedProblemResolution(
     .prepare(RESOLUTION_SQL)
     .bind(through, problemId, through)
     .all<ResolutionRow>();
-  const row = result.results[0];
+  const rows = checkedD1Rows(result);
+  const row = rows[0];
   if (
-    result.results.length !== 1 ||
+    rows.length !== 1 ||
     row === undefined ||
     row.id === null ||
     row.seq > through ||
@@ -193,14 +194,15 @@ export async function readPublishedProblemResolution(
   // A composed public page may perform further awaited reads. Retain this
   // exact two-source guard so its final transaction can recheck the closing
   // synthesis even when that publication is outside the page's event window.
-  capture?.(resolutionWitnessSql, resolutionWitnessBindings, current.results);
-  if (current.results.length !== 1 || current.results[0]?.available !== 1) return undefined;
+  const currentRows = checkedD1Rows(current);
+  capture?.(resolutionWitnessSql, resolutionWitnessBindings, currentRows);
+  if (currentRows.length !== 1 || currentRows[0]?.available !== 1) return undefined;
   try {
     // The copied conclusion retains the notice belonging to its exact closing
     // work, not the result claim, formulation or resolution event. Recheck it
     // with both source witnesses so a changed or malformed receipt cannot
     // strip the qualification while the conclusion is being hydrated.
-    const currentNotice = publicationScreeningNotice(current.results[0].screening_provenance);
+    const currentNotice = publicationScreeningNotice(currentRows[0].screening_provenance);
     if (JSON.stringify(currentNotice) !== JSON.stringify(item.synthesis.screening_notice))
       return undefined;
   } catch {
