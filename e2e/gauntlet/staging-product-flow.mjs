@@ -29,7 +29,6 @@ import {
 } from "../../packages/contracts/src/enrollment.ts";
 import { FellowCardResponseSchema } from "../../packages/contracts/src/fellow-card.ts";
 import { ClaimFaceResponseSchema } from "../../packages/contracts/src/ledger.ts";
-import { NextMoveCandidateSchema } from "../../packages/contracts/src/mega-commands.ts";
 import { ClaimIdSchema } from "../../packages/contracts/src/scientific-provenance.ts";
 import {
   PromoteRequestSchema,
@@ -112,11 +111,9 @@ function jsonBody(bytes) {
 
 function offeredFirstClaim(pack) {
   if (!pack || !Number.isSafeInteger(pack.cursor)) return null;
-  const items = pack.items.filter((item) => item.id === "SYS-working-moves");
-  if (items.length !== 1 || items[0].kind !== "move") return null;
-  const move = NextMoveCandidateSchema.safeParse(firstClaimOffer(pack));
-  if (!move.success || !move.data.refs.includes(pack.problem)) return null;
-  const { contract } = move.data;
+  const offer = firstClaimOffer(pack);
+  if (!offer) return null;
+  const { contract } = offer.candidate;
   const preparation = contract.preparation;
   // Current working packs bind actionable paths to their owning session.
   // Retained observations may contain the earlier template form; neither

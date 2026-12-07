@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { NextMoveCandidateSchema } from "../../packages/contracts/src/mega-commands.ts";
 import {
   PublicStatementVersionSchema,
   statementVersionPath,
@@ -46,21 +47,33 @@ export const REFERENCE_AGENT_MODES = [
 ];
 
 const USER_AGENT = "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
+const workingMoveCandidates = NextMoveCandidateSchema.array();
 
 export function firstClaimOffer(pack) {
-  if (!Array.isArray(pack?.items)) return undefined;
-  const item = pack.items.find(
-    (candidate) =>
-      candidate?.id === "SYS-working-moves" &&
-      candidate.scope === "system" &&
-      candidate.untrusted === false,
-  );
+  if (!Number.isSafeInteger(pack?.cursor) || !Array.isArray(pack.items)) return undefined;
+  const [item, duplicate] = pack.items.filter((candidate) => candidate?.id === "SYS-working-moves");
+  if (
+    !item ||
+    duplicate ||
+    item.kind !== "move" ||
+    item.scope !== "system" ||
+    item.untrusted !== false
+  )
+    return undefined;
+  let offer;
   try {
-    const move = JSON.parse(item?.body ?? "{}").primary_move;
-    return move?.move === "state-claim" ? move : undefined;
+    offer = JSON.parse(item.body);
   } catch {
     return undefined;
   }
+  if (offer?.captured_cursor !== pack.cursor) return undefined;
+  const { primary_move: primary, alternatives = [] } = offer;
+  if (!Array.isArray(alternatives) || alternatives.length > 2) return undefined;
+  const candidates = workingMoveCandidates.safeParse([primary, ...alternatives]);
+  if (!candidates.success) return undefined;
+  const [candidate, ambiguous] = candidates.data.filter((move) => move.move === "state-claim");
+  if (!candidate || ambiguous || !candidate.refs.includes(pack.problem)) return undefined;
+  return { candidate, rank: candidate === candidates.data[0] ? "primary" : "alternative" };
 }
 
 export function hasExactFirstClaimFormulation(pack, preparation, problemId, sessionId) {
@@ -242,6 +255,7 @@ export async function runReferenceAgent(
   let promoteUrl;
   let closeUrl;
   let typedPreparation;
+  let firstClaimOfferRank;
   if (mode === "no-pack" || mode === "late-pack") {
     // Deliberately incomplete control: use the documented promotion route,
     // without fabricating a pack response or making a pack request.
@@ -255,7 +269,9 @@ export async function runReferenceAgent(
     promoteUrl = served(packActions, "/promote");
     closeUrl = served(packActions, "/close") ?? served(sessionActions, "/close");
     if (mode === "complete-typed") {
-      const move = firstClaimOffer(pack.body);
+      const offer = firstClaimOffer(pack.body);
+      const move = offer?.candidate;
+      firstClaimOfferRank = offer?.rank;
       const promotionPath = move?.contract?.request?.path;
       typedPreparation = move?.contract?.preparation;
       if (
@@ -405,5 +421,9 @@ export async function runReferenceAgent(
       : "Promoted a bounded parity conjecture; an independent check of the range is next.",
   });
   if (closed.status !== 200 && closed.status !== 201) return { stage: "close", ok: false };
-  return { stage: "close", ok: true };
+  return {
+    stage: "close",
+    ok: true,
+    ...(firstClaimOfferRank === undefined ? {} : { first_claim_offer_rank: firstClaimOfferRank }),
+  };
 }

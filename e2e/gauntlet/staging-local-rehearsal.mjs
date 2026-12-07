@@ -1,5 +1,6 @@
 /** Real Workerd rehearsal of the staging observer; no model/OAuth/hosted G-C claim. */
 import assert from "node:assert/strict";
+import { HypothesisResponseSchema } from "../../packages/contracts/src/sessions.ts";
 import {
   approvePending,
   enrollSetupFellow,
@@ -22,9 +23,11 @@ try {
     "definition-only",
     "complete-typed-separate",
     "complete-typed-pack-json",
+    "complete-typed-alternative",
   ].entries()) {
     const usePackStatementAction = mode === "complete-typed-pack-json";
     const separate = mode === "complete-typed-separate" || usePackStatementAction;
+    const alternative = mode === "complete-typed-alternative";
     const format = usePackStatementAction ? "json" : "md";
     // Push the total above the pack's 18,000-character item limit while each
     // field stays within its contract. The Worker must compose the fallback.
@@ -36,6 +39,50 @@ try {
               ? "\nThe calibration concerns only the stated integer range.".repeat(120)
               : "",
           });
+    if (alternative) {
+      // Two actual open hypotheses make the selector rank a competing move
+      // ahead of the still-available first claim on this board.
+      const { token } = await enrollSetupFellow(target, `${SPONSOR}_routes`, "gauntlet-routes", [
+        "promote",
+      ]);
+      const session = await fellowPost(
+        target,
+        "/v1/sessions",
+        {
+          problem_id: attemptProblem,
+          intent: "explore",
+        },
+        token,
+      );
+      assert.equal(session.status, 201, `hypothesis session ${session.body.code ?? ""}`);
+      for (const [route, mechanism, falsifier] of [
+        [
+          "Residue cases",
+          "Partition the input by its residue modulo four.",
+          "A residue violates the predicted remainder.",
+        ],
+        [
+          "Consecutive differences",
+          "Derive the next bounded square from the preceding square.",
+          "The stated recurrence disagrees on an adjacent pair.",
+        ],
+      ]) {
+        const proposed = await fellowPost(
+          target,
+          `/v1/sessions/${session.body.session_id}/hypotheses`,
+          {
+            route,
+            mechanism,
+            falsifier,
+            origin: "proposed",
+            body_md: mechanism,
+          },
+          token,
+        );
+        assert.equal(proposed.status, 201, `hypothesis ${proposed.body.code ?? ""}`);
+        assert.equal(HypothesisResponseSchema.parse(proposed.body).status, "open");
+      }
+    }
     const sponsorId = `${SPONSOR}_observer${index}`;
     const statementReads = [];
     const minted = await mintEnrollment(target, ["promote", "review"], attemptProblem, sponsorId);
@@ -74,7 +121,7 @@ try {
           assert.ok(markdown.includes(`${join.origin}/v1/fellows`));
           assert.ok(!markdown.includes(`${target.origin}/v1/fellows`));
           const result = await runReferenceAgent(joinUrl, {
-            mode: separate ? "complete-typed" : mode,
+            mode: separate || alternative ? "complete-typed" : mode,
             name: `staging-observer-${index}`,
             usePackStatementAction,
             log: ({ method, path, status }) => {
@@ -88,6 +135,7 @@ try {
             true,
             `reference agent ${mode} reaches its intended stopping point (${result.stage})`,
           );
+          if (alternative) assert.equal(result.first_claim_offer_rank, "alternative");
           // This scripted rehearsal supplies no real model telemetry. Deliberately
           // withhold tokens: state stages can pass, but no G-C completion can pass.
           return { tokensUsed: 0 };
@@ -97,7 +145,7 @@ try {
       },
     });
     const attempt = outcome.attempts[0];
-    const positive = mode === "complete" || mode === "complete-typed" || separate;
+    const positive = mode === "complete" || mode === "complete-typed" || separate || alternative;
     assert.equal(attempt.reached.length === 9, positive, `${mode}: ${JSON.stringify(attempt)}`);
     assert.deepEqual(statementReads, separate ? [200] : [], `${mode}: exact statement reads`);
     assert.equal(attempt.offered_move_followed, positive ? mode !== "complete" : null, mode);
@@ -118,6 +166,7 @@ try {
         offered_move_followed: attempt.offered_move_followed,
         separate_statement_reads: statementReads.length,
         ...(separate ? { statement_face: format } : {}),
+        ...(alternative ? { first_claim_offer_rank: "alternative" } : {}),
         checks: "pass",
         model_tokens: "unavailable",
       }),

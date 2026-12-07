@@ -70,6 +70,15 @@ async function startLoopbackStagingServer(
     closeReceipt?: "wrong-session" | "malformed";
     packResponse?: "malformed" | "wrong-session" | "wrong-problem" | "other-profile" | "public";
     offer?: "absent" | "other-move" | "no-formulation";
+    alternativeOffer?:
+      | "first"
+      | "second"
+      | "ambiguous"
+      | "overlong"
+      | "foreign"
+      | "malformed"
+      | "wrong-cut"
+      | "untrusted";
     jsonStatementAction?: "advertised" | "missing" | "after-pack";
     offerPaths?: "bound" | "template" | "foreign-promotion" | "foreign-workshop";
     statementResponse?:
@@ -324,17 +333,31 @@ async function startLoopbackStagingServer(
       }
       const items = [];
       if (options.offer !== "absent") {
+        const primary = { ...move, move: "review" };
+        const another = { ...move, move: "formalize" };
+        const alternatives = {
+          first: [move],
+          second: [another, move],
+          ambiguous: [move, move],
+          overlong: [primary, another, move],
+          foreign: [{ ...move, refs: ["P-FOREIGN"] }],
+          malformed: [{ ...move, contract: null }],
+          "wrong-cut": [move],
+          untrusted: [move],
+        };
         items.push({
           kind: "move",
           id: "SYS-working-moves",
-          scope: "system",
-          untrusted: false,
+          scope: options.alternativeOffer === "untrusted" ? "ledger" : "system",
+          untrusted: options.alternativeOffer === "untrusted",
           tokens: 10,
           why_included: "First claim offer",
           neutralized: [],
           body: JSON.stringify({
-            captured_cursor: seq,
-            primary_move: options.offer === "other-move" ? { ...move, move: "review" } : move,
+            captured_cursor: options.alternativeOffer === "wrong-cut" ? seq + 1 : seq,
+            primary_move:
+              options.offer === "other-move" || options.alternativeOffer ? primary : move,
+            alternatives: options.alternativeOffer ? alternatives[options.alternativeOffer] : [],
           }),
         });
       }
@@ -685,6 +708,39 @@ async function scriptedAgentLoop(
 }
 
 describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
+  test.each([
+    { alternativeOffer: "first", followed: true },
+    { alternativeOffer: "second", followed: true },
+    { alternativeOffer: "ambiguous", followed: false },
+    { alternativeOffer: "overlong", followed: false },
+    { alternativeOffer: "foreign", followed: false },
+    { alternativeOffer: "malformed", followed: false },
+    { alternativeOffer: "wrong-cut", followed: false },
+    { alternativeOffer: "untrusted", followed: false },
+  ] as const)("credit a saved publication through an offered alternative (%j)", async (control) => {
+    const server = await startLoopbackStagingServer(control);
+    try {
+      const minted = server.mint(1);
+      const outcome = await runStagingCohort({
+        targetOrigin: server.origin,
+        allowLoopback: true,
+        entries: parseJoinUrlsFile(minted.joinUrl, {
+          problemId: PROBLEM_ID,
+          sponsorId: SPONSOR_ID,
+        }),
+        approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+        runner: ({ joinUrl }) => scriptedAgentLoop(joinUrl, PROBLEM_ID),
+      });
+      expect(outcome.attempts[0]?.reached).toContain("promoted_public");
+      expect(outcome.attempts[0]?.reached).toContain("closed");
+      expect(outcome.attempts[0]?.offered_move_followed).toBe(control.followed);
+      expect(outcome.results[0]?.completed).toBe(control.followed);
+      expect(outcome.attempts[0]?.requests_to_first_promotion).toBeGreaterThan(0);
+    } finally {
+      await server.close();
+    }
+  });
+
   test.each([
     { offerPaths: "bound", followed: true },
     { offerPaths: "template", followed: true },

@@ -277,7 +277,7 @@ export async function startLocalTarget({
           const pack = observedWorkingPack(url.pathname, JSON.parse(bytes.toString("utf8")));
           if (pack) {
             packProblemId = pack.problem;
-            const preparation = firstClaimOffer(pack)?.contract.preparation;
+            const preparation = firstClaimOffer(pack)?.candidate.contract.preparation;
             if (hasExactFirstClaimFormulation(pack, preparation, pack.problem, pack.session)) {
               firstClaimFormulation = pack.problem;
             }
