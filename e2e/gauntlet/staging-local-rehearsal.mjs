@@ -78,6 +78,7 @@ try {
     const attempt = outcome.attempts[0];
     const positive = mode === "complete" || mode === "complete-typed";
     assert.equal(attempt.reached.length === 9, positive, `${mode}: ${JSON.stringify(attempt)}`);
+    assert.equal(attempt.offered_move_followed, positive ? mode === "complete-typed" : null);
     if (positive) {
       assert.ok(attempt.served_bytes_to_first_promotion > 0);
       assert.ok(attempt.requests_to_first_promotion > 0);
@@ -92,6 +93,7 @@ try {
       JSON.stringify({
         mode,
         state_loop: positive ? "complete" : "correctly-incomplete",
+        offered_move_followed: attempt.offered_move_followed,
         checks: "pass",
         model_tokens: "unavailable",
       }),
