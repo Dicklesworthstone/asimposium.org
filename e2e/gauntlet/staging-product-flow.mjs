@@ -107,6 +107,8 @@ function jsonBody(bytes) {
 
 function offeredFirstClaimCursor(pack) {
   if (!pack) return null;
+  const items = pack.items.filter((item) => item.id === "SYS-working-moves");
+  if (items.length !== 1 || items[0].kind !== "move") return null;
   const contract = firstClaimOffer(pack)?.contract;
   const preparation = contract?.preparation;
   if (
@@ -126,8 +128,13 @@ function offeredFirstClaimCursor(pack) {
 
 function followedOfferedFirstClaim(observations, promotion, problemId) {
   const selection = promotion.saved_draft;
-  if (!selection) return false;
   const session = PROMOTE_PATH.exec(promotion.path)?.[1];
+  if (
+    !selection ||
+    !session ||
+    !Number.isSafeInteger(selection.expected_workshop_version) ||
+    !Number.isSafeInteger(selection.client_context_cursor)
+  ) return false;
   const origin = `/v1/sessions/${session}`;
   return observations.some(
     (draft) =>

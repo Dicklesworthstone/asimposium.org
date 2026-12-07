@@ -34,6 +34,13 @@ interface StagingObservation {
   readonly at?: number;
   readonly has_falsifier?: boolean;
   readonly pack_problem_id?: string | null;
+  readonly offered_first_claim_cursor?: number | null;
+  readonly created_claim_draft?: { readonly workshop_id: string; readonly version: number } | null;
+  readonly saved_draft?: {
+    readonly workshop_id: string;
+    readonly expected_workshop_version?: number;
+    readonly client_context_cursor?: number;
+  } | null;
   readonly started_order: number;
   readonly completed_order: number | null;
   readonly claim_id: string | null;

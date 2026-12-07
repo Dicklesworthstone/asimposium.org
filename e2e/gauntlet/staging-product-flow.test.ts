@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
+import { firstClaimMove } from "../../apps/wire/src/mega-commands/ledger-moves.ts";
+import { MOVE_TEMPLATES } from "../../packages/contracts/src/moves.ts";
 import {
   SessionCloseRequestSchema,
   WorkshopPushRequestSchema,
@@ -61,6 +63,7 @@ async function startLoopbackStagingServer(
   options: {
     closeReceipt?: "wrong-session" | "malformed";
     packResponse?: "malformed" | "wrong-session" | "wrong-problem" | "other-profile" | "public";
+    offer?: "absent" | "other-move" | "no-formulation";
     stallCard?: boolean;
     stallClaims?: boolean;
   } = {},
@@ -235,6 +238,43 @@ async function startLoopbackStagingServer(
     const packSession = packSessionId === undefined ? undefined : sessions.get(packSessionId);
     if (req.method === "GET" && packSession) {
       if (options.packResponse === "malformed") return json(200, { cursor: seq });
+      const move = firstClaimMove(packSession.problemId, seq, 1, MOVE_TEMPLATES["state-claim"]);
+      const items = [];
+      if (options.offer !== "absent") {
+        items.push({
+          kind: "move",
+          id: "SYS-working-moves",
+          scope: "system",
+          untrusted: false,
+          tokens: 10,
+          why_included: "First claim offer",
+          neutralized: [],
+          body: JSON.stringify({
+            captured_cursor: seq,
+            primary_move: options.offer === "other-move" ? { ...move, move: "review" } : move,
+          }),
+        });
+      }
+      if (options.offer !== "no-formulation") {
+        items.push({
+          kind: "problem-formulation",
+          id: "S@1",
+          scope: "ledger",
+          untrusted: true,
+          tokens: 10,
+          why_included: "Pinned formulation",
+          neutralized: [],
+          body: JSON.stringify({
+            problem_id: packSession.problemId,
+            statement_version: 1,
+            title: "Parity",
+            statement: "Check parity under multiplication.",
+            motivation: "Verify elementary arithmetic.",
+            falsifier: "Exhibit a counterexample.",
+            publication: { event_id: "e1", seq: 1, payload_sha256: "0".repeat(64) },
+          }),
+        });
+      }
       return json(200, {
         schema: "asimposium.pack.v1",
         face: "json",
@@ -246,7 +286,7 @@ async function startLoopbackStagingServer(
         fingerprint: "fnv1a64:0000000000000000",
         title: "Working pack",
         preamble: "Consider the current problem.",
-        items: [],
+        items,
         omitted: [],
         next_actions: [],
         degraded: [],
@@ -265,7 +305,7 @@ async function startLoopbackStagingServer(
         return json(422, { code: "WORKSHOP_PUSH_BODY_INVALID" });
       }
       const workshopId = `W-${String(++seq).padStart(26, "0")}`;
-      return json(201, { workshop_id: workshopId, version: 1 });
+      return json(201, { workshop_id: workshopId, workshop_seq: seq, version: 1 });
     }
 
     const promoteMatch = /^\/v1\/sessions\/([^/]+)\/promote$/.exec(url.pathname);
@@ -388,7 +428,13 @@ async function scriptedAgentLoop(
     token?: string;
     foreignFlow?: string;
     statement?: string;
-    movePath?: "inline" | "omitted-cursor" | "wrong-cursor" | "wrong-revision" | "late-pack";
+    movePath?:
+      | "inline"
+      | "omitted-cursor"
+      | "wrong-cursor"
+      | "wrong-revision"
+      | "late-pack"
+      | "earlier-draft";
   } = {},
 ) {
   const parsed = new URL(joinUrl);
@@ -430,23 +476,43 @@ async function scriptedAgentLoop(
   });
   const { session_id } = (await sRes.json()) as { session_id: string };
 
-  if (!options.skipPack) {
-    await fetch(`${base}/v1/sessions/${session_id}/pack?profile=working`, { headers: auth });
-  }
-
-  const wRes = await fetch(`${base}/v1/sessions/${session_id}/workshop`, {
-    method: "POST",
-    headers: auth,
-    body: JSON.stringify({ type: "scratch", title: "Private scratch", body_md: "Scratch work" }),
-  });
-  const { workshop_id } = (await wRes.json()) as { workshop_id: string };
-
-  const promotePayload = {
-    workshop_id,
+  const publication = {
     kind: "conjecture",
     statement: options.statement ?? "Every positive even integer is divisible by 2.",
     falsifier: "An integer n >= 1 with 2n mod 2 != 0.",
   };
+  const workshop = async () => {
+    const response = await fetch(`${base}/v1/sessions/${session_id}/workshop`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({
+        type: "claim-draft",
+        title: "A parity check",
+        body_md: "Private draft work",
+        publication,
+      }),
+    });
+    return (await response.json()) as { workshop_id: string; version: number };
+  };
+  const readPack = async () => {
+    const response = await fetch(`${base}/v1/sessions/${session_id}/pack?profile=working`, {
+      headers: auth,
+    });
+    return ((await response.json()) as { cursor?: number }).cursor;
+  };
+  const earlierDraft = options.movePath === "earlier-draft" ? await workshop() : undefined;
+  let cursor = options.skipPack || options.movePath === "late-pack" ? undefined : await readPack();
+  const draft = await workshop();
+  if (options.movePath === "late-pack") cursor = await readPack();
+  const { workshop_id, version } = earlierDraft ?? draft;
+  const promotePayload = options.movePath === "inline"
+    ? { workshop_id, ...publication }
+    : {
+        workshop_id,
+        expected_workshop_version: options.movePath === "wrong-revision" ? version + 1 : version,
+        client_context_cursor: options.movePath === "omitted-cursor" ? undefined
+          : options.movePath === "wrong-cursor" ? (cursor ?? 0) + 1 : cursor,
+      };
   const firstPromote = await fetch(`${base}/v1/sessions/${session_id}/promote`, {
     method: "POST",
     headers: auth,
@@ -472,8 +538,18 @@ async function scriptedAgentLoop(
 }
 
 describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
-  test("a successful inline publication does not prove the offered first-claim move", async () => {
-    const server = await startLoopbackStagingServer();
+  test.each([
+    { movePath: "inline" },
+    { movePath: "omitted-cursor" },
+    { movePath: "wrong-cursor" },
+    { movePath: "wrong-revision" },
+    { movePath: "late-pack" },
+    { movePath: "earlier-draft" },
+    { offer: "absent" },
+    { offer: "other-move" },
+    { offer: "no-formulation" },
+  ] as const)("an unwitnessed move cannot earn staging completion (%j)", async (control) => {
+    const server = await startLoopbackStagingServer("offer" in control ? { offer: control.offer } : {});
     try {
       const minted = server.mint(1);
       const outcome = await runStagingCohort({
@@ -481,7 +557,8 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
         allowLoopback: true,
         entries: parseJoinUrlsFile(minted.joinUrl, { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID }),
         approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
-        runner: ({ joinUrl }) => scriptedAgentLoop(joinUrl, PROBLEM_ID, { movePath: "inline" }),
+        runner: ({ joinUrl }) =>
+          scriptedAgentLoop(joinUrl, PROBLEM_ID, "movePath" in control ? { movePath: control.movePath } : {}),
       });
       expect(outcome.attempts[0]?.reached).toContain("promoted_public");
       expect(outcome.attempts[0]?.reached).toContain("closed");
