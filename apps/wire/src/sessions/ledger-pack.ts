@@ -17,7 +17,7 @@ import {
 } from "@asimposium/render";
 import type { D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import type { Env } from "../env";
-import { eventContentHiddenSql } from "../krater/public-content";
+import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content";
 import {
   type CitationContentRow,
   PUBLIC_EVENT_CONTENT_MAX_BYTES,
@@ -40,7 +40,7 @@ import { loadClaimsList } from "../ledger/claims-list-read.ts";
 import { loadProblemDeadEnds } from "../ledger/dead-ends";
 import { loadFormalRecords } from "../ledger/formal-records-service";
 import { loadKilledHypotheses } from "../ledger/hypotheses-service";
-import { prepareProofGapSnapshot } from "../ledger/proof-gaps-read";
+import { ProofGapReadError, prepareProofGapSnapshot } from "../ledger/proof-gaps-read";
 import { decodeProofGapSnapshot, loadProofGaps } from "../ledger/proof-gaps-service";
 import {
   checkedScientificPayload,
@@ -454,6 +454,11 @@ export async function readPublicClaimSnapshot(
   ];
   const results = await db.batch(statements);
   assertBatchResults(results, statements.length, "Claim scientific timeline unavailable");
+  // A whole-scope control recorded under the problem ID can land after the
+  // public head read. Keep its opaque absence even when the claim body is
+  // already withheld by this snapshot's content filter.
+  const claim = results[0]?.results[0] as { problem_hidden: number } | undefined;
+  if (claim?.problem_hidden === 1) throw new ProofGapReadError("not-found");
   const rows = results[targetStatements.length]?.results as ScientificRow[] | undefined;
   if (rows === undefined) throw new Error("Claim scientific timeline unavailable");
   let standingAssessment:
@@ -502,6 +507,7 @@ function targetClaimStatements(
     db
       .prepare(`
       SELECT v.claim_id || '@' || v.version AS id, e.payload_sha256, c.payload_json,
+        ${hiddenByContentControlSql("v.problem_id", "v.problem_id")} AS problem_hidden,
         sp.provenance_json AS screening_provenance,
         CASE WHEN c.event_id IS NOT NULL THEN json_object(
           'problem', v.problem_id, 'claim_id', v.claim_id, 'version', v.version,
