@@ -8,6 +8,7 @@ import {
   ReviewRequestSchema,
 } from "@asimposium/contracts";
 import { EventTailResponseSchema, eventTailPath } from "@asimposium/contracts/event-tail";
+import { assertWorkingMovesEquivalent } from "../support/working-move-equivalence.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 // Real Workerd HTTP, D1, R2, enrollment and signed sponsor publication.
@@ -108,20 +109,24 @@ await runLocalWorkerJourney(
     const firstMove = moveOf(first);
     assert.deepEqual(firstMove.refs, [problem, `${records[0].claim_id}@1`]);
     const firstTarget = targetOf(firstMove);
-    const { prefilled_hints, preparation, ...template } = firstMove.contract;
+    const { prefilled_hints, preparation } = firstMove.contract;
     const canonical = getMoveTemplate("review");
     const { prefilled_hints: _hints, ...canonicalTemplate } = canonical;
-    assert.deepEqual(template, canonicalTemplate, "same served executable contract");
+    const next = await call(`/v1/p/${problem}/next`, undefined, reviewer);
+    const {
+      prefilled_hints: _nextHints,
+      preparation: _nextPreparation,
+      ...template
+    } = next.primary_move.contract;
+    assert.deepEqual(template, canonicalTemplate, "same canonical executable contract");
     assert.deepEqual(prefilled_hints, { target_claim_id: records[0].claim_id, target_version: 1 });
     assert.equal(preparation.captured_cursor, first.cursor);
     assert.equal(
       preparation.read_first.path,
       `/p/${problem}/claims/${firstTarget}.md?through=${first.cursor}`,
     );
-    const next = await call(`/v1/p/${problem}/next`, undefined, reviewer);
     const ranked = JSON.parse(first.items.find((item) => item.kind === "move").body);
-    assert.deepEqual(ranked.primary_move, next.primary_move, "working and /next share the engine");
-    assert.deepEqual(ranked.alternatives, next.alternatives);
+    assertWorkingMovesEquivalent(ranked, next, reviewSession.session_id);
     assert.equal(ranked.degraded, next.degraded);
     assert.equal(ranked.selection_boundary, next.selection_boundary);
     assert.ok(!JSON.stringify(first).includes(privateCanary));

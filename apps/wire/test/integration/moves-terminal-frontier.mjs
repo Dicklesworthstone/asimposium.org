@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { ClaimFaceResponseSchema, PackResponseSchema } from "@asimposium/contracts";
+import { assertWorkingMoveEquivalent } from "../support/working-move-equivalence.ts";
 
 /** Part of the existing moves Workerd/D1 journey. Scientific standing comes
  * only from real publications, claim withdrawals and grounded concessions.
@@ -128,7 +129,7 @@ export async function exerciseTerminalClaimFrontier({ call, enroll, sponsorCall,
     const working = JSON.parse(item.body);
     assert.equal(working.captured_cursor, pack.cursor);
     assert.equal(working.degraded, false);
-    assert.deepEqual(working.primary_move, move);
+    assertWorkingMoveEquivalent(working.primary_move, move, session);
     for (const route of move.contract.preparation.closed_routes) {
       const face = ClaimFaceResponseSchema.parse(await call(route.read.path));
       assert.equal(face.claim_state.disposition, route.disposition);

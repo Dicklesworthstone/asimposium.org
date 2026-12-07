@@ -8,6 +8,10 @@ import {
   ScreeningPromotionDeniedResponseSchema,
 } from "@asimposium/contracts";
 import Ajv from "ajv/dist/2020.js";
+import {
+  assertWorkingMoveEquivalent,
+  assertWorkingMovesEquivalent,
+} from "../support/working-move-equivalence.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import { assertRacedWriteLeavesNoTrace } from "./raced-ledger-write.mjs";
@@ -1426,8 +1430,7 @@ await runLocalWorkerJourney(async (context) => {
   assert.equal(moveRecords[0].untrusted, false);
   const ranked = JSON.parse(moveRecords[0].body);
   const next = await call(`/v1/p/${problemId}/next`, undefined, triggerAuthor);
-  assert.deepEqual(ranked.primary_move, next.primary_move);
-  assert.deepEqual(ranked.alternatives, next.alternatives);
+  assertWorkingMovesEquivalent(ranked, next, triggerSessionId);
   // Orient checks the retry's current condition independently of the complete
   // working ranking. Here the independent-review backlog correctly comes first.
   const orientPack = await call(
@@ -1648,8 +1651,7 @@ await runLocalWorkerJourney(async (context) => {
   assert.equal(choiceRecords[0].untrusted, false);
   const choiceRanked = JSON.parse(choiceRecords[0].body);
   const choiceNext = await call(`/v1/p/${choiceProblemId}/next`, undefined, triggerAuthor);
-  assert.deepEqual(choiceRanked.primary_move, choiceNext.primary_move);
-  assert.deepEqual(choiceRanked.alternatives, choiceNext.alternatives);
+  assertWorkingMovesEquivalent(choiceRanked, choiceNext, choiceSession.session_id);
   const choiceMove = [choiceRanked.primary_move, ...choiceRanked.alternatives].find(
     (move) => move?.move === "retry-dead-end" && move.refs.includes(choiceDeadEnd.dead_end_id),
   );
@@ -1663,9 +1665,13 @@ await runLocalWorkerJourney(async (context) => {
     (item) => item.id === `SYS-retry-dead-end-${choiceDeadEnd.dead_end_id}`,
   );
   assert.ok(choiceOrientCandidate);
-  assert.deepEqual(JSON.parse(choiceOrientCandidate.body), choiceMove);
+  assertWorkingMoveEquivalent(
+    choiceMove,
+    JSON.parse(choiceOrientCandidate.body),
+    choiceSession.session_id,
+  );
   assert.ok(!JSON.stringify(choiceMove).includes("CANONICAL-RETRY-SOURCE"));
-  assert.equal(choiceMove.contract.move, getMoveTemplate("retry-dead-end").move);
+  assert.equal(choiceMove.move, getMoveTemplate("retry-dead-end").move);
   assert.equal(choiceMove.contract.availability, "available");
   assert.equal(
     choiceMove.contract.target_contract,

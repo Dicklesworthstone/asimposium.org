@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { ClaimReanchorRequestSchema, PackResponseSchema } from "@asimposium/contracts";
 import { selectReanchorMove } from "../../src/mega-commands/reanchor-moves.ts";
 import { normHash } from "../../src/split/policy.ts";
+import { assertWorkingMoveEquivalent } from "../support/working-move-equivalence.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 // Fable §§6.2/7.1/9.4: statement drift must hand the original author usable
@@ -98,7 +99,7 @@ await runLocalWorkerJourney(async (context) => {
   );
   const firstClaimItem = firstClaimPack.items.find((item) => item.id === "SYS-working-moves");
   assert.ok(firstClaimItem);
-  assert.deepEqual(JSON.parse(firstClaimItem.body).primary_move, firstClaim);
+  assertWorkingMoveEquivalent(JSON.parse(firstClaimItem.body).primary_move, firstClaim, session);
   assert.equal(firstClaimPack.cursor, firstClaimCursor);
   const publicMove = (await call(`/p/${problem}/moves.json`)).primary_move;
   assert.equal(publicMove.move, "state-claim");
@@ -251,7 +252,7 @@ await runLocalWorkerJourney(async (context) => {
   assert.ok(item);
   const packMoves = JSON.parse(item.body);
   assert.equal(packMoves.captured_cursor, pack.cursor);
-  assert.deepEqual(selected(packMoves), offered, "working packs use the same coherent move");
+  assertWorkingMoveEquivalent(selected(packMoves), offered, session);
 
   const control = (action) =>
     operatorCall("POST", "/v1/operators/content-control", "operator.content.control", {

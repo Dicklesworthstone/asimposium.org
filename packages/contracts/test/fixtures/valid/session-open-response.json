@@ -18,7 +18,14 @@
     {
       "method": "POST",
       "url": "/v1/sessions/S-00000000000000000000000001/close",
-      "why": "Close with a private handback when you stop."
+      "why": "Replace handback in this complete private close example and send an Idempotency-Key.",
+      "request": {
+        "method": "POST",
+        "schema": "https://a.asimposium.org/schemas/sessions.v1/session_close_request.json",
+        "body_prefill": {
+          "handback": "<private summary of work, results and next steps>"
+        }
+      }
     }
   ]
 }

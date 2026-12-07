@@ -71,6 +71,7 @@ async function startLoopbackStagingServer(
     packResponse?: "malformed" | "wrong-session" | "wrong-problem" | "other-profile" | "public";
     offer?: "absent" | "other-move" | "no-formulation";
     jsonStatementAction?: "advertised" | "missing" | "after-pack";
+    offerPaths?: "bound" | "template" | "foreign-promotion" | "foreign-workshop";
     statementResponse?:
       | "wrong-location"
       | "wrong-etag"
@@ -313,6 +314,14 @@ async function startLoopbackStagingServer(
     if (req.method === "GET" && packSession) {
       if (options.packResponse === "malformed") return json(200, { cursor: seq });
       const move = firstClaimMove(packSession.problemId, seq, 1, MOVE_TEMPLATES["state-claim"]);
+      if (move !== null && options.offerPaths !== "template") {
+        const foreign = `S-${"9".repeat(26)}`;
+        const request = move.contract.request as Record<string, unknown>;
+        request.path = `/v1/sessions/${options.offerPaths === "foreign-promotion" ? foreign : packSessionId}/promote`;
+        const preparation = move.contract.preparation as Record<string, unknown>;
+        const workshop = preparation.workshop_first as Record<string, unknown>;
+        workshop.path = `/v1/sessions/${options.offerPaths === "foreign-workshop" ? foreign : packSessionId}/workshop`;
+      }
       const items = [];
       if (options.offer !== "absent") {
         items.push({
@@ -676,6 +685,37 @@ async function scriptedAgentLoop(
 }
 
 describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
+  test.each([
+    { offerPaths: "bound", followed: true },
+    { offerPaths: "template", followed: true },
+    { offerPaths: "foreign-promotion", followed: false },
+    { offerPaths: "foreign-workshop", followed: false },
+  ] as const)(
+    "move credit requires request paths for the observed session (%j)",
+    async (control) => {
+      const server = await startLoopbackStagingServer({ offerPaths: control.offerPaths });
+      try {
+        const minted = server.mint(1);
+        const outcome = await runStagingCohort({
+          targetOrigin: server.origin,
+          allowLoopback: true,
+          entries: parseJoinUrlsFile(minted.joinUrl, {
+            problemId: PROBLEM_ID,
+            sponsorId: SPONSOR_ID,
+          }),
+          approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+          runner: ({ joinUrl }) => scriptedAgentLoop(joinUrl, PROBLEM_ID),
+        });
+        expect(outcome.attempts[0]?.reached).toContain("promoted_public");
+        expect(outcome.attempts[0]?.reached).toContain("closed");
+        expect(outcome.attempts[0]?.offered_move_followed).toBe(control.followed);
+        expect(outcome.results[0]?.completed).toBe(control.followed);
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
   test.each([
     { statementRead: "issued", followed: true },
     { statementRead: "anonymous", followed: true },

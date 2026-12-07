@@ -118,15 +118,21 @@ function offeredFirstClaim(pack) {
   if (!move.success || !move.data.refs.includes(pack.problem)) return null;
   const { contract } = move.data;
   const preparation = contract.preparation;
+  // Current working packs bind actionable paths to their owning session.
+  // Retained observations may contain the earlier template form; neither
+  // form may point to another session when earning move-following credit.
+  const sessionPath = `/v1/sessions/${encodeURIComponent(pack.session)}`;
+  const offeredPath = (path, suffix) =>
+    path === `${sessionPath}/${suffix}` || path === `/v1/sessions/{id}/${suffix}`;
   if (
     !preparation ||
     preparation.problem_id !== pack.problem ||
     preparation.captured_cursor !== pack.cursor ||
     contract.target_contract !== WORKSHOP_PUBLICATION_REQUEST_SCHEMA_PATH ||
     contract.request?.method !== "POST" ||
-    contract.request?.path !== "/v1/sessions/{id}/promote" ||
+    !offeredPath(contract.request?.path, "promote") ||
     preparation.workshop_first?.method !== "POST" ||
-    preparation.workshop_first.path !== "/v1/sessions/{id}/workshop" ||
+    !offeredPath(preparation.workshop_first.path, "workshop") ||
     preparation.workshop_first.type !== "claim-draft" ||
     preparation.saved_promotion_example?.client_context_cursor !== pack.cursor ||
     preparation.read_first?.method !== "GET"

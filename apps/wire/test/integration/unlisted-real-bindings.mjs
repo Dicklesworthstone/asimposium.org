@@ -5,6 +5,7 @@ import {
   ProblemFaceResponseSchema,
   SearchResponseSchema,
 } from "@asimposium/contracts";
+import { assertWorkingMovesEquivalent } from "../support/working-move-equivalence.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 
@@ -225,8 +226,7 @@ export async function unlistedJourney({
   assert.ok(workingMove);
   const selected = JSON.parse(workingMove.body);
   assert.equal(selected.captured_cursor, working.cursor);
-  assert.deepEqual(selected.primary_move, scoped.primary_move);
-  assert.deepEqual(selected.alternatives, scoped.alternatives);
+  assertWorkingMovesEquivalent(selected, scoped, session.session_id);
   const namedMovesResponse = await fetch(`/p/${id}/moves.json`);
   assert.equal(namedMovesResponse.status, 200);
   assert.equal(namedMovesResponse.headers.get("x-robots-tag"), "noindex, nofollow");

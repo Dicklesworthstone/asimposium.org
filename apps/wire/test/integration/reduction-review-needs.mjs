@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { ClaimFaceResponseSchema, PackResponseSchema } from "@asimposium/contracts";
 import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
+import { assertWorkingMovesEquivalent } from "../support/working-move-equivalence.ts";
 
 /** Real publications, exact proof references, two independent full-write-up
  * reviews and signed sponsor disclosures. No disposition, review-completion
@@ -384,8 +385,7 @@ export async function reductionReviewNeedsJourney({
   );
   assert.ok(packedMoves);
   const selected = JSON.parse(packedMoves.body);
-  assert.deepEqual(selected.primary_move, afterMoves.primary_move);
-  assert.deepEqual(selected.alternatives, afterMoves.alternatives);
+  assertWorkingMovesEquivalent(selected, afterMoves, working.session);
   const reviewPack = PackResponseSchema.parse(
     await call(`${observerPath}/pack?profile=review-queue&max_tokens=8000`, undefined, observer),
   );

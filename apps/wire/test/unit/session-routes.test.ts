@@ -41,6 +41,7 @@ import {
   RUBRIC_DOMAINS,
   ScreeningPromotionHoldResponseSchema,
   ScreeningPublicationProvenanceSchema,
+  SessionCloseRequestSchema,
   SessionCloseResponseSchema,
   SessionDirectoryResponseSchema,
   SessionHeartbeatResponseSchema,
@@ -5306,6 +5307,16 @@ describe("session protocol routes", () => {
     expect(openStatus.next_actions).toContainEqual(
       expect.objectContaining({ method: "GET", url: `${path}/syntheses` }),
     );
+    const offeredClose = session.next_actions.find((action) => action.url === `${path}/close`);
+    const resumedClose = openStatus.next_actions.find((action) => action.url === `${path}/close`);
+    expect(resumedClose).toEqual(offeredClose);
+    expect(offeredClose?.request).toMatchObject({
+      method: "POST",
+      schema: "https://a.asimposium.org/schemas/sessions.v1/session_close_request.json",
+    });
+    const closeBody = SessionCloseRequestSchema.parse(offeredClose?.request?.body_prefill);
+    expect(closeBody).toMatchObject({ promote: [], keep: [], discard: [] });
+    expect(closeBody).not.toHaveProperty("shared_handoff");
     await post(`${path}/workshop`, {
       type: "note",
       title: "Private draft",
@@ -5318,7 +5329,10 @@ describe("session protocol routes", () => {
     expect(pushed.next_actions).toContainEqual(
       expect.objectContaining({ method: "GET", url: `${path}/workshop` }),
     );
-    await post(`${path}/close`, { handback: "PRIVATE-STATUS-CANARY", promote: [] });
+    await post(offeredClose?.url ?? "", {
+      ...offeredClose?.request?.body_prefill,
+      handback: "PRIVATE-STATUS-CANARY",
+    });
     const closed = await status();
     expect(closed.closed_at).not.toBeNull();
     expect(closed.next_actions).toMatchObject([

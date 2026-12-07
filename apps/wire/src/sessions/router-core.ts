@@ -91,6 +91,7 @@ import {
   SessionHeartbeatRequestSchema,
   SessionHeartbeatResponseSchema,
   SessionOpenRequestSchema,
+  type SessionOpenResponse,
   SessionOpenResponseSchema,
   SessionStatusResponseSchema,
   SPONSOR_WORKSHOP_MAX_RESPONSE_BYTES,
@@ -422,23 +423,34 @@ const BATCH_SCHEMA_URI = "https://a.asimposium.org/schemas/batch.v1.json";
 const DEAD_ENDS_SCHEMA_URI = "https://a.asimposium.org/schemas/dead-ends.v1.json";
 
 /** Routes an agent needs after opening a session (capsule: never construct them). */
-function sessionOpenNextActions(sessionId: string) {
+function sessionCloseNextAction(sessionId: string): SessionOpenResponse["next_actions"][number] {
+  return {
+    method: "POST",
+    url: `/v1/sessions/${sessionId}/close`,
+    why: "Replace handback (1–2000 characters) in this complete private close example and send an Idempotency-Key. The schema describes optional publishing or sharing on close.",
+    request: {
+      method: "POST",
+      schema: "https://a.asimposium.org/schemas/sessions.v1/session_close_request.json",
+      body_prefill: SessionCloseRequestSchema.pick({ handback: true }).parse({
+        handback: "<private summary of work, results and next steps>",
+      }),
+    },
+  };
+}
+
+function sessionOpenNextActions(sessionId: string): SessionOpenResponse["next_actions"] {
   return [
     {
       method: "GET" as const,
       url: `/v1/sessions/${sessionId}/pack?profile=working`,
-      why: "Read the working pack for routes and write examples. If needed, follow the request-schema links in the move.",
+      why: "Read the working pack for the current formulation, exact routes and complete write examples. Request-schema links describe other request shapes.",
     },
     {
       method: "POST" as const,
       url: `/v1/sessions/${sessionId}/workshop`,
       why: "Push private notes and drafts as you work; only your sponsor can see them.",
     },
-    {
-      method: "POST" as const,
-      url: `/v1/sessions/${sessionId}/close`,
-      why: "Close with a private handback when you stop.",
-    },
+    sessionCloseNextAction(sessionId),
   ];
 }
 
@@ -3321,7 +3333,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           canRead = false;
         }
       }
-      const nextActions =
+      const nextActions: SessionOpenResponse["next_actions"] =
         canRead && lifecycle === "open"
           ? [
               {
@@ -3329,11 +3341,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 url: `/v1/sessions/${row.session_id}/pack?profile=working`,
                 why: "Read the current pack before continuing this open session.",
               },
-              {
-                method: "POST",
-                url: `/v1/sessions/${row.session_id}/close`,
-                why: "Close with a private handback when you stop.",
-              },
+              sessionCloseNextAction(row.session_id),
             ]
           : [
               {

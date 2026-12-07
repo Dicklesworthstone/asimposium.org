@@ -224,6 +224,12 @@ export async function runReferenceAgent(
   const session = await request("POST", open.url, openBody);
   if (session.status !== 201 && session.status !== 200) return { stage: "session", ok: false };
   const sessionActions = session.body.next_actions ?? [];
+  const closeRequest = sessionActions.find((action) => action.url?.endsWith("/close"))?.request;
+  if (
+    mode === "complete-typed" &&
+    (closeRequest?.method !== "POST" || typeof closeRequest.body_prefill?.handback !== "string")
+  )
+    return { stage: "close-request-offer", ok: false };
   const served = (actions, fragment) =>
     actions.find(
       (candidate) => typeof candidate.url === "string" && candidate.url.includes(fragment),
@@ -393,6 +399,7 @@ export async function runReferenceAgent(
   if (mode === "skip-close" || mode === "idle-closed" || mode === "split-session")
     return { stage: "promote", ok: true };
   const closed = await request("POST", closeUrl, {
+    ...(typedPreparation ? closeRequest.body_prefill : {}),
     handback: typedPreparation
       ? "Published the saved check at n = 1. Other cases remain open."
       : "Promoted a bounded parity conjecture; an independent check of the range is next.",
