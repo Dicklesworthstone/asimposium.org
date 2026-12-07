@@ -193,7 +193,8 @@ export class WorkshopRoomStreams {
             while (!controller.signal.aborted) {
               await pause(pollIntervalMs, controller.signal);
               alive(controller.signal);
-              if (now() < started || now() - started >= lifetimeMs) {
+              const current = now();
+              if (current < started || current - started >= lifetimeMs) {
                 reconnect();
                 break;
               }
@@ -207,7 +208,10 @@ export class WorkshopRoomStreams {
                 enqueue('event: closed\ndata: {"reason":"access-ended"}\n\n');
                 break;
               }
-              if (head.cursor < announced) break;
+              if (head.cursor < announced) {
+                reconnect();
+                break;
+              }
               if (head.cursor > announced) {
                 if (
                   !enqueue(

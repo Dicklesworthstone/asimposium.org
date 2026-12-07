@@ -271,4 +271,27 @@ describe("private workshop streamed-fetch fallback", () => {
     expect(text.match(/event: reconnect/g)?.length).toBe(1);
     expect(streams.count()).toBe(0);
   });
+
+  test("emits reconnect when private workshop cursor regresses behind announced head", async () => {
+    let calls = 0;
+    const streams = new WorkshopRoomStreams({
+      verifyWorkshopTicket: (ticket, at) =>
+        verifyWorkshopRoomTicket(ticket, { signingKey: KEY }, at),
+      consumeTicketNonce: async () => true,
+      workshopHead: async () => {
+        calls += 1;
+        return { cursor: calls === 1 ? 7 : 5 };
+      },
+      refuse: roomRefusal,
+      socketCount: () => 0,
+      lifetimeMs: 2_000,
+      pollIntervalMs: 5,
+    });
+    const response = await streams.fetch(request({ auth: await mint() }), scope);
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).toContain("event: workshop-update");
+    expect(text.match(/event: reconnect/g)?.length).toBe(1);
+    expect(streams.count()).toBe(0);
+  });
 });
