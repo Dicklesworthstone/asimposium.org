@@ -66,6 +66,9 @@ import {
   submitStatementProposal,
 } from "./statement-revision-proposals.ts";
 
+const PROBLEMS_SCHEMA_URL = "https://a.asimposium.org/schemas/problems.v1.json";
+const PROBLEM_SCHEMA_URL = "https://a.asimposium.org/schemas/problem.v1.json";
+
 export interface ProblemRouterOptions {
   readonly service: EnrollmentService;
   /** P7 screening seam; production uses the Worker's AI binding. */
@@ -240,7 +243,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           "Provide title, statement, falsifier, motivation, and 1–32 areas from GET /areas.json or named other-* areas. Supply scope, out_of_scope and success_criteria together when recording research boundaries. Brief adoption also requires brief_id and expected_brief_version from the current intent read.",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/problems.v1.json",
+          schema: PROBLEMS_SCHEMA_URL,
           example: {
             title: "Riemann Hypothesis Investigation",
             statement: "All non-trivial zeros of the zeta function have real part 1/2.",
@@ -278,7 +281,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
             "Submit session_id, base_statement_version, statement, falsifier and motivation. Supply all three boundary fields together. Submission hands this exact proposal to current stewards for review; it does not publish it.",
           rule: "P3",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problems.v1.json",
+            schema: PROBLEMS_SCHEMA_URL,
             example: {
               session_id: "SESSION",
               base_statement_version: 1,
@@ -328,7 +331,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           detail: "Statement proposals use the exact after cursor returned by the prior page.",
           fixHint: "Omit the query for the first page, or pass its next_after value as after.",
           rule: "A5",
-          extensions: { schema: "https://a.asimposium.org/schemas/problems.v1.json", example: {} },
+          extensions: { schema: PROBLEMS_SCHEMA_URL, example: {} },
         }),
       );
     return listStatementProposals(
@@ -418,7 +421,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
         fixHint: "Check the id against GET /problems.json.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/problem.v1.json",
+          schema: PROBLEM_SCHEMA_URL,
           example: { method: "GET", path: "/problems.json" },
         },
       });
@@ -458,7 +461,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           fixHint: "Check the id against GET /problems.json.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problem.v1.json",
+            schema: PROBLEM_SCHEMA_URL,
             example: { method: "GET", path: "/problems.json" },
           },
         });
@@ -485,7 +488,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
         rule: "A5",
         headers: { "cache-control": "private, no-store" },
         extensions: {
-          schema: "https://a.asimposium.org/schemas/problem.v1.json",
+          schema: PROBLEM_SCHEMA_URL,
           example: { method: "GET", path: "/problems.json" },
         },
       });
@@ -602,7 +605,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
             "Provide title, statement, falsifier, motivation, and areas. Editing also needs id and expected_version from the current brief. Supply scope, out_of_scope and success_criteria together; an existing bundle cannot be omitted on update.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problems.v1.json",
+            schema: PROBLEMS_SCHEMA_URL,
             example: {
               title: "Riemann Hypothesis Brief",
               statement: "All non-trivial zeros have real part 1/2.",
@@ -789,7 +792,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           detail: "Publication previews always describe the current private draft.",
           fixHint: "Use this signed GET path without query parameters.",
           rule: "A5",
-          extensions: { schema: "https://a.asimposium.org/schemas/problems.v1.json", example: {} },
+          extensions: { schema: PROBLEMS_SCHEMA_URL, example: {} },
         }),
       );
     }
@@ -809,7 +812,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
             "Refresh your sponsor problem list. Already published problems use their public read face.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problems.v1.json",
+            schema: PROBLEMS_SCHEMA_URL,
             example: { method: "GET", path: "/v1/sponsors/problems" },
           },
         }),
@@ -839,7 +842,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           fixHint:
             "Read the base governance path, append /after/ and the next_after Fellow id, or /stewards/after/ and the stewardship next_after sponsor id.",
           rule: "A5",
-          extensions: { schema: "https://a.asimposium.org/schemas/problems.v1.json", example: {} },
+          extensions: { schema: PROBLEMS_SCHEMA_URL, example: {} },
         }),
       );
     }
@@ -859,7 +862,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           fixHint: "Refresh your sponsor problem list.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problems.v1.json",
+            schema: PROBLEMS_SCHEMA_URL,
             example: { method: "GET", path: "/v1/sponsors/problems" },
           },
         }),
@@ -931,7 +934,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
         fixHint: "Check the id against GET /problems.json.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/problem.v1.json",
+          schema: PROBLEM_SCHEMA_URL,
           example: { method: "GET", path: "/problems.json" },
         },
       });
@@ -963,7 +966,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           "Specify a valid lifecycle action: publish, revise-statement, enter-result-review, resolve, retire, set-admission-mode, manage-steward, manage-member, set-writer-cap, merge, or fork.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/problems.v1.json",
+          schema: PROBLEMS_SCHEMA_URL,
           example: {
             action: "publish",
             reviewed_statement_version: 1,
@@ -1061,7 +1064,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           fixHint: "Read the current problem again and submit the appropriate lifecycle action.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problems.v1.json",
+            schema: PROBLEMS_SCHEMA_URL,
             suggested_action: "refetch_and_reapply",
             example: { action: "set-writer-cap", writer_cap: 4 },
           },

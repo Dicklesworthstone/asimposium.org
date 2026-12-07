@@ -45,22 +45,28 @@ function median(values: readonly number[]): number | null {
   return Math.round(((left + right) / 2) * 10_000) / 10_000;
 }
 
+function toNonNegInt(value: number | null | undefined): number {
+  const num = Number(value ?? 0);
+  return Number.isFinite(num) && num >= 0 ? Math.trunc(num) : 0;
+}
+
 async function listTables(db: D1Database): Promise<Set<string>> {
   const rows = await db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
     .all<{ name: string }>();
+  if (!rows.success) throw new Error("Database schema inventory is unavailable.");
   return new Set((rows.results ?? []).map((row) => row.name));
 }
 
 async function listColumns(db: D1Database, table: string): Promise<Set<string>> {
   const rows = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+  if (!rows.success) throw new Error(`Table metadata for ${table} is unavailable.`);
   return new Set((rows.results ?? []).map((row) => row.name));
 }
 
 async function scalarInt(db: D1Database, sql: string): Promise<number> {
   const row = await db.prepare(sql).first<{ value: number | null }>();
-  const num = Number(row?.value ?? 0);
-  return Number.isFinite(num) && num >= 0 ? Math.trunc(num) : 0;
+  return toNonNegInt(row?.value);
 }
 
 // A stats request can fold at most 16 current public claim histories. Lookahead
@@ -106,19 +112,24 @@ async function measureClaimStandings(db: D1Database, tables: ReadonlySet<string>
     .all<{ problem_id: string; id: string; public_seq: number; version: number; total: number }>();
   if (!selected.success) throw new Error("The public claim inventory is unavailable.");
   result.total = selected.results[0]?.total ?? 0;
-  for (const head of selected.results) {
-    const history = await prepareScientificDispositions(
-      db,
-      head.problem_id,
-      head.public_seq,
-      1,
-      { claimId: head.id, version: head.version },
-      STATS_HISTORY_BUDGET,
-    ).all<ScientificRow>();
-    if (!history.success) throw new Error("Scientific history is unavailable.");
+  const histories = await Promise.all(
+    selected.results.map(async (head) => {
+      const history = await prepareScientificDispositions(
+        db,
+        head.problem_id,
+        head.public_seq,
+        1,
+        { claimId: head.id, version: head.version },
+        STATS_HISTORY_BUDGET,
+      ).all<ScientificRow>();
+      if (!history.success) throw new Error("Scientific history is unavailable.");
+      return { head, rows: history.results };
+    }),
+  );
+  for (const { head, rows } of histories) {
     try {
       const fold = await foldScientificRows(
-        history.results.filter((row) => row.target_version <= head.version),
+        rows.filter((row) => row.target_version <= head.version),
       );
       if (fold.currentVersion !== head.version || fold.stale) continue;
       result.assessed++;
@@ -216,7 +227,13 @@ export async function loadPlatformStats(
   const hasAppeals = tables.has("screening_case_appeals");
   const hasSponsorAppeals = tables.has("sponsor_screening_case_appeals");
 
-  const problemCols = hasProblems ? await listColumns(db, "problems") : new Set<string>();
+  const [problemCols, fellowCols, reportCols] = await Promise.all([
+    hasProblems ? listColumns(db, "problems") : Promise.resolve(new Set<string>()),
+    hasProblems && hasFellows
+      ? listColumns(db, "enrollment_fellows")
+      : Promise.resolve(new Set<string>()),
+    hasReports ? listColumns(db, "reports") : Promise.resolve(new Set<string>()),
+  ]);
   const hasProblemStatus = problemCols.has("status");
   const hasProblemSponsor = problemCols.has("sponsor_id");
   const hasProblemUnlisted = problemCols.has("unlisted");
@@ -231,40 +248,91 @@ export async function loadPlatformStats(
       ? ` AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}`
       : ""
   }`;
-  const activeProblemFilter = `${publicProblemFilter} AND p.status IN ('active', 'sharpening', 'under-result-review')`;
+  const activeStatusClause = "p.status IN ('active', 'sharpening', 'under-result-review')";
+  const activeProblemFilter = `${publicProblemFilter} AND ${activeStatusClause}`;
   const publicScopedCount = (table: string, alias: string, extraWhere?: string): string =>
     `SELECT COUNT(*) AS value FROM ${table} ${alias} JOIN problems p ON p.id = ${alias}.problem_id
       WHERE ${publicProblemFilter}${extraWhere ? ` AND (${extraWhere})` : ""}`;
 
-  const publicProblems = await scalarInt(
-    db,
-    `SELECT COUNT(*) AS value FROM problems p WHERE ${publicProblemFilter}`,
-  );
-  const activeProblems = await scalarInt(
-    db,
-    `SELECT COUNT(*) AS value FROM problems p WHERE ${activeProblemFilter}`,
-  );
+  const sponsorAtOpen = tables.has("sponsor_fellow_transfers")
+    ? `COALESCE((SELECT transfer.source_sponsor_id FROM sponsor_fellow_transfers transfer
+         WHERE transfer.fellow_id = s.fellow_id AND transfer.status = 'accepted'
+           AND transfer.resolved_at > ROUND(unixepoch(s.opened_at, 'subsec') * 1000)
+         ORDER BY transfer.resolved_at, transfer.transfer_id LIMIT 1), f.sponsor_id)`
+    : "f.sponsor_id";
+  const publicSince = tables.has("events")
+    ? `(SELECT publication.created_at FROM events publication
+        WHERE publication.problem_id = p.id AND publication.object_id = p.id
+          AND publication.object_kind = 'problem' AND publication.type = 'problem.admitted'
+          AND publication.seq <= p.public_seq ORDER BY publication.seq LIMIT 1)`
+    : "p.created_at";
+  const activeFellowClause = fellowCols.has("status") ? "f.status = 'active'" : "1=1";
+  const hasEventOutcomes =
+    tables.has("events") || tables.has("event_content") || tables.has("content_controls");
+  const hasReportNote = reportCols.has("note");
+  const hasReportProblemId = reportCols.has("problem_id");
+  const falseSolvedPredicate = hasReportNote
+    ? `(rp.reason IN ('false-solved', 'misleading-solved-claim') OR (rp.reason IN ('integrity', 'other') AND (lower(coalesce(rp.note, '')) LIKE '%false-solved%' OR lower(coalesce(rp.note, '')) LIKE '%false solved%' OR lower(coalesce(rp.note, '')) LIKE '%misleading%solved%')))`
+    : `rp.reason IN ('false-solved', 'misleading-solved-claim')`;
 
-  let multiSponsorActiveProblems = 0;
-  let externalSampleSize = 0;
-  let medianExternalHours: number | null = null;
-  if (hasSessions && hasFellows) {
-    // A later bilateral transfer changes today's roster, never yesterday's
-    // collaboration. Recover the sponsor before the first subsequent transfer.
-    const sponsorAtOpen = tables.has("sponsor_fellow_transfers")
-      ? `COALESCE((SELECT transfer.source_sponsor_id FROM sponsor_fellow_transfers transfer
-           WHERE transfer.fellow_id = s.fellow_id AND transfer.status = 'accepted'
-             AND transfer.resolved_at > ROUND(unixepoch(s.opened_at, 'subsec') * 1000)
-           ORDER BY transfer.resolved_at, transfer.transfer_id LIMIT 1), f.sponsor_id)`
-      : "f.sponsor_id";
-    const publicSince = tables.has("events")
-      ? `(SELECT publication.created_at FROM events publication
-          WHERE publication.problem_id = p.id AND publication.object_id = p.id
-            AND publication.object_kind = 'problem' AND publication.type = 'problem.admitted'
-            AND publication.seq <= p.public_seq ORDER BY publication.seq LIMIT 1)`
-      : "p.created_at";
+  const caseCounts = async (table: "screening_cases" | "sponsor_screening_cases") => {
     const row = await db
-      .prepare(`WITH participation AS (
+      .prepare(
+        `SELECT COUNT(*) FILTER (WHERE state = 'pending') AS open_count,
+                COUNT(*) FILTER (WHERE state IN ('released', 'rejected')) AS resolved_count
+           FROM ${table}`,
+      )
+      .first<{ open_count: number | null; resolved_count: number | null }>();
+    return { open: toNonNegInt(row?.open_count), resolved: toNonNegInt(row?.resolved_count) };
+  };
+  const appealCounts = async (
+    table: "screening_case_appeals" | "sponsor_screening_case_appeals",
+  ) => {
+    const row = await db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                COUNT(*) FILTER (WHERE state = 'released') AS reversals,
+                COUNT(*) FILTER (WHERE state IN ('released', 'upheld')) AS decided
+           FROM ${table}`,
+      )
+      .first<{ total: number | null; reversals: number | null; decided: number | null }>();
+    return {
+      total: toNonNegInt(row?.total),
+      reversals: toNonNegInt(row?.reversals),
+      decided: toNonNegInt(row?.decided),
+    };
+  };
+
+  // Execute every independent aggregate family concurrently in one D1 wave
+  // (measureClaimStandings follows with a single parallel history wave when claims exist).
+  const [
+    problemCounts,
+    collabRow,
+    sessionCounts,
+    science,
+    supplyRows,
+    outcomes,
+    idempotentWritesRecorded,
+    falseSolvedReportsRecorded,
+    fellowCases,
+    sponsorCases,
+    fellowAppeals,
+    sponsorAppeals,
+  ] = await Promise.all([
+    db
+      .prepare(
+        `SELECT COUNT(*) AS pub,
+                COUNT(*) FILTER (WHERE ${activeStatusClause}) AS active
+           FROM problems p
+          WHERE ${publicProblemFilter}`,
+      )
+      .first<{ pub: number | null; active: number | null }>(),
+    hasSessions && hasFellows
+      ? (async () => {
+          // A later bilateral transfer changes today's roster, never yesterday's
+          // collaboration. Recover the sponsor before the first subsequent transfer.
+          const row = await db
+            .prepare(`WITH participation AS (
       SELECT p.id, ${activeProblemFilter} AS active,
         ${hasProblemSponsor ? "p.sponsor_id" : "NULL"} AS problem_sponsor,
         unixepoch(${publicSince}, 'subsec') AS published,
@@ -285,51 +353,123 @@ export async function loadPlatformStats(
       (SELECT COUNT(*) FROM ordered) AS sample_size,
       (SELECT ROUND(AVG(first_hours), 4) FROM ordered
         WHERE position IN ((n + 1) / 2, (n + 2) / 2)) AS median_hours`)
-      .first<{ multi: number; sample_size: number; median_hours: number | null }>();
-    if (!row) throw new Error("Public collaboration measurements are unavailable.");
-    multiSponsorActiveProblems = row.multi;
-    externalSampleSize = row.sample_size;
-    medianExternalHours = row.median_hours;
-  }
+            .first<{ multi: number; sample_size: number; median_hours: number | null }>();
+          if (!row) throw new Error("Public collaboration measurements are unavailable.");
+          return row;
+        })()
+      : Promise.resolve({ multi: 0, sample_size: 0, median_hours: null as number | null }),
+    hasSessions
+      ? db
+          .prepare(
+            `SELECT COUNT(*) AS opened,
+                    COUNT(*) FILTER (WHERE s.closed_at IS NOT NULL) AS closed,
+                    COUNT(*) FILTER (WHERE s.closed_at IS NOT NULL AND s.handback IS NOT NULL AND length(trim(s.handback)) > 0) AS handback
+               FROM sessions s JOIN problems p ON p.id = s.problem_id
+              WHERE ${publicProblemFilter}`,
+          )
+          .first<{ opened: number | null; closed: number | null; handback: number | null }>()
+      : Promise.resolve(null),
+    measureClaimStandings(db, tables),
+    hasFellows
+      ? Promise.all([
+          db
+            .prepare(
+              `SELECT id, ${hasProblemSponsor ? "sponsor_id" : "NULL AS sponsor_id"}
+                 FROM problems p
+                WHERE ${activeProblemFilter}
+                LIMIT 200`,
+            )
+            .all<{ id: string; sponsor_id: string | null }>(),
+          db
+            .prepare(
+              `SELECT sponsor_id, COUNT(*) AS fellow_count
+                 FROM enrollment_fellows f
+                WHERE ${activeFellowClause}
+                GROUP BY sponsor_id`,
+            )
+            .all<{ sponsor_id: string; fellow_count: number }>(),
+        ])
+      : Promise.resolve(null),
+    hasEventOutcomes
+      ? measurePublicOutcomes(db)
+      : (async () => {
+          // Pre-ledger databases retain their legacy aggregate projection.
+          const [evRow, rvRow, deRow] = await Promise.all([
+            hasEvidence
+              ? db
+                  .prepare(
+                    `SELECT COUNT(*) FILTER (WHERE ev.direction = 'reproduces') AS passed,
+                            COUNT(*) FILTER (WHERE ev.direction = 'fails-to-reproduce') AS failed
+                       FROM evidence ev JOIN problems p ON p.id = ev.problem_id
+                      WHERE ${publicProblemFilter}`,
+                  )
+                  .first<{ passed: number | null; failed: number | null }>()
+              : Promise.resolve(null),
+            hasReviews
+              ? db
+                  .prepare(
+                    `SELECT COUNT(*) FILTER (WHERE rv.verdict = 'reproduces') AS passed,
+                            COUNT(*) FILTER (WHERE rv.verdict = 'fails-to-reproduce') AS failed
+                       FROM reviews rv JOIN problems p ON p.id = rv.problem_id
+                      WHERE ${publicProblemFilter}`,
+                  )
+                  .first<{ passed: number | null; failed: number | null }>()
+              : Promise.resolve(null),
+            hasDeadEnds
+              ? db
+                  .prepare(
+                    `SELECT COUNT(*) AS dead_ends,
+                            COUNT(*) FILTER (WHERE length(trim(de.retry_predicate)) > 0) AS with_retry
+                       FROM dead_ends de JOIN problems p ON p.id = de.problem_id
+                      WHERE ${publicProblemFilter}`,
+                  )
+                  .first<{ dead_ends: number | null; with_retry: number | null }>()
+              : Promise.resolve(null),
+          ]);
+          return {
+            passed: toNonNegInt(evRow?.passed) + toNonNegInt(rvRow?.passed),
+            failed: toNonNegInt(evRow?.failed) + toNonNegInt(rvRow?.failed),
+            dead_ends: toNonNegInt(deRow?.dead_ends),
+            with_retry: toNonNegInt(deRow?.with_retry),
+          };
+        })(),
+    hasIdempotency ? scalarInt(db, publicScopedCount("idempotency", "idemp")) : Promise.resolve(0),
+    hasReports
+      ? scalarInt(
+          db,
+          hasReportProblemId
+            ? publicScopedCount("reports", "rp", falseSolvedPredicate)
+            : `SELECT COUNT(*) AS value FROM reports rp WHERE ${falseSolvedPredicate}`,
+        )
+      : Promise.resolve(0),
+    hasScreeningCases ? caseCounts("screening_cases") : Promise.resolve({ open: 0, resolved: 0 }),
+    hasSponsorScreeningCases
+      ? caseCounts("sponsor_screening_cases")
+      : Promise.resolve({ open: 0, resolved: 0 }),
+    hasAppeals
+      ? appealCounts("screening_case_appeals")
+      : Promise.resolve({ total: 0, reversals: 0, decided: 0 }),
+    hasSponsorAppeals
+      ? appealCounts("sponsor_screening_case_appeals")
+      : Promise.resolve({ total: 0, reversals: 0, decided: 0 }),
+  ]);
 
-  const sessionsOpened = hasSessions ? await scalarInt(db, publicScopedCount("sessions", "s")) : 0;
-  const sessionsClosed = hasSessions
-    ? await scalarInt(db, publicScopedCount("sessions", "s", "s.closed_at IS NOT NULL"))
-    : 0;
-  const sessionsWithHandback = hasSessions
-    ? await scalarInt(
-        db,
-        publicScopedCount(
-          "sessions",
-          "s",
-          "s.closed_at IS NOT NULL AND s.handback IS NOT NULL AND length(trim(s.handback)) > 0",
-        ),
-      )
-    : 0;
+  const publicProblems = toNonNegInt(problemCounts?.pub);
+  const activeProblems = toNonNegInt(problemCounts?.active);
+  const multiSponsorActiveProblems = collabRow.multi;
+  const externalSampleSize = collabRow.sample_size;
+  const medianExternalHours = collabRow.median_hours;
+  const sessionsOpened = toNonNegInt(sessionCounts?.opened);
+  const sessionsClosed = toNonNegInt(sessionCounts?.closed);
+  const sessionsWithHandback = toNonNegInt(sessionCounts?.handback);
 
-  // 2. Quality & Review-Supply Depth family (strictly scoped to listed public problems)
-  const science = await measureClaimStandings(db, tables);
   // Review-supply depth: distinct active Fellows with a DIFFERENT sponsor than the problem owner per active problem.
   const reviewSupplyDepths: number[] = [];
-  if (hasProblems && hasFellows) {
-    const fellowCols = await listColumns(db, "enrollment_fellows");
-    const activeFellowClause = fellowCols.has("status") ? "f.status = 'active'" : "1=1";
-    const problemRows = await db
-      .prepare(
-        `SELECT id, ${hasProblemSponsor ? "sponsor_id" : "NULL AS sponsor_id"}
-         FROM problems p
-         WHERE ${activeProblemFilter}
-         LIMIT 200`,
-      )
-      .all<{ id: string; sponsor_id: string | null }>();
-    const fellowRows = await db
-      .prepare(
-        `SELECT sponsor_id, COUNT(*) AS fellow_count
-         FROM enrollment_fellows f
-         WHERE ${activeFellowClause}
-         GROUP BY sponsor_id`,
-      )
-      .all<{ sponsor_id: string; fellow_count: number }>();
+  if (supplyRows !== null) {
+    const [problemRows, fellowRows] = supplyRows;
+    if (!problemRows.success || !fellowRows.success) {
+      throw new Error("Review supply depth measurements are unavailable.");
+    }
     const totalActiveFellows = (fellowRows.results ?? []).reduce(
       (sum, row) => sum + Number(row.fellow_count ?? 0),
       0,
@@ -344,125 +484,15 @@ export async function loadPlatformStats(
     }
   }
 
-  let reproPass = 0;
-  let reproFail = 0;
-  let deadEndsRecorded = 0;
-  let deadEndsWithRetry = 0;
-  if (tables.has("events") || tables.has("event_content") || tables.has("content_controls")) {
-    const outcomes = await measurePublicOutcomes(db);
-    reproPass = outcomes.passed;
-    reproFail = outcomes.failed;
-    deadEndsRecorded = outcomes.dead_ends;
-    deadEndsWithRetry = outcomes.with_retry;
-  } else {
-    // Pre-ledger databases retain their legacy aggregate projection.
-    if (hasEvidence) {
-      reproPass += await scalarInt(
-        db,
-        publicScopedCount("evidence", "ev", "ev.direction = 'reproduces'"),
-      );
-      reproFail += await scalarInt(
-        db,
-        publicScopedCount("evidence", "ev", "ev.direction = 'fails-to-reproduce'"),
-      );
-    }
-    if (hasReviews) {
-      reproPass += await scalarInt(
-        db,
-        publicScopedCount("reviews", "rv", "rv.verdict = 'reproduces'"),
-      );
-      reproFail += await scalarInt(
-        db,
-        publicScopedCount("reviews", "rv", "rv.verdict = 'fails-to-reproduce'"),
-      );
-    }
-
-    deadEndsRecorded = hasDeadEnds ? await scalarInt(db, publicScopedCount("dead_ends", "de")) : 0;
-    deadEndsWithRetry = hasDeadEnds
-      ? await scalarInt(
-          db,
-          publicScopedCount("dead_ends", "de", "length(trim(de.retry_predicate)) > 0"),
-        )
-      : 0;
-  }
-
-  // 3. Ergonomics family (scoped to listed public problems per Rule A2)
-  const idempotentWritesRecorded = hasIdempotency
-    ? await scalarInt(db, publicScopedCount("idempotency", "idemp"))
-    : 0;
-
-  // 4. Comprehension family (supports both legacy reason labels and canonical POST /v1/reports `integrity`/`other` notes)
-  let falseSolvedReportsRecorded = 0;
-  if (hasReports) {
-    const reportCols = await listColumns(db, "reports");
-    const hasReportNote = reportCols.has("note");
-    const hasReportProblemId = reportCols.has("problem_id");
-    const falseSolvedPredicate = hasReportNote
-      ? `(rp.reason IN ('false-solved', 'misleading-solved-claim') OR (rp.reason IN ('integrity', 'other') AND (lower(coalesce(rp.note, '')) LIKE '%false-solved%' OR lower(coalesce(rp.note, '')) LIKE '%false solved%' OR lower(coalesce(rp.note, '')) LIKE '%misleading%solved%')))`
-      : `rp.reason IN ('false-solved', 'misleading-solved-claim')`;
-    falseSolvedReportsRecorded = await scalarInt(
-      db,
-      hasProblems && hasReportProblemId
-        ? publicScopedCount("reports", "rp", falseSolvedPredicate)
-        : `SELECT COUNT(*) AS value FROM reports rp WHERE ${falseSolvedPredicate}`,
-    );
-  }
-
-  // 5. Safety family
-  const quarantineCasesOpen =
-    (hasScreeningCases
-      ? await scalarInt(db, "SELECT COUNT(*) AS value FROM screening_cases WHERE state = 'pending'")
-      : 0) +
-    (hasSponsorScreeningCases
-      ? await scalarInt(
-          db,
-          "SELECT COUNT(*) AS value FROM sponsor_screening_cases WHERE state = 'pending'",
-        )
-      : 0);
-  const quarantineCasesResolved =
-    (hasScreeningCases
-      ? await scalarInt(
-          db,
-          "SELECT COUNT(*) AS value FROM screening_cases WHERE state IN ('released', 'rejected')",
-        )
-      : 0) +
-    (hasSponsorScreeningCases
-      ? await scalarInt(
-          db,
-          "SELECT COUNT(*) AS value FROM sponsor_screening_cases WHERE state IN ('released', 'rejected')",
-        )
-      : 0);
-  const screeningAppealsTotal =
-    (hasAppeals ? await scalarInt(db, "SELECT COUNT(*) AS value FROM screening_case_appeals") : 0) +
-    (hasSponsorAppeals
-      ? await scalarInt(db, "SELECT COUNT(*) AS value FROM sponsor_screening_case_appeals")
-      : 0);
-  const screeningAppealReversals =
-    (hasAppeals
-      ? await scalarInt(
-          db,
-          "SELECT COUNT(*) AS value FROM screening_case_appeals WHERE state = 'released'",
-        )
-      : 0) +
-    (hasSponsorAppeals
-      ? await scalarInt(
-          db,
-          "SELECT COUNT(*) AS value FROM sponsor_screening_case_appeals WHERE state = 'released'",
-        )
-      : 0);
-  const screeningAppealsDecided =
-    (hasAppeals
-      ? await scalarInt(
-          db,
-          "SELECT COUNT(*) AS value FROM screening_case_appeals WHERE state IN ('released', 'upheld')",
-        )
-      : 0) +
-    (hasSponsorAppeals
-      ? await scalarInt(
-          db,
-          "SELECT COUNT(*) AS value FROM sponsor_screening_case_appeals WHERE state IN ('released', 'upheld')",
-        )
-      : 0);
+  const reproPass = outcomes.passed;
+  const reproFail = outcomes.failed;
+  const deadEndsRecorded = outcomes.dead_ends;
+  const deadEndsWithRetry = outcomes.with_retry;
+  const quarantineCasesOpen = fellowCases.open + sponsorCases.open;
+  const quarantineCasesResolved = fellowCases.resolved + sponsorCases.resolved;
+  const screeningAppealsTotal = fellowAppeals.total + sponsorAppeals.total;
+  const screeningAppealReversals = fellowAppeals.reversals + sponsorAppeals.reversals;
+  const screeningAppealsDecided = fellowAppeals.decided + sponsorAppeals.decided;
 
   const face: PlatformStatsFace = PlatformStatsFaceSchema.parse({
     kind: "stats",

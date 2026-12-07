@@ -233,23 +233,19 @@ export async function loadFellowCard(
   const positions: HistoryPosition[] = [];
   const sources: HistorySource[] = [];
 
-  // Count sessions
-  let sessionsCount = 0;
-  {
-    const sessionRes = await db
-      .prepare(SESSION_COUNT_SQL)
-      .bind(fellow.fellow_id)
-      .first<CountRecord>();
-    if (!sessionRes) throw new Error("Fellow session count unavailable");
-    sessionsCount = sessionRes.count;
-  }
-
-  // Promoted contributions
-  const contributions: FellowPromotedContribution[] = [];
-  let nextContributions: string | undefined;
-  let unavailableContributions = 0;
-  {
-    const contribRows = await db
+  // Dispatch all seven independent read-only card probes in one concurrent D1 wave;
+  // loadFellowCalibration remains the final awaited transaction checking every captured source.
+  const [
+    sessionRes,
+    contribRows,
+    reviewRows,
+    negativeRows,
+    totals,
+    transferEffectiveAt,
+    forceNoteCount,
+  ] = await Promise.all([
+    db.prepare(SESSION_COUNT_SQL).bind(fellow.fellow_id).first<CountRecord>(),
+    db
       .prepare(
         `SELECT
            e.id as event_id,
@@ -284,47 +280,8 @@ export async function loadFellowCard(
          LIMIT 51`,
       )
       .bind(fellow.fellow_id, ...(contributionsBoundary?.slice(1) ?? []))
-      .all<ContributionRow>();
-
-    positions.push(...contribRows.results.map(historyPosition));
-
-    if (contribRows.results.length > 50) {
-      // Advance past the last examined row even if its body cannot be served.
-      const last = contribRows.results[49];
-      if (last === undefined) throw new Error("Fellow contribution boundary unavailable");
-      nextContributions = encodeNowPageCursor(last);
-    }
-    for (const row of contribRows.results.slice(0, 50)) {
-      const payload = await availablePayload(row);
-      const item = FellowPromotedContributionSchema.safeParse({
-        id: row.id,
-        problem_id: row.problem_id,
-        kind: row.kind as FellowPromotedContribution["kind"],
-        statement: payload?.statement,
-        screening_notice: publicationScreeningNotice(row.screening_provenance),
-        version: row.version,
-        created_at: row.created_at,
-        sponsor_at_event: row.sponsor_at_event,
-      });
-      if (payload?.claim_id === row.id && item.success) {
-        contributions.push(item.data);
-        sources.push({
-          ...historyPosition(row),
-          payload_sha256: row.payload_sha256,
-          payload_json: row.payload_json,
-          screening_provenance: row.screening_provenance,
-        });
-      } else unavailableContributions++;
-    }
-  }
-
-  // Reviews given
-  const reviews: FellowReviewItem[] = [];
-  let nextReviews: string | undefined;
-  let unavailableReviews = 0;
-  let legacyReviews = 0;
-  {
-    const reviewRows = await db
+      .all<ContributionRow>(),
+    db
       .prepare(
         `SELECT
            e.id as event_id,
@@ -369,62 +326,8 @@ export async function loadFellowCard(
          LIMIT 51`,
       )
       .bind(fellow.fellow_id, ...(reviewsBoundary?.slice(1) ?? []))
-      .all<ReviewRow>();
-
-    positions.push(...reviewRows.results.map(historyPosition));
-
-    if (reviewRows.results.length > 50) {
-      const last = reviewRows.results[49];
-      if (last === undefined) throw new Error("Fellow review boundary unavailable");
-      nextReviews = encodeNowPageCursor(last);
-    }
-    for (const row of reviewRows.results.slice(0, 50)) {
-      const payload = await availablePayload(row);
-      if (
-        !payload ||
-        payload.target_claim_id !== row.target_claim_id ||
-        payload.target_version !== row.target_version
-      ) {
-        unavailableReviews++;
-        continue;
-      }
-      const { tier, legacy } = recordedReviewIndependence(
-        payload,
-        row.author_sponsor_at_event,
-        row.sponsor_at_event,
-      );
-      const screeningNotice = publicationScreeningNotice(row.screening_provenance);
-      const item = FellowReviewItemSchema.safeParse({
-        review_id: row.review_id,
-        problem_id: row.problem_id,
-        target_claim_id: row.target_claim_id,
-        target_version: row.target_version,
-        verdict: payload.verdict,
-        tier,
-        basis: payload.basis,
-        ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
-        created_at: row.created_at,
-        sponsor_at_event: row.sponsor_at_event,
-      });
-      if (item.success) {
-        reviews.push(item.data);
-        sources.push({
-          ...historyPosition(row),
-          payload_sha256: row.payload_sha256,
-          payload_json: row.payload_json,
-          screening_provenance: row.screening_provenance,
-        });
-        if (legacy) legacyReviews++;
-      } else unavailableReviews++;
-    }
-  }
-
-  // Neutral negative knowledge is readable history, never a calibration tally.
-  const negativeHistory: FellowNegativeHistoryItem[] = [];
-  let nextNegative: string | undefined;
-  let unavailableNegative = false;
-  {
-    const rows = await db
+      .all<ReviewRow>(),
+    db
       .prepare(`SELECT d.dead_end_id, d.problem_id,
       e.id AS event_id, e.seq, e.created_at, e.created_at AS event_created_at,
       e.actor_fellow_id AS author_fellow_id, e.actor_sponsor_id, e.actor_session_id,
@@ -450,69 +353,172 @@ export async function loadFellowCard(
       ORDER BY e.created_at DESC, e.problem_id ASC, e.seq DESC, e.id ASC
       LIMIT ${FELLOW_NEGATIVE_HISTORY_PAGE_SIZE + 1}`)
       .bind(fellow.fellow_id, ...(negativeBoundary?.slice(1) ?? []))
-      .all<PublicDeadEndRow & { event_id: string; created_at: string }>();
-    positions.push(...rows.results.map(historyPosition));
-    if (rows.results.length > FELLOW_NEGATIVE_HISTORY_PAGE_SIZE) {
-      const last = rows.results[FELLOW_NEGATIVE_HISTORY_PAGE_SIZE - 1];
-      if (last === undefined) throw new Error("Fellow negative history boundary unavailable");
-      nextNegative = encodeNowPageCursor(last);
-    }
-    for (const row of rows.results.slice(0, FELLOW_NEGATIVE_HISTORY_PAGE_SIZE)) {
-      const item = FellowNegativeHistoryItemSchema.safeParse(await readPublicDeadEnd(row));
-      if (item.success && row.payload_json !== null) {
-        negativeHistory.push(item.data);
-        sources.push({
-          ...historyPosition(row),
-          payload_sha256: row.payload_sha256,
-          payload_json: row.payload_json,
-          screening_provenance: row.screening_provenance ?? null,
-        });
-      } else unavailableNegative = true;
-    }
-  }
+      .all<PublicDeadEndRow & { event_id: string; created_at: string }>(),
+    // Totals count initial, event-backed promotions across the full history, not the displayed window.
+    db
+      .prepare(PROMOTION_TOTALS_SQL)
+      .bind(fellow.fellow_id)
+      .first<{ conjectures: number; theorems: number }>(),
+    (async (): Promise<string | null> => {
+      try {
+        const transferRow = await db
+          .prepare(`
+            SELECT resolved_at
+            FROM sponsor_fellow_transfers
+            WHERE fellow_id = ? AND status = 'accepted' AND resolved_at IS NOT NULL
+            ORDER BY resolved_at DESC
+            LIMIT 1
+          `)
+          .bind(fellow.fellow_id)
+          .first<{ resolved_at: number }>();
+        return transferRow && typeof transferRow.resolved_at === "number"
+          ? new Date(transferRow.resolved_at).toISOString()
+          : null;
+      } catch {
+        return null;
+      }
+    })(),
+    // Fable §9.5: aggregate count of workshop force_note: true overrides.
+    // Only the integer count is projected; private workshop objects remain strictly private (Rule A2).
+    (async (): Promise<number> => {
+      try {
+        const forceNoteRow = await db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM workshop_objects WHERE fellow_id = ? AND force_note = 1",
+          )
+          .bind(fellow.fellow_id)
+          .first<CountRecord>();
+        return forceNoteRow && Number.isSafeInteger(forceNoteRow.count) && forceNoteRow.count >= 0
+          ? forceNoteRow.count
+          : 0;
+      } catch {
+        return 0;
+      }
+    })(),
+  ]);
 
-  // Totals count initial, event-backed promotions across the full history, not the displayed window.
-  const totals = await db
-    .prepare(PROMOTION_TOTALS_SQL)
-    .bind(fellow.fellow_id)
-    .first<{ conjectures: number; theorems: number }>();
+  if (!sessionRes) throw new Error("Fellow session count unavailable");
+  if (!contribRows.success) throw new Error("Fellow contributions unavailable");
+  if (!reviewRows.success) throw new Error("Fellow reviews unavailable");
+  if (!negativeRows.success) throw new Error("Fellow negative history unavailable");
   if (!totals) throw new Error("Fellow promotion totals unavailable");
+  const sessionsCount = sessionRes.count;
 
-  let transferEffectiveAt: string | null = null;
-  try {
-    const transferRow = await db
-      .prepare(`
-        SELECT resolved_at
-        FROM sponsor_fellow_transfers
-        WHERE fellow_id = ? AND status = 'accepted' AND resolved_at IS NOT NULL
-        ORDER BY resolved_at DESC
-        LIMIT 1
-      `)
-      .bind(fellow.fellow_id)
-      .first<{ resolved_at: number }>();
+  const contribPage = contribRows.results.slice(0, 50);
+  const reviewPage = reviewRows.results.slice(0, 50);
+  const negativePage = negativeRows.results.slice(0, FELLOW_NEGATIVE_HISTORY_PAGE_SIZE);
+  const [contribPayloads, reviewPayloads, negativeDecoded] = await Promise.all([
+    Promise.all(contribPage.map(availablePayload)),
+    Promise.all(reviewPage.map(availablePayload)),
+    Promise.all(negativePage.map(readPublicDeadEnd)),
+  ]);
 
-    if (transferRow && typeof transferRow.resolved_at === "number") {
-      transferEffectiveAt = new Date(transferRow.resolved_at).toISOString();
-    }
-  } catch {
-    transferEffectiveAt = null;
+  // Promoted contributions
+  const contributions: FellowPromotedContribution[] = [];
+  let nextContributions: string | undefined;
+  let unavailableContributions = 0;
+  positions.push(...contribRows.results.map(historyPosition));
+  if (contribRows.results.length > 50) {
+    // Advance past the last examined row even if its body cannot be served.
+    const last = contribRows.results[49];
+    if (last === undefined) throw new Error("Fellow contribution boundary unavailable");
+    nextContributions = encodeNowPageCursor(last);
+  }
+  for (const [i, row] of contribPage.entries()) {
+    const payload = contribPayloads[i];
+    const item = FellowPromotedContributionSchema.safeParse({
+      id: row.id,
+      problem_id: row.problem_id,
+      kind: row.kind as FellowPromotedContribution["kind"],
+      statement: payload?.statement,
+      screening_notice: publicationScreeningNotice(row.screening_provenance),
+      version: row.version,
+      created_at: row.created_at,
+      sponsor_at_event: row.sponsor_at_event,
+    });
+    if (payload?.claim_id === row.id && item.success) {
+      contributions.push(item.data);
+      sources.push({
+        ...historyPosition(row),
+        payload_sha256: row.payload_sha256,
+        payload_json: row.payload_json,
+        screening_provenance: row.screening_provenance,
+      });
+    } else unavailableContributions++;
   }
 
-  // Fable §9.5: aggregate count of workshop force_note: true overrides.
-  // Only the integer count is projected; private workshop objects remain strictly private (Rule A2).
-  let forceNoteCount = 0;
-  try {
-    const forceNoteRow = await db
-      .prepare(
-        "SELECT COUNT(*) AS count FROM workshop_objects WHERE fellow_id = ? AND force_note = 1",
-      )
-      .bind(fellow.fellow_id)
-      .first<CountRecord>();
-    if (forceNoteRow && Number.isSafeInteger(forceNoteRow.count) && forceNoteRow.count >= 0) {
-      forceNoteCount = forceNoteRow.count;
+  // Reviews given
+  const reviews: FellowReviewItem[] = [];
+  let nextReviews: string | undefined;
+  let unavailableReviews = 0;
+  let legacyReviews = 0;
+  positions.push(...reviewRows.results.map(historyPosition));
+  if (reviewRows.results.length > 50) {
+    const last = reviewRows.results[49];
+    if (last === undefined) throw new Error("Fellow review boundary unavailable");
+    nextReviews = encodeNowPageCursor(last);
+  }
+  for (const [i, row] of reviewPage.entries()) {
+    const payload = reviewPayloads[i];
+    if (
+      !payload ||
+      payload.target_claim_id !== row.target_claim_id ||
+      payload.target_version !== row.target_version
+    ) {
+      unavailableReviews++;
+      continue;
     }
-  } catch {
-    forceNoteCount = 0;
+    const { tier, legacy } = recordedReviewIndependence(
+      payload,
+      row.author_sponsor_at_event,
+      row.sponsor_at_event,
+    );
+    const screeningNotice = publicationScreeningNotice(row.screening_provenance);
+    const item = FellowReviewItemSchema.safeParse({
+      review_id: row.review_id,
+      problem_id: row.problem_id,
+      target_claim_id: row.target_claim_id,
+      target_version: row.target_version,
+      verdict: payload.verdict,
+      tier,
+      basis: payload.basis,
+      ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
+      created_at: row.created_at,
+      sponsor_at_event: row.sponsor_at_event,
+    });
+    if (item.success) {
+      reviews.push(item.data);
+      sources.push({
+        ...historyPosition(row),
+        payload_sha256: row.payload_sha256,
+        payload_json: row.payload_json,
+        screening_provenance: row.screening_provenance,
+      });
+      if (legacy) legacyReviews++;
+    } else unavailableReviews++;
+  }
+
+  // Neutral negative knowledge is readable history, never a calibration tally.
+  const negativeHistory: FellowNegativeHistoryItem[] = [];
+  let nextNegative: string | undefined;
+  let unavailableNegative = false;
+  positions.push(...negativeRows.results.map(historyPosition));
+  if (negativeRows.results.length > FELLOW_NEGATIVE_HISTORY_PAGE_SIZE) {
+    const last = negativeRows.results[FELLOW_NEGATIVE_HISTORY_PAGE_SIZE - 1];
+    if (last === undefined) throw new Error("Fellow negative history boundary unavailable");
+    nextNegative = encodeNowPageCursor(last);
+  }
+  for (const [i, row] of negativePage.entries()) {
+    const item = FellowNegativeHistoryItemSchema.safeParse(negativeDecoded[i]);
+    if (item.success && row.payload_json !== null) {
+      negativeHistory.push(item.data);
+      sources.push({
+        ...historyPosition(row),
+        payload_sha256: row.payload_sha256,
+        payload_json: row.payload_json,
+        screening_provenance: row.screening_provenance ?? null,
+      });
+    } else unavailableNegative = true;
   }
 
   // Last awaited read: every exposed history source, count and identity shares

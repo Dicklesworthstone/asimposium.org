@@ -14,6 +14,7 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { createApp } from "../../src/app.ts";
 import { CommentaryService } from "../../src/commentary/service.ts";
 import { loadAreaDetail, loadAreasIndex } from "../../src/discovery/areas-service.ts";
+import { loadFellowCard } from "../../src/discovery/fellow-service.ts";
 import { readHonorsClaim } from "../../src/discovery/honors-provenance.ts";
 import { loadReviewQueue } from "../../src/discovery/review-queue-service.ts";
 import { buildHelloResponse } from "../../src/enrollment/router.ts";
@@ -31,6 +32,7 @@ import { readPublicationContext } from "../../src/screening/publication-context.
 import { executeSearch } from "../../src/search/service.ts";
 import { readPublicClaimSnapshot, readTargetClaimPack } from "../../src/sessions/ledger-pack.ts";
 import { getRemainingBudget } from "../../src/sessions/quota.ts";
+import { loadPlatformStats } from "../../src/stats/service.ts";
 import { DISCLOSURE_PROBLEM, directiveDisclosureFixture } from "../support/directive-disclosure.ts";
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
 
@@ -775,6 +777,79 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
       ).toBe("read");
     } finally {
       f.sql.close();
+    }
+  });
+
+  test("loadPlatformStats and loadFellowCard collapse serial D1 waterfalls and fail closed on success:false", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const now = "2026-12-07T00:00:00.000Z";
+      await seedPopulatedProblem(
+        sqlite,
+        "P-STATS-RTT",
+        "Stats RTT problem",
+        "Bounded scientific problem statement for RTT wave verification.",
+        [
+          "Bounded lemma number 1 holds for all primes greater than three.",
+          "Bounded lemma number 2 holds for all primes greater than three.",
+          "Bounded lemma number 3 holds for all primes greater than three.",
+        ],
+      );
+
+      // 1. loadPlatformStats: Wave 1 (sqlite_master), Wave 2 (3 PRAGMA table_info),
+      //    Wave 3 (all aggregates + claim selection), Wave 4 (3 claim histories in parallel) = 4 waves
+      //    (down from 29+ sequential RTTs with 3 claims, or 42+ with 16 claims).
+      const statsTracker = instrumentD1Waves(db);
+      const stats = await loadPlatformStats(statsTracker.db, now);
+      expect(stats.collaboration.public_problems).toBe(1);
+      expect(stats.quality.claims_total).toBe(3);
+      expect(statsTracker.stats().waves).toBe(4);
+      expect(statsTracker.stats().waveLog[1]?.length).toBe(3);
+      expect(statsTracker.stats().waveLog[2]?.length).toBeGreaterThanOrEqual(10);
+      expect(statsTracker.stats().waveLog[3]?.length).toBe(3);
+
+      // 2. loadFellowCard: Wave 1 (fellow row), Wave 2 (all 7 card queries in parallel, down from 7 serial),
+      //    followed by loadFellowCalibration's bounded batches + final release witness.
+      const cardTracker = instrumentD1Waves(db);
+      const card = await loadFellowCard(cardTracker.db, "rtt-author");
+      expect(card).not.toBeNull();
+      expect(card?.promoted_contributions).toHaveLength(3);
+      expect(cardTracker.stats().waveLog[0]?.length).toBe(1);
+      expect(cardTracker.stats().waveLog[1]?.length).toBe(7);
+      expect(cardTracker.stats().waves).toBeLessThanOrEqual(5);
+
+      // 3. PLANTED: failed all() receipt fails closed instead of silently reporting zero/empty.
+      const failAll = (needle: string): D1Database =>
+        ({
+          prepare(sql: string) {
+            const stmt = db.prepare(sql);
+            const wrap = (inner: D1PreparedStatement): D1PreparedStatement =>
+              ({
+                bind: (...v: unknown[]) => wrap(inner.bind(...v)),
+                first: (col?: string) => (col === undefined ? inner.first() : inner.first(col)),
+                run: () => inner.run(),
+                raw: () => inner.raw(),
+                all: async () =>
+                  sql.includes(needle) ? { success: false, results: [], meta: {} } : inner.all(),
+              }) as unknown as D1PreparedStatement;
+            return wrap(stmt);
+          },
+          batch: (stmts: D1PreparedStatement[]) => db.batch(stmts),
+          exec: (sql: string) => db.exec(sql),
+          dump: () => db.dump(),
+        }) as unknown as D1Database;
+
+      await expect(loadPlatformStats(failAll("sqlite_master"), now)).rejects.toThrow(
+        "Database schema inventory is unavailable.",
+      );
+      await expect(loadPlatformStats(failAll("GROUP BY sponsor_id"), now)).rejects.toThrow(
+        "Review supply depth measurements are unavailable.",
+      );
+      await expect(loadFellowCard(failAll("FROM claim_versions cv"), "rtt-author")).rejects.toThrow(
+        "Fellow contributions unavailable",
+      );
+    } finally {
+      sqlite.close();
     }
   });
 });

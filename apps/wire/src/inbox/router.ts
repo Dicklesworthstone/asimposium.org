@@ -34,6 +34,9 @@ import {
   unfollowProblem,
 } from "./store.ts";
 
+const INBOX_SCHEMA_URL = "https://a.asimposium.org/schemas/inbox.v1.json";
+const PROBLEM_SCHEMA_URL = "https://a.asimposium.org/schemas/problem.v1.json";
+
 export interface InboxRouterOptions {
   readonly service: EnrollmentService;
   readonly db?: D1Database;
@@ -191,7 +194,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
           fixHint: "Provide a valid non-negative integer cursor or omit the parameter.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/inbox.v1.json",
+            schema: INBOX_SCHEMA_URL,
             example: { since: 0 },
           },
         });
@@ -211,7 +214,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
           fixHint: "Specify a limit between 1 and 100.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/inbox.v1.json",
+            schema: INBOX_SCHEMA_URL,
             example: { limit: 50 },
           },
         });
@@ -302,7 +305,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
         fixHint: "Provide an array of notice_ids or an until_seq integer.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/inbox.v1.json",
+          schema: INBOX_SCHEMA_URL,
           example: { until_seq: 10 },
         },
       });
@@ -320,7 +323,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
         fixHint: "Provide an array of notice_ids or an until_seq integer.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/inbox.v1.json",
+          schema: INBOX_SCHEMA_URL,
           example: { until_seq: 10 },
         },
       });
@@ -336,7 +339,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
         fixHint: "Provide an array of notice_ids or an until_seq integer.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/inbox.v1.json",
+          schema: INBOX_SCHEMA_URL,
           example: { until_seq: 10 },
         },
       });
@@ -382,7 +385,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
         fixHint: "Specify a valid problem identifier like P-4DSP.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/problem.v1.json",
+          schema: PROBLEM_SCHEMA_URL,
           example: { method: "GET", path: "/problems.json" },
         },
       });
@@ -401,7 +404,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
           fixHint: "Choose an existing problem from /problems.json.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problem.v1.json",
+            schema: PROBLEM_SCHEMA_URL,
             example: { method: "GET", path: "/problems.json" },
           },
         });
@@ -422,7 +425,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
           fixHint: "Choose an existing problem from /problems.json.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problem.v1.json",
+            schema: PROBLEM_SCHEMA_URL,
             example: { method: "GET", path: "/problems.json" },
           },
         });
@@ -442,7 +445,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
         fixHint: "Choose an existing problem from /problems.json.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/problem.v1.json",
+          schema: PROBLEM_SCHEMA_URL,
           example: { method: "GET", path: "/problems.json" },
         },
       });
