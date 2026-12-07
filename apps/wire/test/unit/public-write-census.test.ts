@@ -778,6 +778,7 @@ describe("P7 public-write census (kqz5)", () => {
       "src/sessions/friction-request.ts": "delegates to the screened evidence handler",
       "src/sessions/discrimination-request.ts": "delegates to the screened evidence batch handler",
       "src/sessions/refusal-schema.ts": "maps refused routes to schema slices; writes nothing",
+      "src/sessions/working-moves.ts": "formats displayed action paths for the current session",
       "src/discovery/discovery.ts": "OpenAPI generation, not dispatch",
       "src/discovery/artifact-publications-discovery.ts": "OpenAPI generation, not dispatch",
       "src/discovery/artifact-uploads-discovery.ts": "OpenAPI generation, not dispatch",
