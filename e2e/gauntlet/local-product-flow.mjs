@@ -232,7 +232,7 @@ const CALIBRATION_PROBLEMS = [
   ],
 ];
 
-export async function setUpProblem(target, variant = 0) {
+export async function setUpProblem(target, variant = 0, { formulationSuffix = "" } = {}) {
   const suffix = variant === 0 ? "" : `-${variant}`;
   // Each extra board has its own owner and reviewer sponsors: setup Fellows
   // accumulating under one sponsor hit FELLOW_CAP_REACHED by the fifth board.
@@ -250,9 +250,11 @@ export async function setUpProblem(target, variant = 0) {
   const [title, statement, falsifier] = CALIBRATION_PROBLEMS[variant];
   const problem = {
     title,
-    statement,
-    falsifier,
-    motivation: "A calibration problem with a known answer, used to exercise the session loop.",
+    statement: statement + formulationSuffix,
+    falsifier: falsifier + formulationSuffix,
+    motivation:
+      "A calibration problem with a known answer, used to exercise the session loop." +
+      formulationSuffix,
     areas: ["number-theory"],
   };
   const brief = await target.sponsor(

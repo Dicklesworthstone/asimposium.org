@@ -41,6 +41,7 @@ import {
   WorkshopPublicationRequestSchema,
   WorkshopPushResponseSchema,
 } from "../../packages/contracts/src/sessions.ts";
+import { statementVersionPath } from "../../packages/contracts/src/statements.ts";
 import { HARNESS_ADAPTERS } from "./adapters.ts";
 import {
   harnessStartupProblem,
@@ -106,8 +107,8 @@ function jsonBody(bytes) {
   }
 }
 
-function offeredFirstClaimCursor(pack) {
-  if (!pack) return null;
+function offeredFirstClaim(pack) {
+  if (!pack || !Number.isSafeInteger(pack.cursor)) return null;
   const items = pack.items.filter((item) => item.id === "SYS-working-moves");
   if (items.length !== 1 || items[0].kind !== "move") return null;
   const move = NextMoveCandidateSchema.safeParse(firstClaimOffer(pack));
@@ -115,18 +116,41 @@ function offeredFirstClaimCursor(pack) {
   const { contract } = move.data;
   const preparation = contract.preparation;
   if (
+    !preparation ||
+    preparation.problem_id !== pack.problem ||
+    preparation.captured_cursor !== pack.cursor ||
     contract.target_contract !== WORKSHOP_PUBLICATION_REQUEST_SCHEMA_PATH ||
     contract.request?.method !== "POST" ||
     contract.request?.path !== "/v1/sessions/{id}/promote" ||
-    preparation?.workshop_first?.method !== "POST" ||
+    preparation.workshop_first?.method !== "POST" ||
     preparation.workshop_first.path !== "/v1/sessions/{id}/workshop" ||
     preparation.workshop_first.type !== "claim-draft" ||
     preparation.saved_promotion_example?.client_context_cursor !== pack.cursor ||
-    !hasExactFirstClaimFormulation(pack, preparation, pack.problem, pack.session)
+    preparation.read_first?.method !== "GET"
   ) {
     return null;
   }
-  return pack.cursor;
+  const version = preparation.statement_version;
+  if (
+    !Number.isSafeInteger(version) ||
+    version < 1 ||
+    preparation.read_first.working_pack_item !== `S@${version}`
+  )
+    return null;
+  const statementPath = statementVersionPath(pack.problem, version, "md", {
+    through: pack.cursor,
+  });
+  if (preparation.read_first.path !== statementPath) return null;
+  return {
+    cursor: pack.cursor,
+    statement_path: statementPath,
+    formulation_in_pack: hasExactFirstClaimFormulation(
+      pack,
+      preparation,
+      pack.problem,
+      pack.session,
+    ),
+  };
 }
 
 function followedOfferedFirstClaim(observations, promotion, problemId) {
@@ -148,20 +172,44 @@ function followedOfferedFirstClaim(observations, promotion, problemId) {
       Number.isSafeInteger(draft.completed_order) &&
       draft.completed_order < promotion.started_order,
   );
-  return (
-    draft !== undefined &&
-    observations.some(
-      (pack) =>
-        pack.path === `${sessionPath}/pack` &&
-        pack.pack_problem_id === problemId &&
-        pack.offered_first_claim_cursor === selection.client_context_cursor &&
-        Number.isSafeInteger(pack.completed_order) &&
-        pack.completed_order < draft.started_order,
+  if (!draft) return false;
+  return observations.some((pack) => {
+    const offer = pack.offered_first_claim;
+    if (
+      pack.path !== `${sessionPath}/pack` ||
+      pack.pack_problem_id !== problemId ||
+      offer?.cursor !== selection.client_context_cursor ||
+      !Number.isSafeInteger(pack.completed_order) ||
+      pack.completed_order >= draft.started_order
     )
-  );
+      return false;
+    return (
+      offer.formulation_in_pack ||
+      observations.some(
+        (read) =>
+          read.exact_statement_read === offer.statement_path &&
+          read.started_order > pack.completed_order &&
+          Number.isSafeInteger(read.completed_order) &&
+          read.completed_order < draft.started_order,
+      )
+    );
+  });
 }
 
 const fingerprint = (value) => createHash("sha256").update(value).digest();
+
+function isExactMarkdownDelivery(response, bytes, statementPath) {
+  if (
+    response.status !== 200 ||
+    bytes.length === 0 ||
+    response.headers.get("content-location") !== statementPath ||
+    response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "text/markdown"
+  )
+    return false;
+  // The statement renderer hashes the decoded body with its format prefix.
+  const digest = createHash("sha256").update("md\n").update(bytes).digest("hex");
+  return response.headers.get("etag")?.replace(/^W\//, "") === `"${digest}"`;
+}
 
 export function validateStagingAgentOrigin(rawOrigin, options = {}) {
   const allowLoopback = options.allowLoopback === true;
@@ -387,7 +435,8 @@ export async function startStagingRecordingProxy({
       if (completionOrder !== null) onDelivered?.();
       const observed = { ...pendingObs, completed_order: completionOrder };
       observations.push(observed);
-      if (usesIssuedToken || enrollmentClaim) evidence.push(observed);
+      if (usesIssuedToken || enrollmentClaim || observed.exact_statement_read)
+        evidence.push(observed);
     };
     observeResponseFinish(
       res,
@@ -429,6 +478,20 @@ export async function startStagingRecordingProxy({
     }
     const rawBody = chunks.length === 0 ? undefined : Buffer.concat(chunks);
     const method = req.method ?? "GET";
+    const requestPath = url.pathname + url.search;
+    // A public read may be anonymous. Only this attempt's proxy can witness it,
+    // after delivering an authenticated offer for these exact coordinates.
+    const readsOfferedStatement =
+      method === "GET" &&
+      url.pathname.startsWith("/p/") &&
+      url.pathname.endsWith(".md") &&
+      (usesIssuedToken || req.headers.authorization === undefined) &&
+      evidence.some(
+        (pack) =>
+          pack.offered_first_claim?.statement_path === requestPath &&
+          Number.isSafeInteger(pack.completed_order) &&
+          pack.completed_order < startedOrder,
+      );
     const claiming = method === "POST" && url.pathname === "/v1/fellows";
     const polling =
       method === "POST" &&
@@ -678,7 +741,11 @@ export async function startStagingRecordingProxy({
       claim_receipt: claimReceipt,
       has_falsifier: hasFalsifier,
       pack_problem_id: pack?.problem ?? null,
-      offered_first_claim_cursor: offeredFirstClaimCursor(pack),
+      offered_first_claim: offeredFirstClaim(pack),
+      exact_statement_read:
+        readsOfferedStatement && isExactMarkdownDelivery(upstreamRes, bytes, requestPath)
+          ? requestPath
+          : null,
       created_claim_draft: createdClaimDraft,
       saved_draft: savedDraft,
       method,

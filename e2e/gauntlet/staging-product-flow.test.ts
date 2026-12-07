@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
 import { firstClaimMove } from "../../apps/wire/src/mega-commands/ledger-moves.ts";
@@ -7,6 +8,7 @@ import {
   SessionCloseRequestSchema,
   WorkshopPushRequestSchema,
 } from "../../packages/contracts/src/sessions.ts";
+import { statementVersionPath } from "../../packages/contracts/src/statements.ts";
 import claimFaceFixture from "../../packages/contracts/test/fixtures/valid/ledger-claim-face.json";
 import {
   fetchAnonymousPublicClaims,
@@ -64,6 +66,12 @@ async function startLoopbackStagingServer(
     closeReceipt?: "wrong-session" | "malformed";
     packResponse?: "malformed" | "wrong-session" | "wrong-problem" | "other-profile" | "public";
     offer?: "absent" | "other-move" | "no-formulation";
+    statementResponse?:
+      | "wrong-location"
+      | "wrong-etag"
+      | "weak-etag"
+      | "wrong-media"
+      | "not-modified";
     stallCard?: boolean;
     stallClaims?: boolean;
   } = {},
@@ -139,6 +147,30 @@ async function startLoopbackStagingServer(
         hello_url: `${origin}/v1/hello`,
         suggested_next: "GET /v1/hello with the bearer token",
       });
+    }
+
+    if (
+      (req.method === "GET" || req.method === "HEAD") &&
+      [1, 2].some((version) => url.pathname === statementVersionPath(PROBLEM_ID, version, "md"))
+    ) {
+      const body =
+        "# Exact formulation\n\nThe integers in the finite range share a testable property.\n";
+      const digest = createHash("sha256").update("md\n").update(body).digest("hex");
+      let etag = `"${digest}"`;
+      if (options.statementResponse === "weak-etag") etag = `W/${etag}`;
+      if (options.statementResponse === "wrong-etag") etag = '"other"';
+      const status = options.statementResponse === "not-modified" ? 304 : 200;
+      res.writeHead(status, {
+        "content-type":
+          options.statementResponse === "wrong-media" ? "text/plain" : "text/markdown",
+        "content-location":
+          options.statementResponse === "wrong-location"
+            ? url.pathname
+            : `${url.pathname}${url.search}`,
+        etag,
+      });
+      res.end(body);
+      return;
     }
 
     if (req.method === "GET" && url.pathname === `/p/${PROBLEM_ID}/claims.json`) {
@@ -428,6 +460,15 @@ async function scriptedAgentLoop(
     token?: string;
     foreignFlow?: string;
     statement?: string;
+    statementRead?:
+      | "issued"
+      | "anonymous"
+      | "foreign"
+      | "wrong-version"
+      | "wrong-cursor"
+      | "head"
+      | "early"
+      | "late";
     movePath?:
       | "inline"
       | "omitted-cursor"
@@ -501,8 +542,39 @@ async function scriptedAgentLoop(
     return ((await response.json()) as { cursor?: number }).cursor;
   };
   const earlierDraft = options.movePath === "earlier-draft" ? await workshop() : undefined;
+  const readStatement = async (cursor: number | undefined) => {
+    const target = statementVersionPath(
+      problemId,
+      options.statementRead === "wrong-version" ? 2 : 1,
+      "md",
+      {
+        through: options.statementRead === "wrong-cursor" ? (cursor ?? 0) + 1 : cursor,
+      },
+    );
+    const response = await fetch(`${base}${target}`, {
+      method: options.statementRead === "head" ? "HEAD" : "GET",
+      headers:
+        options.statementRead === "anonymous"
+          ? {}
+          : options.statementRead === "foreign"
+            ? { authorization: "Bearer unrelated-fellow" }
+            : auth,
+    });
+    expect([200, 304]).toContain(response.status);
+    await response.arrayBuffer();
+  };
+  // The canned upstream allocates the pack cursor with the session ID.
+  if (options.statementRead === "early") await readStatement(Number(session_id.slice(2)));
   let cursor = options.skipPack || options.movePath === "late-pack" ? undefined : await readPack();
+  if (
+    options.statementRead &&
+    options.statementRead !== "early" &&
+    options.statementRead !== "late"
+  ) {
+    await readStatement(cursor);
+  }
   const draft = await workshop();
+  if (options.statementRead === "late") await readStatement(cursor);
   if (options.movePath === "late-pack") cursor = await readPack();
   if (options.movePath === "omitted-cursor") cursor = undefined;
   if (options.movePath === "wrong-cursor") cursor = (cursor ?? 0) + 1;
@@ -540,6 +612,50 @@ async function scriptedAgentLoop(
 }
 
 describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
+  test.each([
+    { statementRead: "issued", followed: true },
+    { statementRead: "anonymous", followed: true },
+    { statementRead: "issued", statementResponse: "weak-etag", followed: true },
+    { statementRead: "foreign", followed: false },
+    { statementRead: "wrong-version", followed: false },
+    { statementRead: "wrong-cursor", followed: false },
+    { statementRead: "head", followed: false },
+    { statementRead: "early", followed: false },
+    { statementRead: "late", followed: false },
+    { statementRead: "issued", statementResponse: "wrong-location", followed: false },
+    { statementRead: "issued", statementResponse: "wrong-etag", followed: false },
+    { statementRead: "issued", statementResponse: "wrong-media", followed: false },
+    { statementRead: "issued", statementResponse: "not-modified", followed: false },
+  ] as const)(
+    "separate canonical formulation delivery establishes move credit (%j)",
+    async (control) => {
+      const server = await startLoopbackStagingServer({
+        offer: "no-formulation",
+        statementResponse: "statementResponse" in control ? control.statementResponse : undefined,
+      });
+      try {
+        const minted = server.mint(1);
+        const outcome = await runStagingCohort({
+          targetOrigin: server.origin,
+          allowLoopback: true,
+          entries: parseJoinUrlsFile(minted.joinUrl, {
+            problemId: PROBLEM_ID,
+            sponsorId: SPONSOR_ID,
+          }),
+          approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+          runner: ({ joinUrl }) => scriptedAgentLoop(joinUrl, PROBLEM_ID, control),
+        });
+        expect(outcome.attempts[0]?.reached).toContain("promoted_public");
+        expect(outcome.attempts[0]?.reached).toContain("closed");
+        expect(outcome.attempts[0]?.offered_move_followed).toBe(control.followed);
+        expect(outcome.results[0]?.completed).toBe(control.followed);
+        expect(outcome.attempts[0]?.requests_to_first_promotion).toBeGreaterThan(0);
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
   test.each([
     { movePath: "inline" },
     { movePath: "omitted-cursor" },

@@ -89,17 +89,19 @@ Current scope:
   Set `GAUNTLET_JOIN_URLS_FILE=-` in either evaluator command to read the join
   list from standard input. Pipe it from a trusted provisioning account to
   avoid placing the complete cohort's invitation secrets on the evaluator disk.
-  `node e2e/gauntlet/staging-local-rehearsal.mjs` proves ordinary and saved-draft
-  loops plus skip-close/definition negative controls against real local
-  Workerd/D1/R2. It uses local fixture screening and signed test sponsors, has
-  no model usage, and deliberately cannot pass the staging cohort score.
+  `node e2e/gauntlet/staging-local-rehearsal.mjs` exercises ordinary and
+  saved-draft loops plus skip-close and definition controls on local
+  Workerd/D1/R2. The saved-draft cases use both packed and separately fetched
+  formulations. The rehearsal uses fixture screening and signed test
+  sponsors. With zero model usage, it cannot pass the staging cohort score.
   Both observers check that a delivered, contract-valid working pack belongs
   to the scored session and problem. Staging credits the offered `state-claim`
-  move when the exact formulation arrives in that pack, the agent creates a
-  typed draft afterwards, and its first qualified publication uses that saved
-  revision at the offered cursor. The state and usage diagnostics also cover
-  other successful publication paths. Other move types, separately fetched
-  formulations, and error-body comprehension still need evidence.
+  move when the exact formulation arrives in that pack or in a verified
+  Markdown response from its offered version and cursor. The agent must then
+  create a typed draft and use that saved revision at the offered cursor in its
+  first qualified publication. The state and usage diagnostics also cover
+  other successful publication paths. Other move types and error-body
+  comprehension still need evidence.
   Transcript text, literal fixture token totals and ten distinct ordinal rows
   cannot establish the flagship gate. Acceptance still requires ten fresh
   sessions across at least three harnesses, at least eight complete product

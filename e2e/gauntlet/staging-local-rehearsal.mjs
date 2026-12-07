@@ -20,9 +20,21 @@ try {
     "complete-typed",
     "skip-close",
     "definition-only",
+    "complete-typed-separate",
   ].entries()) {
-    const attemptProblem = index === 0 ? problemId : await setUpProblem(target, index);
+    const separate = mode === "complete-typed-separate";
+    // Push the total above the pack's 18,000-character item limit while each
+    // field stays within its contract. The Worker must compose the fallback.
+    const attemptProblem =
+      index === 0
+        ? problemId
+        : await setUpProblem(target, index, {
+            formulationSuffix: separate
+              ? "\nThe calibration concerns only the stated integer range.".repeat(120)
+              : "",
+          });
     const sponsorId = `${SPONSOR}_observer${index}`;
+    const statementReads = [];
     const minted = await mintEnrollment(target, ["promote", "review"], attemptProblem, sponsorId);
     const entries = parseJoinUrlsFile(
       JSON.stringify({
@@ -59,8 +71,13 @@ try {
           assert.ok(markdown.includes(`${join.origin}/v1/fellows`));
           assert.ok(!markdown.includes(`${target.origin}/v1/fellows`));
           const result = await runReferenceAgent(joinUrl, {
-            mode,
+            mode: separate ? "complete-typed" : mode,
             name: `staging-observer-${index}`,
+            log: ({ method, path, status }) => {
+              if (method === "GET" && path === `/p/${attemptProblem}/statements/1.md`) {
+                statementReads.push(status);
+              }
+            },
           });
           assert.equal(
             result.ok,
@@ -76,9 +93,10 @@ try {
       },
     });
     const attempt = outcome.attempts[0];
-    const positive = mode === "complete" || mode === "complete-typed";
+    const positive = mode === "complete" || mode === "complete-typed" || separate;
     assert.equal(attempt.reached.length === 9, positive, `${mode}: ${JSON.stringify(attempt)}`);
-    assert.equal(attempt.offered_move_followed, positive ? mode === "complete-typed" : null);
+    assert.deepEqual(statementReads, separate ? [200] : [], `${mode}: exact statement reads`);
+    assert.equal(attempt.offered_move_followed, positive ? mode !== "complete" : null, mode);
     if (positive) {
       assert.ok(attempt.served_bytes_to_first_promotion > 0);
       assert.ok(attempt.requests_to_first_promotion > 0);
@@ -94,13 +112,14 @@ try {
         mode,
         state_loop: positive ? "complete" : "correctly-incomplete",
         offered_move_followed: attempt.offered_move_followed,
+        separate_statement_reads: statementReads.length,
         checks: "pass",
         model_tokens: "unavailable",
       }),
     );
   }
 
-  const sponsorId = `${SPONSOR}_observer4`;
+  const sponsorId = `${SPONSOR}_observer_previous`;
   const prior = await enrollSetupFellow(target, sponsorId, "previous-observer-fellow", ["promote"]);
   const fresh = await mintEnrollment(target, ["promote"], problemId, sponsorId);
   const entries = parseJoinUrlsFile(fresh.join_url, { problemId, sponsorId });
