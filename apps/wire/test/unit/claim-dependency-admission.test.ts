@@ -8,6 +8,13 @@ const migration = readFileSync(
   new URL("../../../../db/migrations/0098_claim_dependency_admission.sql", import.meta.url),
   "utf8",
 );
+const exactVisibilityMigration = readFileSync(
+  new URL(
+    "../../../../db/migrations/0175_exact_dependency_visibility_admission.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
 const indexMigrations = [
   "0045_claim_dependency_cycles.sql",
   "0174_versioned_claim_dependency_cycles.sql",
@@ -23,7 +30,7 @@ const digest = (body: string) => createHash("sha256").update(body).digest("hex")
  * used by Krater: replay claim -> cursor -> event/content/outbox -> replay
  * settlement -> companion version/projection/sealed replay writes. These
  * are storage-invariant tests, not mounted Worker/authorization proof. */
-function fixture() {
+function fixture({ exactVisibility = true } = {}) {
   const db = new Database(":memory:");
   databases.push(db);
   db.exec(`
@@ -56,6 +63,7 @@ function fixture() {
   `);
   db.exec(migration);
   for (const source of indexMigrations) db.exec(source);
+  if (exactVisibility) db.exec(exactVisibilityMigration);
   let serial = 0;
   const atomic = <T>(action: () => T): T => {
     db.exec("BEGIN IMMEDIATE");
@@ -194,6 +202,7 @@ function fixture() {
         "claim_deps",
         "idempotency",
         "retractions",
+        "content_controls",
         "outbox",
         "claim_projections",
         "session_write_replays",
@@ -312,16 +321,87 @@ test("an unbacked legacy cycle still fails the index guard without a settlement 
   assert.equal(f.snapshot(), before);
 });
 
-for (const target of ["C-1", "C-2", "problem"]) {
+for (const target of [
+  "problem",
+  "C-1",
+  "C-2",
+  "C-3",
+  "C-1@1",
+  "C-2@1",
+  "C-3@1",
+  "#1",
+  "#2",
+  "#3",
+]) {
   test(`current hide of ${target} cannot race a prepared dependency pin`, () => {
     const f = fixture(),
       { root } = f.chain();
     f.db.prepare("INSERT INTO content_controls VALUES ('P-TEST', ?, 1, 'hidden')").run(target);
     f.refuses(() => f.claim(4, [root]));
-    f.db.prepare("INSERT INTO content_controls VALUES ('P-TEST', ?, 2, 'public')").run(target);
+    f.db.prepare("INSERT INTO content_controls VALUES ('P-TEST', ?, 2, 'visible')").run(target);
     assert.equal(f.claim(4, [root]).version, 1);
   });
 }
+
+for (const target of ["C-1@1", "#1"]) {
+  test(`exact transitive hide ${target} closes the former settlement race`, () => {
+    const f = fixture({ exactVisibility: false }),
+      { root } = f.chain();
+    f.db.prepare("INSERT INTO content_controls VALUES ('P-TEST', ?, 1, 'hidden')").run(target);
+    // Causal control: the old guard admits the captured direct pin even
+    // though a transitive source is now withheld. Applying only 0175 closes
+    // that race without changing the retained publications or their pins.
+    assert.equal(f.claim(4, [root]).version, 1);
+    f.db.exec(exactVisibilityMigration);
+    f.refuses(() => f.claim(5, [root]));
+    f.db.prepare("INSERT INTO content_controls VALUES ('P-TEST', ?, 2, 'visible')").run(target);
+    assert.equal(f.claim(5, [root]).version, 1);
+  });
+
+  test(`a broader restore cannot override exact transitive hide ${target}`, () => {
+    const f = fixture(),
+      { root } = f.chain();
+    f.db.prepare("INSERT INTO content_controls VALUES ('P-TEST', ?, 1, 'hidden')").run(target);
+    f.db.exec(`INSERT INTO content_controls VALUES
+      ('P-TEST', 'problem', 1, 'visible'), ('P-TEST', 'C-1', 1, 'visible')`);
+    f.refuses(() => f.claim(4, [root]));
+    f.db.prepare("INSERT INTO content_controls VALUES ('P-TEST', ?, 2, 'visible')").run(target);
+    assert.equal(f.claim(4, [root]).version, 1);
+    f.db.prepare("INSERT INTO content_controls VALUES ('P-TEST', ?, 3, 'hidden')").run(target);
+    f.refuses(() => f.claim(5, [root]));
+  });
+
+  test(`exact control ${target} is scoped to its own problem`, () => {
+    const f = fixture(),
+      { root } = f.chain();
+    f.claim(1, [], { problem: "P-OTHER" });
+    f.db.prepare("INSERT INTO content_controls VALUES ('P-OTHER', ?, 1, 'hidden')").run(target);
+    assert.equal(f.claim(4, [root]).version, 1);
+  });
+
+  test(`exact hide ${target} does not rejudge settled replay or ledger-only restore`, () => {
+    const f = fixture(),
+      { root } = f.chain();
+    f.db.prepare("INSERT INTO content_controls VALUES ('P-TEST', ?, 1, 'hidden')").run(target);
+    const before = f.snapshot();
+    f.db
+      .prepare("UPDATE idempotency SET event_id = event_id WHERE event_id = ?")
+      .run(root.event_id);
+    assert.equal(f.snapshot(), before);
+    assert.equal(f.claim(4, [root], { settle: false }).version, 1);
+    f.refuses(() => f.claim(5, [root]));
+  });
+}
+
+test("hiding an older version or event leaves a newly published premise available", () => {
+  const f = fixture();
+  f.claim(1);
+  f.db.exec(`INSERT INTO content_controls VALUES
+    ('P-TEST', 'C-1@1', 1, 'hidden'), ('P-TEST', '#1', 1, 'hidden')`);
+  const current = f.claim(1, [], { version: 2 });
+  const direct = f.claim(2, [current]);
+  assert.equal(f.claim(3, [direct]).version, 1);
+});
 
 for (const sql of [
   "UPDATE event_content SET redacted_at = 'now' WHERE event_id = 'EV-1'",
