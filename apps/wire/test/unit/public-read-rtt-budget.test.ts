@@ -29,6 +29,7 @@ import { readFormalRecords } from "../../src/ledger/formal-records.ts";
 import { readHypotheses } from "../../src/ledger/hypotheses-read.ts";
 import { readHypothesisEvidenceIndex } from "../../src/ledger/hypothesis-evidence-index.ts";
 import { composeProofGapSnapshot } from "../../src/ledger/proof-gaps-read.ts";
+import { loadSingleSynthesis } from "../../src/ledger/synthesis.ts";
 import { selectKillOrStandMove } from "../../src/mega-commands/kill-moves.ts";
 import { readPublicationContext } from "../../src/screening/publication-context.ts";
 import { executeSearch } from "../../src/search/service.ts";
@@ -856,6 +857,23 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
       await expect(loadProblemDeadEnds(failAll("FROM dead_ends d"), "P-STATS-RTT")).rejects.toThrow(
         "Dead-end ledger records unavailable",
       );
+      await expect(
+        loadSingleSynthesis(failAll("WITH scope AS"), "P-STATS-RTT", "SYNTH-1"),
+      ).rejects.toThrow("SYNTHESIS_SOURCE_UNAVAILABLE");
+      const app = createApp();
+      const synth503 = await app.request(
+        "https://a.asimposium.org/p/P-STATS-RTT/syntheses/SYNTH-1.md",
+        {},
+        {
+          DB: failAll("WITH scope AS"),
+          STOA_ORIGIN: "https://a.asimposium.org",
+          AGORA_ORIGIN: "https://asimposium.org",
+          ENROLLMENT_REPLAY_KEY: "A".repeat(43),
+        } as unknown as Env,
+      );
+      expect(synth503.status).toBe(503);
+      expect(synth503.headers.get("retry-after")).toBe("5");
+      expect(synth503.headers.get("cache-control")).toBe("private, no-store");
 
       // 4. PLANTED: synchronous db.prepare() throw inside Promise.all rejects cleanly without
       //    leaving orphaned sibling promises unhandled.

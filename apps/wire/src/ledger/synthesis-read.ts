@@ -170,7 +170,11 @@ export async function readSynthesisPage(
       SYNTHESIS_READ_BYTES,
     )
     .all<Row>();
-  if (!Array.isArray(result.results) || result.results.length > limit + 1)
+  if (
+    (result as { success?: boolean }).success === false ||
+    !Array.isArray(result.results) ||
+    result.results.length > limit + 1
+  )
     throw new SynthesisReadError("SOURCE_UNAVAILABLE");
   const rows = result.results;
   const head = rows[0];
