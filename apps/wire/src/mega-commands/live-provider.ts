@@ -8,7 +8,7 @@ import type { ReviewQueueItem } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { authorizeFellowWrite, FellowCredentialBinding } from "../enrollment/service.ts";
 import { sha256Hex } from "../krater/krater.ts";
-import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read.ts";
 import { type getRemainingBudget, parseSponsorLimit } from "../sessions/quota.ts";
 import type { selectBackToObjectMove } from "./back-to-object-moves.ts";
@@ -846,7 +846,7 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
       const candidates =
         problems.length <= TRIAGE_MAX_PROBLEMS
           ? problems
-          : (
+          : checkedD1Rows(
               await db
                 .prepare(
                   `SELECT p.id FROM problems p JOIN problem_memberships m ON m.problem_id = p.id
@@ -856,8 +856,8 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
                    ORDER BY p.id COLLATE BINARY LIMIT ?`,
                 )
                 .bind(request.fellowId, JSON.stringify(problems), TRIAGE_MAX_PROBLEMS + 1)
-                .all<{ id: string }>()
-            ).results.map(({ id }) => id);
+                .all<{ id: string }>(),
+            ).map(({ id }) => id);
       const selected = candidates.slice(0, TRIAGE_MAX_PROBLEMS);
       const results: Array<Awaited<ReturnType<LedgerMovesProvider["problem"]>> | null> =
         selected.map(() => null);

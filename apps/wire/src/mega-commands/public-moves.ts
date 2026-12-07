@@ -20,7 +20,11 @@ import {
   offScopePublicationSql,
 } from "../discovery/public-scope.ts";
 import { loadReviewQueue } from "../discovery/review-queue-service.ts";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 import { loadLiveHypotheses } from "../ledger/hypotheses-service.ts";
 import {
   type PublishedProblemFormulation,
@@ -803,12 +807,12 @@ export async function loadPublicMoves(
   try {
     if (!db) throw new Error("PUBLIC_MOVES_DB_UNAVAILABLE");
     const read = async () =>
-      (
+      checkedD1Rows(
         await db
           .prepare(PUBLIC_MOVE_DISCOVERY_SQL)
           .bind(query.after ?? "", PUBLIC_MOVES_PAGE_SIZE + 1)
-          .all<MoveHead>()
-      ).results;
+          .all<MoveHead>(),
+      );
     const heads = await read();
     if (
       !Array.isArray(heads) ||

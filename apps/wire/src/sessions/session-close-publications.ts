@@ -13,6 +13,7 @@ import {
   WorkshopPublicationDraftSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import { sha256Hex } from "../split/policy.ts";
 import { workshopRevisionSessionMatchesSql } from "./session-close-workshop.ts";
 
@@ -130,10 +131,11 @@ export async function readSessionClosePublications(
     )
     .bind(input.sessionId, input.problemId, input.fellowId, JSON.stringify(input.promote))
     .all<PublicationRow>();
-  if (rows.results.length !== input.promote.length) {
+  const publicationRows = checkedD1Rows(rows);
+  if (publicationRows.length !== input.promote.length) {
     throw new SessionClosePublicationError("NOT_FOUND");
   }
-  const byId = new Map(rows.results.map((row) => [row.workshop_id, row]));
+  const byId = new Map(publicationRows.map((row) => [row.workshop_id, row]));
   return Promise.all(
     input.promote.map(async (workshopId): Promise<SessionClosePublication> => {
       const row = byId.get(workshopId);

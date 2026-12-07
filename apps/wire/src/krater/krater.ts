@@ -10,7 +10,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import { claimContentDigest } from "./claim-version.ts";
-import { checkedD1Rows } from "./public-content.ts";
+import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MAX_STATEMENT_BYTES = 8_192;
@@ -1200,7 +1200,7 @@ export async function explainUndigestedEventProbe(
     `EXPLAIN QUERY PLAN ${UNDIGESTED_EVENT_PROBE_SQL}`,
     problemId,
   ).all<{ detail: string }>();
-  const steps = explained.results.map((row) => row.detail);
+  const steps = checkedD1Rows(explained).map((row) => row.detail);
   const searchDetail = steps.length === 1 ? (steps[0] ?? null) : null;
   return {
     uses_index: steps.length > 0 && steps.every((step) => step.includes(UNDIGESTED_EVENT_INDEX)),
@@ -1336,7 +1336,7 @@ export async function backfillKraterIntegrity(
   // The replay path's dominant read. Counting it keeps the two paths comparable in the receipt:
   // a legacy upgrade legitimately reads the whole log, an ordinary write must not.
   recordD1Result(cost, events);
-  const legacyEvents = events.results.map((event) => ({
+  const legacyEvents = checkedD1Rows(events).map((event) => ({
     ...event,
     seq: requireStoredSequence(event.seq, "event", false),
   }));
@@ -1391,7 +1391,7 @@ export async function backfillKraterIntegrity(
     problemId,
   ).all<LegacyCheckpointRow>();
   recordD1Result(cost, legacyCheckpointResult);
-  const legacyCheckpoints = legacyCheckpointResult.results;
+  const legacyCheckpoints = checkedD1Rows(legacyCheckpointResult);
   if (
     (legacyWasComplete && legacyCheckpoints.length !== legacyEvents.length) ||
     (legacyWasUndigested && legacyCheckpoints.length !== 0)
@@ -4283,7 +4283,7 @@ export async function readEvents(
       limit,
     ).all<EventRow>();
     return Promise.all(
-      result.results.map(async (rawRow) => {
+      checkedD1Rows(result).map(async (rawRow) => {
         const row = eventRowWithSafeSequence(rawRow);
         if (row.row_digest === null || row.chain_digest === null) {
           backfillRequired("event reads require one complete v2 Krater integrity replay.");
@@ -4377,7 +4377,7 @@ export async function readClaimProjections(
        FROM claim_projections WHERE problem_id = ? ORDER BY source_seq ASC`,
       problemId,
     ).all<ProjectionRow>();
-    return result.results.map((row) => ({
+    return checkedD1Rows(result).map((row) => ({
       claimId: row.claim_id,
       problemId: row.problem_id,
       sourceSeq: requireStoredSequence(row.source_seq, "projection source sequence", false),
@@ -4468,11 +4468,12 @@ export async function readCheckpoints(
        WHERE i.problem_id = ? ORDER BY i.checkpoint_seq ASC`,
       problemId,
     ).all<CheckpointRow & { event_chain_digest: string | null }>();
-    if (result.results.length !== head.public_seq) {
+    const checkpointRows = checkedD1Rows(result);
+    if (checkpointRows.length !== head.public_seq) {
       backfillRequired("the v2 checkpoint stream is incomplete for the durable problem cursor.");
     }
     return Promise.all(
-      result.results.map(async (row, index) => {
+      checkpointRows.map(async (row, index) => {
         if (row.event_chain_digest === null) {
           backfillRequired("the checkpoint stream is missing its exact v2 event-chain root.");
         }
@@ -4668,7 +4669,10 @@ export async function searchPublicClaims(
       query,
       limit,
     ).all<{ claim_id: string; problem_id: string }>();
-    return result.results.map((row) => ({ claimId: row.claim_id, problemId: row.problem_id }));
+    return checkedD1Rows(result).map((row) => ({
+      claimId: row.claim_id,
+      problemId: row.problem_id,
+    }));
   } catch (_error) {
     readError("FTS query syntax is unsupported; use plain terms or valid FTS5 operators.");
   }
@@ -4677,15 +4681,18 @@ export async function searchPublicClaims(
 /** Rebuild public-only FTS from durable claims without touching event envelopes. */
 export async function rebuildPublicClaimFts(db: D1Database, problemId: string): Promise<void> {
   requireIdentifier("problemId", problemId);
-  await db.batch([
-    statement(db, "DELETE FROM public_claim_fts WHERE problem_id = ?", problemId),
-    statement(
-      db,
-      `INSERT INTO public_claim_fts (claim_id, problem_id, statement)
-       SELECT id, problem_id, statement FROM claims WHERE problem_id = ? ORDER BY source_seq ASC`,
-      problemId,
-    ),
-  ]);
+  checkedD1Batch(
+    await db.batch([
+      statement(db, "DELETE FROM public_claim_fts WHERE problem_id = ?", problemId),
+      statement(
+        db,
+        `INSERT INTO public_claim_fts (claim_id, problem_id, statement)
+         SELECT id, problem_id, statement FROM claims WHERE problem_id = ? ORDER BY source_seq ASC`,
+        problemId,
+      ),
+    ]),
+    2,
+  );
 }
 
 export async function redactEventContent(

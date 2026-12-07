@@ -6,7 +6,7 @@ import {
 } from "@asimposium/contracts";
 import { reviewQueueNeeds } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import {
   CITATION_EVENT_MAX_BYTES,
   type CitationContentRow,
@@ -200,10 +200,9 @@ async function readConditionalMateriality(
     )
     .bind(CITATION_EVENT_MAX_BYTES, problemId, cursor, ...conditional.map((event) => event.id))
     .all<CitationContentRow & { readonly id: string }>();
+  const contentRows = checkedD1Rows(result);
   for (const event of conditional) {
-    const rows = (result.results ?? []).filter(
-      (row) => row.id === event.id && row.seq === event.seq,
-    );
+    const rows = contentRows.filter((row) => row.id === event.id && row.seq === event.seq);
     const row = rows[0];
     if (rows.length !== 1 || row === undefined) continue;
     const payload = await verifiedCitationContent(problemId, row);
@@ -264,7 +263,7 @@ export async function checkCeremonyBreaker(
     .bind(problemId, cursor, CEREMONY_BREAKER_EVENT_THRESHOLD)
     .all<CeremonyWindowEvent>();
 
-  const events = eventsResult.results ?? [];
+  const events = checkedD1Rows(eventsResult);
   const conditional = await readConditionalMateriality(db, problemId, cursor, events);
   let objectCount = 0;
   let unclassified = false;

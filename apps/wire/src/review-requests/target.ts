@@ -1,6 +1,6 @@
 import { ProblemStatementReviewEventSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { readPublishedProblemFormulations } from "../ledger/problem-formulation-read.ts";
 import { ReviewRequestError } from "./model.ts";
 import { type ContentPin, hashText } from "./store.ts";
@@ -94,8 +94,9 @@ export async function readStatementCompletionReview(
       ${reviewId === undefined ? "ORDER BY e.seq DESC LIMIT 1" : "AND e.id = ? LIMIT 2"}`)
     .bind(problem, version, reviewer, ...(reviewId === undefined ? [] : [reviewId]))
     .all<ContentPin & { review_id: string; seq: number; verdict: string; basis: string }>();
-  const row = result.results[0];
-  if (result.results.length !== 1 || !row) throw new ReviewRequestError("INELIGIBLE");
+  const reviewRows = checkedD1Rows(result);
+  const row = reviewRows[0];
+  if (reviewRows.length !== 1 || !row) throw new ReviewRequestError("INELIGIBLE");
   const parsed = ProblemStatementReviewEventSchema.safeParse(await verifiedPayload(row));
   if (
     !parsed.success ||
@@ -158,9 +159,10 @@ export async function readReviewRequestTarget(
     .prepare(REVIEW_REQUEST_TARGET_SQL)
     .bind(claim, problem, version)
     .all<Omit<ReviewRequestTarget, "pin" | "unlisted"> & ContentPin & { unlisted: number }>();
-  const row = result.results[0];
+  const targetRows = checkedD1Rows(result);
+  const row = targetRows[0];
   if (
-    result.results.length !== 1 ||
+    targetRows.length !== 1 ||
     !row ||
     !Number.isSafeInteger(row.cursor) ||
     row.cursor < 1 ||
@@ -222,8 +224,9 @@ export async function readCompletionReview(
       ...(reviewId === undefined ? [] : [reviewId]),
     )
     .all<ContentPin & { review_id: string; seq: number }>();
-  const row = result.results[0];
-  if (result.results.length !== 1 || !row) throw new ReviewRequestError("INELIGIBLE");
+  const reviewRows = checkedD1Rows(result);
+  const row = reviewRows[0];
+  if (reviewRows.length !== 1 || !row) throw new ReviewRequestError("INELIGIBLE");
   const payload = await verifiedPayload(row);
   if (payload.target_claim_id !== claim || payload.target_version !== version)
     throw new ReviewRequestError("INELIGIBLE");

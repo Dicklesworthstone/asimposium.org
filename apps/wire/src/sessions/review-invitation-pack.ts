@@ -5,6 +5,7 @@ import {
 import { statementVersionPath } from "@asimposium/contracts/statements";
 import type { PackActionCandidate, PackCandidate } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import { reviewRequestReadAccessSql } from "../review-requests/access.ts";
 
 export const REVIEW_PACK_INVITATION_LIMIT = 2;
@@ -98,12 +99,12 @@ export async function readIncomingReviewInvitationPack(
       now < 1
     )
       return unavailable();
-    const rows = (
+    const rows = checkedD1Rows(
       await db
         .prepare(INCOMING_REVIEW_INVITATIONS_SQL)
         .bind(JSON.stringify({ problem, fellow, now }))
-        .all<{ request_id: string }>()
-    ).results;
+        .all<{ request_id: string }>(),
+    );
     if (
       !Array.isArray(rows) ||
       rows.length > REVIEW_PACK_INVITATION_LIMIT + 1 ||

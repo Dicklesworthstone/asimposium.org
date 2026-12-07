@@ -13,7 +13,7 @@ import {
   eventTailPath,
   type PublicEventEnvelope,
 } from "../../../../packages/contracts/src/event-tail-model.ts";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import {
   type CitationContentRow,
   PUBLIC_EVENT_CONTENT_MAX_BYTES,
@@ -139,9 +139,10 @@ async function conditionalMateriality(
   if (conditional.length === 0) return material;
   // One bounded content read classifies events; none of these narrative
   // payloads are returned by the event summary.
-  const result = await db
-    .prepare(
-      `SELECT e.id, e.problem_id, e.seq, p.public_seq,
+  const resultRows = checkedD1Rows(
+    await db
+      .prepare(
+        `SELECT e.id, e.problem_id, e.seq, p.public_seq,
         e.payload_sha256, c.payload_sha256 AS content_sha256, c.redacted_at,
         CASE WHEN length(CAST(c.payload_json AS BLOB)) <= ${PUBLIC_EVENT_CONTENT_MAX_BYTES} THEN c.payload_json END AS payload_json
       FROM events e JOIN problems p ON p.id = e.problem_id
@@ -150,11 +151,12 @@ async function conditionalMateriality(
         AND e.id IN (${conditional.map(() => "?").join(",")})
         AND p.status != 'private-draft'
         AND NOT ${eventContentHiddenSql("e")}`,
-    )
-    .bind(problem, cursor, ...conditional.map(({ event }) => event.id))
-    .all<CitationContentRow & { id: string }>();
+      )
+      .bind(problem, cursor, ...conditional.map(({ event }) => event.id))
+      .all<CitationContentRow & { id: string }>(),
+  );
   for (const { envelope, event } of conditional) {
-    const matches = result.results.filter((row) => row.id === event.id && row.seq === envelope.seq);
+    const matches = resultRows.filter((row) => row.id === event.id && row.seq === envelope.seq);
     const row = matches[0];
     if (matches.length !== 1 || row === undefined || row.payload_sha256 !== event.payload_sha256) {
       continue;

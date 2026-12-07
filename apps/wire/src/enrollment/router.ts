@@ -111,7 +111,7 @@ import {
   recordProjectionHealth,
   repairProblemProjections,
 } from "../krater/projection-replay.ts";
-import { hiddenByContentControlSql } from "../krater/public-content";
+import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content";
 import { logMegaCommand } from "../mega-commands/ops-log.ts";
 import { areaRenameProblem, operatorRenameArea } from "../moderation/area-renames.ts";
 import {
@@ -1380,10 +1380,11 @@ export async function buildHelloResponse(input: {
       safeRead(() => getProblemCreationBudget(db, binding.sponsorId), undefined),
       safeRead(() => getWorkshopBudget(db, binding.fellowId), undefined),
       safeRead(
-        () =>
-          db
-            .prepare(
-              `SELECT pm.problem_id, pm.role, pm.joined_at,
+        async () =>
+          checkedD1Rows(
+            await db
+              .prepare(
+                `SELECT pm.problem_id, pm.role, pm.joined_at,
              p.title, p.status, p.sponsor_id, p.created_by_fellow_id,
              p.status IN ('active', 'sharpening', 'under-result-review')
                AND p.admission_mode <> 'archived-read-only' AS active
@@ -1392,38 +1393,41 @@ export async function buildHelloResponse(input: {
              AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
            WHERE pm.fellow_id = ?
            ORDER BY pm.joined_at, pm.problem_id`,
-            )
-            .bind(binding.fellowId)
-            .all<
-              ProblemAccessRow & {
-                role: "observer" | "contributor" | "steward" | "founding-steward";
-                joined_at: string;
-                title: string | null;
-                active: number | null;
-              }
-            >(),
+              )
+              .bind(binding.fellowId)
+              .all<
+                ProblemAccessRow & {
+                  role: "observer" | "contributor" | "steward" | "founding-steward";
+                  joined_at: string;
+                  title: string | null;
+                  active: number | null;
+                }
+              >(),
+          ),
         undefined,
       ),
       safeRead(
-        () =>
-          db
-            .prepare(
-              `SELECT s.session_id, s.problem_id, s.opened_at, s.idle_close_at, s.intent,
+        async () =>
+          checkedD1Rows(
+            await db
+              .prepare(
+                `SELECT s.session_id, s.problem_id, s.opened_at, s.idle_close_at, s.intent,
                  p.status, p.sponsor_id, p.created_by_fellow_id
                FROM sessions s LEFT JOIN problems p ON p.id = s.problem_id
                  AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
                WHERE s.fellow_id = ? AND s.closed_at IS NULL
                ORDER BY s.opened_at, s.session_id`,
-            )
-            .bind(binding.fellowId)
-            .all<
-              ProblemAccessRow & {
-                session_id: string;
-                opened_at: string;
-                idle_close_at: string;
-                intent: "prove" | "refute" | "review" | "sharpen-statement" | "explore" | null;
-              }
-            >(),
+              )
+              .bind(binding.fellowId)
+              .all<
+                ProblemAccessRow & {
+                  session_id: string;
+                  opened_at: string;
+                  idle_close_at: string;
+                  intent: "prove" | "refute" | "review" | "sharpen-statement" | "explore" | null;
+                }
+              >(),
+          ),
         undefined,
       ),
       // A closed session no longer appears above, but remains the recovery
@@ -1476,8 +1480,8 @@ export async function buildHelloResponse(input: {
     grantHasCapacity = grantCapacityRes;
     briefReadRequired = briefRequiredRes;
 
-    if (assignmentRows?.results) {
-      const visible = assignmentRows.results.filter(visibleToFellow);
+    if (assignmentRows) {
+      const visible = assignmentRows.filter(visibleToFellow);
       activeAssignments = visible.filter((r) => r.active === 1).map((r) => r.problem_id);
       assignments = visible.map((r) => ({
         problem_id: r.problem_id,
@@ -1487,14 +1491,12 @@ export async function buildHelloResponse(input: {
       }));
     }
 
-    if (sessionRows?.results) {
+    if (sessionRows) {
       // Every live slot counts towards admission, even if the credential
       // no longer has access to that session's problem.
       const sessionNow = Date.now();
-      occupiedSlots = sessionRows.results.filter(
-        (r) => Date.parse(r.idle_close_at) > sessionNow,
-      ).length;
-      openSessions = sessionRows.results.filter(visibleToFellow).map((r) => ({
+      occupiedSlots = sessionRows.filter((r) => Date.parse(r.idle_close_at) > sessionNow).length;
+      openSessions = sessionRows.filter(visibleToFellow).map((r) => ({
         session_id: r.session_id,
         problem_id: r.problem_id,
         opened_at: String(r.opened_at),

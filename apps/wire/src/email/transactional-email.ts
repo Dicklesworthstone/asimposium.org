@@ -26,7 +26,7 @@ import { constantTimeEqual } from "../auth/canonical.ts";
 import type { Env } from "../env.ts";
 import { bodyLooksSecretShaped } from "../krater/cas.ts";
 import { sha256Hex } from "../krater/krater.ts";
-import { checkedD1Rows } from "../krater/public-content.ts";
+import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import { scanTextForCredentials } from "../screening/credential-scan.ts";
 
 export const TRANSACTIONAL_EMAIL_PROVIDER = "resend" as const;
@@ -1048,27 +1048,30 @@ export async function drainTransactionalEmailOutbox(
       consecutiveFailures = 0;
       // Atomically mark delivered and increment monthly spend in one D1 batch
       // transaction so a crash or retry can never drift delivery vs spend count.
-      const batchRes = await db.batch([
-        db
-          .prepare(
-            `UPDATE transactional_email_outbox
-             SET state = 'delivered', attempts = attempts + 1, provider_message_id = ?,
-                 last_error_code = NULL, delivered_at = ?, updated_at = ?
-             WHERE id = ? AND state = 'pending' AND next_retry_at = ?`,
-          )
-          .bind(sendRes.providerMessageId, nowIso, nowIso, row.id, leaseUntilIso),
-        db
-          .prepare(
-            `UPDATE email_spend_counters
-             SET sent_count = sent_count + 1, updated_at = ?
-             WHERE month_utc = ?
-               AND EXISTS (
-                 SELECT 1 FROM transactional_email_outbox
-                 WHERE id = ? AND state = 'delivered' AND delivered_at = ? AND provider_message_id = ?
-               )`,
-          )
-          .bind(nowIso, monthUtc, row.id, nowIso, sendRes.providerMessageId),
-      ]);
+      const batchRes = checkedD1Batch(
+        await db.batch([
+          db
+            .prepare(
+              `UPDATE transactional_email_outbox
+               SET state = 'delivered', attempts = attempts + 1, provider_message_id = ?,
+                   last_error_code = NULL, delivered_at = ?, updated_at = ?
+               WHERE id = ? AND state = 'pending' AND next_retry_at = ?`,
+            )
+            .bind(sendRes.providerMessageId, nowIso, nowIso, row.id, leaseUntilIso),
+          db
+            .prepare(
+              `UPDATE email_spend_counters
+               SET sent_count = sent_count + 1, updated_at = ?
+               WHERE month_utc = ?
+                 AND EXISTS (
+                   SELECT 1 FROM transactional_email_outbox
+                   WHERE id = ? AND state = 'delivered' AND delivered_at = ? AND provider_message_id = ?
+                 )`,
+            )
+            .bind(nowIso, monthUtc, row.id, nowIso, sendRes.providerMessageId),
+        ]),
+        2,
+      );
       const deliveredRes = batchRes[0];
       if ((deliveredRes?.meta?.changes ?? 0) === 1) {
         sentCount += 1;

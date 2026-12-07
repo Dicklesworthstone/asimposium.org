@@ -3619,7 +3619,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         `SELECT problem_id FROM problem_memberships WHERE fellow_id = ? ORDER BY problem_id ASC`,
         attempt.fellowId,
       ).all<{ problem_id: string }>();
-      openProblemMemberships = memberships.results.map((r) => r.problem_id);
+      openProblemMemberships = checkedEnrollmentRows(memberships).map((r) => r.problem_id);
     } catch {
       openProblemMemberships = [];
     }
@@ -3768,7 +3768,10 @@ export class D1EnrollmentStore implements EnrollmentStore {
       resolved_at: number | null;
     }>();
 
-    const mapSummary = (r: (typeof incomingRows.results)[0]): SponsorFellowTransferSummary => ({
+    const incoming = checkedEnrollmentRows(incomingRows);
+    const outgoing = checkedEnrollmentRows(outgoingRows);
+
+    const mapSummary = (r: (typeof incoming)[0]): SponsorFellowTransferSummary => ({
       transfer_id: r.transfer_id,
       fellow_id: r.fellow_id,
       source_sponsor_id: r.source_sponsor_id,
@@ -3781,8 +3784,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
     });
 
     return {
-      incoming: incomingRows.results.map(mapSummary),
-      outgoing: outgoingRows.results.map(mapSummary),
+      incoming: incoming.map(mapSummary),
+      outgoing: outgoing.map(mapSummary),
     };
   }
 

@@ -4,7 +4,11 @@ import {
 } from "@asimposium/contracts/review-requests";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import type { EncryptedEnrollmentReplay, FellowCredentialBinding } from "../enrollment/service.ts";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 import { PUBLIC_EVENT_CONTENT_MAX_BYTES } from "../ledger/citation-read-integrity.ts";
 import { reviewRequestReadAccessSql } from "./access.ts";
 import type { ReviewMatchEligibilityPin } from "./matching.ts";
@@ -180,7 +184,7 @@ export async function listRequests(
     .prepare(`${REQUEST_SELECT_SQL} AND r.seq > ? ORDER BY r.seq LIMIT 21`)
     .bind(JSON.stringify({ problem, fellow, now, history: 0 }), boundary?.seq ?? 0)
     .all<Record<string, unknown>>();
-  return rows.results.map(record);
+  return checkedD1Rows(rows).map(record);
 }
 export function requestReceipt(row: RequestRecord): ReviewRequestReceipt {
   const {

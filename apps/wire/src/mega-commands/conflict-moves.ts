@@ -5,7 +5,11 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { offScopePublicationSql } from "../discovery/public-scope.ts";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 import { relationObjectId } from "../ledger/relations.ts";
 import { sha256Hex } from "../split/policy.ts";
 
@@ -159,12 +163,12 @@ export async function selectNormalizeConflictMove(
       cursor < 0
     )
       return { move: null, degraded: true };
-    const rows = (
+    const rows = checkedD1Rows(
       await db
         .prepare(conflictCandidatesSql(options.excludeOffScope === true))
         .bind(problemId, cursor)
-        .all<ConflictCandidate>()
-    ).results;
+        .all<ConflictCandidate>(),
+    );
     if (
       !Array.isArray(rows) ||
       rows.length === 0 ||

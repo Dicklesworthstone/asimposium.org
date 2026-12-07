@@ -10,6 +10,7 @@
 import { type CheckpointSignature, checkpointSignatureMessage } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { checkpointDigest, eventChainDigest, genesisChainDigest, readEvents } from "./krater.ts";
+import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const KID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -234,16 +235,16 @@ export async function signPendingCheckpoints(
         chain_digest: string | null;
         chain_version: number | null;
       }>();
-  let pending = await candidates(cursor.after_problem_id);
+  let pending = checkedD1Rows(await candidates(cursor.after_problem_id));
   // Only wrap after reaching the end. Corrupt or perpetually busy early scopes
   // therefore cannot monopolize the first 50 positions of every cron tick.
-  if (pending.results.length === 0 && cursor.after_problem_id !== null)
-    pending = await candidates(null);
+  if (pending.length === 0 && cursor.after_problem_id !== null)
+    pending = checkedD1Rows(await candidates(null));
   let signed = 0;
   let problems = 0;
   let lastAttempted: string | null = null;
-  let candidatesLeft = pending.results.length;
-  for (const candidate of pending.results ?? []) {
+  let candidatesLeft = pending.length;
+  for (const candidate of pending) {
     if (remaining === 0) break;
     lastAttempted = candidate.problem_id;
     // Reserve work for later scopes even when an earlier stream is corrupt.
@@ -271,7 +272,7 @@ export async function signPendingCheckpoints(
     let events: Awaited<ReturnType<typeof readEvents>>;
     let anchor: CheckpointRow | undefined;
     try {
-      rows = (
+      rows = checkedD1Rows(
         await db
           .prepare(
             `SELECT i.problem_id, i.checkpoint_seq, c.root_chain_digest, c.checkpoint_digest,
@@ -289,8 +290,8 @@ export async function signPendingCheckpoints(
          ORDER BY i.checkpoint_seq ASC LIMIT ?`,
           )
           .bind(key.kid, problemId, Math.max(1, after), through, count + (after > 0 ? 1 : 0))
-          .all<CheckpointRow>()
-      ).results;
+          .all<CheckpointRow>(),
+      );
       if (rows.length !== count + (after > 0 ? 1 : 0)) continue;
       let previous = await genesisChainDigest(problemId);
       if (after > 0) {
@@ -415,7 +416,7 @@ export async function signPendingCheckpoints(
       );
     }
     if (statements.length > 0) {
-      const results = await db.batch(statements);
+      const results = checkedD1Batch(await db.batch(statements), statements.length);
       const inserted = results.reduce((total, result) => total + (result.meta.changes ?? 0), 0);
       signed += inserted;
       if (inserted > 0) problems += 1;

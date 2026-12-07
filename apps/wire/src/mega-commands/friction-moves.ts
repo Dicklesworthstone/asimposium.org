@@ -3,7 +3,7 @@ import type { FrictionWork } from "@asimposium/contracts/formalization-friction"
 import type { ReviewQueueItem } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
 import { rankReviewQueue } from "../discovery/review-queue-selection.ts";
-import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
 import {
   type FormalRecord,
   type FormalRecordRead,
@@ -297,7 +297,7 @@ export async function loadFrictionMove(
     if (pageNumber === 1) degraded = true;
   }
   if (candidates.length === 0) return { move: null, degraded };
-  const rows = (
+  const rows = checkedD1Rows(
     await db
       .prepare(FRICTION_TARGETS_SQL)
       .bind(
@@ -315,10 +315,9 @@ export async function loadFrictionMove(
           })),
         }),
       )
-      .all<TargetRow>()
-  ).results;
-  if (!Array.isArray(rows) || rows.length > candidates.length)
-    throw new Error("FRICTION_MOVE_BINDING_INVALID");
+      .all<TargetRow>(),
+  );
+  if (rows.length > candidates.length) throw new Error("FRICTION_MOVE_BINDING_INVALID");
   const usable = new Map<string, { candidate: Candidate; row: TargetRow }>(),
     returned = new Set<string>();
   for (const row of rows) {

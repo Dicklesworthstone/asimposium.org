@@ -16,6 +16,7 @@ import {
   publicRoomStreamHead,
   registerWorkshopRoom,
 } from "../../src/herald/outbox.ts";
+import { heraldRoomSchemaReady } from "../../src/herald/runtime.ts";
 import { deliverDispositionChanges } from "../../src/inbox/disposition-change.ts";
 import { deliverInboxEvents } from "../../src/inbox/event-delivery.ts";
 import {
@@ -27,7 +28,15 @@ import { type BackupBucket, backupProblemsPage } from "../../src/krater/backup.t
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { captureDatabaseSql } from "../../src/krater/database-backup.ts";
 import { doctorProblemIdentifiers } from "../../src/krater/doctor.ts";
+import {
+  explainUndigestedEventProbe,
+  readClaimProjections,
+  readEvents,
+  rebuildPublicClaimFts,
+  searchPublicClaims,
+} from "../../src/krater/krater.ts";
 import { readProblemLog } from "../../src/krater/projection-replay.ts";
+import { checkedD1Batch } from "../../src/krater/public-content.ts";
 import { readDeletionJournalRecords } from "../../src/krater/retention.ts";
 import {
   countWithheldExportPayloads,
@@ -47,6 +56,11 @@ import {
 } from "../../src/ledger/problem-formulation-read.ts";
 import { readPublishedProblemResolution } from "../../src/ledger/problem-resolution-read.ts";
 import { findStaleRoutes } from "../../src/ledger/stale-route.ts";
+import { selectNormalizeConflictMove } from "../../src/mega-commands/conflict-moves.ts";
+import { selectRecordDeadEndMove } from "../../src/mega-commands/dead-end-moves.ts";
+import { selectCollapseDuplicateMove } from "../../src/mega-commands/duplicate-moves.ts";
+import { checkCeremonyBreaker } from "../../src/mega-commands/materiality.ts";
+import { loadPublicMoves } from "../../src/mega-commands/public-moves.ts";
 import {
   operatorScreeningAppeals,
   sponsorScreeningCases,
@@ -60,6 +74,19 @@ import { hiddenTargets, listModerationLog, listOperatorAudit } from "../../src/m
 import { markDormantProblems } from "../../src/problems/dormancy.ts";
 import { listExternalExpertReviews } from "../../src/problems/external-expert-reviews.ts";
 import { readPublicProblemRoster } from "../../src/problems/public-roster.ts";
+import { listRequests } from "../../src/review-requests/store.ts";
+import { readCompletionReview, readReviewRequestTarget } from "../../src/review-requests/target.ts";
+import { expireIdleSessions } from "../../src/sessions/idle.ts";
+import { warnExpiringLeases } from "../../src/sessions/lease-warnings.ts";
+import { readIncomingReviewInvitationPack } from "../../src/sessions/review-invitation-pack.ts";
+import {
+  readSessionClosePublications,
+  SessionClosePublicationError,
+} from "../../src/sessions/session-close-publications.ts";
+import {
+  prepareSessionCloseWorkshopActions,
+  SessionCloseWorkshopError,
+} from "../../src/sessions/session-close-workshop.ts";
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
 
 function makeEnv(db: D1Database): Env {
@@ -536,5 +563,135 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
     await expect(
       deliverHeraldRooms(heraldRetryFailDb, failingNs, () => 1_700_000_000_000),
     ).rejects.toThrow("HERALD_DELIVERY_UNAVAILABLE");
+  });
+
+  test("Wave 34: checkedD1Batch, transfers, herald schema, sweeps, close plans, review requests, moves, and krater reads fail closed", async () => {
+    // checkedD1Batch accepts valid results and minimal unit shims omitting `success`,
+    // while failing closed on `{ success: false }`, truncated arrays, or missing entries.
+    const ok = [{ success: true }, {}] as const;
+    expect(checkedD1Batch(ok, 2)).toBe(ok);
+    expect(() => checkedD1Batch(ok, 3)).toThrow("D1 batch failed");
+    expect(() => checkedD1Batch([{ success: true }, { success: false }], 2)).toThrow(
+      "D1 batch failed",
+    );
+    expect(() => checkedD1Batch(null, 1)).toThrow("D1 batch failed");
+    expect(() => checkedD1Batch([undefined as unknown as { success?: boolean }], 1)).toThrow(
+      "D1 batch failed",
+    );
+
+    const badDb = failedAllDb();
+    const store = new D1EnrollmentStore(badDb);
+    await expect(store.listTransfers("SP-1", 1_700_000_000_000)).rejects.toThrow();
+
+    await expect(heraldRoomSchemaReady(badDb as unknown as HeraldDatabase)).rejects.toThrow(
+      "D1 read failed",
+    );
+
+    await expect(expireIdleSessions(badDb, { now: 1_700_000_000_000 })).rejects.toThrow(
+      "D1 read failed",
+    );
+    await expect(warnExpiringLeases(badDb, { now: 1_700_000_000_000 })).rejects.toThrow(
+      "D1 read failed",
+    );
+
+    const fellowId = "F-0123456789ABCDEFGHJKMNPQRS";
+    const invPack = await readIncomingReviewInvitationPack(
+      badDb,
+      "P-TEST1",
+      fellowId,
+      1_700_000_000_000,
+      async () => null,
+    );
+    expect(invPack.candidates).toEqual([]);
+    expect(invPack.omitted[0]?.reason).toBe("review_invitations_unavailable");
+
+    // Must throw transient D1 failure rather than misleading NOT_FOUND.
+    const pubErr = await readSessionClosePublications(badDb, {
+      sessionId: "S-1",
+      problemId: "P-TEST1",
+      fellowId,
+      promote: ["W-1"],
+    }).catch((err: unknown) => err);
+    expect(pubErr).toBeInstanceOf(Error);
+    expect(pubErr).not.toBeInstanceOf(SessionClosePublicationError);
+    expect((pubErr as Error).message).toBe("D1 read failed");
+
+    const wsErr = await prepareSessionCloseWorkshopActions(badDb, {
+      sessionId: "S-1",
+      problemId: "P-TEST1",
+      fellowId,
+      keep: ["W-1"],
+      discard: [],
+      closedAt: "2026-12-07T00:00:00.000Z",
+    }).catch((err: unknown) => err);
+    expect(wsErr).toBeInstanceOf(Error);
+    expect(wsErr).not.toBeInstanceOf(SessionCloseWorkshopError);
+    expect((wsErr as Error).message).toBe("D1 read failed");
+
+    await expect(listRequests(badDb, "P-TEST1", fellowId)).rejects.toThrow("D1 read failed");
+    await expect(readReviewRequestTarget(badDb, "P-TEST1", "C-1", 1)).rejects.toThrow(
+      "D1 read failed",
+    );
+    await expect(readCompletionReview(badDb, "P-TEST1", "C-1", 1, fellowId)).rejects.toThrow(
+      "D1 read failed",
+    );
+
+    await expect(checkCeremonyBreaker(badDb, "P-TEST1", 1, "active")).rejects.toThrow(
+      "D1 read failed",
+    );
+
+    // Even if a broken D1 response puts an empty-scope sentinel inside `{ success: false }`,
+    // move selectors must report degraded: true instead of degraded: false.
+    const failedWithSentinelDb = (sentinel: Record<string, unknown>): D1Database => {
+      const result = {
+        success: false,
+        results: [sentinel],
+        meta: {},
+      } as unknown as D1Result<never>;
+      const stmt = {
+        bind: () => stmt,
+        all: async () => result,
+        first: async () => null,
+        run: async () => result,
+        raw: async () => [],
+      } as unknown as D1PreparedStatement;
+      return { prepare: () => stmt, batch: async () => [result] } as unknown as D1Database;
+    };
+    expect(
+      await selectNormalizeConflictMove(
+        failedWithSentinelDb({ scope_id: "P-TEST1", through: 1, event_id: null }),
+        "P-TEST1",
+        1,
+      ),
+    ).toEqual({ move: null, degraded: true });
+    expect(
+      await selectCollapseDuplicateMove(
+        failedWithSentinelDb({ scope_id: "P-TEST1", through: 1, event_id: null }),
+        "P-TEST1",
+        1,
+      ),
+    ).toEqual({ move: null, degraded: true });
+    expect(
+      await selectRecordDeadEndMove(
+        failedWithSentinelDb({
+          problem_id: "P-TEST1",
+          cursor: 1,
+          source_count: 0,
+          total_bytes: 0,
+          event_id: null,
+        }),
+        "P-TEST1",
+        1,
+      ),
+    ).toEqual({ move: null, degraded: true });
+
+    const publicMoves = await loadPublicMoves(badDb, {});
+    expect(publicMoves.discovery.degraded).toBe(true);
+
+    await expect(explainUndigestedEventProbe(badDb, "P-TEST1")).rejects.toThrow("D1 read failed");
+    await expect(readEvents(badDb, "P-TEST1", 0, 10)).rejects.toThrow();
+    await expect(readClaimProjections(badDb, "P-TEST1")).rejects.toThrow();
+    await expect(searchPublicClaims(badDb, "prime", 10)).rejects.toThrow();
+    await expect(rebuildPublicClaimFts(badDb, "P-TEST1")).rejects.toThrow("D1 batch failed");
   });
 });

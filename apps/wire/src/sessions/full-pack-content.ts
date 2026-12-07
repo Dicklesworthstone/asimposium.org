@@ -41,7 +41,7 @@ import { HypothesisLifecyclePublicationSchema } from "@asimposium/contracts/hypo
 import { ScientificWithdrawalReceiptSchema } from "@asimposium/contracts/scientific-withdrawals";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { z } from "zod";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { verifiedCitationContent } from "../ledger/citation-read-integrity.ts";
 import { readPublishedProblemResolution } from "../ledger/problem-resolution-read.ts";
 
@@ -524,12 +524,12 @@ export async function readFullPackContent(
   const rows =
     pins.length === 0
       ? []
-      : (
+      : checkedD1Rows(
           await db
             .prepare(sourceSql)
             .bind(...bindings)
-            .all<ContentRow>()
-        ).results;
+            .all<ContentRow>(),
+        );
   if (pins.length > 0) capture?.(sourceSql, bindings, rows);
   const bySequence = new Map(rows.map((row) => [row.seq, row]));
   return Promise.all(

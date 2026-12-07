@@ -5,7 +5,11 @@ import {
   PublicLedgerProblemIdSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 import { assessEvidenceClass } from "../ledger/evidence-class.ts";
 import { checkedScientificPayload, inspectFormalArtifact } from "../ledger/scientific-checks.ts";
 import { normalizeClaimStatement } from "../split/policy.ts";
@@ -134,9 +138,9 @@ export async function selectRecordDeadEndMove(
       cursor < 0
     )
       return unavailable;
-    const read = () => db.prepare(SOURCES_SQL).bind(problemId, cursor).all<Source>();
-    const snapshot = await read();
-    const rows = snapshot.results;
+    const read = async () =>
+      checkedD1Rows(await db.prepare(SOURCES_SQL).bind(problemId, cursor).all<Source>());
+    const rows = await read();
     const head = rows[0];
     if (
       !head ||
@@ -252,7 +256,7 @@ export async function selectRecordDeadEndMove(
     if (!candidate) return { move: null, degraded: false };
     // Hashing source bodies awaits WebCrypto. Recheck the complete bounded
     // input, including controls and the public head, before emitting advice.
-    if (JSON.stringify((await read()).results) !== JSON.stringify(rows)) return unavailable;
+    if (JSON.stringify(await read()) !== JSON.stringify(rows)) return unavailable;
     const target = `${candidate.claim.source.object_id}@${candidate.claim.source.object_version}`;
     const evidence = candidate.evidence.slice(0, 3).map((item) => item.source.object_id);
     const template = getMoveTemplate("record-dead-end");

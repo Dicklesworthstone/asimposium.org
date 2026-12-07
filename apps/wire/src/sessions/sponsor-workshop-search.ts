@@ -105,9 +105,8 @@ export function createSponsorWorkshopSearchRouter(
     // The term grammar has no quote characters, but quoting every term keeps
     // FTS operators such as OR and NEAR ordinary search words.
     const match = terms.map((term) => `"${term}"`).join(" AND ");
-    const found = (
-      await c.env.DB.prepare(
-        `SELECT ${selected} FROM private_workshop_search
+    const foundResult = await c.env.DB.prepare(
+      `SELECT ${selected} FROM private_workshop_search
        JOIN workshop_objects w ON w.rowid = private_workshop_search.rowid ${joins}
        WHERE ${owned} AND private_workshop_search MATCH ?2
          AND (?3 IS NULL OR w.fellow_id = ?3)
@@ -115,19 +114,23 @@ export function createSponsorWorkshopSearchRouter(
          AND (?5 IS NULL OR w.state = ?5)
          AND (?6 IS NULL OR w.workshop_id COLLATE BINARY > ?6)
        ORDER BY w.workshop_id COLLATE BINARY LIMIT ${WORKSHOP_SEARCH_PAGE_LIMIT + 1}`,
+    )
+      .bind(
+        sponsorId,
+        match,
+        request.fellow_id ?? null,
+        request.problem_id ?? null,
+        request.state ?? null,
+        request.after ?? null,
       )
-        .bind(
-          sponsorId,
-          match,
-          request.fellow_id ?? null,
-          request.problem_id ?? null,
-          request.state ?? null,
-          request.after ?? null,
-        )
-        .all<WorkshopSearchItem>()
-    ).results;
-    if (!Array.isArray(found) || found.length > WORKSHOP_SEARCH_PAGE_LIMIT + 1)
+      .all<WorkshopSearchItem>();
+    if (
+      (foundResult as { success?: boolean }).success === false ||
+      !Array.isArray(foundResult.results) ||
+      foundResult.results.length > WORKSHOP_SEARCH_PAGE_LIMIT + 1
+    )
       return unavailable();
+    const found = foundResult.results;
     // Validate the lookahead as well: even the existence of another page is
     // private metadata, so neither malformed nor formerly owned rows qualify.
     const rows = found.map((row) => WorkshopSearchItemSchema.parse(row));

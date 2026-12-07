@@ -1,5 +1,6 @@
 import type { ScientificProvenance } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import { scientificIndependence } from "../ledger/review-independence.ts";
 import {
   REVIEW_MATCH_ACTIVE_SQL,
@@ -153,9 +154,9 @@ export async function selectReviewMatch(
   if (!active || (active.active !== 0 && active.active !== 1))
     throw new ReviewRequestError("UNAVAILABLE");
   if (active.active === 1) throw new ReviewRequestError("CONFLICT");
-  const rows = (
-    await db.prepare(REVIEW_MATCH_CANDIDATES_SQL).bind(input).all<ReviewMatchCandidate>()
-  ).results;
+  const rows = checkedD1Rows(
+    await db.prepare(REVIEW_MATCH_CANDIDATES_SQL).bind(input).all<ReviewMatchCandidate>(),
+  );
   if (!Array.isArray(rows) || rows.length > REVIEW_MATCH_CANDIDATE_LIMIT + 1)
     throw new ReviewRequestError("UNAVAILABLE");
   const seen = new Set<string>();

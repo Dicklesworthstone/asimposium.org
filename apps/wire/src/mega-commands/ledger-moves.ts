@@ -14,7 +14,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { offScopePublicationSql } from "../discovery/public-scope.ts";
 import type { ReviewQueueSnapshot } from "../discovery/review-queue-admissions";
 import { rankReviewQueue } from "../discovery/review-queue-selection.ts";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import {
   type PublishedProblemFormulation,
   readPublishedProblemFormulation,
@@ -555,9 +555,9 @@ export async function loadLedgerMoves(
         reviewItems.length + 1,
       )
       .all<{ claim_id: string; version: number }>();
-    if (!Array.isArray(rows.results) || rows.results.length > reviewItems.length)
-      throw new Error("MOVE_REVIEW_HISTORY_INVALID");
-    for (const row of rows.results) {
+    const reviewedRows = checkedD1Rows(rows);
+    if (reviewedRows.length > reviewItems.length) throw new Error("MOVE_REVIEW_HISTORY_INVALID");
+    for (const row of reviewedRows) {
       const item = reviewItems.find(
         (item) => item.claim_id === row.claim_id && item.version === row.version,
       );

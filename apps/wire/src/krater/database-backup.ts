@@ -13,7 +13,7 @@ import {
   checkpointVerifyKeys,
 } from "./checkpoint-signing.ts";
 import { canonicalJson, sha256Hex } from "./krater.ts";
-import { checkedD1Rows } from "./public-content.ts";
+import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
 import { KraterRestoreRefusedError, validateScratchTarget } from "./restore.ts";
 import {
   applyDeletionJournal,
@@ -183,8 +183,9 @@ export async function captureDatabaseSql(db: D1Database) {
   const definitions = new Map(schema.filter((s) => s.type === "table").map((s) => [s.name, s.sql]));
   if (tables.filter((t) => t.name !== "sqlite_sequence").length !== definitions.size)
     throw new Error("DATABASE_BACKUP_SCHEMA_CHANGED");
-  const columnResults = await db.batch(
-    tables.map((t) => db.prepare(`PRAGMA table_xinfo(${identifier(t.name)})`)),
+  const columnResults = checkedD1Batch(
+    await db.batch(tables.map((t) => db.prepare(`PRAGMA table_xinfo(${identifier(t.name)})`))),
+    tables.length,
   );
   const rebuilt: string[] = [];
   const virtual: string[] = [];
@@ -213,14 +214,17 @@ export async function captureDatabaseSql(db: D1Database) {
   // beyond each allocation; every allocation shares one aggregate budget.
   // Thus 256 individually bounded tables cannot amplify an 8 MiB Worker read
   // into 256 MiB before the aggregate bound is checked.
-  const measured = await db.batch(
-    data.map(({ table, external, columns }) =>
-      db.prepare(
-        external
-          ? `SELECT count(*) AS n, 0 AS size FROM (SELECT 1 FROM ${identifier(table.name)} LIMIT ${DATABASE_BACKUP_LIMITS.rowsPerTable + 1})`
-          : rowsQuery(table, columns, null),
+  const measured = checkedD1Batch(
+    await db.batch(
+      data.map(({ table, external, columns }) =>
+        db.prepare(
+          external
+            ? `SELECT count(*) AS n, 0 AS size FROM (SELECT 1 FROM ${identifier(table.name)} LIMIT ${DATABASE_BACKUP_LIMITS.rowsPerTable + 1})`
+            : rowsQuery(table, columns, null),
+        ),
       ),
     ),
+    data.length,
   );
   let total = utf8.encode(schema.map((s) => s.sql).join("\n")).byteLength;
   const budgets = measured.map((result) => {
@@ -280,7 +284,7 @@ export async function captureDatabaseSql(db: D1Database) {
   ];
   // D1 batch is a single transaction. All data and the schema/roster fence
   // share this snapshot, even while ordinary ledger writes continue.
-  const result = await db.batch(queries);
+  const result = checkedD1Batch(await db.batch(queries), queries.length);
   if (
     canonicalJson(result[0]?.results) !== canonicalJson(rawSchema) ||
     canonicalJson(result[1]?.results) !== canonicalJson(roster)
@@ -290,9 +294,12 @@ export async function captureDatabaseSql(db: D1Database) {
     if ((result[data.length + 2 + index]?.results[0] as { n: number } | undefined)?.n !== 0)
       throw new Error("DATABASE_BACKUP_FTS_CONFIG_UNSUPPORTED");
   }
-  const references = (result[data.length + virtual.length + 2]?.results ?? []) as {
-    reference: unknown;
-  }[];
+  const references = checkedD1Rows<{ reference: unknown }>(
+    result[data.length + virtual.length + 2] as {
+      success?: boolean;
+      results?: { reference: unknown }[];
+    },
+  );
   const casInventory = CasInventorySchema.parse(
     references.length > DATABASE_CAS_BACKUP_LIMITS.references
       ? { status: "unavailable", reason: "reference-limit" }

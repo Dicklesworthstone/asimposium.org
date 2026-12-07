@@ -12,6 +12,7 @@ import {
   OUTBOX_LAUNCH_KIND_SET,
   OutboxConsumerSourceError,
 } from "./outbox-consumers.ts";
+import { checkedD1Rows } from "./public-content.ts";
 
 export const KRATER_OUTBOX_DO_NAME = "krater-outbox-v0";
 export const OUTBOX_DRAIN_BATCH_SIZE = 8;
@@ -597,7 +598,7 @@ export class KraterOutboxDrainer {
           OUTBOX_DRAIN_BATCH_SIZE,
         )
     ).all<PendingOutboxRow>();
-    return rows.results;
+    return checkedD1Rows(rows);
   }
 
   private async scanAfterId(): Promise<number> {
@@ -661,7 +662,7 @@ export class KraterOutboxDrainer {
       ...eventIds,
     ).all<PendingAttemptEventRow>();
     const pending = new Set<string>();
-    for (const row of rows.results) {
+    for (const row of checkedD1Rows(rows)) {
       if (typeof row.event_id !== "string" || !eventIds.includes(row.event_id)) {
         throw new Error("KRATER_OUTBOX_ATTEMPT_RECLAIM_SNAPSHOT_INVALID");
       }

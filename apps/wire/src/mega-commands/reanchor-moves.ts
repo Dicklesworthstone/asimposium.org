@@ -5,7 +5,7 @@ import {
 } from "@asimposium/contracts";
 import { statementVersionPath } from "@asimposium/contracts/statements";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { PUBLIC_EVENT_CONTENT_MAX_BYTES } from "../ledger/citation-read-integrity.ts";
 import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read.ts";
 import { checkedScientificPayload, findScientificClaim } from "../ledger/scientific-checks.ts";
@@ -172,7 +172,7 @@ export async function selectReanchorMove(
           fellowId,
         )
         .all<Candidate>();
-    const rows = (await candidates()).results;
+    const rows = checkedD1Rows(await candidates());
     if (!Array.isArray(rows) || rows.length > REANCHOR_CANDIDATE_LIMIT + 1)
       return { move: null, degraded: true };
     if (rows.length === 0) {
@@ -267,7 +267,9 @@ export async function selectReanchorMove(
     const { row, anchoredStatementVersion } = selected;
     if (!(await formulationMoveContextStillCurrent(db, problemId, cursor, context)))
       return { move: null, degraded: true };
-    const current = (await candidates()).results.filter((item) => item.claim_id === row.claim_id);
+    const current = checkedD1Rows(await candidates()).filter(
+      (item) => item.claim_id === row.claim_id,
+    );
     if (current.length !== 1 || JSON.stringify(current[0]) !== JSON.stringify(row))
       return { move: null, degraded: true };
     const template = getMoveTemplate("re-anchor");

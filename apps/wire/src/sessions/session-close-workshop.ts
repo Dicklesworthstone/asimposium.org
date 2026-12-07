@@ -1,4 +1,5 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
+import { checkedD1Rows } from "../krater/public-content.ts";
 
 export class SessionCloseWorkshopError extends Error {
   readonly code: "INVALID_SELECTION" | "NOT_FOUND" | "CHANGED";
@@ -79,8 +80,9 @@ export async function prepareSessionCloseWorkshopActions(
     ORDER BY w.workshop_id`)
     .bind(input.sessionId, input.problemId, input.fellowId, JSON.stringify(all))
     .all<WorkshopHead>();
-  if (heads.results.length !== all.length) throw new SessionCloseWorkshopError("NOT_FOUND");
-  const byId = new Map(heads.results.map((row) => [row.workshop_id, row]));
+  const headRows = checkedD1Rows(heads);
+  if (headRows.length !== all.length) throw new SessionCloseWorkshopError("NOT_FOUND");
+  const byId = new Map(headRows.map((row) => [row.workshop_id, row]));
 
   const max = await db
     .prepare(

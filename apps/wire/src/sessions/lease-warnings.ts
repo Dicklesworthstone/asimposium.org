@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 
 /** How long before a lease lapses its holder is warned (Fable §7.5, bead
  * asimposiumorg-1e7). Long enough to hand back or release; short enough that
@@ -65,8 +66,9 @@ export async function warnExpiringLeases(
   // Match the insert's recipient eligibility before applying the batch limit:
   // otherwise an ineligible prefix can starve every later lease until expiry.
   // The insert still rechecks these conditions when the notice commits.
-  const selected = await db
-    .prepare(`SELECT l.lease_id, l.leased_until FROM leases l
+  const selectedRows = checkedD1Rows(
+    await db
+      .prepare(`SELECT l.lease_id, l.leased_until FROM leases l
       JOIN enrollment_fellows f ON f.fellow_id = l.fellow_id AND f.status = 'active'
       JOIN problems p ON p.id = l.problem_id AND p.status <> 'private-draft'
       WHERE l.status IN ('active', 'challenged')
@@ -74,25 +76,24 @@ export async function warnExpiringLeases(
         AND NOT EXISTS (SELECT 1 FROM fellow_inbox_notices n
           WHERE n.id = 'N-lease-expiry-' || l.lease_id || '-' || l.leased_until)
       ORDER BY l.leased_until, l.lease_id LIMIT ?`)
-    .bind(from, until, limit + 1)
-    .all<ExpiringLease>();
-  const leases = selected.results.slice(0, limit);
-  if (leases.length === 0) return { warned: 0, hasMore: false };
-  const results = await db.batch(
-    leases.map((lease) =>
-      db
-        .prepare(LEASE_WARNING_NOTICE_SQL)
-        .bind(now, lease.lease_id, lease.leased_until, from, until),
-    ),
+      .bind(from, until, limit + 1)
+      .all<ExpiringLease>(),
   );
-  if (
-    results.length !== leases.length ||
-    results.some((part) => !part || (part as { success?: boolean }).success === false)
-  ) {
-    throw new Error("Lease expiry warning batch failed.");
-  }
+  const leases = selectedRows.slice(0, limit);
+  if (leases.length === 0) return { warned: 0, hasMore: false };
+  const results = checkedD1Batch(
+    await db.batch(
+      leases.map((lease) =>
+        db
+          .prepare(LEASE_WARNING_NOTICE_SQL)
+          .bind(now, lease.lease_id, lease.leased_until, from, until),
+      ),
+    ),
+    leases.length,
+    "Lease expiry warning batch failed.",
+  );
   return {
     warned: results.reduce((total, result) => total + (result.meta?.changes ?? 0), 0),
-    hasMore: selected.results.length > limit,
+    hasMore: selectedRows.length > limit,
   };
 }

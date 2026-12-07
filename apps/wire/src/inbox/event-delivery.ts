@@ -3,6 +3,7 @@ import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
 import { AskQuestionRequestSchema, QuestionIdSchema } from "@asimposium/contracts/questions";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import {
+  checkedD1Batch,
   checkedD1Rows,
   eventContentHiddenSql,
   hiddenByContentControlSql,
@@ -634,9 +635,15 @@ export async function deliverInboxEvents(
         recipients = boundedRecipients;
         deliveryTemplate = { ...template, witnesses };
       }
-      const committed = await db.batch(
-        await deliveryStatements(db, job, deliveryTemplate, recipients, hasMore, now),
+      const statements = await deliveryStatements(
+        db,
+        job,
+        deliveryTemplate,
+        recipients,
+        hasMore,
+        now,
       );
+      const committed = checkedD1Batch(await db.batch(statements), statements.length);
       const settled = committed.at(-1)?.meta.changes === 1;
       const written = committed.slice(1, -1).reduce((sum, row) => sum + row.meta.changes, 0);
       if (settled) {

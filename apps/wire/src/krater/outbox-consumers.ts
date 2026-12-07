@@ -22,7 +22,11 @@ import { deliverHeraldRooms, type HeraldNamespace } from "../herald/outbox.ts";
 import { deliverInboxEvents } from "../inbox/event-delivery.ts";
 import { synthesisMaterialEventSql } from "../ledger/synthesis-events.ts";
 import { sha256Hex } from "./krater.ts";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "./public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "./public-content.ts";
 
 export const OUTBOX_LAUNCH_KINDS = [
   "search.index",
@@ -392,7 +396,7 @@ async function applyEmbeddingCompute(
     )
     .all<{ claim_id: string; version: number; vector_json: string }>();
 
-  for (const peer of peers.results) {
+  for (const peer of checkedD1Rows(peers)) {
     let peerVec: unknown;
     try {
       peerVec = JSON.parse(peer.vector_json);

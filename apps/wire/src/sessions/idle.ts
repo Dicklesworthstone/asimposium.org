@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 
 export const IDLE_SESSION_SWEEP_LIMIT = 32;
 
@@ -74,19 +75,25 @@ export async function expireIdleSessions(
     WHERE closed_at IS NULL AND idle_close_at <= ?
     ${options.fellowId === undefined ? "" : "AND fellow_id = ?"}
     ORDER BY idle_close_at, session_id LIMIT ?`);
-  const selected = await (options.fellowId === undefined
-    ? selection.bind(timestamp, limit + 1)
-    : selection.bind(timestamp, options.fellowId, limit + 1)
-  ).all<IdleSession>();
+  const selectedRows = checkedD1Rows(
+    await (options.fellowId === undefined
+      ? selection.bind(timestamp, limit + 1)
+      : selection.bind(timestamp, options.fellowId, limit + 1)
+    ).all<IdleSession>(),
+  );
   let closed = 0;
-  for (const session of selected.results.slice(0, limit)) {
+  for (const session of selectedRows.slice(0, limit)) {
     const id = await idleSessionNoticeId(session.session_id);
     const guard = [session.session_id, session.idle_close_at, timestamp] as const;
-    const results = await db.batch<{ session_id: string }>([
-      db.prepare(IDLE_SESSION_NOTICE_SQL).bind(id, now, ...guard),
-      db.prepare(IDLE_SESSION_LEASES_SQL).bind(timestamp, ...guard),
-      db.prepare(IDLE_SESSION_CLOSE_SQL).bind(timestamp, ...guard),
-    ]);
+    const results = checkedD1Batch(
+      await db.batch<{ session_id: string }>([
+        db.prepare(IDLE_SESSION_NOTICE_SQL).bind(id, now, ...guard),
+        db.prepare(IDLE_SESSION_LEASES_SQL).bind(timestamp, ...guard),
+        db.prepare(IDLE_SESSION_CLOSE_SQL).bind(timestamp, ...guard),
+      ]),
+      3,
+      "Idle session sweep produced an invalid closure receipt.",
+    );
     const receipt = results[2]?.results;
     if (
       !receipt ||
@@ -97,5 +104,5 @@ export async function expireIdleSessions(
     }
     closed += receipt.length;
   }
-  return { closed, hasMore: selected.results.length > limit };
+  return { closed, hasMore: selectedRows.length > limit };
 }

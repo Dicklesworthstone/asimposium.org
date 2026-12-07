@@ -4,6 +4,7 @@ import {
 } from "../../../../packages/contracts/src/herald-room-model.ts";
 import { SERVICE_ENVELOPE_HEADER } from "../auth/http.ts";
 import type { Env } from "../env.ts";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import {
   deliverHeraldRooms,
   deliverWorkshopRooms,
@@ -64,10 +65,12 @@ const heraldSchemaReady = new WeakSet<object>();
 export async function heraldRoomSchemaReady(db: HeraldDatabase): Promise<boolean> {
   if (heraldSchemaReady.has(db)) return true;
   const placeholders = HERALD_ROOM_SCHEMA_OBJECTS.map(() => "(type = ? AND name = ?)").join(" OR ");
-  const { results } = await db
-    .prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE ${placeholders}`)
-    .bind(...HERALD_ROOM_SCHEMA_OBJECTS.flat())
-    .all<{ n: number }>();
+  const results = checkedD1Rows(
+    await db
+      .prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE ${placeholders}`)
+      .bind(...HERALD_ROOM_SCHEMA_OBJECTS.flat())
+      .all<{ n: number }>(),
+  );
   const ready = results.length === 1 && results[0]?.n === HERALD_ROOM_SCHEMA_OBJECTS.length;
   if (ready) heraldSchemaReady.add(db);
   return ready;

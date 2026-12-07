@@ -1,6 +1,10 @@
 import { getMoveTemplate, type NextMoveCandidate, ProblemIdSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 import { relationObjectId } from "../ledger/relations.ts";
 import { checkedScientificPayload } from "../ledger/scientific-checks.ts";
 import { normalizeClaimStatement } from "../split/policy.ts";
@@ -153,8 +157,9 @@ export async function selectCollapseDuplicateMove(
       cursor < 0
     )
       return { move: null, degraded: true };
-    const result = await db.prepare(DUPLICATE_HEADS_SQL).bind(problemId, cursor).all<ClaimSource>();
-    const rows = result.results;
+    const rows = checkedD1Rows(
+      await db.prepare(DUPLICATE_HEADS_SQL).bind(problemId, cursor).all<ClaimSource>(),
+    );
     if (
       !Array.isArray(rows) ||
       rows.length === 0 ||
@@ -280,7 +285,7 @@ export async function selectCollapseDuplicateMove(
             model_id: string;
             model_version: string;
           }>();
-        for (const adv of advisories.results) {
+        for (const adv of checkedD1Rows(advisories)) {
           if (pairs.length >= PAIR_LIMIT) {
             degraded = true;
             break;

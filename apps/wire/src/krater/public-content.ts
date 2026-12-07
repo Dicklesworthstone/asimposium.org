@@ -9,6 +9,22 @@ export function checkedD1Rows<T>(
   return result.results;
 }
 
+/** Fail closed when D1 batch returns fewer statements or any `{ success: false }`. */
+export function checkedD1Batch<T extends { readonly success?: boolean }>(
+  results: readonly T[] | null | undefined,
+  expectedLength?: number,
+  message = "D1 batch failed",
+): readonly T[] {
+  if (
+    !Array.isArray(results) ||
+    (expectedLength !== undefined && results.length !== expectedLength) ||
+    results.some((part) => !part || part.success === false)
+  ) {
+    throw new Error(message);
+  }
+  return results;
+}
+
 /**
  * Fable §9.1 L2 / §10.2: a target whose current (latest-version) content
  * control hides it. Visibility lives in content_controls, never on the event:

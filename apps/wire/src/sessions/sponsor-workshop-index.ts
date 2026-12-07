@@ -131,7 +131,9 @@ export function createSponsorWorkshopIndexRouter(
         after?.problem_id ?? null,
       )
       .all<SponsorWorkshopIndexItem>();
-    const found = rows.results ?? [];
+    if ((rows as { success?: boolean }).success === false || !Array.isArray(rows.results))
+      return unavailable();
+    const found = rows.results;
     const workshops = found.slice(0, SPONSOR_WORKSHOP_INDEX_PAGE_LIMIT);
     const last = workshops.at(-1);
     const response = SponsorWorkshopIndexResponseSchema.parse({

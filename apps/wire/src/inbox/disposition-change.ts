@@ -1,7 +1,7 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { directiveDisclosureCompleteSql } from "../directives/disclosure-store.ts";
 import { sha256Hex } from "../krater/krater.ts";
-import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { DEPENDENCY_SOURCE_BYTES } from "../ledger/claim-dependency-closure.ts";
 import { displayClaimDisposition, reviewStateFromRecordedReviews } from "../ledger/dispositions";
 import {
@@ -437,7 +437,7 @@ export async function deliverDispositionChanges(
           target.dependentSeq === null && job.type === "directive.disclosure-recorded";
         const standingChanged = computed.facets_before_digest !== computed.facets_after_digest;
         if (afterState === undefined || (!standingChanged && !declarationChanged)) {
-          await db.batch([advanceTarget(db, job, target, now, false)]);
+          checkedD1Batch(await db.batch([advanceTarget(db, job, target, now, false)]), 1);
           result.unchanged++;
           log("unchanged", { claim_id: claimId, ...computed });
           continue;
@@ -564,7 +564,8 @@ export async function deliverDispositionChanges(
                   ),
               ]
             : [];
-        const written = await db.batch([...guards, ...statements, ...progress]);
+        const batch = [...guards, ...statements, ...progress];
+        const written = checkedD1Batch(await db.batch(batch), batch.length);
         const notices = written
           .slice(guards.length, guards.length + statements.length)
           .reduce((total, row) => total + (row.meta.changes ?? 0), 0);

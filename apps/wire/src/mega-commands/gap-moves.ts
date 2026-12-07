@@ -6,7 +6,7 @@ import {
   offScopeProblemSql,
   offScopePublicationSql,
 } from "../discovery/public-scope.ts";
-import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { proofGapPath } from "../ledger/proof-gaps-face.ts";
 import { gapPayload, type ProofGapPage } from "../ledger/proof-gaps-read.ts";
 
@@ -127,7 +127,7 @@ export async function readGapMoveTargets(
     throw new Error("GAP_MOVE_SCOPE_INVALID");
   if (gaps.length === 0) return new Map();
   if (gaps.length > 8) throw new Error("GAP_MOVE_PAGE_EXCEEDED");
-  const rows = (
+  const rows = checkedD1Rows(
     await db
       .prepare(excludeOffScope ? GLOBAL_GAP_MOVE_TARGETS_SQL : GAP_MOVE_TARGETS_SQL)
       .bind(
@@ -147,10 +147,9 @@ export async function readGapMoveTargets(
         cursor,
         now,
       )
-      .all<TargetRow>()
-  ).results;
-  if (!Array.isArray(rows) || rows.length > gaps.length)
-    throw new Error("GAP_MOVE_TARGETS_INVALID");
+      .all<TargetRow>(),
+  );
+  if (rows.length > gaps.length) throw new Error("GAP_MOVE_TARGETS_INVALID");
   const result = new Map<string, TargetRow>();
   const seen = new Set<string>();
   for (const row of rows) {

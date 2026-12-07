@@ -114,7 +114,9 @@ export function createSponsorLeasesRouter(
     )
       .bind(sponsorId, after, after)
       .all<Record<string, unknown>>();
-    const rows = (result.results ?? []).map(parseRow);
+    if ((result as { success?: boolean }).success === false || !Array.isArray(result.results))
+      return unavailable();
+    const rows = result.results.map(parseRow);
     if (rows.length > SPONSOR_LEASE_LIST_PAGE_LIMIT + 1) return unavailable();
 
     // Recheck current authority and all selected metadata, including the
@@ -133,7 +135,11 @@ export function createSponsorLeasesRouter(
       )
         .bind(sponsorId, JSON.stringify(rows.map((row) => row.lease_id)))
         .all<Record<string, unknown>>();
-      if (JSON.stringify((recheck.results ?? []).map(parseRow)) !== JSON.stringify(rows))
+      if (
+        (recheck as { success?: boolean }).success === false ||
+        !Array.isArray(recheck.results) ||
+        JSON.stringify(recheck.results.map(parseRow)) !== JSON.stringify(rows)
+      )
         return unavailable();
     }
 
