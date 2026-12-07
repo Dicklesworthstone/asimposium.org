@@ -8,6 +8,12 @@ const migration = readFileSync(
   new URL("../../../../db/migrations/0098_claim_dependency_admission.sql", import.meta.url),
   "utf8",
 );
+const indexMigrations = [
+  "0045_claim_dependency_cycles.sql",
+  "0174_versioned_claim_dependency_cycles.sql",
+].map((name) =>
+  readFileSync(new URL(`../../../../db/migrations/${name}`, import.meta.url), "utf8"),
+);
 const databases: Database[] = [];
 afterEach(() => {
   for (const db of databases.splice(0)) db.close();
@@ -31,6 +37,9 @@ function fixture() {
       payload_json TEXT NOT NULL, redacted_at TEXT);
     CREATE TABLE claim_versions (problem_id TEXT NOT NULL, claim_id TEXT NOT NULL, version INTEGER NOT NULL,
       content_digest TEXT NOT NULL, PRIMARY KEY(problem_id, claim_id, version));
+    CREATE TABLE claim_deps (problem_id TEXT NOT NULL, claim_id TEXT NOT NULL,
+      depends_on_claim_id TEXT NOT NULL, created_at TEXT NOT NULL,
+      PRIMARY KEY(problem_id, claim_id, depends_on_claim_id));
     CREATE TABLE idempotency (problem_id TEXT NOT NULL REFERENCES problems(id), idempotency_key TEXT NOT NULL,
       event_id TEXT REFERENCES events(id), event_seq INTEGER, PRIMARY KEY(problem_id, idempotency_key));
     CREATE TABLE retractions (problem_id TEXT NOT NULL, retraction_id TEXT NOT NULL, target_object TEXT NOT NULL,
@@ -46,6 +55,7 @@ function fixture() {
     INSERT INTO problems VALUES ('P-TEST', 0, 'active'), ('P-OTHER', 0, 'active');
   `);
   db.exec(migration);
+  for (const source of indexMigrations) db.exec(source);
   let serial = 0;
   const atomic = <T>(action: () => T): T => {
     db.exec("BEGIN IMMEDIATE");
@@ -181,6 +191,7 @@ function fixture() {
         "events",
         "event_content",
         "claim_versions",
+        "claim_deps",
         "idempotency",
         "retractions",
         "outbox",
@@ -253,6 +264,55 @@ test("revision can remove a failed route instead of inheriting obsolete pins", (
   f.chain();
   f.withdraw("C-1");
   assert.equal(f.claim(3, [], { version: 2 }).version, 2);
+});
+
+test("historical dependency edges may form a union cycle while exact publications stay acyclic", () => {
+  const f = fixture();
+  const original = f.claim(1);
+  const dependent = f.claim(2, [original]);
+  const index = (claim: string, premise: string) =>
+    f.db
+      .prepare(`INSERT INTO claim_deps VALUES ('P-TEST', ?, ?, 'recorded')
+      ON CONFLICT(problem_id, claim_id, depends_on_claim_id) DO NOTHING`)
+      .run(claim, premise);
+  index("C-2", "C-1");
+  const independent = f.claim(2, [], { version: 2 });
+  const reversed = f.claim(1, [independent], { version: 2 });
+  // Causal control: the old historical-union guard rejects this valid exact
+  // graph, while applying only the repair permits the same retained bytes.
+  f.db.exec("DROP TRIGGER claim_deps_cycle_before_insert");
+  f.db.exec(indexMigrations[0]!);
+  assert.throws(() => index("C-1", "C-2"), /CLAIM_DEPENDENCY_CYCLE/);
+  f.db.exec(indexMigrations[1]!);
+  index("C-1", "C-2");
+  // Replaying the original historical edge must also remain safe after the
+  // current direction changes; its old publication is still the same fact.
+  index("C-2", "C-1");
+  assert.equal(
+    (f.db.prepare("SELECT COUNT(*) AS n FROM claim_deps").get() as { n: number }).n,
+    2,
+  );
+  const historicBody = f.db
+    .prepare("SELECT payload_json FROM event_content WHERE event_id = ?")
+    .get(dependent.event_id) as { payload_json: string };
+  assert.deepEqual(JSON.parse(historicBody.payload_json).dependency_pins, [original]);
+  // The historical-index exemption cannot authorize a scientific cycle. The
+  // unchanged settlement guard rolls back the new publication atomically.
+  f.refuses(() => f.claim(2, [reversed], { version: 3 }));
+});
+
+test("an unbacked legacy cycle still fails the index guard without a settlement write", () => {
+  const f = fixture();
+  f.chain();
+  f.db.exec(`INSERT INTO claim_deps VALUES
+    ('P-TEST', 'C-2', 'C-1', 'recorded'),
+    ('P-TEST', 'C-3', 'C-2', 'recorded')`);
+  const before = f.snapshot();
+  assert.throws(
+    () => f.db.exec("INSERT INTO claim_deps VALUES ('P-TEST', 'C-1', 'C-3', 'unbacked')"),
+    /CLAIM_DEPENDENCY_CYCLE/,
+  );
+  assert.equal(f.snapshot(), before);
 });
 
 for (const target of ["C-1", "C-2", "problem"]) {

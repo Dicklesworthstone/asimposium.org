@@ -3972,6 +3972,55 @@ describe("session protocol routes", () => {
     ).toEqual({ n: 4 });
   });
 
+  test("revision dependencies can reverse a removed premise without rewriting its history", async () => {
+    const f = await dependencyRevisionFixture();
+    const historical = await f.db
+      .prepare("SELECT * FROM claim_deps WHERE problem_id = 'P-4DSP' AND claim_id = 'C-2'")
+      .all();
+    const sources = () =>
+      f.db
+        .prepare(`SELECT e.object_id, e.object_version, c.payload_json
+          FROM events e JOIN event_content c ON c.event_id = e.id
+          WHERE e.problem_id = 'P-4DSP' AND e.object_kind = 'claim'
+          ORDER BY e.seq`)
+        .all<{ object_id: string; object_version: number; payload_json: string }>();
+    const originalSources = (await sources()).results;
+
+    const removed = await f.revise("C-2", []);
+    expect(removed.status, await removed.clone().text()).toBe(201);
+    const reversed = await f.revise("C-1", ["C-2"], 1, "reverse-removed-premise");
+    expect(reversed.status, await reversed.clone().text()).toBe(201);
+    expect(ReviseResponseSchema.parse(await reversed.json()).version).toBe(2);
+    expect((await f.revise("C-1", ["C-2"], 1, "reverse-removed-premise")).status).toBe(200);
+
+    const published = (await sources()).results;
+    expect(published.slice(0, 3)).toEqual(originalSources);
+    expect(JSON.parse(published[3]!.payload_json).dependency_pins).toEqual([]);
+    expect(JSON.parse(published[4]!.payload_json).dependency_pins).toEqual([
+      expect.objectContaining({ claim_id: "C-2", version: 2 }),
+    ]);
+    expect(
+      (
+        await f.db
+          .prepare("SELECT * FROM claim_deps WHERE problem_id = 'P-4DSP' AND claim_id = 'C-2'")
+          .all()
+      ).results,
+    ).toEqual(historical.results);
+    expect(
+      await f.db
+        .prepare("SELECT COUNT(*) AS n FROM claim_deps WHERE problem_id = 'P-4DSP'")
+        .first<{ n: number }>(),
+    ).toEqual({ n: 2 });
+
+    const refused = await f.revise("C-2", ["C-1"], 2);
+    expect(refused.status).toBe(422);
+    expect(ContractProblemSchema.parse(await refused.json())).toMatchObject({
+      code: "CYCLE_IN_DEPENDENCIES",
+      rule: "P10",
+    });
+    expect((await sources()).results).toEqual(published);
+  });
+
   test("revision dependencies refuse a longer cycle before screening", async () => {
     let screens = 0;
     const f = await dependencyRevisionFixture({

@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import {
   ClaimDependencyAdmissionError,
+  ClaimDependencyCycleError,
   requireLiveClaimDependencyClosure,
 } from "../../src/ledger/claim-dependency-preflight";
 import {
@@ -163,6 +164,23 @@ test("live roots with shared ancestry are checked in one captured-cut batch", as
     { root, middle } = f.chain();
   await f.check([root, middle]);
   assert.deepEqual(f.batches, [2]);
+});
+
+test("revision cycle preflight follows the exact current premise publication", async () => {
+  const f = fixture();
+  const original = f.claim(1);
+  const dependent = f.claim(2, [original]);
+  await assert.rejects(
+    resolveClaimDependencies(f.d1, "P-TEST", ["C-2"], "C-1"),
+    ClaimDependencyCycleError,
+  );
+  const independent = f.claim(2, [], { version: 2 });
+  assert.deepEqual(
+    await resolveClaimDependencies(f.d1, "P-TEST", ["C-2"], "C-1"),
+    [independent],
+  );
+  // Preserving the old version does not make it a permissible live premise.
+  await refused(f.check([dependent]));
 });
 
 for (const target of ["C-1", "C-1@1", "C-3", "C-3@1"]) {

@@ -15,6 +15,7 @@ import { sha256Hex } from "../krater/krater.ts";
 import { eventContentHiddenSql } from "../krater/public-content.ts";
 import {
   ClaimDependencyAdmissionError,
+  ClaimDependencyCycleError,
   requireLiveClaimDependencyClosure,
 } from "./claim-dependency-preflight.ts";
 import { scanFormalArtifact } from "./evidence-class.ts";
@@ -235,6 +236,7 @@ export async function resolveClaimDependencies(
   db: D1Database,
   problemId: string,
   claimIds: readonly string[],
+  revisedClaimId?: string,
 ): Promise<ClaimDependencyPin[]> {
   const pins = await Promise.all(
     claimIds.map(async (claimId) => {
@@ -260,8 +262,9 @@ export async function resolveClaimDependencies(
   if (!parsed.success)
     throw new ScientificInputError("A dependency has an invalid publication identity.");
   try {
-    await requireLiveClaimDependencyClosure(db, problemId, parsed.data);
+    await requireLiveClaimDependencyClosure(db, problemId, parsed.data, revisedClaimId);
   } catch (error) {
+    if (error instanceof ClaimDependencyCycleError) throw error;
     if (error instanceof ClaimDependencyAdmissionError)
       throw new ScientificInputError(error.message);
     throw error;
