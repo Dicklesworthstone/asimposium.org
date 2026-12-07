@@ -269,7 +269,11 @@ export async function runReferenceAgent(
           session.body.session_id,
         )
       ) {
-        const jsonPath = statementVersionPath(problemId, typedPreparation.statement_version, "json");
+        const jsonPath = statementVersionPath(
+          problemId,
+          typedPreparation.statement_version,
+          "json",
+        );
         const action = usePackStatementAction
           ? packActions.find(
               ({ method, url }) => method === "GET" && url.startsWith(`${jsonPath}?through=`),

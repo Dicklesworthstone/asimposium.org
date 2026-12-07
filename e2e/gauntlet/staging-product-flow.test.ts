@@ -8,7 +8,10 @@ import {
   SessionCloseRequestSchema,
   WorkshopPushRequestSchema,
 } from "../../packages/contracts/src/sessions.ts";
-import { statementVersionPath } from "../../packages/contracts/src/statements.ts";
+import {
+  STATEMENTS_SCHEMA_ID,
+  statementVersionPath,
+} from "../../packages/contracts/src/statements.ts";
 import claimFaceFixture from "../../packages/contracts/test/fixtures/valid/ledger-claim-face.json";
 import {
   fetchAnonymousPublicClaims,
@@ -20,6 +23,7 @@ import {
 
 const PROBLEM_ID = "P-STAGING-REHEARSAL";
 const SPONSOR_ID = "usr_staging_rehearsal_sponsor";
+const STATEMENT_PUBLICATION_SEQ = 2;
 
 function publicClaimFace(
   problem: string,
@@ -66,12 +70,16 @@ async function startLoopbackStagingServer(
     closeReceipt?: "wrong-session" | "malformed";
     packResponse?: "malformed" | "wrong-session" | "wrong-problem" | "other-profile" | "public";
     offer?: "absent" | "other-move" | "no-formulation";
+    jsonStatementAction?: "advertised" | "missing" | "after-pack";
     statementResponse?:
       | "wrong-location"
       | "wrong-etag"
       | "weak-etag"
       | "wrong-media"
-      | "not-modified";
+      | "not-modified"
+      | "wrong-version-body"
+      | "other-publication"
+      | "incomplete-json";
     stallCard?: boolean;
     stallClaims?: boolean;
   } = {},
@@ -103,7 +111,7 @@ async function startLoopbackStagingServer(
   }> = [];
   let advancePublicVersion = false;
   let wrongPublicSequence = false;
-  let seq = 0;
+  let seq = options.jsonStatementAction ? 5 : 0;
 
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -149,20 +157,54 @@ async function startLoopbackStagingServer(
       });
     }
 
-    if (
-      (req.method === "GET" || req.method === "HEAD") &&
-      [1, 2].some((version) => url.pathname === statementVersionPath(PROBLEM_ID, version, "md"))
-    ) {
+    const statementPath = new RegExp(`^/p/${PROBLEM_ID}/statements/([12])\\.(md|json)$`).exec(
+      url.pathname,
+    );
+    if ((req.method === "GET" || req.method === "HEAD") && statementPath) {
+      const [, version, format] = statementPath;
       const body =
-        "# Exact formulation\n\nThe integers in the finite range share a testable property.\n";
-      const digest = createHash("sha256").update("md\n").update(body).digest("hex");
+        format === "md"
+          ? "# Exact formulation\n\nThe integers in the finite range share a testable property.\n"
+          : JSON.stringify({
+              schema: STATEMENTS_SCHEMA_ID,
+              problem_id: PROBLEM_ID,
+              cursor: Number(url.searchParams.get("through")),
+              statement: {
+                version: options.statementResponse === "wrong-version-body" ? 2 : Number(version),
+                title: "Parity",
+                statement: "Check parity under multiplication.",
+                falsifier:
+                  options.statementResponse === "incomplete-json"
+                    ? undefined
+                    : "Exhibit a counterexample.",
+                motivation: "Verify elementary arithmetic.",
+                updated_at: "2026-12-07T00:00:00.000Z",
+                source_fellow_id: "fellow_formulation_author",
+                acting_principal: { type: "sponsor", id: SPONSOR_ID },
+                publication: {
+                  event_id: "e2",
+                  seq:
+                    options.jsonStatementAction === "after-pack"
+                      ? Number(url.searchParams.get("through"))
+                      : options.statementResponse === "other-publication"
+                        ? 1
+                        : STATEMENT_PUBLICATION_SEQ,
+                  payload_sha256: "0".repeat(64),
+                },
+              },
+            });
+      const digest = createHash("sha256").update(`${format}\n`).update(body).digest("hex");
       let etag = `"${digest}"`;
       if (options.statementResponse === "weak-etag") etag = `W/${etag}`;
       if (options.statementResponse === "wrong-etag") etag = '"other"';
       const status = options.statementResponse === "not-modified" ? 304 : 200;
       res.writeHead(status, {
         "content-type":
-          options.statementResponse === "wrong-media" ? "text/plain" : "text/markdown",
+          options.statementResponse === "wrong-media"
+            ? "text/plain"
+            : format === "json"
+              ? "application/json"
+              : "text/markdown",
         "content-location":
           options.statementResponse === "wrong-location"
             ? url.pathname
@@ -320,7 +362,21 @@ async function startLoopbackStagingServer(
         preamble: "Consider the current problem.",
         items,
         omitted: [],
-        next_actions: [],
+        next_actions:
+          options.jsonStatementAction && options.jsonStatementAction !== "missing"
+            ? [
+                {
+                  method: "GET",
+                  url: statementVersionPath(packSession.problemId, 1, "json", {
+                    through:
+                      options.jsonStatementAction === "after-pack"
+                        ? seq + 1
+                        : STATEMENT_PUBLICATION_SEQ,
+                  }),
+                  why: "Read this exact published statement.",
+                },
+              ]
+            : [],
         degraded: [],
         viewer:
           options.packResponse === "public"
@@ -460,12 +516,14 @@ async function scriptedAgentLoop(
     token?: string;
     foreignFlow?: string;
     statement?: string;
+    statementFormat?: "json";
     statementRead?:
       | "issued"
       | "anonymous"
       | "foreign"
       | "wrong-version"
       | "wrong-cursor"
+      | "after-pack"
       | "head"
       | "early"
       | "late";
@@ -543,12 +601,18 @@ async function scriptedAgentLoop(
   };
   const earlierDraft = options.movePath === "earlier-draft" ? await workshop() : undefined;
   const readStatement = async (cursor: number | undefined) => {
+    const readCursor = options.statementFormat === "json" ? STATEMENT_PUBLICATION_SEQ : cursor;
     const target = statementVersionPath(
       problemId,
       options.statementRead === "wrong-version" ? 2 : 1,
-      "md",
+      options.statementFormat ?? "md",
       {
-        through: options.statementRead === "wrong-cursor" ? (cursor ?? 0) + 1 : cursor,
+        through:
+          options.statementRead === "after-pack"
+            ? (cursor ?? 0) + 1
+            : options.statementRead === "wrong-cursor"
+              ? (readCursor ?? 0) + 1
+              : readCursor,
       },
     );
     const response = await fetch(`${base}${target}`, {
@@ -626,11 +690,52 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     { statementRead: "issued", statementResponse: "wrong-etag", followed: false },
     { statementRead: "issued", statementResponse: "wrong-media", followed: false },
     { statementRead: "issued", statementResponse: "not-modified", followed: false },
+    { statementFormat: "json", statementRead: "issued", followed: true },
+    { statementFormat: "json", statementRead: "anonymous", followed: true },
+    {
+      statementFormat: "json",
+      statementRead: "issued",
+      jsonStatementAction: "missing",
+      followed: false,
+    },
+    {
+      statementFormat: "json",
+      statementRead: "after-pack",
+      jsonStatementAction: "after-pack",
+      followed: false,
+    },
+    { statementFormat: "json", statementRead: "wrong-cursor", followed: false },
+    { statementFormat: "json", statementRead: "late", followed: false },
+    { statementFormat: "json", statementRead: "foreign", followed: false },
+    {
+      statementFormat: "json",
+      statementRead: "issued",
+      statementResponse: "wrong-version-body",
+      followed: false,
+    },
+    {
+      statementFormat: "json",
+      statementRead: "issued",
+      statementResponse: "other-publication",
+      followed: false,
+    },
+    {
+      statementFormat: "json",
+      statementRead: "issued",
+      statementResponse: "incomplete-json",
+      followed: false,
+    },
   ] as const)(
     "separate canonical formulation delivery establishes move credit (%j)",
     async (control) => {
       const server = await startLoopbackStagingServer({
         offer: "no-formulation",
+        jsonStatementAction:
+          "jsonStatementAction" in control
+            ? control.jsonStatementAction
+            : "statementFormat" in control
+              ? "advertised"
+              : undefined,
         statementResponse: "statementResponse" in control ? control.statementResponse : undefined,
       });
       try {

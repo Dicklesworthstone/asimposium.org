@@ -96,9 +96,10 @@ Current scope:
   sponsors. With zero model usage, it cannot pass the staging cohort score.
   Both observers check that a delivered, contract-valid working pack belongs
   to the scored session and problem. Staging credits the offered `state-claim`
-  move when the exact formulation arrives in that pack or in a verified
-  Markdown response from its offered version and cursor. The agent must then
-  create a typed draft and use that saved revision at the offered cursor in its
+  move when the exact formulation arrives in that pack, through the move's
+  Markdown link, or through the pack's exact JSON action. The JSON action is
+  pinned to the publication sequence. The agent must then create a typed
+  draft and use that saved revision at the offered pack cursor in its
   first qualified publication. The state and usage diagnostics also cover
   other successful publication paths. Other move types and error-body
   comprehension still need evidence.

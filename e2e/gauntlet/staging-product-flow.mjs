@@ -41,7 +41,10 @@ import {
   WorkshopPublicationRequestSchema,
   WorkshopPushResponseSchema,
 } from "../../packages/contracts/src/sessions.ts";
-import { statementVersionPath } from "../../packages/contracts/src/statements.ts";
+import {
+  StatementResponseSchema,
+  statementVersionPath,
+} from "../../packages/contracts/src/statements.ts";
 import { HARNESS_ADAPTERS } from "./adapters.ts";
 import {
   harnessStartupProblem,
@@ -141,9 +144,22 @@ function offeredFirstClaim(pack) {
     through: pack.cursor,
   });
   if (preparation.read_first.path !== statementPath) return null;
+  // The pack's JSON action pins the immutable publication's sequence, which
+  // can precede the cursor used by the move and saved promotion.
+  const jsonPrefix = `${statementVersionPath(pack.problem, version, "json")}?through=`;
+  const jsonPaths = pack.next_actions.flatMap(({ method, url }) => {
+    if (method !== "GET" || !url.startsWith(jsonPrefix)) return [];
+    const through = Number(url.slice(jsonPrefix.length));
+    return Number.isSafeInteger(through) &&
+      through > 0 &&
+      through <= pack.cursor &&
+      url === `${jsonPrefix}${through}`
+      ? [url]
+      : [];
+  });
   return {
     cursor: pack.cursor,
-    statement_path: statementPath,
+    statement_paths: [statementPath, ...jsonPaths],
     formulation_in_pack: hasExactFirstClaimFormulation(
       pack,
       preparation,
@@ -187,7 +203,7 @@ function followedOfferedFirstClaim(observations, promotion, problemId) {
       offer.formulation_in_pack ||
       observations.some(
         (read) =>
-          read.exact_statement_read === offer.statement_path &&
+          offer.statement_paths.includes(read.exact_statement_read) &&
           read.started_order > pack.completed_order &&
           Number.isSafeInteger(read.completed_order) &&
           read.completed_order < draft.started_order,
@@ -198,16 +214,28 @@ function followedOfferedFirstClaim(observations, promotion, problemId) {
 
 const fingerprint = (value) => createHash("sha256").update(value).digest();
 
-function isExactMarkdownDelivery(response, bytes, statementPath) {
+function isExactStatementDelivery(response, bytes, statementPath, format, parsedBody) {
+  const media = format === "json" ? "application/json" : "text/markdown";
   if (
     response.status !== 200 ||
     bytes.length === 0 ||
     response.headers.get("content-location") !== statementPath ||
-    response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "text/markdown"
+    response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== media
   )
     return false;
+  if (format === "json") {
+    const parsed = StatementResponseSchema.safeParse(parsedBody);
+    if (!parsed.success) return false;
+    const { problem_id, cursor, statement } = parsed.data;
+    if (
+      cursor !== statement.publication.seq ||
+      statementVersionPath(problem_id, statement.version, "json", { through: cursor }) !==
+        statementPath
+    )
+      return false;
+  }
   // The statement renderer hashes the decoded body with its format prefix.
-  const digest = createHash("sha256").update("md\n").update(bytes).digest("hex");
+  const digest = createHash("sha256").update(`${format}\n`).update(bytes).digest("hex");
   return response.headers.get("etag")?.replace(/^W\//, "") === `"${digest}"`;
 }
 
@@ -479,16 +507,17 @@ export async function startStagingRecordingProxy({
     const rawBody = chunks.length === 0 ? undefined : Buffer.concat(chunks);
     const method = req.method ?? "GET";
     const requestPath = url.pathname + url.search;
+    const statementFormat = /\.(md|json)$/.exec(url.pathname)?.[1];
     // A public read may be anonymous. Only this attempt's proxy can witness it,
     // after delivering an authenticated offer for these exact coordinates.
     const readsOfferedStatement =
       method === "GET" &&
       url.pathname.startsWith("/p/") &&
-      url.pathname.endsWith(".md") &&
+      statementFormat !== undefined &&
       (usesIssuedToken || req.headers.authorization === undefined) &&
       evidence.some(
         (pack) =>
-          pack.offered_first_claim?.statement_path === requestPath &&
+          pack.offered_first_claim?.statement_paths.includes(requestPath) &&
           Number.isSafeInteger(pack.completed_order) &&
           pack.completed_order < startedOrder,
       );
@@ -558,7 +587,7 @@ export async function startStagingRecordingProxy({
       return;
     }
 
-    const contentType = upstreamRes.headers.get("content-type") ?? "";
+    const contentType = upstreamRes.headers.get("content-type")?.toLowerCase() ?? "";
     const parsedRes = contentType.includes("json") ? jsonBody(bytes) : null;
     if (claiming && upstreamRes.status === 202) {
       const claim = FellowRegistrationRequestSchema.safeParse(jsonBody(rawBody));
@@ -743,7 +772,8 @@ export async function startStagingRecordingProxy({
       pack_problem_id: pack?.problem ?? null,
       offered_first_claim: offeredFirstClaim(pack),
       exact_statement_read:
-        readsOfferedStatement && isExactMarkdownDelivery(upstreamRes, bytes, requestPath)
+        readsOfferedStatement &&
+        isExactStatementDelivery(upstreamRes, bytes, requestPath, statementFormat, parsedRes)
           ? requestPath
           : null,
       created_claim_draft: createdClaimDraft,

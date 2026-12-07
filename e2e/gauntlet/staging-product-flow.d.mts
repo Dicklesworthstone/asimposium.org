@@ -36,7 +36,7 @@ interface StagingObservation {
   readonly pack_problem_id?: string | null;
   readonly offered_first_claim?: {
     readonly cursor: number;
-    readonly statement_path: string;
+    readonly statement_paths: readonly string[];
     readonly formulation_in_pack: boolean;
   } | null;
   readonly exact_statement_read?: string | null;
