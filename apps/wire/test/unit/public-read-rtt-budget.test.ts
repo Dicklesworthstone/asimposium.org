@@ -5,9 +5,11 @@ import {
   ClaimFaceResponseSchema,
   CommentaryListResponseSchema,
   EnrollmentHelloResponseSchema,
+  PackResponseSchema,
   ProblemFaceResponseSchema,
   ProblemGovernanceEventSchema,
   SearchResponseSchema,
+  SessionOpenResponseSchema,
 } from "@asimposium/contracts";
 import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
@@ -51,14 +53,16 @@ function instrumentD1Waves(inner: D1Database) {
   let waves = 0;
   let activeBarrier: Promise<void> | null = null;
   const waveLog: string[][] = [];
+  const waveSqls: string[][] = [];
   const standaloneSqls: string[] = [];
   const batchedSqls: string[] = [];
 
-  async function runRpc<T>(label: string, exec: () => Promise<T>): Promise<T> {
+  async function runRpc<T>(label: string, exec: () => Promise<T>, sqls: string[]): Promise<T> {
     if (activeBarrier === null) {
       waves += 1;
       const bucket: string[] = [];
       waveLog.push(bucket);
+      waveSqls.push([]);
       activeBarrier = new Promise((resolve) => {
         setTimeout(() => {
           activeBarrier = null;
@@ -67,6 +71,7 @@ function instrumentD1Waves(inner: D1Database) {
       });
     }
     waveLog[waveLog.length - 1]?.push(label);
+    waveSqls[waveSqls.length - 1]?.push(...sqls);
     await activeBarrier;
     return exec();
   }
@@ -81,22 +86,26 @@ function instrumentD1Waves(inner: D1Database) {
       },
       first<T = unknown>(colName?: string) {
         standaloneSqls.push(sql);
-        return runRpc(`first:${snippet}`, () =>
-          colName === undefined ? stmt.first<T>() : stmt.first<T>(colName),
+        return runRpc(
+          `first:${snippet}`,
+          () => (colName === undefined ? stmt.first<T>() : stmt.first<T>(colName)),
+          [sql],
         );
       },
       run<T = Record<string, unknown>>() {
         standaloneSqls.push(sql);
-        return runRpc(`run:${snippet}`, () => stmt.run<T>());
+        return runRpc(`run:${snippet}`, () => stmt.run<T>(), [sql]);
       },
       all<T = Record<string, unknown>>() {
         standaloneSqls.push(sql);
-        return runRpc(`all:${snippet}`, () => stmt.all<T>());
+        return runRpc(`all:${snippet}`, () => stmt.all<T>(), [sql]);
       },
       raw(options?: { columnNames?: boolean }): Promise<unknown> {
         standaloneSqls.push(sql);
-        return runRpc(`raw:${snippet}`, () =>
-          options === undefined ? stmt.raw() : stmt.raw(options as never),
+        return runRpc(
+          `raw:${snippet}`,
+          () => (options === undefined ? stmt.raw() : stmt.raw(options as never)),
+          [sql],
         );
       },
     } as unknown as D1PreparedStatement;
@@ -109,13 +118,15 @@ function instrumentD1Waves(inner: D1Database) {
       return wrapStmt(inner.prepare(sql), sql);
     },
     batch<T = unknown>(statements: D1PreparedStatement[]) {
+      const sqls: string[] = [];
       const unwrapped = statements.map((s) => {
         const entry = stmtMap.get(s as object);
         if (!entry) throw new Error("Unwrapped statement passed to instrumented D1 batch");
         batchedSqls.push(entry.sql);
+        sqls.push(entry.sql);
         return entry.stmt;
       });
-      return runRpc(`batch(${statements.length})`, () => inner.batch<T>(unwrapped));
+      return runRpc(`batch(${statements.length})`, () => inner.batch<T>(unwrapped), sqls);
     },
     dump: () => inner.dump(),
     exec: (sql: string) => inner.exec(sql),
@@ -127,6 +138,7 @@ function instrumentD1Waves(inner: D1Database) {
       waves = 0;
       activeBarrier = null;
       waveLog.length = 0;
+      waveSqls.length = 0;
       standaloneSqls.length = 0;
       batchedSqls.length = 0;
     },
@@ -134,6 +146,7 @@ function instrumentD1Waves(inner: D1Database) {
       return {
         waves,
         waveLog: waveLog.map((w) => [...w]),
+        waveSqls: waveSqls.map((w) => [...w]),
         standaloneSqls: [...standaloneSqls],
         batchedSqls: [...batchedSqls],
       };
@@ -275,7 +288,195 @@ async function seedPopulatedProblem(
   sqlite.prepare("UPDATE public_cursor SET cursor = cursor + ? WHERE singleton = 1").run(publicSeq);
 }
 
+async function packRouteFixture() {
+  const fixture = await directiveDisclosureFixture({ publishProblem: true });
+  try {
+    const app = createApp();
+    const env = {
+      DB: fixture.db,
+      STOA_ORIGIN: "https://a.asimposium.org",
+      AGORA_ORIGIN: "https://asimposium.org",
+      ENROLLMENT_REPLAY_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    } as Env;
+    let ordinal = 0;
+    const call = (path: string, db = fixture.db, body?: unknown) =>
+      app.request(
+        `https://a.asimposium.org${path}`,
+        {
+          method: body === undefined ? "GET" : "POST",
+          headers: {
+            authorization: `Bearer ${fixture.token}`,
+            ...(body === undefined
+              ? {}
+              : {
+                  "content-type": "application/json",
+                  "idempotency-key": `pack-wave-${++ordinal}`,
+                }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        },
+        { ...env, DB: db },
+      );
+    const opened = await call("/v1/sessions", fixture.db, {
+      problem_id: DISCLOSURE_PROBLEM,
+      intent: "explore",
+    });
+    expect(opened.status, await opened.clone().text()).toBe(201);
+    const session = SessionOpenResponseSchema.parse(await opened.json());
+    const path = `/v1/sessions/${session.session_id}`;
+    const pushed = await call(`${path}/workshop`, fixture.db, {
+      type: "note",
+      title: "Private pack work product",
+      body_md: "PRIVATE-PACK-WAVE-CANARY: inspect the finite boundary case.",
+      relates_to: [],
+    });
+    expect(pushed.status, await pushed.clone().text()).toBe(201);
+    return { ...fixture, path, call };
+  } catch (error) {
+    fixture.sql.close();
+    throw error;
+  }
+}
+
 describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () => {
+  test("working and orientation packs overlap independent public reads and preserve the complete response", async () => {
+    const f = await packRouteFixture();
+    try {
+      for (const profile of ["working", "orient"] as const) {
+        const path = `${f.path}/pack?profile=${profile}&max_tokens=8000`;
+        const baselineResponse = await f.call(path);
+        expect(baselineResponse.status, await baselineResponse.clone().text()).toBe(200);
+        const baseline = PackResponseSchema.parse(await baselineResponse.json());
+        const tracker = instrumentD1Waves(f.db);
+        const response = await f.call(path, tracker.db);
+        expect(response.status, await response.clone().text()).toBe(200);
+        const pack = PackResponseSchema.parse(await response.json());
+        expect(pack).toEqual(baseline);
+        expect(response.headers.get("etag")).toBe(baselineResponse.headers.get("etag"));
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        expect(pack.items.some((item) => item.kind === "problem-formulation")).toBe(true);
+        expect(pack.items.some((item) => item.kind === "claim" && item.id === "C-1")).toBe(true);
+        expect(pack.items.some((item) => item.kind === "workshop-head")).toBe(
+          profile === "working",
+        );
+
+        // The shared handoff, formulation, question scope and both frontier
+        // families start in one observed D1 wave. Sequential source awaits
+        // fail this assertion even if all final content happens to agree.
+        const arrival = tracker
+          .stats()
+          .waveSqls.find((queries) =>
+            queries.some((sql) =>
+              sql.includes("SELECT fellow_id, shared_handoff_json FROM sessions"),
+            ),
+          );
+        expect(arrival, JSON.stringify(tracker.stats().waveLog)).toBeDefined();
+        expect(arrival?.some((sql) => sql.includes("source.type IN ('problem.admitted'"))).toBe(
+          true,
+        );
+        expect(arrival?.some((sql) => sql.includes("e.type = 'question.asked'"))).toBe(true);
+        expect(arrival?.some((sql) => sql.includes("e.object_kind = 'hypothesis'"))).toBe(true);
+        expect(
+          arrival?.some((sql) =>
+            sql.includes("SELECT id, public_seq, unlisted, status FROM problems"),
+          ),
+        ).toBe(true);
+      }
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("formal packs overlap gap and record discovery without changing response content", async () => {
+    const f = await packRouteFixture();
+    try {
+      const path = `${f.path}/pack?profile=formal&max_tokens=8000`;
+      const baselineResponse = await f.call(path);
+      expect(baselineResponse.status, await baselineResponse.clone().text()).toBe(200);
+      const baseline = PackResponseSchema.parse(await baselineResponse.json());
+      const tracker = instrumentD1Waves(f.db);
+      const response = await f.call(path, tracker.db);
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(PackResponseSchema.parse(await response.json())).toEqual(baseline);
+      expect(response.headers.get("etag")).toBe(baselineResponse.headers.get("etag"));
+      const discovery = tracker
+        .stats()
+        .waveSqls.find((queries) =>
+          queries.some((sql) => sql.includes("json_type(payload_json, '$.formal_artifact')")),
+        );
+      expect(discovery, JSON.stringify(tracker.stats().waveLog)).toBeDefined();
+      expect(
+        discovery?.some((sql) =>
+          sql.includes("SELECT id, public_seq, unlisted, status FROM problems"),
+        ),
+      ).toBe(true);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("failed pack coordination and private reads cannot become successful empty context", async () => {
+    const f = await packRouteFixture();
+    try {
+      const cases = [
+        { profile: "working", match: "SELECT lease_id, object_ref, object_id, fellow_id" },
+        { profile: "working", match: "SELECT object_id, fellow_id, parallel_safe, status FROM (" },
+        {
+          profile: "graveyard",
+          match: "SELECT workshop_id, title, body_md, cas_hash, workshop_seq",
+        },
+        { profile: "working", match: "SELECT workshop_id, type, title, workshop_seq" },
+      ];
+      for (const { profile, match } of cases) {
+        for (const receipt of [
+          { success: false, results: [], meta: {} },
+          { success: true, results: null, meta: {} },
+        ]) {
+          let injected = 0;
+          const statements = new WeakMap<object, D1PreparedStatement>();
+          const faulty = {
+            prepare(sql: string) {
+              const wrap = (inner: D1PreparedStatement): D1PreparedStatement => {
+                const result = {
+                  bind: (...values: unknown[]) => wrap(inner.bind(...values)),
+                  first: (column?: string) =>
+                    column === undefined ? inner.first() : inner.first(column),
+                  run: () => inner.run(),
+                  all: async () => {
+                    if (sql.includes(match)) {
+                      injected++;
+                      return receipt;
+                    }
+                    return inner.all();
+                  },
+                } as unknown as D1PreparedStatement;
+                statements.set(result, inner);
+                return result;
+              };
+              return wrap(f.db.prepare(sql));
+            },
+            batch: (items: D1PreparedStatement[]) =>
+              f.db.batch(items.map((item) => statements.get(item) ?? item)),
+          } as unknown as D1Database;
+          const response = await f.call(
+            `${f.path}/pack?profile=${profile}&max_tokens=8000`,
+            faulty,
+          );
+          const body = await response.text();
+          expect(injected, match).toBe(1);
+          expect(response.status, body).toBe(500);
+          expect(response.headers.get("cache-control")).toBe("private, no-store");
+          expect(JSON.parse(body).code).toBe("INTERNAL_ERROR");
+          expect(body).not.toContain("PRIVATE-PACK-WAVE-CANARY");
+          expect(body).not.toContain("SYS-workshop-empty");
+          expect(body).not.toContain("SYS-graveyard-empty");
+        }
+      }
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("PLANTED: wave tracker distinguishes sequential awaits from Promise.all and db.batch", async () => {
     const { db: rawDb, sqlite } = migratedSqliteD1();
     try {
