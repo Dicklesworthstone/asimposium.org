@@ -9,6 +9,7 @@ import {
 } from "./claim-dependency-closure.ts";
 
 export class ClaimDependencyAdmissionError extends Error {}
+export class ClaimDependencyCycleError extends ClaimDependencyAdmissionError {}
 
 interface AdmissionRow extends DependencyClosureRow {
   newer_version: number;
@@ -49,6 +50,7 @@ export async function requireLiveClaimDependencyClosure(
   db: D1Database,
   problemId: string,
   pins: readonly ClaimDependencyPin[],
+  revisedClaimId?: string,
 ): Promise<void> {
   if (pins.length === 0) return;
   if (pins.length > 16 || new Set(pins.map((pin) => pin.claim_id)).size !== pins.length)
@@ -106,6 +108,13 @@ export async function requireLiveClaimDependencyClosure(
       );
     const byEvent = new Map(rows.map((row) => [row.event_id, row]));
     for (const source of [root, ...closure.nodes.map((node) => node.row)]) {
+      // Revisions replace their premises. The append-only claim_deps index
+      // retains removed edges, so only this verified publication ancestry can
+      // establish that a proposed premise reaches the claim being revised.
+      if (source.claim_id === revisedClaimId)
+        throw new ClaimDependencyCycleError(
+          "A proposed premise reaches the claim being revised.",
+        );
       const state = byEvent.get(source.event_id);
       if (state?.newer_version !== 0 || state.withdrawn !== 0)
         throw new ClaimDependencyAdmissionError(

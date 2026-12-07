@@ -205,6 +205,7 @@ import {
   prepareAuthorConcession,
 } from "../ledger/author-concession.ts";
 import { computeCitationCanonicalAndHash, validateCitationSubstance } from "../ledger/citations";
+import { ClaimDependencyCycleError } from "../ledger/claim-dependency-preflight";
 import {
   CONFLICT_RESOLUTION_STATE_SQL,
   findConflictResolutionSource,
@@ -8261,24 +8262,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       }
     }
 
-    if (resolvedDeps.length > 0) {
-      const cycle = await db
-        .prepare(`
-        WITH RECURSIVE reachable(claim_id) AS (
-          VALUES ${resolvedDeps.map(() => "(?)").join(", ")}
-          UNION
-          SELECT d.depends_on_claim_id FROM claim_deps d
-          JOIN reachable r ON d.claim_id = r.claim_id WHERE d.problem_id = ?
-        )
-        SELECT 1 AS cycle FROM reachable WHERE claim_id = ? LIMIT 1
-      `)
-        .bind(...resolvedDeps, session.problem_id, data.claim_id)
-        .first();
-      if (cycle !== null && cycle !== undefined) {
-        return dependencyCycleProblem();
-      }
-    }
-
     // Fable §7.2 (Rev 3.1): a revision may not re-anchor onto a closed route.
     const staleRoutes = await findStaleRoutes(
       db,
@@ -8302,8 +8285,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     let dependencyPins: Awaited<ReturnType<typeof resolveClaimDependencies>>;
     try {
-      dependencyPins = await resolveClaimDependencies(db, session.problem_id, resolvedDeps);
+      dependencyPins = await resolveClaimDependencies(
+        db,
+        session.problem_id,
+        resolvedDeps,
+        data.claim_id,
+      );
     } catch (error) {
+      if (error instanceof ClaimDependencyCycleError) return dependencyCycleProblem();
       if (error instanceof ScientificInputError) return dependencyUnavailableProblem();
       throw error;
     }

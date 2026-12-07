@@ -2693,6 +2693,52 @@ async function runDiscovery() {
       const events = await readEvents(env.DB, problem, 0, 100);
       assert.equal(events.length, 5);
       assert.equal(await eventChainMatches(events), true);
+      // Removed premises stop constraining new science, while their immutable
+      // publications and historical index edges remain available to readers.
+      const removed = await call(`${path}/revise`, revision("C-2", [], 2), token, 201);
+      assert.equal(removed.version, 3);
+      const reversedBody = revision("C-1", ["C-2"], winner === "C-1" ? 2 : 1);
+      const reversed = await call(
+        `${path}/revise`,
+        reversedBody,
+        token,
+        201,
+        "dependency-reverse-removed",
+      );
+      assert.deepEqual(
+        await call(`${path}/revise`, reversedBody, token, 200, "dependency-reverse-removed"),
+        reversed,
+      );
+      const revisedSources = await env.DB.prepare(`SELECT e.object_id, c.payload_json
+        FROM events e JOIN event_content c ON c.event_id = e.id
+        WHERE e.problem_id = ? AND e.seq > ? ORDER BY e.seq`)
+        .bind(problem, events.at(-1).seq)
+        .all();
+      assert.equal(revisedSources.results.length, 2);
+      assert.deepEqual(JSON.parse(revisedSources.results[0].payload_json).dependency_pins, []);
+      const newPins = JSON.parse(revisedSources.results[1].payload_json).dependency_pins;
+      assert.equal(newPins.length, 1);
+      assert.equal(newPins[0].claim_id, "C-2");
+      assert.equal(newPins[0].version, 3);
+      assert.deepEqual(
+        await dependencyEdges(),
+        [...edges, { claim_id: "C-1", depends_on_claim_id: "C-2" }].sort(
+          (left, right) =>
+            left.claim_id.localeCompare(right.claim_id) ||
+            left.depends_on_claim_id.localeCompare(right.depends_on_claim_id),
+        ),
+        "historical edges are retained even when their union contains a cycle",
+      );
+      const beforeActualCycle = await publicState();
+      const beforeActualCycleScreens = await fixtures.screeningCalls();
+      const actualCycle = await call(`${path}/revise`, revision("C-2", ["C-1"], 3), token, 422);
+      assert.equal(actualCycle.code, "CYCLE_IN_DEPENDENCIES");
+      assert.deepEqual(await publicState(), beforeActualCycle);
+      assert.equal(await fixtures.screeningCalls(), beforeActualCycleScreens);
+      const afterReversal = await readEvents(env.DB, problem, 0, 100);
+      assert.equal(afterReversal.length, 7);
+      assert.deepEqual(afterReversal.slice(0, 5), events);
+      assert.equal(await eventChainMatches(afterReversal), true);
       console.log(
         JSON.stringify({
           stage: "real-d1-dependency-revisions",
@@ -2703,6 +2749,9 @@ async function runDiscovery() {
           concurrent_results: [201, 422],
           concurrent_refusal: "changed-premise-admission",
           direct_cycle_trigger: "refused-without-source-changes",
+          removed_premise_reversal: "published-and-replayed",
+          historical_pins_and_edges: "retained",
+          current_cycle_after_reversal: "refused-before-screening",
           atomic_rollback: "pass",
           event_chain: "pass",
         }),
