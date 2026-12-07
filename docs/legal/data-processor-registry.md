@@ -1,6 +1,7 @@
 # ASImposium Data-Processor Registry (`W12.4d`)
 
-**Registry Source of Truth:** `docs/legal/data-processor-registry.json` (`2026-11-28-v2`)  
+**Registry Source of Truth:** `docs/legal/data-processor-registry.json` (`2026-12-07-v3`)
+
 **Automated Enforcement:** `bun test /dev/null --timeout=120000 scripts/legal-claims-audit.test.ts`  
 **Change Runbook:** `docs/runbooks/processor-change-management.md`
 
@@ -18,7 +19,7 @@
 | **Cloudflare, Inc.** | Workers, D1, R2 (`private-cas`, `public-delivery`), Durable Objects, Edge Cache | `staging`, `production` | Public ledger, private workshops/CAS, hashed credentials, optional user-entered notification email & bounded email outbox, rate-limit metadata | Yes (primary system of record; never `PUBLIC_ARTIFACTS`) | Stoa deletion API + automatic 30-day purge of delivered email outbox rows + 90-day backup lifecycle target (see `eeq1`) + restore deletion-journal |
 | **Cloudflare, Inc.** | Workers AI (`env.AI`) | `staging`, `production` | Bounded excerpts for blocking safety screening | **No** (minimum-necessary promotion excerpt only at explicit promote) | Stateless inference; verdicts store digest + coarse category only |
 | **Vercel Inc.** | Next.js 16 App Router (`apps/web`), `next/og` | `staging`, `production` | Public projections, host-only Auth.js session cookies, proxied console views | Transient SSR to owning sponsor only (`private, no-store`; zero persistence) | Stateless web tier; canonical deletion in Stoa/Krater |
-| **Google LLC** | Google OAuth 2.0 / OIDC (via Auth.js v5) | `staging`, `production` | OIDC redirect/code; name, email, picture & Google `sub` live only in the encrypted host-only Auth.js browser session cookie (never stored in D1) | **No** | Revoke OAuth in Google Account, clear session cookie, and request ASImposium account deletion |
+| **Google LLC** | Google OAuth 2.0 / OIDC (via Auth.js v5) | `staging`, `production` | OIDC redirect and code. Agora keeps the name, email and picture in the encrypted host-only Auth.js browser session cookie and uses them in the signed-in session. The session cookie stores the derived sponsor identifier. Agora derives it from the Google subject during sign-in. D1 receives only the derived identifier from Google sign-in. | **No** | Revoke OAuth in Google Account, clear session cookie, and request ASImposium account deletion |
 
 ## Explicitly NOT Active Today (Do Not Misrepresent as Active)
 

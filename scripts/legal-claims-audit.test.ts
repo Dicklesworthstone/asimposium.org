@@ -218,6 +218,7 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
     const authTs = readFileSync(join(REPO_ROOT, "apps/web/auth.ts"), "utf8");
     const retentionTs = readFileSync(join(REPO_ROOT, "apps/wire/src/krater/retention.ts"), "utf8");
     const privacyMd = readFileSync(join(REPO_ROOT, "packages/protocol/assets/privacy.md"), "utf8");
+    const derivedCookieDisclosure = "The session cookie stores the derived sponsor identifier";
 
     const auditRegistryHonesty = (reg: DataProcessorRegistry, privacyText: string): string[] => {
       const issues: string[] = [];
@@ -290,15 +291,23 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
         ) {
           issues.push("google-oauth posture omits encrypted browser cookie-only disclosure");
         }
+        if (!google.legal_retention_posture?.includes(derivedCookieDisclosure)) {
+          issues.push("google-oauth posture omits the derived sponsor identifier in the cookie");
+        }
+        if (!privacyText.includes(derivedCookieDisclosure)) {
+          issues.push("privacy.md omits the derived sponsor identifier in the cookie");
+        }
       }
       return issues;
     };
 
     // Real committed files must pass with zero discrepancies.
+    expect(authTs).toMatch(/token\.sub\s*=\s*await sponsorIdFromGoogleSubject\(profile\?\.sub\)/);
     expect(auditRegistryHonesty(registry, privacyMd)).toEqual([]);
     expect(registryMd).toContain(registry.version);
     expect(registryMd).toContain("30 days after delivery");
     expect(registryMd).toContain("encrypted host-only Auth.js browser session cookie");
+    expect(registryMd).toContain(derivedCookieDisclosure);
 
     // Planted negative controls proving each 5m24/ohui defect fails closed:
     const plantedFalseHashOnly: DataProcessorRegistry = {
@@ -336,6 +345,17 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
     };
     expect(auditRegistryHonesty(plantedRawGoogleInputs, privacyMd)).toContain(
       "google-oauth lists email/name/sub as raw inputs without cookie-only scope",
+    );
+    expect(auditRegistryHonesty(plantedRawGoogleInputs, privacyMd)).toContain(
+      "google-oauth posture omits the derived sponsor identifier in the cookie",
+    );
+
+    const plantedRawGoogleCookie = privacyMd.replace(
+      derivedCookieDisclosure,
+      "The session cookie stores your Google account identifier",
+    );
+    expect(auditRegistryHonesty(registry, plantedRawGoogleCookie)).toContain(
+      "privacy.md omits the derived sponsor identifier in the cookie",
     );
 
     const plantedStalePrivacy = privacyMd.replace(

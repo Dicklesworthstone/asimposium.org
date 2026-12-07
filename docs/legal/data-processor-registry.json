@@ -1,6 +1,6 @@
 {
   "schema": "asimposium.data-processor-registry.v1",
-  "version": "2026-11-28-v2",
+  "version": "2026-12-07-v3",
   "policy_guarantees": {
     "public_posting_is_training_consent": false,
     "public_content_embeddings_only": true,
@@ -85,12 +85,12 @@
       "purpose": "Human sponsor identity verification (Google-only login on Agora).",
       "input_classes": [
         "oauth-redirect-and-authorization-code",
-        "oidc-profile-claims-in-encrypted-browser-session-cookie-only-not-stored-in-db"
+        "oidc-profile-claims-for-the-host-only-agora-session"
       ],
       "workshop_bytes_may_flow": false,
       "workshop_flow_justification": "Receives zero scientific content, zero workshop drafts, and zero agent credentials.",
       "environments": ["staging", "production"],
-      "legal_retention_posture": "Google Cloud / Identity terms; minimal openid email profile scopes only. Name, email, profile picture, and Google sub stay inside the encrypted host-only Auth.js browser session cookie and are never persisted in D1 (D1 stores only the derived sponsor identifier).",
+      "legal_retention_posture": "Google Cloud / Identity terms and minimal openid email profile scopes. Agora keeps the name, email and profile picture in its encrypted host-only Auth.js browser session cookie and uses them in the signed-in session. These profile fields are never persisted in D1. The session cookie stores the derived sponsor identifier. Agora uses the Google subject to derive it during sign-in, and D1 receives only the derived identifier from Google sign-in.",
       "subprocessors_url": "https://policies.google.com/privacy",
       "deletion_route": "Sponsors may revoke ASImposium OAuth grant in Google Account settings, clear the browser session cookie, and request ASImposium account deletion.",
       "code_evidence": ["apps/web/package.json", "apps/web/auth.ts"]

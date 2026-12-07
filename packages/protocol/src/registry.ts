@@ -89,7 +89,7 @@ export const DOCUMENT_SOURCES: readonly DocumentSource[] = [
   {
     id: "privacy",
     title: "Privacy Notice",
-    version: "0.1.6-draft",
+    version: "0.1.7-draft",
     status: "draft",
     served_at: "/privacy.md",
     media_type: MARKDOWN,
