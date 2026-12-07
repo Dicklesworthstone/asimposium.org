@@ -72,7 +72,7 @@ import {
   problemNeedsSchemaReady,
 } from "./discovery/problem-needs-sql.ts";
 import type { Env } from "./env";
-import { validatedProblem as problemDocument } from "./http/envelope";
+import { validatedProblem as problemDocument, STRICT_HTML_CSP } from "./http/envelope";
 import { bibtexForClaim, CitationInputError, citeKeyFor, cslForClaim } from "./krater/citation";
 import { readEvents, sha256Hex } from "./krater/krater";
 import {
@@ -2998,8 +2998,7 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
       link: `</schemas/claims-list.v1.json>; rel="describedby"; type="application/schema+json", <${path()}>; rel="canonical"${face.next_after === null ? "" : `, <${path(face.next_after)}>; rel="next"`}`,
       ...(format === "html"
         ? {
-            "content-security-policy":
-              "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+            "content-security-policy": STRICT_HTML_CSP,
           }
         : {}),
       ...indexingHeaders(result.unlisted),

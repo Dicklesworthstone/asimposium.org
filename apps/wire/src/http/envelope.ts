@@ -17,6 +17,8 @@ import {
 
 export const SCHEMA_BASE = "https://a.asimposium.org/schemas";
 export const ERROR_BASE = "https://asimposium.org/errors";
+export const STRICT_HTML_CSP =
+  "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 export interface NextAction {
   method: string;
