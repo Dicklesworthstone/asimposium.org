@@ -56,7 +56,7 @@ async function fixture() {
               return sqlite.query(text).get(...args) ?? null;
             },
             async all() {
-              return { results: sqlite.query(text).all(...args) };
+              return { success: true, results: sqlite.query(text).all(...args) };
             },
           };
         },

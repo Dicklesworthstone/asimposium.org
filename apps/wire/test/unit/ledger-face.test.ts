@@ -739,7 +739,7 @@ test("dependency reads reject damaged pins and disclose unavailable legacy histo
         // dependency-only fixture has a readable scope and no gap filings.
         { results: [{ id: "P-UNIT", status: "active", public_seq: 2, unlisted: 0 }] },
         { results: [] },
-      ];
+      ].map((result) => ({ ...result, success: true }));
     },
   } as unknown as Env["DB"];
   const read = () => readTargetClaimPack(db, "P-UNIT", 2, "C-2@1");

@@ -103,10 +103,10 @@ function migratedDb(afterRead?: (read: InboxRead) => Promise<void>): Env["DB"] {
         await afterRead?.({ kind: "first", sql: query });
         return (row ?? null) as T | null;
       },
-      async all<T>(): Promise<{ results: T[]; meta: { rows_read: number; rows_written: number } }> {
+      async all<T>() {
         const rows = (sqlite.prepare(query) as any).all(...(values as any[])) as T[];
         await afterRead?.({ kind: "all", sql: query });
-        return { results: rows, meta: { rows_read: rows.length, rows_written: 0 } };
+        return { success: true, results: rows, meta: { rows_read: rows.length, rows_written: 0 } };
       },
     });
     return {
