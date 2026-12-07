@@ -8,6 +8,7 @@ import {
 } from "@asimposium/contracts";
 import { ClaimsListResponseSchema } from "@asimposium/contracts/claims-list";
 import { parseClaimsListToon } from "@asimposium/render/claims-list";
+import { applyOperatorControl } from "../../src/moderation/store.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 // asimposiumorg-aucv / f3v1: an operator hide of a claim or a whole
@@ -1093,6 +1094,55 @@ await runLocalWorkerJourney(
       author,
       claimWatcher,
     ]);
+
+    // Historical controls used the problem ID itself as target_ref. Seed that
+    // supported spelling through the ordinary versioned store on real D1; all
+    // content under test was published above through authenticated HTTP writes.
+    // A newer restore of the reserved spelling must not clear this other hold.
+    const legacyProblemControl = async (visibility) => {
+      await applyOperatorControl(env.DB, "usr_local_operator", {
+        problemId: problem,
+        targetKind: "problem",
+        targetRef: problem,
+        visibility,
+        reason: "Native historical problem-target visibility fixture.",
+      });
+      if (visibility === "hidden") hiddenTargets.add(`problem:${problem}`);
+      else hiddenTargets.delete(`problem:${problem}`);
+    };
+    await legacyProblemControl("hidden");
+    await control("hide", "problem", problem);
+    await control("restore", "problem", problem);
+    hiddenTargets.add(`problem:${problem}`);
+    await sweep(titleFaces, TITLE_CANARY, false, "legacy problem target hidden");
+    await sweep(claimFaces, CLAIM_CANARY, false, "legacy problem target hidden");
+    await sweepAuthenticated(titleFellowFaces, TITLE_CANARY, false, "legacy problem target hidden");
+    await sweepPacks(CLAIM_CANARY, false, "legacy problem target hidden", true);
+    await sweepPublicPack(false, "legacy problem target hidden", true);
+    await checkPublicMoves(
+      problem,
+      `${claim}@1`,
+      CLAIM_CANARY,
+      false,
+      "legacy problem target hidden",
+      true,
+    );
+    await checkRecordedReads(problem, CLAIM_CANARY, false, "legacy problem target hidden", [
+      author,
+      claimWatcher,
+    ]);
+    await legacyProblemControl("visible");
+    await sweep(titleFaces, TITLE_CANARY, true, "legacy problem target restored");
+    await sweep(claimFaces, CLAIM_CANARY, true, "legacy problem target restored");
+    await sweepAuthenticated(
+      titleFellowFaces,
+      TITLE_CANARY,
+      true,
+      "legacy problem target restored",
+    );
+    await sweepPacks(CLAIM_CANARY, true, "legacy problem target restored");
+    await sweepPublicPack(true, "legacy problem target restored");
+
     await control("hide", "problem", sharpening);
     await sweepMoveReads(triageFaces, STATEMENT_CANARY, false, "sharpening hidden", [
       sharpener,

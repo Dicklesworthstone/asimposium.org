@@ -1204,21 +1204,28 @@ async function faceIsHidden(
   problemId: string,
   claimId: string | undefined,
 ): Promise<boolean> {
-  try {
-    const result = await db
-      .prepare(
-        `SELECT
+  const result = await db
+    .prepare(
+      `SELECT
            ${hiddenByContentControlSql("?1", "'problem'")} AS problem_hidden,
            CASE WHEN ?2 IS NULL THEN 0 ELSE ${hiddenByContentControlSql("?1", "?2")} END AS claim_hidden`,
-      )
-      .bind(problemId, claimId ?? null)
-      .all<{ problem_hidden: number; claim_hidden: number }>();
-    const row = result.results?.[0];
-    return row?.problem_hidden === 1 || row?.claim_hidden === 1;
-  } catch (error) {
-    if (String(error).includes("no such table: content_controls")) return false;
-    throw error;
-  }
+    )
+    .bind(problemId, claimId ?? null)
+    .all<{ problem_hidden: number; claim_hidden: number }>();
+  const row = result?.results?.[0];
+  // This final authority check also runs before returning 304. A failed D1
+  // result, absent schema or malformed row is unavailable moderation state,
+  // never evidence that a previously readable representation remains public.
+  if (
+    result?.success !== true ||
+    !Array.isArray(result.results) ||
+    result.results.length !== 1 ||
+    !row ||
+    (row.problem_hidden !== 0 && row.problem_hidden !== 1) ||
+    (row.claim_hidden !== 0 && row.claim_hidden !== 1)
+  )
+    throw new Error("PUBLIC_CONTENT_CONTROL_READ_UNAVAILABLE");
+  return row.problem_hidden === 1 || row.claim_hidden === 1;
 }
 
 export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env }> {

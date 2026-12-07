@@ -9,6 +9,10 @@ function fixture(hypothesisId = "H-1") {
   let reads = 0,
     hidden = false,
     withdrawn = false;
+  let moderationResult: unknown = {
+    success: true,
+    results: [{ problem_hidden: 0, claim_hidden: 0 }],
+  };
   const payload = JSON.stringify({
     route: "Distinct route",
     mechanism: "A construction",
@@ -38,7 +42,12 @@ function fixture(hypothesisId = "H-1") {
       if (query.includes("FROM content_controls hidden_control")) {
         return {
           bind() {
-            return { all: async () => ({ results: [{ problem_hidden: 0, claim_hidden: 0 }] }) };
+            return {
+              all: async () => {
+                if (moderationResult instanceof Error) throw moderationResult;
+                return moderationResult;
+              },
+            };
           },
         };
       }
@@ -90,6 +99,9 @@ function fixture(hypothesisId = "H-1") {
     },
     withdraw: () => {
       withdrawn = true;
+    },
+    moderation: (result: unknown) => {
+      moderationResult = result;
     },
   };
 }
@@ -162,4 +174,81 @@ test("HEAD never returns scientific bytes and anonymous discovery publishes thes
       .filter((operation) => operation.method === "GET")
       .map((operation) => operation.path),
   ).toContain("/p/{id}/hypotheses.json");
+});
+
+for (const [name, result] of [
+  ["failed D1 result", { success: false, results: [] }],
+  [
+    "failure carrying a clear-looking row",
+    { success: false, results: [{ problem_hidden: 0, claim_hidden: 0 }] },
+  ],
+  ["missing success marker", { results: [{ problem_hidden: 0, claim_hidden: 0 }] }],
+  ["missing row", { success: true, results: [] }],
+  ["missing field", { success: true, results: [{ problem_hidden: 0 }] }],
+  ["non-boolean flag", { success: true, results: [{ problem_hidden: 0, claim_hidden: 2 }] }],
+  ["text flag", { success: true, results: [{ problem_hidden: "0", claim_hidden: 0 }] }],
+  [
+    "ambiguous rows",
+    {
+      success: true,
+      results: [
+        { problem_hidden: 0, claim_hidden: 0 },
+        { problem_hidden: 1, claim_hidden: 0 },
+      ],
+    },
+  ],
+  [
+    "missing moderation table",
+    new Error("D1_ERROR: no such table: content_controls: SQLITE_ERROR"),
+  ],
+] as const) {
+  test(`public moderation recheck fails closed on ${name}, including conditional and HEAD reads`, async () => {
+    const f = fixture();
+    const path = "/p/P-DEMO/hypotheses.json";
+    const before = await f.get(path);
+    expect(before.status).toBe(200);
+    expect(await before.text()).toContain("Published work product");
+    const etag = before.headers.get("etag");
+    expect(etag).toBeTruthy();
+    if (etag === null) throw new Error("The visible hypothesis has no validator.");
+    expect((await f.get(path, { headers: { "if-none-match": etag } })).status).toBe(304);
+    f.moderation(result);
+    for (const method of ["GET", "HEAD"]) {
+      for (const headers of [new Headers(), new Headers({ "if-none-match": etag })]) {
+        const response = await f.get(path, { method, headers });
+        expect(response.status).toBe(503);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(response.headers.get("content-type")).toBe(
+          "application/problem+json; charset=utf-8",
+        );
+        for (const name of ["etag", "last-modified", "content-length", "content-location", "link"])
+          expect(response.headers.get(name)).toBeNull();
+        const text = await response.text();
+        expect(text).not.toContain("Published work product");
+        expect(text).not.toContain("Distinct route");
+        if (method === "HEAD") expect(text).toBe("");
+        else expect(JSON.parse(text)).toMatchObject({ code: "INTERNAL_ERROR", status: 503 });
+      }
+    }
+  });
+}
+
+test("a successful late moderation hide overrides a previously cacheable response", async () => {
+  const f = fixture();
+  const path = "/p/P-DEMO/hypotheses.json";
+  const before = await f.get(path);
+  expect(before.status).toBe(200);
+  const etag = before.headers.get("etag");
+  if (etag === null) throw new Error("The visible hypothesis has no validator.");
+  for (const flags of [
+    { problem_hidden: 1, claim_hidden: 0 },
+    { problem_hidden: 0, claim_hidden: 1 },
+  ]) {
+    f.moderation({ success: true, results: [flags] });
+    const hidden = await f.get(path, { headers: { "if-none-match": etag } });
+    expect(hidden.status).toBe(403);
+    expect(hidden.headers.get("etag")).toBeNull();
+    expect(hidden.headers.get("cache-control")).toBe("no-store");
+    expect(await hidden.json()).toMatchObject({ code: "CONTENT_HIDDEN" });
+  }
 });

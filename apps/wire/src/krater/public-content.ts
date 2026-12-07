@@ -3,12 +3,20 @@
  * control hides it. Visibility lives in content_controls, never on the event:
  * a restore is a later control row, so the content returns unchanged.
  * `problemExpr` and `targetExpr` are SQL expressions from the consuming query.
+ * The reserved literal `'problem'` denotes the whole scope, including older
+ * controls stored under that problem's own ID. Each spelling keeps its own
+ * version history: restoring one cannot override a still-hidden other spelling.
+ * Other target expressions retain exact object/version/event semantics.
  */
 export function hiddenByContentControlSql(problemExpr: string, targetExpr: string): string {
+  const targets =
+    targetExpr === "'problem'"
+      ? `hidden_control.target_ref IN ('problem', ${problemExpr})`
+      : `hidden_control.target_ref = ${targetExpr}`;
   return `EXISTS (
   SELECT 1 FROM content_controls hidden_control
   WHERE hidden_control.problem_id = ${problemExpr}
-    AND hidden_control.target_ref = ${targetExpr}
+    AND ${targets}
     AND hidden_control.visibility = 'hidden'
     AND hidden_control.version = (
       SELECT MAX(latest_control.version) FROM content_controls latest_control

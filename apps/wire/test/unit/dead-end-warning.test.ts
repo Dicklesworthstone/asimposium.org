@@ -268,8 +268,9 @@ describe("dead-end warning publications", () => {
         const hidden = await route.request(publicPath, {
           headers: { "if-none-match": etag ?? "" },
         });
-        expect(hidden.status, target).toBe(target === "problem" ? 403 : 200);
-        if (target === "problem") {
+        const problemHidden = target === "problem" || target === PROBLEM;
+        expect(hidden.status, target).toBe(problemHidden ? 403 : 200);
+        if (problemHidden) {
           expect(await hidden.json()).toMatchObject({ code: "CONTENT_HIDDEN" });
           expect(hidden.headers.get("etag")).toBeNull();
           expect(hidden.headers.get("cache-control")).toBe("no-store");

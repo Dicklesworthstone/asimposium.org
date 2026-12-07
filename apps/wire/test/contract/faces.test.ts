@@ -643,7 +643,10 @@ function moderationAware(db: unknown): unknown {
           : query.includes(MODERATION_READ_MARKER) && query.includes("AS problem_hidden")
             ? {
                 bind: () => ({
-                  all: async () => ({ results: [{ problem_hidden: 0, claim_hidden: 0 }] }),
+                  all: async () => ({
+                    success: true,
+                    results: [{ problem_hidden: 0, claim_hidden: 0 }],
+                  }),
                 }),
               }
             : object.prepare(query);
@@ -3733,7 +3736,30 @@ describe("W6.1 public faces: TOON, full pack, orders/moves, and claims", () => {
           "INSERT INTO content_controls (control_id, problem_id, target_kind, target_ref, visibility, source, reason_category, actor, reason, version, created_at) VALUES (?, 'P-TEST', 'problem', ?, ?, 'steward', 'privacy', 'usr_operator', 'formulation visibility test', ?, '2026-08-15T00:00:00.000Z')",
         ).run(`${target}:${version}`, target, visibility, version);
       };
-      for (const target of ["P-TEST", "P-TEST@1", "#1"]) {
+      // Both whole-problem spellings withhold the complete scope. Exact
+      // formulation versions and events withhold only their own publication.
+      for (const target of ["problem", "P-TEST"]) {
+        setControl(target, "hidden", 1);
+        for (const suffix of suffixes) {
+          const hidden = await read(suffix, {
+            "if-none-match": initialEtags.get(suffix) ?? "",
+          });
+          expect(hidden.status).toBe(404);
+          expect(hidden.headers.get("etag")).toBeNull();
+          const body = await hidden.text();
+          expect(body).not.toContain("Statement for P-TEST");
+          expect(body).not.toContain("Test Problem Title");
+          expect(body).not.toContain("PROJECTION-ONLY-CANARY");
+          expect(body).not.toContain("Valid statement 1");
+        }
+        setControl(target, "visible", 2);
+        for (const suffix of suffixes) {
+          const restored = await read(suffix);
+          expect(restored.status).toBe(200);
+          expect(await restored.text()).toContain("Statement for P-TEST");
+        }
+      }
+      for (const target of ["P-TEST@1", "#1"]) {
         setControl(target, "hidden", 1);
         await assertUnavailable();
         setControl(target, "visible", 2);
