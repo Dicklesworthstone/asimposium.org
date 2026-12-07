@@ -1,7 +1,13 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0173_reduction_review_needs.sql`.
+schema through `0174_versioned_claim_dependency_cycles.sql`.
+
+Migration `0174_versioned_claim_dependency_cycles.sql` keeps the append-only
+claim dependency index usable when a revision removes or reverses an older
+edge. Exact, source-backed publication pins retain their historical index
+entries. Current publication still checks the versioned dependency graph, and
+the existing cycle guard continues to reject legacy or unbacked edges.
 
 Migration `0173_reduction_review_needs.sql` rebuilds discovery rankings under
 the completed-reduction review rule. It invalidates old generations and directory
