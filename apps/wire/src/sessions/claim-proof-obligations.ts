@@ -7,13 +7,14 @@ import type { ProofGapPage } from "../ledger/proof-gaps-read.ts";
 const LIMIT = 8;
 const MAX_ITEM_SIZE = 18000;
 export const CLAIM_OBLIGATIONS_BOUNDARY =
-  "Recorded proof obligations for this exact claim and its verified publication-pinned premises. At most eight problem-wide gap filings are examined in sequence order; later or unreadable filings and incomplete ancestry prevent a complete inventory. Settlements record an author's action, not independent proof. An empty recorded inventory does not establish mathematical completeness. Whole records remain subject to the pack budget; follow the pinned history links.";
+  "Recorded proof obligations for this exact claim and its verified publication-pinned premises. Source fields nominate matching gap filings before the eight-record read budget; unreadable admissions remain candidates. Only digest-verified filings and reachable publication pins establish the displayed association. Completeness describes this bounded candidate inventory, not an exhaustive source-integrity audit; damaged source fields may remove a nomination. Later or unreadable candidates and incomplete ancestry prevent a complete inventory. Settlements record an author's action, not independent proof. An empty recorded inventory does not establish mathematical completeness. Whole records remain subject to the pack budget; follow the pinned history links.";
 
 export interface ClaimObligationSummary {
   readonly scope: "exact-claim-and-publication-pins";
   readonly problem: string;
   readonly target: string;
   readonly through: number;
+  /** Completeness of the nominated candidate inventory, not a source-integrity audit. */
   readonly complete: boolean;
   readonly admissions_examined: number;
   readonly relevant_records: number;

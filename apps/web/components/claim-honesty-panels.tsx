@@ -257,13 +257,14 @@ function ClaimProofObligations({
     >
       <h3 id="claim-proof-obligations-heading">Recorded proof obligations</h3>
       <p>
-        Missing steps on this statement and its pinned premises are shown at the same ledger
-        snapshot. A recorded settlement names submitted closing work; it is not independent
-        verification. An empty inventory does not establish mathematical completeness.
+        Missing steps are selected for this statement and its pinned premises at the same ledger
+        snapshot. This bounded candidate inventory does not audit every filing; damaged source
+        fields may omit a candidate. A recorded settlement names submitted closing work; it is
+        not independent verification. An empty inventory does not establish mathematical completeness.
       </p>
       {obligations.counts !== null && (
         <p className="quiet">
-          {obligations.counts.examined} problem-wide filing(s) examined;{" "}
+          {obligations.counts.examined} candidate filing(s) examined;{" "}
           {obligations.counts.relevant} relevant to this statement or its premises.{" "}
           {obligations.counts.unresolved} unresolved and {obligations.counts.settled} settled in
           that scan. {obligations.records.length} record(s) displayed here.

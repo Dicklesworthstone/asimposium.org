@@ -6,8 +6,9 @@ import type {
   ProofGapsResponse,
 } from "@asimposium/contracts/proof-gaps";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
-import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { DEPENDENCY_CLOSURE_SQL } from "./claim-dependency-closure.ts";
 
 const PAGE_SIZE = 8;
 const MAX_CONTENT_BYTES = 16384;
@@ -60,15 +61,34 @@ const eventJson = (alias: string) => `json_object(
 
 /** Fixed query text; only bound values vary. Eight admissions plus lookahead,
  * two bounded bodies per admission, and at most three envelope-count rows.
- * The event stream, not proof_gaps, determines both content and lifecycle. */
-export function proofGapsSql(unowned: boolean): string {
+ * The event stream, not proof_gaps, determines both content and lifecycle.
+ * Internal claim selection nominates candidates from privacy-masked source
+ * fields and the bounded publication-pin walk before the admission limit.
+ * Digest/lifecycle decoding and the verified closure remain authoritative;
+ * nomination is not an exhaustive integrity audit of excluded source fields.
+ * Public history remains unfiltered. */
+export function proofGapsSql(unowned: boolean, claimScoped = false): string {
   return `WITH cut AS (
     SELECT id, ? AS cursor FROM problems WHERE id = ? AND public_seq >= ? AND status <> 'private-draft'
       AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}
       AND NOT ${hiddenByContentControlSql("problems.id", "problems.id")}
-  ), admitted AS (
-    SELECT g.*, ROW_NUMBER() OVER (ORDER BY g.seq, g.id) AS admission_ordinal
+  ), ${claimScoped ? `claim_scope AS MATERIALIZED (${DEPENDENCY_CLOSURE_SQL}),` : ""}
+  nominees AS (
+    SELECT g.*${
+      claimScoped
+        ? `, CASE WHEN scoped_content.redacted_at IS NULL
+        AND length(CAST(scoped_content.payload_json AS BLOB)) <= ${MAX_CONTENT_BYTES}
+        AND NOT ${eventContentHiddenSql("g")}
+        THEN scoped_content.payload_json END AS candidate_json`
+        : ""
+    }
     FROM cut JOIN events g ON g.problem_id = cut.id
+    ${
+      claimScoped
+        ? `LEFT JOIN event_content scoped_content ON scoped_content.event_id = g.id
+        AND scoped_content.payload_sha256 = g.payload_sha256`
+        : ""
+    }
     WHERE g.object_kind = 'gap' AND g.type = 'gap.filed' AND g.seq <= cut.cursor
       AND g.seq > ? AND (? IS NULL OR g.object_id = ?)
       AND g.seq = (SELECT MIN(a.seq) FROM events a WHERE a.problem_id = g.problem_id
@@ -84,6 +104,22 @@ export function proofGapsSql(unowned: boolean): string {
         AND l.status IN ('active', 'challenged') AND l.leased_until > ?)`
           : ""
       }
+  ), admitted AS (
+    SELECT g.*, ROW_NUMBER() OVER (ORDER BY g.seq, g.id) AS admission_ordinal
+    FROM nominees g
+    ${
+      claimScoped
+        ? `WHERE CASE
+        WHEN g.candidate_json IS NULL THEN 1
+        WHEN json_valid(g.candidate_json) = 0 THEN 1
+        WHEN json_type(g.candidate_json) <> 'object' THEN 1
+        WHEN json_type(g.candidate_json, '$.target_claim_id') IS NOT 'text'
+          OR json_type(g.candidate_json, '$.target_version') IS NOT 'integer' THEN 1
+        ELSE EXISTS (SELECT 1 FROM claim_scope scoped_claim
+          WHERE scoped_claim.claim_id = json_extract(g.candidate_json, '$.target_claim_id')
+            AND scoped_claim.version = json_extract(g.candidate_json, '$.target_version')) END`
+        : ""
+    }
     ORDER BY g.seq, g.id LIMIT 9
   )
   SELECT g.object_id AS gap_id, g.object_version AS filed_version,
@@ -179,7 +215,12 @@ function checkedHead(head: Head | null, problem: string): Head {
   return head;
 }
 
-function checkQuery(problem: string, query: ProofGapsQuery, unownedAt?: string): void {
+function checkQuery(
+  problem: string,
+  query: ProofGapsQuery,
+  unownedAt?: string,
+  claimTarget?: string,
+): void {
   const after = query.after ?? 0;
   if (
     !exact(/^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/, problem) ||
@@ -189,6 +230,12 @@ function checkQuery(problem: string, query: ProofGapsQuery, unownedAt?: string):
     (query.through !== undefined && after > query.through) ||
     (query.target !== undefined &&
       (!exact(/^G-[0-9]+$/, query.target) || query.after !== undefined)) ||
+    (claimTarget !== undefined &&
+      (!exact(/^C-[0-9]+@[1-9][0-9]*$/, claimTarget) ||
+        claimTarget.length > 64 ||
+        !Number.isSafeInteger(Number(claimTarget.split("@")[1])) ||
+        query.target !== undefined ||
+        unownedAt !== undefined)) ||
     (unownedAt !== undefined &&
       (!Number.isFinite(Date.parse(unownedAt)) || new Date(unownedAt).toISOString() !== unownedAt))
   ) {
@@ -219,29 +266,31 @@ export async function readProofGaps(
 
 /** Claim/review faces can include these two statements in their OWN batch.
  * The same decoder then supplies obligation history without a second cut or
- * another lifecycle machine. A lookahead carries envelopes, never bodies. */
+ * another lifecycle machine. A lookahead carries envelopes, never bodies.
+ * claimTarget is internal candidate selection, never a public query parameter.
+ * Unreadable/malformed filings remain candidates without inspecting private
+ * targets; returned associations still require the verified premise closure. */
 export function prepareProofGapSnapshot(
   db: D1Database,
   problem: string,
   query: ProofGapsQuery & { through: number },
   unownedAt?: string,
+  claimTarget?: string,
 ): D1PreparedStatement[] {
-  checkQuery(problem, query, unownedAt);
+  checkQuery(problem, query, unownedAt, claimTarget);
   const cursor = query.through;
-  const values: (string | number | null)[] = [
-    cursor,
-    problem,
-    cursor,
-    query.after ?? 0,
-    query.target ?? null,
-    query.target ?? null,
-  ];
+  const values: (string | number | null)[] = [cursor, problem, cursor];
+  if (claimTarget !== undefined) {
+    const [claim, version] = claimTarget.split("@");
+    values.push(JSON.stringify({ problem, claim, version: Number(version), cursor }));
+  }
+  values.push(query.after ?? 0, query.target ?? null, query.target ?? null);
   if (unownedAt !== undefined) values.push(unownedAt);
   // Recheck current privacy with the bodies in one read transaction. Later
   // appends cannot move this cut; present-day withdrawal always applies.
   return [
     db.prepare(PROOF_GAPS_HEAD_SQL).bind(problem),
-    db.prepare(proofGapsSql(unownedAt !== undefined)).bind(...values),
+    db.prepare(proofGapsSql(unownedAt !== undefined, claimTarget !== undefined)).bind(...values),
   ];
 }
 

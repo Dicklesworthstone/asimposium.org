@@ -12,6 +12,7 @@ import {
 import type { Env } from "../../src/env";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { loadDeadEndRetryPage } from "../../src/ledger/dead-end-retry-service.ts";
+import { loadProofGaps } from "../../src/ledger/proof-gaps-service.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
 import { createLedgerFaceRoutes } from "../../src/ledger-face";
 import { selectFormalizeMove } from "../../src/mega-commands/formalize-moves.ts";
@@ -1729,15 +1730,53 @@ test("proof obligations: unreadable filing leaves aggregate uncertainty, not a f
   expect(JSON.stringify(section).includes("Missing proof step 4.")).toBe(false);
 });
 
-test("proof obligations: later filings beyond the read budget have an exact continuation", async () => {
+test("proof obligations: unrelated history cannot crowd out the root and pinned premises", async () => {
   const f = fixture();
   await f.chain();
   for (let seq = 4; seq < 12; seq++) await proofGapEvent(f, seq, { claim: "C-9" });
   await proofGapEvent(f, 12);
+  await proofGapEvent(f, 13, { claim: "C-1" });
+  const section = await f.pack("C-3@1", 13),
+    summary = bodies(section, "claim-detail")[0].proof_obligations,
+    gaps = bodies(section, "claim-proof-gap");
+  expect(f.batches).toEqual([7]);
+  expect(gaps.map((gap) => [gap.gap_id, gap.target])).toEqual([
+    ["G-12", "C-3@1"],
+    ["G-13", "C-1@1"],
+  ]);
+  expect(gaps[1].dependency_path).toEqual(["C-3@1", "C-2@1", "C-1@1"]);
+  expect(summary.admissions_examined).toBe(2);
+  expect(summary.relevant_records).toBe(2);
+  expect(summary.complete).toBe(true);
+  expect(summary.next_read_url).toBeNull();
+  expect(
+    section.omitted.some(
+      (o) => o.reason === "candidate_limit" && o.detail.includes("claim-proof-obligations"),
+    ),
+  ).toBe(false);
+  expect((await readPublicClaimSnapshot(f.d1, "P-PACK", 13, "C-3", 1)).section).toEqual(section);
+
+  // The public history still enumerates every filing, including unrelated work.
+  const history = await loadProofGaps(f.d1, "P-PACK", { through: 13 });
+  expect(history.face.gaps.map((gap) => gap.gap_id)).toEqual(
+    Array.from({ length: 8 }, (_, index) => `G-${index + 4}`),
+  );
+  expect(history.face.next_after).toBe(11);
+  const continuation = await loadProofGaps(f.d1, "P-PACK", { through: 13, after: 11 });
+  expect(continuation.face.gaps.map((gap) => gap.gap_id)).toEqual(["G-12", "G-13"]);
+});
+
+test("proof obligations: relevant filings beyond the read budget retain exact continuation", async () => {
+  const f = fixture();
+  await f.chain();
+  for (let seq = 4; seq <= 12; seq++) await proofGapEvent(f, seq);
   const section = await f.pack("C-3@1", 12),
     summary = bodies(section, "claim-detail")[0].proof_obligations;
+  expect(bodies(section, "claim-proof-gap").map((gap) => gap.gap_id)).toEqual(
+    Array.from({ length: 8 }, (_, index) => `G-${index + 4}`),
+  );
   expect(summary.admissions_examined).toBe(8);
-  expect(summary.relevant_records).toBe(0);
+  expect(summary.relevant_records).toBe(8);
   expect(summary.complete).toBe(false);
   expect(summary.next_read_url).toBe("/p/P-PACK/gaps.md?through=12&after=11");
   expect(
@@ -1745,6 +1784,78 @@ test("proof obligations: later filings beyond the read budget have an exact cont
       (o) => o.reason === "candidate_limit" && o.detail.includes("claim-proof-obligations"),
     ),
   ).toBe(true);
+});
+
+test("proof obligations: selection preserves the cut and the published premise version", async () => {
+  const f = fixture();
+  await f.chain();
+  for (let seq = 4; seq < 12; seq++) await proofGapEvent(f, seq, { claim: "C-9" });
+  await proofGapEvent(f, 12, { claim: "C-1" });
+  await f.add(1, [], "A later premise statement.", 2);
+  await proofGapEvent(f, 14, { claim: "C-1", version: 2 });
+  expect(bodies(await f.pack("C-3@1", 11), "claim-proof-gap")).toEqual([]);
+  for (const through of [12, 14]) {
+    const gaps = bodies(await f.pack("C-3@1", through), "claim-proof-gap");
+    expect(gaps.map((gap) => [gap.gap_id, gap.target])).toEqual([["G-12", "C-1@1"]]);
+    expect(gaps[0].source).toBe(`/p/P-PACK/gaps.md?through=${through}&target=G-12`);
+  }
+});
+
+for (const change of ["hidden", "redacted", "missing", "malformed", "corrupt"] as const) {
+  test(`proof obligations: scoped selection preserves ${change} filing uncertainty`, async () => {
+    const f = fixture();
+    await f.chain();
+    for (let seq = 4; seq < 12; seq++) await proofGapEvent(f, seq, { claim: "C-9" });
+    const uncertain = await proofGapEvent(f, 12, {
+      claim: change === "corrupt" ? "C-3" : "C-9",
+    });
+    await proofGapEvent(f, 13);
+    if (change === "hidden") control(f, "#12");
+    if (change === "redacted")
+      f.db.prepare("UPDATE event_content SET redacted_at='now' WHERE event_id=?").run(uncertain.id);
+    if (change === "missing")
+      f.db
+        .prepare("UPDATE event_content SET payload_sha256=? WHERE event_id=?")
+        .run("b".repeat(64), uncertain.id);
+    if (change === "malformed")
+      f.db.prepare("UPDATE event_content SET payload_json='{' WHERE event_id=?").run(uncertain.id);
+    if (change === "corrupt")
+      f.db
+        .prepare(
+          "UPDATE event_content SET payload_json=replace(payload_json, 'Missing proof step 12.', 'FORGED-PROOF-GAP') WHERE event_id=?",
+        )
+        .run(uncertain.id);
+    const section = await f.pack("C-3@1", 13),
+      summary = bodies(section, "claim-detail")[0].proof_obligations;
+    expect(bodies(section, "claim-proof-gap").map((gap) => gap.gap_id)).toEqual(["G-13"]);
+    expect(summary.admissions_examined).toBe(2);
+    expect(summary.unassigned_records).toBe(1);
+    expect(summary.relevant_records).toBe(1);
+    expect(summary.complete).toBe(false);
+    expect(JSON.stringify(section)).not.toContain("Missing proof step 12.");
+    expect(JSON.stringify(section)).not.toContain("FORGED-PROOF-GAP");
+  });
+}
+
+test("proof obligations: poisoned dependency nominations never authorize a gap association", async () => {
+  const f = fixture();
+  const unrelated = await f.add(9);
+  await f.chain();
+  // Keep the recorded digest unchanged: the SQL walk can nominate C-9, but
+  // the canonical closure must reject its corrupted intermediate source.
+  f.db
+    .prepare(
+      "UPDATE event_content SET payload_json=json_set(payload_json, '$.dependency_pins', json(?)) WHERE event_id='E-3'",
+    )
+    .run(JSON.stringify([unrelated]));
+  await proofGapEvent(f, 5, { claim: "C-9" });
+  const section = await f.pack("C-3@1", 5),
+    summary = bodies(section, "claim-detail")[0].proof_obligations;
+  expect(summary.admissions_examined).toBe(1);
+  expect(summary.relevant_records).toBe(0);
+  expect(summary.complete).toBe(false);
+  expect(bodies(section, "claim-proof-gap")).toEqual([]);
+  expect(JSON.stringify(section)).not.toContain("Missing proof step 5.");
 });
 
 test("proof obligations: root redaction still suppresses the entire target section", async () => {

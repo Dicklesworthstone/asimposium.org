@@ -140,7 +140,7 @@ test("complete source scans do not conceal relevant records removed by the face 
   expect(panel(value)).toContain("1 relevant obligation record(s) from the scan are not displayed");
 });
 
-test("partial problem-wide scans disclose unassigned filings and link to the captured continuation", () => {
+test("partial candidate scans disclose unassigned filings and link to the captured continuation", () => {
   const value = face([], {
     complete: false, admissions_examined: 8, unassigned_records: 2,
     next_read_url: "/p/P-DEMO/gaps.md?through=40&after=20",
@@ -215,4 +215,7 @@ test("a complete empty recorded inventory remains explicitly weaker than a compl
   expect(readClaimProofObligations(value).coverage).toBe("complete");
   expect(panel(value)).toContain("No unresolved proof obligations are recorded in this inventory");
   expect(panel(value)).toContain("does not establish mathematical completeness");
+  expect(panel(value)).toContain("bounded candidate inventory does not audit every filing");
+  expect(panel(value)).toContain("0 candidate filing(s) examined");
+  expect(panel(value)).not.toContain("problem-wide filing(s)");
 });

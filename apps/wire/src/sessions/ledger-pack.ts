@@ -605,7 +605,7 @@ function targetClaimStatements(
       ),
     prepareDependencyClosure(db, problemId, cursor, target),
     prepareDependencyAssessment(db, problemId, cursor, target),
-    ...prepareProofGapSnapshot(db, problemId, { through: cursor }),
+    ...prepareProofGapSnapshot(db, problemId, { through: cursor }, undefined, target),
   ];
 }
 
@@ -749,8 +749,9 @@ async function composeTargetClaimPack(
   assessStanding?.(dependencyPins, assessments, closure.complete);
   // Proof obligations are part of the same database snapshot as the statement,
   // its verified premises and scientific inputs, including on isolated reviews.
-  // The bounded problem-wide scan states what it did not examine; an unreadable
-  // or out-of-page filing can never certify that a proof has no missing steps.
+  // Source fields nominate exact-root/pinned-premise candidates before the
+  // bounded read; only the verified closure below can attribute an obligation.
+  // Unreadable or out-of-page filings cannot certify a complete proof.
   const obligations = composeClaimProofObligations(
     decodedGaps,
     closure,
