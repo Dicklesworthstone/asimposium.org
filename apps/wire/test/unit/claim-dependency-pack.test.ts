@@ -220,6 +220,7 @@ test("failed claim-head reads cannot quote retained result rows", async () => {
   const f = fixture();
   await f.add(1, [], "UNCONFIRMED_CLAIM_SOURCE");
   const originalPrepare = f.d1.prepare.bind(f.d1);
+  // Fault injection deliberately violates D1's success-only receipt type.
   f.d1.prepare = ((sql: string) => {
     const statement = originalPrepare(sql);
     return {
@@ -230,7 +231,7 @@ test("failed claim-head reads cannot quote retained result rows", async () => {
         };
       },
     };
-  }) as D1Database["prepare"];
+  }) as unknown as D1Database["prepare"];
   await expect(readPackClaimHeads(f.d1, "P-PACK", 1, 20)).rejects.toThrow(
     "Claim heads unavailable",
   );

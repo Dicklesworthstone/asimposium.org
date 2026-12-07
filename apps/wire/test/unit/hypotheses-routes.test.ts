@@ -276,11 +276,7 @@ for (const [problemId, path] of [
     if (etag === null) throw new Error("The visible hypothesis has no validator.");
     expect((await f.get(path, { headers: { "if-none-match": etag } })).status).toBe(304);
     for (const [state, status, code] of [
-      [
-        { success: true, results: [{ problem_hidden: 1, claim_hidden: 0 }] },
-        403,
-        "CONTENT_HIDDEN",
-      ],
+      [{ success: true, results: [{ problem_hidden: 1, claim_hidden: 0 }] }, 403, "CONTENT_HIDDEN"],
       [
         { success: false, results: [{ problem_hidden: 0, claim_hidden: 0 }] },
         503,
