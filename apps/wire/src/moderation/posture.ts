@@ -12,7 +12,7 @@
 
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
-import { checkedD1Rows } from "../krater/public-content.ts";
+import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import { screeningCaseReleasedSql } from "./screening-release.ts";
 import { mintModerationId } from "./store";
 
@@ -229,7 +229,7 @@ export async function recordRefusalStatements(
 export async function recordRefusal(db: D1Database, input: RefusalInput): Promise<void> {
   const statements = await recordRefusalStatements(db, input);
   if (statements.length === 0) return;
-  await db.batch(statements);
+  checkedD1Batch(await db.batch(statements), statements.length);
 }
 
 export async function clearPosture(

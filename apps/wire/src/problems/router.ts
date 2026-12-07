@@ -28,7 +28,7 @@ import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/s
 import { fellowCanAccessPrivateProblem } from "../enrollment/service";
 import type { Env } from "../env";
 import { validatedProblem } from "../http/envelope";
-import { checkedD1Rows } from "../krater/public-content";
+import { checkedD1Batch, checkedD1Rows } from "../krater/public-content";
 import { hardDeletePrivateDraft, RetentionError } from "../krater/retention";
 import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read.ts";
 import { readPublishedProblemResolution } from "../ledger/problem-resolution-read.ts";
@@ -1055,7 +1055,10 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
         statements: D1PreparedStatement[],
         guard = draftGuard,
       ): Promise<Response | null> => {
-        const results = await db.batch([guard, ...statements]);
+        const results = checkedD1Batch(
+          await db.batch([guard, ...statements]),
+          1 + statements.length,
+        );
         // >= 1: D1 can count rows a trigger writes into a statement's changes.
         if ((results[0]?.meta.changes ?? 0) >= 1) return null;
         return validatedProblem({

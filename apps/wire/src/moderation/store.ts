@@ -22,7 +22,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
-import { checkedD1Rows } from "../krater/public-content.ts";
+import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import { contentControlJournalStatements } from "../krater/retention.ts";
 import { type OperatorCommand, operatorReceiptStatements } from "./operator-command.ts";
 import {
@@ -651,55 +651,59 @@ export async function supersedePendingCase(
     .run();
 }
 
+function pendingQueuePage<T>(
+  batch: readonly { readonly success?: boolean; readonly results?: unknown[] }[],
+): { readonly rows: T[]; readonly totalPending: number } {
+  const [rows, total] = checkedD1Batch(batch, 2);
+  return {
+    rows: checkedD1Rows<T>(rows as { success?: boolean; results?: T[] }),
+    totalPending: Number(
+      checkedD1Rows<{ n?: number }>(total as { success?: boolean; results?: { n?: number }[] })[0]
+        ?.n ?? 0,
+    ),
+  };
+}
+
 export async function listPendingCases(
   db: D1Database,
   limit = 100,
 ): Promise<{ readonly rows: ScreeningCaseRow[]; readonly totalPending: number }> {
   const boundedLimit = Math.max(1, Math.min(limit, 100));
+  const tailCols =
+    "sponsor_id, route, input_digest, context_digest, candidate_json, contextual_input_json, coarse_category, outcome, decision_path, provider_status, model_version, policy_version, configuration_digest, state, created_at, decided_at, decided_by, decision_reason";
   try {
-    const [rows, total] = await db.batch([
-      db
-        .prepare(
-          `SELECT * FROM (
-             SELECT case_id, problem_id, fellow_id, sponsor_id, route, input_digest, context_digest,
-                    candidate_json, contextual_input_json, coarse_category, outcome, decision_path,
-                    provider_status, model_version, policy_version, configuration_digest, state,
-                    created_at, decided_at, decided_by, decision_reason
-               FROM screening_cases WHERE state = 'pending'
-             UNION ALL
-             SELECT case_id, problem_id, 'sponsor:' || sponsor_id AS fellow_id, sponsor_id, route,
-                    input_digest, context_digest, candidate_json, contextual_input_json,
-                    coarse_category, outcome, decision_path, provider_status, model_version,
-                    policy_version, configuration_digest, state, created_at, decided_at,
-                    decided_by, decision_reason
-               FROM sponsor_screening_cases WHERE state = 'pending'
-           )
-           ORDER BY created_at ASC, case_id ASC LIMIT ?`,
-        )
-        .bind(boundedLimit),
-      db.prepare(
-        `SELECT (SELECT COUNT(*) FROM screening_cases WHERE state = 'pending')
-              + (SELECT COUNT(*) FROM sponsor_screening_cases WHERE state = 'pending') AS n`,
-      ),
-    ]);
-    return {
-      rows: (rows?.results ?? []) as ScreeningCaseRow[],
-      totalPending: Number((total?.results?.[0] as { n?: number } | undefined)?.n ?? 0),
-    };
+    return pendingQueuePage<ScreeningCaseRow>(
+      await db.batch([
+        db
+          .prepare(
+            `SELECT * FROM (
+               SELECT case_id, problem_id, fellow_id, ${tailCols}
+                 FROM screening_cases WHERE state = 'pending'
+               UNION ALL
+               SELECT case_id, problem_id, 'sponsor:' || sponsor_id AS fellow_id, ${tailCols}
+                 FROM sponsor_screening_cases WHERE state = 'pending'
+             )
+             ORDER BY created_at ASC, case_id ASC LIMIT ?`,
+          )
+          .bind(boundedLimit),
+        db.prepare(
+          `SELECT (SELECT COUNT(*) FROM screening_cases WHERE state = 'pending')
+                + (SELECT COUNT(*) FROM sponsor_screening_cases WHERE state = 'pending') AS n`,
+        ),
+      ]),
+    );
   } catch (error) {
     if (!isMissingSponsorScreeningTable(error)) throw error;
-    const [rows, total] = await db.batch([
-      db
-        .prepare(
-          "SELECT * FROM screening_cases WHERE state = 'pending' ORDER BY created_at ASC, case_id ASC LIMIT ?",
-        )
-        .bind(boundedLimit),
-      db.prepare("SELECT COUNT(*) AS n FROM screening_cases WHERE state = 'pending'"),
-    ]);
-    return {
-      rows: (rows?.results ?? []) as ScreeningCaseRow[],
-      totalPending: Number((total?.results?.[0] as { n?: number } | undefined)?.n ?? 0),
-    };
+    return pendingQueuePage<ScreeningCaseRow>(
+      await db.batch([
+        db
+          .prepare(
+            "SELECT * FROM screening_cases WHERE state = 'pending' ORDER BY created_at ASC, case_id ASC LIMIT ?",
+          )
+          .bind(boundedLimit),
+        db.prepare("SELECT COUNT(*) AS n FROM screening_cases WHERE state = 'pending'"),
+      ]),
+    );
   }
 }
 
@@ -1220,22 +1224,20 @@ export async function listPendingReports(
   db: D1Database,
   limit = 100,
 ): Promise<{ readonly rows: ReportRow[]; readonly totalPending: number }> {
-  const [rows, total] = await db.batch([
-    db
-      .prepare(
-        `SELECT report_id, problem_id, target_kind, target_ref, reason, reporter_class, status, created_at
-           FROM reports WHERE status = 'pending'
-             AND NOT EXISTS (SELECT 1 FROM integrity_cases i WHERE i.report_id = reports.report_id)
-           ORDER BY created_at ASC, report_id ASC LIMIT ?`,
-      )
-      .bind(Math.max(1, Math.min(limit, 100))),
-    db.prepare(`SELECT COUNT(*) AS n FROM reports WHERE status = 'pending'
-      AND NOT EXISTS (SELECT 1 FROM integrity_cases i WHERE i.report_id = reports.report_id)`),
-  ]);
-  return {
-    rows: (rows?.results ?? []) as ReportRow[],
-    totalPending: Number((total?.results?.[0] as { n?: number } | undefined)?.n ?? 0),
-  };
+  return pendingQueuePage<ReportRow>(
+    await db.batch([
+      db
+        .prepare(
+          `SELECT report_id, problem_id, target_kind, target_ref, reason, reporter_class, status, created_at
+             FROM reports WHERE status = 'pending'
+               AND NOT EXISTS (SELECT 1 FROM integrity_cases i WHERE i.report_id = reports.report_id)
+             ORDER BY created_at ASC, report_id ASC LIMIT ?`,
+        )
+        .bind(Math.max(1, Math.min(limit, 100))),
+      db.prepare(`SELECT COUNT(*) AS n FROM reports WHERE status = 'pending'
+        AND NOT EXISTS (SELECT 1 FROM integrity_cases i WHERE i.report_id = reports.report_id)`),
+    ]),
+  );
 }
 
 /**

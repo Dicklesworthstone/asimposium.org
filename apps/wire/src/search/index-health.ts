@@ -1,6 +1,6 @@
 import type { SearchIndexHealth } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL } from "../krater/public-content";
+import { checkedD1Batch, PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL } from "../krater/public-content";
 
 /**
  * Rule A6 for the lexical index: public_claim_fts is derived, so an operator
@@ -42,14 +42,17 @@ export async function searchIndexHealth(
 
 /** Replace the problem's index rows with its searchable claims, atomically. */
 export async function rebuildSearchIndex(db: D1Database, problemId: string): Promise<void> {
-  await db.batch([
-    db.prepare("DELETE FROM public_claim_fts WHERE problem_id = ?1").bind(problemId),
-    db
-      .prepare(
-        `INSERT INTO public_claim_fts (claim_id, problem_id, statement)
-         SELECT claim_id, problem_id, statement FROM (${INDEXABLE_CLAIMS_SQL})
-         ORDER BY source_seq, claim_id`,
-      )
-      .bind(problemId),
-  ]);
+  checkedD1Batch(
+    await db.batch([
+      db.prepare("DELETE FROM public_claim_fts WHERE problem_id = ?1").bind(problemId),
+      db
+        .prepare(
+          `INSERT INTO public_claim_fts (claim_id, problem_id, statement)
+           SELECT claim_id, problem_id, statement FROM (${INDEXABLE_CLAIMS_SQL})
+           ORDER BY source_seq, claim_id`,
+        )
+        .bind(problemId),
+    ]),
+    2,
+  );
 }

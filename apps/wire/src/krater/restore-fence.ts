@@ -1,5 +1,6 @@
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import type { parseProblemExport } from "./export.ts";
+import { checkedD1Batch } from "./public-content.ts";
 
 /** Only an already verified, intact export may supply this identity. This
  * fence is not a replacement for verifyProblemExportChain or scratch authority. */
@@ -123,12 +124,12 @@ export function createRestoreFence(
         (result.results[0] as { restore_matches?: unknown }).restore_matches === 1,
     );
   async function execute<T>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
-    const results = await db.batch<T>([...guards, ...statements]);
-    if (
-      results.length !== guards.length + statements.length ||
-      !passed(results.slice(0, guards.length))
-    )
-      throw new Error("RESTORE_FENCE_RESULT_INVALID");
+    const results = checkedD1Batch(
+      await db.batch<T>([...guards, ...statements]),
+      guards.length + statements.length,
+      "RESTORE_FENCE_RESULT_INVALID",
+    );
+    if (!passed(results.slice(0, guards.length))) throw new Error("RESTORE_FENCE_RESULT_INVALID");
     return results.slice(guards.length);
   }
   const owned = new WeakMap<D1PreparedStatement, D1PreparedStatement>();

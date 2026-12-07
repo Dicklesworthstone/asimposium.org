@@ -23,7 +23,7 @@ import {
   currentSponsorFollowRows,
   listSponsorFollowRows,
 } from "../../src/inbox/sponsor-follows.ts";
-import { notifyProblemFollowersOfStatementRevision } from "../../src/inbox/store.ts";
+import { followProblem, notifyProblemFollowersOfStatementRevision } from "../../src/inbox/store.ts";
 import { type BackupBucket, backupProblemsPage } from "../../src/krater/backup.ts";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { captureDatabaseSql } from "../../src/krater/database-backup.ts";
@@ -35,9 +35,9 @@ import {
   rebuildPublicClaimFts,
   searchPublicClaims,
 } from "../../src/krater/krater.ts";
-import { readProblemLog } from "../../src/krater/projection-replay.ts";
+import { readProblemLog, readProjectionSnapshot } from "../../src/krater/projection-replay.ts";
 import { checkedD1Batch } from "../../src/krater/public-content.ts";
-import { readDeletionJournalRecords } from "../../src/krater/retention.ts";
+import { expireSecurityRecords, readDeletionJournalRecords } from "../../src/krater/retention.ts";
 import {
   countWithheldExportPayloads,
   type PublicExportDatabase,
@@ -70,14 +70,22 @@ import {
   readPublicIntegrityNotices,
 } from "../../src/moderation/integrity-read.ts";
 import { sponsorPostures } from "../../src/moderation/posture.ts";
-import { hiddenTargets, listModerationLog, listOperatorAudit } from "../../src/moderation/store.ts";
+import {
+  hiddenTargets,
+  listModerationLog,
+  listOperatorAudit,
+  listPendingCases,
+  listPendingReports,
+} from "../../src/moderation/store.ts";
 import { markDormantProblems } from "../../src/problems/dormancy.ts";
 import { listExternalExpertReviews } from "../../src/problems/external-expert-reviews.ts";
 import { readPublicProblemRoster } from "../../src/problems/public-roster.ts";
 import { listRequests } from "../../src/review-requests/store.ts";
 import { readCompletionReview, readReviewRequestTarget } from "../../src/review-requests/target.ts";
+import { rebuildSearchIndex } from "../../src/search/index-health.ts";
 import { expireIdleSessions } from "../../src/sessions/idle.ts";
 import { warnExpiringLeases } from "../../src/sessions/lease-warnings.ts";
+import { checkAndReserveQuotaBatch } from "../../src/sessions/quota.ts";
 import { readIncomingReviewInvitationPack } from "../../src/sessions/review-invitation-pack.ts";
 import {
   readSessionClosePublications,
@@ -693,5 +701,84 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
     await expect(readClaimProjections(badDb, "P-TEST1")).rejects.toThrow();
     await expect(searchPublicClaims(badDb, "prime", 10)).rejects.toThrow();
     await expect(rebuildPublicClaimFts(badDb, "P-TEST1")).rejects.toThrow("D1 batch failed");
+  });
+
+  test("Wave 35: db.batch queues, projection snapshot, retention sweep, FTS rebuild, follow, and batch quota fail closed", async () => {
+    const failedBatchOf = (count: number): D1Database => {
+      const fail = {
+        success: false,
+        results: [],
+        meta: { changes: 0 },
+      } as unknown as D1Result<never>;
+      const okCount = { count: 0 };
+      const stmt = {
+        bind: () => stmt,
+        all: async () => fail,
+        first: async () => okCount,
+        run: async () => fail,
+        raw: async () => [],
+      } as unknown as D1PreparedStatement;
+      return {
+        prepare: () => stmt,
+        batch: async (stmts: readonly unknown[]) =>
+          Array.from({ length: count || stmts.length }, () => fail),
+      } as unknown as D1Database;
+    };
+    const badBatch = failedBatchOf(0);
+
+    await expect(listPendingCases(badBatch)).rejects.toThrow("D1 batch failed");
+    await expect(listPendingReports(badBatch)).rejects.toThrow("D1 batch failed");
+    await expect(readProjectionSnapshot(badBatch, "P-TEST1")).rejects.toThrow(
+      "PROJECTION_SNAPSHOT_UNAVAILABLE",
+    );
+    await expect(expireSecurityRecords(badBatch, { nowMs: 1_700_000_000_000 })).rejects.toThrow(
+      "D1 batch failed",
+    );
+    await expect(rebuildSearchIndex(badBatch, "P-TEST1")).rejects.toThrow("D1 batch failed");
+    await expect(
+      followProblem(badBatch, "F-0123456789ABCDEFGHJKMNPQRS", "P-TEST1", 1_700_000_000_000),
+    ).rejects.toThrow("D1 batch failed");
+
+    // Batch quota reservation returning { success: false } MUST reject rather than returning allowed: true.
+    let batchCalls = 0;
+    const quotaFailDb = {
+      prepare: (sql: string) => {
+        const fail = {
+          success: false,
+          results: [],
+          meta: { changes: 0 },
+        } as unknown as D1Result<never>;
+        const stmt = {
+          bind: () => stmt,
+          all: async () => ({ success: true, results: [], meta: {} }),
+          first: async () => (sql.includes("COUNT(") ? { count: 0 } : null),
+          run: async () => fail,
+          raw: async () => [],
+        } as unknown as D1PreparedStatement;
+        return stmt;
+      },
+      batch: async (stmts: readonly unknown[]) => {
+        batchCalls += 1;
+        const fail = {
+          success: false,
+          results: [],
+          meta: { changes: 0 },
+        } as unknown as D1Result<never>;
+        return Array.from({ length: stmts.length }, () => fail);
+      },
+    } as unknown as D1Database;
+    await expect(
+      checkAndReserveQuotaBatch(quotaFailDb, {
+        fellowId: "F-0123456789ABCDEFGHJKMNPQRS",
+        problemId: "P-TEST1",
+        sponsorId: "SP-1",
+        members: [
+          { route: "promote", idempotencyKey: "k-1" },
+          { route: "promote", idempotencyKey: "k-2" },
+        ],
+        now: 1_700_000_000_000,
+      }),
+    ).rejects.toThrow("D1 batch failed");
+    expect(batchCalls).toBe(1);
   });
 });

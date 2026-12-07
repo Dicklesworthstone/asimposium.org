@@ -12,7 +12,7 @@ import { isObjectLevelEvent } from "../mega-commands/materiality.ts";
 import { normHash } from "../split/policy.ts";
 import { claimContentDigest } from "./claim-version.ts";
 import { eventChainMatches, type KraterEvent } from "./krater.ts";
-import { checkedD1Rows } from "./public-content.ts";
+import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
 
 /**
  * W2.6 (79n): rebuild ledger projection rows from the event log alone.
@@ -1200,40 +1200,59 @@ export async function readProjectionSnapshot(
   problemId: string,
 ): Promise<ProjectionSnapshot> {
   const tables = Object.keys(REPLAYED_TABLES) as ReplayedTable[];
-  const results = await db.batch([
-    db.prepare(LOG_SELECT).bind(problemId),
-    db
-      .prepare(
-        `SELECT public_seq, chain_digest, chain_version, ${HEAD_COLUMNS.join(", ")}
-           FROM problems WHERE id = ?`,
-      )
-      .bind(problemId),
-    db
-      .prepare(
-        `SELECT checkpoint_seq, root_chain_digest FROM integrity_checkpoints
-          WHERE problem_id = ? ORDER BY checkpoint_seq DESC LIMIT 1`,
-      )
-      .bind(problemId),
-    ...tables.map((table) =>
-      db.prepare(`SELECT * FROM ${table} WHERE problem_id = ?`).bind(problemId),
-    ),
-  ]);
+  const err = "PROJECTION_SNAPSHOT_UNAVAILABLE";
+  const results = checkedD1Batch(
+    await db.batch([
+      db.prepare(LOG_SELECT).bind(problemId),
+      db
+        .prepare(
+          `SELECT public_seq, chain_digest, chain_version, ${HEAD_COLUMNS.join(", ")}
+             FROM problems WHERE id = ?`,
+        )
+        .bind(problemId),
+      db
+        .prepare(
+          `SELECT checkpoint_seq, root_chain_digest FROM integrity_checkpoints
+            WHERE problem_id = ? ORDER BY checkpoint_seq DESC LIMIT 1`,
+        )
+        .bind(problemId),
+      ...tables.map((table) =>
+        db.prepare(`SELECT * FROM ${table} WHERE problem_id = ?`).bind(problemId),
+      ),
+    ]),
+    3 + tables.length,
+    err,
+  );
   const [log, headResult, pin, ...rows] = results;
   const live = {} as Record<ReplayedTable, readonly Row[]>;
   for (const [index, table] of tables.entries()) {
-    live[table] = (rows[index]?.results ?? []) as Row[];
+    live[table] = checkedD1Rows<Row>(rows[index] as { success?: boolean; results?: Row[] }, err);
   }
-  const logRows = (log?.results ?? []) as LogRow[];
-  const headRow = (headResult?.results ?? [])[0] as
-    | ({
+  const logRows = checkedD1Rows<LogRow>(log as { success?: boolean; results?: LogRow[] }, err);
+  const headRow = checkedD1Rows<
+    {
+      public_seq: number;
+      chain_digest: string | null;
+      chain_version: number | null;
+    } & Required<ReplayedProblemHead>
+  >(
+    headResult as {
+      success?: boolean;
+      results?: ({
         public_seq: number;
         chain_digest: string | null;
         chain_version: number | null;
-      } & Required<ReplayedProblemHead>)
-    | undefined;
-  const pinRow = (pin?.results ?? [])[0] as
-    | { checkpoint_seq: number; root_chain_digest: string }
-    | undefined;
+      } & Required<ReplayedProblemHead>)[];
+    },
+    err,
+  )[0];
+  const pinRow = checkedD1Rows<{ checkpoint_seq: number; root_chain_digest: string }>(
+    pin as {
+      success?: boolean;
+      results?: { checkpoint_seq: number; root_chain_digest: string }[];
+    },
+    err,
+  )[0];
   return {
     events: logRows.map(toLogEvent),
     live,
@@ -1640,6 +1659,6 @@ export async function repairProjections(db: D1Database, problemId: string): Prom
       )
       .bind(...columns.map((column) => row[column] ?? null));
   });
-  if (statements.length > 0) await db.batch(statements);
+  if (statements.length > 0) checkedD1Batch(await db.batch(statements), statements.length);
   return statements.length;
 }

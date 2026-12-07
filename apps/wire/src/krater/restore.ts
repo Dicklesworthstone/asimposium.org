@@ -32,6 +32,7 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { parseProblemExport, verifyProblemExportChain } from "./export.ts";
 import { genesisChainDigest } from "./krater.ts";
 import { applyReplayedProblemHead, repairProjections } from "./projection-replay.ts";
+import { checkedD1Batch } from "./public-content.ts";
 import { createRestoreFence } from "./restore-fence.ts";
 
 /** Refusal of a restore BEFORE any durable write (the verify-first law). */
@@ -247,7 +248,7 @@ export async function restoreProblemExport(
   } else {
     // The ordinary INSERT still arbitrates concurrent first restorers. A
     // losing or disconnected caller can safely retry the unchanged export.
-    await db.batch(statements);
+    checkedD1Batch(await db.batch(statements), statements.length);
   }
 
   // W2.6: rebuild the replayed projections from the restored log, so a

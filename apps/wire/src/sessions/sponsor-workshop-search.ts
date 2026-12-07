@@ -125,6 +125,7 @@ export function createSponsorWorkshopSearchRouter(
       )
       .all<WorkshopSearchItem>();
     if (
+      !foundResult ||
       (foundResult as { success?: boolean }).success === false ||
       !Array.isArray(foundResult.results) ||
       foundResult.results.length > WORKSHOP_SEARCH_PAGE_LIMIT + 1

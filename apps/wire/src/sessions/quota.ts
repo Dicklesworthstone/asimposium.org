@@ -1,6 +1,7 @@
 import { MAX_BATCH_MEMBERS, type RateLimitBudget } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope";
+import { checkedD1Batch } from "../krater/public-content.ts";
 import { readPromotionPolicy } from "../moderation/slow-mode";
 import { sha256Hex } from "../split/policy";
 
@@ -616,7 +617,7 @@ export async function checkAndReserveQuotaBatch(
   const windowStart = now - PROMOTION_RATE_LIMIT_WINDOW_MS;
   try {
     try {
-      await db.batch([
+      const guardedBatch = [
         ...batchStatements,
         db
           .prepare(
@@ -628,10 +629,11 @@ export async function checkAndReserveQuotaBatch(
              ) <= ? THEN 1 ELSE json_extract('[]', '$[SPONSOR_PROMOTION_RATE_LIMIT_EXCEEDED]') END`,
           )
           .bind(params.sponsorId, windowStart, params.sponsorId, windowStart, sponsorLimit),
-      ]);
+      ];
+      checkedD1Batch(await db.batch(guardedBatch), guardedBatch.length);
     } catch (innerError) {
       if (!isMissingCommentaryAttemptsTable(innerError)) throw innerError;
-      await db.batch(batchStatements);
+      checkedD1Batch(await db.batch(batchStatements), batchStatements.length);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

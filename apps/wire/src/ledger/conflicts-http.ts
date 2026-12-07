@@ -9,7 +9,7 @@ import {
 import { escapeHtml } from "@asimposium/render";
 import type { Context } from "hono";
 import type { Env } from "../env.ts";
-import { validatedProblem } from "../http/envelope.ts";
+import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
 import {
   ConflictReadError,
   loadProblemConflicts,
@@ -140,11 +140,7 @@ export async function handleConflictsList(
       etag,
     });
     if (scope.unlisted) headers.set("x-robots-tag", "noindex, nofollow");
-    if (format === "html")
-      headers.set(
-        "content-security-policy",
-        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-      );
+    if (format === "html") headers.set("content-security-policy", STRICT_HTML_CSP);
     const unchanged = c.req
       .header("if-none-match")
       ?.split(",")

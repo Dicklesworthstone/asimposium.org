@@ -7,7 +7,7 @@ import {
 import { renderEvidenceListHtml, renderEvidenceListMarkdown } from "@asimposium/render";
 import { Hono } from "hono";
 import type { Env } from "../env.ts";
-import { validatedProblem } from "../http/envelope.ts";
+import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
 import { EvidenceListReadError, loadEvidenceList } from "./evidence-list-read.ts";
 
 const MEDIA = {
@@ -108,11 +108,7 @@ export function createEvidenceListRoutes(): Hono<{ Bindings: Env }> {
           etag,
         });
         if (result.unlisted) headers.set("x-robots-tag", "noindex, nofollow");
-        if (format === "html")
-          headers.set(
-            "content-security-policy",
-            "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-          );
+        if (format === "html") headers.set("content-security-policy", STRICT_HTML_CSP);
         await result.assertCurrent();
         const unchanged = c.req
           .header("if-none-match")

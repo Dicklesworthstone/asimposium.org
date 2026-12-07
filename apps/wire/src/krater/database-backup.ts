@@ -458,7 +458,7 @@ export async function restoreDatabaseBackup(options: {
       "CREDENTIAL_REVOKER_REQUIRED: SQL recovery requires the lifecycle revoker before import",
     );
   try {
-    await options.db.batch([
+    const restoreStatements = [
       // Same transaction as EVERY snapshot write: an outside emptiness probe
       // would race another connection creating an unrelated table. The guarded
       // integer overflow aborts the entire batch before any historical import.
@@ -468,7 +468,8 @@ export async function restoreDatabaseBackup(options: {
       ) THEN 1 ELSE abs(-9223372036854775808) END AS empty_scratch_target`),
       options.db.prepare("PRAGMA defer_foreign_keys = ON"),
       ...verified.statements.map((statement) => options.db.prepare(statement)),
-    ]);
+    ];
+    checkedD1Batch(await options.db.batch(restoreStatements), restoreStatements.length);
   } catch {
     throw new KraterRestoreRefusedError(
       "DATABASE_RESTORE_IMPORT_FAILED: target must be empty and import must commit atomically; keep it quarantined",

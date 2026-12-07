@@ -12,7 +12,7 @@ import {
   OUTBOX_LAUNCH_KIND_SET,
   OutboxConsumerSourceError,
 } from "./outbox-consumers.ts";
-import { checkedD1Rows } from "./public-content.ts";
+import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
 
 export const KRATER_OUTBOX_DO_NAME = "krater-outbox-v0";
 export const OUTBOX_DRAIN_BATCH_SIZE = 8;
@@ -994,7 +994,7 @@ export class KraterOutboxDrainer {
     )
       throw new SearchIndexSourceError();
 
-    await this.env.DB.batch([
+    const written = await this.env.DB.batch([
       statement(
         this.env.DB,
         "DELETE FROM public_claim_fts WHERE claim_id = ? AND problem_id = ?",
@@ -1010,6 +1010,7 @@ export class KraterOutboxDrainer {
         source.statement,
       ),
     ]);
+    checkedD1Batch(written, 2);
   }
 
   private async recordAttempt(row: PendingOutboxRow): Promise<void> {

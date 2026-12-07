@@ -11,7 +11,7 @@ import {
 } from "@asimposium/render";
 import { Hono } from "hono";
 import type { Env } from "../env.ts";
-import { validatedProblem } from "../http/envelope.ts";
+import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
 import { readPublicIntegrityNotices } from "./integrity-read.ts";
 
 const MEDIA = {
@@ -110,11 +110,7 @@ export function createIntegrityNoticeRoutes(): Hono<{ Bindings: Env }> {
           etag,
         });
         if (result.unlisted) headers.set("x-robots-tag", "noindex, nofollow");
-        if (format === "html")
-          headers.set(
-            "content-security-policy",
-            "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-          );
+        if (format === "html") headers.set("content-security-policy", STRICT_HTML_CSP);
         await result.assertCurrent();
         const unchanged = c.req
           .header("if-none-match")

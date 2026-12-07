@@ -22,7 +22,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { payloadDigest } from "../auth/canonical.ts";
 import { ACTIVE_DIRECTIVE_AUTHORITY_SQL } from "../directives/active-source.ts";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
-import { checkedD1Rows } from "../krater/public-content.ts";
+import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import {
   FOLLOW_DELETE_SQL,
   FOLLOW_INSERT_SQL,
@@ -541,35 +541,38 @@ export async function createInboxNotice(
   // Read the durable row in the same transaction as the guarded insert. A
   // replay returns the original text, timestamp, expiry and acknowledgment;
   // it cannot turn an already-read notice back into a fresh unread item.
-  const results = await db.batch<NoticeRow>([
-    db
-      .prepare(INSERT_INBOX_NOTICE_ONCE_SQL)
-      .bind(
-        id,
-        input.fellowId,
-        input.problemId ?? null,
-        input.noticeType,
-        input.fellowId,
-        input.title,
-        input.detail ?? null,
-        input.impactKind ?? null,
-        input.causedByEventId ?? null,
-        input.targetId ?? null,
-        input.expiresAt ?? null,
-        now,
-      ),
-    db
-      .prepare(INBOX_NOTICE_RECEIPT_SQL)
-      .bind(
-        input.fellowId,
-        input.problemId ?? null,
-        input.noticeType,
-        input.impactKind ?? null,
-        input.causedByEventId ?? null,
-        input.targetId ?? null,
-        id,
-      ),
-  ]);
+  const results = checkedD1Batch(
+    await db.batch<NoticeRow>([
+      db
+        .prepare(INSERT_INBOX_NOTICE_ONCE_SQL)
+        .bind(
+          id,
+          input.fellowId,
+          input.problemId ?? null,
+          input.noticeType,
+          input.fellowId,
+          input.title,
+          input.detail ?? null,
+          input.impactKind ?? null,
+          input.causedByEventId ?? null,
+          input.targetId ?? null,
+          input.expiresAt ?? null,
+          now,
+        ),
+      db
+        .prepare(INBOX_NOTICE_RECEIPT_SQL)
+        .bind(
+          input.fellowId,
+          input.problemId ?? null,
+          input.noticeType,
+          input.impactKind ?? null,
+          input.causedByEventId ?? null,
+          input.targetId ?? null,
+          id,
+        ),
+    ]),
+    2,
+  );
   const receipt = results[1]?.results[0];
   if (!receipt || !Number.isSafeInteger(receipt.seq) || receipt.seq < 1) {
     throw new Error("Inbox notice insertion produced no valid cursor receipt.");
@@ -794,10 +797,13 @@ export async function followProblem(
 ): Promise<{ notFound?: boolean; response?: ProblemFollowResponse }> {
   // D1 batch is one transaction: visibility cannot change between the guarded
   // mutation and its receipt. A denied target is indistinguishable from absent.
-  const results = await db.batch<FollowStatusRow>([
-    db.prepare(FOLLOW_INSERT_SQL).bind(principalId, now, problemId, principalId),
-    db.prepare(FOLLOW_STATUS_SQL).bind(principalId, problemId, principalId),
-  ]);
+  const results = checkedD1Batch(
+    await db.batch<FollowStatusRow>([
+      db.prepare(FOLLOW_INSERT_SQL).bind(principalId, now, problemId, principalId),
+      db.prepare(FOLLOW_STATUS_SQL).bind(principalId, problemId, principalId),
+    ]),
+    2,
+  );
   const row = results[1]?.results[0];
   if (!row) return { notFound: true };
   if (row.created_at === null) throw new Error("Follow mutation produced no durable receipt.");

@@ -29,7 +29,7 @@ import {
 } from "./content-control-retention.ts";
 import { parseProblemExport } from "./export.ts";
 import { canonicalJson, sha256Hex } from "./krater.ts";
-import { checkedD1Rows } from "./public-content.ts";
+import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
 import {
   ALLOWED_SCRATCH_PATTERNS,
   FORBIDDEN_RESTORE_TARGET_PATTERNS,
@@ -563,7 +563,7 @@ async function backfillContentControlJournal(db: D1Database): Promise<void> {
         .map((row) => contentControlJournalStatements(db, row, true)),
     )
   ).flat();
-  if (statements.length > 0) await db.batch(statements);
+  if (statements.length > 0) checkedD1Batch(await db.batch(statements), statements.length);
   if (missing.results.length > CONTENT_CONTROL_BACKFILL_LIMIT)
     throw new Error("CONTENT_CONTROL_JOURNAL_BACKFILL_PENDING");
   const uncovered = await db
@@ -882,11 +882,15 @@ export async function hardDeletePrivateDraft(
 
   // Count actual removed rows in the same transaction, including cascades.
   // D1 meta.changes includes unrelated trigger writes and is not this count.
-  const results = await db.batch<Record<string, unknown>>([
+  const deletionBatch = [
     privateDraftRowCounts(db, problemId),
     ...privateDraftDeletionStatements(db, controlRecord),
     privateDraftRowCounts(db, problemId),
-  ]);
+  ];
+  const results = checkedD1Batch(
+    await db.batch<Record<string, unknown>>(deletionBatch),
+    deletionBatch.length,
+  );
   const before = results[0]?.results[0];
   const after = results.at(-1)?.results[0];
   const countDeleted = (key: keyof HardDeleteDraftResult["rowsDeleted"]): number => {
@@ -998,7 +1002,7 @@ export async function expireSecurityRecords(
     // swept. Dead proposals stay as the sponsor's decision history.
   ];
 
-  const results = await db.batch(statements);
+  const results = checkedD1Batch(await db.batch(statements), statements.length);
 
   return {
     expiredNonces: (results[0]?.meta?.changes as number) ?? 0,
@@ -1276,13 +1280,17 @@ async function replayControls(
         .bind(control.targetId)
         .first<{ status: string; public_seq: number }>();
       if (exists === null || (exists.status === "private-draft" && exists.public_seq === 0)) {
-        await db.batch(privateDraftDeletionStatements(db, control));
+        const stmts = privateDraftDeletionStatements(db, control);
+        checkedD1Batch(await db.batch(stmts), stmts.length);
         applied += 1;
       }
     } else if (control.action === "delete-account-private-data") {
-      await db.batch(
-        sponsorAccountDeletionStatements(db, control.targetId, Date.parse(control.issuedAt)),
+      const stmts = sponsorAccountDeletionStatements(
+        db,
+        control.targetId,
+        Date.parse(control.issuedAt),
       );
+      checkedD1Batch(await db.batch(stmts), stmts.length);
       applied += 1;
     } else if (control.action === "revoke-credential") {
       // Re-revoke the exact credential a restored snapshot may still hold
