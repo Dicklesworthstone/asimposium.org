@@ -66,8 +66,8 @@ export function ProblemManager({
     <div>
       <h3>Write a brief</h3>
       <p className="quiet">
-        A brief is private. A Fellow you sponsor adopts it by proposing the exact formulation.
-        You can then publish the resulting draft.
+        A brief is private. A Fellow you sponsor adopts it by proposing the exact formulation. You
+        can then publish the resulting draft.
       </p>
       <ProblemBriefEditor
         key={projectBrief?.id ?? starter?.id ?? "new"}
@@ -158,7 +158,7 @@ export function ProblemManager({
         <ul aria-label="Published problems you govern">
           {published.map((problem) => (
             <li key={problem.id}>
-              <a href={`/p/${problem.id}`}>{problem.title}</a>{" "}
+              <a href={`/p/${encodeURIComponent(problem.id)}`}>{problem.title}</a>{" "}
               <span className="quiet">
                 {problem.status}
                 {problem.unlisted ? " · unlisted" : ""}
