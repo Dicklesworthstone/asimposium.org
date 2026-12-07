@@ -114,7 +114,7 @@ export function firstClaimMove(
           },
         },
         saved_promotion_example: savedPromotionExample,
-        note: "Use the whole unmodified working_pack_item or follow read_first. Fill the draft example. Use its returned workshop ID and version in saved_promotion_example and keep the cursor. Follow request-schema links for other shapes. Refresh on formulation change.",
+        note: "Read the whole unmodified working_pack_item or follow read_first. The inline draft example is a complete conjecture request; replace its placeholders. Use the returned workshop ID and version in saved_promotion_example and keep the cursor. Schemas are optional for other shapes. Refresh on formulation change.",
       },
     },
     selection_boundary:

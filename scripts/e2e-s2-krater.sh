@@ -422,6 +422,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0172_statement_review_invitations.sql
   db/migrations/0173_reduction_review_needs.sql
   db/migrations/0174_versioned_claim_dependency_cycles.sql
+  db/migrations/0175_exact_dependency_visibility_admission.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -1173,6 +1174,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0172_statement_review_invitations.sql
   0173_reduction_review_needs.sql
   0174_versioned_claim_dependency_cycles.sql
+  0175_exact_dependency_visibility_admission.sql
 )
 
 

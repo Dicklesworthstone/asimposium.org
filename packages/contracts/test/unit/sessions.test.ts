@@ -578,6 +578,32 @@ test("session open hands back the loop's routes; a response without them is refu
   expect(
     SessionOpenResponseSchema.safeParse({ ...(valid as object), next_actions: [] }).success,
   ).toBe(false);
+  const opened = SessionOpenResponseSchema.parse(valid);
+  const close = opened.next_actions.find((action) => action.url.endsWith("/close"));
+  expect(close?.request?.method).toBe("POST");
+  expect(SessionCloseRequestSchema.parse(close?.request?.body_prefill)).toEqual({
+    handback: "<private summary of work, results and next steps>",
+    promote: [],
+    keep: [],
+    discard: [],
+  });
+  for (const request of [
+    { ...close?.request, method: "GET" },
+    { ...close?.request, schema: 42 },
+    { ...close?.request, body_prefill: "not-an-object" },
+    { ...close?.request, unauthorized: true },
+  ]) {
+    const malformed = { ...opened, next_actions: [{ ...close, request }] };
+    expect(SessionOpenResponseSchema.safeParse(malformed).success).toBe(false);
+    expect(validate(malformed)).toBe(false);
+  }
+  // Retained idempotency receipts without guidance remain readable.
+  const legacy = {
+    ...opened,
+    next_actions: opened.next_actions.map(({ request: _request, ...action }) => action),
+  };
+  expect(SessionOpenResponseSchema.safeParse(legacy).success).toBe(true);
+  expect(validate(legacy)).toBe(true);
 });
 
 test("status Zod and generated JSON Schema admit recovery and reject private fields", async () => {

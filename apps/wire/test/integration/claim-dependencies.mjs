@@ -6,6 +6,7 @@ import { SearchResponseSchema } from "../../../../packages/contracts/src/search.
 import { PackResponseSchema } from "../../../../packages/contracts/src/sessions.ts";
 import { sha256Hex, writeLedgerEvent } from "../../src/krater/krater.ts";
 import { nextSearchCursor, readSearchContinuation } from "../../src/search/continuation.ts";
+import { claimDependencyVisibilityRace } from "./claim-dependency-visibility-race.mjs";
 
 // Production HTTP writes and actual local D1/R2. Existing fixture seams provide
 // sponsor enrollment, empty problems, classifier decisions and content withdrawal.
@@ -621,6 +622,7 @@ export async function claimDependencies({
     16,
   );
   await claimDependencyVisibility({ call, enroll, fixtures, env, worker, origin, userAgent });
+  await claimDependencyVisibilityRace({ call, enroll, fixtures, env });
   console.log(
     JSON.stringify({
       kind: "claim-dependencies-real-bindings",
@@ -642,6 +644,8 @@ export async function claimDependencies({
         "current exact-version and publication-event controls on historical faces",
         "hidden premises withhold transitive descendants in public and isolated review faces",
         "visibility restoration preserves historical bytes and ETags",
+        "exact transitive hides atomically abort promotion and revision settlement",
+        "broader restores preserve exact controls and failed publications retain immutable sources",
       ],
     }),
   );

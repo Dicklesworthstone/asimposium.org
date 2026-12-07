@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { PackResponseSchema } from "@asimposium/contracts";
 import { selectNormalizeConflictMove } from "../../src/mega-commands/conflict-moves.ts";
+import { assertWorkingMoveEquivalent } from "../support/working-move-equivalence.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 // Fable §§6.4a/9.4: a relation is an assertion about exact versions, not a
@@ -127,7 +128,7 @@ await runLocalWorkerJourney(async (context) => {
       assert.equal(selected.primary_move, null);
       assert.deepEqual(selected.alternatives, []);
     }
-    assert.deepEqual(normalization(selected), normalization(canonical));
+    assertWorkingMoveEquivalent(normalization(selected), normalization(canonical), session);
     return normalization(selected);
   };
 

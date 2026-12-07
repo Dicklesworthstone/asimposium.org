@@ -9,6 +9,10 @@ import {
 import { StatementResponseSchema } from "@asimposium/contracts/statements";
 import { hasExactFirstClaimFormulation } from "../../../../e2e/gauntlet/reference-agent.mjs";
 import { checkCeremonyBreaker } from "../../src/mega-commands/materiality.ts";
+import {
+  assertWorkingMoveEquivalent,
+  assertWorkingMovesEquivalent,
+} from "../support/working-move-equivalence.ts";
 import { exerciseTerminalClaimFrontier } from "./moves-terminal-frontier.mjs";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
@@ -228,8 +232,7 @@ await runLocalWorkerJourney(async (context) => {
     const selected = JSON.parse(items[0].body);
     const canonical = await next(token);
     assert.equal(selected.captured_cursor, pack.cursor);
-    assert.deepEqual(selected.primary_move, canonical.primary_move);
-    assert.deepEqual(selected.alternatives, canonical.alternatives);
+    assertWorkingMovesEquivalent(selected, canonical, sessionId);
     assert.equal(selected.degraded, canonical.degraded);
     assert.ok(selected.alternatives.length <= 2);
     assert.ok(
@@ -377,20 +380,29 @@ await runLocalWorkerJourney(async (context) => {
   const inlineSchemaBytes = Buffer.byteLength(inlineSchemaText);
   assert.ok(savedSchemaBytes * 3 < inlineSchemaBytes);
   const { captured_cursor, workshop_first, saved_promotion_example } = first.contract.preparation;
-  assert.match(first.contract.preparation.note, /request-schema links for other shapes/);
+  assert.match(
+    first.contract.preparation.note,
+    /inline draft example is a complete conjecture request/,
+  );
+  assert.match(first.contract.preparation.note, /Schemas are optional for other shapes/);
   assert.equal(workshop_first.schema, "/schemas/sessions.v1/first_claim_draft_request.json");
   const draftSchema = await call(workshop_first.schema);
   assert.deepEqual(draftSchema.required, ["title", "body_md", "type", "publication"]);
   assert.deepEqual(draftSchema.properties.publication.required, ["kind", "statement", "falsifier"]);
   assert.equal(draftSchema.properties.publication.properties.kind.const, "conjecture");
   assert.ok(Buffer.byteLength(JSON.stringify(draftSchema)) < 2500);
-  assert.deepEqual(first.contract.required_fields, Object.keys(saved_promotion_example));
-  assert.deepEqual(first.contract.prefilled_hints, { client_context_cursor: captured_cursor });
+  assert.deepEqual(Object.keys(saved_promotion_example), [
+    "workshop_id",
+    "expected_workshop_version",
+    "client_context_cursor",
+  ]);
+  assert.equal(first.contract.required_fields, undefined);
+  assert.equal(first.contract.prefilled_hints, undefined);
   assert.ok(typeof saved_promotion_example.client_context_cursor === "number");
   assert.equal(saved_promotion_example.client_context_cursor, captured_cursor);
   const privateNotes = "FIRST_CLAIM_PRIVATE_WORKSHOP_CANARY";
   const draft = await call(
-    workshop_first.path.replace("{id}", session),
+    workshop_first.path,
     {
       ...workshop_first.body_example,
       title: "Draft",
@@ -407,7 +419,7 @@ await runLocalWorkerJourney(async (context) => {
   const resumedPack = PackResponseSchema.parse(await call(workingPath, undefined, author));
   assert.equal(resumedPack.budget_tokens, 4000, "resuming an open workshop keeps its context");
   assert.ok(resumedPack.items.some(({ id }) => id === draft.workshop_id));
-  const firstPromotionPath = first.contract.request.path.replace("{id}", session);
+  const firstPromotionPath = first.contract.request.path;
   const firstPromotionKey = "first-claim-saved-publication";
   const savedPins = {
     expected_workshop_version: draft.version,
@@ -749,7 +761,7 @@ await runLocalWorkerJourney(async (context) => {
   assert.deepEqual(killMove.refs, [problem, hypotheses[0], redactedEvidence.evidence_id]);
   assert.ok(!JSON.stringify(killMove).includes(routeCanary));
   const triage = await call("/v1/triage", undefined, author);
-  assert.deepEqual(triage.move, killMove, "triage points to the same exact source and contract");
+  assertWorkingMoveEquivalent(killMove, triage.move, session);
   // Anonymous discovery must expose the same scientific need without borrowing
   // the authenticated viewer's authority. Check real HTTP faces and cache
   // revalidation, not just the internal selector's fixture contract.
@@ -759,7 +771,7 @@ await runLocalWorkerJourney(async (context) => {
   });
   assert.equal(publicMovesResponse.status, 200);
   const publicMoves = await publicMovesResponse.json();
-  assert.deepEqual(publicMoves.primary_move, killMove);
+  assertWorkingMoveEquivalent(killMove, publicMoves.primary_move, session);
   assert.equal(publicMoves.viewer.role, "none");
   assert.equal(publicMoves.viewer.effective_permissions.promote, false);
   assert.equal(publicMoves.viewer.effective_permissions.review, false);
@@ -801,11 +813,8 @@ await runLocalWorkerJourney(async (context) => {
     );
     after = nextAfter;
   } while (!globalProblem && after !== null);
-  assert.deepEqual(
-    globalProblem?.primary_move,
-    killMove,
-    "global discovery prioritizes the same exact counterevidence",
-  );
+  assert.ok(globalProblem, "global discovery includes the same exact counterevidence");
+  assertWorkingMoveEquivalent(killMove, globalProblem.primary_move, session);
   for (const read of [
     killMove.contract.preparation.read_first,
     ...killMove.contract.preparation.additional_reads,
@@ -1016,7 +1025,7 @@ await runLocalWorkerJourney(async (context) => {
       ),
     );
     const packMoves = JSON.parse(pack.items.find((item) => item.id === "SYS-working-moves").body);
-    assert.deepEqual(packMoves.primary_move, move, "working pack uses the same focused contract");
+    assertWorkingMoveEquivalent(packMoves.primary_move, move, sessionId);
     const response = await worker.fetch(`${origin}${move.contract.preparation.read_first.path}`);
     assert.equal(response.status, 200, "the selected exact-version record is readable");
     return move;
@@ -1070,7 +1079,11 @@ await runLocalWorkerJourney(async (context) => {
   const uncertainMoves = JSON.parse(
     uncertainPack.items.find((item) => item.id === "SYS-working-moves").body,
   );
-  assert.deepEqual(uncertainMoves.primary_move, uncertainHistory.primary_move);
+  assertWorkingMoveEquivalent(
+    uncertainMoves.primary_move,
+    uncertainHistory.primary_move,
+    focusReviewSession,
+  );
   assert.equal(uncertainMoves.degraded, true);
   assert.ok(uncertainPack.omitted.some((item) => item.reason === "moves_degraded"));
 
@@ -1356,8 +1369,7 @@ await runLocalWorkerJourney(async (context) => {
   const observerMoves = JSON.parse(
     observerPack.items.find((item) => item.id === "SYS-working-moves").body,
   );
-  assert.deepEqual(observerMoves.primary_move, observerNext.primary_move);
-  assert.deepEqual(observerMoves.alternatives, observerNext.alternatives);
+  assertWorkingMovesEquivalent(observerMoves, observerNext, observerSession);
   const observerEvidence = await call(
     observerNext.primary_move.contract.request.path.replace("{id}", observerSession),
     {
@@ -1571,8 +1583,7 @@ await runLocalWorkerJourney(async (context) => {
   const packedFriction = JSON.parse(
     frictionPack.items.find((item) => item.id === "SYS-working-moves").body,
   );
-  assert.deepEqual(packedFriction.primary_move, frictionNext.primary_move);
-  assert.deepEqual(packedFriction.alternatives, frictionNext.alternatives);
+  assertWorkingMovesEquivalent(packedFriction, frictionNext, observerSession);
   const prep = frictionMove.contract.preparation;
   const formalMarkdown = await worker.fetch(`${origin}${prep.read_first.path}`, {
     headers: { "user-agent": userAgent },

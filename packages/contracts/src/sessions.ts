@@ -27,6 +27,7 @@ import {
 } from "./dead-ends.ts";
 import {
   EnrollmentDeclaredRuntimeSchema,
+  EnrollmentNextActionSchema,
   FellowIdSchema,
   FellowNameSchema,
   ProblemSlowModeBudgetSchema,
@@ -252,7 +253,15 @@ export const SessionOpenResponseSchema = z
     idle_close_at: z.string().datetime(),
     /** Legacy idempotency receipts may predate provenance capture. */
     provenance: SessionProvenanceSchema.nullable().optional(),
-    next_actions: z.array(NextActionSchema).min(1),
+    next_actions: z
+      .array(
+        NextActionSchema.extend({
+          /** Optional executable guidance, validated by the producer against
+           * the named request schema. Pack navigation retains its own shape. */
+          request: EnrollmentNextActionSchema.shape.request,
+        }),
+      )
+      .min(1),
   })
   .strict();
 export type SessionOpenResponse = z.infer<typeof SessionOpenResponseSchema>;
@@ -416,7 +425,7 @@ export const SessionStatusResponseSchema = SessionOpenResponseSchema.extend({
   active_lease_count: z.number().int().nonnegative().nullable(),
   public_cursor: z.number().int().nonnegative(),
   workshop_cursor: z.number().int().nonnegative(),
-  next_actions: z.array(NextActionSchema),
+  next_actions: z.array(SessionOpenResponseSchema.shape.next_actions.element),
   omitted: z.array(
     z.enum([
       "close_reason",

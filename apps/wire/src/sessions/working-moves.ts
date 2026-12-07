@@ -1,4 +1,5 @@
 import {
+  getMoveTemplate,
   type NextMoveCandidate,
   NextMoveCandidateSchema,
   type ProblemRole,
@@ -65,6 +66,82 @@ function unavailable(code = "MOVES_UNAVAILABLE"): WorkingMovesPackSection {
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function sessionRequest(value: unknown, sessionId: string): unknown {
+  if (
+    !record(value) ||
+    (value.method !== "GET" && value.method !== "POST") ||
+    typeof value.path !== "string" ||
+    !value.path.startsWith("/v1/sessions/{id}/")
+  )
+    return value;
+  return {
+    ...value,
+    path: value.path.replace(
+      "/v1/sessions/{id}/",
+      `/v1/sessions/${encodeURIComponent(sessionId)}/`,
+    ),
+  };
+}
+
+function redundantSessionOpen(value: unknown, problemId: string): boolean {
+  return (
+    record(value) &&
+    value.method === "POST" &&
+    value.path === "/v1/sessions" &&
+    value.idempotency_key_required === true &&
+    Object.keys(value).every((key) =>
+      ["method", "path", "idempotency_key_required", "body"].includes(key),
+    ) &&
+    record(value.body) &&
+    value.body.problem_id === problemId &&
+    Object.keys(value.body).every((key) => ["problem_id", "intent"].includes(key))
+  );
+}
+
+/** Discovery explains a move before a session exists. A working pack already
+ * identifies its owned session and has selected the move, so repeat only its
+ * actionable contract. Keep scientific descriptions, source pins, selection
+ * boundaries and all unknown fields; only known redundant guidance is removed.
+ * This projection never changes the canonical selector's returned objects. */
+function workingMove(move: NextMoveCandidate, input: WorkingMovesPackInput): NextMoveCandidate {
+  const template = getMoveTemplate(move.move);
+  const contract = { ...move.contract };
+  for (const key of ["move", "title", "trigger"] as const) {
+    if (contract[key] === template[key]) delete contract[key];
+  }
+  if (Object.hasOwn(contract, "request"))
+    contract.request = sessionRequest(contract.request, input.sessionId);
+  if (record(contract.preparation)) {
+    const preparation = { ...contract.preparation };
+    if (redundantSessionOpen(preparation.open_session, input.problemId))
+      delete preparation.open_session;
+    // Bind request locations, never text, source pins or authored JSON examples.
+    for (const key of ["workshop_first", "publication_request", "close_request"] as const) {
+      if (Object.hasOwn(preparation, key))
+        preparation[key] = sessionRequest(preparation[key], input.sessionId);
+    }
+    // The saved first-claim request already contains these exact field names
+    // and values. Other move kinds and partial hints keep their field guidance.
+    const example = preparation.saved_promotion_example;
+    if (move.move === "state-claim" && record(example)) {
+      if (
+        Array.isArray(contract.required_fields) &&
+        contract.required_fields.every(
+          (field) => typeof field === "string" && Object.hasOwn(example, field),
+        )
+      )
+        delete contract.required_fields;
+      if (
+        record(contract.prefilled_hints) &&
+        Object.entries(contract.prefilled_hints).every(([key, value]) => example[key] === value)
+      )
+        delete contract.prefilled_hints;
+    }
+    contract.preparation = preparation;
+  }
+  return { ...move, contract };
 }
 
 /** Adapt the same bounded scientific selector used by /next into one whole
@@ -156,8 +233,8 @@ export async function readWorkingMovesPack(
       });
     const body = JSON.stringify({
       captured_cursor: input.cursor,
-      primary_move: primaryMove,
-      alternatives,
+      primary_move: primaryMove === null ? null : workingMove(primaryMove, input),
+      alternatives: alternatives.map((move) => workingMove(move, input)),
       degraded: result.degraded,
       selection_boundary:
         result.selectionBoundary ??
