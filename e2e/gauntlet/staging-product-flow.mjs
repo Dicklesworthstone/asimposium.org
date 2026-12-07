@@ -35,6 +35,10 @@ import {
   PromoteResponseSchema,
   SessionCloseRequestSchema,
   SessionCloseResponseSchema,
+  WORKSHOP_PUBLICATION_REQUEST_SCHEMA_PATH,
+  WorkshopCreateRequestSchema,
+  WorkshopPublicationRequestSchema,
+  WorkshopPushResponseSchema,
 } from "../../packages/contracts/src/sessions.ts";
 import { HARNESS_ADAPTERS } from "./adapters.ts";
 import {
@@ -42,6 +46,7 @@ import {
   runHarnessAgent,
   supportsFirstPromotionAccounting,
 } from "./harness-agent.mjs";
+import { firstClaimOffer, hasExactFirstClaimFormulation } from "./reference-agent.mjs";
 import {
   GAUNTLET_MIN_HARNESS_COUNT,
   GAUNTLET_PASS_FRACTION,
@@ -98,6 +103,48 @@ function jsonBody(bytes) {
   } catch {
     return null;
   }
+}
+
+function offeredFirstClaimCursor(pack) {
+  if (!pack) return null;
+  const contract = firstClaimOffer(pack)?.contract;
+  const preparation = contract?.preparation;
+  if (
+    contract?.target_contract !== WORKSHOP_PUBLICATION_REQUEST_SCHEMA_PATH ||
+    contract.request?.method !== "POST" ||
+    contract.request?.path !== "/v1/sessions/{id}/promote" ||
+    preparation?.workshop_first?.method !== "POST" ||
+    preparation.workshop_first.path !== "/v1/sessions/{id}/workshop" ||
+    preparation.workshop_first.type !== "claim-draft" ||
+    preparation.saved_promotion_example?.client_context_cursor !== pack.cursor ||
+    !hasExactFirstClaimFormulation(pack, preparation, pack.problem, pack.session)
+  ) {
+    return null;
+  }
+  return pack.cursor;
+}
+
+function followedOfferedFirstClaim(observations, promotion, problemId) {
+  const selection = promotion.saved_draft;
+  if (!selection) return false;
+  const session = PROMOTE_PATH.exec(promotion.path)?.[1];
+  const origin = `/v1/sessions/${session}`;
+  return observations.some(
+    (draft) =>
+      draft.path === `${origin}/workshop` &&
+      draft.created_claim_draft?.workshop_id === selection.workshop_id &&
+      draft.created_claim_draft.version === selection.expected_workshop_version &&
+      Number.isSafeInteger(draft.completed_order) &&
+      draft.completed_order < promotion.started_order &&
+      observations.some(
+        (pack) =>
+          pack.path === `${origin}/pack` &&
+          pack.pack_problem_id === problemId &&
+          pack.offered_first_claim_cursor === selection.client_context_cursor &&
+          Number.isSafeInteger(pack.completed_order) &&
+          pack.completed_order < draft.started_order,
+      ),
+  );
 }
 
 const fingerprint = (value) => createHash("sha256").update(value).digest();
@@ -537,19 +584,34 @@ export async function startStagingRecordingProxy({
 
     const workshopMatch =
       usesIssuedToken && method === "POST" ? WORKSHOP_PATH.exec(url.pathname) : null;
+    let createdClaimDraft = null;
     if (workshopMatch && (upstreamRes.status === 200 || upstreamRes.status === 201)) {
       const s = sessions.get(workshopMatch[1]);
       if (s) s.workshop_objects += 1;
+      if (upstreamRes.status === 201 && typeof parsedRes?.version === "number") {
+        const request = WorkshopCreateRequestSchema.safeParse(jsonBody(rawBody));
+        const receipt = WorkshopPushResponseSchema.safeParse(parsedRes);
+        if (request.success && request.data.type === "claim-draft" &&
+            typeof request.data.publication?.falsifier === "string" && receipt.success) {
+          const { workshop_id, version } = receipt.data;
+          createdClaimDraft = { workshop_id, version };
+        }
+      }
     }
 
     const promoteMatch =
       usesIssuedToken && method === "POST" ? PROMOTE_PATH.exec(url.pathname) : null;
+    let savedDraft = null;
     if (promoteMatch && (upstreamRes.status === 200 || upstreamRes.status === 201) && parsedRes) {
       const receipt = PromoteResponseSchema.safeParse(parsedRes);
       const session = sessions.get(promoteMatch[1]);
       if (receipt.success && session?.problem_id === receipt.data.problem_id) {
         const { claim_id, version, seq } = receipt.data;
         claimReceipt = { claim_id, version, seq };
+        if (upstreamRes.status === 201) {
+          const selection = WorkshopPublicationRequestSchema.safeParse(jsonBody(forwardBody));
+          if (selection.success) savedDraft = selection.data;
+        }
         if (fellow) {
           try {
             const claims = await fetchAnonymousPublicClaims(
@@ -598,6 +660,9 @@ export async function startStagingRecordingProxy({
       claim_receipt: claimReceipt,
       has_falsifier: hasFalsifier,
       pack_problem_id: pack?.problem ?? null,
+      offered_first_claim_cursor: offeredFirstClaimCursor(pack),
+      created_claim_draft: createdClaimDraft,
+      saved_draft: savedDraft,
       method,
       path: url.pathname,
       status: upstreamRes.status,
@@ -983,7 +1048,13 @@ export async function runStagingCohort({
       runOutcome.tokensUsed >= 0
         ? runOutcome.tokensUsed
         : 0;
-    const completed = verdict.completed === true && tokensUsed > 0;
+    const offeredMoveFollowed = verifiedPromotion
+      ? followedOfferedFirstClaim(snap.evidence, verifiedPromotion, entry.problemId)
+      : null;
+    const completed = verdict.completed === true && offeredMoveFollowed === true && tokensUsed > 0;
+    const failures = [...verdict.failures];
+    if (offeredMoveFollowed === false) failures.push("offered state-claim move was not verified");
+    if (tokensUsed === 0) failures.push("reconciled positive token count missing");
     const result = {
       attemptIndex: entry.attemptIndex,
       harness: entry.harness,
@@ -1005,6 +1076,7 @@ export async function runStagingCohort({
       harness: entry.harness,
       problem_id: entry.problemId,
       completed,
+      offered_move_followed: offeredMoveFollowed,
       tokens_used: tokensUsed,
       whole_session_tokens: runOutcome?.wholeSessionTokens ?? null,
       whole_session_token_usage: runOutcome?.wholeSessionTokenUsage ?? null,
@@ -1017,10 +1089,7 @@ export async function runStagingCohort({
       stage_reached: result.stageReached,
       reached: verdict.reached,
       missing: verdict.missing,
-      failures:
-        tokensUsed > 0
-          ? verdict.failures
-          : [...verdict.failures, "reconciled positive token count missing"],
+      failures,
     };
     results.push(result);
     attempts.push(attemptSummary);
