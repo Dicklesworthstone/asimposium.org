@@ -175,10 +175,7 @@ test("revision cycle preflight follows the exact current premise publication", a
     ClaimDependencyCycleError,
   );
   const independent = f.claim(2, [], { version: 2 });
-  assert.deepEqual(
-    await resolveClaimDependencies(f.d1, "P-TEST", ["C-2"], "C-1"),
-    [independent],
-  );
+  assert.deepEqual(await resolveClaimDependencies(f.d1, "P-TEST", ["C-2"], "C-1"), [independent]);
   // Preserving the old version does not make it a permissible live premise.
   await refused(f.check([dependent]));
 });

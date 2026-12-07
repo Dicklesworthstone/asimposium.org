@@ -112,9 +112,7 @@ export async function requireLiveClaimDependencyClosure(
       // retains removed edges, so only this verified publication ancestry can
       // establish that a proposed premise reaches the claim being revised.
       if (source.claim_id === revisedClaimId)
-        throw new ClaimDependencyCycleError(
-          "A proposed premise reaches the claim being revised.",
-        );
+        throw new ClaimDependencyCycleError("A proposed premise reaches the claim being revised.");
       const state = byEvent.get(source.event_id);
       if (state?.newer_version !== 0 || state.withdrawn !== 0)
         throw new ClaimDependencyAdmissionError(

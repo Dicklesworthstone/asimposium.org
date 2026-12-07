@@ -288,10 +288,7 @@ test("historical dependency edges may form a union cycle while exact publication
   // Replaying the original historical edge must also remain safe after the
   // current direction changes; its old publication is still the same fact.
   index("C-2", "C-1");
-  assert.equal(
-    (f.db.prepare("SELECT COUNT(*) AS n FROM claim_deps").get() as { n: number }).n,
-    2,
-  );
+  assert.equal((f.db.prepare("SELECT COUNT(*) AS n FROM claim_deps").get() as { n: number }).n, 2);
   const historicBody = f.db
     .prepare("SELECT payload_json FROM event_content WHERE event_id = ?")
     .get(dependent.event_id) as { payload_json: string };
