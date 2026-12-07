@@ -5,7 +5,7 @@ import {
   roomProblem,
   workshopRoomName,
 } from "../../../../packages/contracts/src/herald-room-model.ts";
-import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
 
 export interface HeraldDatabase {
   prepare(sql: string): {
@@ -29,7 +29,10 @@ export async function publicRoomHead(
   id: string,
 ): Promise<{ seq: number } | null> {
   if (!roomProblem(id)) throw new Error("HERALD_ROOM_ID_INVALID");
-  const { results } = await db.prepare(HERALD_HEAD_SQL).bind(id).all<{ seq: number }>();
+  const results = checkedD1Rows(
+    await db.prepare(HERALD_HEAD_SQL).bind(id).all<{ seq: number }>(),
+    "HERALD_HEAD_UNAVAILABLE",
+  );
   if (results.length === 0) return null;
   if (results.length !== 1 || !roomCursor(results[0]?.seq))
     throw new Error("HERALD_HEAD_UNAVAILABLE");
@@ -44,12 +47,15 @@ export async function publicRoomStreamHead(
   id: string,
 ): Promise<{ seq: number; generation: number } | null> {
   if (!roomProblem(id)) throw new Error("HERALD_ROOM_ID_INVALID");
-  const { results } = await db
-    .prepare(`SELECT public_seq AS seq,
+  const results = checkedD1Rows(
+    await db
+      .prepare(`SELECT public_seq AS seq,
       COALESCE((SELECT generation FROM herald_room_outbox WHERE problem_id = problems.id), 0)
         AS generation ${HERALD_HEAD_SCOPE_SQL}`)
-    .bind(id)
-    .all<{ seq: number; generation: number }>();
+      .bind(id)
+      .all<{ seq: number; generation: number }>(),
+    "HERALD_HEAD_UNAVAILABLE",
+  );
   const row = results[0];
   if (results.length === 0) return null;
   if (results.length !== 1 || !roomCursor(row?.seq) || !roomCursor(row?.generation))
@@ -121,10 +127,10 @@ export async function deliverHeraldRooms(
   const now = clock();
   if (!roomCursor(now) || !roomCursor(now + HERALD_DELIVERY_LIMITS.maxBackoffMs))
     throw new Error("HERALD_CLOCK_INVALID");
-  const { results } = await db
-    .prepare(HERALD_PENDING_SQL)
-    .bind(now, HERALD_DELIVERY_LIMITS.batch)
-    .all<Pending>();
+  const results = checkedD1Rows(
+    await db.prepare(HERALD_PENDING_SQL).bind(now, HERALD_DELIVERY_LIMITS.batch).all<Pending>(),
+    "HERALD_QUEUE_INVALID",
+  );
   if (results.length > HERALD_DELIVERY_LIMITS.batch) throw new Error("HERALD_QUEUE_INVALID");
   for (const row of results) {
     if (
@@ -138,11 +144,11 @@ export async function deliverHeraldRooms(
     report.scanned++;
     try {
       await nudge(namespace, row);
-      const ack = await db
-        .prepare(HERALD_ACK_SQL)
-        .bind(row.generation, row.problem_id, row.generation)
-        .all();
-      if (ack.results.length > 0) report.delivered++;
+      const ack = checkedD1Rows(
+        await db.prepare(HERALD_ACK_SQL).bind(row.generation, row.problem_id, row.generation).all(),
+        "HERALD_DELIVERY_UNAVAILABLE",
+      );
+      if (ack.length > 0) report.delivered++;
       else report.superseded++;
     } catch {
       // Backoff begins after the failed attempt, not before a potentially slow
@@ -200,10 +206,13 @@ export async function workshopRoomSchemaReady(db: HeraldDatabase): Promise<boole
   const predicates = HERALD_WORKSHOP_SCHEMA_OBJECTS.map(() => "(type = ? AND name = ?)").join(
     " OR ",
   );
-  const { results } = await db
-    .prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE ${predicates}`)
-    .bind(...HERALD_WORKSHOP_SCHEMA_OBJECTS.flat())
-    .all<{ n: number }>();
+  const results = checkedD1Rows(
+    await db
+      .prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE ${predicates}`)
+      .bind(...HERALD_WORKSHOP_SCHEMA_OBJECTS.flat())
+      .all<{ n: number }>(),
+    "HERALD_SCHEMA_UNAVAILABLE",
+  );
   const ready = results.length === 1 && results[0]?.n === HERALD_WORKSHOP_SCHEMA_OBJECTS.length;
   if (ready) workshopSchemaReady.add(db);
   return ready;
@@ -218,13 +227,16 @@ export async function registerWorkshopRoom(
   problemId: string,
 ): Promise<void> {
   if (!roomId(fellowId) || !roomProblem(problemId)) throw new Error("HERALD_ROOM_ID_INVALID");
-  await db
-    .prepare(`INSERT INTO herald_workshop_outbox
+  checkedD1Rows(
+    await db
+      .prepare(`INSERT INTO herald_workshop_outbox
       (fellow_id, problem_id, generation, delivered_generation, requested_at)
       VALUES (?, ?, 1, 1, CAST(strftime('%s','now') AS INTEGER) * 1000)
       ON CONFLICT(fellow_id, problem_id) DO NOTHING`)
-    .bind(fellowId, problemId)
-    .all();
+      .bind(fellowId, problemId)
+      .all(),
+    "HERALD_WORKSHOP_REGISTER_UNAVAILABLE",
+  );
 }
 
 /** Delivery metadata is never cursor or authorization authority. The room
@@ -282,10 +294,13 @@ export async function deliverWorkshopRooms(
   const now = clock();
   if (!roomCursor(now) || !roomCursor(now + HERALD_DELIVERY_LIMITS.maxBackoffMs))
     throw new Error("HERALD_CLOCK_INVALID");
-  const { results } = await db
-    .prepare(HERALD_WORKSHOP_PENDING_SQL)
-    .bind(now, HERALD_DELIVERY_LIMITS.batch)
-    .all<PendingWorkshop>();
+  const results = checkedD1Rows(
+    await db
+      .prepare(HERALD_WORKSHOP_PENDING_SQL)
+      .bind(now, HERALD_DELIVERY_LIMITS.batch)
+      .all<PendingWorkshop>(),
+    "HERALD_QUEUE_INVALID",
+  );
   if (results.length > HERALD_DELIVERY_LIMITS.batch) throw new Error("HERALD_QUEUE_INVALID");
   for (const row of results) {
     if (
@@ -300,11 +315,14 @@ export async function deliverWorkshopRooms(
     report.scanned++;
     try {
       await nudgeWorkshopRoom(namespace, row);
-      const ack = await db
-        .prepare(HERALD_WORKSHOP_ACK_SQL)
-        .bind(row.generation, row.fellow_id, row.problem_id, row.generation)
-        .all();
-      if (ack.results.length > 0) report.delivered++;
+      const ack = checkedD1Rows(
+        await db
+          .prepare(HERALD_WORKSHOP_ACK_SQL)
+          .bind(row.generation, row.fellow_id, row.problem_id, row.generation)
+          .all(),
+        "HERALD_WORKSHOP_DELIVERY_UNAVAILABLE",
+      );
+      if (ack.length > 0) report.delivered++;
       else report.superseded++;
     } catch {
       const failedAt = Math.max(now, clock());

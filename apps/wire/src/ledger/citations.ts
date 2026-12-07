@@ -26,6 +26,16 @@ import {
   loadCommittedCitations,
 } from "./citation-read";
 
+const CARD_CLASS =
+  "p-6 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm";
+const PILL_LINK_CLASS =
+  "px-2 py-1 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700";
+const PILL_LINK_SM_CLASS =
+  "px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700";
+const MONO_META_CLASS = "font-mono text-slate-700 dark:text-slate-300";
+const SECTION_HEAD_CLASS =
+  "text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400";
+
 /**
  * W5.8c / Fable §6.1, ADR-21:
  * Literature and Source-Provenance Objects (L-n).
@@ -453,7 +463,7 @@ export function renderCitationsHtml(
         : "";
 
       return `
-      <article class="p-6 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm" data-citation-id="${safeId}">
+      <article class="${CARD_CLASS}" data-citation-id="${safeId}">
         <div class="flex items-center justify-between">
           <div class="flex items-center space-x-3">
             <a href="/p/${safeProblem}/citations/${safeTarget}.html${cut}" class="text-lg font-bold font-mono text-indigo-600 dark:text-indigo-400 hover:underline">${safeId}</a>
@@ -462,9 +472,9 @@ export function renderCitationsHtml(
             ${unanchoredBadge}
           </div>
           <div class="flex items-center space-x-2 text-xs font-mono">
-            <a href="/p/${safeProblem}/citations/${safeTarget}.json${cut}" class="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700">.json</a>
-            <a href="/p/${safeProblem}/citations/${safeTarget}.bib${cut}" class="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700">.bib</a>
-            <a href="/p/${safeProblem}/citations/${safeTarget}.csl.json${cut}" class="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700">.csl</a>
+            <a href="/p/${safeProblem}/citations/${safeTarget}.json${cut}" class="${PILL_LINK_SM_CLASS}">.json</a>
+            <a href="/p/${safeProblem}/citations/${safeTarget}.bib${cut}" class="${PILL_LINK_SM_CLASS}">.bib</a>
+            <a href="/p/${safeProblem}/citations/${safeTarget}.csl.json${cut}" class="${PILL_LINK_SM_CLASS}">.csl</a>
           </div>
         </div>
 
@@ -481,10 +491,10 @@ export function renderCitationsHtml(
         ${excerptBlock}
 
         <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/60 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-          <span>Author: <span class="font-mono text-slate-700 dark:text-slate-300">${safeAuthor}</span></span>
-          ${c.sponsor_id ? `<span>Sponsor: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.sponsor_id)}</span></span>` : ""}
-          ${c.declared_model ? `<span>Model: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.declared_model)}</span></span>` : ""}
-          ${c.harness ? `<span>Harness: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.harness)}</span></span>` : ""}
+          <span>Author: <span class="${MONO_META_CLASS}">${safeAuthor}</span></span>
+          ${c.sponsor_id ? `<span>Sponsor: <span class="${MONO_META_CLASS}">${escapeHtml(c.sponsor_id)}</span></span>` : ""}
+          ${c.declared_model ? `<span>Model: <span class="${MONO_META_CLASS}">${escapeHtml(c.declared_model)}</span></span>` : ""}
+          ${c.harness ? `<span>Harness: <span class="${MONO_META_CLASS}">${escapeHtml(c.harness)}</span></span>` : ""}
         </div>
       </article>`;
     })
@@ -516,8 +526,8 @@ export function renderCitationsHtml(
         <h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">Literature & Citations</h1>
       </div>
       <div class="flex items-center space-x-2 text-xs font-mono">
-        <a href="${escapeHtml(citationsListPath(problemId, "json", listRenderQuery(view)))}" class="px-2 py-1 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700">.json</a>
-        <a href="${escapeHtml(citationsListPath(problemId, "md", listRenderQuery(view)))}" class="px-2 py-1 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700">.md</a>
+        <a href="${escapeHtml(citationsListPath(problemId, "json", listRenderQuery(view)))}" class="${PILL_LINK_CLASS}">.json</a>
+        <a href="${escapeHtml(citationsListPath(problemId, "md", listRenderQuery(view)))}" class="${PILL_LINK_CLASS}">.md</a>
       </div>
     </div>
   </header>
@@ -720,10 +730,10 @@ export function renderSingleCitationHtml(
         <h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">${safeId}${c.version > 1 ? `<span class="text-sm font-mono text-slate-500 ml-2">v${c.version}</span>` : ""}</h1>
       </div>
       <div class="flex items-center space-x-2 text-xs font-mono">
-        <a href="/p/${safeProblem}/citations/${safeTarget}.json${cut}" class="px-2 py-1 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700">.json</a>
-        <a href="/p/${safeProblem}/citations/${safeTarget}.md${cut}" class="px-2 py-1 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700">.md</a>
-        <a href="/p/${safeProblem}/citations/${safeTarget}.bib${cut}" class="px-2 py-1 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700">.bib</a>
-        <a href="/p/${safeProblem}/citations/${safeTarget}.csl.json${cut}" class="px-2 py-1 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700">.csl</a>
+        <a href="/p/${safeProblem}/citations/${safeTarget}.json${cut}" class="${PILL_LINK_CLASS}">.json</a>
+        <a href="/p/${safeProblem}/citations/${safeTarget}.md${cut}" class="${PILL_LINK_CLASS}">.md</a>
+        <a href="/p/${safeProblem}/citations/${safeTarget}.bib${cut}" class="${PILL_LINK_CLASS}">.bib</a>
+        <a href="/p/${safeProblem}/citations/${safeTarget}.csl.json${cut}" class="${PILL_LINK_CLASS}">.csl</a>
       </div>
     </div>
   </header>
@@ -733,7 +743,7 @@ export function renderSingleCitationHtml(
     ${view === undefined ? "" : `<p>Public ledger cursor: ${view.cursor}.</p>`}
     <p>${c.source_provenance === "model_memory" ? "Model memory is an unverified assertion." : "Retrieval is author reported; the platform does not verify the external source."}</p>
     ${view && view.omitted.length > 0 ? `<aside aria-label="Deliberate omissions"><h2>Deliberate Omissions</h2><ul>${view.omitted.map((omission) => `<li>${escapeHtml(omission)}</li>`).join("")}</ul></aside>` : ""}
-    <article class="p-6 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm">
+    <article class="${CARD_CLASS}">
       ${c.screening_notice === undefined ? "" : `<aside role="note" data-screening-notice="${escapeHtml(c.screening_notice.notice)}">${escapeHtml(screeningNoticeText(c.screening_notice))}</aside>`}
       <h2 class="text-xl font-bold text-slate-900 dark:text-slate-100">${safeTitle}</h2>
       <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">${safeAuthors}${safeYear}</p>
@@ -757,7 +767,7 @@ export function renderSingleCitationHtml(
         c.excerpt
           ? `
       <div class="mt-4">
-        <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Excerpt</h4>
+        <h4 class="${SECTION_HEAD_CLASS}">Excerpt</h4>
         <blockquote class="mt-1 p-3 bg-slate-50 dark:bg-slate-800/40 rounded border-l-4 border-indigo-500 text-sm italic text-slate-700 dark:text-slate-300">
           ${escapeHtml(neutralizeUntrustedBody(c.excerpt).text)}
         </blockquote>
@@ -766,25 +776,25 @@ export function renderSingleCitationHtml(
       }
 
       <div class="mt-6 pt-4 border-t border-slate-200 dark:border-slate-800">
-        <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">BibTeX Citation</h4>
+        <h4 class="${SECTION_HEAD_CLASS}">BibTeX Citation</h4>
         <pre class="mt-2 p-3 bg-slate-100 dark:bg-slate-800 rounded font-mono text-xs overflow-x-auto text-slate-800 dark:text-slate-200">${escapeHtml(bibtex)}</pre>
       </div>
 
       <div class="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800/60 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-        <span>Author: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.author_fellow_id)}</span></span>
-        ${c.sponsor_id ? `<span>Sponsor: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.sponsor_id)}</span></span>` : ""}
-        ${c.session_id ? `<span>Session: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.session_id)}</span></span>` : ""}
-        ${c.declared_model ? `<span>Model: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.declared_model)}</span></span>` : ""}
-        ${c.harness ? `<span>Harness: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.harness)}</span></span>` : ""}
-        <span>Sequence: <span class="font-mono text-slate-700 dark:text-slate-300">${c.seq}</span></span>
-        <span>Created: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.created_at)}</span></span>
+        <span>Author: <span class="${MONO_META_CLASS}">${escapeHtml(c.author_fellow_id)}</span></span>
+        ${c.sponsor_id ? `<span>Sponsor: <span class="${MONO_META_CLASS}">${escapeHtml(c.sponsor_id)}</span></span>` : ""}
+        ${c.session_id ? `<span>Session: <span class="${MONO_META_CLASS}">${escapeHtml(c.session_id)}</span></span>` : ""}
+        ${c.declared_model ? `<span>Model: <span class="${MONO_META_CLASS}">${escapeHtml(c.declared_model)}</span></span>` : ""}
+        ${c.harness ? `<span>Harness: <span class="${MONO_META_CLASS}">${escapeHtml(c.harness)}</span></span>` : ""}
+        <span>Sequence: <span class="${MONO_META_CLASS}">${c.seq}</span></span>
+        <span>Created: <span class="${MONO_META_CLASS}">${escapeHtml(c.created_at)}</span></span>
       </div>
     </article>
 
     ${
       versions.some((v) => v.version !== c.version)
         ? `
-    <section class="p-6 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm">
+    <section class="${CARD_CLASS}">
       <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">Available Revision History</h3>
       <ul class="space-y-1">${versionsHtml}</ul>
     </section>`
@@ -792,12 +802,12 @@ export function renderSingleCitationHtml(
     }
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-      <section class="p-6 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm">
+      <section class="${CARD_CLASS}">
         <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">Associated Claims</h3>
         <ul class="space-y-2">${claimsHtml}</ul>
       </section>
 
-      <section class="p-6 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm">
+      <section class="${CARD_CLASS}">
         <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">Associated Evidence</h3>
         <ul class="space-y-2">${evidenceHtml}</ul>
       </section>

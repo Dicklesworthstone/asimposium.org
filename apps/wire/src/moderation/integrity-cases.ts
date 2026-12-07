@@ -23,6 +23,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import { prepareRedactedSinkEvent } from "../observability/telemetry.ts";
 
 export const INTEGRITY_POLICY_VERSION = "integrity-policy-v1" as const;
@@ -1148,7 +1149,10 @@ export class D1IntegrityCaseStore {
       )
       .bind(row.case_id)
       .all<RawCorrectionLinkRow>();
-    const correctionLinks: IntegrityCorrectionLink[] = (linkRows.results ?? []).map((l) => ({
+    const correctionLinks: IntegrityCorrectionLink[] = checkedD1Rows(
+      linkRows,
+      "Integrity correction links read failed",
+    ).map((l) => ({
       link_id: l.link_id,
       kind: l.kind,
       target_ref: l.target_ref,

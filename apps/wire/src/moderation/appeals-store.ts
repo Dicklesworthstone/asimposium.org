@@ -9,6 +9,7 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import { inboxNoticeStatement } from "../inbox/notice-write";
 import { canonicalJson, sha256Hex } from "../krater/krater";
+import { checkedD1Rows } from "../krater/public-content";
 import {
   AUTOMATED_REJECTION_DECIDED_BY,
   logScreeningCaseOutcome,
@@ -66,10 +67,11 @@ async function keyDigest(key: string) {
   return sha256Hex(key);
 }
 export async function sponsorScreeningCases(db: D1Database, sponsorId: string, caseId?: string) {
-  let rows: { results: Record<string, unknown>[] };
+  let rows: Record<string, unknown>[];
   try {
-    rows = await db
-      .prepare(`SELECT * FROM (
+    rows = checkedD1Rows(
+      await db
+        .prepare(`SELECT * FROM (
         SELECT c.case_id, c.problem_id, c.fellow_id, c.route, c.state, c.created_at,
         a.appeal_id, a.state AS appeal_state,
         a.submitted_at, a.decided_at AS appeal_decided_at, a.audit_event_id
@@ -85,23 +87,28 @@ export async function sponsorScreeningCases(db: D1Database, sponsorId: string, c
         WHERE ${OWNED_SPONSOR_CASE} AND (?2 IS NULL OR c.case_id = ?2)
       )
       ORDER BY created_at DESC, case_id DESC LIMIT 51`)
-      .bind(sponsorId, caseId ?? null)
-      .all<Record<string, unknown>>();
+        .bind(sponsorId, caseId ?? null)
+        .all<Record<string, unknown>>(),
+      "Screening case read failed",
+    );
   } catch (error) {
     if (!isMissingSponsorAppealsTable(error)) throw error;
-    rows = await db
-      .prepare(`SELECT c.*, a.appeal_id, a.state AS appeal_state,
+    rows = checkedD1Rows(
+      await db
+        .prepare(`SELECT c.*, a.appeal_id, a.state AS appeal_state,
       a.submitted_at, a.decided_at AS appeal_decided_at, a.audit_event_id
       FROM screening_cases c ${JOIN_OWNER}
       LEFT JOIN screening_case_appeals a ON a.case_id = c.case_id
       WHERE ${OWNED_CASE} AND (?2 IS NULL OR c.case_id = ?2)
       ORDER BY c.created_at DESC, c.case_id DESC LIMIT 51`)
-      .bind(sponsorId, caseId ?? null)
-      .all<Record<string, unknown>>();
+        .bind(sponsorId, caseId ?? null)
+        .all<Record<string, unknown>>(),
+      "Screening case read failed",
+    );
   }
   return SponsorScreeningCasesResponseSchema.parse({
-    has_more: rows.results.length > 50,
-    cases: rows.results.slice(0, 50).map((row) => ({
+    has_more: rows.length > 50,
+    cases: rows.slice(0, 50).map((row) => ({
       case_id: row.case_id,
       problem_id: row.problem_id,
       fellow_id: row.fellow_id,
@@ -159,11 +166,12 @@ export async function submitScreeningAppeal(
     WHERE ${ownedCase} AND a.sponsor_id = ?1 AND (a.key_hash = ?2 OR a.case_id = ?3)`)
     .bind(sponsorId, keyHash, request.case_id)
     .all<AppealRow>();
-  if (prior.results.length) {
-    const row = prior.results[0];
+  const priorRows = checkedD1Rows(prior, "Screening appeal read failed");
+  if (priorRows.length) {
+    const row = priorRows[0];
     if (
       !row ||
-      prior.results.length !== 1 ||
+      priorRows.length !== 1 ||
       row.key_hash !== keyHash ||
       row.request_digest !== digest ||
       row.case_id !== request.case_id
@@ -211,10 +219,11 @@ export async function operatorScreeningAppeals(db: D1Database, appealId?: string
     original_operator_id: string;
     route: string;
   };
-  let rows: { results: OperatorAppealQueryRow[] };
+  let rows: OperatorAppealQueryRow[];
   try {
-    rows = await db
-      .prepare(`SELECT * FROM (
+    rows = checkedD1Rows(
+      await db
+        .prepare(`SELECT * FROM (
         SELECT a.appeal_id, a.case_id, a.sponsor_id, a.statement, a.request_digest,
         a.key_hash, a.submitted_at, a.state, a.decided_at, a.decided_by, a.decision_digest,
         a.decision_key_hash, a.audit_event_id, c.problem_id, c.fellow_id,
@@ -235,23 +244,28 @@ export async function operatorScreeningAppeals(db: D1Database, appealId?: string
           AND NOT EXISTS (SELECT 1 FROM private_draft_erasures e WHERE e.problem_id = c.problem_id)
       )
       ORDER BY submitted_at, appeal_id LIMIT 51`)
-      .bind(appealId ?? null)
-      .all<OperatorAppealQueryRow>();
+        .bind(appealId ?? null)
+        .all<OperatorAppealQueryRow>(),
+      "Screening appeal read failed",
+    );
   } catch (error) {
     if (!isMissingSponsorAppealsTable(error)) throw error;
-    rows = await db
-      .prepare(`SELECT a.*, c.problem_id, c.fellow_id, c.decided_by AS original_operator_id, c.route
+    rows = checkedD1Rows(
+      await db
+        .prepare(`SELECT a.*, c.problem_id, c.fellow_id, c.decided_by AS original_operator_id, c.route
       FROM screening_case_appeals a JOIN screening_cases c ON c.case_id = a.case_id
       ${JOIN_OWNER} WHERE ((?1 IS NULL AND a.state = 'pending') OR a.appeal_id = ?1) AND c.state = 'rejected'
         AND c.sponsor_id = a.sponsor_id AND f.sponsor_id = a.sponsor_id AND s.tombstoned_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM private_draft_erasures e WHERE e.problem_id = c.problem_id)
       ORDER BY a.submitted_at, a.appeal_id LIMIT 51`)
-      .bind(appealId ?? null)
-      .all<OperatorAppealQueryRow>();
+        .bind(appealId ?? null)
+        .all<OperatorAppealQueryRow>(),
+      "Screening appeal read failed",
+    );
   }
   return OperatorScreeningAppealsResponseSchema.parse({
-    has_more: rows.results.length > 50,
-    appeals: rows.results.slice(0, 50).map((row) => ({
+    has_more: rows.length > 50,
+    appeals: rows.slice(0, 50).map((row) => ({
       ...receipt(row),
       sponsor_id: row.sponsor_id,
       fellow_id: row.fellow_id,

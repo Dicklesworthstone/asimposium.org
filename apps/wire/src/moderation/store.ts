@@ -22,6 +22,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import { contentControlJournalStatements } from "../krater/retention.ts";
 import { type OperatorCommand, operatorReceiptStatements } from "./operator-command.ts";
 import {
@@ -872,7 +873,7 @@ export async function hiddenTargets(db: D1Database, problemId: string): Promise<
     )
     .bind(problemId)
     .all<{ target_ref: string }>();
-  return new Set((rows.results ?? []).map((row) => row.target_ref));
+  return new Set(checkedD1Rows(rows, "Content control read failed").map((row) => row.target_ref));
 }
 
 async function contentControlStatements(
@@ -1479,7 +1480,7 @@ export async function listOperatorAudit(db: D1Database, limit = 100): Promise<Op
     )
     .bind(Math.max(1, Math.min(limit, 100)))
     .all<OperatorAuditRow>();
-  return rows.results ?? [];
+  return checkedD1Rows(rows, "Operator audit read failed");
 }
 
 export interface ModerationLogRow {
@@ -1503,5 +1504,5 @@ export async function listModerationLog(
     )
     .bind(after, Math.max(1, Math.min(limit, 200)))
     .all<ModerationLogRow>();
-  return rows.results ?? [];
+  return checkedD1Rows(rows, "Moderation log read failed");
 }

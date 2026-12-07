@@ -76,6 +76,7 @@ import { validatedProblem as problemDocument } from "./http/envelope";
 import { bibtexForClaim, CitationInputError, citeKeyFor, cslForClaim } from "./krater/citation";
 import { readEvents, sha256Hex } from "./krater/krater";
 import {
+  checkedD1Rows,
   eventContentHiddenSql,
   hiddenByContentControlSql,
   PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL,
@@ -869,7 +870,7 @@ async function loadProblemFace(
     .prepare(PROBLEM_DIGEST_SELECT)
     .bind(requestedProblemId)
     .all<ProblemDigestRow>();
-  const rows = query.results ?? [];
+  const rows = checkedD1Rows(query, "the problem digest query failed");
   if (rows.length === 0) return null;
   if (rows.length > PROBLEM_DIGEST_CANDIDATE_LIMIT + 1) {
     throw new Error("the problem digest query exceeded its declared candidate bound");
@@ -3014,45 +3015,26 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
   app.on(["GET", "HEAD"], "/p/:id/claims", (c) => handleProblemClaims(c));
 
   // W6.1 public problem digest faces.
-  app.on(["GET", "HEAD"], "/p/:id{[^/]+\\.json$}", async (c) => {
-    const problemId = c.req.param("id").slice(0, -".json".length);
-    const statementRedirect = legacyStatementRedirect(c.req.raw, problemId, "json");
+  const serveProblemDigest = async (c: Context<{ Bindings: Env }>, format: "json" | "md") => {
+    const problemId = (c.req.param("id") ?? "").slice(0, -(format.length + 1));
+    const statementRedirect = legacyStatementRedirect(c.req.raw, problemId, format);
     if (statementRedirect) return statementRedirect;
     const faces = await loadProblemFace(c.env.DB, problemId);
     if (faces === null) return problemNotFound(c.req.method);
-    const etag = await strongEtag("json", faces.json.body);
+    const isJson = format === "json";
+    const body = isJson ? faces.json.body : faces.markdown.body;
+    const etag = await strongEtag(isJson ? "json" : "markdown", body);
     const headers = {
-      "content-type": "application/json; charset=utf-8",
+      "content-type": `${isJson ? "application/json" : "text/markdown"}; charset=utf-8`,
       "cache-control": publicFaceCacheControl(faces.unlisted, faces.formulationUnavailable),
       ...indexingHeaders(faces.unlisted),
       etag,
     };
     if (ifNoneMatchMatches(c.req.header("if-none-match"), etag)) return c.body(null, 304, headers);
-    return new Response(c.req.method === "HEAD" ? null : faces.json.body, {
-      status: 200,
-      headers,
-    });
-  });
-
-  app.on(["GET", "HEAD"], "/p/:id{[^/]+\\.md$}", async (c) => {
-    const problemId = c.req.param("id").slice(0, -".md".length);
-    const statementRedirect = legacyStatementRedirect(c.req.raw, problemId, "md");
-    if (statementRedirect) return statementRedirect;
-    const faces = await loadProblemFace(c.env.DB, problemId);
-    if (faces === null) return problemNotFound(c.req.method);
-    const etag = await strongEtag("markdown", faces.markdown.body);
-    const headers = {
-      "content-type": "text/markdown; charset=utf-8",
-      "cache-control": publicFaceCacheControl(faces.unlisted, faces.formulationUnavailable),
-      ...indexingHeaders(faces.unlisted),
-      etag,
-    };
-    if (ifNoneMatchMatches(c.req.header("if-none-match"), etag)) return c.body(null, 304, headers);
-    return new Response(c.req.method === "HEAD" ? null : faces.markdown.body, {
-      status: 200,
-      headers,
-    });
-  });
+    return new Response(c.req.method === "HEAD" ? null : body, { status: 200, headers });
+  };
+  app.on(["GET", "HEAD"], "/p/:id{[^/]+\\.json$}", (c) => serveProblemDigest(c, "json"));
+  app.on(["GET", "HEAD"], "/p/:id{[^/]+\\.md$}", (c) => serveProblemDigest(c, "md"));
 
   return app;
 }

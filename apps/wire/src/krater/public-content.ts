@@ -1,3 +1,14 @@
+/** Fail closed when D1 reports `{ success: false }` or omits `results[]`. */
+export function checkedD1Rows<T>(
+  result: { readonly success?: boolean; readonly results?: T[] } | null | undefined,
+  message = "D1 read failed",
+): T[] {
+  if (!result || result.success === false || !Array.isArray(result.results)) {
+    throw new Error(message);
+  }
+  return result.results;
+}
+
 /**
  * Fable §9.1 L2 / §10.2: a target whose current (latest-version) content
  * control hides it. Visibility lives in content_controls, never on the event:

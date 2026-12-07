@@ -72,7 +72,7 @@ import { redactPathname } from "./http/redact";
 import { varyOnAccept } from "./http/vary";
 import { createInboxRouter } from "./inbox/router";
 import { createCheckpointFaceRoutes } from "./krater/checkpoint-face.ts";
-import { hiddenByContentControlSql } from "./krater/public-content";
+import { checkedD1Rows, hiddenByContentControlSql } from "./krater/public-content";
 import { createEventTailRoutes } from "./ledger/event-tail-router";
 import { createEvidenceListRoutes } from "./ledger/evidence-list-http.ts";
 import { createHypothesesRoutes } from "./ledger/hypotheses-router";
@@ -1175,28 +1175,47 @@ export function isPublicResourceFace(pathname: string): boolean {
   return PUBLIC_FACE_PATTERNS.some((pattern) => pattern.test(pathname));
 }
 
+function decodePathSegment(segment: string | undefined): string | undefined {
+  if (segment === undefined) return undefined;
+  try {
+    const value = decodeURIComponent(segment);
+    return value.includes("/") ? undefined : value;
+  } catch {
+    return segment;
+  }
+}
+
 /** The problem (and claim, for a claim face) a public `/p/...` path addresses. */
 function hiddenFaceTarget(
   pathname: string,
 ): { readonly problemId: string; readonly claimId?: string } | undefined {
+  const [, raw1, raw2, raw3, raw4] = pathname.split("/");
+  const s1 = decodePathSegment(raw1);
+  const s2 = decodePathSegment(raw2);
+  const s3 = decodePathSegment(raw3);
+  // Authenticated per-problem reads follow the problem-level hide too
+  // (asimposiumorg-gyue): a hidden problem's title and move text stay withheld.
+  if (s1 === "v1" && (s2 === "problems" || s2 === "p") && s3 !== undefined) {
+    const authenticated = /^(P-[A-Z0-9][A-Z0-9-]{1,30})(?=$|\.)/.exec(s3);
+    if (authenticated?.[1] !== undefined) return { problemId: authenticated[1] };
+  }
+  if (s1 !== "p" || s2 === undefined) return undefined;
   // Event tails, feeds and waits enforce a problem hide inside their own
   // snapshot SQL (ledger/event-tail-read.ts), so the agent polling path keeps
   // its single read.
-  if (/^\/p\/[^/]+\/(?:events|feed)(?:$|\.)/.test(pathname)) return undefined;
-  // Authenticated per-problem reads follow the problem-level hide too
-  // (asimposiumorg-gyue): a hidden problem's title and move text stay withheld.
-  const authenticated = /^\/v1\/(?:problems|p)\/(P-[A-Z0-9][A-Z0-9-]{1,30})(?=$|[./])/.exec(
-    pathname,
-  );
-  if (authenticated?.[1] !== undefined) return { problemId: authenticated[1] };
-  const match =
-    /^\/p\/(P-[A-Z0-9][A-Z0-9-]{1,30})(?=$|[./])(?:\.[a-z]+)?(?:\/claims\/(C-[0-9]+)(?=$|[.@]))?/.exec(
-      pathname,
-    );
-  if (match?.[1] === undefined) return undefined;
-  return match[2] === undefined
-    ? { problemId: match[1] }
-    : { problemId: match[1], claimId: match[2] };
+  if (raw4 === undefined && s3 !== undefined && /^(?:events|feed)(?:$|\.)/.test(s3)) {
+    return undefined;
+  }
+  const problemMatch = /^(P-[A-Z0-9][A-Z0-9-]{1,30})(?=$|\.)/.exec(s2);
+  if (problemMatch?.[1] === undefined) return undefined;
+  if (s3 === "claims") {
+    const s4 = decodePathSegment(raw4);
+    const claimMatch = s4 === undefined ? null : /^(C-[0-9]+)(?=$|[.@])/.exec(s4);
+    if (claimMatch?.[1] !== undefined) {
+      return { problemId: problemMatch[1], claimId: claimMatch[1] };
+    }
+  }
+  return { problemId: problemMatch[1] };
 }
 
 async function faceIsHidden(
@@ -1213,8 +1232,16 @@ async function faceIsHidden(
       )
       .bind(problemId, claimId ?? null)
       .all<{ problem_hidden: number; claim_hidden: number }>();
-    const row = result.results?.[0];
-    return row?.problem_hidden === 1 || row?.claim_hidden === 1;
+    const rows = checkedD1Rows(result, "Content control visibility check failed");
+    const row = rows[0];
+    if (
+      rows.length !== 1 ||
+      (row?.problem_hidden !== 0 && row?.problem_hidden !== 1) ||
+      (row?.claim_hidden !== 0 && row?.claim_hidden !== 1)
+    ) {
+      throw new Error("Content control visibility check failed");
+    }
+    return row.problem_hidden === 1 || row.claim_hidden === 1;
   } catch (error) {
     if (String(error).includes("no such table: content_controls")) return false;
     throw error;

@@ -8,7 +8,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { authorizeFellowWrite, type FellowCredentialBinding } from "../enrollment/service.ts";
 import { type ValidatedProblemInput, validatedProblem } from "../http/envelope.ts";
 import { genesisChainDigest, sha256Hex } from "../krater/krater.ts";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { PUBLIC_EVENT_CONTENT_MAX_BYTES } from "../ledger/citation-read-integrity.ts";
 import {
   type FormulationRow,
@@ -82,7 +82,7 @@ async function readableDuplicate(
         ORDER BY e.id LIMIT ?`)
       .bind(fullHash, after, pageSize)
       .all<FormulationRow>();
-    for (const row of candidates.results) {
+    for (const row of checkedD1Rows(candidates, "Duplicate statement check failed")) {
       const formulation = await verifyPublishedProblemFormulation(row.problem_id, row.seq, row);
       if (!formulation || `sha256:${await normHash(formulation.problem.statement)}` !== fullHash)
         continue;

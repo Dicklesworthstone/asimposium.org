@@ -48,11 +48,20 @@ export interface PublicExportPayloadSnapshot {
 /** Events within the problem's public cut whose payload is withheld: lawfully
  * redacted, or an event a current content control hides. When this is
  * positive, a complete archive is unavailable by policy, not by failure. */
+function exportRows<T>(
+  result: { readonly success?: boolean; readonly results?: T[] } | null | undefined,
+): T[] {
+  if (!result || result.success === false || !Array.isArray(result.results)) {
+    throw new PublicExportUnavailableError();
+  }
+  return result.results;
+}
+
 export async function countWithheldExportPayloads(
   db: PublicExportDatabase,
   problemId: string,
 ): Promise<number> {
-  const row = (
+  const rows = exportRows(
     await db
       .prepare(`SELECT COUNT(*) AS withheld FROM problems p
       JOIN events e ON e.problem_id = p.id AND e.seq > 0 AND e.seq <= p.public_seq
@@ -62,9 +71,13 @@ export async function countWithheldExportPayloads(
         AND (c.event_id IS NULL OR c.redacted_at IS NOT NULL
           OR ${HIDDEN_EVENT_SQL})`)
       .bind(problemId)
-      .all<{ withheld: number }>()
-  ).results[0];
-  return row?.withheld ?? 0;
+      .all<{ withheld: number }>(),
+  );
+  const row = rows[0];
+  if (rows.length !== 1 || !row || !Number.isSafeInteger(row.withheld) || row.withheld < 0) {
+    throw new PublicExportUnavailableError();
+  }
+  return row.withheld;
 }
 
 export class PublicExportUnavailableError extends Error {
@@ -102,9 +115,10 @@ export async function readPublicExportCut(
       AND NOT ${HIDDEN_PROBLEM_SQL}`)
     .bind(PUBLIC_EXPORT_MAX_EVENTS, problemId)
     .all<{ through: number | null; unlisted: number }>();
-  const row = result.results[0];
+  const rows = exportRows(result);
+  const row = rows[0];
   if (
-    result.results.length !== 1 ||
+    rows.length !== 1 ||
     !row ||
     row.through === null ||
     (row.unlisted !== 0 && row.unlisted !== 1)
@@ -204,8 +218,9 @@ export async function readPublicExportPayloadSnapshot(
         payload_json: string;
         screening_provenance: string | null;
       }>();
-    if (rows.results.length !== chunk.length) throw new PublicExportUnavailableError();
-    for (const [index, row] of rows.results.entries()) {
+    const payloadRows = exportRows(rows);
+    if (payloadRows.length !== chunk.length) throw new PublicExportUnavailableError();
+    for (const [index, row] of payloadRows.entries()) {
       const event = chunk[index];
       if (
         !event ||
@@ -299,9 +314,10 @@ export async function revalidatePublicExportCut(
       publication_receipt_count: number;
       notice_required: number;
     }>();
-  const row = result.results[0];
+  const rows = exportRows(result);
+  const row = rows[0];
   if (
-    result.results.length !== 1 ||
+    rows.length !== 1 ||
     !row ||
     row.event_count !== cut.through ||
     row.content_count !== cut.through ||

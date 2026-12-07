@@ -22,6 +22,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { payloadDigest } from "../auth/canonical.ts";
 import { ACTIVE_DIRECTIVE_AUTHORITY_SQL } from "../directives/active-source.ts";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import {
   FOLLOW_DELETE_SQL,
   FOLLOW_INSERT_SQL,
@@ -628,7 +629,7 @@ export async function getInboxNotices(
 
   const stmt = db.prepare(sql);
   const rowsResult = await stmt.bind(...binds).all<NoticeRow>();
-  const rows = rowsResult.results ?? [];
+  const rows = checkedD1Rows(rowsResult, "Inbox read failed");
 
   const hasMore = rows.length > limit;
   const slicedRows = hasMore ? rows.slice(0, limit) : rows;
@@ -888,7 +889,9 @@ export async function notifyProblemFollowersOfStatementRevision(
     .bind(problemId)
     .all<{ principal_id: string }>();
 
-  const fellows = (rows.results ?? []).map((row) => row.principal_id);
+  const fellows = checkedD1Rows(rows, "Problem follower read failed").map(
+    (row) => row.principal_id,
+  );
 
   for (const fellowId of fellows) {
     await createInboxNotice(db, {

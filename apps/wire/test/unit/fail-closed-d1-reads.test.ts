@@ -1,0 +1,449 @@
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
+import { createApp } from "../../src/app.ts";
+import { CommentaryService } from "../../src/commentary/service.ts";
+import { readHonorsDagContexts } from "../../src/discovery/honors-context.ts";
+import { readReviewAdmissions } from "../../src/discovery/review-queue-admissions.ts";
+import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
+import type { Env } from "../../src/env.ts";
+import {
+  deliverHeraldRooms,
+  type HeraldDatabase,
+  type HeraldNamespace,
+  publicRoomHead,
+  publicRoomStreamHead,
+  registerWorkshopRoom,
+} from "../../src/herald/outbox.ts";
+import { notifyProblemFollowersOfStatementRevision } from "../../src/inbox/store.ts";
+import { claimContentDigest } from "../../src/krater/claim-version.ts";
+import {
+  countWithheldExportPayloads,
+  type PublicExportDatabase,
+  PublicExportUnavailableError,
+  readPublicExportCut,
+} from "../../src/ledger/event-export-snapshot.ts";
+import {
+  operatorScreeningAppeals,
+  sponsorScreeningCases,
+} from "../../src/moderation/appeals-store.ts";
+import {
+  queryIntegrityCases,
+  readPublicIntegrityNotices,
+} from "../../src/moderation/integrity-read.ts";
+import { sponsorPostures } from "../../src/moderation/posture.ts";
+import { hiddenTargets, listModerationLog, listOperatorAudit } from "../../src/moderation/store.ts";
+import { listExternalExpertReviews } from "../../src/problems/external-expert-reviews.ts";
+import { readPublicProblemRoster } from "../../src/problems/public-roster.ts";
+import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
+
+function makeEnv(db: D1Database): Env {
+  return {
+    DB: db,
+    ARTIFACTS: {} as Env["ARTIFACTS"],
+    PUBLIC_ARTIFACTS: {} as Env["PUBLIC_ARTIFACTS"],
+    KRATER_OUTBOX: {} as Env["KRATER_OUTBOX"],
+    STOA_ORIGIN: "https://a.asimposium.org",
+    AGORA_ORIGIN: "https://asimposium.org",
+  } as unknown as Env;
+}
+
+function failedAllDb(): D1Database {
+  const result = { success: false, results: [], meta: {} } as unknown as D1Result<never>;
+  const stmt = {
+    bind: () => stmt,
+    all: async () => result,
+    first: async () => null,
+    run: async () => result,
+    raw: async () => [],
+  } as unknown as D1PreparedStatement;
+  return {
+    prepare: () => stmt,
+    batch: async () => [result],
+    exec: async () => ({ count: 0, duration: 0 }),
+    dump: async () => new ArrayBuffer(0),
+    withSession: () => {
+      throw new Error("unused");
+    },
+  } as unknown as D1Database;
+}
+
+function interceptAll(
+  inner: D1Database,
+  onAll: (
+    sql: string,
+    bindings: readonly unknown[],
+    next: () => Promise<D1Result<unknown>>,
+  ) => Promise<D1Result<unknown>>,
+  options: { dropBatch?: boolean } = {},
+): D1Database {
+  const wrapStmt = (
+    stmt: D1PreparedStatement,
+    sql: string,
+    bindings: readonly unknown[],
+  ): D1PreparedStatement =>
+    ({
+      bind: (...values: unknown[]) => wrapStmt(stmt.bind(...values), sql, values),
+      all: () => onAll(sql, bindings, () => stmt.all()),
+      first: (col?: string) => (col === undefined ? stmt.first() : stmt.first(col)),
+      run: () => stmt.run(),
+      raw: (opts?: { columnNames?: boolean }) =>
+        opts === undefined ? stmt.raw() : stmt.raw(opts as never),
+    }) as unknown as D1PreparedStatement;
+
+  const wrapped: Record<string, unknown> = {
+    prepare: (sql: string) => wrapStmt(inner.prepare(sql), sql, []),
+    exec: (sql: string) => inner.exec(sql),
+    dump: () => inner.dump(),
+  };
+  if (!options.dropBatch) {
+    wrapped.batch = (stmts: D1PreparedStatement[]) => inner.batch(stmts);
+  }
+  return wrapped as unknown as D1Database;
+}
+
+function seedVisibleProblem(
+  sqlite: ReturnType<typeof migratedSqliteD1>["sqlite"],
+  id: string,
+): void {
+  sqlite
+    .prepare(
+      `INSERT INTO problems (id, title, status, public_seq, chain_digest, unlisted, created_at, updated_at)
+       VALUES (?, ?, 'active', 0, 'sha256:genesis', 0, '2026-12-07T00:00:00Z', '2026-12-07T00:00:00Z')`,
+    )
+    .run(id, `Problem ${id}`);
+}
+
+describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
+  test("faceIsHidden fails closed with opaque 503 (no ETag, no-store) on GET, HEAD, and 304", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      seedVisibleProblem(sqlite, "P-FAIL503");
+      const app = createApp();
+      const baseline = await app.request(
+        "https://a.asimposium.org/p/P-FAIL503/dead-ends.json",
+        {},
+        makeEnv(db),
+      );
+      expect(baseline.status).toBe(200);
+      const etag = baseline.headers.get("etag");
+      expect(etag).toBeTruthy();
+
+      const faults: Array<{ label: string; response: unknown }> = [
+        { label: "success=false", response: { success: false, results: [], meta: {} } },
+        { label: "empty results", response: { success: true, results: [], meta: {} } },
+        {
+          label: "invalid flag value",
+          response: {
+            success: true,
+            results: [{ problem_hidden: 2, claim_hidden: 0 }],
+            meta: {},
+          },
+        },
+      ];
+
+      for (const fault of faults) {
+        const faultyDb = interceptAll(db, (sql, _bindings, next) => {
+          if (sql.includes("AS problem_hidden") && sql.includes("AS claim_hidden")) {
+            return Promise.resolve(fault.response as D1Result<unknown>);
+          }
+          return next();
+        });
+
+        for (const req of [
+          new Request("https://a.asimposium.org/p/P-FAIL503/dead-ends.json", { method: "GET" }),
+          new Request("https://a.asimposium.org/p/P-FAIL503/dead-ends.json", { method: "HEAD" }),
+          new Request("https://a.asimposium.org/p/P-FAIL503/dead-ends.json", {
+            method: "GET",
+            headers: { "if-none-match": etag as string },
+          }),
+        ]) {
+          const res = await app.request(req, {}, makeEnv(faultyDb));
+          expect(res.status, `${fault.label} ${req.method}`).toBe(503);
+          expect(res.headers.get("etag"), `${fault.label} etag`).toBeNull();
+          expect(res.headers.get("cache-control"), `${fault.label} cc`).toBe("no-store");
+          if (req.method === "GET") {
+            const body = (await res.json()) as { code: string };
+            expect(body.code).toBe("INTERNAL_ERROR");
+          }
+        }
+      }
+    } finally {
+      sqlite.close();
+    }
+  }, 15_000);
+
+  test("hiddenFaceTarget blocks percent-encoded problem, route, and claim bypasses", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      seedVisibleProblem(sqlite, "P-ENC");
+      sqlite
+        .prepare(
+          `INSERT INTO content_controls
+             (control_id, problem_id, target_kind, target_ref, visibility, source, reason_category, actor, reason, version, created_at)
+           VALUES ('CC-1', 'P-ENC', 'problem', 'problem', 'hidden', 'operator', 'policy', 'op:1', 'hold', 1, '2026-12-07T00:00:00Z')`,
+        )
+        .run();
+
+      const app = createApp();
+      const env = makeEnv(db);
+      for (const path of [
+        "/p/P-ENC/dead-ends.json",
+        "/%70/P-ENC/dead-ends.json",
+        "/p/%50-ENC/dead-ends.json",
+        "/%70/%50-ENC/dead-ends.json",
+      ]) {
+        const res = await app.request(`https://a.asimposium.org${path}`, {}, env);
+        expect(res.status, path).toBe(403);
+        const body = (await res.json()) as { code: string };
+        expect(body.code, path).toBe("CONTENT_HIDDEN");
+        expect(res.headers.get("etag"), path).toBeNull();
+        expect(res.headers.get("cache-control"), path).toBe("no-store");
+      }
+      for (const path of ["/%70/%50-ENC/%64ead-ends.json", "/p/%50-ENC.json"]) {
+        const res = await app.request(`https://a.asimposium.org${path}`, {}, env);
+        expect([403, 404], path).toContain(res.status);
+        expect(res.headers.get("etag"), path).toBeNull();
+        expect(res.headers.get("cache-control"), path).toBe("no-store");
+      }
+
+      // Claim-level target extraction with percent-encoded `p`, `P-`, `claims`,
+      // `C-`, and `@` on the REAL `/p/:id/claims/:target` handler (simulating a
+      // concurrent claim hide racing right after loadClaimFace succeeds):
+      seedVisibleProblem(sqlite, "P-ENCC");
+      const createdAt = "2026-12-07T00:00:00Z";
+      const claimPayload = JSON.stringify({
+        claim_id: "C-1",
+        kind: "lemma",
+        statement: "Every finite cyclic group is abelian.",
+        falsifier: "Exhibit a non-abelian finite cyclic group.",
+        dependency_pins: [],
+      });
+      const payloadDigest = createHash("sha256").update(claimPayload).digest("hex");
+      sqlite
+        .prepare(
+          "UPDATE problems SET public_seq = 1, chain_version = 2, chain_digest = 'sha256:c' WHERE id = 'P-ENCC'",
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO krater_integrity_backfill (problem_id, state, legacy_event_count, completed_at, chain_version)
+           VALUES ('P-ENCC', 'complete', 0, ?, 2)`,
+        )
+        .run(createdAt);
+      sqlite
+        .prepare(
+          `INSERT INTO events (id, problem_id, seq, type, object_kind, object_id, object_version,
+             payload_sha256, actor_fellow_id, actor_sponsor_id, actor_session_id,
+             model_string_self_declared, harness, created_at, row_digest, chain_digest)
+           VALUES ('EV-ENCC-1', 'P-ENCC', 1, 'claim.created', 'claim', 'C-1', 1, ?, 'F-1', 'SP-1', 'S-1', 'm1', 'h1', ?, 'sha256:r', 'sha256:c')`,
+        )
+        .run(payloadDigest, createdAt);
+      sqlite
+        .prepare(
+          "INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES ('EV-ENCC-1', ?, ?)",
+        )
+        .run(payloadDigest, claimPayload);
+      sqlite
+        .prepare(
+          `INSERT INTO claims (problem_id, id, statement, source_seq, payload_sha256, created_at)
+           VALUES ('P-ENCC', 'C-1', 'Every finite cyclic group is abelian.', 1, ?, ?)`,
+        )
+        .run(payloadDigest, createdAt);
+      const contentDigest = await claimContentDigest(
+        {
+          kind: "lemma",
+          statement: "Every finite cyclic group is abelian.",
+          falsifier: "Exhibit a non-abelian finite cyclic group.",
+        },
+        async (text) => createHash("sha256").update(text).digest("hex"),
+      );
+      sqlite
+        .prepare(
+          `INSERT INTO claim_versions (problem_id, claim_id, version, kind, statement, falsifier, content_digest, editor_fellow_id, created_at)
+           VALUES ('P-ENCC', 'C-1', 1, 'lemma', 'Every finite cyclic group is abelian.', 'Exhibit a non-abelian finite cyclic group.', ?, 'F-1', ?)`,
+        )
+        .run(contentDigest, createdAt);
+
+      const recordedChecks: Array<readonly unknown[]> = [];
+      let simulateClaimHideRace = false;
+      const spyDb = interceptAll(db, (sql, bindings, next) => {
+        if (sql.includes("AS problem_hidden") && sql.includes("AS claim_hidden")) {
+          recordedChecks.push(bindings);
+          if (simulateClaimHideRace && bindings[1] === "C-1") {
+            return Promise.resolve({
+              success: true,
+              results: [{ problem_hidden: 0, claim_hidden: 1 }],
+              meta: {},
+            } as unknown as D1Result<unknown>);
+          }
+        }
+        return next();
+      });
+
+      // Events list keeps its single-read polling path (no extra faceIsHidden check).
+      const eventsRes = await app.request(
+        "https://a.asimposium.org/p/P-ENCC/events.json",
+        {},
+        makeEnv(spyDb),
+      );
+      expect(eventsRes.status).toBe(200);
+      expect(recordedChecks).toHaveLength(0);
+
+      // Baseline real claim face is 200 when unhidden:
+      const visibleClaim = await app.request(
+        "https://a.asimposium.org/p/P-ENCC/claims/C-1.json",
+        {},
+        makeEnv(spyDb),
+      );
+      expect(visibleClaim.status).toBe(200);
+      expect(recordedChecks).toEqual([["P-ENCC", "C-1"]]);
+
+      // When a claim hide races post-read, every percent-encoded spelling Hono
+      // decodes and serves passes decoded `["P-ENCC", "C-1"]` and returns 403
+      // CONTENT_HIDDEN (never 200):
+      simulateClaimHideRace = true;
+      for (const path of [
+        "/p/P-ENCC/claims/C-1.json",
+        "/p/P-ENCC/claims/C-1%401.json",
+        "/p/P-ENCC/claims/C-1%401.md",
+        "/%70/%50-ENCC/claims/C-1%401.json",
+        "/%70/%50-ENCC/claims/C-1%401.html",
+      ]) {
+        recordedChecks.length = 0;
+        const res = await app.request(`https://a.asimposium.org${path}`, {}, makeEnv(spyDb));
+        expect(res.status, path).toBe(403);
+        expect(recordedChecks, path).toEqual([["P-ENCC", "C-1"]]);
+        const body = (await res.json()) as { code: string };
+        expect(body.code, path).toBe("CONTENT_HIDDEN");
+        expect(res.headers.get("etag"), path).toBeNull();
+        expect(res.headers.get("cache-control"), path).toBe("no-store");
+      }
+      for (const path of [
+        "/p/P-ENCC/claims/%43-1.json",
+        "/p/P-ENCC/%63laims/C-1.json",
+        "/%70/%50-ENCC/%63laims/%43-1%401.json",
+      ]) {
+        recordedChecks.length = 0;
+        const res = await app.request(`https://a.asimposium.org${path}`, {}, makeEnv(spyDb));
+        expect([403, 404], path).toContain(res.status);
+        if (res.status === 403) {
+          expect(recordedChecks, path).toEqual([["P-ENCC", "C-1"]]);
+        }
+        expect(res.headers.get("etag"), path).toBeNull();
+        expect(res.headers.get("cache-control"), path).toBe("no-store");
+      }
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("loadProblemFace does not turn a failed D1 query into HTTP 404", async () => {
+    const app = createApp();
+    const res = await app.request(
+      "https://a.asimposium.org/p/P-ANY.json",
+      {},
+      makeEnv(failedAllDb()),
+    );
+    expect(res.status).toBe(500);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("commentary non-batch fallback throws on { success: false }", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      seedVisibleProblem(sqlite, "P-COMM");
+      const noBatchFaultyDb = interceptAll(
+        db,
+        (sql, _bindings, next) => {
+          if (sql.includes("FROM problem_commentaries")) {
+            return Promise.resolve({
+              success: false,
+              results: [],
+              meta: {},
+            } as unknown as D1Result<unknown>);
+          }
+          return next();
+        },
+        { dropBatch: true },
+      );
+      const service = new CommentaryService({ db: noBatchFaultyDb });
+      await expect(
+        service.listCommentariesWithScope("P-COMM", { cursor: 0, limit: 10 }),
+      ).rejects.toThrow("Commentary read failed");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("moderation, export, honors, review-queue, roster, herald, inbox, and enrollment readers fail closed on { success: false }", async () => {
+    const badDb = failedAllDb();
+
+    await expect(hiddenTargets(badDb, "P-1")).rejects.toThrow("Content control read failed");
+    await expect(listOperatorAudit(badDb, 10)).rejects.toThrow("Operator audit read failed");
+    await expect(listModerationLog(badDb, 0, 10)).rejects.toThrow("Moderation log read failed");
+    await expect(sponsorPostures(badDb, "SP-1")).rejects.toThrow("SCREENING_POSTURE_UNAVAILABLE");
+    await expect(sponsorScreeningCases(badDb, "SP-1")).rejects.toThrow(
+      "Screening case read failed",
+    );
+    await expect(operatorScreeningAppeals(badDb)).rejects.toThrow("Screening appeal read failed");
+    await expect(queryIntegrityCases(badDb, { limit: 10 })).rejects.toThrow(
+      "INTEGRITY_READ_FAILED",
+    );
+    await expect(readPublicIntegrityNotices(badDb, "P-1")).rejects.toThrow("INTEGRITY_READ_FAILED");
+
+    await expect(
+      countWithheldExportPayloads(badDb as unknown as PublicExportDatabase, "P-1"),
+    ).rejects.toBeInstanceOf(PublicExportUnavailableError);
+    const emptyExportDb: PublicExportDatabase = {
+      prepare: () => ({
+        bind: () => ({ all: async () => ({ results: [] }) }),
+      }),
+    };
+    await expect(countWithheldExportPayloads(emptyExportDb, "P-1")).rejects.toBeInstanceOf(
+      PublicExportUnavailableError,
+    );
+    await expect(
+      readPublicExportCut(badDb as unknown as PublicExportDatabase, "P-1"),
+    ).rejects.toBeInstanceOf(PublicExportUnavailableError);
+
+    await expect(readHonorsDagContexts(badDb, "P-1", 1, new Map())).rejects.toThrow(
+      "HONORS_CONTEXT_UNAVAILABLE",
+    );
+    await expect(readReviewAdmissions(badDb, {})).rejects.toThrow("REVIEW_QUEUE_READ_FAILED");
+
+    // Public roster converts failed D1 reads into an explicit unavailable notice, never null (404).
+    const roster = await readPublicProblemRoster(badDb, "P-1", 0);
+    expect(roster).not.toBeNull();
+    expect(roster?.roster.omitted.length).toBeGreaterThan(0);
+
+    await expect(listExternalExpertReviews(badDb, "P-1")).rejects.toThrow(
+      "External expert review read failed",
+    );
+
+    const heraldDb = badDb as unknown as HeraldDatabase;
+    const dummyNs: HeraldNamespace = {
+      idFromName: (name) => name,
+      get: () => ({ fetch: async () => new Response(null, { status: 204 }) }),
+    };
+    await expect(publicRoomHead(heraldDb, "P-1")).rejects.toThrow("HERALD_HEAD_UNAVAILABLE");
+    await expect(publicRoomStreamHead(heraldDb, "P-1")).rejects.toThrow("HERALD_HEAD_UNAVAILABLE");
+    await expect(deliverHeraldRooms(heraldDb, dummyNs, () => 1_700_000_000_000)).rejects.toThrow(
+      "HERALD_QUEUE_INVALID",
+    );
+    await expect(
+      registerWorkshopRoom(heraldDb, "F-0123456789ABCDEFGHJKMNPQ", "P-1"),
+    ).rejects.toThrow("HERALD_WORKSHOP_REGISTER_UNAVAILABLE");
+
+    await expect(
+      notifyProblemFollowersOfStatementRevision(badDb, "P-1", 2, "EV-1"),
+    ).rejects.toThrow("Problem follower read failed");
+
+    const store = new D1EnrollmentStore(badDb);
+    const now = Date.now();
+    await expect(store.pendingApprovalCardsBySponsor("SP-1", now)).rejects.toThrow();
+    await expect(store.fellowsBySponsor("SP-1", now)).rejects.toThrow();
+    await expect(store.sponsorFellowCapAudit("SP-1")).rejects.toThrow();
+    await expect(store.listRebinds("SP-1", now)).rejects.toThrow();
+  });
+});

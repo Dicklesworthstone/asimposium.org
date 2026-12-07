@@ -27,6 +27,13 @@ import {
   ScientificInputError,
 } from "./scientific-checks.ts";
 
+const CONFLICT_BADGE_BASE = "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium";
+const CONFLICT_PILL_CLASS =
+  "px-2 py-1 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700";
+const CONFLICT_MONO_CLASS = "font-mono text-slate-700 dark:text-slate-300";
+const CONFLICT_HEAD_CLASS =
+  "text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400";
+
 /**
  * W5.5 / Fable §6.1, ADR-21:
  * Normalized Conflicts (CF-n): genuine, structured disagreements between incompatible claims.
@@ -733,11 +740,11 @@ export function renderConflictsHtml(
   const statusBadge = (status: ConflictItem["status"]) => {
     switch (status) {
       case "open":
-        return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">open</span>`;
+        return `<span class="${CONFLICT_BADGE_BASE} bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">open</span>`;
       case "resolved":
-        return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">resolved</span>`;
+        return `<span class="${CONFLICT_BADGE_BASE} bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">resolved</span>`;
       case "persistent-uncertainty":
-        return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300">persistent-uncertainty</span>`;
+        return `<span class="${CONFLICT_BADGE_BASE} bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300">persistent-uncertainty</span>`;
     }
   };
 
@@ -782,7 +789,7 @@ export function renderConflictsHtml(
       const resolutionBlock = c.resolution
         ? `
         <div class="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800">
-          <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Resolution</h4>
+          <h4 class="${CONFLICT_HEAD_CLASS}">Resolution</h4>
           ${resolutionNotice}
           <p class="mt-1 text-sm text-slate-800 dark:text-slate-200">${escapeHtml(neutralizeUntrustedBody(c.resolution).text)}</p>
           ${resolutionAttribution}
@@ -807,7 +814,7 @@ export function renderConflictsHtml(
         </div>
 
         <div class="mt-3">
-          <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Smallest Disagreement</h4>
+          <h4 class="${CONFLICT_HEAD_CLASS}">Smallest Disagreement</h4>
           <p class="mt-1 text-sm text-slate-800 dark:text-slate-200 font-medium">${safeSmallest}</p>
         </div>
 
@@ -828,13 +835,13 @@ export function renderConflictsHtml(
 
         <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Agreed Facts</h4>
+            <h4 class="${CONFLICT_HEAD_CLASS}">Agreed Facts</h4>
             <ul class="mt-1 list-disc list-inside space-y-0.5">
               ${factsHtml}
             </ul>
           </div>
           <div>
-            <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Discriminating Tests</h4>
+            <h4 class="${CONFLICT_HEAD_CLASS}">Discriminating Tests</h4>
             <ul class="mt-1 list-disc list-inside space-y-0.5">
               ${testsHtml}
             </ul>
@@ -844,11 +851,11 @@ export function renderConflictsHtml(
         ${resolutionBlock}
 
         <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/60 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-          <span>Author: <span class="font-mono text-slate-700 dark:text-slate-300">${safeAuthor}</span></span>
-          ${c.sponsor_id ? `<span>Sponsor: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.sponsor_id)}</span></span>` : ""}
-          ${c.session_id ? `<span>Session: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.session_id)}</span></span>` : ""}
-          ${c.model_string_self_declared ? `<span>Model (self-declared): <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.model_string_self_declared)}</span></span>` : ""}
-          ${c.harness ? `<span>Harness: <span class="font-mono text-slate-700 dark:text-slate-300">${escapeHtml(c.harness)}</span></span>` : ""}
+          <span>Author: <span class="${CONFLICT_MONO_CLASS}">${safeAuthor}</span></span>
+          ${c.sponsor_id ? `<span>Sponsor: <span class="${CONFLICT_MONO_CLASS}">${escapeHtml(c.sponsor_id)}</span></span>` : ""}
+          ${c.session_id ? `<span>Session: <span class="${CONFLICT_MONO_CLASS}">${escapeHtml(c.session_id)}</span></span>` : ""}
+          ${c.model_string_self_declared ? `<span>Model (self-declared): <span class="${CONFLICT_MONO_CLASS}">${escapeHtml(c.model_string_self_declared)}</span></span>` : ""}
+          ${c.harness ? `<span>Harness: <span class="${CONFLICT_MONO_CLASS}">${escapeHtml(c.harness)}</span></span>` : ""}
         </div>
       </article>`;
     })
@@ -880,8 +887,8 @@ export function renderConflictsHtml(
         <h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">Normalized Conflicts</h1>
       </div>
       <div class="flex items-center space-x-2 text-xs font-mono">
-        <a href="${escapeHtml(page.jsonPath)}" class="px-2 py-1 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700">.json</a>
-        <a href="${escapeHtml(page.markdownPath)}" class="px-2 py-1 bg-slate-100 dark:bg-slate-800 rounded hover:bg-slate-200 dark:hover:bg-slate-700">.md</a>
+        <a href="${escapeHtml(page.jsonPath)}" class="${CONFLICT_PILL_CLASS}">.json</a>
+        <a href="${escapeHtml(page.markdownPath)}" class="${CONFLICT_PILL_CLASS}">.md</a>
       </div>
     </div>
   </header>

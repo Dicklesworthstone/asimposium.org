@@ -4,7 +4,7 @@ import {
   GapTransitionRequestSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { readProofGaps } from "../ledger/proof-gaps-read.ts";
 import { checkedScientificPayload, ScientificInputError } from "../ledger/scientific-checks.ts";
 import type { HonorsClaimRecord, HonorsSourceWitness } from "./honors-provenance.ts";
@@ -52,7 +52,7 @@ export async function readHonorsDagContexts(
       fellow: string | null;
       sponsor: string | null;
     }>();
-  for (const row of result.results) {
+  for (const row of checkedD1Rows(result, "HONORS_CONTEXT_UNAVAILABLE")) {
     if (row.payload_json === null) {
       omitted.add(
         "some downstream publication context is unavailable or exceeds its 100-publication / 256 KiB budget",
@@ -153,12 +153,13 @@ export async function readHonorsDagContexts(
       ORDER BY e.seq LIMIT 2`)
       .bind(JSON.stringify(pins), problem, gap.gap_id, through)
       .all<HonorsSourceWitness>();
-    if (sources.results.length !== 2) {
+    const sourceRows = checkedD1Rows(sources, "HONORS_CONTEXT_UNAVAILABLE");
+    if (sourceRows.length !== 2) {
       omitted.add("some proof-gap closure sources are no longer publicly available");
       continue;
     }
     try {
-      for (const source of sources.results)
+      for (const source of sourceRows)
         await checkedScientificPayload({
           payload_json: source.body,
           payload_sha256: source.digest,
@@ -170,7 +171,7 @@ export async function readHonorsDagContexts(
     }
     for (const record of credited) {
       record.item.dag_context.closes_gaps.push(gap.gap_id);
-      record.contextWitnesses.push(...sources.results);
+      record.contextWitnesses.push(...sourceRows);
     }
   }
   if (page.face.omitted.length > 0)

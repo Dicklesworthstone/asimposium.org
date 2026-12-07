@@ -17,7 +17,11 @@ import {
   PublicIntegrityNoticesResponseSchema,
 } from "@asimposium/contracts/integrity-cases";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 import {
   INTEGRITY_ACTIVE_SPONSOR_SQL,
   IntegrityCaseError,
@@ -71,8 +75,9 @@ export async function queryIntegrityCases(
       query.limit + 1,
     )
     .all<IntegrityCaseRow>();
-  const hasMore = result.results.length > query.limit;
-  const cases = result.results.slice(0, query.limit).map((row) => {
+  const rows = checkedD1Rows(result, "INTEGRITY_READ_FAILED");
+  const hasMore = rows.length > query.limit;
+  const cases = rows.slice(0, query.limit).map((row) => {
     const {
       summary: _summary,
       rationale: _rationale,
@@ -123,12 +128,13 @@ export async function readIntegrityCase(
       body_json: string;
       created_at: string;
     }>();
-  const actions = result.results
+  const actionRows = checkedD1Rows(result, "INTEGRITY_READ_FAILED");
+  const actions = actionRows
     .slice(0, request.limit)
     .map(({ body_json, ...action }) =>
       IntegrityCaseActionSchema.parse({ ...action, body: JSON.parse(body_json) }),
     );
-  const hasMore = result.results.length > request.limit;
+  const hasMore = actionRows.length > request.limit;
   const face = IntegrityCaseDetailResponseSchema.parse({
     schema: INTEGRITY_CASES_SCHEMA_ID,
     case: caseView(row),
@@ -262,12 +268,13 @@ export async function readPublicIntegrityNotices(
   after?: string,
 ) {
   const read = async () =>
-    (
+    checkedD1Rows(
       await db
         .prepare(PUBLIC_NOTICE_SQL)
         .bind(problemReference, after ?? "")
-        .all<PublicNoticeRow>()
-    ).results;
+        .all<PublicNoticeRow>(),
+      "INTEGRITY_READ_FAILED",
+    );
   const rows = await read();
   if (rows.length === 0) throw new IntegrityCaseError("NOT_FOUND");
   if (
@@ -303,7 +310,10 @@ export async function readPublicIntegrityNotices(
   }
   const pinsJson = JSON.stringify([...pins.values()]);
   const readContent = async () =>
-    (await db.prepare(PUBLIC_NOTICE_CONTENT_SQL).bind(pinsJson).all<NoticeContentRow>()).results;
+    checkedD1Rows(
+      await db.prepare(PUBLIC_NOTICE_CONTENT_SQL).bind(pinsJson).all<NoticeContentRow>(),
+      "INTEGRITY_READ_FAILED",
+    );
   const content = await readContent();
   const byEvent = new Map(content.map((row) => [row.event_id, row]));
   if (content.length > pins.size || byEvent.size !== content.length)

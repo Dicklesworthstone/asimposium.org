@@ -1,7 +1,7 @@
 import type { ReviewQueueQuery } from "@asimposium/contracts/review-queue";
 import { parseReviewQueueAfter, REVIEW_QUEUE_PAGE_SIZE } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
-import { hiddenByContentControlSql } from "../krater/public-content";
+import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content";
 import type { ReviewAdmission } from "./review-queue-read";
 import {
   REVIEW_QUEUE_AREA_DISCOVERY_SQL,
@@ -77,7 +77,7 @@ export async function readReviewAdmissions(
   let rows: unknown;
   const excludeOffScope = reviewQueueExcludesOffScope(query, snapshot);
   if (snapshot === undefined) {
-    rows = (
+    rows = checkedD1Rows(
       await db
         .prepare(
           query.area !== undefined
@@ -87,8 +87,9 @@ export async function readReviewAdmissions(
               : REVIEW_QUEUE_PROBLEM_DISCOVERY_SQL,
         )
         .bind(...(query.area === undefined ? bindings : [query.area, ...bindings]))
-        .all<ReviewAdmission>()
-    ).results;
+        .all<ReviewAdmission>(),
+      "REVIEW_QUEUE_READ_FAILED",
+    );
   } else {
     // Capture current privacy and publication boundaries with the admissions.
     // A missing, hidden or future cut is unavailable, not an empty queue.

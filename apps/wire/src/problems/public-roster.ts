@@ -7,7 +7,11 @@ import {
 } from "@asimposium/contracts";
 import { PublicEventEnvelopeSchema } from "@asimposium/contracts/event-tail";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 import { isObjectLevelEvent } from "../mega-commands/materiality.ts";
 
 const EVENT_SCAN_LIMIT = 64;
@@ -145,9 +149,10 @@ export async function readPublicProblemRoster(
   cursor: number,
 ): Promise<PublicProblemRosterSnapshot | null> {
   try {
-    const rows = (
-      await db.prepare(PUBLIC_PROBLEM_ROSTER_SQL).bind(problemId, cursor).all<RosterRow>()
-    ).results;
+    const rows = checkedD1Rows(
+      await db.prepare(PUBLIC_PROBLEM_ROSTER_SQL).bind(problemId, cursor).all<RosterRow>(),
+      "Problem roster read failed",
+    );
     if (rows.length === 0) return null;
     if (
       rows.length > PUBLIC_PROBLEM_ROSTER_LIMIT + 1 ||

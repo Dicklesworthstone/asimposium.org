@@ -20,7 +20,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { canonicalJson, sha256Hex } from "../krater/krater.ts";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { findScientificClaim, ScientificInputError } from "../ledger/scientific-checks.ts";
 import { scanFieldsForCredentials } from "../screening/credential-scan.ts";
 
@@ -376,7 +376,7 @@ export async function listExternalExpertReviews(
     )
     .bind(problemId)
     .all<ExternalReviewRow>();
-  return rows.results.map(rowToRecord);
+  return checkedD1Rows(rows, "External expert review read failed").map(rowToRecord);
 }
 
 /** Verify a stored operator-audited external expert review record against the

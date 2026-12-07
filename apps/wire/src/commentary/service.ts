@@ -19,7 +19,7 @@ import {
   KraterLedgerPreconditionError,
   writeLedgerEvent,
 } from "../krater/krater.ts";
-import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { getScreeningCase, screeningCaseFor, sponsorCaseActorId } from "../moderation/store.ts";
 import {
   scanFieldsForCredentials,
@@ -881,7 +881,7 @@ export class CommentaryService {
       const scopeBefore = await this.publicProblemScope(problemId);
       if (!scopeBefore) return null;
       const rows = await rowsStmt.all<CommentaryRow>();
-      items = rows.results ?? [];
+      items = checkedD1Rows(rows, "Commentary read failed");
       const scopeAfter = await this.publicProblemScope(problemId);
       if (!scopeAfter) return null;
       unlisted = scopeBefore.unlisted || scopeAfter.unlisted;

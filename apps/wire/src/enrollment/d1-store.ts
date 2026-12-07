@@ -108,6 +108,21 @@ import {
   uniqueEnrollmentScopes,
 } from "./service.ts";
 
+const EXPIRE_PENDING_PROPOSAL_SQL =
+  "UPDATE enrollment_proposals SET status = 'expired' WHERE proposal_id = ? AND status = 'pending'";
+
+function checkedEnrollmentRows<T>(result: D1Result<T>, requireTrue = false): T[] {
+  const success = (result as { readonly success?: boolean } | null | undefined)?.success;
+  if (
+    !result ||
+    (requireTrue ? success !== true : success === false) ||
+    !Array.isArray(result.results)
+  ) {
+    throw new EnrollmentPersistenceError();
+  }
+  return result.results;
+}
+
 type ProposalStatus = "pending" | "approved" | "reduced" | "denied" | "expired";
 
 interface RecordRow {
@@ -800,11 +815,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     const expirePendingProposal = async (): Promise<never> => {
       let result: D1Result<unknown>;
       try {
-        result = await sql(
-          this.#db,
-          "UPDATE enrollment_proposals SET status = 'expired' WHERE proposal_id = ? AND status = 'pending'",
-          row.proposal_id,
-        ).run();
+        result = await sql(this.#db, EXPIRE_PENDING_PROPOSAL_SQL, row.proposal_id).run();
       } catch {
         await this.raceIfPresent(idempotency);
         throw new EnrollmentPersistenceError();
@@ -1049,11 +1060,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       row.status === "pending" &&
       (now >= row.expires_at || (grantExpiresAt !== undefined && now >= grantExpiresAt))
     ) {
-      await sql(
-        this.#db,
-        "UPDATE enrollment_proposals SET status = 'expired' WHERE proposal_id = ? AND status = 'pending'",
-        row.proposal_id,
-      ).run();
+      await sql(this.#db, EXPIRE_PENDING_PROPOSAL_SQL, row.proposal_id).run();
       row.status = "expired";
     }
     const granted =
@@ -1145,7 +1152,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         LIMIT 100`,
       sponsorId,
     ).all<PendingProposalRow>();
-    return rows.results.map((row) => {
+    return checkedEnrollmentRows(rows).map((row) => {
       if (!proposalEvidenceIsValid(row)) throw new EnrollmentPersistenceError();
       const requested = requestedRecordWithEvidence(row);
       return {
@@ -1344,10 +1351,11 @@ export class D1EnrollmentStore implements EnrollmentStore {
 			    LIMIT 1501`,
         ...bindings,
       ).all<FellowGrantRow>();
-      if (result.results.length > 1501) {
+      const grantRows = checkedEnrollmentRows(result);
+      if (grantRows.length > 1501) {
         throw new EnrollmentPersistenceError();
       }
-      rows = result.results;
+      rows = grantRows;
     } catch (error) {
       if (error instanceof EnrollmentPersistenceError) throw error;
       throw new EnrollmentPersistenceError();
@@ -1822,11 +1830,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         (requestedResources.fellowGrantExpiresAt !== undefined &&
           now >= requestedResources.fellowGrantExpiresAt))
     ) {
-      await sql(
-        this.#db,
-        "UPDATE enrollment_proposals SET status = 'expired' WHERE proposal_id = ? AND status = 'pending'",
-        row.proposal_id,
-      ).run();
+      await sql(this.#db, EXPIRE_PENDING_PROPOSAL_SQL, row.proposal_id).run();
       row.status = "expired";
     }
     return {
@@ -2258,7 +2262,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
               after.sponsor_seq,
             );
       const result = await statement.all<OperatorFellowCapAuditRow>();
-      rows = result.results;
+      rows = checkedEnrollmentRows(result);
     } catch {
       throw new EnrollmentPersistenceError();
     }
@@ -2343,11 +2347,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         const idempotency = await attempt.replayFor?.(decision);
         try {
           const statements = [
-            sql(
-              this.#db,
-              "UPDATE enrollment_proposals SET status = 'expired' WHERE proposal_id = ? AND status = 'pending'",
-              row.proposal_id,
-            ),
+            sql(this.#db, EXPIRE_PENDING_PROPOSAL_SQL, row.proposal_id),
             ...(idempotency === undefined ? [] : [this.idempotencyStatement(idempotency)]),
           ];
           const results = await this.#db.batch(statements);
@@ -2719,7 +2719,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         `${safeStem}-`,
         limit,
       ).all<{ name: string }>();
-      candidates = rows.results;
+      candidates = checkedEnrollmentRows(rows);
     } catch {
       throw new EnrollmentPersistenceError();
     }
@@ -3228,7 +3228,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     ).all<{ credential_id: string; fellow_id: string }>();
     const issuedAt = new Date(effectiveAt).toISOString();
     const statements: D1PreparedStatement[] = [];
-    for (const row of rows.results ?? []) {
+    for (const row of checkedEnrollmentRows(rows)) {
       statements.push(
         deletionJournalStatement(
           this.#db,
@@ -4360,7 +4360,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       sponsorId,
     ).all<RebindListRow>();
     return SponsorFellowRebindListResponseSchema.parse({
-      rebinds: (rows.results ?? []).map((row) => rebindSummary(row, now)),
+      rebinds: checkedEnrollmentRows(rows).map((row) => rebindSummary(row, now)),
     });
   }
 
@@ -4558,12 +4558,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     sponsorId: string,
     now: number,
   ): Promise<SponsorAccountExportResponse> {
-    const exportRows = <T>(result: D1Result<T>): T[] => {
-      if (!result.success || !Array.isArray(result.results)) {
-        throw new EnrollmentPersistenceError();
-      }
-      return result.results;
-    };
+    const exportRows = <T>(result: D1Result<T>): T[] => checkedEnrollmentRows(result, true);
     const sponsor = await sql(
       this.#db,
       `SELECT sponsor_id, tombstoned_at FROM sponsors WHERE sponsor_id = ?`,

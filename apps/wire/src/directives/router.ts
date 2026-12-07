@@ -9,7 +9,7 @@ import {
 import { Hono } from "hono";
 import type { Env } from "../env.ts";
 import { problem } from "../http/envelope.ts";
-import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
 
 const MAX_IDEMPOTENCY_KEY = 160;
 
@@ -361,7 +361,7 @@ export function createDirectiveRouter(options: DirectiveRouterOptions): Hono<{ B
       c.json(
         SponsorDirectiveListResponseSchema.parse({
           schema: DIRECTIVES_SCHEMA_ID,
-          directives: result.results.map(receipt),
+          directives: checkedD1Rows(result, "Sponsor directive read failed").map(receipt),
         }),
       ),
     );

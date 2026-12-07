@@ -12,6 +12,7 @@
 
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import { screeningCaseReleasedSql } from "./screening-release.ts";
 import { mintModerationId } from "./store";
 
@@ -299,7 +300,7 @@ export async function sponsorPostures(
       engaged_since: string | null;
       recent_since: string | null;
     }>();
-  return (fellows.results ?? []).map((fellow) => {
+  return checkedD1Rows(fellows, "SCREENING_POSTURE_UNAVAILABLE").map((fellow) => {
     if (
       (fellow.engaged_since !== null && typeof fellow.engaged_since !== "string") ||
       (fellow.recent_since !== null && typeof fellow.recent_since !== "string")
