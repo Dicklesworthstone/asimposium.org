@@ -1,3 +1,4 @@
+-- asimposium:allow-destructive
 -- claim_deps is an append-only historical index, not a current dependency
 -- graph. A revision may remove B -> A and a later revision may then use
 -- A -> B@new without either immutable publication containing a cycle.

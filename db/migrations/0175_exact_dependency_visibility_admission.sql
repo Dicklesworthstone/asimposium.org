@@ -1,3 +1,4 @@
+-- asimposium:allow-destructive
 -- Current visibility of every exact pinned publication is a settlement
 -- precondition, including transitive premises. Match eventContentHiddenSql:
 -- a claim-wide restore cannot undo an independently hidden version or event.
