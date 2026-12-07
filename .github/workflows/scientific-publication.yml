@@ -319,7 +319,7 @@ jobs:
       - name: Claim dependency badges and share-card regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         working-directory: apps/web
-        run: bun test /dev/null --timeout=120000 test/unit/claim-page-view.test.ts test/unit/claim-dependency-view.test.ts test/unit/claim-machine-checked.test.ts test/unit/share-card.test.ts
+        run: bun test /dev/null --timeout=120000 test/unit/claim-page-view.test.ts test/unit/claim-dependency-view.test.ts test/unit/claim-proof-obligations.test.tsx test/unit/claim-machine-checked.test.ts test/unit/share-card.test.ts
       - name: Exact statement and claim review handoff regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         working-directory: apps/web

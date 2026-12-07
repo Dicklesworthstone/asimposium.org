@@ -143,7 +143,12 @@ async function mounted() {
     reviewer,
     201,
   );
-  await call(`/v1/sessions/${previous.session_id}/close`, { handback: HANDBACK_PRIVATE });
+  await call(
+    `/v1/sessions/${previous.session_id}/close`,
+    { handback: HANDBACK_PRIVATE },
+    reviewer,
+    201,
+  );
   const receipt = ReviewRequestReceiptSchema.parse(
     await (
       await call(
