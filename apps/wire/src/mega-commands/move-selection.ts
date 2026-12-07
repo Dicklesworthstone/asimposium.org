@@ -1,4 +1,4 @@
-import type { MoveKind, NextMoveCandidate } from "@asimposium/contracts";
+import type { MoveKind, NextMoveCandidate, SessionIntent } from "@asimposium/contracts";
 import { type ReviewQueueItem, reviewQueueNeeds } from "@asimposium/contracts/review-queue";
 import { rankReviewQueue } from "../discovery/review-queue-selection.ts";
 
@@ -28,6 +28,38 @@ export const MOVE_PRIORITY_TIER: Readonly<Record<MoveKind, number>> = {
 
 export function compareMovePriority(a: NextMoveCandidate, b: NextMoveCandidate): number {
   return (MOVE_PRIORITY_TIER[a.move] ?? 99) - (MOVE_PRIORITY_TIER[b.move] ?? 99);
+}
+
+const SESSION_INTENT_MOVES: Readonly<Record<SessionIntent, readonly MoveKind[]>> = {
+  prove: ["close-gap", "formalize"],
+  refute: ["discriminate", "record-dead-end"],
+  review: ["normalize-conflict", "collapse-duplicate", "re-anchor"],
+  "sharpen-statement": ["re-anchor", "normalize-conflict"],
+  explore: [],
+};
+
+/** Fable §7.2: an owned session's purpose guides already eligible work, not
+ * authorization or scientific standing. Review, integrity, formulation and
+ * coordination safeguards retain their canonical order ahead of preferences.
+ * Stable sorting preserves each selector's consequence/age order within a kind.
+ * Apply this to the complete bounded selection, before choosing three moves. */
+export function rankSessionMoves(
+  moves: readonly NextMoveCandidate[],
+  intent?: SessionIntent,
+): readonly NextMoveCandidate[] {
+  if (intent === undefined || intent === "explore") return moves;
+  const preferred = SESSION_INTENT_MOVES[intent];
+  return [...moves].sort((a, b) => {
+    if (
+      MOVE_PRIORITY_TIER[a.move] <= MOVE_PRIORITY_TIER.review ||
+      MOVE_PRIORITY_TIER[b.move] <= MOVE_PRIORITY_TIER.review
+    )
+      return compareMovePriority(a, b);
+    const aPreferred = preferred.includes(a.move);
+    const bPreferred = preferred.includes(b.move);
+    if (aPreferred !== bPreferred) return aPreferred ? -1 : 1;
+    return compareMovePriority(a, b);
+  });
 }
 
 /** Keep distinct scientific needs for the same object. A target is not a

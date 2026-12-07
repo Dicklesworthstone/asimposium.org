@@ -5,6 +5,7 @@ import {
   type NextMoveCandidate,
   type ProblemAdmissionMode,
   type ProblemRole,
+  type SessionIntent,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { loadReviewQueue } from "../discovery/review-queue-service.ts";
@@ -45,6 +46,8 @@ export interface ProblemMovesRequest {
   readonly capturedCursor?: number;
   /** Server-observed public-write quota, never client-supplied authority. */
   readonly publicWritesLimited?: boolean;
+  /** Purpose from an authenticated owned session, never a public-query override. */
+  readonly sessionIntent?: SessionIntent;
 }
 
 export interface TriageMovesRequest {

@@ -90,6 +90,7 @@ import {
   SessionDirectoryQuerySchema,
   SessionHeartbeatRequestSchema,
   SessionHeartbeatResponseSchema,
+  SessionIntentSchema,
   SessionOpenRequestSchema,
   type SessionOpenResponse,
   SessionOpenResponseSchema,
@@ -4090,6 +4091,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const db = c.env.DB;
     const session = await packSessionOf(db, c.req.param("id"), auth.binding.fellowId);
     if (session instanceof Response) return session;
+    // Intent is a hint from the owned session, never a query-supplied grant.
+    // Older rows without a recognized hint keep the canonical selection.
+    const sessionIntent = SessionIntentSchema.safeParse(session.intent);
     let provenance: ReturnType<typeof readSessionProvenance>;
     try {
       provenance = readSessionProvenance(session.provenance_json);
@@ -5447,6 +5451,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             db,
             problemId: session.problem_id,
             sessionId: session.session_id,
+            sessionIntent: sessionIntent.success ? sessionIntent.data : undefined,
             credential: auth.binding,
             role: membership,
             cursor,

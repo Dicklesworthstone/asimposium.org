@@ -34,6 +34,7 @@ import { filterMovesByPermissions } from "./move-permissions.ts";
 import {
   compareMovePriority,
   MOVE_PRIORITY_TIER,
+  rankSessionMoves,
   selectTriageMove,
   uniqueMoves,
 } from "./move-selection.ts";
@@ -770,7 +771,9 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
         request.capturedCursor,
       );
 
-      const permittedMoves = result.moves;
+      // Intent is a private session hint. Rank all already-authorized needs
+      // before truncation; public next/triage keep their canonical ordering.
+      const permittedMoves = rankSessionMoves(result.moves, request.sessionIntent);
       const primaryMove = permittedMoves[0] ?? null;
       const alternatives = permittedMoves.slice(1, 3);
       const latencyMs = Date.now() - startTime;
@@ -805,7 +808,11 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
         alternatives,
         degraded: result.degraded,
         ...(result.degraded ? { degradedReason: "MOVES_PARTIAL" } : {}),
-        selectionBoundary: `${LIVE_MOVES_BOUNDARY}${result.continuation ? ` Continue discovery: ${result.continuation}` : ""}`,
+        selectionBoundary: `${LIVE_MOVES_BOUNDARY}${
+          request.sessionIntent === undefined || request.sessionIntent === "explore"
+            ? ""
+            : ` Session intent ${request.sessionIntent} prefers relevant eligible work after review, integrity, formulation and coordination safeguards; it grants no authority.`
+        }${result.continuation ? ` Continue discovery: ${result.continuation}` : ""}`,
         ...(result.cursor === undefined ? {} : { capturedCursor: result.cursor }),
         viewerRole: result.role,
         effectivePermissions: result.effectivePermissions,

@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import {
   getMoveTemplate,
   type HelloAssignment,
+  type MoveKind,
   type MoveTemplate,
   type NextMoveCandidate,
+  type SessionIntent,
   WorkshopPushRequestSchema,
 } from "@asimposium/contracts";
 import type { ReviewQueueItem, ReviewQueueResponse } from "@asimposium/contracts/review-queue";
@@ -179,6 +181,195 @@ function next(db: D1Database, binding = credential, problemId = "P-DEMO") {
 function assignment(problem_id: string): HelloAssignment {
   return { problem_id, role: "contributor" } as HelloAssignment;
 }
+
+function intentCandidate(move: MoveKind): NextMoveCandidate {
+  return {
+    move,
+    why: "A bounded scientific selector identified this exact need.",
+    refs: ["P-DEMO", move === "close-gap" ? "G-1" : "C-1@1"],
+    contract: {
+      ...getMoveTemplate(move),
+      preparation: {
+        problem_id: "P-DEMO",
+        captured_cursor: 10,
+        ...(move === "back-to-the-object" ? { focus_move: "review" } : {}),
+      },
+    },
+  };
+}
+
+test("proving intent surfaces a later formalization need before truncation while review and public discovery retain priority", async () => {
+  const f = fixture();
+  try {
+    const formal = intentCandidate("formalize");
+    const original = structuredClone(formal);
+    const provider = new LedgerMovesProvider({
+      ...f.dependencies,
+      gaps: { load: async () => ({ move: intentCandidate("close-gap"), degraded: false }) },
+      conflicts: {
+        load: async () => ({ move: intentCandidate("normalize-conflict"), degraded: false }),
+      },
+      formalize: { load: async () => ({ move: formal, degraded: false }) },
+    });
+    const ordinary = await provider.nextMoves(next(f.db));
+    assert.deepEqual(
+      [ordinary.primaryMove, ...ordinary.alternatives].map((move) => move?.move),
+      ["review", "close-gap", "normalize-conflict"],
+    );
+    const proving = await provider.nextMoves({ ...next(f.db), sessionIntent: "prove" });
+    assert.deepEqual(
+      [proving.primaryMove, ...proving.alternatives].map((move) => move?.move),
+      ["review", "close-gap", "formalize"],
+    );
+    assert.equal(proving.alternatives[1], formal, "the actual pinned contract survives selection");
+    assert.deepEqual(formal, original, "intent never rewrites scientific content or source pins");
+    assert.match(proving.selectionBoundary ?? "", /Session intent prove.*grants no authority/);
+    assert.deepEqual(
+      await provider.nextMoves({ ...next(f.db), sessionIntent: "explore" }),
+      ordinary,
+    );
+    assert.deepEqual(await provider.nextMoves(next(f.db)), ordinary);
+    assert.deepEqual(
+      (
+        await provider.triageMove({
+          db: f.db,
+          credential,
+          fellowId: credential.fellowId,
+          assignments: [assignment("P-DEMO")],
+        })
+      ).move,
+      ordinary.primaryMove,
+    );
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("refutation intent prefers real investigations but grants and quota still exclude unavailable public work", async () => {
+  const f = fixture();
+  try {
+    const provider = new LedgerMovesProvider({
+      ...f.dependencies,
+      authorize: authorizeFellowWrite,
+      loadQueue: async () => page("P-DEMO", []),
+      gaps: { load: async () => ({ move: intentCandidate("close-gap"), degraded: false }) },
+      conflicts: {
+        load: async () => ({ move: intentCandidate("normalize-conflict"), degraded: false }),
+      },
+      discriminate: {
+        load: async () => ({ move: intentCandidate("discriminate"), degraded: false }),
+      },
+      formalize: { load: async () => ({ move: intentCandidate("formalize"), degraded: false }) },
+      deadEnds: {
+        load: async () => ({ move: intentCandidate("record-dead-end"), degraded: false }),
+      },
+    });
+    const refuting = await provider.nextMoves({ ...next(f.db), sessionIntent: "refute" });
+    assert.deepEqual(
+      [refuting.primaryMove, ...refuting.alternatives].map((move) => move?.move),
+      ["discriminate", "record-dead-end", "close-gap"],
+    );
+    for (const request of [
+      { ...next(f.db), publicWritesLimited: true },
+      next(f.db, { ...credential, grantedScopes: ["review"] }),
+    ]) {
+      const limited = await provider.nextMoves({ ...request, sessionIntent: "refute" });
+      assert.equal(limited.degraded, false);
+      assert.equal(limited.primaryMove?.move, "discriminate");
+      assert.deepEqual(limited.alternatives, []);
+      assert.ok(limited.primaryMove);
+      assert.equal(
+        (limited.primaryMove.contract.request as { path: string }).path,
+        "/v1/sessions/{id}/workshop",
+      );
+    }
+    const denied = await provider.nextMoves({
+      ...next(f.db, { ...credential, fellowStatus: "paused" }),
+      sessionIntent: "prove",
+      effectivePermissions: { session_open: true, promote: true, evidence: true },
+    });
+    assert.equal(denied.primaryMove, null);
+    assert.deepEqual(denied.alternatives, []);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("review and sharpening intents prefer existing alignment work without inventing missing needs", async () => {
+  const f = fixture();
+  try {
+    const provider = new LedgerMovesProvider({
+      ...f.dependencies,
+      loadQueue: async () => page("P-DEMO", []),
+      gaps: { load: async () => ({ move: intentCandidate("close-gap"), degraded: false }) },
+      conflicts: {
+        load: async () => ({ move: intentCandidate("normalize-conflict"), degraded: false }),
+      },
+      duplicates: {
+        load: async () => ({ move: intentCandidate("collapse-duplicate"), degraded: false }),
+      },
+      reanchor: { load: async () => ({ move: intentCandidate("re-anchor"), degraded: false }) },
+    });
+    for (const [sessionIntent, expected] of [
+      ["review", ["normalize-conflict", "collapse-duplicate", "re-anchor"]],
+      ["sharpen-statement", ["normalize-conflict", "re-anchor", "close-gap"]],
+    ] as const) {
+      const result = await provider.nextMoves({ ...next(f.db), sessionIntent });
+      assert.deepEqual(
+        [result.primaryMove, ...result.alternatives].map((move) => move?.move),
+        expected,
+      );
+      assert.equal(result.degraded, false);
+    }
+    const empty = await new LedgerMovesProvider({
+      ...f.dependencies,
+      loadQueue: async () => page("P-DEMO", []),
+    }).nextMoves({ ...next(f.db), sessionIntent: "prove" });
+    assert.equal(empty.primaryMove, null);
+    assert.deepEqual(empty.alternatives, []);
+    assert.equal(empty.degraded, false);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("every session purpose preserves ceremony, idle, formulation, refutation and review safeguards", async () => {
+  const f = fixture();
+  try {
+    const guards: readonly MoveKind[] = [
+      "back-to-the-object",
+      "idle-close",
+      "sharpen-statement",
+      "add-refuter-from-friction",
+      "kill-or-stand",
+      "add-refuter",
+      "review",
+    ];
+    const intents: readonly SessionIntent[] = ["prove", "refute", "review", "sharpen-statement"];
+    for (const guard of guards) {
+      const provider = new LedgerMovesProvider({
+        ...f.dependencies,
+        loadQueue: async () => page("P-DEMO", []),
+        // This explicit selector seam isolates ranking from trigger detection.
+        backToObject: { load: async () => ({ move: intentCandidate(guard), degraded: false }) },
+        formalize: { load: async () => ({ move: intentCandidate("formalize"), degraded: false }) },
+        discriminate: {
+          load: async () => ({ move: intentCandidate("discriminate"), degraded: false }),
+        },
+        conflicts: {
+          load: async () => ({ move: intentCandidate("normalize-conflict"), degraded: false }),
+        },
+      });
+      for (const sessionIntent of intents) {
+        const result = await provider.nextMoves({ ...next(f.db), sessionIntent });
+        assert.equal(result.primaryMove?.move, guard, `${sessionIntent} cannot displace ${guard}`);
+        assert.equal(result.degraded, false);
+      }
+    }
+  } finally {
+    f.sqlite.close();
+  }
+});
 
 test("production orchestration returns live work and central-policy permission hints", async () => {
   const problemId = "P-LIVE-MOVE-HASH";

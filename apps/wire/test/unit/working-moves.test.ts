@@ -113,6 +113,21 @@ test("working pack carries one canonical primary and two alternatives as one ind
   assert.equal(f.calls[0]?.fellowId, input.credential.fellowId);
 });
 
+test("the owned session intent reaches canonical discovery without creating evidence authority", async () => {
+  const f = fixture({
+    primaryMove: move("formalize"),
+    alternatives: [move("discriminate")],
+    effectivePermissions: { ...permissions, evidence: false },
+  });
+  const section = await readWorkingMovesPack({ ...input, sessionIntent: "prove" }, f.provider);
+  assert.equal(f.calls[0]?.sessionIntent, "prove");
+  assert.equal(f.calls[0]?.capturedCursor, input.cursor);
+  assert.equal(f.calls[0]?.credential, input.credential);
+  assert.equal(section.primaryMove?.move, "discriminate");
+  assert.deepEqual(section.alternatives, []);
+  assert.equal(section.omitted[0]?.reason, "moves_permission_filtered");
+});
+
 test("a first-claim pack carries complete requests for its session with substantially fewer bytes", async () => {
   const canonical = firstClaimMove("P-DEMO", 50, 2, getMoveTemplate("state-claim"));
   assert.ok(canonical);

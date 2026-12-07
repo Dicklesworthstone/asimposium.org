@@ -3,6 +3,7 @@ import {
   type NextMoveCandidate,
   NextMoveCandidateSchema,
   type ProblemRole,
+  type SessionIntent,
 } from "@asimposium/contracts";
 import { neutralizeUntrustedBody, type PackCandidate } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -25,6 +26,8 @@ export interface WorkingMovesPackInput {
   readonly cursor: number;
   readonly effectivePermissions: Record<string, boolean>;
   readonly promotionLimited?: boolean;
+  /** Read from the owned session; a preference never creates write authority. */
+  readonly sessionIntent?: SessionIntent;
 }
 
 export interface WorkingMovesPackSection {
@@ -164,6 +167,7 @@ export async function readWorkingMovesPack(
       effectivePermissions: input.effectivePermissions,
       capturedCursor: input.cursor,
       publicWritesLimited: input.promotionLimited,
+      sessionIntent: input.sessionIntent,
     });
     if (
       result.alternatives.length > 2 ||
