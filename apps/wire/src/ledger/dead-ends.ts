@@ -18,6 +18,7 @@ import { claimContentDigest } from "../krater/claim-version";
 import type { KraterAtomicSettlement } from "../krater/krater";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { SESSIONS_SCHEMA_URL } from "../sessions/refusal-schema.ts";
 import { normalizeClaimStatement, sha256Hex } from "../split/policy";
 import { reviewCarriesWeight } from "./review-weight.ts";
 import { scientificContentGuards } from "./scientific-checks";
@@ -161,7 +162,7 @@ export async function validateDeadEndPreconditions(
         "Provide a substantive description of what was examined, why it failed, and a concrete retry predicate.",
       rule: "P6",
       extensions: {
-        schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+        schema: SESSIONS_SCHEMA_URL,
         example: {
           approach: "Exhaustive search of 2-adic valuations across modular branching classes.",
           why_it_fails: "Valuation accumulation diverges exponentially along odd multipliers.",
@@ -203,7 +204,7 @@ export async function validateDeadEndPreconditions(
           "Check existing dead ends before recording, or specify supersedes_dead_end_id if updating an earlier entry.",
         rule: "P11",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URL,
           example: {
             approach: "A distinct approach examining different classes or regimes.",
             why_it_fails: "The distinct failure mode or obstruction.",
@@ -240,7 +241,7 @@ export async function validateDeadEndPreconditions(
         fixHint: "Check the dead-end ID against GET /p/:id/dead-ends.json.",
         rule: "P6",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URL,
           example: {
             method: "GET",
             path: `/p/${problemId}/dead-ends.json`,
@@ -259,7 +260,7 @@ export async function validateDeadEndPreconditions(
           "Record a new distinct dead end rather than superseding another Fellow's negative knowledge.",
         rule: "P6",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URL,
           example: {
             supersedes_dead_end_id: undefined,
           },
@@ -276,7 +277,7 @@ export async function validateDeadEndPreconditions(
         fixHint: "Supersede the latest version of the dead end instead.",
         rule: "P6",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URL,
           example: {
             supersedes_dead_end_id: prior.superseded_by,
           },
@@ -306,7 +307,7 @@ export async function validateDeadEndPreconditions(
           fixHint: "Reference an existing claim on this problem or use statement-revised.",
           rule: "P10",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URL,
             example: {
               retry_when: { kind: "statement-revised" },
             },
@@ -328,7 +329,7 @@ export async function validateDeadEndPreconditions(
             "Reference an existing proof gap on this problem or omit the retry_when condition.",
           rule: "P10",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URL,
             example: {
               retry_when: undefined,
             },

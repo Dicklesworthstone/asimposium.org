@@ -795,66 +795,64 @@ export async function getRemainingBudget(
   const now = params.now ?? Date.now();
   const windowStart = now - PROMOTION_RATE_LIMIT_WINDOW_MS;
   const sponsorLimit = parseSponsorLimit(params.sponsorLimit);
-  const policy = await readPromotionPolicy(db, params.problemId, now);
-
-  let fellowCount = 0;
-
-  if (params.problemId) {
-    const fellowAttempts = await db
-      .prepare(
-        `SELECT COUNT(*) AS attempt_count
-           FROM public_write_attempt_reservations
-          WHERE fellow_id = ?
-            AND problem_id = ?
-            AND reserved_at > ?`,
-      )
-      .bind(params.fellowId, params.problemId, windowStart)
-      .first<{ attempt_count: number }>();
-
-    fellowCount = fellowAttempts?.attempt_count ?? 0;
-  }
-
-  let sponsorCount = 0;
-  if (sponsorLimit !== null && params.sponsorId) {
-    if (sponsorLimit > 0) {
-      try {
-        const sponsorAttempts = await db
-          .prepare(
-            `SELECT
-               (SELECT COUNT(*) FROM public_write_attempt_reservations
-                 WHERE sponsor_id = ? AND reserved_at > ?) +
-               (SELECT COUNT(*) FROM sponsor_commentary_attempt_reservations
-                 WHERE sponsor_id = ? AND reserved_at > ?) AS attempt_count`,
-          )
-          .bind(params.sponsorId, windowStart, params.sponsorId, windowStart)
-          .first<{ attempt_count: number }>();
-        sponsorCount = sponsorAttempts?.attempt_count ?? 0;
-      } catch (error) {
-        if (!isMissingCommentaryAttemptsTable(error)) throw error;
-        const sponsorAttempts = await db
-          .prepare(
-            `SELECT COUNT(*) AS attempt_count
-               FROM public_write_attempt_reservations
-              WHERE sponsor_id = ?
-                AND reserved_at > ?`,
-          )
-          .bind(params.sponsorId, windowStart)
-          .first<{ attempt_count: number }>();
-        sponsorCount = sponsorAttempts?.attempt_count ?? 0;
-      }
-    }
-  }
+  const [policy, fellowCount, sponsorCount] = await Promise.all([
+    (async () => readPromotionPolicy(db, params.problemId, now))(),
+    params.problemId
+      ? (async () => {
+          const row = await db
+            .prepare(
+              `SELECT COUNT(*) AS attempt_count
+                 FROM public_write_attempt_reservations
+                WHERE fellow_id = ?
+                  AND problem_id = ?
+                  AND reserved_at > ?`,
+            )
+            .bind(params.fellowId, params.problemId, windowStart)
+            .first<{ attempt_count: number }>();
+          return row?.attempt_count ?? 0;
+        })()
+      : Promise.resolve(0),
+    sponsorLimit !== null && params.sponsorId && sponsorLimit > 0
+      ? (async () => {
+          try {
+            const sponsorAttempts = await db
+              .prepare(
+                `SELECT
+                   (SELECT COUNT(*) FROM public_write_attempt_reservations
+                     WHERE sponsor_id = ? AND reserved_at > ?) +
+                   (SELECT COUNT(*) FROM sponsor_commentary_attempt_reservations
+                     WHERE sponsor_id = ? AND reserved_at > ?) AS attempt_count`,
+              )
+              .bind(params.sponsorId, windowStart, params.sponsorId, windowStart)
+              .first<{ attempt_count: number }>();
+            return sponsorAttempts?.attempt_count ?? 0;
+          } catch (error) {
+            if (!isMissingCommentaryAttemptsTable(error)) throw error;
+            const sponsorAttempts = await db
+              .prepare(
+                `SELECT COUNT(*) AS attempt_count
+                   FROM public_write_attempt_reservations
+                  WHERE sponsor_id = ?
+                    AND reserved_at > ?`,
+              )
+              .bind(params.sponsorId, windowStart)
+              .first<{ attempt_count: number }>();
+            return sponsorAttempts?.attempt_count ?? 0;
+          }
+        })()
+      : Promise.resolve(0),
+  ]);
 
   const remaining = Math.max(0, policy.limit - fellowCount);
   const sponsorRemaining = sponsorLimit === null ? null : Math.max(0, sponsorLimit - sponsorCount);
   // Both dimensions must admit the write. A configured zero sponsor limit has
   // no time-based recovery; do not invent an expiry for that operator setting.
-  const retryAfterSeconds =
+  const [fellowRetry, sponsorRetry] =
     sponsorLimit === 0
-      ? undefined
-      : Math.max(
+      ? [0, 0]
+      : await Promise.all([
           remaining === 0
-            ? await quotaRetryDelay(
+            ? quotaRetryDelay(
                 db,
                 { ...params, now },
                 1,
@@ -864,9 +862,10 @@ export async function getRemainingBudget(
               )
             : 0,
           sponsorRemaining === 0 && sponsorLimit !== null
-            ? await quotaRetryDelay(db, { ...params, now }, 1, "sponsor", sponsorLimit)
+            ? quotaRetryDelay(db, { ...params, now }, 1, "sponsor", sponsorLimit)
             : 0,
-        ) || undefined;
+        ]);
+  const retryAfterSeconds = Math.max(fellowRetry, sponsorRetry) || undefined;
 
   return {
     limit: policy.limit,

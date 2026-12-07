@@ -1300,32 +1300,13 @@ export async function buildHelloResponse(input: {
 }): Promise<EnrollmentHelloResponse> {
   const { binding, service, db, sponsorPromotionRateLimit } = input;
 
-  let promotionBudget: RateLimitBudget | undefined;
-  let problemCreationBudget: RateLimitBudget | undefined;
-  let workshopBudget: RateLimitBudget | undefined;
-  if (db !== undefined) {
+  const safeRead = async <T>(run: () => Promise<T>, fallback: T): Promise<T> => {
     try {
-      const sponsorLimit = parseSponsorLimit(sponsorPromotionRateLimit);
-      promotionBudget = await getRemainingBudget(db, {
-        fellowId: binding.fellowId,
-        problemId: binding.grantedResources.problemBinding ?? null,
-        sponsorId: binding.sponsorId,
-        sponsorLimit,
-      });
+      return await run();
     } catch {
-      // Safe reads remain usable even if quota storage is unavailable
+      return fallback;
     }
-    try {
-      problemCreationBudget = await getProblemCreationBudget(db, binding.sponsorId);
-    } catch {
-      // Omitted capacity is unknown; draft and fork admission still fail closed.
-    }
-    try {
-      workshopBudget = await getWorkshopBudget(db, binding.fellowId);
-    } catch {
-      // Absence does not promise capacity: workshop admission fails closed.
-    }
-  }
+  };
 
   let assignments: HelloAssignment[] | undefined;
   const boundProblem = binding.grantedResources.problemBinding;
@@ -1362,108 +1343,175 @@ export async function buildHelloResponse(input: {
     // Protocol document not found or invariant failure
   }
   const currentProtocolDigest = currentProtocol?.digest;
+  const eventBudget = binding.grantedResources.eventBudget;
+  const briefEligible = fellowMayReadAssignedBriefs(binding, Date.now());
+
+  let promotionBudget: RateLimitBudget | undefined;
+  let problemCreationBudget: RateLimitBudget | undefined;
+  let workshopBudget: RateLimitBudget | undefined;
+  let grantHasCapacity = eventBudget === undefined;
+  let briefReadRequired = true;
 
   if (db !== undefined) {
-    try {
-      // 1. Assignments
-      const assignmentRows = await db
-        .prepare(
-          `SELECT pm.problem_id, pm.role, pm.joined_at,
-             p.title, p.status, p.sponsor_id, p.created_by_fellow_id,
-             p.status IN ('active', 'sharpening', 'under-result-review')
-               AND p.admission_mode <> 'archived-read-only' AS active
-           FROM problem_memberships pm
-           LEFT JOIN problems p ON pm.problem_id = p.id
-             AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
-           WHERE pm.fellow_id = ?
-           ORDER BY pm.joined_at, pm.problem_id`,
-        )
-        .bind(binding.fellowId)
-        .all<
-          ProblemAccessRow & {
-            role: "observer" | "contributor" | "steward" | "founding-steward";
-            joined_at: string;
-            title: string | null;
-            active: number | null;
-          }
-        >();
-
-      if (assignmentRows.results) {
-        const visible = assignmentRows.results.filter(visibleToFellow);
-        activeAssignments = visible.filter((r) => r.active === 1).map((r) => r.problem_id);
-        assignments = visible.map((r) => ({
-          problem_id: r.problem_id,
-          role: r.role,
-          joined_at: String(r.joined_at),
-          ...(r.title ? { title: r.title } : {}),
-        }));
-      }
-
-      // 2. Open sessions
-      const sessionRows = await db
-        .prepare(
-          `SELECT s.session_id, s.problem_id, s.opened_at, s.idle_close_at, s.intent,
-             p.status, p.sponsor_id, p.created_by_fellow_id
-           FROM sessions s LEFT JOIN problems p ON p.id = s.problem_id
-             AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
-           WHERE s.fellow_id = ? AND s.closed_at IS NULL
-           ORDER BY s.opened_at, s.session_id`,
-        )
-        .bind(binding.fellowId)
-        .all<
-          ProblemAccessRow & {
-            session_id: string;
-            opened_at: string;
-            idle_close_at: string;
-            intent: "prove" | "refute" | "review" | "sharpen-statement" | "explore" | null;
-          }
-        >();
-
-      if (sessionRows.results) {
-        // Every live slot counts towards admission, even if the credential
-        // no longer has access to that session's problem.
-        const now = Date.now();
-        occupiedSlots = sessionRows.results.filter((r) => Date.parse(r.idle_close_at) > now).length;
-        openSessions = sessionRows.results.filter(visibleToFellow).map((r) => ({
-          session_id: r.session_id,
-          problem_id: r.problem_id,
-          opened_at: String(r.opened_at),
-          idle_close_at: String(r.idle_close_at),
-          ...(r.intent ? { intent: r.intent } : {}),
-        }));
-      }
-
+    // Dispatch every independent pure read in one concurrent D1 wave while
+    // isolating synchronous or async failures per probe to fail-closed defaults.
+    // Inbox feedback is still read at the final response boundary after moves.
+    const [
+      promoRes,
+      creationRes,
+      workshopRes,
+      assignmentRows,
+      sessionRows,
+      closedSessionRow,
+      ackRow,
+      grantCapacityRes,
+      briefRequiredRes,
+    ] = await Promise.all([
+      safeRead(
+        () =>
+          getRemainingBudget(db, {
+            fellowId: binding.fellowId,
+            problemId: boundProblem ?? null,
+            sponsorId: binding.sponsorId,
+            sponsorLimit: parseSponsorLimit(sponsorPromotionRateLimit),
+          }),
+        undefined,
+      ),
+      safeRead(() => getProblemCreationBudget(db, binding.sponsorId), undefined),
+      safeRead(() => getWorkshopBudget(db, binding.fellowId), undefined),
+      safeRead(
+        () =>
+          db
+            .prepare(
+              `SELECT pm.problem_id, pm.role, pm.joined_at,
+                 p.title, p.status, p.sponsor_id, p.created_by_fellow_id,
+                 p.status IN ('active', 'sharpening', 'under-result-review')
+                   AND p.admission_mode <> 'archived-read-only' AS active
+               FROM problem_memberships pm
+               LEFT JOIN problems p ON pm.problem_id = p.id
+                 AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
+               WHERE pm.fellow_id = ?
+               ORDER BY pm.joined_at, pm.problem_id`,
+            )
+            .bind(binding.fellowId)
+            .all<
+              ProblemAccessRow & {
+                role: "observer" | "contributor" | "steward" | "founding-steward";
+                joined_at: string;
+                title: string | null;
+                active: number | null;
+              }
+            >(),
+        undefined,
+      ),
+      safeRead(
+        () =>
+          db
+            .prepare(
+              `SELECT s.session_id, s.problem_id, s.opened_at, s.idle_close_at, s.intent,
+                 p.status, p.sponsor_id, p.created_by_fellow_id
+               FROM sessions s LEFT JOIN problems p ON p.id = s.problem_id
+                 AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
+               WHERE s.fellow_id = ? AND s.closed_at IS NULL
+               ORDER BY s.opened_at, s.session_id`,
+            )
+            .bind(binding.fellowId)
+            .all<
+              ProblemAccessRow & {
+                session_id: string;
+                opened_at: string;
+                idle_close_at: string;
+                intent: "prove" | "refute" | "review" | "sharpen-statement" | "explore" | null;
+              }
+            >(),
+        undefined,
+      ),
       // A closed session no longer appears above, but remains the recovery
       // context for retained work even if this problem cannot admit new work.
-      // The link carries no historical identity or private content; the
-      // directory applies current read authorization to every returned row.
-      hasClosedSessions =
-        (
-          await db
+      safeRead(
+        () =>
+          db
             .prepare(`SELECT 1 AS available FROM sessions
         WHERE fellow_id = ? AND closed_at IS NOT NULL
           AND (? IS NULL OR problem_id = ?) LIMIT 1`)
             .bind(binding.fellowId, boundProblem ?? null, boundProblem ?? null)
-            .first<{ available: number }>()
-        )?.available === 1;
+            .first<{ available: number }>(),
+        null,
+      ),
+      currentProtocolDigest !== undefined
+        ? safeRead(
+            () =>
+              db
+                .prepare(
+                  `SELECT 1 FROM fellow_protocol_acks WHERE fellow_id = ? AND protocol_digest = ?`,
+                )
+                .bind(binding.fellowId, currentProtocolDigest)
+                .first(),
+            undefined,
+          )
+        : Promise.resolve(undefined),
+      // The admission route counts the same credential-attributed events. The
+      // indexed probe can stop at the budget even on a long-lived credential.
+      eventBudget !== undefined && eventBudget > 0
+        ? safeRead(
+            async () =>
+              (
+                await db
+                  .prepare(`SELECT NOT EXISTS (SELECT 1 FROM events WHERE writer_credential_id = ?
+          LIMIT 1 OFFSET ?) AS available`)
+                  .bind(binding.credentialId, eventBudget - 1)
+                  .first<{ available: number }>()
+              )?.available === 1,
+            false,
+          )
+        : Promise.resolve(eventBudget === undefined),
+      briefEligible
+        ? safeRead(() => assignedBriefReadRequired(db, binding), true)
+        : Promise.resolve(true),
+    ]);
 
-      // 3. Protocol ACK. Inbox feedback is read at the final response boundary,
-      // after any awaited move selection, using its current source authority.
-      if (currentProtocolDigest !== undefined) {
-        const ackRow = await db
-          .prepare(`SELECT 1 FROM fellow_protocol_acks WHERE fellow_id = ? AND protocol_digest = ?`)
-          .bind(binding.fellowId, currentProtocolDigest)
-          .first();
+    promotionBudget = promoRes;
+    problemCreationBudget = creationRes;
+    workshopBudget = workshopRes;
+    grantHasCapacity = grantCapacityRes;
+    briefReadRequired = briefRequiredRes;
 
-        if (ackRow !== null) {
-          protocolAcknowledged = true;
-        } else {
-          protocolAcknowledged = false;
-          protocolDigest = currentProtocolDigest;
-        }
+    if (assignmentRows?.results) {
+      const visible = assignmentRows.results.filter(visibleToFellow);
+      activeAssignments = visible.filter((r) => r.active === 1).map((r) => r.problem_id);
+      assignments = visible.map((r) => ({
+        problem_id: r.problem_id,
+        role: r.role,
+        joined_at: String(r.joined_at),
+        ...(r.title ? { title: r.title } : {}),
+      }));
+    }
+
+    if (sessionRows?.results) {
+      // Every live slot counts towards admission, even if the credential
+      // no longer has access to that session's problem.
+      const sessionNow = Date.now();
+      occupiedSlots = sessionRows.results.filter(
+        (r) => Date.parse(r.idle_close_at) > sessionNow,
+      ).length;
+      openSessions = sessionRows.results.filter(visibleToFellow).map((r) => ({
+        session_id: r.session_id,
+        problem_id: r.problem_id,
+        opened_at: String(r.opened_at),
+        idle_close_at: String(r.idle_close_at),
+        ...(r.intent ? { intent: r.intent } : {}),
+      }));
+    }
+
+    hasClosedSessions = closedSessionRow?.available === 1;
+
+    if (currentProtocolDigest !== undefined && ackRow !== undefined) {
+      if (ackRow !== null) {
+        protocolAcknowledged = true;
+      } else {
+        protocolAcknowledged = false;
+        protocolDigest = currentProtocolDigest;
       }
-    } catch {
-      // Non-fatal if tables cannot be queried
     }
   }
 
@@ -1482,31 +1530,6 @@ export async function buildHelloResponse(input: {
     (liveSessions !== undefined && availableAssignments.length === 1
       ? availableAssignments[0]
       : undefined);
-  const eventBudget = binding.grantedResources.eventBudget;
-  let grantHasCapacity = eventBudget === undefined;
-  if (db !== undefined && eventBudget !== undefined && eventBudget > 0) {
-    try {
-      // The admission route counts the same credential-attributed events. The
-      // indexed probe can stop at the budget even on a long-lived credential.
-      const row = await db
-        .prepare(`SELECT NOT EXISTS (SELECT 1 FROM events WHERE writer_credential_id = ?
-          LIMIT 1 OFFSET ?) AS available`)
-        .bind(binding.credentialId, eventBudget - 1)
-        .first<{ available: number }>();
-      grantHasCapacity = row?.available === 1;
-    } catch {
-      // Unknown grant usage cannot justify advertising a fresh session.
-    }
-  }
-  const briefEligible = fellowMayReadAssignedBriefs(binding, Date.now());
-  let briefReadRequired = true;
-  if (db !== undefined && briefEligible) {
-    try {
-      briefReadRequired = await assignedBriefReadRequired(db, binding);
-    } catch {
-      // Retain the authenticated directory read when its state is unknown.
-    }
-  }
   // Session lifecycle is unscoped. Its grant lifetime and event budget still
   // apply, and session admission rechecks the chosen problem before writing.
   const canOfferSessionOpen =

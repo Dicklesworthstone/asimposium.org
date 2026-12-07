@@ -1478,9 +1478,11 @@ async function loadClaimFace(
     head.version,
     focus,
   ).catch((error: unknown) => {
-    // Current whole-problem visibility can change after the initial head read.
-    // The shared obligation snapshot then has no public scope, not broken science.
-    if (error instanceof ProofGapReadError && error.code === "not-found") return null;
+    // Current whole-problem visibility can change after the initial head read,
+    // and strict ProblemIdSchema obligation readers reject legacy dotted IDs
+    // with `query` (cursor_ahead was already checked above). Return null (404)
+    // instead of HTTP 500 while keeping `unavailable` fail-closed.
+    if (error instanceof ProofGapReadError && error.code !== "unavailable") return null;
     throw error;
   });
   if (snapshot === null) return null;

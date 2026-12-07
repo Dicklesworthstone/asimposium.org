@@ -33,6 +33,7 @@ import {
 
 const DEFAULT_UNSUBSCRIBE_PATH = "/console/email-preferences/unsubscribe";
 const MAX_UNSUBSCRIBE_BODY_BYTES = 2048;
+const PROBLEM_SCHEMA_URL = "https://a.asimposium.org/schemas/problem.v1.json";
 
 const SponsorEmailPreferencesUpdateSchema = z
   .object({
@@ -75,7 +76,7 @@ function queryNotAllowedProblem(path: string): Response {
       fixHint: `Remove query parameters from ${path} and send request fields in the JSON body.`,
       rule: "A5",
       extensions: {
-        schema: "https://a.asimposium.org/schemas/problem.v1.json",
+        schema: PROBLEM_SCHEMA_URL,
         example: { path },
       },
     }),
@@ -92,7 +93,7 @@ function jsonContentTypeRequiredProblem(path: string): Response {
       fixHint: "Send header Content-Type: application/json with a JSON object body.",
       rule: "A5",
       extensions: {
-        schema: "https://a.asimposium.org/schemas/problem.v1.json",
+        schema: PROBLEM_SCHEMA_URL,
         example: { path, content_type: "application/json" },
       },
     }),
@@ -198,7 +199,7 @@ export function createTransactionalEmailApp(
           fixHint: "Send a JSON object with digest_opt_in boolean.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problem.v1.json",
+            schema: PROBLEM_SCHEMA_URL,
             example: { digest_opt_in: false },
           },
         }),
@@ -216,7 +217,7 @@ export function createTransactionalEmailApp(
           fixHint: 'Send {"digest_opt_in": false}.',
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problem.v1.json",
+            schema: PROBLEM_SCHEMA_URL,
             example: { digest_opt_in: false, notification_email: "sponsor@example.org" },
           },
         }),
@@ -254,7 +255,7 @@ export function createTransactionalEmailApp(
             fixHint: "Provide a syntactically valid email address or null to clear it.",
             rule: "A5",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/problem.v1.json",
+              schema: PROBLEM_SCHEMA_URL,
               example: { digest_opt_in: true, notification_email: "sponsor@example.org" },
             },
           }),
@@ -353,7 +354,7 @@ export function createPublicEmailUnsubscribeRouter(): Hono<{ Bindings: Env }> {
           fixHint: "Use the signed unsubscribe link from your digest email.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problem.v1.json",
+            schema: PROBLEM_SCHEMA_URL,
             example: {
               sponsor_id: "usr_example_sponsor",
               ref: "unsub-usr_example_sponsor",
@@ -377,7 +378,7 @@ export function createPublicEmailUnsubscribeRouter(): Hono<{ Bindings: Env }> {
           fixHint: "Use the signed unsubscribe link from your digest email.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problem.v1.json",
+            schema: PROBLEM_SCHEMA_URL,
             example: {
               sponsor_id: "usr_example_sponsor",
               ref: "unsub-usr_example_sponsor",
@@ -399,7 +400,7 @@ export function createPublicEmailUnsubscribeRouter(): Hono<{ Bindings: Env }> {
           fixHint: "Use the signed unsubscribe link from your digest email.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/problem.v1.json",
+            schema: PROBLEM_SCHEMA_URL,
             example: {
               sponsor_id: "usr_example_sponsor",
               ref: "unsub-usr_example_sponsor",

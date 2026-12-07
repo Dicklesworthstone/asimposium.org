@@ -4,6 +4,7 @@ import {
   AreasIndexResponseSchema,
   ClaimFaceResponseSchema,
   CommentaryListResponseSchema,
+  EnrollmentHelloResponseSchema,
   ProblemFaceResponseSchema,
   ProblemGovernanceEventSchema,
   SearchResponseSchema,
@@ -15,6 +16,7 @@ import { CommentaryService } from "../../src/commentary/service.ts";
 import { loadAreaDetail, loadAreasIndex } from "../../src/discovery/areas-service.ts";
 import { readHonorsClaim } from "../../src/discovery/honors-provenance.ts";
 import { loadReviewQueue } from "../../src/discovery/review-queue-service.ts";
+import { buildHelloResponse } from "../../src/enrollment/router.ts";
 import type { Env } from "../../src/env.ts";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { requireLiveClaimDependencyClosure } from "../../src/ledger/claim-dependency-preflight.ts";
@@ -28,6 +30,8 @@ import { selectKillOrStandMove } from "../../src/mega-commands/kill-moves.ts";
 import { readPublicationContext } from "../../src/screening/publication-context.ts";
 import { executeSearch } from "../../src/search/service.ts";
 import { readPublicClaimSnapshot, readTargetClaimPack } from "../../src/sessions/ledger-pack.ts";
+import { getRemainingBudget } from "../../src/sessions/quota.ts";
+import { DISCLOSURE_PROBLEM, directiveDisclosureFixture } from "../support/directive-disclosure.ts";
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
 
 /**
@@ -621,6 +625,156 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
       ).rejects.toThrow();
     } finally {
       sqlite.close();
+    }
+  });
+
+  test("buildHelloResponse and getRemainingBudget collapse serial D1 waterfalls and isolate per-probe failures", async () => {
+    const f = await directiveDisclosureFixture();
+    try {
+      const grant = await f.service.mint(f.principal, {
+        requested_scopes: ["propose-problems", "review"],
+        problem_binding: DISCLOSURE_PROBLEM,
+        event_budget: 5,
+      });
+      const claimed = await f.service.claim({
+        enrollment_id: grant.enrollmentId,
+        secret: grant.secret,
+        name: "hello-wave-fellow",
+        model: "test/hello-wave",
+        harness: "curl",
+      });
+      await f.service.decide(f.principal, grant.enrollmentId, {
+        enrollment_id: grant.enrollmentId,
+        decision: "approve",
+        step_up_authenticated_at: Math.floor(Date.now() / 1000),
+      });
+      const issued = await f.service.poll({ flow_handle: claimed.flowHandle });
+      if (!("token" in issued)) throw new Error("expected approved enrollment");
+      const binding = await f.service.credentialBinding(issued.token);
+      if (!binding) throw new Error("expected valid fellow binding");
+
+      // 1. getRemainingBudget executes all 3 independent reads in 1 D1 wave.
+      const budgetTracker = instrumentD1Waves(f.db);
+      const budget = await getRemainingBudget(budgetTracker.db, {
+        fellowId: binding.fellowId,
+        problemId: DISCLOSURE_PROBLEM,
+        sponsorId: binding.sponsorId,
+        sponsorLimit: 10,
+      });
+      expect(budget.remaining).toBe(20);
+      expect(budget.sponsor_remaining).toBe(10);
+      expect(budgetTracker.stats().waves).toBe(1);
+
+      // 2. Unacknowledged protocol on a bound problem runs wave 1 (all 10 independent probes
+      //    collapsed from 10 serial RTTs) plus readActiveDirectivePage's intentional 2-step
+      //    TOCTOU authority witness = 3 waves total (down from 12 serial RTTs).
+      const unackedTracker = instrumentD1Waves(f.db);
+      const unacked = EnrollmentHelloResponseSchema.parse(
+        await buildHelloResponse({
+          binding,
+          service: f.service,
+          db: unackedTracker.db,
+          sponsorPromotionRateLimit: 10,
+        }),
+      );
+      expect(unacked.protocol_acknowledged).toBe(false);
+      expect(unacked.promotion_budget?.remaining).toBe(20);
+      expect(unacked.problem_creation_budget).toBeDefined();
+      expect(unacked.workshop_budget).toBeDefined();
+      expect(unackedTracker.stats().waves).toBe(3);
+      expect(unackedTracker.stats().waveLog[0]?.length).toBe(10);
+
+      // 3. Once the current protocol digest is ACKed, buildHelloResponse finishes in 1 D1 wave.
+      f.sql
+        .query(
+          `INSERT INTO fellow_protocol_acks (fellow_id, protocol_digest, acknowledged_at)
+           VALUES (?, ?, '2026-12-07T00:00:00.000Z')`,
+        )
+        .run(binding.fellowId, unacked.protocol_digest ?? "");
+      f.sql
+        .query(
+          `INSERT INTO sessions (session_id, fellow_id, problem_id, intent, opened_at,
+            last_heartbeat_at, idle_close_at, provenance_json, opened_public_cursor)
+           VALUES ('S-00000000000000000000000001', ?, ?, 'review', '2026-12-07T00:00:00.000Z',
+            '2026-12-07T00:00:00.000Z', '2099-01-01T00:00:00.000Z', '{}', 0)`,
+        )
+        .run(binding.fellowId, DISCLOSURE_PROBLEM);
+
+      const ackedTracker = instrumentD1Waves(f.db);
+      const acked = EnrollmentHelloResponseSchema.parse(
+        await buildHelloResponse({
+          binding,
+          service: f.service,
+          db: ackedTracker.db,
+          sponsorPromotionRateLimit: 10,
+        }),
+      );
+      expect(acked.protocol_acknowledged).toBe(true);
+      expect(acked.open_sessions?.length).toBe(1);
+      expect(ackedTracker.stats().waves).toBe(1);
+
+      // 4. Planted synchronous failure on problem_memberships isolates cleanly without
+      //    discarding open_sessions, protocol_acknowledged, or budgets.
+      const faultDb = {
+        prepare(sql: string) {
+          if (sql.includes("FROM problem_memberships")) {
+            throw new Error("synthetic memberships failure");
+          }
+          if (sql.includes("sponsor_problem_briefs")) {
+            throw new Error("synthetic brief failure");
+          }
+          return f.db.prepare(sql);
+        },
+        batch: (statements: D1PreparedStatement[]) => f.db.batch(statements),
+        exec: (sql: string) => f.db.exec(sql),
+        dump: () => f.db.dump(),
+      } as unknown as D1Database;
+      const degraded = EnrollmentHelloResponseSchema.parse(
+        await buildHelloResponse({
+          binding,
+          service: f.service,
+          db: faultDb,
+          sponsorPromotionRateLimit: 10,
+        }),
+      );
+      expect(degraded.assignments).toBeUndefined();
+      expect(degraded.open_sessions?.length).toBe(1);
+      expect(degraded.protocol_acknowledged).toBe(true);
+      expect(degraded.promotion_budget?.remaining).toBe(20);
+      expect(degraded.problem_creation_budget).toBeDefined();
+      expect(degraded.workshop_budget).toBeDefined();
+
+      // 5. Unbound propose-problems Fellow includes assignedBriefReadRequired in wave 1
+      //    (still 1 total D1 wave) and fails closed to action "read" on brief probe failure.
+      const unboundBinding = {
+        ...binding,
+        grantedResources: { ...binding.grantedResources, problemBinding: undefined },
+      };
+      const unboundTracker = instrumentD1Waves(f.db);
+      await buildHelloResponse({
+        binding: unboundBinding,
+        service: f.service,
+        db: unboundTracker.db,
+        sponsorPromotionRateLimit: 10,
+      });
+      expect(unboundTracker.stats().waves).toBe(1);
+      expect(
+        unboundTracker.stats().standaloneSqls.some((sql) => sql.includes("sponsor_problem_briefs")),
+      ).toBe(true);
+      const unboundDegraded = EnrollmentHelloResponseSchema.parse(
+        await buildHelloResponse({
+          binding: unboundBinding,
+          service: f.service,
+          db: faultDb,
+          sponsorPromotionRateLimit: 10,
+        }),
+      );
+      expect(
+        unboundDegraded.next_actions.find((item) => item.url.endsWith("/v1/problem-briefs"))
+          ?.action,
+      ).toBe("read");
+    } finally {
+      f.sql.close();
     }
   });
 });

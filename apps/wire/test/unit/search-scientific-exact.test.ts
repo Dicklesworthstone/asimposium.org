@@ -204,18 +204,31 @@ async function seedProblemWithAllScientificKinds(
   let seq = 1;
   const evId = (tag: string) => `EV-${problemId}-${tag}`;
 
-  // 1. Problem statement
+  // 1. Problem formulation publication (canonical problem.admitted shape)
   appendEvent(sqlite, {
     id: evId("stmt"),
     problemId,
     seq: seq++,
-    type: "problem.created",
+    type: "problem.admitted",
     objectKind: "problem",
     objectId: problemId,
+    objectVersion: 1,
     payload: {
-      title: `Problem ${problemId}`,
-      statement: `Canonical statement for ${problemId}.`,
-      areas: options.areas ?? ["number-theory"],
+      action: "publish",
+      acting_principal: { type: "sponsor", id: SPONSOR_A },
+      source_fellow_id: FELLOW,
+      previous_status: "private-draft",
+      previous_statement_version: 1,
+      problem: {
+        id: problemId,
+        title: `Problem ${problemId}`,
+        status: "sharpening",
+        current_statement_version: 1,
+        statement: `Canonical statement for ${problemId}.`,
+        falsifier: "A counterexample within the stated finite domain.",
+        motivation: "Make the scientific question independently discoverable.",
+        updated_at: BASE_TS,
+      },
     },
   });
 
@@ -1096,6 +1109,7 @@ describe("Public search exact scientific references", () => {
     const env = mockEnv(localD1(sqlite));
 
     for (const [q, expectedReadUrl] of [
+      ["https://asimposium.org/p/p.legacy", "/p/p.legacy.md"],
       ["p.legacy#H-1", "/p/p.legacy/hypotheses/H-1.md"],
       ["p.legacy#E-2", "/p/p.legacy/evidence/E-2.md"],
     ] as const) {
@@ -1123,6 +1137,16 @@ describe("Public search exact scientific references", () => {
       expect(SearchResponseSchema.parse(await strictKind.json()).explanation).toBe(
         "exact_reference_not_found",
       );
+    }
+
+    // Direct claim/evidence/review readers return 404 (not 500) on legacy dotted IDs rejected by strict obligation readers.
+    for (const path of [
+      "/p/p.legacy/claims/C-1@1.json",
+      "/p/p.legacy/evidence/E-1.json",
+      "/p/p.legacy/reviews/R-1.json",
+    ]) {
+      const direct = await app.request(`https://a.asimposium.org${path}`, {}, env);
+      expect(direct.status).toBe(404);
     }
   });
 
