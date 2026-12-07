@@ -99,7 +99,10 @@ await runLocalWorkerJourney(async (context) => {
   const opened = await call("/v1/sessions", { problem_id: problem, intent: "prove" }, author, 201);
   const session = opened.session_id;
   const workingAction = opened.next_actions.find((action) => action.url.includes("/pack"));
-  assert.match(workingAction.why, /request-schema links in the move/);
+  assert.match(
+    workingAction.why,
+    /exact routes and complete write examples\. Request-schema links describe other request shapes\./,
+  );
   const workingPath = workingAction.url;
   const workingUrl = new URL(workingPath, origin);
   const workingHeaders = { "User-Agent": userAgent, Authorization: `Bearer ${author}` };
