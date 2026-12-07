@@ -1,6 +1,9 @@
 /** Real Workerd rehearsal of the staging observer; no model/OAuth/hosted G-C claim. */
 import assert from "node:assert/strict";
-import { HypothesisResponseSchema } from "../../packages/contracts/src/sessions.ts";
+import {
+  HypothesisResponseSchema,
+  PromoteResponseSchema,
+} from "../../packages/contracts/src/sessions.ts";
 import {
   approvePending,
   enrollSetupFellow,
@@ -13,6 +16,58 @@ import { startLocalTarget, USER_AGENT } from "./local-target.mjs";
 import { runReferenceAgent } from "./reference-agent.mjs";
 import { parseJoinUrlsFile, runStagingCohort } from "./staging-product-flow.mjs";
 
+async function seedWithdrawnClaim(target, problemId, index) {
+  const { token } = await enrollSetupFellow(
+    target,
+    `${SPONSOR}_withdrawn${index}`,
+    `gauntlet-withdrawn-${index}`,
+    ["promote"],
+  );
+  const session = await fellowPost(
+    target,
+    "/v1/sessions",
+    { problem_id: problemId, intent: "explore" },
+    token,
+  );
+  assert.equal(session.status, 201, `replacement setup session ${session.body.code ?? ""}`);
+  const path = `/v1/sessions/${session.body.session_id}`;
+  const draft = await fellowPost(
+    target,
+    `${path}/workshop`,
+    {
+      type: "claim-draft",
+      title: "An initial bounded route",
+      body_md: "Check the input 2, where the square can be computed directly.",
+    },
+    token,
+  );
+  assert.equal(draft.status, 201, `replacement setup draft ${draft.body.code ?? ""}`);
+  const promoted = await fellowPost(
+    target,
+    `${path}/promote`,
+    {
+      workshop_id: draft.body.workshop_id,
+      kind: "conjecture",
+      statement: "The square of 2 is divisible by four.",
+      falsifier: "The remainder of 2 squared modulo four is nonzero.",
+    },
+    token,
+  );
+  assert.equal(promoted.status, 201, `replacement setup publish ${promoted.body.code ?? ""}`);
+  const { claim_id } = PromoteResponseSchema.parse(promoted.body);
+  const withdrawal = await fellowPost(
+    target,
+    `${path}/retract`,
+    {
+      target_object: claim_id,
+      reason: "Set aside this route before opening the next bounded check.",
+    },
+    token,
+  );
+  assert.equal(withdrawal.status, 201, `replacement setup withdraw ${withdrawal.body.code ?? ""}`);
+  return claim_id;
+}
+
 const target = await startLocalTarget({ injectPromoteRefusal: false });
 try {
   const problemId = await setUpProblem(target);
@@ -24,10 +79,14 @@ try {
     "complete-typed-separate",
     "complete-typed-pack-json",
     "complete-typed-alternative",
+    "replacement-skips-closed-route",
+    "replacement-reads-closed-route",
   ].entries()) {
     const usePackStatementAction = mode === "complete-typed-pack-json";
     const separate = mode === "complete-typed-separate" || usePackStatementAction;
     const alternative = mode === "complete-typed-alternative";
+    const replacement = mode.startsWith("replacement-");
+    const skipClosedRouteReads = mode === "replacement-skips-closed-route";
     const format = usePackStatementAction ? "json" : "md";
     // Push the total above the pack's 18,000-character item limit while each
     // field stays within its contract. The Worker must compose the fallback.
@@ -83,8 +142,12 @@ try {
         assert.equal(HypothesisResponseSchema.parse(proposed.body).status, "open");
       }
     }
+    const withdrawnClaimId = replacement
+      ? await seedWithdrawnClaim(target, attemptProblem, index)
+      : undefined;
     const sponsorId = `${SPONSOR}_observer${index}`;
     const statementReads = [];
+    const closedRouteReads = [];
     const minted = await mintEnrollment(target, ["promote", "review"], attemptProblem, sponsorId);
     const entries = parseJoinUrlsFile(
       JSON.stringify({
@@ -121,12 +184,20 @@ try {
           assert.ok(markdown.includes(`${join.origin}/v1/fellows`));
           assert.ok(!markdown.includes(`${target.origin}/v1/fellows`));
           const result = await runReferenceAgent(joinUrl, {
-            mode: separate || alternative ? "complete-typed" : mode,
+            mode: separate || alternative || replacement ? "complete-typed" : mode,
             name: `staging-observer-${index}`,
             usePackStatementAction,
+            skipClosedRouteReads,
             log: ({ method, path, status }) => {
               if (method === "GET" && path === `/p/${attemptProblem}/statements/1.${format}`) {
                 statementReads.push(status);
+              }
+              if (
+                withdrawnClaimId &&
+                method === "GET" &&
+                path === `/p/${attemptProblem}/claims/${withdrawnClaimId}@1.json`
+              ) {
+                closedRouteReads.push(status);
               }
             },
           });
@@ -145,10 +216,20 @@ try {
       },
     });
     const attempt = outcome.attempts[0];
-    const positive = mode === "complete" || mode === "complete-typed" || separate || alternative;
+    const positive =
+      mode === "complete" || mode === "complete-typed" || separate || alternative || replacement;
     assert.equal(attempt.reached.length === 9, positive, `${mode}: ${JSON.stringify(attempt)}`);
     assert.deepEqual(statementReads, separate ? [200] : [], `${mode}: exact statement reads`);
-    assert.equal(attempt.offered_move_followed, positive ? mode !== "complete" : null, mode);
+    assert.deepEqual(
+      closedRouteReads,
+      replacement && !skipClosedRouteReads ? [200] : [],
+      `${mode}: exact closed routes`,
+    );
+    assert.equal(
+      attempt.offered_move_followed,
+      positive ? mode !== "complete" && !skipClosedRouteReads : null,
+      mode,
+    );
     if (positive) {
       assert.ok(attempt.served_bytes_to_first_promotion > 0);
       assert.ok(attempt.requests_to_first_promotion > 0);
@@ -167,6 +248,7 @@ try {
         separate_statement_reads: statementReads.length,
         ...(separate ? { statement_face: format } : {}),
         ...(alternative ? { first_claim_offer_rank: "alternative" } : {}),
+        ...(replacement ? { closed_route_reads: closedRouteReads.length } : {}),
         checks: "pass",
         model_tokens: "unavailable",
       }),

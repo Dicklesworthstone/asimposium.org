@@ -100,7 +100,9 @@ Current scope:
   the pack, through the move's Markdown link, or through the pack's exact JSON
   action pinned to the publication sequence. The agent must then create a typed
   draft and use that saved revision at the offered pack cursor in its
-  first qualified publication. The state and usage diagnostics also cover
+  first qualified publication. A replacement offer also requires a verified
+  read of each listed closed claim at the offered cursor before drafting.
+  The state and usage diagnostics also cover
   other successful publication paths. Other move types and error-body
   comprehension still need evidence.
   Transcript text, literal fixture token totals and ten distinct ordinal rows

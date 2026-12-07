@@ -30,6 +30,11 @@ interface PromotionReceipt {
   readonly seq: number;
 }
 
+interface ClosedRouteRead {
+  readonly path: string;
+  readonly disposition: "refuted" | "withdrawn";
+}
+
 interface StagingObservation {
   readonly at?: number;
   readonly has_falsifier?: boolean;
@@ -37,9 +42,11 @@ interface StagingObservation {
   readonly offered_first_claim?: {
     readonly cursor: number;
     readonly statement_paths: readonly string[];
+    readonly closed_routes: readonly ClosedRouteRead[];
     readonly formulation_in_pack: boolean;
   } | null;
   readonly exact_statement_read?: string | null;
+  readonly exact_closed_route_read?: ClosedRouteRead | null;
   readonly created_claim_draft?: { readonly workshop_id: string; readonly version: number } | null;
   readonly saved_draft?: {
     readonly workshop_id: string;

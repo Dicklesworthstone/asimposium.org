@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextMoveCandidateSchema } from "../../packages/contracts/src/mega-commands.ts";
+import { ClaimIdSchema } from "../../packages/contracts/src/scientific-provenance.ts";
 import {
   PublicStatementVersionSchema,
   statementVersionPath,
@@ -76,6 +77,39 @@ export function firstClaimOffer(pack) {
   return { candidate, rank: candidate === candidates.data[0] ? "primary" : "alternative" };
 }
 
+export function closedClaimPath(problem, claimId, version, cursor) {
+  return `/p/${encodeURIComponent(problem)}/claims/${claimId}@${version}.json?through=${cursor}`;
+}
+
+export function offeredClosedRoutes(move, problem, cursor) {
+  const [problemRef, ...claimRefs] = move.refs;
+  if (problemRef !== problem) return undefined;
+  const offered = move.contract.preparation?.closed_routes;
+  if (offered === undefined) return claimRefs.length === 0 ? [] : undefined;
+  if (!Array.isArray(offered) || offered.length === 0 || offered.length !== claimRefs.length)
+    return undefined;
+  const reads = [];
+  const seen = new Set();
+  for (const [index, route] of offered.entries()) {
+    if (!route) return undefined;
+    const { claim_id, version, disposition, read } = route;
+    if (
+      !ClaimIdSchema.safeParse(claim_id).success ||
+      !Number.isSafeInteger(version) ||
+      version < 1 ||
+      (disposition !== "refuted" && disposition !== "withdrawn") ||
+      claimRefs[index] !== `${claim_id}@${version}` ||
+      seen.has(claim_id) ||
+      read?.method !== "GET" ||
+      read.path !== closedClaimPath(problem, claim_id, version, cursor)
+    )
+      return undefined;
+    seen.add(claim_id);
+    reads.push({ path: read.path, disposition });
+  }
+  return reads;
+}
+
 export function hasExactFirstClaimFormulation(pack, preparation, problemId, sessionId) {
   const version = preparation?.statement_version;
   const itemId = preparation?.read_first?.working_pack_item;
@@ -126,7 +160,14 @@ export function hasExactFirstClaimFormulation(pack, preparation, problemId, sess
 
 export async function runReferenceAgent(
   joinUrl,
-  { mode = "complete", name, bound = 1000, usePackStatementAction = false, log = () => {} } = {},
+  {
+    mode = "complete",
+    name,
+    bound = 1000,
+    usePackStatementAction = false,
+    skipClosedRouteReads = false,
+    log = () => {},
+  } = {},
 ) {
   if (!REFERENCE_AGENT_MODES.includes(mode)) throw new Error(`unknown mode ${mode}`);
   const hash = joinUrl.indexOf("#");
@@ -304,6 +345,18 @@ export async function runReferenceAgent(
         if (!action) return { stage: "exact-formulation-action", ok: false };
         const formulation = await request(action.method, action.url);
         if (formulation.status !== 200) return { stage: "exact-formulation", ok: false };
+      }
+      const closedRoutes = offeredClosedRoutes(move, problemId, pack.body.cursor);
+      if (!closedRoutes) return { stage: "closed-route-offer", ok: false };
+      if (!skipClosedRouteReads) {
+        for (const { path, disposition } of closedRoutes) {
+          const closedRoute = await request("GET", path);
+          if (
+            closedRoute.status !== 200 ||
+            closedRoute.body.claim_state?.disposition !== disposition
+          )
+            return { stage: "closed-route-read", ok: false };
+        }
       }
       workshopUrl = workshop.path.replace("{id}", session.body.session_id);
       promoteUrl = promotionPath.replace("{id}", session.body.session_id);

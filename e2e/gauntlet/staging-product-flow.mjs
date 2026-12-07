@@ -50,7 +50,12 @@ import {
   runHarnessAgent,
   supportsFirstPromotionAccounting,
 } from "./harness-agent.mjs";
-import { firstClaimOffer, hasExactFirstClaimFormulation } from "./reference-agent.mjs";
+import {
+  closedClaimPath,
+  firstClaimOffer,
+  hasExactFirstClaimFormulation,
+  offeredClosedRoutes,
+} from "./reference-agent.mjs";
 import {
   GAUNTLET_MIN_HARNESS_COUNT,
   GAUNTLET_PASS_FRACTION,
@@ -147,6 +152,8 @@ function offeredFirstClaim(pack) {
     through: pack.cursor,
   });
   if (preparation.read_first.path !== statementPath) return null;
+  const closedRoutes = offeredClosedRoutes(offer.candidate, pack.problem, pack.cursor);
+  if (!closedRoutes) return null;
   // The pack's JSON action pins the immutable publication's sequence, which
   // can precede the cursor used by the move and saved promotion.
   const jsonPrefix = `${statementVersionPath(pack.problem, version, "json")}?through=`;
@@ -163,6 +170,7 @@ function offeredFirstClaim(pack) {
   return {
     cursor: pack.cursor,
     statement_paths: [statementPath, ...jsonPaths],
+    closed_routes: closedRoutes,
     formulation_in_pack: hasExactFirstClaimFormulation(
       pack,
       preparation,
@@ -202,14 +210,25 @@ function followedOfferedFirstClaim(observations, promotion, problemId) {
       pack.completed_order >= draft.started_order
     )
       return false;
-    return (
+    const deliveredInOrder = (read) =>
+      read.started_order > pack.completed_order &&
+      Number.isSafeInteger(read.completed_order) &&
+      read.completed_order < draft.started_order;
+    const formulationRead =
       offer.formulation_in_pack ||
       observations.some(
         (read) =>
-          offer.statement_paths.includes(read.exact_statement_read) &&
-          read.started_order > pack.completed_order &&
-          Number.isSafeInteger(read.completed_order) &&
-          read.completed_order < draft.started_order,
+          offer.statement_paths.includes(read.exact_statement_read) && deliveredInOrder(read),
+      );
+    return (
+      formulationRead &&
+      offer.closed_routes.every(({ path, disposition }) =>
+        observations.some(
+          (read) =>
+            read.exact_closed_route_read?.path === path &&
+            read.exact_closed_route_read.disposition === disposition &&
+            deliveredInOrder(read),
+        ),
       )
     );
   });
@@ -217,13 +236,22 @@ function followedOfferedFirstClaim(observations, promotion, problemId) {
 
 const fingerprint = (value) => createHash("sha256").update(value).digest();
 
-function isExactStatementDelivery(response, bytes, statementPath, format, parsedBody) {
+function matchesPublicFace(response, bytes, format) {
   const media = format === "json" ? "application/json" : "text/markdown";
   if (
     response.status !== 200 ||
     bytes.length === 0 ||
-    response.headers.get("content-location") !== statementPath ||
     response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== media
+  )
+    return false;
+  const digest = createHash("sha256").update(`${format}\n`).update(bytes).digest("hex");
+  return response.headers.get("etag")?.replace(/^W\//, "") === `"${digest}"`;
+}
+
+function isExactStatementDelivery(response, bytes, statementPath, format, parsedBody) {
+  if (
+    response.headers.get("content-location") !== statementPath ||
+    !matchesPublicFace(response, bytes, format)
   )
     return false;
   if (format === "json") {
@@ -237,9 +265,41 @@ function isExactStatementDelivery(response, bytes, statementPath, format, parsed
     )
       return false;
   }
-  // The statement renderer hashes the decoded body with its format prefix.
-  const digest = createHash("sha256").update(`${format}\n`).update(bytes).digest("hex");
-  return response.headers.get("etag")?.replace(/^W\//, "") === `"${digest}"`;
+  return true;
+}
+
+function claimFaceDetail(face) {
+  const item = face.items.find((entry) => entry.kind === "claim-detail");
+  if (!item) return null;
+  const claim = JSON.parse(item.body);
+  return claim?.problem === face.problem &&
+    claim.claim_id === face.claim_state.claim_id &&
+    claim.version === face.claim_state.version &&
+    Number.isSafeInteger(claim.seq) &&
+    claim.seq > 0 &&
+    claim.seq <= face.cursor
+    ? claim
+    : null;
+}
+
+function exactClosedRouteDelivery(response, bytes, path, parsedBody) {
+  if (!matchesPublicFace(response, bytes, "json")) return null;
+  const parsed = ClaimFaceResponseSchema.safeParse(parsedBody);
+  if (!parsed.success) return null;
+  const face = parsed.data;
+  const { claim_id, version, disposition, stale } = face.claim_state;
+  if (
+    face.face !== "json" ||
+    stale ||
+    (disposition !== "refuted" && disposition !== "withdrawn") ||
+    closedClaimPath(face.problem, claim_id, version, face.cursor) !== path
+  )
+    return null;
+  try {
+    return claimFaceDetail(face) ? { path, disposition } : null;
+  } catch {
+    return null;
+  }
 }
 
 export function validateStagingAgentOrigin(rawOrigin, options = {}) {
@@ -466,7 +526,12 @@ export async function startStagingRecordingProxy({
       if (completionOrder !== null) onDelivered?.();
       const observed = { ...pendingObs, completed_order: completionOrder };
       observations.push(observed);
-      if (usesIssuedToken || enrollmentClaim || observed.exact_statement_read)
+      if (
+        usesIssuedToken ||
+        enrollmentClaim ||
+        observed.exact_statement_read ||
+        observed.exact_closed_route_read
+      )
         evidence.push(observed);
     };
     observeResponseFinish(
@@ -510,20 +575,22 @@ export async function startStagingRecordingProxy({
     const rawBody = chunks.length === 0 ? undefined : Buffer.concat(chunks);
     const method = req.method ?? "GET";
     const requestPath = url.pathname + url.search;
-    const statementFormat = /\.(md|json)$/.exec(url.pathname)?.[1];
+    const publicReadFormat = /\.(md|json)$/.exec(url.pathname)?.[1];
     // A public read may be anonymous. Only this attempt's proxy can witness it,
     // after delivering an authenticated offer for these exact coordinates.
-    const readsOfferedStatement =
+    const offersBeforeRead =
       method === "GET" &&
       url.pathname.startsWith("/p/") &&
-      statementFormat !== undefined &&
-      (usesIssuedToken || req.headers.authorization === undefined) &&
-      evidence.some(
-        (pack) =>
-          pack.offered_first_claim?.statement_paths.includes(requestPath) &&
-          Number.isSafeInteger(pack.completed_order) &&
-          pack.completed_order < startedOrder,
-      );
+      publicReadFormat !== undefined &&
+      (usesIssuedToken || req.headers.authorization === undefined)
+        ? evidence.flatMap((pack) =>
+            pack.offered_first_claim &&
+            Number.isSafeInteger(pack.completed_order) &&
+            pack.completed_order < startedOrder
+              ? [pack.offered_first_claim]
+              : [],
+          )
+        : [];
     const claiming = method === "POST" && url.pathname === "/v1/fellows";
     const polling =
       method === "POST" &&
@@ -775,10 +842,15 @@ export async function startStagingRecordingProxy({
       pack_problem_id: pack?.problem ?? null,
       offered_first_claim: offeredFirstClaim(pack),
       exact_statement_read:
-        readsOfferedStatement &&
-        isExactStatementDelivery(upstreamRes, bytes, requestPath, statementFormat, parsedRes)
+        offersBeforeRead.some((offer) => offer.statement_paths.includes(requestPath)) &&
+        isExactStatementDelivery(upstreamRes, bytes, requestPath, publicReadFormat, parsedRes)
           ? requestPath
           : null,
+      exact_closed_route_read: offersBeforeRead.some((offer) =>
+        offer.closed_routes.some(({ path }) => path === requestPath),
+      )
+        ? exactClosedRouteDelivery(upstreamRes, bytes, requestPath, parsedRes)
+        : null,
       created_claim_draft: createdClaimDraft,
       saved_draft: savedDraft,
       method,
@@ -910,18 +982,8 @@ export async function fetchAnonymousPublicClaims(
       if (!parsed.success) continue;
       const face = parsed.data;
       if (face.problem !== problemId || face.claim_state.claim_id !== claimId) continue;
-      const item = face.items.find((entry) => entry.kind === "claim-detail");
-      if (!item) continue;
-      const claim = JSON.parse(item.body);
-      if (
-        claim?.problem !== problemId ||
-        claim.claim_id !== claimId ||
-        claim.version !== face.claim_state.version ||
-        !Number.isSafeInteger(claim.seq) ||
-        claim.seq < 1 ||
-        claim.seq > face.cursor ||
-        (receipt && (claim.version !== receipt.version || claim.seq !== receipt.seq))
-      )
+      const claim = claimFaceDetail(face);
+      if (!claim || (receipt && (claim.version !== receipt.version || claim.seq !== receipt.seq)))
         continue;
       if (typeof claim.fellow !== "string" || !claim.fellow.trim()) continue;
       if (typeof claim.session !== "string" || !claim.session.trim()) continue;

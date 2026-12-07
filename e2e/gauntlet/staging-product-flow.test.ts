@@ -24,6 +24,10 @@ import {
 const PROBLEM_ID = "P-STAGING-REHEARSAL";
 const SPONSOR_ID = "usr_staging_rehearsal_sponsor";
 const STATEMENT_PUBLICATION_SEQ = 2;
+const CLOSED_CLAIMS = [
+  { claim_id: "C-91", version: 1, disposition: "withdrawn" },
+  { claim_id: "C-92", version: 1, disposition: "refuted" },
+] as const;
 
 function publicClaimFace(
   problem: string,
@@ -70,6 +74,14 @@ async function startLoopbackStagingServer(
     closeReceipt?: "wrong-session" | "malformed";
     packResponse?: "malformed" | "wrong-session" | "wrong-problem" | "other-profile" | "public";
     offer?: "absent" | "other-move" | "no-formulation";
+    closedOffer?: "valid" | "missing" | "wrong-path";
+    closedResponse?:
+      | "wrong-state"
+      | "wrong-version"
+      | "wrong-cursor"
+      | "wrong-etag"
+      | "omitted-content"
+      | "not-modified";
     alternativeOffer?:
       | "first"
       | "second"
@@ -121,7 +133,7 @@ async function startLoopbackStagingServer(
   }> = [];
   let advancePublicVersion = false;
   let wrongPublicSequence = false;
-  let seq = options.jsonStatementAction ? 5 : 0;
+  let seq = options.jsonStatementAction || options.closedOffer ? 5 : 0;
 
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -238,6 +250,41 @@ async function startLoopbackStagingServer(
     }
     const publicClaim = /^\/p\/[^/]+\/claims\/(C-[0-9]+)(?:@(1|2))?\.json$/.exec(url.pathname);
     if (req.method === "GET" && publicClaim) {
+      const closed =
+        options.closedOffer && CLOSED_CLAIMS.find(({ claim_id }) => claim_id === publicClaim[1]);
+      if (closed) {
+        const corrupt = closed === CLOSED_CLAIMS[1] ? options.closedResponse : undefined;
+        const face = publicClaimFace(
+          PROBLEM_ID,
+          closed.claim_id,
+          "earlier-fellow",
+          `S-${"1".repeat(26)}`,
+          {
+            version: corrupt === "wrong-version" ? 2 : closed.version,
+            seq: STATEMENT_PUBLICATION_SEQ,
+          },
+        );
+        const body = JSON.stringify({
+          ...face,
+          ...(corrupt === "omitted-content"
+            ? { items: [], omitted: [{ reason: "content_unavailable" }] }
+            : {}),
+          cursor: Number(url.searchParams.get("through")) + Number(corrupt === "wrong-cursor"),
+          claim_state: {
+            ...face.claim_state,
+            disposition: corrupt === "wrong-state" ? "withdrawn" : closed.disposition,
+            status_basis: undefined,
+            unchallenged: false,
+          },
+        });
+        const digest = createHash("sha256").update("json\n").update(body).digest("hex");
+        res.writeHead(corrupt === "not-modified" ? 304 : 200, {
+          "content-type": "application/json",
+          etag: corrupt === "wrong-etag" ? '"altered"' : `"${digest}"`,
+        });
+        res.end(body);
+        return;
+      }
       const claim = publicClaims.find((entry) => entry.claim_id === publicClaim[1]);
       if (!claim) return json(404, {});
       const later = advancePublicVersion && publicClaim[2] !== "1";
@@ -330,6 +377,19 @@ async function startLoopbackStagingServer(
         const preparation = move.contract.preparation as Record<string, unknown>;
         const workshop = preparation.workshop_first as Record<string, unknown>;
         workshop.path = `/v1/sessions/${options.offerPaths === "foreign-workshop" ? foreign : packSessionId}/workshop`;
+      }
+      if (move && options.closedOffer) {
+        const preparation = move.contract.preparation as Record<string, unknown>;
+        move.refs.push(...CLOSED_CLAIMS.map(({ claim_id, version }) => `${claim_id}@${version}`));
+        if (options.closedOffer !== "missing") {
+          preparation.closed_routes = CLOSED_CLAIMS.map((closed) => ({
+            ...closed,
+            read: {
+              method: "GET",
+              path: `/p/${packSession.problemId}/claims/${closed.claim_id}@${closed.version}.json?through=${seq + Number(options.closedOffer === "wrong-path")}`,
+            },
+          }));
+        }
       }
       const items = [];
       if (options.offer !== "absent") {
@@ -548,6 +608,7 @@ async function scriptedAgentLoop(
     token?: string;
     foreignFlow?: string;
     statement?: string;
+    closedReads?: "all" | "anonymous" | "one" | "early" | "late" | "foreign";
     statementFormat?: "json";
     statementRead?:
       | "issued"
@@ -659,8 +720,28 @@ async function scriptedAgentLoop(
     expect([200, 304]).toContain(response.status);
     await response.arrayBuffer();
   };
+  const readClosedRoutes = async (cursor: number | undefined) => {
+    const routes = options.closedReads === "one" ? CLOSED_CLAIMS.slice(0, 1) : CLOSED_CLAIMS;
+    for (const { claim_id, version } of routes) {
+      const response = await fetch(
+        `${base}/p/${problemId}/claims/${claim_id}@${version}.json?through=${cursor}`,
+        {
+          headers:
+            options.closedReads === "anonymous"
+              ? {}
+              : options.closedReads === "foreign"
+                ? { authorization: "Bearer unrelated-fellow" }
+                : auth,
+        },
+      );
+      expect([200, 304]).toContain(response.status);
+      await response.arrayBuffer();
+    }
+  };
   // The canned upstream allocates the pack cursor with the session ID.
-  if (options.statementRead === "early") await readStatement(Number(session_id.slice(2)));
+  const earlyCursor = Number(session_id.slice(2));
+  if (options.statementRead === "early") await readStatement(earlyCursor);
+  if (options.closedReads === "early") await readClosedRoutes(earlyCursor);
   let cursor = options.skipPack || options.movePath === "late-pack" ? undefined : await readPack();
   if (
     options.statementRead &&
@@ -669,7 +750,10 @@ async function scriptedAgentLoop(
   ) {
     await readStatement(cursor);
   }
+  if (options.closedReads && options.closedReads !== "early" && options.closedReads !== "late")
+    await readClosedRoutes(cursor);
   const draft = await workshop();
+  if (options.closedReads === "late") await readClosedRoutes(cursor);
   if (options.statementRead === "late") await readStatement(cursor);
   if (options.movePath === "late-pack") cursor = await readPack();
   if (options.movePath === "omitted-cursor") cursor = undefined;
@@ -708,6 +792,45 @@ async function scriptedAgentLoop(
 }
 
 describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
+  test.each([
+    { closedReads: "all", followed: true },
+    { closedReads: "anonymous", followed: true },
+    { closedReads: "one", followed: false },
+    { closedReads: "early", followed: false },
+    { closedReads: "late", followed: false },
+    { closedReads: "foreign", followed: false },
+    { closedReads: "all", closedOffer: "missing", followed: false },
+    { closedReads: "all", closedOffer: "wrong-path", followed: false },
+    { closedReads: "all", closedResponse: "wrong-state", followed: false },
+    { closedReads: "all", closedResponse: "wrong-version", followed: false },
+    { closedReads: "all", closedResponse: "wrong-cursor", followed: false },
+    { closedReads: "all", closedResponse: "wrong-etag", followed: false },
+    { closedReads: "all", closedResponse: "omitted-content", followed: false },
+    { closedReads: "all", closedResponse: "not-modified", followed: false },
+  ] as const)("replacement claims need every offered closed route (%j)", async (control) => {
+    const server = await startLoopbackStagingServer({ closedOffer: "valid", ...control });
+    try {
+      const minted = server.mint(1);
+      const outcome = await runStagingCohort({
+        targetOrigin: server.origin,
+        allowLoopback: true,
+        entries: parseJoinUrlsFile(minted.joinUrl, {
+          problemId: PROBLEM_ID,
+          sponsorId: SPONSOR_ID,
+        }),
+        approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+        runner: ({ joinUrl }) => scriptedAgentLoop(joinUrl, PROBLEM_ID, control),
+      });
+      expect(outcome.attempts[0]?.reached).toContain("promoted_public");
+      expect(outcome.attempts[0]?.reached).toContain("closed");
+      expect(outcome.attempts[0]?.offered_move_followed).toBe(control.followed);
+      expect(outcome.results[0]?.completed).toBe(control.followed);
+      expect(outcome.attempts[0]?.requests_to_first_promotion).toBeGreaterThan(0);
+    } finally {
+      await server.close();
+    }
+  });
+
   test.each([
     { alternativeOffer: "first", followed: true },
     { alternativeOffer: "second", followed: true },
