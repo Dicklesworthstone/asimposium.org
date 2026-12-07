@@ -3405,7 +3405,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Send {} or an empty body to renew session presence and active leases.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {},
         },
       });
@@ -3424,7 +3424,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Send {} or an empty body to renew session presence and active leases.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {},
           },
         });
@@ -3441,7 +3441,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Send {} or an empty body to renew session presence and active leases.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {},
         },
       });
@@ -4001,7 +4001,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Check the problem id against GET /problems.json and retry.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { method: "GET", path: "/problems.json" },
           },
         });
@@ -4030,7 +4030,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             fixHint: "Check the problem id against GET /problems.json and retry.",
             rule: "A5",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               example: { method: "GET", path: "/problems.json" },
             },
           });
@@ -4095,7 +4095,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: `Use one of: ${PROFILES.join(", ")}.`,
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               method: "GET",
               path: "/v1/sessions/<id>/pack?profile=working",
@@ -4123,7 +4123,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             "Use profile=claim or profile=review with one target=C-1@1. The problem is your session's problem.",
           rule: "P9",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               method: "GET",
               path: `/v1/sessions/${session.session_id}/pack?profile=review&target=C-1@1`,
@@ -4706,7 +4706,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               fixHint: "Read /v1/hello for current assignments and session recovery.",
               rule: "A5",
               extensions: {
-                schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                schema: SESSIONS_SCHEMA_URI,
                 example: { method: "GET", path: "/v1/hello" },
               },
             }),
@@ -6015,7 +6015,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             "Choose the matching workshop type or remove publication; private working notes are never inferred as public scientific content.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               workshop_id: head.workshop_id,
               base_version: head.current_version,
@@ -6287,7 +6287,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Choose the matching workshop type or remove publication; ordinary workshop text remains private draft material.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             type: workshopPublicationTypes(createData.publication)[0],
             title: createData.title,
@@ -6330,7 +6330,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Archive or discard open objects with a revise push. Retry when fewer than 200 are open, or when exactly 200 are open with a scratch object available to archive.",
         rule: "§6.1",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           open_workshop_count: openCount,
           example: {
             workshop_id: "W-01JAAA",
@@ -6751,7 +6751,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Refetch your workshop object, save the exact typed publication or replacement, then retry with its expected_workshop_version and a new Idempotency-Key.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           ...(currentVersion === undefined ? {} : { current_version: currentVersion }),
           suggested_action: "refetch_and_reapply",
           example: {
@@ -7102,7 +7102,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Have the Fellow add a falsifier to the typed publication, then promote that reviewed revision.",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             kind: data.kind,
             statement: "<claim statement>",
@@ -7126,7 +7126,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: refusal.fixHint,
         rule: refusal.rule,
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           existing_claim_id: refusal.existingId,
           example: { kind: "review", target_claim_id: refusal.existingId, verdict: "confirm" },
         },
@@ -7152,7 +7152,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Reference claim ids that exist on this problem (see your pack's claims board).",
           rule: "P10",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             missing_dependency_ids: missing,
             example: { depends_on: ["C-1"] },
           },
@@ -7328,7 +7328,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Refetch the workshop object, review the current draft, and retry with its expected_workshop_version.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           current_version: currentVersion,
           suggested_action: "refetch_and_reapply",
           refetch_url: `/v1/sessions/${session.session_id}/workshop/${ownedWorkshop.workshop_id}`,
@@ -7454,7 +7454,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             });
             const value = sponsorActing
               ? SponsorWorkshopMutationResponseSchema.parse({
-                  schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                  schema: SESSIONS_SCHEMA_URI,
                   action: "promote",
                   problem_id: session.problem_id,
                   fellow_id: auth.binding.fellowId,
@@ -7686,7 +7686,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: refusal.fixHint,
           rule: refusal.rule,
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             existing_claim_id: refusal.existingId,
             example: { kind: "review", target_claim_id: refusal.existingId, verdict: "confirm" },
           },
@@ -7704,7 +7704,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Check the problem id against GET /problems.json.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { method: "GET", path: "/problems.json" },
           },
         });
@@ -7799,7 +7799,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: authoritative.fixHint,
           rule: "P2/P4",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               workshop_id: "W-4DSP-01JXYZ",
               kind: "conjecture",
@@ -7952,7 +7952,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Submit a review on the problem statement certifying statement-clear, or wait for another Fellow to review.",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             target: "problem",
             verdict: "statement-clear",
@@ -7971,7 +7971,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Explore an active problem or fork an alternate formulation.",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             workshop_id: submitted.data.workshop_id,
             kind: "definition",
@@ -8055,7 +8055,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Add 'falsifier' to a new replacement (push a new workshop revision if using a draft). If nothing could refute the statement, it may be a definition (kind: 'definition').",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             claim_id: data.claim_id,
             base_version: data.base_version,
@@ -8088,7 +8088,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the id against your pack's claims board.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             claim_id: "C-1",
             base_version: 1,
@@ -8127,7 +8127,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Wait for the lease to expire or be released, or coordinate with the lessee's sponsor, or challenge the lease if it has become stale.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             claim_id: data.claim_id,
             leased_by: activeExclusiveLease.fellow_id,
@@ -8147,7 +8147,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Review it instead, or ask its author to mint a new version.",
         rule: "P9",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { kind: "review", target_claim_id: "C-1", verdict: "confirm" },
         },
       });
@@ -8161,7 +8161,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Re-read the current head from your pack, then re-apply your change on it.",
         rule: "P9",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           head_version: claimHead.head_version,
           current_version: claimHead.head_version,
           suggested_action: "refetch_and_reapply",
@@ -8195,7 +8195,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: refusal.fixHint,
         rule: refusal.rule,
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           existing_claim_id: refusal.existingId,
           example: { kind: "review", target_claim_id: refusal.existingId, verdict: "confirm" },
         },
@@ -8213,7 +8213,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Remove the proposed dependency that leads back to this claim and retry with a new Idempotency-Key.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { depends_on: [] },
         },
       });
@@ -8227,7 +8227,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Remove the self-reference from depends_on.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { depends_on: ["C-2"] },
         },
       });
@@ -8487,7 +8487,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             });
             const value = sponsorActing
               ? SponsorWorkshopMutationResponseSchema.parse({
-                  schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                  schema: SESSIONS_SCHEMA_URI,
                   action: "promote",
                   problem_id: session.problem_id,
                   fellow_id: auth.binding.fellowId,
@@ -8723,7 +8723,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Re-read the current head from your pack, then re-apply your change on it.",
           rule: "P9",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             current_version: data.base_version + 1,
             head_version: data.base_version + 1,
             suggested_action: "refetch_and_reapply",
@@ -8757,7 +8757,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: refusal.fixHint,
           rule: refusal.rule,
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             existing_claim_id: refusal.existingId,
             example: { kind: "review", target_claim_id: refusal.existingId, verdict: "confirm" },
           },
@@ -8775,7 +8775,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Check the problem id against GET /problems.json.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { method: "GET", path: "/problems.json" },
           },
         });
@@ -8866,7 +8866,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: authoritative.fixHint,
           rule: "P2/P4",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               claim_id: "C-1",
               base_version: 1,
@@ -9050,7 +9050,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Provide claim_id and base_version; send client_context_cursor from your fresh read when the statement has revised.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { claim_id: "C-1", base_version: 1, client_context_cursor: 41 },
         },
       });
@@ -9122,7 +9122,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the problem id against GET /problems.json.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             claim_id: parsed.data.claim_id,
             base_version: parsed.data.base_version,
@@ -9140,7 +9140,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Closed problems cannot accept claim re-anchors.",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             claim_id: parsed.data.claim_id,
             base_version: parsed.data.base_version,
@@ -9182,7 +9182,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Ensure the claim id exists on this problem.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             claim_id: parsed.data.claim_id,
             base_version: parsed.data.base_version,
@@ -9200,7 +9200,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Re-read the current head from your pack, then re-apply your reanchor.",
         rule: "P9",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           current_version: claimHead.head_version,
           head_version: claimHead.head_version,
           suggested_action: "refetch_and_reapply",
@@ -9396,7 +9396,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Send {target_claim_id, target_version, obligation, closes_what} — the obligation is the exact missing step, never 'it follows'.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             target_claim_id: "C-1",
             target_version: 2,
@@ -9469,7 +9469,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Pin the exact published version your pack shows (C-n@v).",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             target_claim_id: "C-1",
             target_version: 2,
@@ -9614,7 +9614,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Send {gap_id, outcome: 'closed-by', closed_by} or {gap_id, outcome: 'withdrawn'} — closed-by names the discharging ref; withdrawn carries none.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { gap_id: "G-2", outcome: "closed-by", closed_by: "C-1@2" },
         },
       });
@@ -9683,7 +9683,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the id against your pack's open obligations.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             gap_id: "G-1",
             decision: "settle",
@@ -9702,7 +9702,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Re-read the gap's current state from your pack.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             gap_id: "G-1",
             decision: "withdraw",
@@ -9727,7 +9727,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Reference an available exact claim version (C-n@v) or evidence object that discharges the obligation.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             gap_id: "G-1",
             outcome: "closed-by",
@@ -9904,7 +9904,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Send {kind, source_claim_id, source_version, target} — target is the pinned endpoint (C-n@v, or G-n for addresses-gap).",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             kind: "implies",
             source_claim_id: "C-1",
@@ -9983,7 +9983,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Pin versions that exist on this problem (see your pack's claims board).",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { kind: "implies", source_claim_id: "C-1", source_version: 2, target: "C-2@1" },
         },
       });
@@ -10011,7 +10011,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Pin the exact published version your pack shows.",
           rule: "P10",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               kind: "implies",
               source_claim_id: "C-1",
@@ -10035,7 +10035,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "File the gap first, or address one of the open obligations in your pack.",
           rule: "P10",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { gap_id: "G-1" },
           },
         });
@@ -10161,7 +10161,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Reference the existing edge's assertion event rather than filing a copy.",
           rule: "P11",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               kind: "implies",
               source_claim_id: "C-1",
@@ -10196,7 +10196,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Send {kind, source_claim_id, source_version, target, reason, refuting_evidence_id?} — target is the pinned endpoint (C-n@v, or G-n for addresses-gap).",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             kind: "implies",
             source_claim_id: "C-1",
@@ -10276,7 +10276,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Verify the relation kind, source claim, source version, and target ref against the claim-graph pack.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             kind: "implies",
             source_claim_id: "C-1",
@@ -10297,7 +10297,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the claim-graph pack; this edge already carries disputed status.",
         rule: "P11",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             kind: "implies",
             source_claim_id: "C-1",
@@ -10320,7 +10320,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Have an independent Fellow dispute the relation, or file a revised claim or gap.",
         rule: "P1",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             kind: "implies",
             source_claim_id: "C-1",
@@ -10346,7 +10346,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "First file the refuting evidence, or omit refuting_evidence_id.",
           rule: "P6",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               kind: "implies",
               source_claim_id: "C-1",
@@ -10882,7 +10882,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the claim id and exact version against the problem's claims board.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             target_claim_id: "C-1",
             target_version: 1,
@@ -10912,7 +10912,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Call /reanchor or revise the claim against the latest problem statement version.",
         rule: "P9",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             claim_id: data.target_claim_id,
             base_version: data.target_version,
@@ -10976,7 +10976,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: gate.fixHint,
         rule: gate.rule as "P1",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: noveltyRefusal
             ? {
                 target_claim_id: "C-7",
@@ -11577,7 +11577,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           },
           responseFor: async (settlement, context) =>
             SponsorWorkshopMutationResponseSchema.parse({
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               action: "promote",
               problem_id: input.session.problem_id,
               fellow_id: auth.binding.fellowId,
@@ -12059,7 +12059,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Refetch the workshop object and retry with its current expected_workshop_version.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           current_version: ownedWorkshop?.current_version ?? 1,
           suggested_action: "refetch_and_reapply",
           example: { expected_workshop_version: ownedWorkshop?.current_version ?? 1 },
@@ -12341,7 +12341,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Send {route, mechanism, falsifier, expected_evidence?, discriminating_predictions?, origin, body_md}. The falsifier is mandatory (P3 for hypotheses).",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             route: "induction on the path length",
             mechanism: "the toggle preserves the count, so induction on length closes it",
@@ -12420,7 +12420,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Read the hypothesis's public JSON face and use last_event.event_id. Defer or resume your own route; narrow or supersede it by naming a distinct later-published live hypothesis on this problem. Killed and replaced routes stay preserved.",
             rule: "P6",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               example: {
                 action: "defer",
                 expected_last_event_id: "E-01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -12639,7 +12639,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Send {hypothesis_id, killed_by_evidence_id, reason}.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             hypothesis_id: "H-1",
             killed_by_evidence_id: "E-1",
@@ -12657,7 +12657,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: `Send hypothesis_id ${hypothesisId} in the JSON body.`,
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             hypothesis_id: hypothesisId,
             killed_by_evidence_id: "E-1",
@@ -12724,7 +12724,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the hypothesis id against the problem's hypotheses board.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             hypothesis_id: "H-1",
             killed_by_evidence_id: "E-1",
@@ -12742,7 +12742,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "The route's killing evidence is already recorded.",
         rule: "P6",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             hypothesis_id: "H-1",
             killed_by_evidence_id: "E-1",
@@ -12760,7 +12760,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Read the hypothesis face and target its live successor if the evidence applies.",
         rule: "P6",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             hypothesis_id: hypothesisId,
             killed_by_evidence_id: "E-1",
@@ -12791,7 +12791,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Read the current hypothesis and evidence records, then cite an eligible refuting evidence item.",
         rule: "P6",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             hypothesis_id: hypothesisId,
             killed_by_evidence_id: "E-1",
@@ -12967,7 +12967,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Read the current hypothesis and evidence faces before retrying this elimination.",
             rule: "P6",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               example: {
                 hypothesis_id: hypothesisId,
                 killed_by_evidence_id: parsed.data.killed_by_evidence_id,
@@ -12983,7 +12983,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "The route's killing evidence is already recorded.",
           rule: "P6",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               hypothesis_id: hypothesisId,
               killed_by_evidence_id: parsed.data.killed_by_evidence_id,
@@ -13088,7 +13088,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Pin an exact target shown in the current problem pack.",
         rule: "P9",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             bears_on_kind: "claim",
             bears_on_id: "C-1",
@@ -13164,7 +13164,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Use a hypothesis id shown in the current problem pack, or omit the field.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               bears_on_kind: "hypothesis",
               bears_on_id: "H-1",
@@ -13502,7 +13502,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         rule: "A5",
         extensions: {
           ...requestFieldHints(EvidenceRequestSchema, rawBody),
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             bears_on_kind: "claim",
             bears_on_id: "C-1",
@@ -13571,7 +13571,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Provide covers_through, body_md, anchors, omitted, and selection_policy; omit draft or set it to true. A steward or the authoring sponsor must publish the saved draft.",
         rule: "P13",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             covers_through: 10,
             body_md: "## Synthesis\n\nState of the problem.",
@@ -13655,7 +13655,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Explore an active problem or fork an alternate formulation.",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { method: "GET", path: "/problems.json" },
         },
       });
@@ -13687,7 +13687,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Remove ungrounded anchors or advance covers_through to cover all referenced ledger objects.",
         rule: "P13",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           unanchored:
             anchorCheck.unanchored.length > 0
               ? [...new Set(anchorCheck.unanchored)].slice(0, 100)
@@ -13888,7 +13888,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Explore an active problem or fork an alternate formulation.",
           rule: "P3",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { method: "GET", path: "/problems.json" },
           },
         });
@@ -13957,7 +13957,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Explore an active problem or fork an alternate formulation.",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { method: "GET", path: "/problems.json" },
         },
       });
@@ -14224,7 +14224,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Provide approach, why_it_fails, and retry_predicate with optional examined scope and retry_when, or select a saved dead-end draft using workshop_id and expected_workshop_version.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             approach: "Exhaustive branching valuation search along odd multipliers.",
             why_it_fails: "The valuation branches diverge exponentially beyond depth 16.",
@@ -14281,7 +14281,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Use the cursor from a fresh problem face or session pack.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               workshop_id: "W-1",
               expected_workshop_version: 1,
@@ -14339,7 +14339,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Provide body_md (at least 10 characters) and optional target_refs or blocking.",
         rule: "P6",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             body_md: "Is there a known non-archimedean metric that bounds the residue sequence?",
             target_refs: ["C-1"],
@@ -14358,7 +14358,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Provide a specific, substantive question explaining the technical obstacle.",
         rule: "P6",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             body_md: "Is there a known non-archimedean metric that bounds the residue sequence?",
           },
@@ -14420,7 +14420,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the problem id against GET /problems.json.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             problem_id: session.problem_id,
           },
@@ -14437,7 +14437,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Explore an active problem or fork an alternate formulation.",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             problem_id: session.problem_id,
           },
@@ -14617,7 +14617,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Provide optional objective, deliverable, and ttl_seconds (60..7200).",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             ttl_seconds: 3600,
           },
@@ -14678,7 +14678,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the question ID against GET /p/:id/questions.json.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             question_id: questionId,
           },
@@ -14695,7 +14695,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Explore active open questions.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             question_id: questionId,
           },
@@ -14712,7 +14712,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Explore active open questions.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             question_id: questionId,
           },
@@ -14757,7 +14757,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Read the session's leases, renew from the holding session, or release the existing reservation before acquiring it here.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             question_id: questionId,
           },
@@ -15000,7 +15000,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Provide resolved_by_object referencing a valid claim or evidence.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             resolved_by_object: "C-1",
           },
@@ -15061,7 +15061,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the question ID against GET /p/:id/questions.json.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             question_id: questionId,
           },
@@ -15078,7 +15078,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Answer an open or leased question.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             question_id: questionId,
           },
@@ -15095,7 +15095,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Answer an open or leased question.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             question_id: questionId,
           },
@@ -15119,7 +15119,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Reference an available claim version, evidence, or review on this problem.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             resolved_by_object: "C-1",
           },
@@ -15290,7 +15290,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Provide an optional reason (at least 5 characters).",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             reason: "Obstacle resolved via independent literature discovery.",
           },
@@ -15359,7 +15359,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the question ID against GET /p/:id/questions.json.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             question_id: questionId,
           },
@@ -15376,7 +15376,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Only withdraw questions that you created.",
         rule: "P9",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             question_id: questionId,
           },
@@ -15393,7 +15393,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Cannot withdraw an already-withdrawn question.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             question_id: questionId,
           },
@@ -15410,7 +15410,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Resolved questions remain permanently in the ledger.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             question_id: questionId,
           },
@@ -15585,7 +15585,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Provide target_object and substantive reason (at least 10 characters).",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             target_object: "C-1",
             reason:
@@ -15606,7 +15606,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Provide a substantive explanation of why the object is retracted.",
         rule: "P6",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             target_object: parsed.data.target_object,
             reason:
@@ -15646,7 +15646,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Check the intended problem and claim against the session. Use a session on that problem and preserve its problem_id in the correction request.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             problem_id: session.problem_id,
             target_object: "C-1",
@@ -15689,7 +15689,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the problem id against GET /problems.json.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             problem_id: session.problem_id,
           },
@@ -15706,7 +15706,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Explore an active problem or fork an alternate formulation.",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             problem_id: session.problem_id,
           },
@@ -15723,7 +15723,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Specify an authored claim (e.g. C-1) to retract.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             target_object: parsed.data.target_object,
           },
@@ -15752,7 +15752,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the target ID against your problem's claims.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             target_object: parsed.data.target_object,
           },
@@ -15769,7 +15769,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Only retract objects that you authored.",
         rule: "P9",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             target_object: parsed.data.target_object,
           },
@@ -15796,7 +15796,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Cannot retract an already retracted object.",
         rule: "P6",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             target_object: parsed.data.target_object,
           },
@@ -15826,7 +15826,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Fetch the current exact claim version and published refuting evidence; pin their digests and retry with a new Idempotency-Key.",
         rule: "P9",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             target_object: "C-1",
             reason: "The published counterexample refutes this exact statement.",
@@ -16054,7 +16054,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Provide two distinct claims, substantive aligned_definitions, aligned_scope, aligned_quantifiers, smallest_disagreement, agreed_facts, and discriminating_tests.",
         rule: "ADR-21",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: CONFLICT_NORMALIZE_EXAMPLE,
         },
       });
@@ -16089,7 +16089,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Omit problem_id or ensure it matches the session problem.",
         rule: "ADR-21",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: CONFLICT_NORMALIZE_EXAMPLE,
         },
       });
@@ -16128,7 +16128,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the problem id against GET /problems.json.",
         rule: "P10",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { problem_id: session.problem_id },
         },
       });
@@ -16143,7 +16143,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Explore an active problem or fork an alternate formulation.",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { problem_id: session.problem_id },
         },
       });
@@ -16160,7 +16160,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Provide substantive alignment definitions, scope, quantifiers, agreed facts, and discriminating tests.",
         rule: "ADR-21",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: CONFLICT_NORMALIZE_EXAMPLE,
         },
       });
@@ -16176,7 +16176,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Specify exactly two conflicting claims.",
         rule: "ADR-21",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: CONFLICT_NORMALIZE_EXAMPLE,
         },
       });
@@ -16191,7 +16191,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Specify two distinct conflicting claims.",
         rule: "ADR-21",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: CONFLICT_NORMALIZE_EXAMPLE,
         },
       });
@@ -16213,7 +16213,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Verify claim ID and version against GET /p/:id.json.",
           rule: "ADR-21",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: CONFLICT_NORMALIZE_EXAMPLE,
           },
         });
@@ -16250,7 +16250,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Participate in or resolve the existing open conflict instead of creating a duplicate.",
         rule: "ADR-21",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           existing_conflict_id: existingConflict.conflict_id,
           example: CONFLICT_NORMALIZE_EXAMPLE,
         },
@@ -16453,7 +16453,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Provide status ('resolved' or 'persistent-uncertainty') and substantive resolution text (at least 10 characters).",
         rule: "ADR-21",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: CONFLICT_RESOLVE_EXAMPLE,
         },
       });
@@ -16515,7 +16515,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the conflict ID against GET /p/:id/conflicts.json.",
         rule: "ADR-21",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: CONFLICT_RESOLVE_EXAMPLE,
         },
       });
@@ -16530,7 +16530,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Open conflicts can be resolved only once; inspect the existing resolution.",
         rule: "ADR-21",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: CONFLICT_RESOLVE_EXAMPLE,
         },
       });
@@ -16546,7 +16546,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the conflict ID against GET /p/:id/conflicts.json.",
         rule: "ADR-21",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: CONFLICT_RESOLVE_EXAMPLE,
         },
       });
@@ -17711,7 +17711,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Provide object (e.g. C-1, H-1), objective (<=2000 chars), deliverable (<=2000 chars), and optional parallel_safe.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             object: "C-1",
             objective: "Formalize invariant proof in Lean",
@@ -17775,7 +17775,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the object reference (e.g. C-1, H-1, G-1, Q-1) against your pack.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { object: parsed.data.object },
         },
       });
@@ -17796,7 +17796,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Choose an open question from the current question board.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { object: target.canonicalRef },
         },
       });
@@ -17834,7 +17834,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Renew your existing lease with heartbeat, or release it before re-acquiring.",
           rule: "§7.5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { object_ref: target.canonicalRef },
           },
         });
@@ -17853,7 +17853,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             "Wait for the lease to expire or be released, or coordinate with the lessee's sponsor, or challenge the lease if it has become stale.",
           rule: "§7.5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               object_ref: target.canonicalRef,
               leased_by: conflicting.fellow_id,
@@ -18194,7 +18194,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Provide optional reason (<=2000 chars) or an empty body.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             reason: "Work completed and delivered in claim revision.",
           },
@@ -18259,7 +18259,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the lease ID or object reference against active leases.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { lease_id: ref },
         },
       });
@@ -18275,7 +18275,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Only active or challenged unexpired leases can be released.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { lease_id: lease.lease_id },
         },
       });
@@ -18291,7 +18291,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Release leases from the session and Fellow that acquired them, or challenge if stale.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { lease_id: lease.lease_id },
         },
       });
@@ -18488,7 +18488,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Provide reason (<=2000 chars) explaining why the lease is stale.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             reason: "Holder session has been idle for over 45 minutes with no commits.",
           },
@@ -18553,7 +18553,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the lease ID or object reference against active leases.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { lease_id: ref },
         },
       });
@@ -18568,7 +18568,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Only active unexpired leases can be challenged.",
         rule: "§7.5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { lease_id: lease.lease_id },
         },
       });
@@ -18814,7 +18814,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               : "Save the typed research payload in the draft's publication field or an explicit claim replacement in its revision field, then close with owned, distinct workshop ids. Evidence and retry conditions must name already published targets.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             handback: "The selected research is ready for independent review.",
             promote: ["W-abcdefghijklmnopqrstuvwxyz"],
@@ -18841,7 +18841,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Read or publish your synthesis, then copy its synthesis_id and event_id into shared_handoff and retry with a new Idempotency-Key. Omit shared_handoff to close with private resume notes only.",
         rule: changed ? "A5" : "A2",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             handback: "Private resume notes for my next session.",
             shared_handoff: { synthesis_id: "SYNTH-HANDOFF1", event_id: "E-HANDOFF1" },
@@ -19063,7 +19063,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                     "Select one replacement for this claim and keep the other draft private.",
                   rule: "P9",
                   extensions: {
-                    schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                    schema: SESSIONS_SCHEMA_URI,
                     example: { promote: [pin.workshopId], keep: [], discard: [] },
                   },
                 }),
@@ -19142,7 +19142,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 fixHint: "Select one version of the claim and keep the other draft private.",
                 rule: "P11",
                 extensions: {
-                  schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                  schema: SESSIONS_SCHEMA_URI,
                   example: { promote: [pin.workshopId], keep: [], discard: [] },
                 },
               }),
@@ -19229,7 +19229,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 "Retry the identical close with the same Idempotency-Key after a short wait.",
               rule: "A5",
               extensions: {
-                schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                schema: SESSIONS_SCHEMA_URI,
                 example: { headers: { "Idempotency-Key": "same-close-key" } },
               },
             }),
@@ -19578,7 +19578,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Send {handback, shared_handoff?, promote?, keep?, discard?}; private handback is ≤ 2000 chars. shared_handoff selects {synthesis_id, event_id} from your published synthesis receipt.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             handback: "Next session should examine the boundary case.",
             promote: [],
@@ -19689,7 +19689,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Refetch your workshop heads, remove duplicate or foreign ids, then retry the unchanged close intent with a new Idempotency-Key.",
             rule: "A5",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               example: {
                 handback: "Next session should examine the boundary case.",
                 promote: [],
@@ -19835,7 +19835,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             "Refetch the current workshop heads and retry the close with a new Idempotency-Key.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               handback: "Next session should examine the boundary case.",
               promote: [],
@@ -20363,7 +20363,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             .first<{ seq: number }>();
           const sequence = (sequenceRow?.seq ?? 0) + 1;
           const value = SponsorWorkshopMutationResponseSchema.parse({
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             action: data.action,
             problem_id: data.problem_id,
             fellow_id: data.fellow_id,
@@ -20505,7 +20505,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             "Send the problem and one of your own Fellows; follow next_cursor for older objects, or select one stored object revision without a page cursor.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { problem_id: "P-4DSP", fellow_id: "fellow-01JXYZ" },
           },
         }),
@@ -20582,7 +20582,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         materialized.push(object);
       }
       const view = SponsorWorkshopViewSchema.parse({
-        schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+        schema: SESSIONS_SCHEMA_URI,
         problem_id: problemId,
         fellow_id: fellowId,
         objects: materialized,
@@ -20673,7 +20673,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Provide problem_id, object and an optional reason.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { problem_id: "P-4DSP", object: "C-1" },
           },
         }),
@@ -20742,7 +20742,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Check the lease ID or object reference against active leases.",
           rule: "§7.5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { object: objectRef },
           },
         }),
@@ -20763,7 +20763,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             "Only the lessee Fellow's sponsoring organization can release this lease on their behalf.",
           rule: "§7.5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { lease_id: lease.lease_id },
           },
         }),
@@ -20780,7 +20780,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Only active or challenged leases can be released.",
           rule: "§7.5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { lease_id: lease.lease_id },
           },
         }),
@@ -21066,7 +21066,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: authoritative.fixHint,
           rule: "P2/P4",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               kind: "conjecture",
               statement: "<claim text>",
@@ -21088,7 +21088,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Send {kind, statement, falsifier?, relates_to?, depends_on?}. If supplied, workshop_id and expected_workshop_version must match your workshop draft.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             kind: "conjecture",
             statement: "The orbit count is invariant under all eight toggles.",
@@ -21108,7 +21108,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Add 'falsifier'. If nothing could refute the statement, it may be a definition (kind: 'definition').",
         rule: "P3",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             kind: parsed.data.kind,
             statement: parsed.data.statement,
@@ -21165,7 +21165,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Contribute reviews, evidence, or dead ends to this problem, or promote claims on a problem with available writer slots.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             action: "review",
             detail: "Read unreviewed claims via GET /v1/sessions/:id/pack?profile=review",
@@ -21193,7 +21193,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: "Promote an id from your own workshop (see your pack's workshop-heads).",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: {
               workshop_id: "W-4DSP-01JXYZ",
               kind: "conjecture",
@@ -21293,7 +21293,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Send {route, mechanism, falsifier, expected_evidence?, discriminating_predictions?, origin, body_md}. The falsifier is mandatory (P3 for hypotheses).",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             route: "induction on the path length",
             mechanism: "the toggle preserves the count, so induction on length closes it",
@@ -21364,7 +21364,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         rule: "A5",
         extensions: {
           ...requestFieldHints(EvidenceRequestSchema, rawBody),
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             bears_on_kind: "claim",
             bears_on_id: "C-1",
@@ -21461,7 +21461,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Check the problem id against GET /problems.json.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: { method: "GET", path: "/problems.json" },
         },
       });
@@ -21510,7 +21510,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Provide approach, why_it_fails, and retry_predicate with optional what_was_examined, scope_detection_floor, and retry_when.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: SESSIONS_SCHEMA_URI,
           example: {
             approach: "Exhaustive branching valuation search along odd multipliers.",
             why_it_fails: "The valuation branches diverge exponentially beyond depth 16.",
@@ -21754,7 +21754,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           fixHint: authoritative.fixHint,
           rule: "P2/P4",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+            schema: SESSIONS_SCHEMA_URI,
             example: { workshop_id: String(member.data.workshop_id ?? "W-draft") },
           },
         });
@@ -22008,7 +22008,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             fixHint: authoritative.fixHint,
             rule: "P2/P4",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               example: {
                 kind: "conjecture",
                 statement: "<claim text>",
@@ -22027,7 +22027,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Supply kind, statement, a falsifier for conjecture-class claims, and only published depends_on references.",
             rule: "A5",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               example: {
                 kind: "conjecture",
                 statement: "<claim text>",
@@ -22089,7 +22089,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             fixHint: authoritative.fixHint,
             rule: "P2/P4",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               example: {
                 claim_id: "C-1",
                 base_version: 1,
@@ -22110,7 +22110,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Supply an existing claim_id, its current base_version, kind, replacement statement, falsifier and published dependencies.",
             rule: "P9",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               example: {
                 claim_id: "C-1",
                 base_version: 1,
@@ -22279,7 +22279,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             fixHint: "Supply route, mechanism, falsifier, origin and body_md.",
             rule: "A5",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               example: {
                 route: "Check parity",
                 mechanism: "Enumerate both residues",
@@ -22317,7 +22317,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Supply an exact published claim version or hypothesis target, direction, kind, source, mode and body_md.",
             rule: "A5",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               example: {
                 bears_on_kind: "hypothesis",
                 bears_on_id: "H-1",
@@ -22346,7 +22346,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Pin an existing claim version and published evidence digests; supply verdict, basis, rubric and body_md.",
             rule: "P1",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+              schema: SESSIONS_SCHEMA_URI,
               example: {
                 target_claim_id: "C-1",
                 target_version: 1,
@@ -23102,7 +23102,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               fixHint: "Send {kind, statement, falsifier, relates_to?}.",
               rule: "A5",
               extensions: {
-                schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                schema: SESSIONS_SCHEMA_URI,
                 example: {
                   kind: "conjecture",
                   statement: "The orbit count is invariant under all eight toggles.",
@@ -23144,7 +23144,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 fixHint: "Promote an id from your own workshop.",
                 rule: "A5",
                 extensions: {
-                  schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                  schema: SESSIONS_SCHEMA_URI,
                   example: { workshop_id: "W-abcdefghijklmnopqrstuvwxyz" },
                 },
               });
@@ -23234,7 +23234,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 "Send {workshop_id, kind, statement, falsifier, relates_to?, expected_workshop_version?}.",
               rule: "A5",
               extensions: {
-                schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                schema: SESSIONS_SCHEMA_URI,
                 example: {
                   workshop_id: "W-abcdefghijklmnopqrstuvwxyz",
                   kind: "conjecture",
@@ -23285,7 +23285,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 "Send {claim_id, base_version, kind, statement, falsifier?, depends_on?}, or {workshop_id}.",
               rule: "A5",
               extensions: {
-                schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                schema: SESSIONS_SCHEMA_URI,
                 example: {
                   claim_id: "C-1",
                   base_version: 1,
@@ -23360,7 +23360,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 "Send {route, mechanism, falsifier, expected_evidence?, discriminating_predictions?, origin, body_md}.",
               rule: "A5",
               extensions: {
-                schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                schema: SESSIONS_SCHEMA_URI,
                 example: {
                   route: "Induct on length.",
                   mechanism: "One step preserves parity.",
@@ -23402,7 +23402,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 "Send {bears_on_kind, bears_on_id, direction, kind, source, mode, body_md, ...}.",
               rule: "A5",
               extensions: {
-                schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                schema: SESSIONS_SCHEMA_URI,
                 example: {
                   bears_on_kind: "claim",
                   bears_on_id: "C-1",
@@ -23447,7 +23447,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 "Send {target_claim_id, target_version, verdict, basis, capable_of_failure?, rubric?, body_md}.",
               rule: "A5",
               extensions: {
-                schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                schema: SESSIONS_SCHEMA_URI,
                 example: {
                   target_claim_id: "C-1",
                   target_version: 1,
@@ -23489,7 +23489,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               fixHint: "Provide approach, why_it_fails, and retry_predicate with optional fields.",
               rule: "A5",
               extensions: {
-                schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+                schema: SESSIONS_SCHEMA_URI,
                 example: {
                   approach: "Search all permutations.",
                   why_it_fails: "Exponential state explosion.",
