@@ -772,9 +772,10 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
         fellowId: "F-0123456789ABCDEFGHJKMNPQRS",
         problemId: "P-TEST1",
         sponsorId: "SP-1",
+        sessionId: "S-1",
         members: [
-          { route: "promote", idempotencyKey: "k-1" },
-          { route: "promote", idempotencyKey: "k-2" },
+          { route: "promote", idempotencyKey: "k-1", requestDigest: `sha256:${"a".repeat(64)}` },
+          { route: "promote", idempotencyKey: "k-2", requestDigest: `sha256:${"b".repeat(64)}` },
         ],
         now: 1_700_000_000_000,
       }),
