@@ -1384,14 +1384,14 @@ export async function buildHelloResponse(input: {
           db
             .prepare(
               `SELECT pm.problem_id, pm.role, pm.joined_at,
-                 p.title, p.status, p.sponsor_id, p.created_by_fellow_id,
-                 p.status IN ('active', 'sharpening', 'under-result-review')
-                   AND p.admission_mode <> 'archived-read-only' AS active
-               FROM problem_memberships pm
-               LEFT JOIN problems p ON pm.problem_id = p.id
-                 AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
-               WHERE pm.fellow_id = ?
-               ORDER BY pm.joined_at, pm.problem_id`,
+             p.title, p.status, p.sponsor_id, p.created_by_fellow_id,
+             p.status IN ('active', 'sharpening', 'under-result-review')
+               AND p.admission_mode <> 'archived-read-only' AS active
+           FROM problem_memberships pm
+           LEFT JOIN problems p ON pm.problem_id = p.id
+             AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
+           WHERE pm.fellow_id = ?
+           ORDER BY pm.joined_at, pm.problem_id`,
             )
             .bind(binding.fellowId)
             .all<
