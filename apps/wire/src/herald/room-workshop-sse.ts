@@ -193,7 +193,10 @@ export class WorkshopRoomStreams {
             while (!controller.signal.aborted) {
               await pause(pollIntervalMs, controller.signal);
               alive(controller.signal);
-              if (now() < started || now() - started >= lifetimeMs) break;
+              if (now() < started || now() - started >= lifetimeMs) {
+                reconnect();
+                break;
+              }
               const head = await bounded(
                 () => workshopHead(authorized.sponsorId, scope.fellowId, scope.problemId),
                 deps.operationTimeoutMs ?? 4_000,

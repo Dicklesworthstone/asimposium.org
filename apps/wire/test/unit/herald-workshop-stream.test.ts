@@ -244,4 +244,31 @@ describe("private workshop streamed-fetch fallback", () => {
       sqlite.close();
     }
   });
+
+  test("emits reconnect when poll wake observes lifetime expiry before setTimeout fires", async () => {
+    const base = Date.now();
+    let reads = 0;
+    const streams = new WorkshopRoomStreams({
+      verifyWorkshopTicket: (ticket, at) =>
+        verifyWorkshopRoomTicket(ticket, { signingKey: KEY }, at),
+      consumeTicketNonce: async () => true,
+      workshopHead: async () => ({ cursor: 7 }),
+      refuse: roomRefusal,
+      socketCount: () => 0,
+      now: () => {
+        reads += 1;
+        // Advance 250ms per read so the first 5ms poll wake observes elapsed >= lifetimeMs (500ms)
+        // well before the 500ms setTimeout fires, while keeping ticket verification within its TTL.
+        return base + reads * 250;
+      },
+      lifetimeMs: 500,
+      pollIntervalMs: 5,
+    });
+    const response = await streams.fetch(request({ auth: await mint() }), scope);
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).toContain("event: workshop-update");
+    expect(text.match(/event: reconnect/g)?.length).toBe(1);
+    expect(streams.count()).toBe(0);
+  });
 });
