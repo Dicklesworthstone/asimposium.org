@@ -134,7 +134,7 @@ await runLocalWorkerJourney(async (context) => {
 
   const first = await assertRelation(a, 1, b);
   const offered = await expectMove([`${a}@1`, `${b}@1`]);
-  assert.deepEqual(await workingMove(), offered);
+  assertWorkingMoveEquivalent(await workingMove(), offered, session);
   const publicMoves = () => call(`/p/${problem}/moves.json`);
   assert.deepEqual(
     normalization(await publicMoves()),
