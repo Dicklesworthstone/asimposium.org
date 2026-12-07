@@ -311,12 +311,12 @@ import {
   readableHypothesisTarget,
 } from "./hypothesis-lifecycle.ts";
 import { expireIdleSessions, idleSessionNoticeId } from "./idle";
-import { prioritizeSessionContext, sessionIntentPackActions } from "./intent-context.ts";
 import {
   authoredHandbackSql,
   releaseDirectAppendSessions,
   trackDirectAppendSession,
 } from "./implicit-session";
+import { prioritizeSessionContext, sessionIntentPackActions } from "./intent-context.ts";
 import {
   readDeadEndPack,
   readLedgerPackSection,
@@ -432,6 +432,76 @@ const HINT_WRITER_SLOT =
 const HINT_ACTIVE_LEASE =
   "Wait for the lease to expire or be released, or coordinate with the lessee's sponsor, or challenge the lease if it has become stale.";
 const HINT_HEARTBEAT_BODY = "Send {} or an empty body to renew session presence and active leases.";
+function heartbeatBodyInvalidProblem(): Response {
+  return validatedProblem({
+    status: 422,
+    code: "SESSION_HEARTBEAT_BODY_INVALID",
+    title: "The session-heartbeat body does not match the contract",
+    detail: "The JSON body does not match the session-heartbeat contract.",
+    fixHint: HINT_HEARTBEAT_BODY,
+    rule: "A5",
+    extensions: { schema: SESSIONS_SCHEMA_URI, example: {} },
+  });
+}
+
+// Two concurrent requests can both pass the replay preflight. Only the exact
+// replay-row owner may keep its separate Krater event; a loser deliberately
+// violates idempotency.request_digest NOT NULL, rolling its batch back.
+function replayCursorAndIdempotencyStatements(
+  db: Env["DB"],
+  scope: string,
+  principal: string,
+  callerKey: string,
+  requestDigest: string,
+  claimToken: string,
+  problemId: string,
+  kraterIdempotencyKey: string,
+  eventId: string,
+  sequence: number,
+): D1PreparedStatement[] {
+  return [
+    db
+      .prepare(
+        `UPDATE public_cursor SET cursor = cursor + 1
+ WHERE singleton = 1 AND EXISTS (
+   SELECT 1 FROM session_write_replays
+   WHERE scope = ? AND principal_scope = ?
+     AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+ )`,
+      )
+      .bind(scope, principal, callerKey, requestDigest, claimToken),
+    db
+      .prepare(
+        `UPDATE idempotency
+ SET request_digest = CASE WHEN EXISTS (
+   SELECT 1 FROM session_write_replays
+   WHERE scope = ? AND principal_scope = ?
+     AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+ ) THEN request_digest ELSE NULL END
+ WHERE problem_id = ? AND idempotency_key = ?
+   AND event_id = ? AND event_seq = ?`,
+      )
+      .bind(
+        scope,
+        principal,
+        callerKey,
+        requestDigest,
+        claimToken,
+        problemId,
+        kraterIdempotencyKey,
+        eventId,
+        sequence,
+      ),
+  ];
+}
+
+function selectProblemStatus(db: Env["DB"], problemId: string): Promise<{ status: string } | null> {
+  return db
+    .prepare("SELECT status FROM problems WHERE id = ?")
+    .bind(problemId)
+    .first<{ status: string }>();
+}
+
 const EXAMPLE_ORBIT_STATEMENT = "The orbit count is invariant under all eight toggles.";
 const EXAMPLE_ORBIT_FALSIFIER = "A toggle sequence that changes the orbit count.";
 
@@ -858,6 +928,7 @@ interface SessionRow {
 interface PackSessionRow {
   readonly session_id: string;
   readonly problem_id: string;
+  readonly intent: string | null;
   readonly closed_at: string | null;
   readonly provenance_json: string | null;
 }
@@ -1648,48 +1719,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               settlement.sequence,
               ...authorityValues,
             ),
-          input.db
-            .prepare(
-              `UPDATE public_cursor SET cursor = cursor + 1
-               WHERE singleton = 1 AND EXISTS (
-                 SELECT 1 FROM session_write_replays
-                 WHERE scope = ? AND principal_scope = ?
-                   AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
-               )`,
-            )
-            .bind(
-              input.scope,
-              input.principal,
-              input.callerKey,
-              input.requestDigest,
-              input.claimToken,
-            ),
-          // Two concurrent requests can both pass the replay preflight. Only
-          // the exact replay-row owner may keep its separate Krater event; a
-          // loser deliberately violates idempotency.request_digest NOT NULL,
-          // rolling its entire event/projection batch back.
-          input.db
-            .prepare(
-              `UPDATE idempotency
-               SET request_digest = CASE WHEN EXISTS (
-                 SELECT 1 FROM session_write_replays
-                 WHERE scope = ? AND principal_scope = ?
-                   AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
-               ) THEN request_digest ELSE NULL END
-               WHERE problem_id = ? AND idempotency_key = ?
-                 AND event_id = ? AND event_seq = ?`,
-            )
-            .bind(
-              input.scope,
-              input.principal,
-              input.callerKey,
-              input.requestDigest,
-              input.claimToken,
-              input.session.problem_id,
-              input.kraterIdempotencyKey,
-              settlement.eventId,
-              settlement.sequence,
-            ),
+          ...replayCursorAndIdempotencyStatements(
+            input.db,
+            input.scope,
+            input.principal,
+            input.callerKey,
+            input.requestDigest,
+            input.claimToken,
+            input.session.problem_id,
+            input.kraterIdempotencyKey,
+            settlement.eventId,
+            settlement.sequence,
+          ),
           ...(input.statementsAfterReplay ?? []),
           ...(sponsorWorkshop
             ? sponsorWorkshopRevisionStatements(input.db, {
@@ -2314,7 +2355,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   ): Promise<PackSessionRow | Response> {
     const row = await db
       .prepare(
-        "SELECT session_id, problem_id, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?",
+        "SELECT session_id, problem_id, intent, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?",
       )
       .bind(sessionId, fellowId)
       .first<PackSessionRow>();
@@ -3431,18 +3472,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const bodyBytes = await readBoundedRequestBody(c.req.raw, MAX_SESSION_REQUEST_BODY_BYTES);
     if (!bodyBytes.ok) {
       if (bodyBytes.reason === "too-large") return sessionBodyTooLargeProblem();
-      return validatedProblem({
-        status: 422,
-        code: "SESSION_HEARTBEAT_BODY_INVALID",
-        title: "The session-heartbeat body does not match the contract",
-        detail: "The JSON body does not match the session-heartbeat contract.",
-        fixHint: HINT_HEARTBEAT_BODY,
-        rule: "A5",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {},
-        },
-      });
+      return heartbeatBodyInvalidProblem();
     }
 
     let bodyJson: unknown = {};
@@ -3450,36 +3480,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       try {
         bodyJson = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bodyBytes.bytes));
       } catch {
-        return validatedProblem({
-          status: 422,
-          code: "SESSION_HEARTBEAT_BODY_INVALID",
-          title: "The session-heartbeat body does not match the contract",
-          detail: "The JSON body does not match the session-heartbeat contract.",
-          fixHint: HINT_HEARTBEAT_BODY,
-          rule: "A5",
-          extensions: {
-            schema: SESSIONS_SCHEMA_URI,
-            example: {},
-          },
-        });
+        return heartbeatBodyInvalidProblem();
       }
     }
 
     const parsed = SessionHeartbeatRequestSchema.safeParse(bodyJson);
-    if (!parsed.success) {
-      return validatedProblem({
-        status: 422,
-        code: "SESSION_HEARTBEAT_BODY_INVALID",
-        title: "The session-heartbeat body does not match the contract",
-        detail: "The JSON body does not match the session-heartbeat contract.",
-        fixHint: HINT_HEARTBEAT_BODY,
-        rule: "A5",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {},
-        },
-      });
-    }
+    if (!parsed.success) return heartbeatBodyInvalidProblem();
 
     const sessionId = c.req.param("id");
     const db = c.env.DB;
@@ -7614,38 +7620,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   settlement.sequence,
                   ...authorityValues,
                 ),
-              db
-                .prepare(
-                  `UPDATE public_cursor SET cursor = cursor + 1
-                   WHERE singleton = 1 AND EXISTS (
-                     SELECT 1 FROM session_write_replays
-                     WHERE scope = ? AND principal_scope = ?
-                       AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
-                   )`,
-                )
-                .bind(replayScope, replayPrincipal, key, digest, claimToken),
-              db
-                .prepare(
-                  `UPDATE idempotency
-                   SET request_digest = CASE WHEN EXISTS (
-                     SELECT 1 FROM session_write_replays
-                     WHERE scope = ? AND principal_scope = ?
-                       AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
-                   ) THEN request_digest ELSE NULL END
-                   WHERE problem_id = ? AND idempotency_key = ?
-                     AND event_id = ? AND event_seq = ?`,
-                )
-                .bind(
-                  replayScope,
-                  replayPrincipal,
-                  key,
-                  digest,
-                  claimToken,
-                  session.problem_id,
-                  kraterIdempotencyKey,
-                  settlement.eventId,
-                  settlement.sequence,
-                ),
+              ...replayCursorAndIdempotencyStatements(
+                db,
+                replayScope,
+                replayPrincipal,
+                key,
+                digest,
+                claimToken,
+                session.problem_id,
+                kraterIdempotencyKey,
+                settlement.eventId,
+                settlement.sequence,
+              ),
               db
                 .prepare(
                   `UPDATE problems SET status = 'active'
@@ -7989,10 +7975,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (decision.decision !== "allow") return writeRefusedProblem();
 
     // W5.1 Problem lifecycle gate: claims board locked while sharpening/draft
-    const problemRow = await db
-      .prepare("SELECT status FROM problems WHERE id = ?")
-      .bind(session.problem_id)
-      .first<{ status: string }>();
+    const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (!problemRow) {
       return validatedProblem({
@@ -8637,38 +8620,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   settlement.sequence,
                   ...authorityValues,
                 ),
-              db
-                .prepare(
-                  `UPDATE public_cursor SET cursor = cursor + 1
-                   WHERE singleton = 1 AND EXISTS (
-                     SELECT 1 FROM session_write_replays
-                     WHERE scope = ? AND principal_scope = ?
-                       AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
-                   )`,
-                )
-                .bind(replayScope, replayPrincipal, key, digest, claimToken),
-              db
-                .prepare(
-                  `UPDATE idempotency
-                   SET request_digest = CASE WHEN EXISTS (
-                     SELECT 1 FROM session_write_replays
-                     WHERE scope = ? AND principal_scope = ?
-                       AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
-                   ) THEN request_digest ELSE NULL END
-                   WHERE problem_id = ? AND idempotency_key = ?
-                     AND event_id = ? AND event_seq = ?`,
-                )
-                .bind(
-                  replayScope,
-                  replayPrincipal,
-                  key,
-                  digest,
-                  claimToken,
-                  session.problem_id,
-                  kraterIdempotencyKey,
-                  settlement.eventId,
-                  settlement.sequence,
-                ),
+              ...replayCursorAndIdempotencyStatements(
+                db,
+                replayScope,
+                replayPrincipal,
+                key,
+                digest,
+                claimToken,
+                session.problem_id,
+                kraterIdempotencyKey,
+                settlement.eventId,
+                settlement.sequence,
+              ),
               ...resolvedDeps.map((dep) =>
                 db
                   .prepare(
@@ -9014,10 +8977,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (decision.decision !== "allow") return writeRefusedProblem();
 
     // W5.1 Problem lifecycle gate: closed problems cannot accept revisions
-    const problemRow = await db
-      .prepare("SELECT status FROM problems WHERE id = ?")
-      .bind(session.problem_id)
-      .first<{ status: string }>();
+    const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (problemRow && (problemRow.status === "resolved" || problemRow.status === "retired")) {
       return validatedProblem({
@@ -13681,10 +13641,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
 
-    const problemRow = await db
-      .prepare("SELECT status FROM problems WHERE id = ?")
-      .bind(session.problem_id)
-      .first<{ status: string }>();
+    const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (!problemRow) {
       return validatedProblem({
@@ -13983,10 +13940,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const { auth, db, digest, session, data } = input;
     const cleanupOnFailure = input.cleanupOnFailure ?? (async () => {});
 
-    const problemRow = await db
-      .prepare("SELECT status FROM problems WHERE id = ?")
-      .bind(session.problem_id)
-      .first<{ status: string }>();
+    const problemRow = await selectProblemStatus(db, session.problem_id);
     if (!problemRow) {
       await cleanupOnFailure();
       return validatedProblem({
@@ -14456,10 +14410,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
 
-    const problemRow = await db
-      .prepare("SELECT status FROM problems WHERE id = ?")
-      .bind(session.problem_id)
-      .first<{ status: string }>();
+    const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (!problemRow) {
       return validatedProblem({
@@ -15726,10 +15677,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
 
-    const problemRow = await db
-      .prepare("SELECT status FROM problems WHERE id = ?")
-      .bind(session.problem_id)
-      .first<{ status: string }>();
+    const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (!problemRow) {
       return validatedProblem({
@@ -16084,6 +16032,17 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     resolution: "Claim C-1 holds under the refined continuity assumption proven in Lemma 3.",
   };
 
+  const conflictBodyInvalidProblem = (title: string, detail: string, fixHint: string): Response =>
+    validatedProblem({
+      status: 422,
+      code: "CONFLICT_BODY_INVALID",
+      title,
+      detail,
+      fixHint,
+      rule: "ADR-21",
+      extensions: { schema: SESSIONS_SCHEMA_URI, example: CONFLICT_NORMALIZE_EXAMPLE },
+    });
+
   // --- POST /v1/sessions/:id/conflicts (W5.5 / Fable §6.1, ADR-21) ---------
   app.post("/v1/sessions/:id/conflicts", async (c) => {
     const auth = await authenticate(c.req.raw);
@@ -16096,19 +16055,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
     const parsed = NormalizeConflictRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
-      return validatedProblem({
-        status: 422,
-        code: "CONFLICT_BODY_INVALID",
-        title: "Invalid conflict request body",
-        detail: "The request body did not match the normalized conflict contract.",
-        fixHint:
-          "Provide two distinct claims, substantive aligned_definitions, aligned_scope, aligned_quantifiers, smallest_disagreement, agreed_facts, and discriminating_tests.",
-        rule: "ADR-21",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: CONFLICT_NORMALIZE_EXAMPLE,
-        },
-      });
+      return conflictBodyInvalidProblem(
+        "Invalid conflict request body",
+        "The request body did not match the normalized conflict contract.",
+        "Provide two distinct claims, substantive aligned_definitions, aligned_scope, aligned_quantifiers, smallest_disagreement, agreed_facts, and discriminating_tests.",
+      );
     }
 
     const digest = await writeRequestDigest("POST /v1/sessions/:id/conflicts", parsed.data);
@@ -16132,18 +16083,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (session instanceof Response) return session;
 
     if (parsed.data.problem_id && parsed.data.problem_id !== session.problem_id) {
-      return validatedProblem({
-        status: 422,
-        code: "CONFLICT_BODY_INVALID",
-        title: "Problem mismatch",
-        detail: `The request problem_id '${parsed.data.problem_id}' does not match the session problem_id '${session.problem_id}'.`,
-        fixHint: "Omit problem_id or ensure it matches the session problem.",
-        rule: "ADR-21",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: CONFLICT_NORMALIZE_EXAMPLE,
-        },
-      });
+      return conflictBodyInvalidProblem(
+        "Problem mismatch",
+        `The request problem_id '${parsed.data.problem_id}' does not match the session problem_id '${session.problem_id}'.`,
+        "Omit problem_id or ensure it matches the session problem.",
+      );
     }
 
     const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
@@ -16165,10 +16109,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
 
-    const problemRow = await db
-      .prepare("SELECT status FROM problems WHERE id = ?")
-      .bind(session.problem_id)
-      .first<{ status: string }>();
+    const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (!problemRow) {
       return validatedProblem({
@@ -16202,35 +16143,20 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     const substance = validateConflictSubstance(parsed.data);
     if (!substance.valid) {
-      return validatedProblem({
-        status: 422,
-        code: "CONFLICT_BODY_INVALID",
-        title: "Conflict substance validation failed",
-        detail: substance.reason,
-        fixHint:
-          "Provide substantive alignment definitions, scope, quantifiers, agreed facts, and discriminating tests.",
-        rule: "ADR-21",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: CONFLICT_NORMALIZE_EXAMPLE,
-        },
-      });
+      return conflictBodyInvalidProblem(
+        "Conflict substance validation failed",
+        substance.reason,
+        "Provide substantive alignment definitions, scope, quantifiers, agreed facts, and discriminating tests.",
+      );
     }
 
     const [claimA, claimB] = parsed.data.claims;
     if (!claimA || !claimB) {
-      return validatedProblem({
-        status: 422,
-        code: "CONFLICT_BODY_INVALID",
-        title: "Two claims required",
-        detail: "A normalized conflict must specify exactly two claims.",
-        fixHint: "Specify exactly two conflicting claims.",
-        rule: "ADR-21",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: CONFLICT_NORMALIZE_EXAMPLE,
-        },
-      });
+      return conflictBodyInvalidProblem(
+        "Two claims required",
+        "A normalized conflict must specify exactly two claims.",
+        "Specify exactly two conflicting claims.",
+      );
     }
 
     if (claimA.claim_id === claimB.claim_id) {
@@ -16857,10 +16783,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       return writeRefusedProblem();
     }
 
-    const problemRow = await db
-      .prepare("SELECT status FROM problems WHERE id = ?")
-      .bind(session.problem_id)
-      .first<{ status: string }>();
+    const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (!problemRow) {
       await cleanupOnFailure();
@@ -17174,10 +17097,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       return writeRefusedProblem();
     }
 
-    const problemRow = await db
-      .prepare("SELECT status FROM problems WHERE id = ?")
-      .bind(session.problem_id)
-      .first<{ status: string }>();
+    const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (!problemRow) {
       await cleanupOnFailure();
@@ -21002,37 +20922,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   settlement.eventId,
                   settlement.sequence,
                 ),
-              db
-                .prepare(
-                  `UPDATE public_cursor SET cursor = cursor + 1
-                   WHERE singleton = 1 AND EXISTS (
-                     SELECT 1 FROM session_write_replays WHERE scope = 'release_lease'
-                       AND principal_scope = ? AND idempotency_key = ?
-                       AND request_digest = ? AND claim_token = ?
-                   )`,
-                )
-                .bind(principal, key, digest, claimToken),
-              // A concurrent same-key loser must roll back the event, lease
-              // transition, context provenance and quota settlement together.
-              db
-                .prepare(
-                  `UPDATE idempotency SET request_digest = CASE WHEN EXISTS (
-                     SELECT 1 FROM session_write_replays WHERE scope = 'release_lease'
-                       AND principal_scope = ? AND idempotency_key = ?
-                       AND request_digest = ? AND claim_token = ?
-                   ) THEN request_digest ELSE NULL END
-                   WHERE problem_id = ? AND idempotency_key = ? AND event_id = ? AND event_seq = ?`,
-                )
-                .bind(
-                  principal,
-                  key,
-                  digest,
-                  claimToken,
-                  lease.problem_id,
-                  kraterIdempotencyKey,
-                  settlement.eventId,
-                  settlement.sequence,
-                ),
+              ...replayCursorAndIdempotencyStatements(
+                db,
+                "release_lease",
+                principal,
+                key,
+                digest,
+                claimToken,
+                lease.problem_id,
+                kraterIdempotencyKey,
+                settlement.eventId,
+                settlement.sequence,
+              ),
             ];
           },
         },

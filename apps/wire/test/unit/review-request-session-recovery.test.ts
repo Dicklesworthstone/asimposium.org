@@ -64,7 +64,7 @@ async function mounted() {
     if (issued.status !== "approved") throw new Error("Fixture enrollment did not settle.");
     const binding = await service.credentialBinding(issued.token);
     if (!binding) throw new Error("Fixture credential is unavailable.");
-    return { token: issued.token, binding };
+    return { sponsor, token: issued.token, binding };
   }
   const author = await enroll("invitation-recovery-author");
   const reviewer = await enroll("invitation-recovery-reader");
@@ -165,6 +165,7 @@ async function mounted() {
   const accept = () => call(`${path}/respond`, { action: "accept", expected_version: 1 });
   return {
     ...fixture,
+    service,
     author,
     reviewer,
     authorSession,
@@ -247,28 +248,52 @@ test("recovery withholds writes after authority or target changes", async () => 
   const hasOpen = (view: Awaited<ReturnType<typeof f.view>>) =>
     view.next_actions.some((action) => action.method === "POST" && action.url === "/v1/sessions");
   expect(hasOpen(await f.view())).toBe(true);
-  f.sql
-    .query("UPDATE enrollment_grants SET granted_scopes_json='[]' WHERE fellow_id=?")
-    .run(f.reviewer.binding.fellowId);
+  const stepUp = Math.floor(Date.now() / 1000);
+  await f.service.transitionFellow(
+    f.reviewer.sponsor,
+    {
+      fellow_id: f.reviewer.binding.fellowId,
+      status: "suspicious_review",
+      confirm: "change-fellow-lifecycle",
+      step_up_authenticated_at: stepUp,
+    },
+    { idempotencyKey: "invitation-recovery-quarantine" },
+  );
   expect(hasOpen(await f.view())).toBe(false);
-  f.sql
-    .query(
-      "UPDATE enrollment_grants SET granted_scopes_json='[\"promote\",\"review\"]' WHERE fellow_id=?",
-    )
-    .run(f.reviewer.binding.fellowId);
-  f.sql
-    .query("UPDATE enrollment_fellows SET status='suspicious_review' WHERE fellow_id=?")
-    .run(f.reviewer.binding.fellowId);
-  expect(hasOpen(await f.view())).toBe(false);
-  f.sql
-    .query("UPDATE enrollment_fellows SET status='active' WHERE fellow_id=?")
-    .run(f.reviewer.binding.fellowId);
+  await f.service.transitionFellow(
+    f.reviewer.sponsor,
+    {
+      fellow_id: f.reviewer.binding.fellowId,
+      status: "active",
+      confirm: "change-fellow-lifecycle",
+      step_up_authenticated_at: stepUp,
+    },
+    { idempotencyKey: "invitation-recovery-restore" },
+  );
+  expect(hasOpen(await f.view())).toBe(true);
   f.sql.query("UPDATE problems SET admission_mode='archived-read-only' WHERE id=?").run(PROBLEM);
   expect(hasOpen(await f.view())).toBe(false);
   f.sql.query("UPDATE problems SET admission_mode='open' WHERE id=?").run(PROBLEM);
   expect(hasOpen(await f.view())).toBe(true);
+  f.sql.query("UPDATE problems SET status='resolved' WHERE id=?").run(PROBLEM);
+  expect(hasOpen(await f.view())).toBe(false);
+  f.sql.query("UPDATE problems SET status='active' WHERE id=?").run(PROBLEM);
+  expect(hasOpen(await f.view())).toBe(true);
   const row = await readRequest(f.db, PROBLEM, f.reviewer.binding.fellowId, f.receipt.request_id);
   expect(row).not.toBeNull();
+  const unscoped = await reviewRequestView(row!, Date.now(), {
+    db: f.db,
+    actor: { ...f.reviewer.binding, grantedScopes: [] },
+  });
+  expect(hasOpen(unscoped)).toBe(false);
+  const otherProblem = await reviewRequestView(row!, Date.now(), {
+    db: f.db,
+    actor: {
+      ...f.reviewer.binding,
+      grantedResources: { ...f.reviewer.binding.grantedResources, problemBinding: "P-OTHER" },
+    },
+  });
+  expect(hasOpen(otherProblem)).toBe(false);
   const expired = await reviewRequestView(row!, row!.expires_at, {
     db: f.db,
     actor: f.reviewer.binding,

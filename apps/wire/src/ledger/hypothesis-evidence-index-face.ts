@@ -1,4 +1,5 @@
 import type { HypothesisEvidenceIndexResponse } from "@asimposium/contracts/hypotheses";
+import { STRICT_HTML_CSP } from "../http/envelope.ts";
 
 export const HYPOTHESIS_EVIDENCE_INDEX_FACE_BYTES = 128 * 1024;
 /** Called only after the snapshot and present-day visibility checks. The
@@ -39,11 +40,7 @@ export async function hypothesisEvidenceIndexResponse(
   );
   if (face.next_after !== null) headers.append("link", `<${path(face.next_after)}>; rel="next"`);
   if (unlisted) headers.set("x-robots-tag", "noindex, nofollow");
-  if (format === "html")
-    headers.set(
-      "content-security-policy",
-      "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-    );
+  if (format === "html") headers.set("content-security-policy", STRICT_HTML_CSP);
   const matches = (request.headers.get("if-none-match") ?? "")
     .split(",")
     .some((value) => [etag, `W/${etag}`, "*"].includes(value.trim()));

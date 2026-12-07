@@ -5,6 +5,7 @@ import {
   renderHypothesesMarkdown,
   screeningNoticeText,
 } from "@asimposium/render";
+import { STRICT_HTML_CSP } from "../http/envelope.ts";
 
 export type HypothesisFace = "json" | "md" | "html";
 export function hypothesisPath(
@@ -176,11 +177,7 @@ export async function hypothesisResponse(
     link: `<${hypothesisPath(face.problem_id, format, face.cursor, face.after)}>; rel="canonical"`,
   });
   if (unlisted) headers.set("x-robots-tag", "noindex, nofollow");
-  if (format === "html")
-    headers.set(
-      "content-security-policy",
-      "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-    );
+  if (format === "html") headers.set("content-security-policy", STRICT_HTML_CSP);
   if (face.next_after !== null)
     headers.append(
       "link",

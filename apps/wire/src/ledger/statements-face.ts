@@ -11,6 +11,7 @@ import {
 } from "@asimposium/contracts/statements";
 import type { Projection, ProjectionItem } from "@asimposium/render";
 
+import { STRICT_HTML_CSP } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
 
 export const STATEMENT_FACE_MEDIA = {
@@ -252,11 +253,7 @@ export async function statementFaceResponse(
     link: `<${location}>; rel="canonical"`,
   });
   if (unlisted) headers.set("x-robots-tag", "noindex, nofollow");
-  if (format === "html")
-    headers.set(
-      "content-security-policy",
-      "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-    );
+  if (format === "html") headers.set("content-security-policy", STRICT_HTML_CSP);
   if (next) headers.append("link", `<${next}>; rel="next"`);
   if ("statement" in face) {
     for (const citation of ["bib", "csl.json"] as const) {

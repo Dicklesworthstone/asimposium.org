@@ -13657,7 +13657,7 @@ describe("session protocol routes", () => {
     const handbackMarker = "FOREIGN-PACK-HANDBACK-MARKER";
     const workshopMarker = "FOREIGN-PACK-WORKSHOP-MARKER";
     const packSessionSql =
-      "SELECT session_id, problem_id, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?";
+      "SELECT session_id, problem_id, intent, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?";
     const observedReads: LocalRead[] = [];
     let recordReads = false;
     const { call, db, router, env, service, sponsor } = await fixture({
@@ -13812,7 +13812,7 @@ describe("session protocol routes", () => {
     const handbackMarker = "NO-MEMBERSHIP-HANDBACK-MARKER";
     const workshopMarker = "NO-MEMBERSHIP-WORKSHOP-MARKER";
     const packSessionSql =
-      "SELECT session_id, problem_id, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?";
+      "SELECT session_id, problem_id, intent, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?";
     const membershipSql =
       "SELECT role FROM problem_memberships WHERE problem_id = ? AND fellow_id = ?";
     const cursorSql = "SELECT public_seq FROM problems WHERE id = ?";

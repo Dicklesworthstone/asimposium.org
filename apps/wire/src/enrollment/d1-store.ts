@@ -311,6 +311,45 @@ interface FellowGrantRow {
 }
 
 /** xya1: a credential can serve or resume only these states (0090). */
+function reclaimExpiredDeviceCodeStatements(
+  db: D1Database,
+  now: number,
+  reclaimBatchSize: number,
+): D1PreparedStatement[] {
+  return [
+    sql(
+      db,
+      `UPDATE enrollment_records
+          SET device_mapping_reclaimed_at = ?
+        WHERE enrollment_id IN (
+          SELECT d.enrollment_id
+            FROM device_codes d
+            JOIN enrollment_records e ON e.enrollment_id = d.enrollment_id
+           WHERE d.expires_at <= ? AND e.device_mapping_reclaimed_at IS NULL
+           ORDER BY d.expires_at, d.enrollment_id
+           LIMIT ?
+        )`,
+      now,
+      now,
+      reclaimBatchSize,
+    ),
+    sql(
+      db,
+      `DELETE FROM device_codes
+        WHERE enrollment_id IN (
+          SELECT d.enrollment_id
+            FROM device_codes d
+            JOIN enrollment_records e ON e.enrollment_id = d.enrollment_id
+           WHERE d.expires_at <= ? AND e.device_mapping_reclaimed_at IS NOT NULL
+           ORDER BY d.expires_at, d.enrollment_id
+           LIMIT ?
+        )`,
+      now,
+      reclaimBatchSize,
+    ),
+  ];
+}
+
 const REBIND_LIVE_FELLOW_SQL = "fellow.status IN ('active', 'paused', 'suspicious_review')";
 
 /** The rebind grant was moved after its sponsor's panic boundary (6prt). */
@@ -1456,33 +1495,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
     ] as const;
     try {
       const statements = [
-        sql(
+        ...reclaimExpiredDeviceCodeStatements(
           this.#db,
-          `UPDATE enrollment_records
-              SET device_mapping_reclaimed_at = ?
-            WHERE enrollment_id IN (
-              SELECT d.enrollment_id
-                FROM device_codes d
-                JOIN enrollment_records e ON e.enrollment_id = d.enrollment_id
-               WHERE d.expires_at <= ? AND e.device_mapping_reclaimed_at IS NULL
-               ORDER BY d.expires_at, d.enrollment_id
-               LIMIT ?
-            )`,
-          input.record.createdAt,
-          input.record.createdAt,
-          input.reclaimBatchSize,
-        ),
-        sql(
-          this.#db,
-          `DELETE FROM device_codes
-            WHERE enrollment_id IN (
-              SELECT d.enrollment_id
-                FROM device_codes d
-                JOIN enrollment_records e ON e.enrollment_id = d.enrollment_id
-               WHERE d.expires_at <= ? AND e.device_mapping_reclaimed_at IS NOT NULL
-               ORDER BY d.expires_at, d.enrollment_id
-               LIMIT ?
-            )`,
           input.record.createdAt,
           input.reclaimBatchSize,
         ),
@@ -1631,36 +1645,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
           attempt.windowBeginning,
           attempt.reclaimBatchSize,
         ),
-        sql(
-          this.#db,
-          `UPDATE enrollment_records
-              SET device_mapping_reclaimed_at = ?
-            WHERE enrollment_id IN (
-              SELECT d.enrollment_id
-                FROM device_codes d
-                JOIN enrollment_records e ON e.enrollment_id = d.enrollment_id
-               WHERE d.expires_at <= ? AND e.device_mapping_reclaimed_at IS NULL
-               ORDER BY d.expires_at, d.enrollment_id
-               LIMIT ?
-            )`,
-          attempt.now,
-          attempt.now,
-          attempt.reclaimBatchSize,
-        ),
-        sql(
-          this.#db,
-          `DELETE FROM device_codes
-            WHERE enrollment_id IN (
-              SELECT d.enrollment_id
-                FROM device_codes d
-                JOIN enrollment_records e ON e.enrollment_id = d.enrollment_id
-               WHERE d.expires_at <= ? AND e.device_mapping_reclaimed_at IS NOT NULL
-               ORDER BY d.expires_at, d.enrollment_id
-               LIMIT ?
-            )`,
-          attempt.now,
-          attempt.reclaimBatchSize,
-        ),
+        ...reclaimExpiredDeviceCodeStatements(this.#db, attempt.now, attempt.reclaimBatchSize),
         sql(
           this.#db,
           `UPDATE enrollment_proposals

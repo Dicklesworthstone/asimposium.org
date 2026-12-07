@@ -683,6 +683,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/sessions/claim-input-status.ts
   apps/wire/src/sessions/private-problem-pack.ts
   apps/wire/src/sessions/statement-context.ts
+  apps/wire/src/sessions/intent-context.ts
   apps/wire/src/sessions/refusal-schema.ts
   apps/wire/src/sessions/scientific-withdrawal-router.ts
   apps/wire/src/sessions/session-close-workshop.ts

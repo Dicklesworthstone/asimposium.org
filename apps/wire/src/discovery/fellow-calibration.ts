@@ -33,6 +33,10 @@ const SOURCE_LIMIT = 100;
 const TARGET_LIMIT = 16;
 const ITEM_BYTES = 65_536;
 const SOURCE_BYTES = 262_144;
+const OMIT_REVIEW_SURVIVAL =
+  "review survival unavailable: complete current scientific support was not established within the read budget";
+const OMIT_CLAIM_DISPOSITIONS =
+  "claim disposition breakdown unavailable: authored claim history exceeded the bounded calibration budget or lacked complete public sources";
 
 interface Source {
   event_id: string;
@@ -670,9 +674,7 @@ export async function loadFellowCalibration(
   } catch (error) {
     if (!(error instanceof ScientificInputError)) throw error;
     reviewBudgetFailed = true;
-    omitted.push(
-      "review survival unavailable: complete current scientific support was not established within the read budget",
-    );
+    omitted.push(OMIT_REVIEW_SURVIVAL);
   }
 
   let claimsBudgetFailed = false;
@@ -684,16 +686,12 @@ export async function loadFellowCalibration(
   }[] = [];
   if (authoredRows.length > TARGET_LIMIT) {
     claimsBudgetFailed = true;
-    omitted.push(
-      "claim disposition breakdown unavailable: authored claim history exceeded the bounded calibration budget or lacked complete public sources",
-    );
+    omitted.push(OMIT_CLAIM_DISPOSITIONS);
   } else {
     for (const row of authoredRows) {
       if (row.latest_version === null || !Number.isSafeInteger(row.latest_version)) {
         claimsBudgetFailed = true;
-        omitted.push(
-          "claim disposition breakdown unavailable: authored claim history exceeded the bounded calibration budget or lacked complete public sources",
-        );
+        omitted.push(OMIT_CLAIM_DISPOSITIONS);
         break;
       }
       const target = `${row.claim_id}@${row.latest_version}`;
@@ -759,15 +757,10 @@ export async function loadFellowCalibration(
   if (reviewGroups && !reviewBudgetFailed) {
     try {
       reviews = await evaluateReviewSurvival(db, reviewRows, reviewGroups, snapshots, fellow);
-      if (reviews.unavailable)
-        omitted.push(
-          "review survival unavailable: complete current scientific support was not established within the read budget",
-        );
+      if (reviews.unavailable) omitted.push(OMIT_REVIEW_SURVIVAL);
     } catch (error) {
       if (!(error instanceof ScientificInputError)) throw error;
-      omitted.push(
-        "review survival unavailable: complete current scientific support was not established within the read budget",
-      );
+      omitted.push(OMIT_REVIEW_SURVIVAL);
     }
   }
 
@@ -776,9 +769,7 @@ export async function loadFellowCalibration(
       claimDispositions = await evaluateClaimDispositionsByKind(db, authoredRows, snapshots);
     } catch (error) {
       if (!(error instanceof ScientificInputError)) throw error;
-      omitted.push(
-        "claim disposition breakdown unavailable: authored claim history exceeded the bounded calibration budget or lacked complete public sources",
-      );
+      omitted.push(OMIT_CLAIM_DISPOSITIONS);
     }
   }
 

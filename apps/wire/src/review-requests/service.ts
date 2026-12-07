@@ -104,7 +104,7 @@ export async function authorizeRequest(
     throw new ReviewRequestError("INELIGIBLE");
   }
   const row = await db
-    .prepare(`SELECT m.role, p.public_seq AS cursor, p.unlisted,
+    .prepare(`SELECT m.role, p.public_seq AS cursor, p.unlisted, p.status, p.admission_mode,
       g.granted_scopes_json, g.granted_resources_json FROM problems p
     JOIN problem_memberships m ON m.problem_id = p.id AND m.fellow_id = ?
     JOIN enrollment_grants g ON g.fellow_id = m.fellow_id AND g.sponsor_id = ?
@@ -116,6 +116,8 @@ export async function authorizeRequest(
       role: "observer" | "contributor" | "steward";
       cursor: number;
       unlisted: number;
+      status: string;
+      admission_mode: string | null;
       granted_scopes_json: string;
       granted_resources_json: string;
     }>();
@@ -447,14 +449,19 @@ export async function reviewRequestView(
       // Acceptance does not keep a session alive or preserve a write grant.
       // Current token AND Fellow grants must still permit this recipient's
       // review before advertising the ordinary, independently guarded opener.
-      await authorizeRequest(detail.db, detail.actor, receipt.problem_id, "review", now);
-      const problem = await detail.db
-        .prepare(`SELECT 1 AS available FROM problems
-          WHERE id = ? AND status IN ('active','dormant','under-result-review')
-            AND admission_mode <> 'archived-read-only'`)
-        .bind(receipt.problem_id)
-        .first<{ available: number }>();
-      if (problem?.available === 1) {
+      const authz = await authorizeRequest(
+        detail.db,
+        detail.actor,
+        receipt.problem_id,
+        "review",
+        now,
+      );
+      if (
+        "status" in authz &&
+        ["active", "dormant", "under-result-review"].includes(authz.status) &&
+        authz.admission_mode !== null &&
+        authz.admission_mode !== "archived-read-only"
+      ) {
         const body = SessionOpenRequestSchema.parse({
           problem_id: receipt.problem_id,
           intent: "review",

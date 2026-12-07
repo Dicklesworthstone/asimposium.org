@@ -128,7 +128,10 @@ await runLocalWorkerJourney(
     const ranked = JSON.parse(first.items.find((item) => item.kind === "move").body);
     assertWorkingMovesEquivalent(ranked, next, reviewSession.session_id);
     assert.equal(ranked.degraded, next.degraded);
-    assert.equal(ranked.selection_boundary, next.selection_boundary);
+    assert.equal(
+      ranked.selection_boundary,
+      `${next.selection_boundary} Session intent review prefers relevant eligible work after review, integrity, formulation and coordination safeguards; it grants no authority.`,
+    );
     assert.ok(!JSON.stringify(first).includes(privateCanary));
     assert.ok(!JSON.stringify(firstMove).includes("fabricated verdict"));
     assert.deepEqual(await getWorking(), first, "same cursor and viewer produce identical packs");

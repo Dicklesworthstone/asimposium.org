@@ -1,5 +1,6 @@
 import type { ProofGapsResponse } from "@asimposium/contracts/proof-gaps";
 import { type Projection, screeningNoticeText } from "@asimposium/render";
+import { STRICT_HTML_CSP } from "../http/envelope.ts";
 
 export type ProofGapFace = "json" | "md" | "html";
 export const PROOF_GAP_FACE_MAX_BYTES = 512 * 1024;
@@ -137,11 +138,7 @@ export async function proofGapResponse(
     link: `<${proofGapPath(face.problem_id, format, face.cursor, face.target, face.after)}>; rel="canonical"`,
   });
   if (unlisted) headers.set("x-robots-tag", "noindex, nofollow");
-  if (format === "html")
-    headers.set(
-      "content-security-policy",
-      "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-    );
+  if (format === "html") headers.set("content-security-policy", STRICT_HTML_CSP);
   if (face.next_after !== null)
     headers.append(
       "link",
