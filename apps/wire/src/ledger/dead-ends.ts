@@ -348,6 +348,8 @@ export interface ProblemDeadEndsResult {
   readonly items: DeadEndItem[];
   readonly truncated: boolean;
   readonly contentUnavailable: boolean;
+  /** True only when an unredacted, non-hidden event_content row failed digest/schema checks. */
+  readonly corruptSource?: boolean;
 }
 
 /** Immutable event body and attribution used by every public dead-end projection. */
@@ -495,19 +497,29 @@ export async function loadProblemDeadEnds(
     )
     .all<PublicDeadEndRow>();
 
+  if ((rows as { success?: boolean }).success === false) {
+    throw new Error("Dead-end ledger records unavailable");
+  }
   const rawResults = rows.results ?? [];
   const truncated = rawResults.length > boundedLimit;
   const slicedResults = rawResults.slice(0, boundedLimit);
 
   const items: DeadEndItem[] = [];
   let contentUnavailable = false;
-  for (const row of slicedResults) {
-    const item = await readPublicDeadEnd(row);
+  let corruptSource = false;
+  const decoded = await Promise.all(slicedResults.map(readPublicDeadEnd));
+  for (const [i, row] of slicedResults.entries()) {
+    const item = decoded[i] ?? null;
     if (item !== null) items.push(item);
-    else contentUnavailable = true;
+    else {
+      contentUnavailable = true;
+      if (row.payload_json !== null && row.redacted_at === null) corruptSource = true;
+    }
   }
 
-  return { items, truncated, contentUnavailable };
+  return corruptSource
+    ? { items, truncated, contentUnavailable, corruptSource: true }
+    : { items, truncated, contentUnavailable };
 }
 
 /**

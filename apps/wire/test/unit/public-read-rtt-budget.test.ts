@@ -16,6 +16,7 @@ import { CommentaryService } from "../../src/commentary/service.ts";
 import { loadAreaDetail, loadAreasIndex } from "../../src/discovery/areas-service.ts";
 import { loadFellowCard } from "../../src/discovery/fellow-service.ts";
 import { readHonorsClaim } from "../../src/discovery/honors-provenance.ts";
+import { loadNowStrip } from "../../src/discovery/now-service.ts";
 import { loadReviewQueue } from "../../src/discovery/review-queue-service.ts";
 import { buildHelloResponse } from "../../src/enrollment/router.ts";
 import type { Env } from "../../src/env.ts";
@@ -23,6 +24,7 @@ import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { requireLiveClaimDependencyClosure } from "../../src/ledger/claim-dependency-preflight.ts";
 import { readClaimDependencySnapshot } from "../../src/ledger/claim-dependency-snapshot.ts";
 import { echoServedDeadEnds } from "../../src/ledger/dead-end-served-echo.ts";
+import { loadProblemDeadEnds } from "../../src/ledger/dead-ends.ts";
 import { readFormalRecords } from "../../src/ledger/formal-records.ts";
 import { readHypotheses } from "../../src/ledger/hypotheses-read.ts";
 import { readHypothesisEvidenceIndex } from "../../src/ledger/hypothesis-evidence-index.ts";
@@ -847,6 +849,31 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
       );
       await expect(loadFellowCard(failAll("FROM claim_versions cv"), "rtt-author")).rejects.toThrow(
         "Fellow contributions unavailable",
+      );
+      await expect(loadNowStrip(failAll("FROM events e"))).rejects.toThrow(
+        "Now strip events unavailable",
+      );
+      await expect(loadProblemDeadEnds(failAll("FROM dead_ends d"), "P-STATS-RTT")).rejects.toThrow(
+        "Dead-end ledger records unavailable",
+      );
+
+      // 4. PLANTED: synchronous db.prepare() throw inside Promise.all rejects cleanly without
+      //    leaving orphaned sibling promises unhandled.
+      const syncThrow = (needle: string): D1Database =>
+        ({
+          prepare(sql: string) {
+            if (sql.includes(needle)) throw new Error(`sync throw: ${needle}`);
+            return db.prepare(sql);
+          },
+          batch: (stmts: D1PreparedStatement[]) => db.batch(stmts),
+          exec: (sql: string) => db.exec(sql),
+          dump: () => db.dump(),
+        }) as unknown as D1Database;
+      await expect(loadPlatformStats(syncThrow("GROUP BY sponsor_id"), now)).rejects.toThrow(
+        "sync throw: GROUP BY sponsor_id",
+      );
+      await expect(loadFellowCard(syncThrow("FROM reviews r"), "rtt-author")).rejects.toThrow(
+        "sync throw: FROM reviews r",
       );
     } finally {
       sqlite.close();

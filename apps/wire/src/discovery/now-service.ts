@@ -190,18 +190,21 @@ export async function loadNowStrip(
     );
     if (boundary !== undefined) statement = statement.bind(...boundary.slice(1));
     const eventRows = await statement.all<EventRow>();
+    if (!eventRows.success) throw new Error("Now strip events unavailable");
     const rows = eventRows.results ?? [];
     if (rows.length === 0) {
       nextBefore = undefined;
       break;
     }
 
-    for (const [index, row] of rows.slice(0, remaining).entries()) {
+    const candidates = rows.slice(0, remaining);
+    const verified = await Promise.all(candidates.map(isVerifiedMaterialEvent));
+    for (const [index, row] of candidates.entries()) {
       scanned += 1;
       const before = encodeNowPageCursor({ ...row, event_id: row.id });
       boundary = parseNowPageCursor(before);
       nextBefore = index + 1 < rows.length || rows.length === batchLimit ? before : undefined;
-      if (!(await isVerifiedMaterialEvent(row))) continue;
+      if (!verified[index]) continue;
       const summary = formatMaterialEventSummary(row);
       events.push({
         event_id: row.id,

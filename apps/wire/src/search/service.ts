@@ -281,6 +281,7 @@ export async function executeSearch(
               .prepare(`SELECT p.id FROM problems p
                 WHERE p.id = ? AND p.status <> 'private-draft' AND p.unlisted = 0
                   AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
+                  AND NOT ${hiddenByContentControlSql("p.id", "p.id")}
                   AND ${SEARCH_PROBLEM_FILTER_SQL}`)
               .bind(exactTarget.problemId, ...searchProblemFilterBindings(pageQuery))
               .first<{ id: string }>();

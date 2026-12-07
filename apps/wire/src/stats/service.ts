@@ -106,7 +106,9 @@ async function measureClaimStandings(db: D1Database, tables: ReadonlySet<string>
       publication.object_version AS version, COUNT(*) OVER () AS total
     FROM claims JOIN problems p ON p.id = claims.problem_id
     JOIN events publication ON publication.problem_id = claims.problem_id AND publication.seq = claims.source_seq
-    WHERE p.status <> 'private-draft' AND p.unlisted = 0 AND ${PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL}
+    WHERE p.status <> 'private-draft' AND p.unlisted = 0
+      AND NOT ${hiddenByContentControlSql("p.id", "p.id")}
+      AND ${PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL}
     ORDER BY claims.problem_id, claims.id LIMIT ?`)
     .bind(STATS_CLAIM_LIMIT)
     .all<{ problem_id: string; id: string; public_seq: number; version: number; total: number }>();
@@ -166,6 +168,7 @@ async function measurePublicOutcomes(db: D1Database) {
         OR (e.type = 'dead_end.recorded' AND e.object_kind = 'dead_end'))
       AND e.object_version = 1 AND c.redacted_at IS NULL
       AND NOT ${eventContentHiddenSql("e")}
+      AND NOT ${hiddenByContentControlSql("p.id", "p.id")}
   ), outcomes AS (
     SELECT *, CASE object_kind WHEN 'review' THEN 'claim'
         ELSE json_extract(body, '$.bears_on_kind') END AS target_kind,
@@ -245,7 +248,7 @@ export async function loadPlatformStats(
   // 1. Collaboration family (strictly scoped to listed public problems per Rule A2)
   const publicProblemFilter = `p.status <> 'private-draft' AND p.unlisted = 0${
     tables.has("content_controls")
-      ? ` AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}`
+      ? ` AND NOT ${hiddenByContentControlSql("p.id", "'problem'")} AND NOT ${hiddenByContentControlSql("p.id", "p.id")}`
       : ""
   }`;
   const activeStatusClause = "p.status IN ('active', 'sharpening', 'under-result-review')";
@@ -303,6 +306,7 @@ export async function loadPlatformStats(
     };
   };
 
+  const runQuery = async <T>(fn: () => Promise<T>): Promise<T> => fn();
   // Execute every independent aggregate family concurrently in one D1 wave
   // (measureClaimStandings follows with a single parallel history wave when claims exist).
   const [
@@ -319,14 +323,16 @@ export async function loadPlatformStats(
     fellowAppeals,
     sponsorAppeals,
   ] = await Promise.all([
-    db
-      .prepare(
-        `SELECT COUNT(*) AS pub,
+    runQuery(() =>
+      db
+        .prepare(
+          `SELECT COUNT(*) AS pub,
                 COUNT(*) FILTER (WHERE ${activeStatusClause}) AS active
            FROM problems p
           WHERE ${publicProblemFilter}`,
-      )
-      .first<{ pub: number | null; active: number | null }>(),
+        )
+        .first<{ pub: number | null; active: number | null }>(),
+    ),
     hasSessions && hasFellows
       ? (async () => {
           // A later bilateral transfer changes today's roster, never yesterday's
@@ -359,35 +365,41 @@ export async function loadPlatformStats(
         })()
       : Promise.resolve({ multi: 0, sample_size: 0, median_hours: null as number | null }),
     hasSessions
-      ? db
-          .prepare(
-            `SELECT COUNT(*) AS opened,
+      ? runQuery(() =>
+          db
+            .prepare(
+              `SELECT COUNT(*) AS opened,
                     COUNT(*) FILTER (WHERE s.closed_at IS NOT NULL) AS closed,
                     COUNT(*) FILTER (WHERE s.closed_at IS NOT NULL AND s.handback IS NOT NULL AND length(trim(s.handback)) > 0) AS handback
                FROM sessions s JOIN problems p ON p.id = s.problem_id
               WHERE ${publicProblemFilter}`,
-          )
-          .first<{ opened: number | null; closed: number | null; handback: number | null }>()
+            )
+            .first<{ opened: number | null; closed: number | null; handback: number | null }>(),
+        )
       : Promise.resolve(null),
     measureClaimStandings(db, tables),
     hasFellows
       ? Promise.all([
-          db
-            .prepare(
-              `SELECT id, ${hasProblemSponsor ? "sponsor_id" : "NULL AS sponsor_id"}
+          runQuery(() =>
+            db
+              .prepare(
+                `SELECT id, ${hasProblemSponsor ? "sponsor_id" : "NULL AS sponsor_id"}
                  FROM problems p
                 WHERE ${activeProblemFilter}
                 LIMIT 200`,
-            )
-            .all<{ id: string; sponsor_id: string | null }>(),
-          db
-            .prepare(
-              `SELECT sponsor_id, COUNT(*) AS fellow_count
+              )
+              .all<{ id: string; sponsor_id: string | null }>(),
+          ),
+          runQuery(() =>
+            db
+              .prepare(
+                `SELECT sponsor_id, COUNT(*) AS fellow_count
                  FROM enrollment_fellows f
                 WHERE ${activeFellowClause}
                 GROUP BY sponsor_id`,
-            )
-            .all<{ sponsor_id: string; fellow_count: number }>(),
+              )
+              .all<{ sponsor_id: string; fellow_count: number }>(),
+          ),
         ])
       : Promise.resolve(null),
     hasEventOutcomes
@@ -396,34 +408,40 @@ export async function loadPlatformStats(
           // Pre-ledger databases retain their legacy aggregate projection.
           const [evRow, rvRow, deRow] = await Promise.all([
             hasEvidence
-              ? db
-                  .prepare(
-                    `SELECT COUNT(*) FILTER (WHERE ev.direction = 'reproduces') AS passed,
+              ? runQuery(() =>
+                  db
+                    .prepare(
+                      `SELECT COUNT(*) FILTER (WHERE ev.direction = 'reproduces') AS passed,
                             COUNT(*) FILTER (WHERE ev.direction = 'fails-to-reproduce') AS failed
                        FROM evidence ev JOIN problems p ON p.id = ev.problem_id
                       WHERE ${publicProblemFilter}`,
-                  )
-                  .first<{ passed: number | null; failed: number | null }>()
+                    )
+                    .first<{ passed: number | null; failed: number | null }>(),
+                )
               : Promise.resolve(null),
             hasReviews
-              ? db
-                  .prepare(
-                    `SELECT COUNT(*) FILTER (WHERE rv.verdict = 'reproduces') AS passed,
+              ? runQuery(() =>
+                  db
+                    .prepare(
+                      `SELECT COUNT(*) FILTER (WHERE rv.verdict = 'reproduces') AS passed,
                             COUNT(*) FILTER (WHERE rv.verdict = 'fails-to-reproduce') AS failed
                        FROM reviews rv JOIN problems p ON p.id = rv.problem_id
                       WHERE ${publicProblemFilter}`,
-                  )
-                  .first<{ passed: number | null; failed: number | null }>()
+                    )
+                    .first<{ passed: number | null; failed: number | null }>(),
+                )
               : Promise.resolve(null),
             hasDeadEnds
-              ? db
-                  .prepare(
-                    `SELECT COUNT(*) AS dead_ends,
+              ? runQuery(() =>
+                  db
+                    .prepare(
+                      `SELECT COUNT(*) AS dead_ends,
                             COUNT(*) FILTER (WHERE length(trim(de.retry_predicate)) > 0) AS with_retry
                        FROM dead_ends de JOIN problems p ON p.id = de.problem_id
                       WHERE ${publicProblemFilter}`,
-                  )
-                  .first<{ dead_ends: number | null; with_retry: number | null }>()
+                    )
+                    .first<{ dead_ends: number | null; with_retry: number | null }>(),
+                )
               : Promise.resolve(null),
           ]);
           return {

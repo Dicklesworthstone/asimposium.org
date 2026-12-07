@@ -8,6 +8,7 @@ import {
 } from "../discovery/public-scope.ts";
 import {
   eventContentHiddenSql,
+  hiddenByContentControlSql,
   PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL,
 } from "../krater/public-content.ts";
 import { PUBLIC_EVENT_CONTENT_MAX_BYTES } from "../ledger/citation-read-integrity.ts";
@@ -84,7 +85,8 @@ export const SEARCH_CLAIM_SOURCE_SQL = `JOIN events publication ON publication.p
   AND publication.payload_sha256 = claims.payload_sha256
 JOIN event_content content ON content.event_id = publication.id
   AND content.payload_sha256 = publication.payload_sha256 AND content.redacted_at IS NULL
-  AND NOT ${eventContentHiddenSql("publication")}`;
+  AND NOT ${eventContentHiddenSql("publication")}
+  AND NOT ${hiddenByContentControlSql("publication.problem_id", "publication.problem_id")}`;
 
 // Only selected results transfer source bodies. The cursor window stays small.
 export const SEARCH_CLAIM_SOURCE_COLUMNS = `publication.object_version AS version,
@@ -475,7 +477,10 @@ export async function hydrateSearchPage(
               screening_provenance?: string | null;
             }
           >()
-          .then((res) => res.results)
+          .then((res) => {
+            if (!res.success) throw new Error("Search claim hydration failed.");
+            return res.results;
+          })
       : Promise.resolve(null),
     statements.length > 0
       ? readPublishedProblemFormulations(db, [

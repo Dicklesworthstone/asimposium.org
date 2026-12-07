@@ -178,6 +178,7 @@ export async function recheckHonorsSources(
     ORDER BY e.seq`)
     .bind(encoded, problem, through, target.claim, target.version)
     .all<ActorRow>();
+  if (!result.success) throw new Error("Honors actor provenance read failed.");
   return result.results.length === unique.size ? result.results : null;
 }
 

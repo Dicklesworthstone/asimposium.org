@@ -12,7 +12,7 @@ import {
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { claimContentDigest } from "../krater/claim-version.ts";
 import { sha256Hex } from "../krater/krater.ts";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import {
   ClaimDependencyAdmissionError,
   ClaimDependencyCycleError,
@@ -202,6 +202,7 @@ export async function findScientificClaim(
       AND c.redacted_at IS NULL
     WHERE v.problem_id = ? AND v.claim_id = ? AND v.version = ?
       AND NOT ${eventContentHiddenSql("e")}
+      AND NOT ${hiddenByContentControlSql("p.id", "p.id")}
       AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals retired WHERE retired.source_event_id = e.id)
     ORDER BY e.seq ASC LIMIT 1
   `)

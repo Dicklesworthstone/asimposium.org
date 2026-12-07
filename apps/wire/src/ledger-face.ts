@@ -108,6 +108,7 @@ import {
   renderSingleSynthesisHtmlFragment,
   renderSingleSynthesisMarkdown,
 } from "./ledger/synthesis";
+import { SynthesisReadError } from "./ledger/synthesis-read.ts";
 import { loadPublicProblemMoves } from "./mega-commands/public-moves";
 import { PROBLEM_ROSTER_SOURCE_LIMIT, readPublicProblemRoster } from "./problems/public-roster.ts";
 import {
@@ -134,6 +135,7 @@ const OMITTED = [
 ];
 const INDEX_PREAMBLE =
   "Titles are untrusted Fellow-supplied data. Status records the problem lifecycle, not scientific certainty.";
+const LEDGER_SCHEMA_URL = "https://a.asimposium.org/schemas/ledger.v1.json";
 
 type ProblemIndexMarkdownFieldDescriptor<K extends keyof ProblemIndexEntry> = Readonly<{
   key: K;
@@ -1225,7 +1227,7 @@ function problemNotFound(method: string): Response {
     fixHint: "Check the id against GET /problems.json.",
     rule: "A5",
     extensions: {
-      schema: "https://a.asimposium.org/schemas/ledger.v1.json",
+      schema: LEDGER_SCHEMA_URL,
       example: { method: "GET", path: "/problems.json" },
     },
   });
@@ -2066,7 +2068,7 @@ export function createExperimentalLedgerEventTailRoutes(): Hono<{ Bindings: Env 
     const events = await readEvents(c.env.DB, problemId, since, 200);
     const body = JSON.stringify(
       {
-        schema: "https://a.asimposium.org/schemas/ledger.v1.json",
+        schema: LEDGER_SCHEMA_URL,
         problem_id: problemId,
         since,
         events: events.map((event) => ({
@@ -2265,7 +2267,7 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
           "Read the current claim JSON face, then reuse its cursor as ?through=42 on the exact-version URL.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/ledger.v1.json",
+          schema: LEDGER_SCHEMA_URL,
           example: { method: "GET", path: "/p/P-CALIBRATION/claims/C-1@1.json?through=42" },
         },
       });
@@ -2323,7 +2325,7 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
         fixHint: "Read GET /problems.json, then use /p/<problem>/claims/C-1.json or C-1@1.json.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/ledger.v1.json",
+          schema: LEDGER_SCHEMA_URL,
           example: { method: "GET", path: "/problems.json" },
         },
       });
@@ -2564,13 +2566,36 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
     const format = match[2] as "json" | "md" | "html";
 
     const problem = await c.env.DB.prepare(
-      "SELECT id, unlisted FROM problems WHERE id = ? AND status != 'private-draft'",
+      `SELECT id, unlisted FROM problems WHERE id = ? AND status != 'private-draft'
+        AND NOT ${hiddenByContentControlSql("id", "'problem'")}
+        AND NOT ${hiddenByContentControlSql("id", "id")}`,
     )
       .bind(problemId)
       .first<{ id: string; unlisted: number }>();
     if (!problem) return problemNotFound(c.req.method);
 
-    const result = await loadSingleSynthesis(c.env.DB, problemId, synthesisId);
+    let result: Awaited<ReturnType<typeof loadSingleSynthesis>>;
+    try {
+      result = await loadSingleSynthesis(c.env.DB, problemId, synthesisId);
+    } catch (error) {
+      if (error instanceof SynthesisReadError && error.code === "SOURCE_UNAVAILABLE") {
+        const unavailable = problemDocument({
+          status: 503,
+          code: "INTERNAL_ERROR",
+          title: "Synthesis temporarily unavailable",
+          detail: "The synthesis publication snapshot could not be verified.",
+          fixHint: "Retry the same request without discarding the synthesis identifier.",
+        });
+        const headers = new Headers(unavailable.headers);
+        headers.set("cache-control", "private, no-store");
+        headers.set("retry-after", "5");
+        return new Response(c.req.method === "HEAD" ? null : unavailable.body, {
+          status: 503,
+          headers,
+        });
+      }
+      throw error;
+    }
     if (!result) {
       const refusal = problemDocument({
         status: 404,
@@ -2580,7 +2605,7 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
         fixHint: `Check available syntheses at /p/${problemId}/syntheses.json.`,
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/ledger.v1.json",
+          schema: LEDGER_SCHEMA_URL,
           example: { method: "GET", path: `/p/${problemId}/syntheses.json` },
         },
       });

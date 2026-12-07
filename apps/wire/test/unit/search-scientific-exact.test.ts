@@ -552,6 +552,7 @@ async function seedProblemWithAllScientificKinds(
     type: "dead_end.recorded",
     objectKind: "dead_end",
     objectId: "DE-1",
+    tamper: tamperSet.has("de1"),
     payload: {
       approach: "Induction on prime index k",
       why_it_fails: "Prime gaps do not preserve congruence modulo 24 monotonically.",
@@ -1079,7 +1080,7 @@ describe("Public search exact scientific references", () => {
   test("fails closed with 503 on corrupt scientific source bytes instead of returning not found", async () => {
     const sqlite = migratedSqlite();
     await seedProblemWithAllScientificKinds(sqlite, "P-BAD", {
-      tamperTags: ["synth1", "l1v2", "cf1", "q1", "ret1"],
+      tamperTags: ["synth1", "l1v2", "cf1", "q1", "ret1", "de1"],
     });
     const app = createApp();
     const env = mockEnv(localD1(sqlite));
@@ -1089,6 +1090,7 @@ describe("Public search exact scientific references", () => {
       "P-BAD#L-1",
       "P-BAD#CF-1",
       "P-BAD#Q-1",
+      "P-BAD#DE-1",
       "/r/p/P-BAD/retractions/R-1",
     ]) {
       const res = await app.request(
@@ -1100,6 +1102,88 @@ describe("Public search exact scientific references", () => {
       expect(res.headers.get("cache-control")).toBe("no-store");
       expect(((await res.json()) as { code?: string }).code).toBe("INTERNAL_ERROR");
     }
+
+    // Lawfully redacted dead end stays non-enumerating 200 exact_reference_not_found.
+    sqlite
+      .prepare(
+        `UPDATE event_content SET payload_json = '{}', redacted_at = ?, redaction_reason = 'lawful removal'
+         WHERE event_id = 'EV-P-BAD-de2'`,
+      )
+      .run(BASE_TS);
+    const redactedDe = await app.request(
+      "https://a.asimposium.org/search.json?q=P-BAD%23DE-2",
+      {},
+      env,
+    );
+    expect(redactedDe.status).toBe(200);
+    expect(SearchResponseSchema.parse(await redactedDe.json()).explanation).toBe(
+      "exact_reference_not_found",
+    );
+  });
+
+  test("enforces legacy problem-ID content controls on claim search, /stats, and /syntheses/:target without existence oracle, and resolves SYNTH-1@1", async () => {
+    const sqlite = migratedSqlite();
+    await seedProblemWithAllScientificKinds(sqlite, "P-LEG");
+    const app = createApp();
+    const env = mockEnv(localD1(sqlite));
+
+    // SYNTH-1@1 resolves cleanly and its exact read_url returns HTTP 200.
+    const synthV1 = await app.request(
+      "https://a.asimposium.org/search.json?q=P-LEG%23SYNTH-1%401",
+      {},
+      env,
+    );
+    expect(synthV1.status).toBe(200);
+    const synthParsed = SearchResponseSchema.parse(await synthV1.json());
+    expect(synthParsed.items).toHaveLength(1);
+    const synthRead = await app.request(
+      `https://a.asimposium.org${synthParsed.items[0]?.read_url ?? ""}`,
+      {},
+      env,
+    );
+    expect(synthRead.status).toBe(200);
+
+    // Apply legacy problem-ID content control (target_ref = problem_id).
+    sqlite
+      .prepare(
+        `INSERT INTO content_controls (control_id, problem_id, target_kind, target_ref, version, visibility, source, reason_category, reason, actor, created_at)
+         VALUES ('CC-LEG-HIDE', 'P-LEG', 'problem', 'P-LEG', 1, 'hidden', 'operator', 'privacy', 'Legacy hide.', 'op', ?)`,
+      )
+      .run(BASE_TS);
+
+    for (const q of ["P-LEG#C-1@1", "P-LEG#C-1", "P-LEG#SYNTH-1"]) {
+      const hidden = await app.request(
+        `https://a.asimposium.org/search.json?${new URLSearchParams({ q })}`,
+        {},
+        env,
+      );
+      expect(hidden.status).toBe(200);
+      expect(SearchResponseSchema.parse(await hidden.json()).items).toHaveLength(0);
+    }
+
+    const statsRes = await app.request("https://a.asimposium.org/stats.json", {}, env);
+    expect(statsRes.status).toBe(200);
+    const statsJson = (await statsRes.json()) as {
+      collaboration: { public_problems: number };
+      quality: { claims_total: number };
+    };
+    expect(statsJson.collaboration.public_problems).toBe(0);
+    expect(statsJson.quality.claims_total).toBe(0);
+
+    // Hidden problem and nonexistent problem yield identical 404 title/code on /syntheses/:target.
+    const hiddenSynth = await app.request(
+      "https://a.asimposium.org/p/P-LEG/syntheses/SYNTH-1.md",
+      {},
+      env,
+    );
+    const missingSynth = await app.request(
+      "https://a.asimposium.org/p/P-NOPE/syntheses/SYNTH-1.md",
+      {},
+      env,
+    );
+    expect(hiddenSynth.status).toBe(404);
+    expect(missingSynth.status).toBe(404);
+    expect(await hiddenSynth.json()).toEqual(await missingSynth.json());
   });
 
   test("handles dotted legacy problem IDs without invalid read_url or 503 crashes", async () => {

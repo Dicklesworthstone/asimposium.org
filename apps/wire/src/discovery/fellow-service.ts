@@ -233,6 +233,7 @@ export async function loadFellowCard(
   const positions: HistoryPosition[] = [];
   const sources: HistorySource[] = [];
 
+  const runQuery = async <T>(fn: () => Promise<T>): Promise<T> => fn();
   // Dispatch all seven independent read-only card probes in one concurrent D1 wave;
   // loadFellowCalibration remains the final awaited transaction checking every captured source.
   const [
@@ -244,10 +245,11 @@ export async function loadFellowCard(
     transferEffectiveAt,
     forceNoteCount,
   ] = await Promise.all([
-    db.prepare(SESSION_COUNT_SQL).bind(fellow.fellow_id).first<CountRecord>(),
-    db
-      .prepare(
-        `SELECT
+    runQuery(() => db.prepare(SESSION_COUNT_SQL).bind(fellow.fellow_id).first<CountRecord>()),
+    runQuery(() =>
+      db
+        .prepare(
+          `SELECT
            e.id as event_id,
            e.seq,
            cv.claim_id as id,
@@ -278,12 +280,14 @@ export async function loadFellowCard(
          ${contributionsBoundary === undefined ? "" : HISTORY_BEFORE}
          ORDER BY e.created_at DESC, e.problem_id ASC, e.seq DESC, e.id ASC
          LIMIT 51`,
-      )
-      .bind(fellow.fellow_id, ...(contributionsBoundary?.slice(1) ?? []))
-      .all<ContributionRow>(),
-    db
-      .prepare(
-        `SELECT
+        )
+        .bind(fellow.fellow_id, ...(contributionsBoundary?.slice(1) ?? []))
+        .all<ContributionRow>(),
+    ),
+    runQuery(() =>
+      db
+        .prepare(
+          `SELECT
            e.id as event_id,
            e.seq,
            r.review_id,
@@ -324,11 +328,13 @@ export async function loadFellowCard(
          ${reviewsBoundary === undefined ? "" : HISTORY_BEFORE}
          ORDER BY e.created_at DESC, e.problem_id ASC, e.seq DESC, e.id ASC
          LIMIT 51`,
-      )
-      .bind(fellow.fellow_id, ...(reviewsBoundary?.slice(1) ?? []))
-      .all<ReviewRow>(),
-    db
-      .prepare(`SELECT d.dead_end_id, d.problem_id,
+        )
+        .bind(fellow.fellow_id, ...(reviewsBoundary?.slice(1) ?? []))
+        .all<ReviewRow>(),
+    ),
+    runQuery(() =>
+      db
+        .prepare(`SELECT d.dead_end_id, d.problem_id,
       e.id AS event_id, e.seq, e.created_at, e.created_at AS event_created_at,
       e.actor_fellow_id AS author_fellow_id, e.actor_sponsor_id, e.actor_session_id,
       e.model_string_self_declared, e.harness, e.payload_sha256,
@@ -352,13 +358,16 @@ export async function loadFellowCard(
       ${negativeBoundary === undefined ? "" : HISTORY_BEFORE}
       ORDER BY e.created_at DESC, e.problem_id ASC, e.seq DESC, e.id ASC
       LIMIT ${FELLOW_NEGATIVE_HISTORY_PAGE_SIZE + 1}`)
-      .bind(fellow.fellow_id, ...(negativeBoundary?.slice(1) ?? []))
-      .all<PublicDeadEndRow & { event_id: string; created_at: string }>(),
+        .bind(fellow.fellow_id, ...(negativeBoundary?.slice(1) ?? []))
+        .all<PublicDeadEndRow & { event_id: string; created_at: string }>(),
+    ),
     // Totals count initial, event-backed promotions across the full history, not the displayed window.
-    db
-      .prepare(PROMOTION_TOTALS_SQL)
-      .bind(fellow.fellow_id)
-      .first<{ conjectures: number; theorems: number }>(),
+    runQuery(() =>
+      db
+        .prepare(PROMOTION_TOTALS_SQL)
+        .bind(fellow.fellow_id)
+        .first<{ conjectures: number; theorems: number }>(),
+    ),
     (async (): Promise<string | null> => {
       try {
         const transferRow = await db

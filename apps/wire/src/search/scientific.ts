@@ -280,6 +280,7 @@ export async function resolveScientificExact(
       target: id,
       includeSuperseded: true,
     });
+    if (result.corruptSource) throw new Error("Dead-end source unavailable");
     if (result.items.length !== 1) return null;
     const item = result.items[0];
     if (!item) return null;
