@@ -71,6 +71,8 @@ import {
 } from "../../src/moderation/integrity-read.ts";
 import { sponsorPostures } from "../../src/moderation/posture.ts";
 import {
+  applyOperatorControl,
+  decideScreeningCase,
   hiddenTargets,
   listModerationLog,
   listOperatorAudit,
@@ -80,7 +82,8 @@ import {
 import { markDormantProblems } from "../../src/problems/dormancy.ts";
 import { listExternalExpertReviews } from "../../src/problems/external-expert-reviews.ts";
 import { readPublicProblemRoster } from "../../src/problems/public-roster.ts";
-import { listRequests } from "../../src/review-requests/store.ts";
+import { ReviewRequestError } from "../../src/review-requests/model.ts";
+import { commitRequest, listRequests, REQUEST_SCHEMA } from "../../src/review-requests/store.ts";
 import { readCompletionReview, readReviewRequestTarget } from "../../src/review-requests/target.ts";
 import { rebuildSearchIndex } from "../../src/search/index-health.ts";
 import { expireIdleSessions } from "../../src/sessions/idle.ts";
@@ -781,5 +784,118 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
       }),
     ).rejects.toThrow("D1 batch failed");
     expect(batchCalls).toBe(1);
+  });
+
+  test("Wave 36: write batches returning { success: false } reject instead of fabricating receipts or conflicts", async () => {
+    const fail = {
+      success: false,
+      results: [],
+      meta: { changes: 0 },
+    } as unknown as D1Result<never>;
+    let batchCalls = 0;
+    const makeDb = (firstFor: (sql: string) => unknown) =>
+      ({
+        prepare: (sql: string) => {
+          const stmt = {
+            bind: () => stmt,
+            all: async () => ({ success: true, results: [], meta: {} }),
+            first: async () => firstFor(sql),
+            run: async () => fail,
+            raw: async () => [],
+          } as unknown as D1PreparedStatement;
+          return stmt;
+        },
+        batch: async (stmts: readonly unknown[]) => {
+          batchCalls += 1;
+          return Array.from({ length: stmts.length }, () => fail);
+        },
+      }) as unknown as D1Database;
+
+    const rrErr = await commitRequest(
+      makeDb(() => null),
+      {
+        seal: async () => ({ ciphertext: "ct", initializationVector: "iv" }),
+        open: async () => "",
+      },
+      {
+        receipt: {
+          schema: REQUEST_SCHEMA,
+          request_id: "RR-1",
+          problem_id: "P-TEST1",
+          claim_id: "C-1",
+          claim_version: 1,
+          claim_event_id: "EV-1",
+          claim_payload_sha256: "a".repeat(64),
+          author_id: "F-0123456789ABCDEFGHJKMNPQRS",
+          reviewer_id: "F-0123456789ABCDEFGHJKMNPQRT",
+          version: 1,
+          status: "offered",
+          created_at: 1_700_000_000_000,
+          updated_at: 1_700_000_000_000,
+          expires_at: 1_700_086_400_000,
+          review_event_id: null,
+        },
+        actor: {
+          fellowId: "F-0123456789ABCDEFGHJKMNPQRS",
+          sponsorId: "usr_a",
+          credentialId: "FC-1",
+          fellowStatus: "active",
+          model: "m",
+          harness: "h",
+          grantedScopes: ["promote"],
+          grantedResources: {},
+          credentialProfile: "session-write",
+          expiresAt: 1_800_000_000_000,
+        } as unknown as Parameters<typeof commitRequest>[2]["actor"],
+        role: "contributor",
+        action: "offer",
+        scope: "promote",
+        cursor: 1,
+        authorSponsor: "usr_a",
+        reviewerSponsor: "usr_b",
+        pins: [],
+        idempotencyKey: "k-rr-1",
+        requestDigest: `sha256:${"a".repeat(64)}`,
+        eventId: "RRE-1",
+      },
+    ).catch((err) => err);
+    expect(rrErr).toBeInstanceOf(ReviewRequestError);
+    expect((rrErr as ReviewRequestError).code).toBe("UNAVAILABLE");
+    expect(batchCalls).toBe(1);
+
+    await expect(
+      decideScreeningCase(
+        makeDb((sql) =>
+          sql.includes("FROM screening_cases")
+            ? {
+                case_id: "SC-1",
+                state: "pending",
+                fellow_id: "F-0123456789ABCDEFGHJKMNPQRS",
+                problem_id: "P-TEST1",
+                route: "promote",
+                coarse_category: "benign-context",
+              }
+            : null,
+        ),
+        "op-1",
+        { caseId: "SC-1", decision: "release", reason: "Verified safe." },
+      ),
+    ).rejects.toThrow("D1 batch failed");
+    expect(batchCalls).toBe(2);
+
+    await expect(
+      applyOperatorControl(
+        makeDb(() => null),
+        "op-1",
+        {
+          problemId: "P-TEST1",
+          targetKind: "claim",
+          targetRef: "C-1@1",
+          visibility: "hidden",
+          reason: "Operator review hold.",
+        },
+      ),
+    ).rejects.toThrow("D1 batch failed");
+    expect(batchCalls).toBe(3);
   });
 });

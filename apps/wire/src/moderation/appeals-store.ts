@@ -9,7 +9,7 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import { inboxNoticeStatement } from "../inbox/notice-write";
 import { canonicalJson, sha256Hex } from "../krater/krater";
-import { checkedD1Rows } from "../krater/public-content";
+import { checkedD1Batch, checkedD1Rows } from "../krater/public-content";
 import {
   AUTOMATED_REJECTION_DECIDED_BY,
   logScreeningCaseOutcome,
@@ -359,7 +359,7 @@ export async function decideScreeningAppeal(
   const state = request.decision === "release" ? "released" : "upheld";
   const appealTable = sponsorOwned ? "sponsor_screening_case_appeals" : "screening_case_appeals";
   const guard = `EXISTS(SELECT 1 FROM ${appealTable} WHERE appeal_id = ? AND audit_event_id = ?)`;
-  await db.batch([
+  const appealStatements = [
     db
       .prepare(`UPDATE ${appealTable} SET state = ?, decided_at = ?, decided_by = ?,
       decision_reason = ?, decision_key_hash = ?, decision_digest = ?, audit_event_id = ?
@@ -421,7 +421,8 @@ export async function decideScreeningAppeal(
             { sql: guard, bindings: [row.appeal_id, auditId] },
           ),
         ]),
-  ]);
+  ];
+  checkedD1Batch(await db.batch(appealStatements), appealStatements.length);
   const decided = await db
     .prepare(`SELECT * FROM ${appealTable} WHERE appeal_id = ?`)
     .bind(row.appeal_id)

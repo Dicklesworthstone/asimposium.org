@@ -20,7 +20,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { canonicalJson, sha256Hex } from "../krater/krater.ts";
-import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { findScientificClaim, ScientificInputError } from "../ledger/scientific-checks.ts";
 import { scanFieldsForCredentials } from "../screening/credential-scan.ts";
 
@@ -256,10 +256,11 @@ export async function recordExternalExpertReview(
   // changed after validation without updating its advertised hash.
   let inserted: number;
   try {
-    const batchResults = await db.batch([
-      db
-        .prepare(
-          `INSERT INTO external_expert_reviews
+    const batchResults = checkedD1Batch(
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO external_expert_reviews
              (review_record_id, problem_id, claim_id, claim_version, claim_content_digest,
               reviewer_name, reviewer_affiliation, reviewer_identifier,
               attestation_locator, attestation_sha256, verdict, reviewed_at,
@@ -296,52 +297,54 @@ export async function recordExternalExpertReview(
                  SELECT 1 FROM scientific_withdrawals retired WHERE retired.source_event_id = e.id
                )
            )`,
-        )
-        .bind(
-          reviewRecordId,
-          problemId,
-          input.claim_id,
-          input.claim_version,
-          claim.contentDigest,
-          input.reviewer.name,
-          input.reviewer.affiliation,
-          input.reviewer.identifier,
-          input.attestation_locator,
-          input.attestation_sha256,
-          input.verdict,
-          input.reviewed_at,
-          boundaryJson,
-          operatorId,
-          createdAt,
-          keyDigest,
-          requestDigest,
-          claim.eventId,
-          problemId,
-          input.claim_id,
-          input.claim_version,
-          claim.contentDigest,
-          claim.statement,
-          claim.payloadDigest,
-          claim.payloadJson,
-        ),
-      db
-        .prepare(
-          `INSERT INTO operator_audit
+          )
+          .bind(
+            reviewRecordId,
+            problemId,
+            input.claim_id,
+            input.claim_version,
+            claim.contentDigest,
+            input.reviewer.name,
+            input.reviewer.affiliation,
+            input.reviewer.identifier,
+            input.attestation_locator,
+            input.attestation_sha256,
+            input.verdict,
+            input.reviewed_at,
+            boundaryJson,
+            operatorId,
+            createdAt,
+            keyDigest,
+            requestDigest,
+            claim.eventId,
+            problemId,
+            input.claim_id,
+            input.claim_version,
+            claim.contentDigest,
+            claim.statement,
+            claim.payloadDigest,
+            claim.payloadJson,
+          ),
+        db
+          .prepare(
+            `INSERT INTO operator_audit
              (event_id, seq, operator_id, action, target_id, reason, before_state_digest, after_state_digest, created_at)
            SELECT ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM operator_audit), ?, ?, ?, ?, NULL, ?, ?
            WHERE EXISTS (SELECT 1 FROM external_expert_reviews WHERE review_record_id = ?)`,
-        )
-        .bind(
-          auditEventId,
-          operatorId,
-          "external-expert-review-recorded",
-          auditTarget,
-          auditReason,
-          afterStateDigest,
-          createdAt,
-          reviewRecordId,
-        ),
-    ]);
+          )
+          .bind(
+            auditEventId,
+            operatorId,
+            "external-expert-review-recorded",
+            auditTarget,
+            auditReason,
+            afterStateDigest,
+            createdAt,
+            reviewRecordId,
+          ),
+      ]),
+      2,
+    );
     inserted = batchResults[0]?.meta?.changes ?? 0;
   } catch (error) {
     // The unique command index rolls back both inserts for a concurrent loser.

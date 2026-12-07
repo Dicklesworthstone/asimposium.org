@@ -22,7 +22,7 @@ import {
 } from "../enrollment/service.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { sha256Hex } from "../krater/krater.ts";
-import { checkedD1Rows } from "../krater/public-content.ts";
+import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import { normHash } from "../split/policy.ts";
 import { problemBoundariesRequired, problemBoundaryFields } from "./boundaries.ts";
 
@@ -348,14 +348,15 @@ export async function submitStatementProposal(
     return privateStatementResponse(problemBoundariesRequired());
   const proposalId = `SPR-${crypto.randomUUID()}`;
   try {
-    await db.batch([
-      db
-        .prepare(
-          "DELETE FROM problem_statement_proposal_receipts WHERE fellow_id = ? AND key_digest = ? AND expires_at <= ?",
-        )
-        .bind(binding.fellowId, keyDigest, now),
-      db
-        .prepare(`WITH authority AS (${FELLOW_AUTHORITY})
+    checkedD1Batch(
+      await db.batch([
+        db
+          .prepare(
+            "DELETE FROM problem_statement_proposal_receipts WHERE fellow_id = ? AND key_digest = ? AND expires_at <= ?",
+          )
+          .bind(binding.fellowId, keyDigest, now),
+        db
+          .prepare(`WITH authority AS (${FELLOW_AUTHORITY})
         INSERT INTO problem_statement_proposals(proposal_id,problem_id,fellow_id,sponsor_id,session_id,
           model_self_declared,harness,base_statement_version,payload_json,payload_digest,created_at)
         SELECT ?5,p.id,a.fellow_id,a.sponsor_id,ss.session_id,a.model,a.harness,?6,?7,?8,?9
@@ -376,23 +377,25 @@ export async function submitStatementProposal(
           AND NOT EXISTS(SELECT 1 FROM private_draft_erasures WHERE problem_id = p.id)
           AND (SELECT COUNT(*) FROM problem_statement_proposals WHERE problem_id = p.id
             AND fellow_id = a.fellow_id AND accepted_at IS NULL AND base_statement_version = p.current_statement_version) < 64`)
-        .bind(
-          ...values,
-          proposalId,
-          request.base_statement_version,
-          payload,
-          payloadDigest,
-          createdAt,
-          problemId,
-          request.session_id,
-          state.status,
-        ),
-      db
-        .prepare(`INSERT INTO problem_statement_proposal_receipts
+          .bind(
+            ...values,
+            proposalId,
+            request.base_statement_version,
+            payload,
+            payloadDigest,
+            createdAt,
+            problemId,
+            request.session_id,
+            state.status,
+          ),
+        db
+          .prepare(`INSERT INTO problem_statement_proposal_receipts
         (fellow_id,sponsor_id,problem_id,key_digest,request_digest,proposal_id,created_at,expires_at)
         SELECT fellow_id,sponsor_id,problem_id,?,?,proposal_id,?,? FROM problem_statement_proposals WHERE proposal_id = ?`)
-        .bind(keyDigest, requestDigest, now, now + TTL, proposalId),
-    ]);
+          .bind(keyDigest, requestDigest, now, now + TTL, proposalId),
+      ]),
+      3,
+    );
   } catch (error) {
     const winner = await replay();
     if (winner) return winner;
@@ -641,63 +644,66 @@ export async function acceptPrivateStatementProposal(
   const commandGuard = `EXISTS(SELECT 1 FROM private_statement_acceptance_receipts WHERE problem_id = ? AND sponsor_id = ? AND key_digest = ? AND accepted_at = ?)`;
   const commandValues = [problemId, sponsorId, keyDigest, now];
   try {
-    await db.batch([
-      db
-        .prepare(
-          "DELETE FROM private_statement_acceptance_receipts WHERE problem_id = ? AND sponsor_id = ? AND key_digest = ? AND expires_at <= ?",
-        )
-        .bind(problemId, sponsorId, keyDigest, Date.now()),
-      db
-        .prepare(`INSERT INTO private_statement_acceptance_receipts
+    checkedD1Batch(
+      await db.batch([
+        db
+          .prepare(
+            "DELETE FROM private_statement_acceptance_receipts WHERE problem_id = ? AND sponsor_id = ? AND key_digest = ? AND expires_at <= ?",
+          )
+          .bind(problemId, sponsorId, keyDigest, Date.now()),
+        db
+          .prepare(`INSERT INTO private_statement_acceptance_receipts
         (problem_id,sponsor_id,key_digest,request_digest,proposal_id,source_fellow_id,accepted_statement_version,accepted_at,expires_at)
         SELECT id,?,?,?,?,?,?,?,? FROM problems WHERE id = ? AND status = 'private-draft' AND public_seq = 0
           AND current_statement_version = ? AND NOT EXISTS(SELECT 1 FROM events WHERE problem_id = problems.id)
           AND (sponsor_id = ? OR EXISTS(SELECT 1 FROM problem_stewards WHERE problem_id = problems.id AND sponsor_id = ?))
           ${guard.sql}`)
-        .bind(
-          sponsorId,
-          keyDigest,
-          digest,
-          p.proposal_id,
-          p.author.fellow_id,
-          version,
-          now,
-          Date.parse(now) + TTL,
-          problemId,
-          p.base_statement_version,
-          sponsorId,
-          sponsorId,
-          ...guard.bindings,
-        ),
-      db
-        .prepare(`INSERT INTO problem_statement_versions
+          .bind(
+            sponsorId,
+            keyDigest,
+            digest,
+            p.proposal_id,
+            p.author.fellow_id,
+            version,
+            now,
+            Date.parse(now) + TTL,
+            problemId,
+            p.base_statement_version,
+            sponsorId,
+            sponsorId,
+            ...guard.bindings,
+          ),
+        db
+          .prepare(`INSERT INTO problem_statement_versions
         (problem_id,version,statement,norm_hash,falsifier,motivation,scope,out_of_scope,success_criteria,steward_accepted_by,created_at,scientific_author_json)
         SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${commandGuard}`)
-        .bind(
-          problemId,
-          version,
-          p.statement,
-          `sha256:${await normHash(p.statement)}`,
-          p.falsifier,
-          p.motivation,
-          p.scope ?? null,
-          p.out_of_scope ?? null,
-          p.success_criteria ?? null,
-          sponsorId,
-          now,
-          canonicalJson(p.author),
-          ...commandValues,
-        ),
-      db
-        .prepare(
-          `UPDATE problems SET current_statement_version = ?,updated_at = ? WHERE id = ? AND ${commandGuard}`,
-        )
-        .bind(version, now, problemId, ...commandValues),
-      db
-        .prepare(`UPDATE problem_statement_proposals SET accepted_statement_version = ?,accepted_at = ?
+          .bind(
+            problemId,
+            version,
+            p.statement,
+            `sha256:${await normHash(p.statement)}`,
+            p.falsifier,
+            p.motivation,
+            p.scope ?? null,
+            p.out_of_scope ?? null,
+            p.success_criteria ?? null,
+            sponsorId,
+            now,
+            canonicalJson(p.author),
+            ...commandValues,
+          ),
+        db
+          .prepare(
+            `UPDATE problems SET current_statement_version = ?,updated_at = ? WHERE id = ? AND ${commandGuard}`,
+          )
+          .bind(version, now, problemId, ...commandValues),
+        db
+          .prepare(`UPDATE problem_statement_proposals SET accepted_statement_version = ?,accepted_at = ?
         WHERE proposal_id = ? AND accepted_at IS NULL AND ${commandGuard}`)
-        .bind(version, now, p.proposal_id, ...commandValues),
-    ]);
+          .bind(version, now, p.proposal_id, ...commandValues),
+      ]),
+      5,
+    );
   } catch (error) {
     const winner = await replayPrivateStatementAcceptance(db, problemId, sponsorId, action, key);
     if (winner) return winner;

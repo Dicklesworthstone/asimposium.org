@@ -5,6 +5,7 @@ import {
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import type { EncryptedEnrollmentReplay, FellowCredentialBinding } from "../enrollment/service.ts";
 import {
+  checkedD1Batch,
   checkedD1Rows,
   eventContentHiddenSql,
   hiddenByContentControlSql,
@@ -495,7 +496,7 @@ export async function commitRequest(
       ),
   );
   try {
-    await db.batch(statements);
+    checkedD1Batch(await db.batch(statements), statements.length);
     return r;
   } catch (error) {
     const raced = await requestReplay(

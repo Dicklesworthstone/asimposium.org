@@ -10,6 +10,7 @@ import {
 } from "@asimposium/contracts/integrity-cases";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
+import { checkedD1Batch } from "../krater/public-content.ts";
 import { IntegrityWriteRateLimitedError, integrityWriteBudget } from "./integrity-quota.ts";
 import {
   IntegrityCaseError,
@@ -352,7 +353,7 @@ export async function openIntegrityCase(
         subject_sponsor_id: witness.sponsorId,
         subject_fellow_id: witness.fellowId,
       };
-      await db.batch([
+      const statements = [
         db
           .prepare(`INSERT INTO integrity_cases
           (case_id,report_id,problem_id,target_ref,source_event_id,source_digest,source_seq,
@@ -393,7 +394,8 @@ export async function openIntegrityCase(
             request.report_id,
           ),
         ...(await completionStatements(db, command, row, action, receipt)),
-      ]);
+      ];
+      checkedD1Batch(await db.batch(statements), statements.length);
     },
   );
 }
@@ -446,7 +448,7 @@ export async function respondToIntegrityCase(
         created_at: now,
         body: { response: request.response },
       };
-      await db.batch([
+      const statements = [
         db
           .prepare(`UPDATE integrity_cases SET state = 'open', revision = ?, appeals_used = ?,
           resolved_at = NULL, resolved_by = NULL, outcome = NULL, rationale = NULL,
@@ -464,7 +466,8 @@ export async function respondToIntegrityCase(
             sponsorId,
           ),
         ...(await completionStatements(db, command, row, action, receipt)),
-      ]);
+      ];
+      checkedD1Batch(await db.batch(statements), statements.length);
     },
   );
 }
@@ -537,7 +540,7 @@ export async function resolveIntegrityCase(
         created_at: now,
         body: { outcome: request.outcome, rationale: request.rationale, corrections },
       };
-      await db.batch([
+      const statements = [
         db
           .prepare(`UPDATE integrity_cases SET state = 'resolved', revision = ?,
           resolved_at = ?, resolved_by = ?, original_resolved_by = COALESCE(original_resolved_by, ?),
@@ -562,7 +565,8 @@ export async function resolveIntegrityCase(
             ...guards.flatMap((guard) => guard.bindings),
           ),
         ...(await completionStatements(db, command, row, action, receipt)),
-      ]);
+      ];
+      checkedD1Batch(await db.batch(statements), statements.length);
     },
   );
 }
