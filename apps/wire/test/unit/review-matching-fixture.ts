@@ -41,6 +41,7 @@ export function reviewMatchingFixture(now = 1_000_000) {
       object_version INTEGER, actor_fellow_id TEXT, actor_sponsor_id TEXT, payload_sha256 TEXT, writer_credential_id TEXT,
       UNIQUE(problem_id,seq));
     CREATE TABLE event_content(event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT);
+    CREATE TABLE claims(id TEXT,problem_id TEXT,statement_drift INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(problem_id,id));
     CREATE TABLE retractions(problem_id TEXT, retraction_id TEXT, seq INTEGER, target_object TEXT);
     CREATE TABLE content_controls(problem_id TEXT, target_ref TEXT, version INTEGER, visibility TEXT);
     CREATE TABLE scientific_withdrawals(source_event_id TEXT);
@@ -190,6 +191,8 @@ export function reviewMatchingFixture(now = 1_000_000) {
     sqlite
       .query("INSERT INTO event_content VALUES(?,?,?,NULL)")
       .run(eventId, matchHash(body), body);
+    if ((options.kind ?? "claim") === "claim")
+      sqlite.query("INSERT OR IGNORE INTO claims VALUES(?,?,0)").run(objectId, problem);
     return {
       event_id: eventId,
       digest: matchHash(body),
