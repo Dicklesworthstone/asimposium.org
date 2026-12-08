@@ -423,6 +423,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0173_reduction_review_needs.sql
   db/migrations/0174_versioned_claim_dependency_cycles.sql
   db/migrations/0175_exact_dependency_visibility_admission.sql
+  db/migrations/0176_withdrawn_claim_norm_reservations.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -638,6 +639,8 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/ledger/scientific-withdrawal-http.ts
   apps/wire/src/ledger/scientific-withdrawals.ts
   apps/wire/src/ledger/stale-route.ts
+  apps/wire/src/ledger/claim-norm-reservations.ts
+  apps/wire/src/ledger/claim-statement-context.ts
   apps/wire/src/directives/router.ts
   apps/wire/src/directives/protocol-conflict-router.ts
   apps/wire/src/directives/protocol-conflicts.ts
@@ -1176,6 +1179,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0173_reduction_review_needs.sql
   0174_versioned_claim_dependency_cycles.sql
   0175_exact_dependency_visibility_admission.sql
+  0176_withdrawn_claim_norm_reservations.sql
 )
 
 
