@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ClaimDependencyPin } from "@asimposium/contracts";
+import type { ClaimDependencyPin, ClaimKind } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { writeLedgerEvent } from "../../src/krater/krater.ts";
@@ -12,12 +12,13 @@ export async function appendClaimsListFixture(
   number: number,
   version = 1,
   dependencyPins?: readonly ClaimDependencyPin[],
+  kind: ClaimKind = "definition",
 ) {
   const id = `C-${number}`;
   const statement = `Let the fixture path ${number} have ${version} distinguished endpoints.`;
   const time = "2026-10-27T12:00:00.000Z";
   const contentDigest = await claimContentDigest(
-    { kind: "definition", statement, falsifier: null },
+    { kind, statement, falsifier: null },
     async (text) => createHash("sha256").update(text).digest("hex"),
   );
   return writeLedgerEvent(
@@ -34,7 +35,7 @@ export async function appendClaimsListFixture(
       createdAt: time,
       payloadJson: JSON.stringify({
         claim_id: id,
-        kind: "definition",
+        kind,
         statement,
         falsifier: null,
         ...(dependencyPins === undefined ? {} : { dependency_pins: dependencyPins }),
@@ -64,8 +65,8 @@ export async function appendClaimsListFixture(
         db
           .prepare(`INSERT INTO claim_versions
         (claim_id,problem_id,version,kind,statement,falsifier,content_digest,editor_fellow_id,created_at)
-        VALUES(?,?,?,'definition',?,NULL,?,'F-CLAIMS-FIXTURE',?)`)
-          .bind(id, problem, version, statement, contentDigest, time),
+        VALUES(?,?,?,?,?,NULL,?,'F-CLAIMS-FIXTURE',?)`)
+          .bind(id, problem, version, kind, statement, contentDigest, time),
       ],
     },
   );

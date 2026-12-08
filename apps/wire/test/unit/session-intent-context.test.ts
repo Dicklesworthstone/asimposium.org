@@ -79,8 +79,9 @@ test("intent reordering preserves source bytes, warnings, permissions and origin
   ];
   const snapshot = structuredClone(original);
   const focused = prioritizeSessionContext(original, "refute");
-  expect([...focused].sort((a, b) => a.stable_prefix - b.stable_prefix).map(({ id }) => id))
-    .toEqual(["HB-own", "D-1", "H-2", "H-10", "Q-1"]);
+  expect(
+    [...focused].sort((a, b) => a.stable_prefix - b.stable_prefix).map(({ id }) => id),
+  ).toEqual(["HB-own", "D-1", "H-2", "H-10", "Q-1"]);
   for (const [index, item] of focused.entries()) {
     const { stable_prefix: _focusedRank, ...actual } = item;
     const { stable_prefix: _originalRank, ...expected } = original[index]!;

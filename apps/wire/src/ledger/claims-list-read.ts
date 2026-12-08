@@ -58,7 +58,7 @@ const HEAD_SQL = `SELECT id, public_seq, unlisted FROM problems WHERE id = ?
  * Sequence is unique within a problem, so a single integer continuation is
  * sufficient even after revisions. A ninth envelope proves more work exists;
  * no source body or scientific fold is loaded for that lookahead. */
-const ADMISSIONS_SQL = `WITH heads AS (
+const HEAD_ADMISSIONS_SQL = `WITH heads AS (
   SELECT object_id AS id, MAX(seq) AS source_seq FROM events
   WHERE problem_id = ? AND seq <= ? AND object_kind = 'claim'
     AND type IN ('claim.created', 'claim.revised')
@@ -67,8 +67,33 @@ const ADMISSIONS_SQL = `WITH heads AS (
 SELECT h.id, h.source_seq, e.object_version AS version, e.id AS event_id
 FROM heads h JOIN events e ON e.problem_id = ? AND e.seq = h.source_seq
   AND e.object_id = h.id AND e.object_kind = 'claim'
-  AND e.type IN ('claim.created', 'claim.revised')
+  AND e.type IN ('claim.created', 'claim.revised')`;
+const ADMISSIONS_SQL = `${HEAD_ADMISSIONS_SQL}
 WHERE h.source_seq > ? ORDER BY h.source_seq ASC, h.id ASC LIMIT ${CLAIMS_LIST_PAGE_SIZE + 1}`;
+
+const ORDINARY_CLAIM_KINDS = JSON.stringify(
+  ClaimKindSchema.options.filter((kind) => kind !== "literature-claim" && kind !== "novelty-claim"),
+);
+/** Internal pack discovery only: determine the latest publication before
+ * nominating kinds, so a newer ordinary/withheld head never revives old prose.
+ * Privacy-masked source fields nominate candidates before the eight-item read
+ * budget. Unreadable bodies or malformed kind fields remain candidates; canonical
+ * digest/schema/scientific reads below still authorize every returned summary.
+ * Damaged excluded fields are outside this candidate index's integrity scope. */
+const LITERATURE_ADMISSIONS_SQL = `${HEAD_ADMISSIONS_SQL}
+JOIN problems candidate_problem ON candidate_problem.id = e.problem_id
+LEFT JOIN event_content candidate ON candidate.event_id = e.id
+  AND candidate.payload_sha256 = e.payload_sha256
+WHERE h.source_seq > ? AND CASE
+  WHEN candidate_problem.status = 'private-draft' OR e.seq > candidate_problem.public_seq
+    OR candidate.event_id IS NULL OR candidate.redacted_at IS NOT NULL
+    OR length(CAST(candidate.payload_json AS BLOB)) > 524288
+    OR ${eventContentHiddenSql("e")} THEN 1
+  WHEN json_valid(candidate.payload_json) = 0 THEN 1
+  WHEN json_type(candidate.payload_json) IS NOT 'object' THEN 1
+  WHEN json_type(candidate.payload_json, '$.kind') IS NOT 'text' THEN 1
+  ELSE json_extract(candidate.payload_json, '$.kind') NOT IN (SELECT value FROM json_each(?)) END
+ORDER BY h.source_seq ASC, h.id ASC LIMIT ${CLAIMS_LIST_PAGE_SIZE + 1}`;
 
 function checkedHead(value: Head | null | undefined, problem: string): Head {
   if (!value) throw new ClaimsListReadError("not-found");
@@ -91,9 +116,13 @@ export async function loadClaimsList(
   db: D1Database,
   problem: string,
   query: ClaimsListQuery = {},
+  /** Internal nomination only; public history never supplies this selector. */
+  candidateSelection?: "literature",
 ): Promise<{ face: ClaimsListResponse; unlisted: boolean }> {
   if (!PublicLedgerProblemIdSchema.safeParse(problem).success)
     throw new ClaimsListReadError("not-found");
+  if (candidateSelection !== undefined && candidateSelection !== "literature")
+    throw new ClaimsListReadError("query");
   const head = checkedHead(await db.prepare(HEAD_SQL).bind(problem).first<Head>(), problem);
   const cursor = query.through ?? head.public_seq;
   const after = query.after ?? 0;
@@ -107,8 +136,14 @@ export async function loadClaimsList(
   )
     throw new ClaimsListReadError("query");
   const selection = await db
-    .prepare(ADMISSIONS_SQL)
-    .bind(problem, cursor, problem, after)
+    .prepare(candidateSelection === "literature" ? LITERATURE_ADMISSIONS_SQL : ADMISSIONS_SQL)
+    .bind(
+      problem,
+      cursor,
+      problem,
+      after,
+      ...(candidateSelection === "literature" ? [ORDINARY_CLAIM_KINDS] : []),
+    )
     .all<Admission>();
   if (
     selection.success !== true ||
