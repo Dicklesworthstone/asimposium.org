@@ -32,7 +32,6 @@ import retractionsSchemaModule from "../generated/retractions.schema.json" with 
 import rubricsSchemaModule from "../generated/rubrics.schema.json" with { type: "json" };
 import screeningSchemaModule from "../generated/screening.schema.json" with { type: "json" };
 import sessionsSchemaModule from "../generated/sessions.schema.json" with { type: "json" };
-import synthesesSchemaModule from "../generated/syntheses.schema.json" with { type: "json" };
 import { generateSponsorDataExportSchema } from "./account-export.ts";
 import { generateAdminReportDetailSchema, generateSponsorSuspensionsSchema } from "./admin.ts";
 import { generateScreeningAppealsSchema } from "./appeals.ts";
@@ -61,6 +60,7 @@ import { generateScientificWithdrawalsSchema } from "./scientific-withdrawals.ts
 import { generateSponsorActivitySchema } from "./sponsor-activity.ts";
 import { generateSponsorFollowsSchema } from "./sponsor-follows.ts";
 import { generateStatementsSchema } from "./statements.ts";
+import { generateSynthesesSchema } from "./syntheses.ts";
 import { generateWorkshopDirectorySchema } from "./workshop-directory.ts";
 import { generateWorkshopSearchSchema } from "./workshop-search.ts";
 
@@ -462,7 +462,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "syntheses",
     served_at: "/schemas/syntheses.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(synthesesSchemaModule, "generated/syntheses.schema.json"),
+    body: generateSynthesesSchema(),
   }),
   Object.freeze({
     id: "workshop-directory",

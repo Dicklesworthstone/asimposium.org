@@ -2767,8 +2767,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     retainedPublication?: WorkshopPublicationDraft,
     retainedIntent?: LedgerIntent,
   ): Response {
-    const publication = request.publication ?? retainedPublication;
-    const intent = request.ledger_intent ?? retainedIntent;
+    const publication =
+      request.publication === undefined ? retainedPublication : (request.publication ?? undefined);
+    const intent =
+      request.ledger_intent === undefined ? retainedIntent : (request.ledger_intent ?? undefined);
     // A typed hypothesis or review belongs in a note. Preserve that choice, including
     // inherited fields on revisions, rather than inventing a different payload.
     const publicationTypes =
@@ -6147,6 +6149,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const effectiveType = reviseData.type ?? head.type;
       if (
         reviseData.publication !== undefined &&
+        reviseData.publication !== null &&
         !workshopPublicationTypes(reviseData.publication).includes(effectiveType)
       ) {
         return validatedProblem({
@@ -6215,11 +6218,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           : head.ledger_intent_json;
       const newRevisionJson =
         reviseData.revision !== undefined
-          ? JSON.stringify(reviseData.revision)
+          ? reviseData.revision === null
+            ? null
+            : JSON.stringify(reviseData.revision)
           : head.revision_json;
       const newPublicationJson =
         reviseData.publication !== undefined
-          ? JSON.stringify(reviseData.publication)
+          ? reviseData.publication === null
+            ? null
+            : JSON.stringify(reviseData.publication)
           : head.publication_json;
 
       let newState = head.state;

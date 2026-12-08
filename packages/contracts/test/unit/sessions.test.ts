@@ -47,8 +47,10 @@ import {
   SponsorWorkshopViewSchema,
   SynthesizeRequestSchema,
   SynthesizeResponseSchema,
+  WorkshopCreateRequestSchema,
   WorkshopObjectResponseSchema,
   WorkshopPushRequestSchema,
+  WorkshopReviseRequestSchema,
 } from "../../src/sessions.ts";
 
 async function fixture(url: URL): Promise<unknown> {
@@ -783,6 +785,45 @@ test("session loop contracts refuse the invalid fixtures", async () => {
   );
   // Claim kinds are a closed vocabulary; the validator never sees a stray kind.
   expect(PromoteRequestSchema.safeParse(await fixture(INVALID_PROMOTE_KIND)).success).toBe(false);
+});
+
+test("workshop scientific fields can be explicitly cleared only in revisions in both schemas", async () => {
+  const valid = (await fixture(
+    new URL("../fixtures/valid/workshop-clear-science.json", import.meta.url),
+  )) as Record<string, unknown>;
+  const invalid = await fixture(
+    new URL("../fixtures/invalid/workshop-clear-science.json", import.meta.url),
+  );
+  const ajv = new Ajv2020({ strict: false, validateFormats: false });
+  ajv.addSchema((await fixture(GENERATED_SESSIONS_SCHEMA)) as object, "sessions");
+  const revise = ajv.compile({ $ref: "sessions#/properties/workshop_revise_request" });
+  const create = ajv.compile({ $ref: "sessions#/properties/workshop_create_request" });
+  const push = ajv.compile({ $ref: "sessions#/properties/workshop_push_request" });
+  expect(WorkshopReviseRequestSchema.parse(valid)).toEqual(valid);
+  expect(WorkshopPushRequestSchema.parse(valid)).toEqual(valid);
+  expect(revise(valid), JSON.stringify(revise.errors)).toBe(true);
+  expect(push(valid), JSON.stringify(push.errors)).toBe(true);
+  expect(WorkshopCreateRequestSchema.safeParse(invalid).success).toBe(false);
+  expect(WorkshopPushRequestSchema.safeParse(invalid).success).toBe(false);
+  expect(create(invalid)).toBe(false);
+  expect(push(invalid)).toBe(false);
+  const pin = { workshop_id: valid.workshop_id, base_version: valid.base_version };
+  const emptyCreate = { type: "note", title: "Private draft", body_md: "Check later." };
+  for (const field of ["publication", "revision", "ledger_intent"] as const) {
+    expect(WorkshopReviseRequestSchema.parse(pin)).not.toHaveProperty(field);
+    expect(WorkshopReviseRequestSchema.parse({ ...pin, [field]: null })[field]).toBeNull();
+    expect(revise({ ...pin, [field]: null })).toBe(true);
+    expect(WorkshopCreateRequestSchema.safeParse({ ...emptyCreate, [field]: null }).success).toBe(
+      false,
+    );
+    expect(create({ ...emptyCreate, [field]: null })).toBe(false);
+    for (const malformed of [false, [], "null"]) {
+      expect(WorkshopReviseRequestSchema.safeParse({ ...pin, [field]: malformed }).success).toBe(
+        false,
+      );
+      expect(revise({ ...pin, [field]: malformed })).toBe(false);
+    }
+  }
 });
 
 test("workshop revisions and immutable publication refs agree with generated contracts", async () => {

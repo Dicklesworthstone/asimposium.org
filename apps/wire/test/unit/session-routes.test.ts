@@ -9331,6 +9331,240 @@ describe("session protocol routes", () => {
     expect((await read("?version=1")).revision).toEqual(firstReplacement);
   });
 
+  describe("workshop scientific payload recovery", () => {
+    async function setup() {
+      const f = await fixture();
+      let key = 0;
+      const post = (path: string, body: unknown) =>
+        f.call(path, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "idempotency-key": `clear-draft-${++key}`,
+          },
+          body: JSON.stringify(body),
+        });
+      const opened = await post("/v1/sessions", { problem_id: "P-4DSP", intent: "explore" });
+      expect(opened.status, await opened.clone().text()).toBe(201);
+      const session = SessionOpenResponseSchema.parse(await opened.json());
+      const path = `/v1/sessions/${session.session_id}`;
+      const save = async (body: unknown) => {
+        const response = await post(`${path}/workshop`, body);
+        expect(response.status, await response.clone().text()).toBe(201);
+        return WorkshopPushResponseSchema.parse(await response.json());
+      };
+      const read = async (workshopId: string, version?: number) => {
+        const response = await f.call(
+          `${path}/workshop/${workshopId}${version ? `?version=${version}` : ""}`,
+        );
+        expect(response.status, await response.clone().text()).toBe(200);
+        return WorkshopObjectResponseSchema.parse(await response.json()).object;
+      };
+      return { ...f, post, path, save, read };
+    }
+
+    test("an existing claim draft becomes a replacement only after its conflicting payload is explicitly cleared", async () => {
+      const f = await setup();
+      const publication = {
+        kind: "conjecture",
+        statement: "Every finite nonempty path has one more vertex than edge.",
+        falsifier: "A finite nonempty path with a different vertex count.",
+        depends_on: [],
+        relates_to: [],
+      };
+      const draft = await f.save({
+        type: "claim-draft",
+        title: "A claim and its later correction",
+        body_md: "PRIVATE-RECOVERY-NOTES: preserve the derivation and its revisions.",
+        publication,
+        ledger_intent: { kind: "create", target_kind: "claim" },
+      });
+      const originalHistory = await f.db
+        .prepare("SELECT * FROM workshop_revisions WHERE workshop_id = ? AND version = 1")
+        .bind(draft.workshop_id)
+        .first();
+      const published = await f.post(`${f.path}/promote`, {
+        workshop_id: draft.workshop_id,
+        expected_workshop_version: draft.version,
+      });
+      expect(published.status, await published.clone().text()).toBe(201);
+      const claim = PromoteResponseSchema.parse(await published.json());
+      const archived = await f.read(draft.workshop_id);
+      expect(archived.state).toBe("archived");
+      const revision = {
+        claim_id: claim.claim_id,
+        base_version: claim.version,
+        kind: "conjecture",
+        statement: "Every finite nonempty connected acyclic graph has one more vertex than edge.",
+        falsifier: "A finite nonempty connected acyclic graph with a different count.",
+        depends_on: [],
+      };
+      const ledgerIntent = {
+        kind: "revise",
+        target_id: claim.claim_id,
+        base_version: claim.version,
+      };
+      // Legacy clients could save both payloads. The new clearing operation
+      // must not make this existing conflicting state publishable by inference.
+      const conflicting = await f.save({
+        workshop_id: draft.workshop_id,
+        base_version: archived.current_version,
+        revision,
+        ledger_intent: ledgerIntent,
+      });
+      expect(await f.read(draft.workshop_id)).toMatchObject({
+        state: "open",
+        publication,
+        revision,
+        ledger_intent: ledgerIntent,
+      });
+      for (const route of ["promote", "revise"]) {
+        const refused = await f.post(`${f.path}/${route}`, {
+          workshop_id: draft.workshop_id,
+          expected_workshop_version: conflicting.version,
+        });
+        expect(refused.status, await refused.clone().text()).toBe(422);
+        expect(await refused.json()).toMatchObject({ code: "PROMOTE_BODY_INVALID" });
+      }
+      expect(await findScientificClaim(f.db, "P-4DSP", claim.claim_id, 1)).toMatchObject({
+        version: 1,
+      });
+
+      const repaired = await f.save({
+        workshop_id: draft.workshop_id,
+        base_version: conflicting.version,
+        publication: null,
+      });
+      const repairedRead = await f.read(draft.workshop_id);
+      expect(repairedRead).toMatchObject({ revision, ledger_intent: ledgerIntent });
+      expect(repairedRead).not.toHaveProperty("publication");
+      const replaced = await f.post(`${f.path}/revise`, {
+        workshop_id: draft.workshop_id,
+        expected_workshop_version: repaired.version,
+      });
+      expect(replaced.status, await replaced.clone().text()).toBe(201);
+      expect(ReviseResponseSchema.parse(await replaced.json())).toMatchObject({
+        claim_id: claim.claim_id,
+        version: 2,
+      });
+      expect(await findScientificClaim(f.db, "P-4DSP", claim.claim_id, 2)).toMatchObject({
+        version: 2,
+        statement: revision.statement,
+      });
+      expect(
+        (
+          await f.db
+            .prepare(
+              "SELECT version, statement FROM claim_versions WHERE problem_id = 'P-4DSP' AND claim_id = ? ORDER BY version",
+            )
+            .bind(claim.claim_id)
+            .all()
+        ).results,
+      ).toEqual([
+        { version: 1, statement: publication.statement },
+        { version: 2, statement: revision.statement },
+      ]);
+
+      const afterPublication = await f.read(draft.workshop_id);
+      await f.save({
+        workshop_id: draft.workshop_id,
+        base_version: afterPublication.current_version,
+        type: "note",
+        body_md: "Follow up on the boundary cases later.",
+        revision: null,
+        ledger_intent: null,
+      });
+      const notes = await f.read(draft.workshop_id);
+      expect(notes).toMatchObject({ type: "note", state: "open" });
+      for (const field of ["publication", "revision", "ledger_intent"])
+        expect(notes).not.toHaveProperty(field);
+      expect(
+        await f.db
+          .prepare(
+            "SELECT publication_json, revision_json, ledger_intent_json FROM workshop_objects WHERE workshop_id = ?",
+          )
+          .bind(draft.workshop_id)
+          .first(),
+      ).toEqual({
+        publication_json: null,
+        revision_json: null,
+        ledger_intent_json: null,
+      });
+      expect(
+        await f.db
+          .prepare("SELECT * FROM workshop_revisions WHERE workshop_id = ? AND version = 1")
+          .bind(draft.workshop_id)
+          .first(),
+      ).toEqual(originalHistory);
+      expect(await f.read(draft.workshop_id, conflicting.version)).toMatchObject({
+        publication,
+        revision,
+      });
+      expect(await f.read(draft.workshop_id, repaired.version)).toMatchObject({ revision });
+      expect(await findScientificClaim(f.db, "P-4DSP", claim.claim_id, 2)).toMatchObject({
+        version: 2,
+      });
+    });
+
+    test("body-only edits retain saved science while note recovery respects explicit clearing", async () => {
+      const f = await setup();
+      const publication = {
+        object_kind: "hypothesis",
+        payload: {
+          route: "Enumerate the finite residue classes",
+          mechanism: "Check each possible remainder",
+          falsifier: "A remainder omitted by the enumeration",
+          origin: "proposed",
+          body_md: "Investigate whether the residue enumeration is complete.",
+        },
+      };
+      const ledgerIntent = { kind: "create", target_kind: "hypothesis" };
+      const draft = await f.save({
+        type: "note",
+        title: "Private residue investigation",
+        body_md: "Check the remainder table.",
+        publication,
+        ledger_intent: ledgerIntent,
+      });
+      const initial = await f.read(draft.workshop_id);
+      const edited = await f.save({
+        workshop_id: draft.workshop_id,
+        base_version: draft.version,
+        body_md: "Keep the corrected table beside the original notes.",
+      });
+      expect(await f.read(draft.workshop_id)).toMatchObject({
+        publication: initial.publication,
+        ledger_intent: ledgerIntent,
+        body_md: "Keep the corrected table beside the original notes.",
+      });
+      const clearing = {
+        workshop_id: draft.workshop_id,
+        base_version: edited.version,
+        body_md: "Therefore the invariant holds.",
+        publication: null,
+        revision: null,
+        ledger_intent: null,
+      };
+      const refused = await f.post(`${f.path}/workshop`, clearing);
+      expect(refused.status, await refused.clone().text()).toBe(422);
+      const refusal = ProblemDocumentSchema.parse(await refused.json());
+      if (refusal.code !== "LOOKS_LIKE_CLAIM") throw new Error("Expected note recovery");
+      // A cleared hypothesis is no longer a reason to force the draft to stay a note.
+      expect(refusal.example).toEqual({ ...clearing, type: "claim-draft" });
+      expect(WorkshopPushRequestSchema.safeParse(refusal.example).success).toBe(true);
+      await f.save({ ...clearing, force_note: true });
+      const notes = await f.read(draft.workshop_id);
+      expect(notes).toMatchObject({ type: "note", body_md: clearing.body_md });
+      for (const field of ["publication", "revision", "ledger_intent"])
+        expect(notes).not.toHaveProperty(field);
+      expect(await f.read(draft.workshop_id, draft.version)).toMatchObject({
+        publication: initial.publication,
+        ledger_intent: ledgerIntent,
+      });
+      expect(await f.db.prepare("SELECT COUNT(*) AS n FROM events").first()).toEqual({ n: 0 });
+    });
+  });
+
   test.each(["session", "batch"] as const)(
     "a %s revision refuses a workshop replacement edited during screening",
     async (mode) => {

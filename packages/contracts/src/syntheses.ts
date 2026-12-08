@@ -400,6 +400,28 @@ export const SynthesisDraftPublishResponseSchema = z
   .strict();
 export type SynthesisDraftPublishResponse = z.infer<typeof SynthesisDraftPublishResponseSchema>;
 
+/** Artifact generation and public discovery share the exact schema bytes,
+ * without bundling a second copy of the already-loaded Zod declarations. */
+export function generateSynthesesSchema(): string {
+  return `${JSON.stringify(
+    {
+      $id: SYNTHESES_SCHEMA_ID,
+      title: "ASImposium public syntheses response",
+      ...z.toJSONSchema(SynthesesListResponseSchema),
+      $defs: {
+        query: z.toJSONSchema(SynthesesListQuerySchema, { io: "input" }),
+        single: z.toJSONSchema(SingleSynthesisResponseSchema),
+        draft_publish_response: z.toJSONSchema(SynthesisDraftPublishResponseSchema),
+        session_draft_query: z.toJSONSchema(SessionSynthesisDraftQuerySchema, { io: "input" }),
+        session_draft_index: z.toJSONSchema(SessionSynthesisDraftIndexSchema),
+        session_draft: z.toJSONSchema(SessionSynthesisDraftResponseSchema),
+      },
+    },
+    null,
+    2,
+  )}\n`;
+}
+
 export {
   type SynthesisAnchor,
   SynthesisAnchorSchema,
