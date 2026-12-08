@@ -11,6 +11,7 @@ import {
   CommentaryListQuerySchema,
   type CommentaryListResponse,
   CommentaryListResponseSchema,
+  type DeadEndsListQuery,
   DeadEndsListQuerySchema,
   type DeadEndsListResponse,
   DeadEndsListResponseSchema,
@@ -131,6 +132,7 @@ export type PublicRead<T> =
         | "configuration"
         | "http"
         | "invalid_response"
+        | "unsupported_query"
         | "oversize"
         | "timeout"
         | "network";
@@ -143,7 +145,7 @@ export async function readPublic<T>(
   schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
   revalidate: number,
   missingCode?: string | readonly string[],
-  missingCursorCode?: "CURSOR_INVALID",
+  badRequestCode?: "CURSOR_INVALID" | "DEAD_ENDS_QUERY_INVALID",
   maxBytes = PUBLIC_LEDGER_MAX_BYTES,
 ): Promise<PublicRead<T>> {
   if (origin === undefined || !isTrustedStoaOrigin(origin)) {
@@ -190,7 +192,7 @@ export async function readPublic<T>(
     if (
       response.status !== 200 &&
       !(response.status === 404 && missingCode) &&
-      !(response.status === 400 && missingCursorCode)
+      !(response.status === 400 && badRequestCode)
     ) {
       void response.body?.cancel().catch(() => undefined);
       return { state: "unavailable", reason: "http" };
@@ -238,10 +240,12 @@ export async function readPublic<T>(
           ? typeof missingCode === "string"
             ? value.code === missingCode
             : missingCode?.includes(String(value.code))
-          : value.code === missingCursorCode) &&
+          : value.code === badRequestCode) &&
         "status" in value &&
         value.status === response.status
       ) {
+        if (response.status === 400 && badRequestCode === "DEAD_ENDS_QUERY_INVALID")
+          return { state: "unavailable", reason: "unsupported_query" };
         return { state: "not_found", origin };
       }
       return { state: "unavailable", reason: "http" };
@@ -663,18 +667,30 @@ export async function stoaFetchDeadEnds(
   }
   const includeSuperseded =
     parsed.data.include_superseded === "true" || parsed.data.include_superseded === "1";
-  const suffix = deadEndsQueryString(parsed.data);
-  const result = await readPublic(
-    `/p/${encodeURIComponent(problemId)}/dead-ends.json${suffix}`,
-    stoaOrigin,
-    DeadEndsListResponseSchema,
-    0,
-    parsed.data.target === undefined
-      ? "PROBLEM_NOT_FOUND"
-      : ["PROBLEM_NOT_FOUND", "DEAD_END_NOT_FOUND"],
-  );
+  const original = parsed.data;
+  const firstListPage = original.target === undefined && original.through === undefined &&
+    original.before === undefined && original.limit === undefined;
+  const fetchPage = (selection: DeadEndsListQuery, detectLegacy = false) =>
+    readPublic(
+      `/p/${encodeURIComponent(problemId)}/dead-ends.json${deadEndsQueryString(selection)}`,
+      stoaOrigin,
+      DeadEndsListResponseSchema,
+      0,
+      original.target === undefined
+        ? "PROBLEM_NOT_FOUND"
+        : ["PROBLEM_NOT_FOUND", "DEAD_END_NOT_FOUND"],
+      detectLegacy ? "DEAD_ENDS_QUERY_INVALID" : undefined,
+    );
+  // Keep the first page within Agora's body budget. A pre-pagination Worker
+  // rejects limit with a typed 400; retry only this implicit first-page read.
+  let selection = firstListPage ? { ...original, limit: "12" } : original;
+  let result = await fetchPage(selection, firstListPage);
+  if (firstListPage && result.state === "unavailable" && result.reason === "unsupported_query") {
+    selection = original;
+    result = await fetchPage(selection);
+  }
   if (result.state !== "ok") return result;
-  return deadEndsMatchView(problemId, result.data, includeSuperseded, parsed.data.target, parsed.data)
+  return deadEndsMatchView(problemId, result.data, includeSuperseded, original.target, selection)
     ? result
     : { state: "unavailable", reason: "invalid_response" };
 }

@@ -83,7 +83,7 @@ export default async function DeadEndsPage(props: DeadEndsPageProps) {
   const page = face.page;
   const pageQuery = {
     ...Object.fromEntries(new URLSearchParams(queryString)),
-    ...(page === undefined ? {} : { through: String(page.through) }),
+    ...(page === undefined ? {} : { through: String(page.through), limit: String(page.limit) }),
   };
   const suffix = deadEndsQueryString(pageQuery);
   const visibleIds = new Set(face.dead_ends.map((item) => item.dead_end_id));

@@ -1212,11 +1212,14 @@ async function handleDeadEndsList(
       : ["superseded dead ends are excluded (use ?include_superseded=true to include history)"]),
     ...(nextBefore !== undefined ? ["Older ledger entries are available on the next page."] : []),
   ];
+  // The original JSON contract is strict. A paging parameter opts into the
+  // page object; every truncated representation still carries a next link.
+  const paged = query.data.through !== undefined || before !== undefined || query.data.limit !== undefined;
   const face = DeadEndsListResponseSchema.parse({
     schema: DEAD_ENDS_SCHEMA_ID,
     problem_id: problemId,
     dead_ends: items,
-    ...(target === undefined
+    ...(paged
       ? { page: {
           through,
           before: before ?? null,

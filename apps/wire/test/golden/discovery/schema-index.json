@@ -131,7 +131,7 @@
       "id": "dead-ends",
       "url": "https://a.asimposium.org/schemas/dead-ends.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 10554,
+      "body_bytes": 10021,
       "slice_url_template": "https://a.asimposium.org/schemas/dead-ends.v1/{property}.json",
       "slices": [
         "schema",

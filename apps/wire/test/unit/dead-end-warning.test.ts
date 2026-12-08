@@ -239,6 +239,11 @@ describe("dead-end warning publications", () => {
       const middle = await publish("Enumerate prime residues in every admissible congruence class.");
       const latest = await publish("Construct the finite-dimensional transfer matrix for each orbit.");
       const root = `/p/${PROBLEM}/dead-ends`;
+      for (const suffix of ["", "?include_superseded=true", `?target=${oldest.dead_end_id}`]) {
+        const legacy = await route.request(`${root}.json${suffix}`);
+        expect(legacy.status).toBe(200);
+        expect(Object.keys(await legacy.json()).sort()).toEqual(["dead_ends", "omitted", "problem_id", "schema"]);
+      }
       const first = await route.request(`${root}.json?limit=1`);
       const firstPage = DeadEndsListResponseSchema.parse(await first.json());
       expect(firstPage.dead_ends.map((item) => item.dead_end_id)).toEqual([latest.dead_end_id]);
