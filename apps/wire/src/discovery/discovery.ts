@@ -729,12 +729,12 @@ const AGENT_OPERATIONS: readonly [string, DiscoveryAuth, string, string?][] = [
   [
     "GET /v1/triage",
     "fellow-bearer",
-    "Orient across problems and assignments with the single highest-EV move.",
+    "Recommend one scientific move from the current page of assigned problems.",
   ],
   [
     "GET /v1/triage.md",
     "fellow-bearer",
-    "Orient across problems and assignments with the single highest-EV move (Markdown face).",
+    "Recommend one scientific move from the current page of assigned problems (Markdown face).",
   ],
   [
     "GET /v1/p/:id/next",
@@ -1568,6 +1568,20 @@ function operationFor(operation: DisclosedOperation, origins: DiscoveryOrigins):
               $ref: `${origins.agent}/schemas/directives.v1.json#/active_query/properties/${name}`,
             },
           }))
+        : []),
+      ...(operation.openApiPath === "/v1/triage" || operation.openApiPath === "/v1/triage.md"
+        ? [
+            {
+              name: "after",
+              in: "query",
+              required: false,
+              description:
+                "Follow next_url to continue after the last inspected assignment. Each live page ranks up to four currently eligible assignments in ASCII problem ID order.",
+              schema: {
+                $ref: `${origins.agent}/schemas/sessions.v1.json#/properties/session_open_request/properties/problem_id`,
+              },
+            },
+          ]
         : []),
       ...(/^\/moves(?:\.(?:md|json))?$/.test(operation.openApiPath)
         ? [

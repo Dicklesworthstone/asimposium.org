@@ -58,7 +58,7 @@ const LIVE_MOVES_BOUNDARY = `ledger-needs-v6: back-to-the-object ceremony breake
 export const TRIAGE_MAX_PROBLEMS = 4;
 export const TRIAGE_CONCURRENCY = 2;
 export const MOVE_SELECTOR_CONCURRENCY = 2;
-const TRIAGE_BOUNDARY = `${LIVE_MOVES_BOUNDARY} Triage examines at most ${TRIAGE_MAX_PROBLEMS} working, non-archived assignments in ASCII ID order, two queue pages per problem; each problem has its own captured cursor.`;
+const TRIAGE_BOUNDARY = `${LIVE_MOVES_BOUNDARY} Triage examines at most ${TRIAGE_MAX_PROBLEMS} working, non-archived assignments per page in ASCII ID order, with two queue pages per problem. The recommendation ranks this page. Each problem has its own captured cursor. Restart from the first page to see new earlier assignments.`;
 
 type MoveSelection = { moves: NextMoveCandidate[]; degraded: boolean };
 type MoveUpdate = (selected: MoveSelection) => MoveSelection | Promise<MoveSelection>;
@@ -907,6 +907,7 @@ export class LedgerMovesProvider implements MegaCommandsMoveProvider {
 
       return {
         move: selectedTriageMove,
+        ...(candidates.length > TRIAGE_MAX_PROBLEMS ? { nextAfter: selected.at(-1) } : {}),
         degraded,
         ...(degraded
           ? { degradedReason: failed && moves.length === 0 ? "MOVES_UNAVAILABLE" : "MOVES_PARTIAL" }

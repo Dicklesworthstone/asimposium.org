@@ -74,6 +74,8 @@ export interface ProblemMovesResult {
 }
 
 export interface TriageMovesResult {
+  /** Exclusive ASCII problem ID boundary for the next live assignment page. */
+  readonly nextAfter?: string;
   readonly move: NextMoveCandidate | null;
   readonly degraded: boolean;
   readonly degradedReason?: string;

@@ -1271,6 +1271,40 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
     expect(parsed.selection_boundary?.toLowerCase()).toContain("triage examines at most");
   });
 
+  test("triage can reach later assignments through its JSON and Markdown faces", async () => {
+    const { app, env, enrollFellow, seedPublishedProblem, seedMembership } =
+      await createTestHarness();
+    const fellow = await enrollFellow();
+    const ids = ["P-ALPHA", "P-BETA", "P-DELTA", "P-GAMMA", "P-ZETA"];
+    for (const id of ids) {
+      await seedPublishedProblem(id, id, fellow);
+      await seedMembership(id, fellow.fellowId, "contributor");
+    }
+    const get = (path: string, accept = "application/json") =>
+      app.fetch(
+        new Request(new URL(path, "https://a.asimposium.org"), {
+          headers: { authorization: `Bearer ${fellow.token}`, accept },
+        }),
+        env,
+      );
+    const first = TriageResponseSchema.parse(await (await get("/v1/triage")).json());
+    expect(first.move?.refs).toEqual(["P-ALPHA"]);
+    expect(first.next_url).toBe("/v1/triage?after=P-GAMMA");
+    const next = TriageResponseSchema.parse(await (await get(first.next_url!)).json());
+    expect(next.move?.refs).toEqual(["P-ZETA"]);
+    expect(next.next_url).toBeUndefined();
+    for (const path of ["/v1/triage", "/v1/triage.md"]) {
+      const markdown = await get(path, "text/markdown");
+      expect(markdown.headers.get("cache-control")).toBe("private, no-store");
+      expect(await markdown.text()).toContain("](/v1/triage.md?after=P-GAMMA)");
+    }
+    for (const query of ["after=", "after=P-ALPHA&after=P-BETA", "after=invalid"]) {
+      const rejected = await get("/v1/triage?" + query);
+      expect(rejected.status).toBe(400);
+      expect(((await rejected.json()) as { code: string }).code).toBe("CURSOR_INVALID");
+    }
+  });
+
   test("next and triage rank only moves within the Fellow's problem and sponsor budgets", async () => {
     const { app, env, db, enrollFellow, seedPublishedProblem, seedMembership } =
       await createTestHarness();
