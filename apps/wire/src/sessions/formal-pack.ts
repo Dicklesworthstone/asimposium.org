@@ -10,7 +10,7 @@ import type {
   FormalRecordCandidateKind,
   FormalRecordPage,
 } from "../ledger/formal-records.ts";
-import type { ProofGapPage } from "../ledger/proof-gaps-read.ts";
+import { loadProofGapContext, type ProofGapContextReader } from "../ledger/proof-gaps-service.ts";
 
 const MAX_PAGES = 2;
 const MAX_ITEM_CHARACTERS = 18000;
@@ -26,11 +26,7 @@ export interface FormalPackDependencies {
     after: number,
     selection?: FormalRecordCandidateKind,
   ): Promise<FormalRecordPage>;
-  gaps(
-    db: D1Database,
-    problem: string,
-    query: { through: number; after: number },
-  ): Promise<ProofGapPage>;
+  gaps: ProofGapContextReader;
   neutralize(body: string): string;
 }
 export const FORMAL_PACK_NOTICE =
@@ -183,55 +179,34 @@ async function readFormalGapCandidates(
   assertQuery(problem, cursor);
   const section: FormalPackSection = { candidates: [], omitted: [] };
   try {
-    let after = 0;
+    const context = await loadProofGapContext(db, problem, cursor, dependencies.gaps);
     let settled = false;
-    const seen = new Set<string>();
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const { face } = await dependencies.gaps(db, problem, { through: cursor, after });
-      if (
-        face.problem_id !== problem ||
-        face.cursor !== cursor ||
-        face.after !== after ||
-        face.target !== null ||
-        face.gaps.length > 8
-      )
-        throw new Error("FORMAL_PACK_GAP_SCOPE");
-      let previous = after;
-      for (const gap of face.gaps) {
-        if (
-          gap.gap_id !== `G-${gap.filing.seq}` ||
-          !checkedSequence(gap.filing.seq, previous, cursor) ||
-          seen.has(gap.gap_id) ||
-          !["open", "closed-by", "withdrawn", "unavailable"].includes(gap.status)
-        )
-          throw new Error("FORMAL_PACK_GAP_ORDER");
-        seen.add(gap.gap_id);
-        previous = gap.filing.seq;
-        // Ambiguous history is not settlement. Preserve the canonical record
-        // and its explicit unavailable status instead of making the gap vanish.
-        if (gap.status === "open" || gap.status === "unavailable") {
-          gapItem(
-            section,
-            problem,
-            cursor,
-            gap,
-            dependencies.neutralize,
-            10 + section.candidates.length,
-          );
-        } else settled = true;
-      }
-      for (const reason of face.omitted.filter((reason) => reason !== "page_limit"))
-        section.omitted.push({ reason, detail: "formal: proof-gap history" });
-      if (face.next_after === null) break;
-      if (face.next_after !== previous || !checkedSequence(face.next_after, after, cursor))
-        throw new Error("FORMAL_PACK_GAP_CURSOR");
-      after = face.next_after;
-      if (page === MAX_PAGES - 1)
-        section.omitted.push({
-          reason: "candidate_limit",
-          detail: `formal: examined sixteen gap filings; continue /p/${problem}/gaps.md?through=${cursor}&after=${after}`,
-        });
+    for (const gap of context.gaps) {
+      // Ambiguous history is not settlement. Preserve the canonical record
+      // and its explicit unavailable status instead of making the gap vanish.
+      if (gap.status === "open" || gap.status === "unavailable") {
+        gapItem(
+          section,
+          problem,
+          cursor,
+          gap,
+          dependencies.neutralize,
+          10 + section.candidates.length,
+        );
+      } else settled = true;
     }
+    for (const reason of context.omitted)
+      section.omitted.push({ reason, detail: "formal: proof-gap history" });
+    if (context.history_next_after !== null)
+      section.omitted.push({
+        reason: "candidate_limit",
+        detail: `formal: history beyond eight admissions is unexamined; nominally open candidates do not establish settlement of excluded history. Continue /p/${problem}/gaps.md?through=${cursor}&after=${context.history_next_after}`,
+      });
+    if (context.nominal_open_next_after !== null)
+      section.omitted.push({
+        reason: "candidate_limit",
+        detail: `formal: more nominally open gap candidates remain; continue /p/${problem}/gaps.md?through=${cursor}&after=${context.nominal_open_next_after}`,
+      });
     if (settled)
       section.omitted.push({
         reason: "profile_summary",
@@ -266,7 +241,7 @@ export async function readFormalGapSection(
         untrusted: false,
         tokens: 1,
         stable_prefix: 2,
-        body: "Proof gaps below use canonical filing and settlement events at this cursor. Open and unavailable histories are included; recorded settlements are not proof. At most sixteen filings are examined; omissions and source links describe the rest.",
+        body: "Proof gaps below use canonical filing and settlement events at this cursor. Verified open obligations are prioritized; examined unavailable histories remain visible. Up to eight historical and eight nominally open filings are decoded. Other history is unexamined, and an absent record is not a verified settlement. Follow the continuation links; a recorded settlement is not proof.",
         why_included:
           "preserve unresolved obligations without treating unavailable history as settlement",
       },

@@ -1,6 +1,6 @@
 import { activeDirectivesUrl } from "@asimposium/contracts/directives";
 import { HypothesesResponseSchema } from "@asimposium/contracts/hypotheses";
-import { type ProofGapRecord, ProofGapsResponseSchema } from "@asimposium/contracts/proof-gaps";
+import type { ProofGapRecord } from "@asimposium/contracts/proof-gaps";
 import {
   composePack,
   neutralizeUntrustedBody,
@@ -11,10 +11,13 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import { hypothesisItemPath } from "../ledger/hypotheses-face.ts";
 import { loadLiveHypotheses } from "../ledger/hypotheses-service.ts";
-import { loadProofGaps } from "../ledger/proof-gaps-service.ts";
+import {
+  loadProofGapContext,
+  loadProofGaps,
+  type ProofGapContextReader,
+} from "../ledger/proof-gaps-service.ts";
 
 export const FRONTIER_ITEM_LIMIT = 3;
-export const FRONTIER_GAP_MAX_PAGES = 2;
 const MAX_ITEM_BYTES = 18_000;
 
 export interface ResearchFrontierPackSection {
@@ -24,7 +27,7 @@ export interface ResearchFrontierPackSection {
 }
 export interface ResearchFrontierPackDependencies {
   hypotheses: typeof loadLiveHypotheses;
-  gaps: typeof loadProofGaps;
+  gaps: ProofGapContextReader;
 }
 
 function collection(
@@ -145,9 +148,9 @@ async function readHypotheses(
   return section;
 }
 
-/** Open obligations can follow many settled filings. Traverse a bounded
- * prefix of the existing public history, preserving unknown content/history
- * as an omission rather than calling it a settled or absent obligation. */
+/** Live obligations must survive long settled prefixes. The shared bounded
+ * context selector also examines ordinary history, preserving unknown
+ * settlements and honest continuations instead of declaring absent work. */
 async function readGaps(
   db: D1Database,
   problem: string,
@@ -157,59 +160,31 @@ async function readGaps(
   const source = collection(problem, cursor, "gaps");
   const section: ResearchFrontierPackSection = { candidates: [], actions: [], omitted: [] };
   const selected: (ProofGapRecord & { content: NonNullable<ProofGapRecord["content"]> })[] = [];
-  const seen = new Set<string>();
-  let after = 0;
-  let continuation: number | null = null;
   try {
-    for (let pageNumber = 0; pageNumber < FRONTIER_GAP_MAX_PAGES; pageNumber++) {
-      const result = await read(db, problem, { through: cursor, after });
-      const page = ProofGapsResponseSchema.parse(result.face);
-      if (
-        page.problem_id !== problem ||
-        page.cursor !== cursor ||
-        page.after !== after ||
-        page.target !== null
-      )
-        throw new Error("proof-gap source changed");
-      let previous = after;
-      for (const gap of page.gaps) {
-        if (
-          gap.gap_id !== `G-${gap.filing.seq}` ||
-          gap.filing.seq <= previous ||
-          gap.filing.seq > gap.last_event.seq ||
-          gap.last_event.seq > cursor ||
-          seen.has(gap.gap_id)
-        )
-          throw new Error("proof-gap page repeated or unordered");
-        previous = gap.filing.seq;
-        seen.add(gap.gap_id);
-        if (gap.status === "unavailable" || gap.content === null) {
-          if (!section.omitted.some((entry) => entry.reason === "open_proof_gaps_unavailable"))
-            section.omitted.push({ reason: "open_proof_gaps_unavailable", detail: source });
-        } else if (gap.status === "open") selected.push({ ...gap, content: gap.content });
-      }
-      for (const reason of page.omitted.filter((reason) => reason !== "page_limit")) {
-        const key = `open_proof_gaps_${reason}`;
-        if (!section.omitted.some((entry) => entry.reason === key))
-          section.omitted.push({ reason: key, detail: source });
-      }
-      if (
-        (page.next_after !== null &&
-          (page.next_after !== previous || page.next_after <= after || page.next_after > cursor)) ||
-        (page.next_after !== null) !== page.omitted.includes("page_limit")
-      )
-        throw new Error("proof-gap continuation changed");
-      continuation = page.next_after;
-      if (selected.length >= FRONTIER_ITEM_LIMIT || continuation === null) break;
-      after = continuation;
+    const context = await loadProofGapContext(db, problem, cursor, read);
+    for (const gap of context.gaps) {
+      if (gap.status === "unavailable" || gap.content === null) {
+        if (!section.omitted.some((entry) => entry.reason === "open_proof_gaps_unavailable"))
+          section.omitted.push({ reason: "open_proof_gaps_unavailable", detail: source });
+      } else if (gap.status === "open") selected.push({ ...gap, content: gap.content });
     }
-    const lastSelected = selected[FRONTIER_ITEM_LIMIT - 1];
-    if (selected.length > FRONTIER_ITEM_LIMIT && lastSelected !== undefined)
-      continuation = lastSelected.filing.seq;
-    if (continuation !== null)
+    for (const reason of context.omitted)
+      section.omitted.push({ reason: `open_proof_gaps_${reason}`, detail: source });
+    if (context.history_next_after !== null)
       section.omitted.push({
         reason: "candidate_limit",
-        detail: `open-proof-gaps: more filing positions remain; read ${source}&after=${continuation}`,
+        detail: `open-proof-gaps: history beyond eight admissions is unexamined; nominally open candidates do not establish settlement of excluded history. Read ${source}&after=${context.history_next_after}`,
+      });
+    if (context.nominal_open_next_after !== null)
+      section.omitted.push({
+        reason: "candidate_limit",
+        detail: `open-proof-gaps: more nominally open candidates remain; read ${source}&after=${context.nominal_open_next_after}`,
+      });
+    const lastSelected = selected[FRONTIER_ITEM_LIMIT - 1];
+    if (selected.length > FRONTIER_ITEM_LIMIT && lastSelected !== undefined)
+      section.omitted.push({
+        reason: "candidate_limit",
+        detail: `open-proof-gaps: more selected obligations remain; read ${source}&after=${lastSelected.filing.seq}`,
       });
     for (const gap of selected.slice(0, FRONTIER_ITEM_LIMIT)) {
       const reference = {
