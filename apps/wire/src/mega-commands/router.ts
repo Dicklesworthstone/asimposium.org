@@ -106,6 +106,27 @@ export function createMegaCommandsRouter(
     const readBudget = await admitFellowRead(db, auth.fellowId);
     if (readBudget instanceof Response) return readBudget;
 
+    const query = new URL(c.req.url).searchParams;
+    const after = query.get("after");
+    if (
+      [...query.keys()].some((key) => key !== "after") ||
+      (after !== null &&
+        (query.getAll("after").length !== 1 || !ProblemIdSchema.safeParse(after).success))
+    ) {
+      return problem({
+        status: 400,
+        code: "CURSOR_INVALID",
+        title: "Invalid triage continuation",
+        detail: "Use one canonical problem ID as the exclusive after position.",
+        fixHint: "Follow next_url from the previous triage page or restart at /v1/triage.",
+        rule: "A5",
+        extensions: {
+          schema: "https://a.asimposium.org/openapi.json#/paths/~1v1~1triage/get",
+          example: { path: "/v1/triage?after=P-DEMO" },
+        },
+      });
+    }
+
     const base = await buildHelloResponse({
       binding: auth,
       service: options.service,
@@ -115,14 +136,20 @@ export function createMegaCommandsRouter(
         options.sponsorPromotionRateLimit ?? env.SPONSOR_PROMOTION_RATE_LIMIT,
     });
 
-    const triageResult = await movesProvider.triageMove({
-      fellowId: auth.fellowId,
-      assignments: base.assignments ?? [],
-      db,
-      credential: auth,
-      sponsorPromotionRateLimit:
-        options.sponsorPromotionRateLimit ?? env.SPONSOR_PROMOTION_RATE_LIMIT,
-    });
+    const triageResult =
+      base.assignments === undefined
+        ? { move: null, degraded: true, degradedReason: "MOVES_UNAVAILABLE" }
+        : await movesProvider.triageMove({
+            fellowId: auth.fellowId,
+            assignments:
+              after === null
+                ? base.assignments
+                : base.assignments.filter(({ problem_id }) => problem_id > after),
+            db,
+            credential: auth,
+            sponsorPromotionRateLimit:
+              options.sponsorPromotionRateLimit ?? env.SPONSOR_PROMOTION_RATE_LIMIT,
+          });
 
     let hello: typeof base;
     try {
@@ -148,9 +175,20 @@ export function createMegaCommandsRouter(
       });
     }
 
+    const wantsMarkdown =
+      forcedFormat === "md" ||
+      c.req.path.endsWith(".md") ||
+      (c.req.header("accept")?.includes("text/markdown") &&
+        !c.req.header("accept")?.includes("application/json"));
+
     const response: TriageResponse = TriageResponseSchema.parse({
       hello,
       move: triageResult.move,
+      ...(triageResult.nextAfter === undefined
+        ? {}
+        : {
+            next_url: `/v1/triage${wantsMarkdown ? ".md" : ""}?after=${triageResult.nextAfter}`,
+          }),
       degraded: triageResult.degraded,
       ...(triageResult.degradedReason ? { degraded_reason: triageResult.degradedReason } : {}),
       ...(triageResult.selectionBoundary
@@ -175,12 +213,6 @@ export function createMegaCommandsRouter(
       // In-process callers have no execution context. Logging is contained;
       // do not await diagnostics after the final private inbox snapshot.
     }
-
-    const wantsMarkdown =
-      forcedFormat === "md" ||
-      c.req.path.endsWith(".md") ||
-      (c.req.header("accept")?.includes("text/markdown") &&
-        !c.req.header("accept")?.includes("application/json"));
 
     if (wantsMarkdown) {
       return new Response(renderTriageMarkdown(response), {

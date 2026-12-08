@@ -61,7 +61,7 @@ test("matching repeated reads deduplicate but conflicting render receipts refuse
   assert.deepEqual(publicViewWatchTargets(DIGEST, { ...DIGEST }), [DIGEST]);
   assert.deepEqual(publicViewWatchTargets(DIGEST, { ...DIGEST, etag: '"different"' }), []);
   assert.deepEqual(publicViewWatchTargets(DIGEST,
-    ...Array.from({ length: 10 }, (_, i) => target(`C-${i + 1}`))), []);
+    ...Array.from({ length: 12 }, (_, i) => target(`C-${i + 1}`))), []);
 });
 
 test("client manifest decoding stays inside the credentialless route vocabulary", () => {

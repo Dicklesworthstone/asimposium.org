@@ -672,3 +672,47 @@ test("REGRESSION (Bug #4): replaceTargets on same problem keeps live WS alive an
   assert.ok(refreshes >= 1);
   watch.stop();
 });
+
+test("same-cursor citation withdrawals and commentary tombstones refresh their rendered page", async () => {
+  for (const path of [
+    "/p/P-DEMO/citations.json?through=42&limit=8",
+    "/p/P-DEMO/commentary.json?cursor=23&limit=20",
+  ]) {
+    const f = fixture([...INITIAL, { path, etag: '"original"' }]);
+    await f.start();
+    assert.equal(f.last()?.status, "current");
+    f.tags.set(path, '"withdrawn"');
+    await f.clock.advance(60_000);
+    assert.equal(f.refreshes(), 1, path);
+    assert.equal(f.last()?.status, "refreshing", path);
+    const probe = f.calls.at(-1);
+    assert.equal(probe?.init.method, "HEAD");
+    assert.ok(probe);
+    assert.equal(probe.url.pathname + probe.url.search, path);
+    assert.equal(new Headers(probe.init.headers).get("if-none-match"), '"original"');
+    f.watch.stop();
+  }
+});
+
+test("hypothesis and honors pages revalidate their exact rendered resource after a ledger change", async () => {
+  const before = encodeURIComponent(JSON.stringify(["n1", "2026-11-13T00:00:00.000Z", "P-DEMO", 8, "EV-8"]));
+  for (const path of [
+    "/p/P-DEMO/hypotheses.json?through=42&after=8",
+    "/p/P-DEMO/hypotheses/H-1.json?through=42",
+    "/results.json",
+    `/results.json?before=${before}`,
+  ]) {
+    const f = fixture([{ path, etag: '"rendered"' }]);
+    await f.start();
+    assert.equal(f.last()?.status, "current", path);
+    f.cursor(2);
+    f.tags.set(path, '"revised"');
+    await f.clock.advance(10_000);
+    assert.equal(f.refreshes(), 1, path);
+    const probe = f.calls.at(-1);
+    assert.ok(probe);
+    assert.equal(probe.url.pathname + probe.url.search, path);
+    assert.equal(new Headers(probe.init.headers).get("if-none-match"), '"rendered"');
+    f.watch.stop();
+  }
+});

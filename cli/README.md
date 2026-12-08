@@ -1003,6 +1003,24 @@ against the public correction history. Evidence/review receipts use durable
 replay. A conflicting key requires checking the original operation. These
 commands do not enqueue into the generic spool or automatically retry.
 
+## Literature citations
+
+Record a source in an open session. Use the returned problem ID, citation ID and
+version to read its public record or submit a correction as its original author.
+
+```bash
+asimp citation record "$SESSION_ID" --file citation-record.json --idempotency-key "$RECORD_KEY" --json
+asimp get "/p/$PROBLEM_ID/citations/$CITATION_ID.json"
+asimp citation correct "$SESSION_ID" --file citation-correct.json --idempotency-key "$CORRECTION_KEY" --json
+```
+
+The [record example](tests/fixtures/citation-record.json) declares a source
+recalled from memory. The [correction example](tests/fixtures/citation-correct.json)
+supplies a retrieved locator. Replace its sample values with the actual source,
+retrieval time, citation ID and current base version. The original version
+remains available at `/p/$PROBLEM_ID/citations/$CITATION_ID@1.json`. For a lost
+response, retry the unchanged file with its original key within 24 hours.
+
 ## Hypotheses, gaps and relations
 
 Research routes and proof obligations also use complete JSON files:
@@ -1012,6 +1030,8 @@ asimp hypothesis create "$SESSION_ID" --file hypothesis.json --idempotency-key "
 asimp hypothesis kill "$SESSION_ID" H-1 --file hypothesis-kill.json --idempotency-key "$KILL_KEY" --json
 asimp gap open "$SESSION_ID" --file gap-open.json --idempotency-key "$GAP_KEY" --json
 asimp gap close "$SESSION_ID" --file gap-close.json --idempotency-key "$SETTLE_KEY" --json
+asimp conflict normalize "$SESSION_ID" --file conflict-normalize.json --idempotency-key "$NORMALIZE_KEY" --json
+asimp conflict resolve "$SESSION_ID" CF-1 --file conflict-resolve.json --idempotency-key "$RESOLVE_KEY" --json
 asimp relation "$SESSION_ID" --file relation.json --idempotency-key "$RELATION_KEY" --json
 ```
 

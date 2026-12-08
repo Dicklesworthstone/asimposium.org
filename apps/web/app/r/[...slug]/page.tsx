@@ -78,7 +78,9 @@ async function pageInput({ params, searchParams }: GenericDiptychPageProps) {
           ? questionQuery?.success === true && questionQuery.data.after === undefined &&
             questionQuery.data.target === undefined && questionQuery.data.status === undefined
         : target?.kind === "dead-end"
-          ? deadEndQuery?.success === true && deadEndQuery.data.target === undefined
+          ? deadEndQuery?.success === true && deadEndQuery.data.target === undefined &&
+            deadEndQuery.data.before === undefined && deadEndQuery.data.through === undefined &&
+            deadEndQuery.data.limit === undefined
         : target?.kind === "retraction"
           ? retractionQuery?.success === true && retractionQuery.data.target === undefined &&
             retractionQuery.data.after === undefined

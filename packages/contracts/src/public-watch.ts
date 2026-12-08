@@ -1,7 +1,7 @@
 /** Public-browser liveness uses existing read contracts, not a second ledger.
  * Keep this transport vocabulary dependency-free: the Worker and the small
  * client island share the exact same route/ETag/cursor grammar. */
-export const PUBLIC_WATCH_MAX_TARGETS = 10;
+export const PUBLIC_WATCH_MAX_TARGETS = 12;
 export const PUBLIC_WATCH_INTERVAL_MS = 10_000;
 export const PUBLIC_WATCH_MAX_BACKOFF_MS = 120_000;
 export const PUBLIC_WATCH_REQUEST_TIMEOUT_MS = 3_000;
@@ -103,6 +103,9 @@ export function publicWatchPath(path: string): "cursor" | "face" | "sse" | undef
   const claim = /^\/p\/([^/]+)\/claims\/C-([1-9][0-9]*)(?:@([1-9][0-9]*))?\.json$/.exec(decoded);
   const deadEnds = /^\/p\/([^/]+)\/dead-ends\.json$/.exec(decoded);
   const events = /^\/p\/([^/]+)\/events\.json$/.exec(decoded);
+  const hypotheses =
+    /^\/p\/([^/]+)\/hypotheses(?:\/(H-(?:[0-9A-HJKMNP-TV-Z]{1,78}|[0-9a-f]{64})))?\.json$/.exec(decoded);
+  const previews = /^\/p\/([^/]+)\/(citations|commentary)\.json$/.exec(decoded);
   if (problem && PROBLEM.test(problem[1] ?? "")) {
     permitted = [];
   } else if (
@@ -114,6 +117,11 @@ export function publicWatchPath(path: string): "cursor" | "face" | "sse" | undef
     permitted = ["through"];
     const through = query.get("through");
     if (through !== null && parsePublicWatchCursor(through) === undefined) return undefined;
+  } else if (hypotheses && PROBLEM.test(hypotheses[1] ?? "")) {
+    permitted = hypotheses[2] === undefined ? ["after", "through"] : ["through"];
+    const after = parsePublicWatchCursor(query.get("after") ?? "0");
+    const through = parsePublicWatchCursor(query.get("through") ?? String(Number.MAX_SAFE_INTEGER));
+    if (after === undefined || through === undefined || after > through) return undefined;
   } else if (deadEnds && PROBLEM.test(deadEnds[1] ?? "")) {
     permitted = ["include_superseded"];
     const history = query.get("include_superseded");
@@ -135,11 +143,25 @@ export function publicWatchPath(path: string): "cursor" | "face" | "sse" | undef
       through - since > limit
     )
       return undefined;
+  } else if (previews && PROBLEM.test(previews[1] ?? "")) {
+    // Probe the bounded public list actually rendered, including its snapshot
+    // or discussion page. Neither collection grants write or private access.
+    const citations = previews[2] === "citations";
+    const limit = parsePublicWatchCursor(query.get("limit") ?? "");
+    if (limit === undefined || limit < 1 || limit > (citations ? 200 : 100)) return undefined;
+    if (citations) {
+      permitted = ["through", "limit"];
+      if (parsePublicWatchCursor(query.get("through") ?? "") === undefined) return undefined;
+    } else {
+      permitted = ["cursor", "limit"];
+      const cursor = query.get("cursor");
+      if (cursor !== null && parsePublicWatchCursor(cursor) === undefined) return undefined;
+    }
   } else if (decoded === "/problems.json") {
     permitted = ["after"];
     const after = query.get("after");
     if (after !== null && !PROBLEM.test(after)) return undefined;
-  } else if (decoded === "/now.json") {
+  } else if (decoded === "/now.json" || decoded === "/results.json") {
     permitted = ["before"];
   } else if (decoded === "/reviews.json") {
     permitted = ["kind", "problem", "area", "after"];

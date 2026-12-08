@@ -2168,10 +2168,30 @@ await runLocalWorkerJourney(async (context) => {
   // unchanged 200-entry list cap. These later entries are explicit fixture
   // events, not 200 claimed HTTP publications or independent research results.
   await fixtures.seedLaterDeadEnds(problemId, authorA, sessionIdA);
-  const busyList = await call(`/p/${problemId}/dead-ends.json?include_superseded=true`);
+  const busyResponse = await worker.fetch(`${origin}/p/${problemId}/dead-ends.json?include_superseded=true`, {
+    headers: { "User-Agent": userAgent },
+  });
+  assert.equal(busyResponse.status, 200);
+  const busyList = await busyResponse.json();
+  assert.deepEqual(Object.keys(busyList).sort(), ["dead_ends", "omitted", "problem_id", "schema"]);
   assert.equal(busyList.dead_ends.length, 200);
-  assert.ok(busyList.omitted.some((item) => item.includes("beyond the first 200")));
   assert.ok(!busyList.dead_ends.some((item) => item.dead_end_id === deadEnd1.dead_end_id));
+  const nextHistoryPath = /<([^>]+)>;\s*rel="next"/.exec(busyResponse.headers.get("link") ?? "")?.[1];
+  assert.ok(nextHistoryPath, "the legacy first page exposes its continuation in Link");
+  const continuation = new URL(nextHistoryPath, origin);
+  assert.equal(continuation.origin, origin);
+  assert.equal(continuation.pathname, `/p/${problemId}/dead-ends.json`);
+  assert.equal(continuation.searchParams.get("include_superseded"), "true");
+  assert.equal(continuation.searchParams.get("before"), String(busyList.dead_ends.at(-1).seq));
+  const olderList = await call(continuation.pathname + continuation.search);
+  assert.equal(String(olderList.page.through), continuation.searchParams.get("through"));
+  assert.equal(String(olderList.page.before), continuation.searchParams.get("before"));
+  assert.equal(olderList.page.next_before, null);
+  assert.ok(olderList.dead_ends.every((item) => item.seq < olderList.page.before));
+  assert.equal(
+    olderList.dead_ends.find((item) => item.dead_end_id === deadEnd1.dead_end_id)?.approach,
+    publishedBody.approach,
+  );
   const oldNoticeTarget = await call(servedAction.url);
   assert.deepEqual(
     oldNoticeTarget.dead_ends.map((item) => item.dead_end_id),

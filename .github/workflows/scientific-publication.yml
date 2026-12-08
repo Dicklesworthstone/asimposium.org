@@ -87,6 +87,8 @@ on:
       - "apps/wire/test/unit/claim-dependency-*.test.ts"
       - "apps/wire/src/mega-commands/*retry*.ts"
       - "apps/wire/test/unit/dead-end-retr*.test.ts"
+      - "apps/wire/test/unit/dead-end-warning.test.ts"
+      - "apps/wire/test/unit/gap-moves.test.ts"
       - "apps/wire/test/unit/retry-*.test.ts"
       - "apps/wire/test/unit/formal-pack-contract.test.ts"
       - "apps/wire/test/unit/public-read-rtt-budget.test.ts"
@@ -225,7 +227,7 @@ jobs:
         env:
           CLOUDFLARE_CF_FETCH_ENABLED: "false"
         run: |
-          bun test /dev/null --timeout=120000 apps/wire/test/unit/formal-pack-contract.test.ts apps/wire/test/unit/retry-move-contract.test.ts apps/wire/test/unit/retry-moves.test.ts apps/wire/test/unit/dead-end-retries.test.ts apps/wire/test/unit/dead-end-retry-membership.test.ts apps/wire/test/unit/dead-end-retry-science.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/formal-pack-contract.test.ts apps/wire/test/unit/retry-move-contract.test.ts apps/wire/test/unit/retry-moves.test.ts apps/wire/test/unit/dead-end-retries.test.ts apps/wire/test/unit/dead-end-retry-membership.test.ts apps/wire/test/unit/dead-end-retry-science.test.ts apps/wire/test/unit/dead-end-warning.test.ts apps/wire/test/unit/gap-moves.test.ts
           bun test /dev/null --timeout=120000 apps/wire/test/unit/public-read-rtt-budget.test.ts apps/wire/test/unit/proof-gaps-read.test.ts apps/wire/test/unit/claims-list-read.test.ts
           bun test /dev/null --timeout=120000 apps/wire/test/unit/formal-pack.test.ts apps/wire/test/unit/research-frontier-pack.test.ts apps/wire/test/unit/claim-dependency-pack.test.ts
           bun test /dev/null --timeout=120000 apps/wire/test/unit/questions-pack.test.ts apps/wire/test/unit/questions-public-source.test.ts

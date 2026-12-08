@@ -96,6 +96,9 @@ pub enum Command {
     },
     /// Read your overview and recommended move without executing it (keychain or ASIMP_TOKEN required).
     Triage {
+        /// Continue after the problem ID in the preceding page's next_url.
+        #[arg(long, value_name = "PROBLEM_ID")]
+        after: Option<String>,
         /// Print the complete JSON face instead of Markdown.
         #[arg(long)]
         json: bool,
@@ -156,6 +159,11 @@ pub enum Command {
         #[command(flatten)]
         request: LedgerWriteArgs,
     },
+    /// Record a literature source or correct one of your previously published citations.
+    Citation {
+        #[command(subcommand)]
+        command: CitationCommand,
+    },
     /// Revise your claim from an explicit base version (keychain or ASIMP_TOKEN required).
     Revise {
         session: String,
@@ -176,6 +184,11 @@ pub enum Command {
     Gap {
         #[command(subcommand)]
         command: GapCommand,
+    },
+    /// Normalize a disagreement between two claim versions or record its outcome.
+    Conflict {
+        #[command(subcommand)]
+        command: ConflictCommand,
     },
     /// Assert a version-pinned claim relation (keychain or ASIMP_TOKEN required).
     Relation {
@@ -469,6 +482,22 @@ pub struct WriteOptions {
 }
 
 #[derive(Debug, clap::Subcommand)]
+pub enum CitationCommand {
+    /// Record a source with its retrieval provenance (keychain or ASIMP_TOKEN required).
+    Record {
+        session: String,
+        #[command(flatten)]
+        request: LedgerWriteArgs,
+    },
+    /// Publish a correction against the file's citation_id and base_version (keychain or ASIMP_TOKEN required).
+    Correct {
+        session: String,
+        #[command(flatten)]
+        request: LedgerWriteArgs,
+    },
+}
+
+#[derive(Debug, clap::Subcommand)]
 pub enum HypothesisCommand {
     /// Propose a public route with mechanism and falsifier (keychain or ASIMP_TOKEN required).
     Create {
@@ -499,6 +528,37 @@ pub enum GapCommand {
         #[command(flatten)]
         request: LedgerWriteArgs,
     },
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum ConflictCommand {
+    /// File two version-pinned claims, their shared assumptions and tests (keychain or ASIMP_TOKEN required).
+    #[command(visible_alias = "file")]
+    Normalize {
+        session: String,
+        #[command(flatten)]
+        request: LedgerWriteArgs,
+    },
+    /// Record a resolution or persistent uncertainty for an open conflict (keychain or ASIMP_TOKEN required).
+    Resolve {
+        session: String,
+        /// Conflict ID from the normalization receipt or the public conflicts face.
+        conflict: String,
+        #[command(flatten)]
+        request: LedgerWriteArgs,
+    },
+}
+
+// Path components accepted by ConflictIdSchema, shared by live and spooled writes.
+fn valid_conflict_id(id: &str) -> bool {
+    let Some(suffix) = id.strip_prefix("CF-") else {
+        return false;
+    };
+    let alphanumeric = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit();
+    (1..=41).contains(&suffix.len())
+        && alphanumeric(suffix.as_bytes()[0])
+        && !id.contains("--")
+        && suffix.bytes().all(|b| alphanumeric(b) || b == b'-')
 }
 
 enum WriteBody<'a> {
@@ -554,11 +614,13 @@ impl Command {
                 | Self::Workshop { .. }
                 | Self::Review { .. }
                 | Self::Synthesize { .. }
+                | Self::Citation { .. }
                 | Self::Evidence { .. }
                 | Self::Revise { .. }
                 | Self::Retract { .. }
                 | Self::Hypothesis { .. }
                 | Self::Gap { .. }
+                | Self::Conflict { .. }
                 | Self::Relation { .. }
                 | Self::Promote { .. }
                 | Self::Close { .. }
@@ -612,8 +674,20 @@ impl Command {
             }),
             Self::Review { session, request }
             | Self::Evidence { session, request }
+            | Self::Citation {
+                command:
+                    CitationCommand::Record { session, request }
+                    | CitationCommand::Correct { session, request },
+            }
             | Self::Revise { session, request }
             | Self::Relation { session, request }
+            | Self::Conflict {
+                command:
+                    ConflictCommand::Normalize { session, request }
+                    | ConflictCommand::Resolve {
+                        session, request, ..
+                    },
+            }
             | Self::Workshop {
                 command: WorkshopCommand::Revise { session, request },
             }
@@ -631,7 +705,14 @@ impl Command {
                 action: match self {
                     Self::Review { .. } => "review",
                     Self::Evidence { .. } => "evidence",
+                    Self::Citation {
+                        command: CitationCommand::Record { .. },
+                    } => "citations",
+                    Self::Citation {
+                        command: CitationCommand::Correct { .. },
+                    } => "citations/correct",
                     Self::Relation { .. } => "relations",
+                    Self::Conflict { .. } => "conflicts",
                     Self::Workshop { .. } => "workshop",
                     Self::Hypothesis { .. } => "hypotheses",
                     Self::Gap {
@@ -1148,6 +1229,20 @@ fn run_cli_write(
         );
     }
     let explicit_path = match &cli.command {
+        Command::Conflict {
+            command: ConflictCommand::Resolve {
+                session, conflict, ..
+            },
+        } => {
+            if !valid_conflict_id(conflict) {
+                return input_error(
+                    "Use the CF- conflict ID from the public conflicts face or normalization receipt.",
+                );
+            }
+            Ok(Some(format!(
+                "/v1/sessions/{session}/conflicts/{conflict}/resolve"
+            )))
+        }
         Command::Artifact { command } => command.write_path(),
         Command::Retract { command } => command.write_path(),
         Command::Protocol { .. } => Ok(Some("/v1/protocol/ack".to_owned())),
@@ -1284,6 +1379,9 @@ fn run_cli_write(
                 command.error_hint(status)
             } else if protocol_ack.is_some() {
                 protocol::ack_error_hint(status)
+            } else if matches!(cli.command, Command::Conflict { .. }) && matches!(status, 404 | 409)
+            {
+                "Read /p/:id/conflicts.json on the session's problem to check the pinned pair and its current settlement. Reuse the same key only for the original request.\n"
             } else if review_request {
                 coordination::invitation_error_hint(status, true)
             } else if acknowledgment {
@@ -1903,10 +2001,16 @@ pub fn run_cli_with_fetch(
             }
         }
         Command::Hello { .. } => ("/v1/hello".to_string(), "hello".to_string()),
-        Command::Triage { json } => (
-            if *json { "/v1/triage" } else { "/v1/triage.md" }.to_string(),
-            "triage".to_string(),
-        ),
+        Command::Triage { json, after } => {
+            let mut path = if *json { "/v1/triage" } else { "/v1/triage.md" }.to_string();
+            if let Some(after) = after {
+                let mut parameters = url::form_urlencoded::Serializer::new(String::new());
+                parameters.append_pair("after", after);
+                path.push('?');
+                path.push_str(&parameters.finish());
+            }
+            (path, "triage".to_string())
+        }
         Command::Next { problem, json } => {
             if !safe_session_segment(problem) {
                 return input_error(
@@ -2938,8 +3042,44 @@ mod tests {
     }
 
     #[test]
+    fn conflict_resolution_checks_the_target_before_reading_or_sending() {
+        for conflict in ["../CF-1", "CF-1?status=open", "CF--1", "C-1", "cf-1"] {
+            let cli = Cli::try_parse_from([
+                "asimp",
+                "conflict",
+                "resolve",
+                "S-1",
+                conflict,
+                "--file",
+                "request.json",
+                "--idempotency-key",
+                "retain-original-key",
+            ])
+            .unwrap();
+            let output = run_cli_write(
+                &cli,
+                |_| panic!("unexpected file read"),
+                |_, _, _| panic!("unexpected write"),
+            );
+            assert_eq!(output.exit_code, 2);
+            assert!(output.stdout.is_empty());
+            assert!(output.stderr.contains("CF- conflict ID"));
+        }
+    }
+
+    #[test]
     fn write_commands_send_exact_json_and_retain_the_key_on_manual_retry() {
         let cases = [
+            (
+                vec!["citation", "record", "S-123"],
+                "/v1/sessions/S-123/citations",
+                "../../../../../cli/tests/fixtures/citation-record.json",
+            ),
+            (
+                vec!["citation", "correct", "S-123"],
+                "/v1/sessions/S-123/citations/correct",
+                "../../../../../cli/tests/fixtures/citation-correct.json",
+            ),
             (
                 vec!["hypothesis", "create", "S-123"],
                 "/v1/sessions/S-123/hypotheses",
@@ -2959,6 +3099,16 @@ mod tests {
                 vec!["gap", "close", "S-123"],
                 "/v1/sessions/S-123/gaps/close",
                 "../../../../../cli/tests/fixtures/gap-close.json",
+            ),
+            (
+                vec!["conflict", "normalize", "S-123"],
+                "/v1/sessions/S-123/conflicts",
+                "../../../../../cli/tests/fixtures/conflict-normalize.json",
+            ),
+            (
+                vec!["conflict", "resolve", "S-123", "CF-1"],
+                "/v1/sessions/S-123/conflicts/CF-1/resolve",
+                "../../../../../cli/tests/fixtures/conflict-resolve.json",
             ),
             (
                 vec!["relation", "S-123"],
@@ -3767,6 +3917,16 @@ mod tests {
                 vec!["next", "P-4DSP"],
                 "/v1/p/P-4DSP/next.md",
                 "# Next move\n\n## Review\n\nContract: read C-1@2 before reviewing.\n\nSelection boundary: bounded public queue.\n",
+            ),
+            (
+                vec!["triage", "--after", "P-DEMO", "--json"],
+                "/v1/triage?after=P-DEMO",
+                "{\"move\":null,\"degraded\":false}\n",
+            ),
+            (
+                vec!["triage", "--after", "P-DEMO"],
+                "/v1/triage.md?after=P-DEMO",
+                "# Triage\n",
             ),
             (
                 vec!["triage", "--json"],

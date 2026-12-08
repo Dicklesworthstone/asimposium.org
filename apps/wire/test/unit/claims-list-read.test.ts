@@ -77,7 +77,8 @@ function delayPremiseBatches(inner: D1Database, expected: number, failClaim?: st
         }
       })();
       pending.push(work);
-      return work;
+      // The injected failure is deliberately outside the SDK's success-only result type.
+      return work as Promise<D1Result<T>[]>;
     },
   } as D1Database;
   return {

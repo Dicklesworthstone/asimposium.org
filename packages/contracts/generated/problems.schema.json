@@ -24,6 +24,27 @@
         "closed-with-negative-result"
       ]
     },
+    "external_expert_review_revoke_request": {
+      "type": "object",
+      "properties": {
+        "review_record_id": {
+          "type": "string",
+          "pattern": "^EER-[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "withdrawn-by-reviewer",
+            "recorded-in-error"
+          ]
+        }
+      },
+      "required": [
+        "review_record_id",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
     "famous_guardrail": {
       "type": "object",
       "properties": {
@@ -8571,6 +8592,7 @@
   "required": [
     "status",
     "resolution_direction",
+    "external_expert_review_revoke_request",
     "famous_guardrail",
     "no_claim_boundary",
     "closing_synthesis",

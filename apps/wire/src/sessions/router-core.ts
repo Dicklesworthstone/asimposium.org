@@ -407,7 +407,7 @@ import {
   readSynthesisDraftDirectory,
   SynthesisDraftRecoveryUnavailable,
 } from "./synthesis-draft-recovery.ts";
-import { readWorkingMovesPack } from "./working-moves";
+import { composeWithWorkingMoveBudget, readWorkingMovesPack } from "./working-moves";
 import { readWorkshopDirectory, WorkshopDirectoryUnavailable } from "./workshop-directory.ts";
 import { reserveWorkshopWrite, workshopRateLimitedProblem } from "./workshop-quota";
 import { readWorkshopRevision } from "./workshop-revision-read.ts";
@@ -4553,7 +4553,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           includeProvenance: false,
         });
       };
-      try {
+      const composeContextualPack = (input: Parameters<typeof composePack>[0]) => {
         let composed = composePack(input);
         // Omission metadata can displace another tail item. Account for every
         // newly omitted rubric/target record before publishing the measured face.
@@ -4628,7 +4628,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         // Bound source-family and sponsor-instruction omission accounting;
         // never recycle generated generic markers until bytes converge.
         composed = accountSponsorDirectiveOmissions(input, composed);
-        composed = accountArrivalContextOmissions(input, composed);
+        return accountArrivalContextOmissions(input, composed);
+      };
+      try {
+        const composed = composeWithWorkingMoveBudget(input, composeContextualPack);
         const prefixOmitted = input.candidates.some(
           (item) =>
             (item.id === "SYS-inoculation" ||

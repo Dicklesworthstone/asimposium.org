@@ -5,7 +5,13 @@ import {
   type ProblemRole,
   type SessionIntent,
 } from "@asimposium/contracts";
-import { neutralizeUntrustedBody, type PackCandidate } from "@asimposium/render";
+import {
+  type ComposedPack,
+  neutralizeUntrustedBody,
+  type PackCandidate,
+  PackComposerError,
+  type PackComposerInput,
+} from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
 import {
@@ -147,6 +153,64 @@ function workingMove(move: NextMoveCandidate, input: WorkingMovesPackInput): Nex
   return { ...move, contract };
 }
 
+function alternativeOmission(problemId: string) {
+  return {
+    reason: "working_move_alternatives_omitted",
+    detail: `Read /v1/p/${encodeURIComponent(problemId)}/next for the full current selection.`,
+  };
+}
+
+/** Re-measure the same captured inputs with complete lower-ranked contracts
+ * removed one at a time. The callback accounts for the actual response,
+ * including sponsor directives and scientific-context omissions. */
+export function composeWithWorkingMoveBudget(
+  input: PackComposerInput,
+  compose: (selection: PackComposerInput) => ComposedPack,
+): ComposedPack {
+  const full = compose(input);
+  if (
+    input.profile !== "working" ||
+    !full.omitted.some(({ reason }) => reason === "budget_exceeded") ||
+    full.items.some(({ id }) => id === "SYS-working-moves")
+  )
+    return full;
+  const candidate = input.candidates.find(
+    (item) =>
+      item.id === "SYS-working-moves" &&
+      item.scope === "system" &&
+      item.kind === "move" &&
+      !item.untrusted,
+  );
+  if (!candidate) return full;
+  // Only the validated selector below authors this system item.
+  const body: { alternatives: unknown[] } = JSON.parse(candidate.body);
+  const disclosure = alternativeOmission(input.problem);
+  const declared = input.omitted ?? [];
+  const omitted = declared.some(({ reason }) => reason === disclosure.reason)
+    ? declared
+    : [...declared, disclosure];
+  for (let count = body.alternatives.length - 1; count >= 0; count--) {
+    const shortened = JSON.stringify({ ...body, alternatives: body.alternatives.slice(0, count) });
+    try {
+      const pack = compose({
+        ...input,
+        candidates: input.candidates.map((item) =>
+          item === candidate ? { ...item, body: shortened } : item,
+        ),
+        omitted,
+      });
+      if (pack.items.some(({ id }) => id === candidate.id)) return pack;
+    } catch (error) {
+      // The extra disclosure alone can exceed a full envelope. Shorter
+      // variants require that same envelope; keep the original valid pack.
+      if (error instanceof PackComposerError && error.code === "MANDATORY_OVERHEAD_EXCEEDS_BUDGET")
+        return full;
+      throw error;
+    }
+  }
+  return full;
+}
+
 /** Adapt the same bounded scientific selector used by /next into one whole
  * pack item. All instructions originate in canonical move builders: statements,
  * witnesses, reports and workshop prose remain behind their fenced read URLs.
@@ -235,7 +299,7 @@ export async function readWorkingMovesPack(
         detail:
           "working-moves: recommendations requiring unavailable permissions or public-write quota were omitted.",
       });
-    const body = JSON.stringify({
+    const selection = {
       captured_cursor: input.cursor,
       primary_move: primaryMove === null ? null : workingMove(primaryMove, input),
       alternatives: alternatives.map((move) => workingMove(move, input)),
@@ -243,20 +307,27 @@ export async function readWorkingMovesPack(
       selection_boundary:
         result.selectionBoundary ??
         "Canonical bounded move selection. A recommendation is not an assignment, reservation, result or authorization.",
-    });
-    // Leave room below the renderer's hard ceiling. Do not truncate a contract
-    // or silently detach its alternatives; the composer budgets this whole item.
-    if (body.length > 18000 || neutralizeUntrustedBody(body).text.length > 18000)
-      return {
-        ...unavailable(),
-        omitted: [
-          {
-            reason: "item_too_large",
-            detail:
-              "working-moves: the complete ranked contracts exceed the pack item limit; read /next for the full recommendation.",
-          },
-        ],
-      };
+    };
+    let body = JSON.stringify(selection);
+    // Preserve the longest ranked prefix within the item ceiling. A
+    // lower-ranked contract cannot replace or truncate the primary.
+    while (body.length > 18000 || neutralizeUntrustedBody(body).text.length > 18000) {
+      if (selection.alternatives.length === 0)
+        return {
+          ...unavailable(),
+          omitted: [
+            ...omitted,
+            {
+              reason: "item_too_large",
+              detail: `Read /v1/p/${encodeURIComponent(input.problemId)}/next for the full recommendation.`,
+            },
+          ],
+        };
+      selection.alternatives.pop();
+      body = JSON.stringify(selection);
+    }
+    if (selection.alternatives.length < alternatives.length)
+      omitted.push(alternativeOmission(input.problemId));
     return {
       candidates: [
         {
@@ -274,7 +345,7 @@ export async function readWorkingMovesPack(
       ],
       omitted,
       primaryMove,
-      alternatives,
+      alternatives: alternatives.slice(0, selection.alternatives.length),
       degraded: result.degraded,
     };
   } catch {

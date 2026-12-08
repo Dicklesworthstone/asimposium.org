@@ -177,6 +177,9 @@ export function renderTriageMarkdown(response: TriageResponse): string {
       "",
     );
   }
+  if (response.next_url !== undefined) {
+    lines.push(`[Check the next assignments](${response.next_url})`, "");
+  }
   return lines.join("\n");
 }
 

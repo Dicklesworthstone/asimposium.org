@@ -2,17 +2,39 @@
 
 import {
   ExternalExpertReviewCreateRequestSchema,
+  ExternalExpertReviewRevokeRequestSchema,
   PublicLedgerProblemIdSchema,
   type ExternalExpertReviewCreateRequest,
   type ExternalExpertReviewRecord,
 } from "@asimposium/contracts";
 import { requireOperatorSession } from "@/lib/admin";
-import { stoaRecordExternalExpertReview } from "@/lib/external-expert-reviews";
+import { stoaRecordExternalExpertReview, stoaRevokeExternalExpertReview } from "@/lib/external-expert-reviews";
 import { serializeExternalReviewRequest } from "@/lib/external-expert-review-recovery";
 
 export type RecordExternalReviewActionResult =
   | { readonly ok: true; readonly record: ExternalExpertReviewRecord }
   | { readonly ok: false; readonly message: string; readonly retainAttempt: boolean; readonly reauthenticate?: true };
+
+export async function revokeExternalReviewAction(
+  expectedOperatorId: string, problemId: string, reviewId: string, form: FormData,
+): Promise<{ ok: true; revokedAt: string } | { ok: false; message: string }> {
+  try {
+    const session = await requireOperatorSession();
+    if (session.state !== "authorized" || session.operatorId !== expectedOperatorId)
+      return { ok: false, message: "Sign in again as the same operator to revoke this attestation." };
+    const parsed = ExternalExpertReviewRevokeRequestSchema.safeParse({
+      review_record_id: reviewId, reason: form.get("reason"),
+    });
+    if (!parsed.success || !PublicLedgerProblemIdSchema.safeParse(problemId).success ||
+        form.get("confirmed") !== "yes")
+      return { ok: false, message: "Select a reason and confirm the revocation of this review." };
+    const result = await stoaRevokeExternalExpertReview(session.operatorId, problemId, parsed.data);
+    if (result.ok && result.data.revoked_at !== null) return { ok: true, revokedAt: result.data.revoked_at };
+    if (!result.ok && result.reason === "refused" && result.status === 404)
+      return { ok: false, message: "This problem has no matching external review. Reload the review history." };
+  } catch { /* The Worker may have committed before a response was lost. */ }
+  return { ok: false, message: "Revocation could not be confirmed. Retry this review or reload its current status." };
+}
 
 /** The operator records a checked attestation; scientific admission stays separate. */
 export async function recordExternalReviewAction(

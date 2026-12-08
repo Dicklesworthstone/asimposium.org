@@ -3,9 +3,11 @@ import "server-only";
 import {
   ExternalExpertReviewCreateRequestSchema,
   ExternalExpertReviewRecordSchema,
+  ExternalExpertReviewRevokeRequestSchema,
   PublicLedgerProblemIdSchema,
   type ExternalExpertReviewCreateRequest,
   type ExternalExpertReviewRecord,
+  type ExternalExpertReviewRevokeRequest,
 } from "@asimposium/contracts";
 import { serializeExternalReviewRequest } from "./external-expert-review-recovery";
 import { callStoa, type StoaCall } from "./stoa";
@@ -16,6 +18,26 @@ export const MAX_EXTERNAL_REVIEW_LIST_RESPONSE_BYTES = 4 * 1024 * 1024;
 function validProblem(problemId: string): boolean {
   return typeof problemId === "string" && problemId.trim() === problemId &&
     PublicLedgerProblemIdSchema.safeParse(problemId).success;
+}
+
+export function stoaRevokeExternalExpertReview(
+  operatorId: string, problemId: string, input: ExternalExpertReviewRevokeRequest,
+): Promise<StoaCall<ExternalExpertReviewRecord>> {
+  const parsed = ExternalExpertReviewRevokeRequestSchema.safeParse(input);
+  if (!validProblem(problemId) || !parsed.success)
+    return Promise.resolve({ ok: false, reason: "refused", status: 400 });
+  const path = "/v1/operators/problems/" + encodeURIComponent(problemId) + "/external-expert-reviews/revoke";
+  return callStoa({
+    method: "POST", route: path, path, action: "operator.external-expert-reviews.revoke",
+    principalId: operatorId, principalType: "operator", body: JSON.stringify(parsed.data),
+    responseMaxBytes: 262_144,
+    parse: (value) => {
+      const record = ExternalExpertReviewRecordSchema.parse(value);
+      if (record.problem_id !== problemId || record.review_record_id !== parsed.data.review_record_id ||
+          record.revoked_at === null) throw new Error("Revocation receipt does not match the selected review");
+      return record;
+    },
+  });
 }
 
 /** Private operator inspection never substitutes for scientific admission. */

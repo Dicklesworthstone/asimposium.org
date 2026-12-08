@@ -15,6 +15,7 @@ import {
   ExternalExpertReviewIdPattern,
   type ExternalExpertReviewRecord,
   ExternalExpertReviewRecordSchema,
+  type ExternalExpertReviewRevokeRequest,
   type ProblemNoClaimBoundary,
   ProblemNoClaimBoundarySchema,
 } from "@asimposium/contracts";
@@ -22,6 +23,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { canonicalJson, sha256Hex } from "../krater/krater.ts";
 import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { findScientificClaim, ScientificInputError } from "../ledger/scientific-checks.ts";
+import { mintModerationId } from "../moderation/store.ts";
 import { scanFieldsForCredentials } from "../screening/credential-scan.ts";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -380,6 +382,65 @@ export async function listExternalExpertReviews(
     .bind(problemId)
     .all<ExternalReviewRow>();
   return checkedD1Rows(rows, "External expert review read failed").map(rowToRecord);
+}
+
+/** A review can be revoked only once. Concurrent operators and lost-response
+ * retries recover the first decision without rewriting its audit entry. */
+export async function revokeExternalExpertReview(
+  db: D1Database,
+  problemId: string,
+  operatorId: string,
+  input: ExternalExpertReviewRevokeRequest,
+): Promise<ExternalExpertReviewRecord | null> {
+  const read = db
+    .prepare("SELECT * FROM external_expert_reviews WHERE problem_id = ? AND review_record_id = ?")
+    .bind(problemId, input.review_record_id);
+  const row = await read.first<ExternalReviewRow>();
+  if (!row) return null;
+  const before = rowToRecord(row);
+  if (before.revoked_at !== null) return before;
+
+  const revokedAt = new Date().toISOString();
+  const after = { ...before, revoked_at: revokedAt };
+  const [beforeDigest, afterDigest] = await Promise.all([
+    sha256Hex(canonicalJson(before)),
+    sha256Hex(canonicalJson(after)),
+  ]);
+  const results = checkedD1Batch(
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO operator_audit
+         (event_id, seq, operator_id, action, target_id, reason, before_state_digest, after_state_digest, created_at)
+         SELECT ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM operator_audit), ?,
+                'external-expert-review-revoked', review_record_id, ?, ?, ?, ?
+         FROM external_expert_reviews
+         WHERE problem_id = ? AND review_record_id = ? AND revoked_at IS NULL`,
+        )
+        .bind(
+          mintModerationId("OA"),
+          operatorId,
+          input.reason,
+          beforeDigest,
+          afterDigest,
+          revokedAt,
+          problemId,
+          input.review_record_id,
+        ),
+      db
+        .prepare(
+          `UPDATE external_expert_reviews SET revoked_at = ?, revoked_by_operator_id = ?
+         WHERE problem_id = ? AND review_record_id = ? AND revoked_at IS NULL`,
+        )
+        .bind(revokedAt, operatorId, problemId, input.review_record_id),
+      read,
+    ]),
+    3,
+  );
+  const settled = results[2]?.results[0] as ExternalReviewRow | undefined;
+  if (!settled || settled.revoked_at === null)
+    throw new Error("External review revocation was not recorded");
+  return rowToRecord(settled);
 }
 
 /** Verify a stored operator-audited external expert review record against the

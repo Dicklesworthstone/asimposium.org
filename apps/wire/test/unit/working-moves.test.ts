@@ -1,6 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { getMoveTemplate, type MoveKind, type NextMoveCandidate } from "@asimposium/contracts";
+import { composePack, type PackComposerInput } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { FellowCredentialBinding } from "../../src/enrollment/service.ts";
 import { firstClaimMove } from "../../src/mega-commands/ledger-moves.ts";
@@ -10,6 +11,7 @@ import type {
   ProblemMovesResult,
 } from "../../src/mega-commands/provider.ts";
 import {
+  composeWithWorkingMoveBudget,
   readWorkingMovesPack,
   type WorkingMovesPackInput,
 } from "../../src/sessions/working-moves.ts";
@@ -400,6 +402,87 @@ test("selector exceptions and oversized complete contracts become explicit omiss
   const section = await readWorkingMovesPack(input, fixture({ primaryMove: oversized }).provider);
   assert.equal(section.primaryMove, null);
   assert.equal(section.omitted[0]?.reason, "item_too_large");
+});
+
+test("an oversized alternative cannot suppress the primary or displace an earlier alternative", async () => {
+  const first = move("formalize");
+  const last = move("record-dead-end");
+  last.contract.large_fixture = "x".repeat(18001);
+  for (const alternatives of [
+    [first, last],
+    [last, first],
+  ]) {
+    const f = fixture({ alternatives });
+    const section = await readWorkingMovesPack(input, f.provider);
+    const candidate = section.candidates[0];
+    assert.ok(candidate);
+    const expected = alternatives[0] === first ? [first] : [];
+    assertWorkingMovesEquivalent(
+      JSON.parse(candidate.body),
+      { primary_move: f.result.primaryMove, alternatives: expected },
+      input.sessionId,
+    );
+    assert.deepEqual(section.alternatives, expected);
+    assert.equal(section.degraded, false);
+    assert.deepEqual(
+      section.omitted.map(({ reason }) => reason),
+      ["working_move_alternatives_omitted"],
+    );
+    assert.ok(section.omitted[0]?.detail.includes("/v1/p/P-DEMO/next"));
+  }
+});
+
+test("working-pack token buckets retain the longest fitting prefix of complete ranked contracts", async () => {
+  const first = move("formalize");
+  const last = move("record-dead-end");
+  first.contract.context = "a".repeat(2300);
+  last.contract.context = "b".repeat(6000);
+  const f = fixture({ alternatives: [first, last] });
+  const section = await readWorkingMovesPack(input, f.provider);
+  const candidate = section.candidates[0];
+  assert.ok(candidate);
+  const base: PackComposerInput = {
+    schema: "asimposium.pack.v1",
+    session: input.sessionId,
+    problem: input.problemId,
+    profile: "working",
+    cursor: input.cursor,
+    requested_max_tokens: 8000,
+    viewer: { audience: "session", membership: "contributor", effective_permissions: [] },
+    candidates: [candidate],
+    action_candidates: [],
+    omitted: [{ reason: "source_unavailable", detail: "Keep the original disclosure." }],
+  };
+  const original = JSON.parse(candidate.body);
+  for (const bucket of [800, 1500, 2500, 4000, 8000]) {
+    const selection = { ...base, requested_max_tokens: bucket };
+    const pack = composeWithWorkingMoveBudget(selection, composePack);
+    assert.ok(pack.tokens_estimate <= bucket);
+    const served = pack.items.find(({ id }) => id === candidate.id);
+    assert.ok(served, `primary must fit bucket ${bucket}`);
+    const body = JSON.parse(served.body);
+    assert.deepEqual(body, {
+      ...original,
+      alternatives: original.alternatives.slice(0, body.alternatives.length),
+    });
+    assert.ok(pack.omitted.some(({ reason }) => reason === "source_unavailable"));
+    assert.equal(
+      pack.omitted.some(({ reason }) => reason === "working_move_alternatives_omitted"),
+      body.alternatives.length < 2,
+    );
+    if (bucket === 800) assert.equal(body.alternatives.length, 0);
+    if (bucket === 2500) assert.equal(body.alternatives.length, 1);
+    if (bucket === 8000) assert.deepEqual(pack, composePack(selection));
+  }
+  const crowded = {
+    ...base,
+    requested_max_tokens: 800,
+    candidates: [
+      { ...candidate, kind: "warning", id: "SYS-prefix", body: "p".repeat(2900), stable_prefix: 0 },
+      candidate,
+    ],
+  };
+  assert.deepEqual(composeWithWorkingMoveBudget(crowded, composePack), composePack(crowded));
 });
 
 test("an empty healthy selection is explicit without inventing a scientific task", async () => {

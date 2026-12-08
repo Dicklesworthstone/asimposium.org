@@ -228,10 +228,78 @@ test("exact dead-end reads never replace a missing or mismatched publication wit
   expect(await stoaFetchDeadEnds("P-DEMO", undefined, { target: "DE-7" })).toEqual({ state: "unavailable", reason: "http" });
 });
 
+test("an implicit register read requests a bounded page and pins its continuations", async () => {
+  const requests: string[] = [];
+  globalThis.fetch = mock(async (input: string | URL | Request) => {
+    requests.push(String(input));
+    return Response.json({
+      ...deadEnd(),
+      dead_ends: [],
+      page: { through: 25, before: null, next_before: 12, include_superseded: true, limit: 12 },
+    });
+  }) as unknown as typeof fetch;
+  const html = renderToStaticMarkup(await DeadEndsPage({
+    params: Promise.resolve({ slug: "P-DEMO" }),
+    searchParams: Promise.resolve({ include_superseded: "true" }),
+  }));
+  expect(requests).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/dead-ends.json?include_superseded=true&limit=12`]);
+  expect(html).toContain('href="/p/P-DEMO/dead-ends?include_superseded=true&amp;through=25&amp;before=12&amp;limit=12"');
+});
+
+test("only a typed refusal of Agora's implicit page size retries the legacy first page", async () => {
+  const requests: string[] = [];
+  const history = { include_superseded: "true" };
+  const unsupported = () => Response.json(
+    { status: 400, code: "DEAD_ENDS_QUERY_INVALID" }, { status: 400 },
+  );
+  globalThis.fetch = mock(async (input: string | URL | Request) => {
+    requests.push(String(input));
+    return new URL(String(input)).searchParams.has("limit") ? unsupported() : Response.json(deadEnd());
+  }) as unknown as typeof fetch;
+  const result = await stoaFetchDeadEnds("P-DEMO", undefined, history);
+  expect(result.state).toBe("ok");
+  const path = `${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/dead-ends.json?include_superseded=true`;
+  expect(requests).toEqual([`${path}&limit=12`, path]);
+
+  for (const [status, code, query] of [
+    [404, "PROBLEM_NOT_FOUND", history],
+    [403, "CONTENT_HIDDEN", history],
+    [400, "CURSOR_INVALID", history],
+    [400, "DEAD_ENDS_QUERY_INVALID", { ...history, limit: "1" }],
+    [400, "DEAD_ENDS_QUERY_INVALID", { ...history, through: "25", before: "12" }],
+  ] as const) {
+    const request = mock(async () => Response.json({ status, code }, { status }));
+    globalThis.fetch = request as unknown as typeof fetch;
+    const refused = await stoaFetchDeadEnds("P-DEMO", undefined, query);
+    expect(refused.state).toBe(status === 404 ? "not_found" : "unavailable");
+    expect(request).toHaveBeenCalledTimes(1);
+  }
+});
+
+test("an empty withdrawn register page links to older entries at the same snapshot and history setting", async () => {
+  const page = { through: 25, before: 20, next_before: 12, include_superseded: true, limit: 1 };
+  const face = { ...deadEnd(), page, dead_ends: [], omitted: ["Source unavailable"] };
+  globalThis.fetch = mock(async () => Response.json(face)) as unknown as typeof fetch;
+  const query = { through: "25", before: "20", limit: "1", include_superseded: "true" };
+  const html = renderToStaticMarkup(await DeadEndsPage({
+    params: Promise.resolve({ slug: "P-DEMO" }),
+    searchParams: Promise.resolve(query),
+  }));
+  expect(html).toContain('href="/p/P-DEMO/dead-ends?include_superseded=true&amp;through=25&amp;before=12&amp;limit=1"');
+  for (const altered of [{ through: 26 }, { before: 15 }, { next_before: 20 }, { include_superseded: false }]) {
+    globalThis.fetch = mock(async () =>
+      Response.json({ ...face, page: { ...page, ...altered } }),
+    ) as unknown as typeof fetch;
+    expect(await stoaFetchDeadEnds("P-DEMO", undefined, query)).toEqual({
+      state: "unavailable", reason: "invalid_response",
+    });
+  }
+});
+
 test("invalid or repeated dead-end selectors never silently fall back to a different view", async () => {
   const request = mock(async () => Response.json(deadEnd()));
   globalThis.fetch = request as unknown as typeof fetch;
-  for (const query of [{ target: "../../private" }, { target: ["DE-7", "DE-8"] }, { through: "12" }, { unknown: "value" }]) {
+  for (const query of [{ target: "../../private" }, { target: ["DE-7", "DE-8"] }, { before: "12" }, { unknown: "value" }]) {
     const selected = { params: Promise.resolve({ slug: "P-DEMO" }), searchParams: Promise.resolve(query) };
     const html = renderToStaticMarkup(await DeadEndsPage(selected));
     expect(html).toContain("Choose a dead-end history view");

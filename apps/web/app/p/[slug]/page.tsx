@@ -283,9 +283,11 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
     Promise.race([researchRead, deadline.promise]),
   ]).finally(() => clearTimeout(previewTimer));
   const digestRows = digestClaimRows(face);
-  const renderLedgerWatch = ([claims, research]: [
+  const renderLedgerWatch = ([claims, research, citations, commentary]: [
     Awaited<typeof claimsRead>,
     Awaited<typeof researchRead>,
+    Awaited<typeof citationsRead>,
+    Awaited<typeof commentaryRead>,
   ]) => (
     <PublicLedgerLive
       origin={result.origin}
@@ -293,6 +295,8 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
         result.watch,
         claims,
         research.state === "ok" ? research.watch : undefined,
+        citations.state === "ok" ? citations.watch : undefined,
+        commentary.state === "ok" ? commentary.watch : undefined,
       )}
     />
   );
@@ -436,16 +440,12 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             </section>
           )}
 
-          {claimRows !== null && researchResult !== null ? (
-            renderLedgerWatch([claimRows, researchResult])
-          ) : (
-            <Suspense fallback={null}>
-              <ResolvePreview
-                read={Promise.all([claimsRead, researchRead])}
-                render={renderLedgerWatch}
-              />
-            </Suspense>
-          )}
+          <Suspense fallback={null}>
+            <ResolvePreview
+              read={Promise.all([claimsRead, researchRead, citationsRead, commentaryRead])}
+              render={renderLedgerWatch}
+            />
+          </Suspense>
 
           <section className="problem-preamble-section" aria-labelledby="preamble-heading">
             <h2 id="preamble-heading" className="sr-only">

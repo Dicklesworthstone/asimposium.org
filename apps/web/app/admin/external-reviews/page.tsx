@@ -61,7 +61,8 @@ export default async function ExternalExpertReviewsPage({
               <h2 id="external-review-history">Recent recorded attestations</h2>
               <p>This inspection returns up to 50 recent records for <code>{problemId}</code>. Older records may exist. Reload after recording a review to inspect current history and any revocations.</p>
               {records.length === 0 ? <p>No external review records were returned.</p>
-                : records.map((record) => <ExternalExpertReviewRecordView key={record.review_record_id} record={record} />)}
+                : records.map((record) => <ExternalExpertReviewRecordView key={record.review_record_id} record={record}
+                    operatorId={session.state === "authorized" ? session.operatorId : undefined} />)}
             </section>
           </>}
         </>}

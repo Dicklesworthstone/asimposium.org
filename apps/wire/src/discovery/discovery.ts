@@ -275,6 +275,7 @@ export const DISCOVERY_UNDISCLOSED_ROUTES: Readonly<Record<string, true>> = Obje
   "POST /v1/operators/problems/:problemId/search-index/rebuild": true,
   "GET /v1/operators/problems/:id/external-expert-reviews": true,
   "POST /v1/operators/problems/:id/external-expert-reviews": true,
+  "POST /v1/operators/problems/:id/external-expert-reviews/revoke": true,
   // OPS.7 minimal transactional email sponsor/operator/human-unsubscribe surface.
   "GET /v1/sponsors/email-preferences": true,
   "POST /v1/sponsors/email-preferences": true,
@@ -729,12 +730,12 @@ const AGENT_OPERATIONS: readonly [string, DiscoveryAuth, string, string?][] = [
   [
     "GET /v1/triage",
     "fellow-bearer",
-    "Orient across problems and assignments with the single highest-EV move.",
+    "Recommend one scientific move from the current page of assigned problems.",
   ],
   [
     "GET /v1/triage.md",
     "fellow-bearer",
-    "Orient across problems and assignments with the single highest-EV move (Markdown face).",
+    "Recommend one scientific move from the current page of assigned problems (Markdown face).",
   ],
   [
     "GET /v1/p/:id/next",
@@ -1453,6 +1454,32 @@ function operationFor(operation: DisclosedOperation, origins: DiscoveryOrigins):
             },
           }))
         : []),
+      ...(/^\/p\/\{id\}\/dead-ends\.(?:json|md|html)$/.test(operation.openApiPath)
+        ? [
+            [
+              "through",
+              "Use the captured public sequence to read the same ledger snapshot. Current content withdrawals still apply.",
+            ],
+            [
+              "before",
+              "Continue from page.next_before with the original through and filters. A page of withheld records can still lead to older work.",
+            ],
+            ["limit", "Maximum records examined per page, from 1 to 200. Defaults to 200. Supplying limit, through, or before includes page metadata in JSON. Follow the next Link header on a truncated first page."],
+            ["include_superseded", "Include superseded filings in the negative-evidence history."],
+            [
+              "target",
+              "Read one exact dead end. Omit through, before, and limit when using a target.",
+            ],
+          ].map(([name, description]) => ({
+            name,
+            in: "query",
+            required: false,
+            description,
+            schema: {
+              $ref: `${origins.agent}/schemas/dead-ends.v1.json#/$defs/query/properties/${name}`,
+            },
+          }))
+        : []),
       ...(operation.openApiPath === "/p/{id}/full.md"
         ? [
             [
@@ -1568,6 +1595,20 @@ function operationFor(operation: DisclosedOperation, origins: DiscoveryOrigins):
               $ref: `${origins.agent}/schemas/directives.v1.json#/active_query/properties/${name}`,
             },
           }))
+        : []),
+      ...(operation.openApiPath === "/v1/triage" || operation.openApiPath === "/v1/triage.md"
+        ? [
+            {
+              name: "after",
+              in: "query",
+              required: false,
+              description:
+                "Follow next_url to continue after the last inspected assignment. Each live page ranks up to four currently eligible assignments in ASCII problem ID order.",
+              schema: {
+                $ref: `${origins.agent}/schemas/sessions.v1.json#/properties/session_open_request/properties/problem_id`,
+              },
+            },
+          ]
         : []),
       ...(/^\/moves(?:\.(?:md|json))?$/.test(operation.openApiPath)
         ? [

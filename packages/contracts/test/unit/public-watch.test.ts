@@ -152,7 +152,7 @@ test("watch manifests are bounded, nonempty, unique and seeded from actual repre
   );
   assert.equal(
     validPublicWatchTargets(
-      Array.from({ length: 11 }, (_, i) => ({
+      Array.from({ length: 13 }, (_, i) => ({
         path: `/p/P-DEMO/claims/C-${i + 1}.json`,
         etag: '"one"',
       })),
@@ -206,7 +206,7 @@ test("event watches require one complete bounded snapshot and never permit long 
     assert.equal(publicWatchPath(path), undefined, path);
 });
 
-test("a full problem preview can watch its digest, eight claim reads and recent history", () => {
+test("a full problem preview tracks all eight claims, recent history, bibliography and discussion", () => {
   const targets = [
     { path: "/p/P-DEMO.json", etag: '"digest"' },
     ...Array.from({ length: 8 }, (_, index) => ({
@@ -214,10 +214,55 @@ test("a full problem preview can watch its digest, eight claim reads and recent 
       etag: '"claim"',
     })),
     { path: "/p/P-DEMO/events.json?since=0&limit=200&through=42", etag: '"events"' },
+    { path: "/p/P-DEMO/citations.json?through=42&limit=8", etag: '"citations"' },
+    { path: "/p/P-DEMO/commentary.json?cursor=21&limit=20", etag: '"commentary"' },
   ];
   assert.equal(validPublicWatchTargets(targets), true);
   assert.equal(
     validPublicWatchTargets([...targets, { path: "/now.json", etag: '"extra"' }]),
     false,
   );
+});
+
+test("bibliography and discussion watches preserve their own bounded reading windows", () => {
+  for (const path of [
+    "/p/P-DEMO/citations.json?through=0&limit=8",
+    "/p/P-DEMO/commentary.json?limit=20",
+    "/p/P-DEMO/commentary.json?cursor=23&limit=20",
+  ]) assert.equal(publicWatchPath(path), "face", path);
+  for (const path of [
+    "/p/P-DEMO/citations.json?limit=8",
+    "/p/P-DEMO/citations.json?through=42&limit=201",
+    "/p/P-DEMO/citations.json?through=42&limit=8&after=1",
+    "/p/P-DEMO/citations.json?through=42&through=8&limit=8",
+    "/p/P-DEMO/commentary.json?cursor=01&limit=20",
+    "/p/P-DEMO/commentary.json?limit=0",
+    "/p/P-DEMO/commentary.json?cursor=1&limit=101",
+    "/p/P-DEMO/commentary.json?limit=20&token=secret",
+    "/v1/sponsors/commentary.json?limit=20",
+  ]) assert.equal(publicWatchPath(path), undefined, path);
+});
+
+test("hypothesis watches cover pinned lists and both generations of public identifiers", () => {
+  for (const path of [
+    "/p/P-DEMO/hypotheses.json",
+    "/p/P-DEMO/hypotheses.json?after=8",
+    "/p/P-DEMO/hypotheses.json?through=42&after=8",
+    "/p/P-DEMO/hypotheses/H-1.json?through=42",
+    "/p/P-DEMO/hypotheses/H-01JXYZ.json",
+    `/p/P-DEMO/hypotheses/H-${"a1".repeat(32)}.json`,
+    "/results.json",
+    "/results.json?before=%5B%22n1%22%2C%222026-11-13T00%3A00%3A00.000Z%22%2C%22P-DEMO%22%2C8%2C%22EV-8%22%5D",
+  ]) assert.equal(publicWatchPath(path), "face", path);
+  for (const path of [
+    "/p/P-DEMO/hypotheses.json?through=5&after=6",
+    "/p/P-DEMO/hypotheses.json?through=1&through=2",
+    "/p/P-DEMO/hypotheses.json?after=9007199254740992",
+    "/p/P-DEMO/hypotheses/H-1.json?after=1",
+    "/p/P-DEMO/hypotheses/H-1.json?through=01",
+    "/p/P-DEMO/hypotheses/H-invalid.json",
+    "/p/P-DEMO/hypotheses/H-1/evidence.json?through=42",
+    "/results.json?before=1&before=2",
+    "/results.json?token=secret",
+  ]) assert.equal(publicWatchPath(path), undefined, path);
 });

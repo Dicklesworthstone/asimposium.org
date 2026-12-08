@@ -194,3 +194,16 @@ export function validatedProblem(input: ValidatedProblemInput): Response {
     headers,
   });
 }
+
+/** Opaque response for a public face whose current visibility control hides it. */
+export function hiddenPublicFaceProblem(): Response {
+  return validatedProblem({
+    status: 403,
+    code: "CONTENT_HIDDEN",
+    title: "This content is hidden",
+    detail:
+      "A current visibility control hides this content. The moderation log records its coarse category and action; scientific standing is unchanged.",
+    fixHint:
+      "Read /moderation/log.md for the coarse category and action. Nothing here is for an agent to act on.",
+  });
+}

@@ -58,7 +58,7 @@ export default async function DeadEndsPage(props: DeadEndsPageProps) {
         <h1>Choose a dead-end history view</h1>
         <p>
           Choose one exact DE- target or a list view. The optional history filter must be one value:
-          true, false, 1 or 0. Historical cursors and other filters are not supported.
+          true, false, 1 or 0. To read older entries, use the before and through values from the previous page.
         </p>
         <p>
           <Link href={path}>Read current entries</Link> ·{" "}
@@ -80,7 +80,12 @@ export default async function DeadEndsPage(props: DeadEndsPageProps) {
   const face = result.data;
   const problemPath = `/p/${encodeURIComponent(face.problem_id)}`;
   const agentPath = `${result.origin}${problemPath}/dead-ends`;
-  const suffix = queryString;
+  const page = face.page;
+  const pageQuery = {
+    ...Object.fromEntries(new URLSearchParams(queryString)),
+    ...(page === undefined ? {} : { through: String(page.through), limit: String(page.limit) }),
+  };
+  const suffix = deadEndsQueryString(pageQuery);
   const visibleIds = new Set(face.dead_ends.map((item) => item.dead_end_id));
 
   return (
@@ -95,9 +100,9 @@ export default async function DeadEndsPage(props: DeadEndsPageProps) {
         </header>
         <PublicLedgerLive origin={result.origin} targets={publicViewWatchTargets(result.watch)} />
         <div className="loop" role="note">
-          These are published negative results, not blanket refutations. A recorded retry condition
-          is not a claim that the condition has fired. This latest public view is read independently
-          of the problem digest’s ledger snapshot.
+          Each published entry describes a failed approach and the conditions for retrying it.
+          {page !== undefined &&
+            ` This view includes publications through ledger sequence ${page.through}. Current visibility controls apply.`}
         </div>
         {target !== undefined && (
           <p role="note">
@@ -238,6 +243,17 @@ export default async function DeadEndsPage(props: DeadEndsPageProps) {
             ))}
           </ol>
         </section>
+        {page?.next_before != null && (
+          <nav aria-label="Dead-end pages">
+            <Link
+              href={deadEndsPagePath(face.problem_id, { ...pageQuery, before: String(page.next_before) })}
+              rel="next"
+              prefetch={false}
+            >
+              Older dead ends
+            </Link>
+          </nav>
+        )}
         <section aria-labelledby="omissions-heading">
           <h2 id="omissions-heading">Omissions and limits</h2>
           {face.omitted.length === 0 ? (

@@ -214,6 +214,8 @@ export {
   DeadEndsListQuerySchema,
   type DeadEndsListResponse,
   DeadEndsListResponseSchema,
+  deadEndsQueryString,
+  MAX_DEAD_ENDS_PER_PAGE,
   type RecordDeadEndRequest,
   RecordDeadEndRequestSchema,
   type RecordDeadEndResponse,
@@ -888,6 +890,8 @@ export {
   ExternalExpertReviewIdSchema,
   type ExternalExpertReviewRecord,
   ExternalExpertReviewRecordSchema,
+  type ExternalExpertReviewRevokeRequest,
+  ExternalExpertReviewRevokeRequestSchema,
   type ExternalExpertReviewVerdict,
   ExternalExpertReviewVerdictSchema,
 } from "./problem-resolution.ts";

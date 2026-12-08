@@ -4,6 +4,8 @@ import {
   DEAD_ENDS_SCHEMA_ID,
   DeadEndsListQuerySchema,
   DeadEndsListResponseSchema,
+  deadEndsQueryString,
+  MAX_DEAD_ENDS_PER_PAGE,
   EnrollmentDeclaredRuntimeSchema,
   FullPackPageSchema,
   type FullPackQuery,
@@ -73,6 +75,7 @@ import {
 } from "./discovery/problem-needs-sql.ts";
 import type { Env } from "./env";
 import {
+  hiddenPublicFaceProblem,
   HINT_RETRY_UNCHANGED_CURSOR,
   validatedProblem as problemDocument,
   SCHEMA_BASE,
@@ -91,7 +94,6 @@ import { ClaimsListReadError, loadClaimsList } from "./ledger/claims-list-read";
 import { handleConflictsList } from "./ledger/conflicts-http.ts";
 import {
   loadProblemDeadEnds,
-  MAX_DEAD_ENDS_PER_PAGE,
   renderDeadEndsHtmlFragment,
   renderDeadEndsMarkdown,
 } from "./ledger/dead-ends";
@@ -1150,11 +1152,22 @@ async function handleDeadEndsList(
   const problemId = c.req.param("id");
   if (problemId === undefined) return problemNotFound(c.req.method);
   const problem = await c.env.DB.prepare(
-    "SELECT id, unlisted FROM problems WHERE id = ? AND status != 'private-draft'",
+    `SELECT id, unlisted, public_seq,
+            ${hiddenByContentControlSql("problems.id", "'problem'")} AS scope_hidden
+       FROM problems WHERE id = ? AND status != 'private-draft'`,
   )
     .bind(problemId)
-    .first<{ id: string; unlisted: number }>();
+    .first<{ id: string; unlisted: number; public_seq: number; scope_hidden: number }>();
   if (!problem) return problemNotFound(c.req.method);
+  // Query errors depend on the current head. Check its visibility before even
+  // rejecting a future cursor. The response middleware rechecks successful reads.
+  if (problem.scope_hidden === 1) {
+    const refusal = hiddenPublicFaceProblem();
+    return c.req.method === "HEAD"
+      ? new Response(null, { status: refusal.status, headers: refusal.headers })
+      : refusal;
+  }
+  if (problem.scope_hidden !== 0) throw new Error("Dead-end ledger visibility unavailable");
 
   const parameters = new URL(c.req.url).searchParams;
   const query = DeadEndsListQuerySchema.safeParse(Object.fromEntries(parameters));
@@ -1166,8 +1179,8 @@ async function handleDeadEndsList(
       title: missing ? "No such public dead end" : "Invalid dead-ends query",
       detail: missing
         ? "No readable public dead end with this id is available in this problem."
-        : "Use an optional exact DE- target and include_superseded=true or false. Unknown or repeated parameters are not accepted.",
-      fixHint: "Read the list, then use a returned dead_end_id as ?target=DE-EXAMPLE.",
+        : "Choose one exact DE- target or a list page of 1–200 records. Each continuation requires its original through cursor and a positive before sequence within that snapshot.",
+      fixHint: "Use the list’s next_before with its through cursor, or read a single record with ?target=DE-EXAMPLE.",
       rule: "A5",
       extensions: {
         schema: missing ? DEAD_ENDS_SCHEMA_ID : `${DEAD_ENDS_SCHEMA_ID}#/$defs/query`,
@@ -1182,7 +1195,15 @@ async function handleDeadEndsList(
   const { target, include_superseded } = query.data;
   const includeSuperseded =
     target !== undefined || include_superseded === "true" || include_superseded === "1";
-  const { items, truncated, contentUnavailable } = await loadProblemDeadEnds(c.env.DB, problemId, {
+  const through = Number(query.data.through ?? problem.public_seq);
+  if (!Number.isSafeInteger(through) || through < 0 || through > problem.public_seq)
+    return refuse(false);
+  const before = query.data.before === undefined ? undefined : Number(query.data.before);
+  const limit = Number(query.data.limit ?? MAX_DEAD_ENDS_PER_PAGE);
+  const { items, nextBefore, contentUnavailable } = await loadProblemDeadEnds(c.env.DB, problemId, {
+    through,
+    limit,
+    ...(before === undefined ? {} : { before }),
     includeSuperseded,
     target,
   });
@@ -1195,30 +1216,46 @@ async function handleDeadEndsList(
     ...(includeSuperseded
       ? []
       : ["superseded dead ends are excluded (use ?include_superseded=true to include history)"]),
-    ...(truncated
-      ? [
-          `dead ends beyond the first ${MAX_DEAD_ENDS_PER_PAGE} in ledger sequence order are omitted`,
-        ]
-      : []),
+    ...(nextBefore !== undefined ? ["Older ledger entries are available on the next page."] : []),
   ];
+  // The original JSON contract is strict. A paging parameter opts into the
+  // page object; every truncated representation still carries a next link.
+  const paged = query.data.through !== undefined || before !== undefined || query.data.limit !== undefined;
   const face = DeadEndsListResponseSchema.parse({
     schema: DEAD_ENDS_SCHEMA_ID,
     problem_id: problemId,
     dead_ends: items,
+    ...(paged
+      ? { page: {
+          through,
+          before: before ?? null,
+          next_before: nextBefore ?? null,
+          limit,
+          include_superseded: includeSuperseded,
+        } }
+      : {}),
     omitted,
   });
+  const next = nextBefore === undefined
+    ? null
+    : `/p/${encodeURIComponent(problemId)}/dead-ends.${format}${deadEndsQueryString({
+        ...query.data,
+        through: String(through),
+        before: String(nextBefore),
+      })}`;
   const body =
     format === "json"
       ? JSON.stringify(face, null, 2)
       : format === "md"
-        ? renderDeadEndsMarkdown(problemId, face.dead_ends, face.omitted)
-        : renderDeadEndsHtmlFragment(problemId, face.dead_ends, face.omitted);
+        ? renderDeadEndsMarkdown(problemId, face.dead_ends, face.omitted, next)
+        : renderDeadEndsHtmlFragment(problemId, face.dead_ends, face.omitted, next);
   const etag = await strongEtag(format === "md" ? "markdown" : format, body);
   const headers = {
     "content-type": `${format === "json" ? "application/json" : format === "md" ? "text/markdown" : "text/html"}; charset=utf-8`,
     "cache-control": publicFaceCacheControl(Boolean(problem.unlisted)),
     ...indexingHeaders(Boolean(problem.unlisted)),
     etag,
+    ...(next === null ? {} : { link: `<${next}>; rel="next"` }),
   };
   if (ifNoneMatchMatches(c.req.header("if-none-match"), etag)) return c.body(null, 304, headers);
   return new Response(c.req.method === "HEAD" ? null : body, { status: 200, headers });

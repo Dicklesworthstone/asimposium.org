@@ -95,6 +95,9 @@ export type ProblemNextResponse = z.infer<typeof ProblemNextResponseSchema>;
 export const TriageResponseSchema = z
   .object({
     hello: EnrollmentHelloResponseSchema,
+    next_url: z
+      .templateLiteral(["/v1/triage", z.enum(["", ".md"]), "?after=", ProblemIdSchema])
+      .optional(),
     move: NextMoveCandidateSchema.nullable(),
     degraded: z.boolean(),
     degraded_reason: z.string().optional(),

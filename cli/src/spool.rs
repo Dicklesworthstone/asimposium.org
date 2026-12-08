@@ -532,6 +532,10 @@ pub fn is_replay_safe_write_path(path: &str) -> bool {
                 | "conflicts"
         ),
         ["v1", "sessions", _, "gaps", "close"] => true,
+        ["v1", "sessions", _, "citations", "correct"] => true,
+        ["v1", "sessions", _, "conflicts", id, "resolve"] => {
+            crate::valid_conflict_id(id) && !path.contains("//") && !path.ends_with('/')
+        }
         ["v1", "sessions", _, "hypotheses", hyp, "kill"] => safe_session_segment(hyp),
         [
             "v1",
@@ -1056,6 +1060,7 @@ fn extract_safe_receipt_ids(body: &str) -> (Option<String>, Option<String>) {
     let object_id = safe_id("claim_id")
         .or_else(|| safe_id("workshop_id"))
         .or_else(|| safe_id("review_id"))
+        .or_else(|| safe_id("conflict_id").filter(|id| crate::valid_conflict_id(id)))
         .or_else(|| safe_id("session_id"))
         .or_else(|| safe_id("object_id"));
     (event_id, object_id)
@@ -2682,11 +2687,49 @@ mod tests {
     }
 
     #[test]
+    fn replay_paths_and_receipts_preserve_only_checked_conflict_ids() {
+        assert!(is_replay_safe_write_path("/v1/sessions/S-1/conflicts"));
+        assert!(is_replay_safe_write_path(
+            "/v1/sessions/S-1/conflicts/CF-1/resolve"
+        ));
+        assert_eq!(
+            extract_safe_receipt_ids(r#"{"ok":true,"conflict_id":"CF-1","seq":7}"#),
+            (None, Some("CF-1".to_string()))
+        );
+        for id in [
+            "C-1",
+            "CF-",
+            "CF--1",
+            "CF-a",
+            "CF-1/extra",
+            "CF-1%2F",
+            "../CF-1",
+            "CF-1\n",
+        ] {
+            assert!(!is_replay_safe_write_path(&format!(
+                "/v1/sessions/S-1/conflicts/{id}/resolve"
+            )));
+            let body = serde_json::json!({ "conflict_id": id }).to_string();
+            assert_eq!(extract_safe_receipt_ids(&body), (None, None));
+        }
+        assert!(!is_replay_safe_write_path(
+            "/v1/sessions/S-1/conflicts//CF-1/resolve"
+        ));
+    }
+
+    #[test]
     fn allowlist_permits_session_writes_and_blocks_one_time_exchanges() {
         assert!(is_replay_safe_write_path("/v1/sessions"));
         assert!(is_replay_safe_write_path("/v1/sessions/S-1/promote"));
         assert!(is_replay_safe_write_path("/v1/sessions/S-1/workshop"));
         assert!(is_replay_safe_write_path("/v1/sessions/S-1/gaps/close"));
+        assert!(is_replay_safe_write_path("/v1/sessions/S-1/citations"));
+        assert!(is_replay_safe_write_path(
+            "/v1/sessions/S-1/citations/correct"
+        ));
+        assert!(!is_replay_safe_write_path(
+            "/v1/sessions/S-1/citations/edit"
+        ));
         assert!(is_replay_safe_write_path(
             "/v1/sessions/S-1/hypotheses/H-1/kill"
         ));

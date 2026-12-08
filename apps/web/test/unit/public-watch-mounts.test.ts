@@ -29,6 +29,8 @@ const pages = [
         result.watch,
         claims,
         research.state === "ok" ? research.watch : undefined,
+        citations.state === "ok" ? citations.watch : undefined,
+        commentary.state === "ok" ? commentary.watch : undefined,
       )`,
   ],
   [

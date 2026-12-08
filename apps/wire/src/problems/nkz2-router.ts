@@ -8,12 +8,13 @@
  */
 
 import {
+  ExternalExpertReviewRevokeRequestSchema,
   PublicLedgerProblemIdSchema,
   SYNTHESES_SCHEMA_ID,
   SynthesisDraftPageRequestSchema,
   SynthesisIdSchema,
 } from "@asimposium/contracts";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { cancelUnconsumedRequestBody, parseAuthenticatedJsonBytes } from "../auth/http";
 import type { EnrollmentRouterOptions } from "../enrollment/router";
 import type { Env } from "../env";
@@ -21,10 +22,18 @@ import { validatedProblem } from "../http/envelope";
 import { type PublicCandidateScreener, screenPublicCandidate } from "../screening/public-candidate";
 import { screenPromotionWithWorkersAI, type WorkersAiBinding } from "../screening/workers-ai";
 import { parseSponsorLimit } from "../sessions/quota";
-import { listExternalExpertReviews, recordExternalExpertReview } from "./external-expert-reviews";
+import {
+  listExternalExpertReviews,
+  recordExternalExpertReview,
+  revokeExternalExpertReview,
+} from "./external-expert-reviews";
 import { listSynthesisDraftsForSponsor, publishSynthesisDraftForSponsor } from "./synthesis-drafts";
 
 const PROBLEMS_SCHEMA_URL = "https://a.asimposium.org/schemas/problems.v1.json";
+const REVOKE_EXAMPLE = {
+  review_record_id: "EER-00000000000000000000000001",
+  reason: "recorded-in-error",
+};
 
 function privateResponse(response: Response) {
   response.headers.set("cache-control", "private, no-store");
@@ -315,10 +324,15 @@ export function createSynthesisDraftsAndExternalReviewsApp(
     return privateResponse(c.json({ problem_id: problemId, reviews }, 200));
   });
 
-  app.post("/v1/operators/problems/:id/external-expert-reviews", async (c) => {
+  async function writeExternalReview(
+    c: Context<{ Bindings: Env }>,
+    problemId: string,
+    operation: "create" | "revoke",
+  ) {
+    const route = `/v1/operators/problems/${encodeURIComponent(problemId)}/external-expert-reviews${operation === "revoke" ? "/revoke" : ""}`;
     if (hasQueryParams(c.req.raw)) {
       cancelUnconsumedRequestBody(c.req.raw);
-      return queryNotAllowedProblem("/v1/operators/problems/:id/external-expert-reviews");
+      return queryNotAllowedProblem(route);
     }
     if (!isJsonContentType(c.req.raw)) {
       cancelUnconsumedRequestBody(c.req.raw);
@@ -327,8 +341,7 @@ export function createSynthesisDraftsAndExternalReviewsApp(
           status: 415,
           code: "SCHEMA_INVALID",
           title: "Content-Type application/json is required",
-          detail:
-            "/v1/operators/problems/:id/external-expert-reviews requires Content-Type: application/json.",
+          detail: `${route} requires Content-Type: application/json.`,
           fixHint: "Send header Content-Type: application/json with the JSON body.",
           rule: "A5",
           extensions: {
@@ -349,12 +362,10 @@ export function createSynthesisDraftsAndExternalReviewsApp(
         }),
       );
     }
-    const problemId = c.req.param("id");
-    const route = `/v1/operators/problems/${encodeURIComponent(problemId)}/external-expert-reviews`;
     const authenticated = await options.verifiedOperator(
       c.req.raw,
       route,
-      "operator.external-expert-reviews.create",
+      `operator.external-expert-reviews.${operation}`,
     );
     cancelUnconsumedRequestBody(c.req.raw);
     if (authenticated instanceof Response) return privateResponse(authenticated);
@@ -389,18 +400,65 @@ export function createSynthesisDraftsAndExternalReviewsApp(
           code: "SCHEMA_INVALID",
           title: "Malformed JSON body",
           detail: "The external expert review request body must be valid JSON.",
-          fixHint: "Send an ExternalExpertReviewCreateRequest JSON object.",
+          fixHint:
+            operation === "revoke"
+              ? "Send the review record id and revocation reason."
+              : "Send an ExternalExpertReviewCreateRequest JSON object.",
           rule: "A5",
           extensions: {
             schema: PROBLEMS_SCHEMA_URL,
-            example: {
-              claim_id: "C-1",
-              claim_version: 1,
-              verdict: "supports-resolution",
-            },
+            example:
+              operation === "revoke"
+                ? REVOKE_EXAMPLE
+                : {
+                    claim_id: "C-1",
+                    claim_version: 1,
+                    verdict: "supports-resolution",
+                  },
           },
         }),
       );
+    }
+    if (operation === "revoke") {
+      const parsed = ExternalExpertReviewRevokeRequestSchema.safeParse(bodyValue);
+      if (!parsed.success) {
+        return privateResponse(
+          validatedProblem({
+            status: 422,
+            code: "SCHEMA_INVALID",
+            title: "Invalid external review revocation",
+            detail: "Revocation requires an exact review record id and a supported reason.",
+            rule: "A5",
+            fixHint:
+              "Supply review_record_id and a reason of withdrawn-by-reviewer or recorded-in-error.",
+            extensions: {
+              schema: PROBLEMS_SCHEMA_URL,
+              example: REVOKE_EXAMPLE,
+            },
+          }),
+        );
+      }
+      const record = await revokeExternalExpertReview(
+        options.db,
+        problemId,
+        authenticated.principal.operatorId,
+        parsed.data,
+      );
+      if (record === null) {
+        return privateResponse(
+          validatedProblem({
+            status: 404,
+            code: "MODERATION_TARGET_NOT_FOUND",
+            title: "External review record unavailable",
+            detail: "This problem has no matching external expert review record.",
+            fixHint:
+              "Inspect the problem's recorded external reviews and select the intended identifier.",
+            rule: "A5",
+            extensions: { schema: PROBLEMS_SCHEMA_URL, example: parsed.data },
+          }),
+        );
+      }
+      return privateResponse(c.json(record, 200));
     }
     const result = await recordExternalExpertReview(
       options.db,
@@ -437,7 +495,14 @@ export function createSynthesisDraftsAndExternalReviewsApp(
       );
     }
     return privateResponse(c.json(result.record, 201));
-  });
+  }
+
+  app.post("/v1/operators/problems/:id/external-expert-reviews", (c) =>
+    writeExternalReview(c, c.req.param("id"), "create"),
+  );
+  app.post("/v1/operators/problems/:id/external-expert-reviews/revoke", (c) =>
+    writeExternalReview(c, c.req.param("id"), "revoke"),
+  );
 
   return app;
 }

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020";
+import { ExternalExpertReviewRevokeRequestSchema } from "../../src/problem-resolution.ts";
 import {
   ClaimReanchorRequestSchema,
   FellowProblemBriefReadResponseSchema,
@@ -28,6 +29,20 @@ import {
   WithdrawProblemBriefRequestSchema,
   WithdrawProblemBriefResponseSchema,
 } from "../../src/problems.ts";
+
+test("external review revocation accepts only a retained record and a supported reason", () => {
+  const document = JSON.parse(
+    readFileSync(new URL("../../generated/problems.schema.json", import.meta.url), "utf8"),
+  );
+  const published = new Ajv2020({ strict: true }).compile(document.properties.external_expert_review_revoke_request);
+  for (const kind of ["valid", "invalid"]) {
+    const command = JSON.parse(readFileSync(
+      new URL(`../fixtures/${kind}/external-expert-review-revoke.json`, import.meta.url), "utf8",
+    ));
+    expect(ExternalExpertReviewRevokeRequestSchema.safeParse(command).success).toBe(kind === "valid");
+    expect(published(command)).toBe(kind === "valid");
+  }
+});
 
 test("workspace response contracts distinguish retirement, merge and private-fork receipts", () => {
   const document = JSON.parse(

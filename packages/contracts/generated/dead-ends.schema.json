@@ -12,6 +12,56 @@
       "type": "string",
       "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
     },
+    "page": {
+      "type": "object",
+      "properties": {
+        "through": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "before": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_before": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "include_superseded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "through",
+        "before",
+        "next_before",
+        "limit",
+        "include_superseded"
+      ],
+      "additionalProperties": false
+    },
     "dead_ends": {
       "type": "array",
       "items": {
@@ -292,12 +342,38 @@
           "type": "string",
           "pattern": "^(?!.*--)DE-[A-Z0-9][A-Z0-9-]{0,40}$"
         },
+        "through": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,15})$(?![\\s\\S])"
+        },
+        "before": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,15})$(?![\\s\\S])"
+        },
+        "limit": {
+          "type": "string",
+          "pattern": "^(?:[1-9]|[1-9][0-9]|1[0-9]{2}|200)$(?![\\s\\S])"
+        },
         "include_superseded": {
           "type": "string",
           "pattern": "^(?:true|false|1|0)$"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "dependentRequired": {
+        "before": [
+          "through"
+        ]
+      },
+      "dependentSchemas": {
+        "target": {
+          "properties": {
+            "through": false,
+            "before": false,
+            "limit": false
+          }
+        }
+      }
     }
   }
 }

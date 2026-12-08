@@ -75,6 +75,20 @@ const eventJson = (alias: string) => `json_object(
  * excluded terminal envelope is a verified settlement. Public history remains
  * unfiltered, and context selection never filters current leases. */
 export function proofGapsSql(unowned: boolean, claimScoped = false, nominalOpen = false): string {
+  // Move discovery only needs work against a current claim version. Decide
+  // which filings to examine before the page limit, using only readable
+  // filing fields and canonical revision envelopes at the captured cursor.
+  // Retain unreadable/malformed nominations for normal omission handling.
+  const targetFilter = claimScoped
+    ? `EXISTS (SELECT 1 FROM claim_scope scoped_claim
+          WHERE scoped_claim.claim_id = json_extract(g.candidate_json, '$.target_claim_id')
+            AND scoped_claim.version = json_extract(g.candidate_json, '$.target_version'))`
+    : `NOT EXISTS (SELECT 1 FROM events revision
+          WHERE revision.problem_id = g.problem_id AND revision.object_kind = 'claim'
+            AND revision.object_id = json_extract(g.candidate_json, '$.target_claim_id')
+            AND revision.type = 'claim.revised' AND revision.seq <= g.candidate_cursor
+            AND revision.object_version > json_extract(g.candidate_json, '$.target_version'))`;
+  const filterTargets = claimScoped || unowned;
   return `WITH cut AS (
     SELECT id, ? AS cursor FROM problems WHERE id = ? AND public_seq >= ? AND status <> 'private-draft'
       AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}
@@ -82,8 +96,8 @@ export function proofGapsSql(unowned: boolean, claimScoped = false, nominalOpen 
   ), ${claimScoped ? `claim_scope AS MATERIALIZED (${DEPENDENCY_CLOSURE_SQL}),` : ""}
   nominees AS (
     SELECT g.*${
-      claimScoped
-        ? `, CASE WHEN scoped_content.redacted_at IS NULL
+      filterTargets
+        ? `, cut.cursor AS candidate_cursor, CASE WHEN scoped_content.redacted_at IS NULL
         AND length(CAST(scoped_content.payload_json AS BLOB)) <= ${MAX_CONTENT_BYTES}
         AND NOT ${eventContentHiddenSql("g")}
         THEN scoped_content.payload_json END AS candidate_json`
@@ -91,7 +105,7 @@ export function proofGapsSql(unowned: boolean, claimScoped = false, nominalOpen 
     }
     FROM cut JOIN events g ON g.problem_id = cut.id
     ${
-      claimScoped
+      filterTargets
         ? `LEFT JOIN event_content scoped_content ON scoped_content.event_id = g.id
         AND scoped_content.payload_sha256 = g.payload_sha256`
         : ""
@@ -123,16 +137,14 @@ export function proofGapsSql(unowned: boolean, claimScoped = false, nominalOpen 
     SELECT g.*, ROW_NUMBER() OVER (ORDER BY g.seq, g.id) AS admission_ordinal
     FROM nominees g
     ${
-      claimScoped
+      filterTargets
         ? `WHERE CASE
         WHEN g.candidate_json IS NULL THEN 1
         WHEN json_valid(g.candidate_json) = 0 THEN 1
         WHEN json_type(g.candidate_json) <> 'object' THEN 1
         WHEN json_type(g.candidate_json, '$.target_claim_id') IS NOT 'text'
           OR json_type(g.candidate_json, '$.target_version') IS NOT 'integer' THEN 1
-        ELSE EXISTS (SELECT 1 FROM claim_scope scoped_claim
-          WHERE scoped_claim.claim_id = json_extract(g.candidate_json, '$.target_claim_id')
-            AND scoped_claim.version = json_extract(g.candidate_json, '$.target_version')) END`
+        ELSE ${targetFilter} END`
         : ""
     }
     ORDER BY g.seq, g.id LIMIT 9

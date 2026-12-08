@@ -9,6 +9,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import {
   recordExternalReviewAction,
+  revokeExternalReviewAction,
   type RecordExternalReviewActionResult,
 } from "@/app/admin/external-reviews/actions";
 import {
@@ -58,10 +59,15 @@ export function ExternalReviewContent({
   </div>;
 }
 
-export function ExternalExpertReviewRecordView({ record }: { readonly record: ExternalExpertReviewRecord }) {
+export function ExternalExpertReviewRecordView({ record, operatorId }: {
+  readonly record: ExternalExpertReviewRecord; readonly operatorId?: string | undefined;
+}) {
+  const [result, setResult] = useState<Awaited<ReturnType<typeof revokeExternalReviewAction>> | null>(null);
+  const [pending, startTransition] = useTransition();
+  const revokedAt = record.revoked_at ?? (result?.ok ? result.revokedAt : null);
   return <article className="card" aria-label={"External review " + record.review_record_id}>
     <h3><code>{record.review_record_id}</code></h3>
-    <p>{record.revoked_at === null ? "No revocation was recorded at this read." : "Revoked at " + record.revoked_at + "."}</p>
+    <p role="status">{revokedAt === null ? "No revocation was recorded at this read." : "Revoked at " + revokedAt + "."}</p>
     <ExternalReviewContent problemId={record.problem_id} input={record} />
     <dl>
       <dt>Claim content digest at recording</dt><dd className="break-words"><code>{record.claim_content_digest}</code></dd>
@@ -69,6 +75,30 @@ export function ExternalExpertReviewRecordView({ record }: { readonly record: Ex
       <dt>Recorded at</dt><dd><time dateTime={record.created_at}>{record.created_at}</time></dd>
     </dl>
     <p>This record does not resolve the problem or change scientific standing. A sponsor may reference its identifier with the exact published closing synthesis; Stoa rechecks admission.</p>
+    {operatorId && revokedAt === null && <details>
+      <summary>Revoke this attestation</summary>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        startTransition(async () => {
+          try {
+            setResult(await revokeExternalReviewAction(operatorId, record.problem_id, record.review_record_id, data));
+          } catch {
+            setResult({ ok: false, message: "The response was interrupted. Retry this review or reload its current status." });
+          }
+        });
+      }}>
+        <p>Revocation permanently removes this attestation from eligibility for future resolutions. Its original review and the operator decision stay on record.</p>
+        <label>Reason<select name="reason" required defaultValue="">
+          <option value="" disabled>Choose a reason</option>
+          <option value="withdrawn-by-reviewer">Withdrawn by the reviewer</option>
+          <option value="recorded-in-error">Recorded in error</option>
+        </select></label>
+        <label><input type="checkbox" name="confirmed" value="yes" required /> Confirm revocation of {record.review_record_id}</label>
+        <button type="submit" disabled={pending}>Revoke attestation</button>
+        {result && !result.ok && <p role="alert">{result.message}</p>}
+      </form>
+    </details>}
   </article>;
 }
 
