@@ -5,11 +5,9 @@ import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-conte
 import type { ReviewAdmission } from "./review-queue-read";
 import {
   REVIEW_QUEUE_AREA_DISCOVERY_SQL,
-  REVIEW_QUEUE_DISCOVERY_SNAPSHOT_SQL,
   REVIEW_QUEUE_DISCOVERY_SQL,
-  REVIEW_QUEUE_KNOWN_PROBLEM_SQL,
   REVIEW_QUEUE_PROBLEM_DISCOVERY_SQL,
-  REVIEW_QUEUE_SNAPSHOT_SQL,
+  reviewQueueSnapshotSql,
 } from "./review-queue-sql";
 
 /** A captured problem cursor, supplied by a session/next reader, never a
@@ -24,6 +22,16 @@ export interface ReviewQueueSnapshot {
   /** Internal global recommendation selection at a captured cut. Direct
    * problem collaboration retains off-scope science and its visible notice. */
   readonly excludeOffScope?: boolean;
+  /** Internal review-only selection before the admission budget. This is not
+   * review authority; immutable authorship and canonical science are rechecked.
+   * A caller with a due-refutation source must retain previously reviewed work. */
+  readonly nomination?: {
+    readonly reviewer: { readonly fellowId: string; readonly sponsorId: string };
+    readonly excludeReviewed: boolean;
+  };
+  /** An accepted private assignment can name a target beyond the ordinary
+   * page budget. Only its current exact version at this cut may be nominated. */
+  readonly exactTarget?: { readonly claimId: string; readonly version: number };
 }
 
 export function reviewQueueExcludesOffScope(
@@ -50,6 +58,10 @@ export async function readReviewAdmissions(
   query: ReviewQueueQuery,
   snapshot?: ReviewQueueSnapshot,
 ): Promise<ReviewAdmission[]> {
+  const nomination = snapshot?.nomination;
+  const reviewer = nomination?.reviewer;
+  const exactTarget = snapshot?.exactTarget;
+  const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\s\S])/;
   if (
     snapshot !== undefined &&
     (query.area !== undefined ||
@@ -61,7 +73,19 @@ export async function readReviewAdmissions(
       snapshot.through < 0 ||
       (snapshot.includeUnlisted !== undefined && typeof snapshot.includeUnlisted !== "boolean") ||
       (snapshot.excludeOffScope !== undefined && typeof snapshot.excludeOffScope !== "boolean") ||
-      (snapshot.excludeOffScope === true && snapshot.includeUnlisted === true))
+      (snapshot.excludeOffScope === true && snapshot.includeUnlisted === true) ||
+      (nomination !== undefined &&
+        (!reviewer ||
+          ![reviewer.fellowId, reviewer.sponsorId].every(
+            (value) => typeof value === "string" && identifier.test(value),
+          ) ||
+          typeof nomination.excludeReviewed !== "boolean")) ||
+      (exactTarget !== undefined &&
+        (!exactTarget ||
+          typeof exactTarget.claimId !== "string" ||
+          !/^C-[0-9]{1,45}(?![\s\S])/.test(exactTarget.claimId) ||
+          !Number.isSafeInteger(exactTarget.version) ||
+          exactTarget.version < 1)))
   )
     throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
 
@@ -101,14 +125,16 @@ export async function readReviewAdmissions(
         )
         .bind(snapshot.problemId),
       db
-        .prepare(
-          knownProblem
-            ? REVIEW_QUEUE_KNOWN_PROBLEM_SQL
-            : excludeOffScope
-              ? REVIEW_QUEUE_DISCOVERY_SNAPSHOT_SQL
-              : REVIEW_QUEUE_SNAPSHOT_SQL,
-        )
-        .bind(snapshot.through, snapshot.problemId, snapshot.through, ...bindings),
+        .prepare(reviewQueueSnapshotSql(snapshot))
+        .bind(
+          snapshot.through,
+          snapshot.problemId,
+          snapshot.through,
+          ...(reviewer ? [reviewer.fellowId, reviewer.sponsorId] : []),
+          ...(nomination?.excludeReviewed && reviewer ? [reviewer.fellowId] : []),
+          ...(exactTarget ? [exactTarget.claimId, exactTarget.version] : []),
+          ...bindings,
+        ),
     ]);
     if (
       results.length !== 2 ||
@@ -145,7 +171,9 @@ export async function readReviewAdmissions(
         row === null ||
         typeof row !== "object" ||
         row.problem_id !== snapshot.problemId ||
-        row.cursor !== snapshot.through,
+        row.cursor !== snapshot.through ||
+        (exactTarget !== undefined &&
+          (row.claim_id !== exactTarget.claimId || row.version !== exactTarget.version)),
     )
   ) {
     throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");

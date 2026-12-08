@@ -826,9 +826,15 @@ export const WorkshopReviseRequestSchema = z
       .optional(),
     relates_to: z.array(z.string().min(1).max(64)).max(16).optional(),
     force_note: z.literal(true).optional(),
-    publication: WorkshopPublicationDraftSchema.optional(),
-    revision: ClaimRevisionSchema.optional(),
-    ledger_intent: LedgerIntentSchema.optional(),
+    publication: WorkshopPublicationDraftSchema.nullable()
+      .optional()
+      .describe("Omit to retain the saved publication; null clears it in this revision."),
+    revision: ClaimRevisionSchema.nullable()
+      .optional()
+      .describe("Omit to retain the saved claim replacement; null clears it in this revision."),
+    ledger_intent: LedgerIntentSchema.nullable()
+      .optional()
+      .describe("Omit to retain the saved ledger intent; null clears it in this revision."),
     action: WorkshopReviseActionSchema.optional(),
   })
   .strict();

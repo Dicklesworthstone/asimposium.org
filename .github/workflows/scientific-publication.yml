@@ -311,15 +311,15 @@ jobs:
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/statement-review-queue.test.ts apps/wire/test/unit/review-queue.test.ts apps/wire/test/unit/review-queue-discovery.test.ts
           node apps/wire/test/integration/statement-review-real-bindings.mjs
-      - name: Review receipt visibility and atomic backlog regressions
+      - name: Workshop recovery, review receipt visibility, and atomic backlog regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: bun test /dev/null --timeout=120000 --test-name-pattern 'W4.6|W5.3|review feedback|sponsor.*promot' apps/wire/test/unit/session-routes.test.ts
+        run: bun test /dev/null --timeout=120000 --test-name-pattern 'W4.6|W5.3|review feedback|sponsor.*promot|workshop scientific payload recovery' apps/wire/test/unit/session-routes.test.ts
       - name: Private claim and statement review invitations
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         env:
           CLOUDFLARE_CF_FETCH_ENABLED: "false"
         run: |
-          bun test /dev/null --timeout=120000 apps/wire/test/unit/*review-request*.test.ts apps/wire/test/unit/review-matching-*.test.ts apps/wire/test/unit/review-invitation-pack.test.ts apps/wire/test/unit/review-queue-pack.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/*review-request*.test.ts apps/wire/test/unit/review-matching-*.test.ts apps/wire/test/unit/review-invitation-pack.test.ts apps/wire/test/unit/review-queue-pack.test.ts apps/wire/test/unit/review-pack-autoselection.test.ts apps/wire/test/unit/review-queue-read.test.ts
           node apps/wire/test/integration/matchmaking-real-bindings.mjs
       - name: Sponsor invitation context and exact Fellow review steering
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}

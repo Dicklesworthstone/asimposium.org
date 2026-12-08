@@ -80,6 +80,29 @@ test("untargeted review selects the queue's exact server action and never return
   assert.equal(response!.headers.get("cache-control"), "private, no-store");
 });
 
+for (const reason of ["review_assignment_unavailable", "review_invitations_unavailable"]) {
+  test(`automatic review preserves ${reason} instead of opening unrelated work`, async () => {
+    const f = fixture(queue({ omitted: [{ reason, detail: "Retry assigned work." }] }));
+    await assert.rejects(
+      selectIsolatedReviewPack(original(), session, f.dependencies),
+      refused("unavailable"),
+    );
+    assert.equal(f.calls.length, 1);
+  });
+}
+
+test("verified ineligible assignments still permit ordinary review navigation", async () => {
+  const f = fixture(
+    queue({ omitted: [{ reason: "not_review_ready", detail: "Assigned claim was withdrawn." }] }),
+  );
+  const response = await selectIsolatedReviewPack(original(), session, f.dependencies);
+  assert.equal(f.calls.length, 2);
+  assert.ok(f.calls[1]);
+  assert.ok(response);
+  assert.equal(new URL(f.calls[1].url).searchParams.get("target"), "C-7@2");
+  assert.equal(await response.text(), "EXACT-PUBLIC-REVIEW");
+});
+
 test("original budget and cursor survive; queue action cannot increase the budget", async () => {
   const f = fixture();
   await selectIsolatedReviewPack(

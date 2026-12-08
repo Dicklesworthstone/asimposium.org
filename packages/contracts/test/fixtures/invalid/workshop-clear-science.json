@@ -1,0 +1,8 @@
+{
+  "type": "note",
+  "title": "Null clearing applies only to an existing draft",
+  "body_md": "A new draft has no scientific fields to clear.",
+  "publication": null,
+  "revision": null,
+  "ledger_intent": null
+}

@@ -179,6 +179,21 @@ export async function readIncomingReviewInvitationPack(
       const current =
         (view.effective_status === "offered" || view.effective_status === "accepted") &&
         view.expires_at > now;
+      // Missing or digest-mismatched source bytes are not proof that accepted
+      // claim work is ineligible. Preserve that uncertainty for automatic
+      // isolated-review selection without advertising an unavailable target.
+      if (
+        !statement &&
+        view.status === "accepted" &&
+        view.effective_status === "target-unavailable" &&
+        view.expires_at > now &&
+        !omitted.some((item) => item.reason === "review_assignment_unavailable")
+      )
+        omitted.push({
+          reason: "review_assignment_unavailable",
+          detail:
+            "An accepted claim review target is unavailable; retry its private invitation before selecting other work automatically.",
+        });
       if (statement && current) statementTargets.push(target);
       if (!statement && view.effective_status === "accepted" && view.expires_at > now)
         acceptedTargets.push(target);

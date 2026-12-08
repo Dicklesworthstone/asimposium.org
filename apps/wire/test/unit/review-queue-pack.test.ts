@@ -6,7 +6,10 @@ import { readFileSync } from "node:fs";
 import type { MoveTemplate } from "@asimposium/contracts";
 import type { ReviewQueueResponse } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
-import { readReviewAdmissions } from "../../src/discovery/review-queue-admissions";
+import {
+  type ReviewQueueSnapshot,
+  readReviewAdmissions,
+} from "../../src/discovery/review-queue-admissions";
 import { type ReviewQueueScience, readReviewQueue } from "../../src/discovery/review-queue-read";
 import { loadLedgerMoves } from "../../src/mega-commands/ledger-moves";
 import type { LedgerPackSection } from "../../src/sessions/ledger-pack";
@@ -248,6 +251,113 @@ test("personal review navigation resumes eligible accepted work without changing
     const revised = await f.read(4, { invitations });
     assert.ok(revised.targets.includes("C-2@2"));
     assert.equal(revised.acceptedTarget, undefined);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("accepted work beyond the recommendation window resumes without changing queue ranking", async () => {
+  const f = fixture();
+  try {
+    for (let seq = 1; seq <= 17; seq += 1) f.claim(seq);
+    const pack = await f.read(17, {
+      invitations: async () => ({ ...invitation(), acceptedTargets: ["C-17@1"] }),
+    });
+    assert.deepEqual(
+      pack.targets,
+      Array.from({ length: 16 }, (_, index) => `C-${index + 1}@1`),
+    );
+    assert.equal(pack.acceptedTarget, "C-17@1");
+  } finally {
+    f.sql.close();
+  }
+});
+
+for (const boundary of [
+  "author",
+  "same-sponsor",
+  "reviewed",
+  "hidden",
+  "corrupt",
+  "withdrawn",
+  "source-mismatch",
+  "revised",
+  "future",
+] as const) {
+  test(`accepted work beyond the recommendation window still respects ${boundary}`, async () => {
+    const f = fixture();
+    try {
+      for (let seq = 1; seq <= 16; seq += 1) f.claim(seq);
+      const assigned = f.claim(17, "C-17", {
+        ...(boundary === "author" ? { author: viewer.fellowId } : {}),
+        ...(boundary === "same-sponsor" ? { sponsor: viewer.sponsorId } : {}),
+      });
+      if (boundary === "reviewed") {
+        const review = f.review(18, "C-17", 1);
+        f.sql.prepare("UPDATE event_content SET redacted_at='now' WHERE event_id=?").run(review);
+      }
+      if (boundary === "hidden")
+        f.sql.exec("INSERT INTO content_controls VALUES('P-DEMO','C-17@1','hidden',1)");
+      if (boundary === "corrupt")
+        f.sql
+          .prepare("UPDATE event_content SET payload_json='{}' WHERE event_id=?")
+          .run(assigned.event_id);
+      if (boundary === "revised") f.claim(18, "C-17", { version: 2 });
+      const pack = await f.read(boundary === "future" ? 16 : f.cursor(), {
+        invitations: async () => ({ ...invitation(), acceptedTargets: ["C-17@1"] }),
+        loadQueue: (db, query, snapshot) =>
+          readReviewQueue(
+            db,
+            query,
+            {
+              ...science,
+              prepare(database, problem, cursor, limit, target, budget) {
+                if (boundary === "source-mismatch" && target.claimId === "C-17")
+                  return database
+                    .prepare(
+                      "SELECT ? AS target_version, 0 AS scientific_budget_exceeded, 1 AS source_projection_mismatch",
+                    )
+                    .bind(target.version);
+                return science.prepare(database, problem, cursor, limit, target, budget);
+              },
+              async fold(rows, at) {
+                const fold = await science.fold(rows, at);
+                return boundary === "withdrawn" && at.claim === "C-17"
+                  ? { ...fold, disposition: "withdrawn" }
+                  : fold;
+              },
+            },
+            snapshot,
+          ),
+      });
+      assert.equal(pack.acceptedTarget, undefined);
+      assert.equal(pack.targets[0], "C-1@1");
+      assert.equal(JSON.stringify(pack).includes("Statement C-17"), false);
+      assert.equal(
+        pack.omitted.some((item) => item.reason === "review_assignment_unavailable"),
+        ["hidden", "corrupt", "source-mismatch"].includes(boundary),
+      );
+    } finally {
+      f.sql.close();
+    }
+  });
+}
+
+test("failed assignment verification preserves private invitations and ordinary recommendations", async () => {
+  const f = fixture();
+  try {
+    for (let seq = 1; seq <= 17; seq += 1) f.claim(seq);
+    const pack = await f.read(17, {
+      invitations: async () => ({ ...invitation(), acceptedTargets: ["C-17@1"] }),
+      loadQueue: (db, query, snapshot) => {
+        if (snapshot?.exactTarget) throw new Error("assigned source unavailable");
+        return f.source.loadQueue(db, query, snapshot);
+      },
+    });
+    assert.equal(pack.acceptedTarget, undefined);
+    assert.equal(pack.targets[0], "C-1@1");
+    assert.ok(pack.candidates.some((item) => item.kind === "review-invitation"));
+    assert.ok(pack.omitted.some((item) => item.reason === "review_assignment_unavailable"));
   } finally {
     f.sql.close();
   }
@@ -583,7 +693,12 @@ test("a filtered first page cannot lose the captured cut on the second page", as
     assert.deepEqual(pack.targets, ["C-9@1", "C-10@1"]);
     assert.equal(calls.length, 2);
     for (const call of calls as { snapshot: object }[])
-      assert.deepEqual(call.snapshot, { problemId: "P-DEMO", through: 10, includeUnlisted: true });
+      assert.deepEqual(call.snapshot, {
+        problemId: "P-DEMO",
+        through: 10,
+        includeUnlisted: true,
+        nomination: { reviewer: viewer, excludeReviewed: true },
+      });
     assert.ok(
       pack.omitted.some(
         (item) => item.reason === "content_unavailable" && item.detail.includes("8"),
@@ -745,6 +860,169 @@ test("deterministic repeated scoped reads return identical complete pack candida
     f.claim(1);
     f.claim(2);
     assert.equal(JSON.stringify(await f.read()), JSON.stringify(await f.read()));
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("sixteen author or sponsor matches cannot starve later independent review work", async () => {
+  const f = fixture();
+  try {
+    for (let n = 1; n <= 16; n++)
+      f.claim(n, `C-${n}`, n % 2 ? { author: viewer.fellowId } : { sponsor: viewer.sponsorId });
+    f.claim(17);
+    // Anonymous discovery retains its ordinary unfiltered admission order.
+    const publicPage = await f.source.loadQueue(f.db, { problem: "P-DEMO" });
+    assert.equal(publicPage.scanned, 8);
+    assert.equal(
+      publicPage.candidates.some((item) => item.claim_id === "C-17"),
+      false,
+    );
+    const before = f.count();
+    const pack = await f.read();
+    assert.deepEqual(pack.targets, ["C-17@1"]);
+    assert.equal(
+      pack.omitted.some((item) => item.reason === "candidate_limit"),
+      false,
+    );
+    // One admission page, one canonical metadata/fold pair, one history query.
+    assert.equal(f.count() - before, 5);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("sixteen prior review attempts cannot starve later unreviewed work after body withdrawal", async () => {
+  const f = fixture();
+  try {
+    for (let n = 1; n <= 17; n++) f.claim(n);
+    for (let n = 1; n <= 16; n++) f.review(17 + n, `C-${n}`, 1);
+    f.sql.exec(
+      "UPDATE event_content SET redacted_at='now' WHERE event_id IN (SELECT id FROM events WHERE object_kind='review')",
+    );
+    const before = f.count();
+    assert.deepEqual((await f.read()).targets, ["C-17@1"]);
+    assert.equal(f.count() - before, 5);
+    // An installed due-followup source must still be able to inspect attempts.
+    const retained = await f.source.loadQueue(
+      f.db,
+      { problem: "P-DEMO" },
+      {
+        problemId: "P-DEMO",
+        through: f.cursor(),
+        nomination: { reviewer: viewer, excludeReviewed: false },
+      },
+    );
+    assert.equal(retained.scanned, 8);
+    assert.equal(
+      retained.candidates.some((item) => item.claim_id === "C-1"),
+      true,
+    );
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("review nomination uses original Fellow and sponsor, not revision attribution", async () => {
+  const f = fixture();
+  try {
+    f.claim(1, "C-1", { author: viewer.fellowId });
+    f.claim(2, "C-1", { version: 2 });
+    f.claim(3, "C-2", { sponsor: viewer.sponsorId });
+    f.claim(4, "C-2", { version: 2 });
+    f.claim(5, "C-3");
+    f.claim(6, "C-3", { version: 2, author: viewer.fellowId, sponsor: viewer.sponsorId });
+    assert.deepEqual((await f.read()).targets, ["C-3@2"]);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("unknown author identity reaches canonical omission without granting review eligibility", async () => {
+  const f = fixture();
+  try {
+    f.claim(1);
+    f.claim(2);
+    f.claim(3);
+    f.sql.exec("UPDATE events SET actor_fellow_id=NULL WHERE object_id='C-1'");
+    f.sql.exec("UPDATE events SET actor_sponsor_id='invalid/sponsor' WHERE object_id='C-2'");
+    const pack = await f.read();
+    assert.deepEqual(pack.targets, ["C-3@1"]);
+    assert.ok(
+      pack.omitted.some(
+        (item) => item.reason === "content_unavailable" && item.detail.includes("2"),
+      ),
+    );
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("internal exact nomination reaches a late current target and preserves historical cuts", async () => {
+  const f = fixture();
+  try {
+    for (let n = 1; n <= 17; n++) f.claim(n);
+    f.claim(18, "C-17", { version: 2 });
+    const read = (through: number, version: number) =>
+      f.source.loadQueue(
+        f.db,
+        { problem: "P-DEMO" },
+        {
+          problemId: "P-DEMO",
+          through,
+          nomination: { reviewer: viewer, excludeReviewed: true },
+          exactTarget: { claimId: "C-17", version },
+        },
+      );
+    assert.deepEqual(
+      (await read(17, 1)).candidates.map((item) => `${item.claim_id}@${item.version}`),
+      ["C-17@1"],
+    );
+    assert.deepEqual((await read(18, 1)).candidates, []);
+    const current = await read(18, 2);
+    assert.deepEqual(
+      current.candidates.map((item) => `${item.claim_id}@${item.version}`),
+      ["C-17@2"],
+    );
+    assert.equal(current.scanned, 1);
+    assert.equal(current.next_after, null);
+    f.sql.exec("UPDATE event_content SET payload_json='{}' WHERE event_id='P-DEMO-claim-18'");
+    const unavailable = await read(18, 2);
+    assert.deepEqual(unavailable.candidates, []);
+    assert.ok(unavailable.omitted.some((item) => item.reason === "content_unavailable"));
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("malformed internal nominations are rejected before any admission query", async () => {
+  const f = fixture();
+  try {
+    for (const selector of [
+      { nomination: null },
+      { nomination: { reviewer: null, excludeReviewed: true } },
+      { nomination: { reviewer: { ...viewer, fellowId: "F-READER\n" }, excludeReviewed: true } },
+      { nomination: { reviewer: { ...viewer, sponsorId: "" }, excludeReviewed: true } },
+      { nomination: { reviewer: viewer, excludeReviewed: "true" } },
+      { exactTarget: null },
+      { exactTarget: { claimId: "C-17@1", version: 1 } },
+      { exactTarget: { claimId: "C-17\n", version: 1 } },
+      { exactTarget: { claimId: `C-${"1".repeat(46)}`, version: 1 } },
+      { exactTarget: { claimId: "C-17", version: 0 } },
+      { exactTarget: { claimId: "C-17", version: 1.5 } },
+      { exactTarget: { claimId: "C-17", version: Number.MAX_SAFE_INTEGER + 1 } },
+    ]) {
+      await assert.rejects(
+        () =>
+          readReviewAdmissions(f.db, { problem: "P-DEMO" }, {
+            problemId: "P-DEMO",
+            through: 1,
+            ...selector,
+          } as unknown as ReviewQueueSnapshot),
+        /SNAPSHOT_INVALID/,
+      );
+    }
+    assert.equal(f.count(), 0);
   } finally {
     f.sql.close();
   }

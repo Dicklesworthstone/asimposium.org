@@ -505,6 +505,45 @@ test("follow-up source needs existing review authority and an explicitly capture
   }
 });
 
+test("review-only admission nomination preserves due followups and broader evidence or friction targets", async () => {
+  const followups = async () => ({ moves: [], degraded: false });
+  for (const [allowed, options, source, expected] of [
+    [{ session_open: true, review: true }, {}, undefined, true],
+    [{ session_open: true, review: true }, {}, followups, true],
+    [{ session_open: true, review: true }, { now: 123 }, followups, false],
+    [{ session_open: true, review: true, evidence: true }, {}, undefined, undefined],
+    [
+      { session_open: true, review: true, workshop_push: true },
+      { readFrictionTargets: true },
+      undefined,
+      undefined,
+    ],
+  ] as const) {
+    let reads = 0;
+    await loadLedgerMoves(
+      historyDb().db,
+      "P-DEMO",
+      viewer,
+      allowed,
+      {
+        templateFor,
+        refutationFollowups: source,
+        loadQueue: async (_db, _query, snapshot) => {
+          reads++;
+          assert.deepEqual(
+            snapshot?.nomination,
+            expected === undefined ? undefined : { reviewer: viewer, excludeReviewed: expected },
+          );
+          return queue([]);
+        },
+      },
+      10,
+      options,
+    );
+    assert.equal(reads, 1);
+  }
+});
+
 test("a due follow-up map only reopens the exact disputed target, preserving permissions and other needs", () => {
   const target = item({ need: "resolve-dispute", disposition: "disputed" });
   const replacement = choose([target])[0];

@@ -112,6 +112,18 @@ export async function selectIsolatedReviewPack(
     )
       throw new ReviewPackSelectionError("unavailable");
 
+    // Unreadable accepted work is not permission to silently switch tasks.
+    // The explicit queue still exposes ordinary recommendations for manual
+    // selection; this automatic entry point must preserve assignment failures.
+    if (
+      queue.omitted.some(
+        (item) =>
+          item.reason === "review_assignment_unavailable" ||
+          item.reason === "review_invitations_unavailable",
+      )
+    )
+      throw new ReviewPackSelectionError("unavailable");
+
     let target: string | undefined;
     for (const action of queue.next_actions) {
       if (action.method !== "GET") continue;

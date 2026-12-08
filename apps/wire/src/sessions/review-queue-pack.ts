@@ -217,14 +217,64 @@ export async function readCanonicalReviewQueuePack(
     const invitations = await canonical.invitations(db, problemId, reviewer.fellowId);
     section.candidates.unshift(...invitations.candidates);
     section.omitted.push(...invitations.omitted);
-    // A private acceptance steers only this recipient's navigation. The
-    // independently computed queue still checks exact version, authorship,
-    // sponsor independence and prior reviews. Neither an offer nor an old
-    // acceptance makes an otherwise ineligible version review-ready.
-    const accepted = invitations.acceptedTargets?.find((target) =>
-      section.targets.includes(target),
-    );
-    if (accepted !== undefined) section.acceptedTarget = accepted;
+    // Acceptance steers only this recipient's navigation, never scientific
+    // ranking. The two current invitation pins may sit beyond the ordinary
+    // admission window; verify them with the same exact-source queue and
+    // reviewer eligibility instead of treating sampling as ineligibility.
+    for (const target of invitations.acceptedTargets?.slice(0, 2) ?? []) {
+      const pin = /^(C-[0-9]{1,45})@([1-9][0-9]*)$/.exec(target);
+      const claimId = pin?.[1];
+      const version = Number(pin?.[2]);
+      if (!pin || !claimId || pin[0] !== target || !Number.isSafeInteger(version)) continue;
+      if (section.targets.includes(target)) {
+        section.acceptedTarget = target;
+        break;
+      }
+      try {
+        const accepted = await loadLedgerMoves(
+          db,
+          problemId,
+          reviewer,
+          { session_open: true, review: true, promote: false },
+          {
+            ...canonical,
+            async loadQueue(database, query, snapshot) {
+              if (snapshot === undefined) throw new Error("REVIEW_QUEUE_PACK_SNAPSHOT_MISSING");
+              const page = await canonical.loadQueue(database, query, {
+                ...snapshot,
+                includeUnlisted: true,
+                exactTarget: { claimId, version },
+              });
+              section.omitted.push(
+                ...page.omitted.map(({ reason, count }) => ({
+                  reason,
+                  detail: `accepted-review: ${count} admissions omitted by the canonical source`,
+                })),
+              );
+              return page;
+            },
+          },
+          cursor,
+        );
+        if (accepted.degraded) throw new Error("REVIEW_ASSIGNMENT_SOURCE_UNAVAILABLE");
+        if (
+          accepted.moves.some(
+            (move) =>
+              move.move === "review" && move.refs[0] === problemId && move.refs[1] === target,
+          )
+        ) {
+          section.acceptedTarget = target;
+          break;
+        }
+      } catch {
+        section.omitted.push({
+          reason: "review_assignment_unavailable",
+          detail:
+            "An accepted review target could not be checked against the canonical queue; retry. Acceptance grants neither review eligibility nor write permission.",
+        });
+        break;
+      }
+    }
     if (invitations.statementTargets?.length)
       section.statementTargets = invitations.statementTargets;
   } catch {

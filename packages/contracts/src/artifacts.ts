@@ -257,16 +257,7 @@ import {
   type WorkshopPushResponse,
   type WorkshopPushType,
 } from "./sessions.ts";
-import {
-  SessionSynthesisDraftIndexSchema,
-  SessionSynthesisDraftQuerySchema,
-  SessionSynthesisDraftResponseSchema,
-  SingleSynthesisResponseSchema,
-  SYNTHESES_SCHEMA_ID,
-  SynthesesListQuerySchema,
-  SynthesesListResponseSchema,
-  SynthesisDraftPublishResponseSchema,
-} from "./syntheses.ts";
+import { generateSynthesesSchema } from "./syntheses.ts";
 import { generateWorkshopDirectorySchema } from "./workshop-directory.ts";
 
 export interface GeneratedArtifact {
@@ -1044,19 +1035,7 @@ export function generatedArtifacts(): readonly GeneratedArtifact[] {
     },
     {
       relativePath: "generated/syntheses.schema.json",
-      content: formatJson({
-        $id: SYNTHESES_SCHEMA_ID,
-        title: "ASImposium public syntheses response",
-        ...z.toJSONSchema(SynthesesListResponseSchema),
-        $defs: {
-          query: z.toJSONSchema(SynthesesListQuerySchema, { io: "input" }),
-          single: z.toJSONSchema(SingleSynthesisResponseSchema),
-          draft_publish_response: z.toJSONSchema(SynthesisDraftPublishResponseSchema),
-          session_draft_query: z.toJSONSchema(SessionSynthesisDraftQuerySchema, { io: "input" }),
-          session_draft_index: z.toJSONSchema(SessionSynthesisDraftIndexSchema),
-          session_draft: z.toJSONSchema(SessionSynthesisDraftResponseSchema),
-        },
-      }),
+      content: generateSynthesesSchema(),
     },
     {
       relativePath: "generated/citations.schema.json",
