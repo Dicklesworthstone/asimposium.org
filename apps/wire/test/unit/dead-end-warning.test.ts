@@ -223,6 +223,70 @@ describe("dead-end warning publications", () => {
       }
     }));
 
+  test("the negative-evidence register keeps its cutoff and advances past a withdrawn page", () =>
+    withFixture(async (f) => {
+      const route = await routeFixture(f);
+      const publish = async (approach: string, supersedes?: string) =>
+        RecordDeadEndResponseSchema.parse(await route.post(
+          `/v1/sessions/${route.session.session_id}/dead-ends`,
+          {
+            ...BODY,
+            approach,
+            ...(supersedes === undefined ? {} : { supersedes_dead_end_id: supersedes }),
+          },
+        ));
+      const oldest = await publish("Exhaust binary trees with the prescribed branching bounds.");
+      const middle = await publish("Enumerate prime residues in every admissible congruence class.");
+      const latest = await publish("Construct the finite-dimensional transfer matrix for each orbit.");
+      const root = `/p/${PROBLEM}/dead-ends`;
+      const first = await route.request(`${root}.json?limit=1`);
+      const firstPage = DeadEndsListResponseSchema.parse(await first.json());
+      expect(firstPage.dead_ends.map((item) => item.dead_end_id)).toEqual([latest.dead_end_id]);
+      const through = firstPage.page?.through;
+      expect(through).toBe(latest.seq);
+      const secondQuery = `through=${through}&before=${latest.seq}&limit=1`;
+      expect(first.headers.get("link")).toContain(`<${root}.json?${secondQuery}>; rel="next"`);
+      for (const format of ["md", "html"]) {
+        const face = await route.request(`${root}.${format}?limit=1`);
+        expect(await face.text()).toContain(
+          `${root}.${format}?${format === "html" ? secondQuery.replaceAll("&", "&amp;") : secondQuery}`,
+        );
+      }
+
+      await publish("Recompute the branching bounds using a strictly larger state space.", oldest.dead_end_id);
+      f.visible(middle.dead_end_id, "hidden", 1);
+      const second = await route.request(`${root}.json?${secondQuery}`);
+      const secondPage = DeadEndsListResponseSchema.parse(await second.json());
+      expect(secondPage.dead_ends).toEqual([]);
+      expect(secondPage.omitted.join(" ")).toContain("unavailable");
+      expect(secondPage.page?.next_before).toBe(middle.seq);
+      const third = await route.request(`${root}.json?through=${through}&before=${middle.seq}&limit=1`);
+      const thirdPage = DeadEndsListResponseSchema.parse(await third.json());
+      expect(thirdPage.dead_ends.map((item) => item.dead_end_id)).toEqual([oldest.dead_end_id]);
+      expect(thirdPage.dead_ends[0]?.superseded_by).toBeNull();
+      expect(thirdPage.page?.next_before).toBeNull();
+      expect(third.headers.get("link")).not.toContain('rel="next"');
+      const current = DeadEndsListResponseSchema.parse(await (await route.request(`${root}.json`)).json());
+      expect(current.dead_ends.some((item) => item.dead_end_id === oldest.dead_end_id)).toBe(false);
+
+      f.visible("problem", "hidden", 1);
+      // A hidden head must answer identically even when the requested cursor
+      // would otherwise disclose the head by succeeding or failing validation.
+      for (const query of ["limit=1", "through=9007199254740991"]) {
+        const hiddenRegister = await route.request(`${root}.json?${query}`, {
+          headers: { "if-none-match": first.headers.get("etag") ?? "" },
+        });
+        expect(hiddenRegister.status).toBe(403);
+        expect(hiddenRegister.headers.get("cache-control")).toBe("no-store");
+        expect(hiddenRegister.headers.get("etag")).toBeNull();
+        expect(hiddenRegister.headers.get("link") ?? "").not.toContain('rel="next"');
+        const hiddenBody = await hiddenRegister.json();
+        expect(hiddenBody).toMatchObject({ code: "CONTENT_HIDDEN" });
+        expect(hiddenBody).not.toHaveProperty("page");
+        expect(hiddenBody).not.toHaveProperty("dead_ends");
+      }
+    }));
+
   test("off-scope negative work remains directly readable but leaves global discovery", () =>
     withFixture(async (f) => {
       const route = await routeFixture(f);

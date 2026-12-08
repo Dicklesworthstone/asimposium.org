@@ -108,24 +108,72 @@ export const DeadEndItemSchema = z
 
 export type DeadEndItem = z.infer<typeof DeadEndItemSchema>;
 
+export const MAX_DEAD_ENDS_PER_PAGE = 200;
+const ledgerSequence = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const sequenceParameter = z
+  .string()
+  .regex(/^(?:0|[1-9][0-9]{0,15})$(?![\s\S])/)
+  .refine((value) => Number.isSafeInteger(Number(value)), "Use a safe ledger sequence.");
+
 /** Query parameters for public dead ends list face: GET /p/:id/dead-ends.* */
 export const DeadEndsListQuerySchema = z
   .object({
     target: DeadEndIdSchema.optional(),
+    through: sequenceParameter.optional(),
+    before: sequenceParameter.optional(),
+    limit: z.string().regex(/^(?:[1-9]|[1-9][0-9]|1[0-9]{2}|200)$(?![\s\S])/).optional(),
     include_superseded: z
       .string()
       .regex(/^(?:true|false|1|0)$/)
       .optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (query) =>
+      query.target === undefined ||
+      (query.through === undefined && query.before === undefined && query.limit === undefined),
+    { message: "Choose either an exact target or a list page." },
+  )
+  .refine(
+    (query) =>
+      query.before === undefined ||
+      (query.through !== undefined && Number(query.before) > 0 && Number(query.before) <= Number(query.through)),
+    { message: "Use a positive before sequence at or below the original through cursor." },
+  )
+  .meta({
+    dependentRequired: { before: ["through"] },
+    dependentSchemas: { target: { properties: { through: false, before: false, limit: false } } },
+  });
 
 export type DeadEndsListQuery = z.infer<typeof DeadEndsListQuerySchema>;
+
+export function deadEndsQueryString(query: DeadEndsListQuery = {}): string {
+  const parameters = new URLSearchParams();
+  if (query.target !== undefined) parameters.set("target", query.target);
+  if (query.include_superseded === "true" || query.include_superseded === "1")
+    parameters.set("include_superseded", "true");
+  if (query.through !== undefined) parameters.set("through", query.through);
+  if (query.before !== undefined) parameters.set("before", query.before);
+  if (query.limit !== undefined) parameters.set("limit", query.limit);
+  return parameters.size === 0 ? "" : `?${parameters}`;
+}
 
 /** Public dead ends list face: GET /p/:id/dead-ends.json. */
 export const DeadEndsListResponseSchema = z
   .object({
     schema: z.literal(DEAD_ENDS_SCHEMA_ID),
     problem_id: DeadEndProblemIdSchema,
+    // Older Workers may still serve their original, unpinned first page.
+    page: z
+      .object({
+        through: ledgerSequence,
+        before: ledgerSequence.positive().nullable(),
+        next_before: ledgerSequence.positive().nullable(),
+        limit: z.number().int().min(1).max(MAX_DEAD_ENDS_PER_PAGE),
+        include_superseded: z.boolean(),
+      })
+      .strict()
+      .optional(),
     dead_ends: z.array(DeadEndItemSchema),
     omitted: z.array(z.string().min(1).max(512)),
   })

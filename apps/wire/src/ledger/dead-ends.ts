@@ -3,6 +3,7 @@ import {
   DeadEndItemSchema,
   type DeadEndRetryWhen,
   DeadEndRetryWhenSchema,
+  MAX_DEAD_ENDS_PER_PAGE,
   type RecordDeadEndRequest,
 } from "@asimposium/contracts";
 import {
@@ -346,10 +347,9 @@ export async function validateDeadEndPreconditions(
   return { normHash, supersededDeadEnd };
 }
 
-export const MAX_DEAD_ENDS_PER_PAGE = 200;
-
 export interface ProblemDeadEndsResult {
   readonly items: DeadEndItem[];
+  readonly nextBefore?: number;
   readonly truncated: boolean;
   readonly contentUnavailable: boolean;
   /** True only when an unredacted, non-hidden event_content row failed digest/schema checks. */
@@ -430,6 +430,8 @@ export interface LoadProblemDeadEndsOptions {
   target?: string;
   /** Captured problem-local public cursor; withdrawal still applies today. */
   through?: number;
+  /** Exclusive upper bound in the same problem-local sequence. */
+  before?: number;
 }
 
 export async function loadProblemDeadEnds(
@@ -442,6 +444,7 @@ export async function loadProblemDeadEnds(
     typeof options === "object" ? options?.includeSuperseded === true : false;
   const through = typeof options === "object" ? (options?.through ?? null) : null;
   const target = typeof options === "object" ? (options?.target ?? null) : null;
+  const before = typeof options === "object" ? (options.before ?? null) : null;
   if (through !== null && (!Number.isSafeInteger(through) || through < 0)) {
     throw new RangeError("Dead-end cursor must be a nonnegative safe integer");
   }
@@ -487,6 +490,7 @@ export async function loadProblemDeadEnds(
          AND (? IS NULL OR d.dead_end_id = ?)
          AND (? = 1 OR replacement.id IS NULL)
          AND e.seq <= MIN(p.public_seq, COALESCE(?, p.public_seq))
+         AND (? IS NULL OR e.seq < ?)
        ORDER BY e.seq DESC, d.dead_end_id DESC
        LIMIT ?`,
     )
@@ -497,6 +501,8 @@ export async function loadProblemDeadEnds(
       target,
       includeSuperseded || target !== null ? 1 : 0,
       through,
+      before,
+      before,
       queryLimit,
     )
     .all<PublicDeadEndRow>();
@@ -521,9 +527,15 @@ export async function loadProblemDeadEnds(
     }
   }
 
-  return corruptSource
-    ? { items, truncated, contentUnavailable, corruptSource: true }
-    : { items, truncated, contentUnavailable };
+  return {
+    items,
+    truncated,
+    contentUnavailable,
+    // A fully withdrawn page can still precede older readable work. Advance
+    // over the examined ledger positions, even when none could be decoded.
+    ...(truncated ? { nextBefore: slicedResults[boundedLimit - 1]!.seq } : {}),
+    ...(corruptSource ? { corruptSource: true } : {}),
+  };
 }
 
 /**
@@ -535,6 +547,7 @@ export function renderDeadEndsMarkdown(
   problemId: string,
   items: DeadEndItem[],
   omitted: readonly string[] = [],
+  next: string | null = null,
 ): string {
   const lines: string[] = [
     `# Negative Evidence Ledger — ${problemId}`,
@@ -607,6 +620,7 @@ export function renderDeadEndsMarkdown(
     lines.push("");
   }
 
+  if (next) lines.push(`[Older dead ends](${next})`, "");
   return lines.join("\n");
 }
 
@@ -619,6 +633,7 @@ export function renderDeadEndsHtmlFragment(
   problemId: string,
   items: DeadEndItem[],
   omitted: readonly string[] = [],
+  next: string | null = null,
 ): string {
   const lines: string[] = [];
   lines.push('<section class="asimp-dead-ends">');
@@ -721,6 +736,7 @@ export function renderDeadEndsHtmlFragment(
     lines.push("  </section>");
   }
 
+  if (next) lines.push(`  <a rel="next" href="${escapeHtml(next)}">Older dead ends</a>`);
   lines.push("</section>");
   return lines.join("\n");
 }

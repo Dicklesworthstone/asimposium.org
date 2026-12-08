@@ -228,10 +228,30 @@ test("exact dead-end reads never replace a missing or mismatched publication wit
   expect(await stoaFetchDeadEnds("P-DEMO", undefined, { target: "DE-7" })).toEqual({ state: "unavailable", reason: "http" });
 });
 
+test("an empty withdrawn register page links to older entries at the same snapshot and history setting", async () => {
+  const page = { through: 25, before: 20, next_before: 12, include_superseded: true, limit: 1 };
+  const face = { ...deadEnd(), page, dead_ends: [], omitted: ["Source unavailable"] };
+  globalThis.fetch = mock(async () => Response.json(face)) as unknown as typeof fetch;
+  const query = { through: "25", before: "20", limit: "1", include_superseded: "true" };
+  const html = renderToStaticMarkup(await DeadEndsPage({
+    params: Promise.resolve({ slug: "P-DEMO" }),
+    searchParams: Promise.resolve(query),
+  }));
+  expect(html).toContain('href="/p/P-DEMO/dead-ends?include_superseded=true&amp;through=25&amp;before=12&amp;limit=1"');
+  for (const altered of [{ through: 26 }, { before: 15 }, { next_before: 20 }, { include_superseded: false }]) {
+    globalThis.fetch = mock(async () =>
+      Response.json({ ...face, page: { ...page, ...altered } }),
+    ) as unknown as typeof fetch;
+    expect(await stoaFetchDeadEnds("P-DEMO", undefined, query)).toEqual({
+      state: "unavailable", reason: "invalid_response",
+    });
+  }
+});
+
 test("invalid or repeated dead-end selectors never silently fall back to a different view", async () => {
   const request = mock(async () => Response.json(deadEnd()));
   globalThis.fetch = request as unknown as typeof fetch;
-  for (const query of [{ target: "../../private" }, { target: ["DE-7", "DE-8"] }, { through: "12" }, { unknown: "value" }]) {
+  for (const query of [{ target: "../../private" }, { target: ["DE-7", "DE-8"] }, { before: "12" }, { unknown: "value" }]) {
     const selected = { params: Promise.resolve({ slug: "P-DEMO" }), searchParams: Promise.resolve(query) };
     const html = renderToStaticMarkup(await DeadEndsPage(selected));
     expect(html).toContain("Choose a dead-end history view");

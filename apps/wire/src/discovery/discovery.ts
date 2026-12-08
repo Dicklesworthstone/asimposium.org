@@ -1454,6 +1454,32 @@ function operationFor(operation: DisclosedOperation, origins: DiscoveryOrigins):
             },
           }))
         : []),
+      ...(/^\/p\/\{id\}\/dead-ends\.(?:json|md|html)$/.test(operation.openApiPath)
+        ? [
+            [
+              "through",
+              "Use the captured public sequence to read the same ledger snapshot. Current content withdrawals still apply.",
+            ],
+            [
+              "before",
+              "Continue from page.next_before with the original through and filters. A page of withheld records can still lead to older work.",
+            ],
+            ["limit", "Maximum records examined per page, from 1 to 200. Defaults to 200."],
+            ["include_superseded", "Include superseded filings in the negative-evidence history."],
+            [
+              "target",
+              "Read one exact dead end. Omit through, before, and limit when using a target.",
+            ],
+          ].map(([name, description]) => ({
+            name,
+            in: "query",
+            required: false,
+            description,
+            schema: {
+              $ref: `${origins.agent}/schemas/dead-ends.v1.json#/$defs/query/properties/${name}`,
+            },
+          }))
+        : []),
       ...(operation.openApiPath === "/p/{id}/full.md"
         ? [
             [

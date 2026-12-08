@@ -674,7 +674,7 @@ export async function stoaFetchDeadEnds(
       : ["PROBLEM_NOT_FOUND", "DEAD_END_NOT_FOUND"],
   );
   if (result.state !== "ok") return result;
-  return deadEndsMatchView(problemId, result.data, includeSuperseded, parsed.data.target)
+  return deadEndsMatchView(problemId, result.data, includeSuperseded, parsed.data.target, parsed.data)
     ? result
     : { state: "unavailable", reason: "invalid_response" };
 }

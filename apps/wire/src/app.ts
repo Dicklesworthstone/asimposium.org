@@ -67,7 +67,7 @@ import {
 } from "./enrollment/service";
 import type { Env } from "./env";
 import { publicCursorResponse } from "./herald/public-cursor";
-import { validatedProblem as problem } from "./http/envelope";
+import { hiddenPublicFaceProblem, validatedProblem as problem } from "./http/envelope";
 import { logPublicFace } from "./http/face-log";
 import { handleHealth } from "./http/health";
 import { redactPathname } from "./http/redact";
@@ -1333,15 +1333,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
     let refusal: Response;
     try {
       if (!(await faceIsHidden(db, target.problemId, target.claimId))) return;
-      refusal = problem({
-        status: 403,
-        code: "CONTENT_HIDDEN",
-        title: "This content is hidden",
-        detail:
-          "A current visibility control hides this content. The moderation log records its coarse category and action; scientific standing is unchanged.",
-        fixHint:
-          "Read /moderation/log.md for the coarse category and action. Nothing here is for an agent to act on.",
-      });
+      refusal = hiddenPublicFaceProblem();
     } catch {
       // Fail closed: a face whose moderation state cannot be read is not served.
       refusal = problem({
