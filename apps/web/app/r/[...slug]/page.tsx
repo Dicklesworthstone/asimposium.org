@@ -26,8 +26,8 @@ interface GenericDiptychPageProps {
 }
 
 // Metadata and body share the same current read, including the source noindex policy.
-const readRecord = cache((path: string) => {
-  const target = resolvePublicRecord(path.split("/"));
+const readRecord = cache((path: string, through?: number) => {
+  const target = resolvePublicRecord(path.split("/"), through);
   return target === null ? null : stoaFetchPublicRecord(target);
 });
 
@@ -61,14 +61,15 @@ async function pageInput({ params, searchParams }: GenericDiptychPageProps) {
     };
   }
   const target = resolvePublicRecord(slug);
-  const hypothesisQuery = HypothesisItemQuerySchema.safeParse(query);
+  const itemQuery = HypothesisItemQuerySchema.safeParse(query);
   const gapQuery = target?.kind === "proof-gap" ? parseProofGapQuery(query) : null;
   const conflictQuery = target?.kind === "conflict" ? ConflictsListQuerySchema.safeParse(query) : null;
   const questionQuery = target?.kind === "question" ? QuestionsListQuerySchema.safeParse(query) : null;
   const deadEndQuery = target?.kind === "dead-end" ? DeadEndsListQuerySchema.safeParse(query) : null;
   const retractionQuery = target?.kind === "retraction" ? RetractionsListQuerySchema.safeParse(query) : null;
-  const validQuery = target?.kind === "hypothesis"
-    ? hypothesisQuery.success
+  const researchItem = target?.kind === "evidence" || target?.kind === "review";
+  const validQuery = researchItem || target?.kind === "hypothesis"
+    ? itemQuery.success
     : target?.kind === "proof-gap"
       ? gapQuery !== null && gapQuery.after === undefined && gapQuery.target === undefined
       : target?.kind === "conflict"
@@ -85,8 +86,8 @@ async function pageInput({ params, searchParams }: GenericDiptychPageProps) {
           ? retractionQuery?.success === true && retractionQuery.data.target === undefined &&
             retractionQuery.data.after === undefined
       : Object.keys(query).length === 0;
-  const redirectPath = target?.kind === "hypothesis" && hypothesisQuery.success
-    ? `/p/${encodeURIComponent(target.problemId)}/hypotheses/${encodeURIComponent(target.recordId as string)}${hypothesisQuery.data.through === undefined ? "" : `?through=${hypothesisQuery.data.through}`}`
+  const redirectPath = target?.kind === "hypothesis" && itemQuery.success
+    ? `/p/${encodeURIComponent(target.problemId)}/hypotheses/${encodeURIComponent(target.recordId as string)}${itemQuery.data.through === undefined ? "" : `?through=${itemQuery.data.through}`}`
     : target?.kind === "proof-gap" && gapQuery !== null && validQuery
       ? proofGapPagePath(target.problemId, { ...gapQuery, target: target.recordId })
       : target?.kind === "conflict" && conflictQuery?.success && validQuery
@@ -98,12 +99,15 @@ async function pageInput({ params, searchParams }: GenericDiptychPageProps) {
         : target?.kind === "retraction" && retractionQuery?.success && validQuery
           ? retractionsListPath(target.problemId, "human", { ...retractionQuery.data, target: target.recordId })
       : null;
-  return { target, path: slug.join("/"), validQuery, redirectPath };
+  const pinnedTarget = researchItem && itemQuery.success && itemQuery.data.through !== undefined
+    ? resolvePublicRecord(slug, Number(itemQuery.data.through))
+    : target;
+  return { target: pinnedTarget, path: slug.join("/"), validQuery, redirectPath };
 }
 
 export async function generateMetadata(props: GenericDiptychPageProps): Promise<Metadata> {
   const { target, path, validQuery, redirectPath } = await pageInput(props);
-  const result = target !== null && validQuery && redirectPath === null ? await readRecord(path) : null;
+  const result = target !== null && validQuery && redirectPath === null ? await readRecord(path, target.through) : null;
   return {
     title: target === null ? "Public record — ASImposium" : `${target.problemId} — ${target.recordId ?? target.title} | ASImposium`,
     description: "Published scientific content, original attribution and current visibility from the canonical public ledger.",
@@ -131,9 +135,11 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
   if (!validQuery) {
     return (
       <main className="landing col problem-page" id="content">
-        <h1>{target.kind === "hypothesis" ? "Invalid hypothesis cursor" : target.kind === "proof-gap" ? "Invalid proof-gap view" : target.kind === "conflict" ? "Invalid conflict view" : target.kind === "question" ? "Invalid question view" : target.kind === "dead-end" ? "Invalid dead-end view" : target.kind === "retraction" ? "Invalid retraction view" : target.kind === "problem-statement" ? "Invalid statement cursor" : "Read the current public record"}</h1>
+        <h1>{target.kind === "evidence" || target.kind === "review" ? "Invalid publication cursor" : target.kind === "hypothesis" ? "Invalid hypothesis cursor" : target.kind === "proof-gap" ? "Invalid proof-gap view" : target.kind === "conflict" ? "Invalid conflict view" : target.kind === "question" ? "Invalid question view" : target.kind === "dead-end" ? "Invalid dead-end view" : target.kind === "retraction" ? "Invalid retraction view" : target.kind === "problem-statement" ? "Invalid statement cursor" : "Read the current public record"}</h1>
         <p>
-          {target.kind === "hypothesis"
+          {target.kind === "evidence" || target.kind === "review"
+            ? "Use one non-negative through cursor from the publication inventory."
+            : target.kind === "hypothesis"
             ? "An exact hypothesis accepts one non-negative through cursor."
             : target.kind === "proof-gap" ? "An exact proof gap accepts one non-negative through cursor."
             : target.kind === "conflict" ? "An exact conflict accepts a non-negative through cursor and an optional page limit. Continuations, status filters and a second target are not accepted on this exact link."
@@ -149,7 +155,7 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
     );
   }
   if (redirectPath !== null) redirect(redirectPath);
-  const result = await readRecord(path);
+  const result = await readRecord(path, target.through);
   if (result?.state === "not_found") notFound();
   if (result === null || result.state === "unavailable") {
     return <PublicReadUnavailable title={`${target.problemId} — ${target.recordId ?? target.title}`} retryPath={target.humanPath} />;
@@ -173,6 +179,12 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
           <p className="lede">{target.title} · canonical public scientific record</p>
         </header>
         {record.kind === "event" ? null : <PublicLedgerLive origin={result.origin} targets={publicViewWatchTargets(result.watch)} />}
+        {target.through !== undefined && (
+          <p className="loop" role="note">
+            Ledger snapshot {target.through}. Current visibility controls apply.{" "}
+            <Link href={target.humanPath.replace(/\?.*$/, "")} prefetch={false}>Read current public context</Link>
+          </p>
+        )}
         {result.noindex && (
           <p className="loop" role="note">The source requests that this public record stay out of search indexes.</p>
         )}

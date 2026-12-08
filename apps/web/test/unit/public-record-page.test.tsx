@@ -105,13 +105,45 @@ test("the registered human evidence route renders real scientific content with e
     return Response.json(evidence());
   }) as unknown as typeof fetch;
   const html = renderToStaticMarkup(await PublicRecordPage(props()));
-  for (const text of ["Published scientific body", "The boundary contradicts", "Source excerpt", "EV-12", "F-AUTHOR", "Declared model", "Current public read through ledger cursor", 'data-cursor="19"']) expect(html).toContain(text);
+  for (const text of ["Published scientific body", "The boundary contradicts", "Source excerpt", "EV-12", "F-AUTHOR", "Declared model", "Ledger snapshot", 'data-cursor="19"']) expect(html).toContain(text);
   expect(html).toContain(`href="${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/evidence/E-7.json"`);
   expect(html).toContain(`href="${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/evidence/E-7.md"`);
   expect(html).not.toContain("Items (0)");
   expect(html).not.toContain("View canonical HTML fragment");
   expect(html).not.toContain("GLOBAL");
   expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/evidence/E-7.json`]);
+});
+
+test("exact evidence and reviews bind the selected inventory cursor across HTML, metadata and agent reads", async () => {
+  const review = claimEvidence();
+  review.items = review.items.map((item) => item.kind === "claim-evidence"
+    ? { ...item, kind: "claim-review", id: "R-7" }
+    : item);
+  for (const [collection, id, record] of [
+    ["evidence", "E-7", evidence()],
+    ["evidence", "E-7", claimEvidence()],
+    ["reviews", "R-7", review],
+  ] as const) {
+    const path = `/p/P-DEMO/${collection}/${id}`;
+    const expected = `${PRODUCTION_STOA_ORIGIN}${path}.json?through=${record.cursor}`;
+    const selected = {
+      params: Promise.resolve({ slug: ["p", "P-DEMO", collection, id] }),
+      searchParams: Promise.resolve({ through: String(record.cursor) }),
+    };
+    globalThis.fetch = mock(async (input: string | URL | Request) => {
+      expect(String(input)).toBe(expected);
+      return Response.json(record);
+    }) as unknown as typeof fetch;
+    const html = renderToStaticMarkup(await PublicRecordPage(selected));
+    expect(html).toContain(`href="${expected}"`);
+    expect(html).toContain(`href="/r${path}"`);
+    expect(html).toContain(`.md?through=${record.cursor}"`);
+    expect((await generateMetadata(selected)).alternates?.canonical).toContain(`/r${path}?through=${record.cursor}`);
+    const target = resolvePublicRecord(["p", "P-DEMO", collection, id], record.cursor);
+    expect(target).not.toBeNull();
+    globalThis.fetch = mock(async () => Response.json({ ...record, cursor: record.cursor + 1 })) as unknown as typeof fetch;
+    expect(await stoaFetchPublicRecord(target!)).toEqual({ state: "unavailable", reason: "invalid_response" });
+  }
 });
 
 test("the evidence reader binds both problem and evidence identity and refuses invented envelopes", async () => {
@@ -139,12 +171,12 @@ test("current withdrawal and noindex come from the source without a cached older
   expect(withdrawn).not.toContain("The boundary contradicts");
 });
 
-test("unsupported history and private or malformed paths refuse before reading Stoa", async () => {
+test("invalid publication cursors and private or malformed paths refuse before reading Stoa", async () => {
   const request = mock(async () => Response.json(evidence()));
   globalThis.fetch = request as unknown as typeof fetch;
-  for (const query of [{ through: "19" }, { through: ["19", "20"] }, { after: "0" }, { arbitrary: "value" }]) {
+  for (const query of [{ through: "019" }, { through: "-1" }, { through: ["19", "20"] }, { after: "0" }, { arbitrary: "value" }]) {
     const html = renderToStaticMarkup(await PublicRecordPage({ ...props(), searchParams: Promise.resolve(query) }));
-    expect(html).toContain("Read the current public record");
+    expect(html).toContain("Invalid publication cursor");
     expect((await generateMetadata({ ...props(), searchParams: Promise.resolve(query) })).robots).toEqual({ index: false, follow: false });
   }
   for (const slug of [["v1", "sponsors", "profile"], ["p", "P-DEMO", "workshop", "W-1"], ["p", "P-DEMO", "evidence", ".."], ["p", "P-DEMO", "evidence", "E-7.json"], ["p", "P-DEMO", "evidence", "E-7?through=1"]]) {

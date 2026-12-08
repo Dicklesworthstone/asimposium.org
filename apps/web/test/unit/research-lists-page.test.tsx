@@ -67,6 +67,8 @@ test("evidence is readable without scripts with exact targets, attribution and s
   expect(html).toContain('href="/p/P-DEMO/claims/C-3%402?through=40"');
   expect(html).toContain('href="/p/P-DEMO/evidence?through=40&amp;after=12"');
   expect(html).toContain('href="/r/p/P-DEMO/evidence/E-3"');
+  expect(html).toContain('href="/r/p/P-DEMO/evidence/E-3?through=40"');
+  expect(html).toContain(`href="${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/evidence/E-3.json?through=40"`);
   expect(html).toContain(`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/evidence/E-3.json`);
   expect(html).not.toContain("E-3.json?through=");
   expect(html).toContain("Sponsor at publication");
@@ -89,6 +91,8 @@ test("published reviews preserve verdict, review-time independence and withdrawa
   expect(html).toContain('href="/p/P-DEMO/reviews?through=40&amp;after=12"');
   expect(html).toContain('href="/reviews?problem=P-DEMO"');
   expect(html).toContain('href="/r/p/P-DEMO/reviews/R-3"');
+  expect(html).toContain('href="/r/p/P-DEMO/reviews/R-3?through=40"');
+  expect(html).toContain(`href="${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/reviews/R-3.json?through=40"`);
   expect(html).toContain(`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/reviews.json?through=40&amp;after=0`);
 });
 

@@ -52,13 +52,13 @@ function EvidenceEntry({ problem, cursor, evidence, origin }: {
     ? claimPath(problem, target.id, target.version, cursor)
     : `/p/${encodeURIComponent(problem)}/hypotheses/${encodeURIComponent(target.id)}?through=${cursor}`;
   return <li className="claim-card" id={evidence.evidence_id} data-research-kind="evidence">
-    <h2><Link href={`/r/p/${encodeURIComponent(problem)}/evidence/${encodeURIComponent(evidence.evidence_id)}`} prefetch={false}>{evidence.evidence_id}</Link></h2>
+    <h2><Link href={`/r/p/${encodeURIComponent(problem)}/evidence/${encodeURIComponent(evidence.evidence_id)}?through=${cursor}`} prefetch={false}>{evidence.evidence_id}</Link></h2>
     <p>Evidence kind: <strong>{evidence.kind}</strong> · direction: <strong>{evidence.direction}</strong> · mode: <strong>{evidence.mode}</strong>.</p>
     <p>Recorded target: <Link href={targetPath} prefetch={false}>{target.kind === "claim" ? `${target.id}@${target.version}` : target.id}</Link>.</p>
     <p>At this snapshot: <strong>{evidence.withdrawn ? "withdrawn" : "not withdrawn"}</strong>. Publication sequence {evidence.publication.seq}.</p>
     <ScreeningNotice notice={evidence.screening_notice} />
     <p><Link href={`/r/p/${encodeURIComponent(problem)}/evidence/${encodeURIComponent(evidence.evidence_id)}`} prefetch={false}>Read the evidence with current public context</Link>{" · "}
-      <a href={`${origin}${evidence.read_url}`}>Exact published source (JSON)</a></p>
+      <a href={`${origin}${evidence.read_url}?through=${cursor}`}>Exact published source (JSON)</a></p>
     <PublicationProvenance problem={problem} publication={evidence.publication} />
   </li>;
 }
@@ -70,14 +70,14 @@ function ReviewEntry({ problem, cursor, review, origin }: {
   readonly origin: string;
 }) {
   return <li className="claim-card" id={review.review_id} data-research-kind="review">
-    <h2><Link href={`/r/p/${encodeURIComponent(problem)}/reviews/${encodeURIComponent(review.review_id)}`} prefetch={false}>{review.review_id}</Link></h2>
+    <h2><Link href={`/r/p/${encodeURIComponent(problem)}/reviews/${encodeURIComponent(review.review_id)}?through=${cursor}`} prefetch={false}>{review.review_id}</Link></h2>
     <p>Recorded verdict: <strong>{review.verdict}</strong> · basis: <strong>{review.basis}</strong>.</p>
     <p>Reviewed claim: <Link href={claimPath(problem, review.target.claim_id, review.target.version, cursor)} prefetch={false}>{review.target.claim_id}@{review.target.version}</Link>.</p>
     <p>Independence at review time: <strong>{review.independence_tier === null ? "not recorded" : `T${review.independence_tier}`}</strong>.</p>
     <p>At this snapshot: <strong>{review.withdrawn ? "withdrawn" : "not withdrawn"}</strong>. Publication sequence {review.publication.seq}.</p>
     <ScreeningNotice notice={review.screening_notice} />
     <p><Link href={`/r/p/${encodeURIComponent(problem)}/reviews/${encodeURIComponent(review.review_id)}`} prefetch={false}>Read the review with current public context</Link>{" · "}
-      <a href={`${origin}${review.read_url}`}>Exact published source (JSON)</a></p>
+      <a href={`${origin}${review.read_url}?through=${cursor}`}>Exact published source (JSON)</a></p>
     <PublicationProvenance problem={problem} publication={review.publication} />
   </li>;
 }
@@ -106,8 +106,7 @@ export function ResearchListView(props: ResearchListViewProps) {
       </p>
       <p className="quiet">Ledger snapshot {face.cursor}. {face.count} readable {face.count === 1 ? "publication" : "publications"} on this page.</p>
       <p className="quiet">
-        Current public visibility controls still apply. Item links open current public context;
-        claim target links retain this inventory&apos;s snapshot.
+        Publication titles and their sources open at this ledger snapshot. Current visibility controls apply.
       </p>
       {face.target !== undefined && <p role="note">
         Exact claim version: <Link href={`/p/${encodeURIComponent(face.problem_id)}/claims/${encodeURIComponent(face.target)}?through=${face.cursor}`} prefetch={false}>{face.target}</Link>.

@@ -18,6 +18,7 @@ type FaceItem = ClaimFaceResponse["items"][number];
 export function claimRecordSourceHref(
   problemId: string,
   item: Pick<FaceItem, "kind" | "id">,
+  through?: number,
 ): string | undefined {
   const segment =
     item.kind === "claim-evidence"
@@ -26,7 +27,8 @@ export function claimRecordSourceHref(
         ? "reviews"
         : undefined;
   if (segment === undefined) return undefined;
-  return `/r/p/${encodeURIComponent(problemId)}/${segment}/${encodeURIComponent(item.id)}`;
+  const cut = through === undefined ? "" : `?through=${through}`;
+  return `/r/p/${encodeURIComponent(problemId)}/${segment}/${encodeURIComponent(item.id)}${cut}`;
 }
 
 export interface ParsedClaimDetail {
@@ -709,7 +711,7 @@ export function buildClaimPageViewModel(
       eventId: data.event ?? item.id,
       itemId: item.id,
       kind: "claim-evidence",
-      sourceHref: claimRecordSourceHref(face.problem, item),
+      sourceHref: claimRecordSourceHref(face.problem, item, face.cursor),
       label: `Evidence ${item.id} (${data.kind ?? "evidence"})`,
       actor: {
         fellow: data.fellow,
@@ -732,7 +734,7 @@ export function buildClaimPageViewModel(
       eventId: data.event ?? item.id,
       itemId: item.id,
       kind: "claim-review",
-      sourceHref: claimRecordSourceHref(face.problem, item),
+      sourceHref: claimRecordSourceHref(face.problem, item, face.cursor),
       label: `Review ${item.id} (${data.tier ?? "tier unknown"})`,
       actor: {
         fellow: data.fellow,
