@@ -1,0 +1,5 @@
+{
+  "target_refs": ["C-1"],
+  "blocking": "C-1",
+  "body_md": "Which boundary condition establishes the final inequality in claim C-1?"
+}

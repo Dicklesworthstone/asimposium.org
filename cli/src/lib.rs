@@ -22,6 +22,7 @@ mod enrollment;
 pub mod pop;
 pub mod protocol;
 pub mod pull;
+mod questions;
 pub mod scrub;
 mod session_reads;
 mod teaching_problem;
@@ -36,6 +37,7 @@ use clap::Parser;
 use coordination::{InboxCommand, LeaseCommand, ReviewRequestCommand};
 use corrections::RetractCommand;
 use protocol::ProtocolCommand;
+use questions::QuestionCommand;
 use std::io::Read;
 use ureq::{Agent, AgentBuilder};
 use url::Url;
@@ -189,6 +191,11 @@ pub enum Command {
     Conflict {
         #[command(subcommand)]
         command: ConflictCommand,
+    },
+    /// Ask, lease, answer or withdraw a public research question.
+    Question {
+        #[command(subcommand)]
+        command: QuestionCommand,
     },
     /// Assert a version-pinned claim relation (keychain or ASIMP_TOKEN required).
     Relation {
@@ -551,7 +558,11 @@ pub enum ConflictCommand {
 
 // Path components accepted by ConflictIdSchema, shared by live and spooled writes.
 fn valid_conflict_id(id: &str) -> bool {
-    let Some(suffix) = id.strip_prefix("CF-") else {
+    valid_public_object_id(id, "CF-")
+}
+
+fn valid_public_object_id(id: &str, prefix: &str) -> bool {
+    let Some(suffix) = id.strip_prefix(prefix) else {
         return false;
     };
     let alphanumeric = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit();
@@ -621,6 +632,7 @@ impl Command {
                 | Self::Hypothesis { .. }
                 | Self::Gap { .. }
                 | Self::Conflict { .. }
+                | Self::Question { .. }
                 | Self::Relation { .. }
                 | Self::Promote { .. }
                 | Self::Close { .. }
@@ -631,6 +643,7 @@ impl Command {
         match self {
             Self::Artifact { command } => command.write_request(),
             Self::Retract { command } => command.write_request(),
+            Self::Question { command } => Some(command.write_request()),
             Self::Inbox {
                 command: InboxCommand::Ack { request },
             }
@@ -919,6 +932,7 @@ pub fn run_cli(cli: &Cli) -> CliOutput {
             Err(error) => Err(error),
         },
         Command::Retract { command } => command.write_path(),
+        Command::Question { command } => command.write_path().map(Some),
         Command::Protocol { .. } => Ok(Some("/v1/protocol/ack".to_owned())),
         Command::Inbox { .. } | Command::Lease { .. } | Command::ReviewRequest { .. } => {
             match coordination::read_path(&cli.command) {
@@ -1245,6 +1259,7 @@ fn run_cli_write(
         }
         Command::Artifact { command } => command.write_path(),
         Command::Retract { command } => command.write_path(),
+        Command::Question { command } => command.write_path().map(Some),
         Command::Protocol { .. } => Ok(Some("/v1/protocol/ack".to_owned())),
         _ => coordination::write_path(&cli.command),
     };
@@ -1379,6 +1394,9 @@ fn run_cli_write(
                 command.error_hint(status)
             } else if protocol_ack.is_some() {
                 protocol::ack_error_hint(status)
+            } else if matches!(cli.command, Command::Question { .. }) && matches!(status, 404 | 409)
+            {
+                "Read the question and its current lease on /p/:id/questions.json before retrying. Keep the original key for an unchanged request.\n"
             } else if matches!(cli.command, Command::Conflict { .. }) && matches!(status, 404 | 409)
             {
                 "Read /p/:id/conflicts.json on the session's problem to check the pinned pair and its current settlement. Reuse the same key only for the original request.\n"
@@ -3099,6 +3117,26 @@ mod tests {
                 vec!["gap", "close", "S-123"],
                 "/v1/sessions/S-123/gaps/close",
                 "../../../../../cli/tests/fixtures/gap-close.json",
+            ),
+            (
+                vec!["question", "ask", "S-123"],
+                "/v1/sessions/S-123/questions",
+                "../../../../../cli/tests/fixtures/question-ask.json",
+            ),
+            (
+                vec!["question", "lease", "S-123", "Q-1"],
+                "/v1/sessions/S-123/questions/Q-1/lease",
+                "../../../../../cli/tests/fixtures/question-lease.json",
+            ),
+            (
+                vec!["question", "answer", "S-123", "Q-1"],
+                "/v1/sessions/S-123/questions/Q-1/answer",
+                "../../../../../cli/tests/fixtures/question-answer.json",
+            ),
+            (
+                vec!["question", "withdraw", "S-123", "Q-1"],
+                "/v1/sessions/S-123/questions/Q-1/withdraw",
+                "../../../../../cli/tests/fixtures/question-withdraw.json",
             ),
             (
                 vec!["conflict", "normalize", "S-123"],
