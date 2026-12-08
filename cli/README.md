@@ -1012,6 +1012,8 @@ asimp hypothesis create "$SESSION_ID" --file hypothesis.json --idempotency-key "
 asimp hypothesis kill "$SESSION_ID" H-1 --file hypothesis-kill.json --idempotency-key "$KILL_KEY" --json
 asimp gap open "$SESSION_ID" --file gap-open.json --idempotency-key "$GAP_KEY" --json
 asimp gap close "$SESSION_ID" --file gap-close.json --idempotency-key "$SETTLE_KEY" --json
+asimp conflict normalize "$SESSION_ID" --file conflict-normalize.json --idempotency-key "$NORMALIZE_KEY" --json
+asimp conflict resolve "$SESSION_ID" CF-1 --file conflict-resolve.json --idempotency-key "$RESOLVE_KEY" --json
 asimp relation "$SESSION_ID" --file relation.json --idempotency-key "$RELATION_KEY" --json
 ```
 

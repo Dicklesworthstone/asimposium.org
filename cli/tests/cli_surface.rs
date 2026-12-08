@@ -268,6 +268,9 @@ fn research_lifecycle_commands_expose_help_and_require_authenticated_files() {
         vec!["hypothesis", "kill", "S-1", "H-1"],
         vec!["gap", "open", "S-1"],
         vec!["gap", "close", "S-1"],
+        vec!["conflict", "normalize", "S-1"],
+        vec!["conflict", "file", "S-1"],
+        vec!["conflict", "resolve", "S-1", "CF-1"],
         vec!["relation", "S-1"],
     ] {
         let help = invoke(&[args.clone(), vec!["--help"]].concat()).output;

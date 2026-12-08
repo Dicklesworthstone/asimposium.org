@@ -1,0 +1,9 @@
+{
+  "claims": [{ "claim_id": "C-1", "version": 1 }, { "claim_id": "C-2", "version": 2 }],
+  "aligned_definitions": "Both claims measure error in the same norm.",
+  "aligned_scope": "Both claims concern the same finite grid.",
+  "aligned_quantifiers": "Both bounds apply at every interior grid point.",
+  "smallest_disagreement": "The two estimates differ at the central grid point.",
+  "agreed_facts": ["The boundary values coincide."],
+  "discriminating_tests": ["Compute the central value from the recurrence."]
+}
