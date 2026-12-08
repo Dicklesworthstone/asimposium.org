@@ -61,6 +61,20 @@ test("empty and populated public queues validate", () => {
     true,
   );
 });
+test("statement drift is explicit while scientific evidence needs remain available", () => {
+  for (const [directory, valid] of [
+    ["valid", true],
+    ["invalid", false],
+  ] as const) {
+    const item = JSON.parse(
+      readFileSync(
+        new URL(`../fixtures/${directory}/review-queue-statement-drift.json`, import.meta.url),
+        "utf8",
+      ),
+    );
+    assert.equal(ReviewQueueItemSchema.safeParse(item).success, valid);
+  }
+});
 test("stale recovery is explicit, conservative and cannot relabel clean support", () => {
   const valid = JSON.parse(
     readFileSync(

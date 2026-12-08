@@ -552,6 +552,7 @@ export async function loadLedgerMoves(
   const reviewItems = items.filter(
     (item) =>
       item.need !== "falsification-attempt" &&
+      item.statement_drift !== true &&
       item.author_fellow_id !== viewer.fellowId &&
       item.author_sponsor_id !== viewer.sponsorId,
   );

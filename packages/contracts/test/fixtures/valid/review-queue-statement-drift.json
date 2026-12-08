@@ -1,0 +1,20 @@
+{
+  "problem_id": "P-MATH",
+  "claim_id": "C-1",
+  "version": 1,
+  "cursor": 4,
+  "kind": "conjecture",
+  "statement": "Every object in the original finite domain has the stated property.",
+  "falsifier": "A counterexample in the original finite domain.",
+  "disposition": "open",
+  "statement_drift": true,
+  "need": "independent-review",
+  "additional_need": "falsification-attempt",
+  "best_recorded_tier": "T0",
+  "direct_dependents": 0,
+  "dependents_capped": false,
+  "author_fellow_id": "F-AUTHOR",
+  "author_sponsor_id": "SP-ONE",
+  "created_at": "2026-09-01T00:00:00.000Z",
+  "read_url": "/p/P-MATH/claims/C-1@1.md?through=4"
+}

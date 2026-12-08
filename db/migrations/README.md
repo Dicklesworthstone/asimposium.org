@@ -1,7 +1,14 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0175_exact_dependency_visibility_admission.sql`.
+schema through `0176_withdrawn_claim_norm_reservations.sql`.
+
+Migration `0176_withdrawn_claim_norm_reservations.sql` releases normalized claim
+wording after a verified original-author withdrawal of the whole claim or its
+current version. Concessions and old-version withdrawals keep their reservations.
+It replaces unconditional hash uniqueness with an indexed source selector and
+an atomic publication-settlement guard. Claims, withdrawals, and stored hashes
+remain intact; replay and projection restoration preserve the historical record.
 
 Migration `0175_exact_dependency_visibility_admission.sql` rechecks the current
 visibility of every exact pinned premise, including transitive premises, inside

@@ -245,12 +245,8 @@ describe("dead-end warning publications", () => {
       for (const suffix of ["", "?include_superseded=true", `?target=${oldest.dead_end_id}`]) {
         const legacy = await route.request(`${root}.json${suffix}`);
         expect(legacy.status).toBe(200);
-        expect(Object.keys((await legacy.json()) as Record<string, unknown>).sort()).toEqual([
-          "dead_ends",
-          "omitted",
-          "problem_id",
-          "schema",
-        ]);
+        const face = DeadEndsListResponseSchema.parse(await legacy.json());
+        expect(Object.keys(face).sort()).toEqual(["dead_ends", "omitted", "problem_id", "schema"]);
       }
       const first = await route.request(`${root}.json?limit=1`);
       const firstPage = DeadEndsListResponseSchema.parse(await first.json());

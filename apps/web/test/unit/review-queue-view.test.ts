@@ -232,7 +232,10 @@ Malformed TeX remains readable: $\frac{1}{$.
     candidates: [
       candidate("C-2", statement, falsifier),
       candidate("C-1", statement, falsifier),
-      candidate("C-3", "A claim kind with no recorded falsifier.", null),
+      {
+        ...candidate("C-3", "A claim kind with no recorded falsifier.", null),
+        statement_drift: true,
+      },
     ],
     scanned: 3,
     next_after: null,
@@ -293,6 +296,9 @@ Malformed TeX remains readable: $\frac{1}{$.
     assert.ok(html.indexOf("P-MATH / C-2@2") < html.indexOf("P-MATH / C-1@2"));
     assert.ok(html.includes('href="/p/P-MATH/claims/C-2@2?through=5"'));
     assert.ok(html.includes("review=C-2%402&amp;review_through=5"));
+    assert.ok(html.includes("Review unavailable:"));
+    assert.ok(html.includes("author reanchors or revises"));
+    assert.ok(!html.includes("review=C-3%402"));
     assert.ok(html.includes('href="' + process.env.STOA_ORIGIN + '/reviews.md?problem=P-MATH"'));
     assert.ok(html.includes("Best recorded qualifying review tier: T1"));
     assert.ok(html.includes("F-AUTHOR") && html.includes("usr_author"));

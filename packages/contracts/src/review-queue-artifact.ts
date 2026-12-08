@@ -19,7 +19,7 @@ export function generatedReviewQueueArtifact(): { relativePath: string; content:
     $id: REVIEW_QUEUE_SCHEMA_ID,
     title: "ASImposium public review discovery contracts",
     $comment:
-      "Runtime checks additionally enforce real canonical timestamps, complete cursor matching, unique problem-scoped claims, response/query identity and exact version/cursor-bound read links. A stale recovery need requires stale=true and best_recorded_tier=none; strongly-supported claims appear only with that recovery need. An additional falsification need may accompany independent or cross-family review on an open or reduced claim with recorded support. This queue grants neither permission nor scientific standing.",
+      "Runtime checks additionally enforce real canonical timestamps, complete cursor matching, unique problem-scoped claims, response/query identity and exact version/cursor-bound read links. A stale recovery need requires stale=true and best_recorded_tier=none; strongly-supported claims appear only with that recovery need. An additional falsification need may accompany independent or cross-family review on an open or reduced claim with recorded support. statement_drift=true blocks review recommendations while preserving evidence and private investigation. This queue grants neither permission nor scientific standing.",
     ...z.toJSONSchema(ReviewQueueContractsSchema),
   };
   return {

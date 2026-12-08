@@ -6,6 +6,11 @@ import { NextMoveCandidateSchema, ProblemGovernanceEventSchema } from "@asimposi
 import type { D1Database } from "@cloudflare/workers-types";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import {
+  type ClaimStatementContextRow,
+  decodeClaimStatementContext,
+  prepareClaimStatementContext,
+} from "../../src/ledger/claim-statement-context.ts";
+import {
   filterMovesByPermissions,
   isStatementReviewMove,
 } from "../../src/mega-commands/move-permissions.ts";
@@ -245,6 +250,93 @@ async function run(work: (f: ReturnType<typeof fixture>) => Promise<void>) {
     f.close();
   }
 }
+
+async function anchoring(f: ReturnType<typeof fixture>, through = f.cursor(), version = 1) {
+  const target = { claimId: "C-1", version };
+  const result = await prepareClaimStatementContext(
+    f.db,
+    PROBLEM,
+    target,
+    through,
+  ).all<ClaimStatementContextRow>();
+  return decodeClaimStatementContext(PROBLEM, target, through, result);
+}
+
+test("claim statement context verifies the original formulation, reanchor and captured cut", () =>
+  run(async (f) => {
+    const old = await anchoring(f, 2);
+    assert.equal(old?.drifted, false);
+    assert.equal(old?.current.problem.current_statement_version, 1);
+    const drifted = await anchoring(f);
+    assert.equal(drifted?.drifted, true);
+    assert.equal(drifted?.anchored.publication.event_id, "EV-1");
+    assert.equal(drifted?.current.publication.event_id, "EV-3");
+    f.reanchor(4, 2);
+    assert.equal((await anchoring(f))?.drifted, false);
+    assert.equal((await anchoring(f, 3))?.drifted, true);
+    f.formulation(5, 3);
+    const revised = await anchoring(f);
+    assert.equal(revised?.drifted, true);
+    assert.equal(revised?.anchored.problem.current_statement_version, 2);
+    assert.equal(revised?.current.problem.current_statement_version, 3);
+  }));
+
+test("historical exact-version anchoring stays distinct from a later current claim revision", () =>
+  run(async (f) => {
+    await f.claim(4, "C-1", 2, "F-EDITOR");
+    assert.equal((await anchoring(f, 4, 2))?.drifted, false);
+    assert.equal((await anchoring(f, 4, 1))?.drifted, true);
+    assert.equal(await anchoring(f, 3, 2), undefined);
+  }));
+
+for (const hidden of ["problem", `${PROBLEM}@1`, `${PROBLEM}@2`, "#1", "#2", "#3", "C-1@1"])
+  test(`claim statement context withholds a currently hidden source ${hidden}`, () =>
+    run(async (f) => {
+      f.control(hidden);
+      assert.equal(await anchoring(f), undefined);
+    }));
+
+for (const failure of [
+  "hidden",
+  "redacted",
+  "wrong-author",
+  "wrong-version",
+  "wrong-statement",
+  "corrupt",
+])
+  test(`claim statement context never falls back past a ${failure} latest reanchor`, () =>
+    run(async (f) => {
+      f.reanchor(4, 2);
+      if (failure === "hidden") f.control("#4");
+      if (failure === "redacted")
+        f.sql.query("UPDATE event_content SET redacted_at='now' WHERE event_id='EV-4'").run();
+      if (failure === "wrong-author")
+        f.sql.query("UPDATE events SET actor_fellow_id='F-OTHER' WHERE id='EV-4'").run();
+      if (failure === "wrong-version" || failure === "wrong-statement")
+        f.replace("EV-4", {
+          claim_id: "C-1",
+          base_version: failure === "wrong-version" ? 2 : 1,
+          statement_version: failure === "wrong-statement" ? 1 : 2,
+        });
+      if (failure === "corrupt")
+        f.sql
+          .query("UPDATE event_content SET payload_json=payload_json || ' ' WHERE event_id='EV-4'")
+          .run();
+      assert.equal(await anchoring(f), undefined);
+      assert.equal((await anchoring(f, 3))?.drifted, true);
+    }));
+
+test("claim statement context refuses malformed selectors before querying", () =>
+  run(async (f) => {
+    for (const claimId of ["C-1\n", "C-1@1", "C-1 OR 1=1", `C-${"1".repeat(48)}`])
+      assert.throws(() =>
+        prepareClaimStatementContext(f.db, PROBLEM, { claimId, version: 1 }, f.cursor()),
+      );
+    for (const through of [-1, Number.NaN, Number.MAX_SAFE_INTEGER + 1])
+      assert.throws(() =>
+        prepareClaimStatementContext(f.db, PROBLEM, { claimId: "C-1", version: 1 }, through),
+      );
+  }));
 
 test("re-anchor preserves a usable exact claim/statement recommendation without copying scientific prose", () =>
   run(async (f) => {

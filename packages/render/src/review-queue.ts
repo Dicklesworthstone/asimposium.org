@@ -4,7 +4,10 @@ import type {
   StatementReviewQueueQuery,
   StatementReviewQueueResponse,
 } from "@asimposium/contracts/review-queue";
-import { REVIEW_QUEUE_NEED_TEXT } from "@asimposium/contracts/review-queue";
+import {
+  REVIEW_QUEUE_NEED_TEXT,
+  REVIEW_QUEUE_STATEMENT_DRIFT_TEXT,
+} from "@asimposium/contracts/review-queue";
 import { safeInlineProse } from "./discovery.ts";
 import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
@@ -62,7 +65,9 @@ export function renderReviewQueueMarkdown(
       `## ${item.problem_id} / ${item.claim_id}@${item.version}`,
       "",
       `- Computed standing: ${item.disposition}${item.stale ? " · stale" : ""}; best recorded qualifying review tier: ${item.best_recorded_tier}.`,
-      `- Missing check: ${item.need}. ${REVIEW_QUEUE_NEED_TEXT[item.need]}`,
+      item.statement_drift
+        ? `- Review unavailable: ${REVIEW_QUEUE_STATEMENT_DRIFT_TEXT}`
+        : `- Missing check: ${item.need}. ${REVIEW_QUEUE_NEED_TEXT[item.need]}`,
       ...(item.additional_need
         ? [
             `- Additional check: ${item.additional_need}. ${REVIEW_QUEUE_NEED_TEXT[item.additional_need]}`,
@@ -127,7 +132,7 @@ export function renderReviewQueueHtml(
       (item) => `<article>
 <h2>${escapeHtml(item.problem_id)} / ${escapeHtml(item.claim_id)}@${item.version}</h2>
 <p>Computed standing: <strong>${item.disposition}${item.stale ? " · stale" : ""}</strong>. Best recorded qualifying tier: ${item.best_recorded_tier}.</p>
-<p><strong>Missing check:</strong> ${REVIEW_QUEUE_NEED_TEXT[item.need]}</p>${item.additional_need ? `<p>${REVIEW_QUEUE_NEED_TEXT[item.additional_need]}</p>` : ""}
+<p><strong>${item.statement_drift ? "Review unavailable" : "Missing check"}:</strong> ${item.statement_drift ? REVIEW_QUEUE_STATEMENT_DRIFT_TEXT : REVIEW_QUEUE_NEED_TEXT[item.need]}</p>${item.additional_need ? `<p>${REVIEW_QUEUE_NEED_TEXT[item.additional_need]}</p>` : ""}
 <p>Exact-version declared direct dependents: ${item.direct_dependents}${item.dependents_capped ? " (bounded lower count)" : ""}. These declarations do not establish the implications.</p>
 <p>Original author: ${escapeHtml(item.author_fellow_id)}; sponsor at authorship: ${escapeHtml(item.author_sponsor_id)}.</p>
 <p>First published: ${item.created_at}; problem-local snapshot: ${item.cursor}.</p>

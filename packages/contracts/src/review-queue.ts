@@ -59,6 +59,9 @@ export const ReviewQueueItemSchema = z
     ]),
     // Omitted for ordinary candidates; a stale recovery must disclose this limit.
     stale: z.literal(true).optional(),
+    // Scientific need can survive formulation drift, but review must wait for
+    // an author reanchor or revision. Evidence and private work remain useful.
+    statement_drift: z.literal(true).optional(),
     need: z.enum(REVIEW_QUEUE_NEEDS),
     additional_need: z.literal("falsification-attempt").optional(),
     best_recorded_tier: z.enum(REVIEW_QUEUE_TIERS),

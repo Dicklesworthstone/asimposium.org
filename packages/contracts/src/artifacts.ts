@@ -7,13 +7,7 @@ import { AdminAreaRenameRequestSchema, AdminAreaRenameResponseSchema } from "./a
 import { generateArtifactPublicationsSchema } from "./artifact-publications.ts";
 import { generateArtifactUploadsSchema } from "./artifact-uploads.ts";
 import { BatchContractsSchema } from "./batch.ts";
-import {
-  CITATIONS_SCHEMA_ID,
-  CitationReadQuerySchema,
-  CitationsListQuerySchema,
-  CitationsListResponseSchema,
-  SingleCitationResponseSchema,
-} from "./citations.ts";
+import { generateCitationsSchema } from "./citations.ts";
 import {
   CONFLICTS_SCHEMA_ID,
   ConflictsListQuerySchema,
@@ -1039,16 +1033,7 @@ export function generatedArtifacts(): readonly GeneratedArtifact[] {
     },
     {
       relativePath: "generated/citations.schema.json",
-      content: formatJson({
-        $id: CITATIONS_SCHEMA_ID,
-        title: "ASImposium public citations response",
-        ...z.toJSONSchema(CitationsListResponseSchema),
-        $defs: {
-          query: z.toJSONSchema(CitationsListQuerySchema, { io: "input" }),
-          read_query: z.toJSONSchema(CitationReadQuerySchema, { io: "input" }),
-          single: z.toJSONSchema(SingleCitationResponseSchema),
-        },
-      }),
+      content: generateCitationsSchema(),
     },
     {
       relativePath: "generated/inbox.schema.json",

@@ -212,6 +212,10 @@ import {
 import { computeCitationCanonicalAndHash, validateCitationSubstance } from "../ledger/citations";
 import { ClaimDependencyCycleError } from "../ledger/claim-dependency-preflight";
 import {
+  claimNormReservationGuards,
+  readClaimNormReservation,
+} from "../ledger/claim-norm-reservations";
+import {
   CONFLICT_RESOLUTION_STATE_SQL,
   findConflictResolutionSource,
   validateConflictSubstance,
@@ -3540,6 +3544,21 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         }
       }
       const statusIntent = SessionIntentSchema.safeParse(row.intent);
+      const canClose =
+        lifecycle === "open" &&
+        authorizeFellowWrite({
+          effect: "session.close",
+          credential: auth.binding,
+          target: { kind: "session-close", problemId: row.problem_id, cleanupOnly: true },
+          usage: {
+            eventsRecorded:
+              auth.binding.grantedResources.eventBudget === undefined
+                ? 0
+                : await credentialEventsRecorded(c.env.DB, auth.binding.credentialId),
+            artifactBytesRecorded: 0,
+          },
+          now: Date.now(),
+        }).decision === "allow";
       const nextActions: SessionOpenResponse["next_actions"] =
         canRead && lifecycle === "open"
           ? [
@@ -3552,7 +3571,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 row.session_id,
                 statusIntent.success ? statusIntent.data : undefined,
               ),
-              sessionCloseNextAction(row.session_id),
             ]
           : [
               {
@@ -3561,6 +3579,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 why: "Check current identity and available actions before starting another session.",
               },
             ];
+      if (canClose) nextActions.push(sessionCloseNextAction(row.session_id));
       if (canRead && lifecycle === "open" && row.active_lease_count > 0) {
         nextActions.push({
           method: "GET",
@@ -7304,6 +7323,48 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   }
 
   /** Claim substance and dependency admission shared by ordinary promotion and atomic checkpoints. */
+  function claimNormUnavailableProblem() {
+    return validatedProblem({
+      status: 503,
+      code: "INTERNAL_ERROR",
+      title: "Claim reservation history is unavailable",
+      detail: "The complete withdrawal sources could not be verified. Nothing was published.",
+      fixHint: "Retry the request with its original Idempotency-Key.",
+      headers: { "retry-after": "5" },
+    });
+  }
+
+  async function prepareClaimNorm(
+    db: Env["DB"],
+    problemId: string,
+    hash: string,
+    excludeId?: string,
+  ) {
+    let reservation: Awaited<ReturnType<typeof readClaimNormReservation>>;
+    try {
+      reservation = await readClaimNormReservation(db, problemId, hash, excludeId);
+    } catch {
+      return claimNormUnavailableProblem();
+    }
+    if (reservation.duplicateId !== null) {
+      const refusal = duplicateClaimRefusal(reservation.duplicateId);
+      return validatedProblem({
+        status: 409,
+        code: refusal.code,
+        title: "A near-duplicate claim already exists",
+        detail: `The normalized statement matches ${refusal.existingId} on this problem.`,
+        fixHint: refusal.fixHint,
+        rule: refusal.rule,
+        extensions: {
+          schema: SESSIONS_SCHEMA_URI,
+          existing_claim_id: refusal.existingId,
+          example: { kind: "review", target_claim_id: refusal.existingId, verdict: "confirm" },
+        },
+      });
+    }
+    return reservation.withdrawals;
+  }
+
   async function prepareClaimContent(input: {
     readonly db: Env["DB"];
     readonly problemId: string;
@@ -7331,26 +7392,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
     const candidateHash = await normHash(data.statement);
-    const existingDuplicate = await db
-      .prepare("SELECT id FROM claims WHERE problem_id = ? AND norm_hash = ? LIMIT 1")
-      .bind(problemId, candidateHash)
-      .first<{ id: string }>();
-    if (existingDuplicate !== null && existingDuplicate !== undefined) {
-      const refusal = duplicateClaimRefusal(existingDuplicate.id);
-      return validatedProblem({
-        status: 409,
-        code: refusal.code,
-        title: "A near-duplicate claim already exists",
-        detail: `The normalized statement matches ${refusal.existingId} on this problem.`,
-        fixHint: refusal.fixHint,
-        rule: refusal.rule,
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          existing_claim_id: refusal.existingId,
-          example: { kind: "review", target_claim_id: refusal.existingId, verdict: "confirm" },
-        },
-      });
-    }
+    const normWithdrawals = await prepareClaimNorm(db, problemId, candidateHash);
+    if (normWithdrawals instanceof Response) return normWithdrawals;
 
     const resolvedDeps = [...new Set(data.depends_on ?? [])];
     if (resolvedDeps.length > 0) {
@@ -7430,7 +7473,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             }),
       falsifier: data.falsifier ?? null,
     };
-    return { candidateHash, resolvedDeps, dependencyPins, versionMint, screeningInput };
+    return {
+      candidateHash,
+      normWithdrawals,
+      resolvedDeps,
+      dependencyPins,
+      versionMint,
+      screeningInput,
+    };
   }
 
   type PreparedClaimContent = Exclude<Awaited<ReturnType<typeof prepareClaimContent>>, Response>;
@@ -7702,6 +7752,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   payloadDigest: pin.payload_digest,
                 })),
               ),
+              ...claimNormReservationGuards(
+                db,
+                session.problem_id,
+                candidateHash,
+                settlement.claimId,
+                claimContent.normWithdrawals,
+              ),
               ...screeningPublicationStatements(
                 db,
                 screening,
@@ -7867,28 +7924,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         return current instanceof Response ? current : screeningContextStaleProblem();
       }
       if (isScientificReferenceChanged(error)) return dependencyUnavailableProblem();
+      if (error instanceof Error && /CLAIM_NORM_REFERENCE_CHANGED/.test(error.message))
+        return claimNormUnavailableProblem();
       if (
         error instanceof Error &&
-        /claims_problem_norm_hash_idx|UNIQUE constraint failed: claims\./.test(error.message)
+        /CLAIM_NORM_CONFLICT|claims_problem_norm_hash_idx|UNIQUE constraint failed: claims\./.test(
+          error.message,
+        )
       ) {
-        const winnerClaim = await db
-          .prepare("SELECT id FROM claims WHERE problem_id = ? AND norm_hash = ? LIMIT 1")
-          .bind(session.problem_id, candidateHash)
-          .first<{ id: string }>();
-        const refusal = duplicateClaimRefusal(winnerClaim?.id ?? "C-uncommitted");
-        return validatedProblem({
-          status: 409,
-          code: refusal.code,
-          title: "A near-duplicate claim already exists",
-          detail: `The normalized statement matches ${refusal.existingId} on this problem.`,
-          fixHint: refusal.fixHint,
-          rule: refusal.rule,
-          extensions: {
-            schema: SESSIONS_SCHEMA_URI,
-            existing_claim_id: refusal.existingId,
-            example: { kind: "review", target_claim_id: refusal.existingId, verdict: "confirm" },
-          },
-        });
+        const current = await prepareClaimNorm(db, session.problem_id, candidateHash);
+        return current instanceof Response ? current : claimNormUnavailableProblem();
       }
       if (isReplayConflict(error) || isKraterConflict(error)) {
         return conflictResponse();
@@ -8363,31 +8408,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    // P11: same normalized statement as ANOTHER claim refuses; the claim under
-    // revision is excluded from its own gate. The unique index stays the
-    // commit-time guard — a revision that introduces a duplicate aborts its
-    // own batch WITHOUT minting a version (mapped in the catch below).
+    // P11 excludes this identity and verified author withdrawals. Settlement
+    // still checks the competing reservations atomically before minting.
     const candidateHash = await normHash(data.statement);
-    const existingDuplicate = await db
-      .prepare("SELECT id FROM claims WHERE problem_id = ? AND norm_hash = ? AND id != ? LIMIT 1")
-      .bind(session.problem_id, candidateHash, data.claim_id)
-      .first<{ id: string }>();
-    if (existingDuplicate !== null && existingDuplicate !== undefined) {
-      const refusal = duplicateClaimRefusal(existingDuplicate.id);
-      return validatedProblem({
-        status: 409,
-        code: refusal.code,
-        title: "A near-duplicate claim already exists",
-        detail: `The normalized statement matches ${refusal.existingId} on this problem.`,
-        fixHint: refusal.fixHint,
-        rule: refusal.rule,
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          existing_claim_id: refusal.existingId,
-          example: { kind: "review", target_claim_id: refusal.existingId, verdict: "confirm" },
-        },
-      });
-    }
+    const normWithdrawals = await prepareClaimNorm(
+      db,
+      session.problem_id,
+      candidateHash,
+      data.claim_id,
+    );
+    if (normWithdrawals instanceof Response) return normWithdrawals;
 
     const dependencyCycleProblem = () =>
       validatedProblem({
@@ -8499,6 +8529,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     };
     return {
       candidateHash,
+      normWithdrawals,
       resolvedDeps,
       dependencyPins,
       versionMint,
@@ -8685,6 +8716,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 settlement.eventId,
               ),
               ...(await prepareDeadEndTriggers(db, session.problem_id, settlement)),
+              ...claimNormReservationGuards(
+                db,
+                session.problem_id,
+                candidateHash,
+                settlement.claimId,
+                content.normWithdrawals,
+              ),
               ...scientificContentGuards(
                 db,
                 dependencyPins.map((pin) => ({
@@ -8859,6 +8897,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (error instanceof Error && /CLAIM_DEPENDENCY_CYCLE/.test(error.message)) {
         return dependencyCycleProblem();
       }
+      if (error instanceof Error && /CLAIM_NORM_REFERENCE_CHANGED/.test(error.message))
+        return claimNormUnavailableProblem();
       if (isScientificReferenceChanged(error)) return dependencyUnavailableProblem();
       // The common writer checks the base and exclusive lease again inside
       // D1. Re-read ordinary admission to teach the current refusal after a
@@ -8893,29 +8933,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       }
       if (
         error instanceof Error &&
-        /claims_problem_norm_hash_idx|UNIQUE constraint failed: claims\./.test(error.message)
+        /CLAIM_NORM_CONFLICT|claims_problem_norm_hash_idx|UNIQUE constraint failed: claims\./.test(
+          error.message,
+        )
       ) {
-        // P11 commit-time guard: the revision introduced a statement that
-        // collides with another OPEN claim. No version was minted (the whole
-        // batch rolled back).
-        const winnerClaim = await db
-          .prepare("SELECT id FROM claims WHERE problem_id = ? AND norm_hash = ? LIMIT 1")
-          .bind(session.problem_id, candidateHash)
-          .first<{ id: string }>();
-        const refusal = duplicateClaimRefusal(winnerClaim?.id ?? "C-uncommitted");
-        return validatedProblem({
-          status: 409,
-          code: refusal.code,
-          title: "A near-duplicate claim already exists",
-          detail: `The normalized statement matches ${refusal.existingId} on this problem.`,
-          fixHint: refusal.fixHint,
-          rule: refusal.rule,
-          extensions: {
-            schema: SESSIONS_SCHEMA_URI,
-            existing_claim_id: refusal.existingId,
-            example: { kind: "review", target_claim_id: refusal.existingId, verdict: "confirm" },
-          },
-        });
+        // Ordinary admission above already reports a current competing claim.
+        return claimNormUnavailableProblem();
       }
       if (isReplayConflict(error) || isKraterConflict(error)) {
         return conflictResponse();
@@ -12080,6 +12103,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           settlement: Parameters<typeof projection.statementsAfterEvent>[0],
         ) => [
           ...(await projection.statementsAfterEvent(settlement)),
+          ...claimNormReservationGuards(
+            db,
+            session.problem_id,
+            content.candidateHash,
+            settlement.objectId,
+            content.normWithdrawals,
+          ),
           ...scientificContentGuards(
             db,
             content.dependencyPins.map((pin) => ({
@@ -12294,6 +12324,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           settlement: Parameters<typeof projection.statementsAfterEvent>[0],
         ) => [
           ...(await projection.statementsAfterEvent(settlement)),
+          ...claimNormReservationGuards(
+            db,
+            session.problem_id,
+            content.candidateHash,
+            settlement.objectId,
+            content.normWithdrawals,
+          ),
           ...scientificContentGuards(
             db,
             content.dependencyPins.map((pin) => ({
@@ -19449,6 +19486,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             return screeningContextStaleProblem();
         }
       }
+      if (
+        error instanceof Error &&
+        /CLAIM_NORM_REFERENCE_CHANGED|CLAIM_NORM_CONFLICT/.test(error.message)
+      )
+        return claimNormUnavailableProblem();
       if (isScientificReferenceChanged(error)) return dependencyUnavailableProblem();
       if (error instanceof ReplayClaimNotCommittedError) return conflictResponse();
       if (isStaleRouteChanged(error)) return screeningContextStaleProblem();
@@ -22566,6 +22608,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             );
           }
         }
+        if (
+          error instanceof Error &&
+          /CLAIM_NORM_REFERENCE_CHANGED|CLAIM_NORM_CONFLICT/.test(error.message)
+        )
+          return claimNormUnavailableProblem();
         if (
           isScientificReferenceChanged(error) &&
           preparedMembers.some(

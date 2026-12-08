@@ -11,7 +11,6 @@
 
 /// <reference path="./assets.d.ts" />
 
-import citationsSchemaModule from "../generated/citations.schema.json" with { type: "json" };
 import conflictsSchemaModule from "../generated/conflicts.schema.json" with { type: "json" };
 
 import deadEndsSchemaModule from "../generated/dead-ends.schema.json" with { type: "json" };
@@ -37,6 +36,7 @@ import { generateAdminReportDetailSchema, generateSponsorSuspensionsSchema } fro
 import { generateScreeningAppealsSchema } from "./appeals.ts";
 import { generateArtifactPublicationsSchema } from "./artifact-publications.ts";
 import { generateArtifactUploadsSchema } from "./artifact-uploads.ts";
+import { generateCitationsSchema } from "./citations.ts";
 import { generateClaimsListSchema } from "./claims-list.ts";
 import { generateCommentarySchema } from "./commentary.ts";
 import { generateDirectiveDisclosuresSchema } from "./directive-disclosures.ts";
@@ -212,7 +212,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "citations",
     served_at: "/schemas/citations.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(citationsSchemaModule, "generated/citations.schema.json"),
+    body: generateCitationsSchema(),
   }),
   Object.freeze({
     id: "claims-list",

@@ -546,3 +546,22 @@ export function citationMatchesQuery(
       : face.citation.version === Number(version))
   );
 }
+
+/** Artifact generation and public discovery share the exact schema bytes,
+ * without bundling a second copy of the already-loaded Zod declarations. */
+export function generateCitationsSchema(): string {
+  return `${JSON.stringify(
+    {
+      $id: CITATIONS_SCHEMA_ID,
+      title: "ASImposium public citations response",
+      ...z.toJSONSchema(CitationsListResponseSchema),
+      $defs: {
+        query: z.toJSONSchema(CitationsListQuerySchema, { io: "input" }),
+        read_query: z.toJSONSchema(CitationReadQuerySchema, { io: "input" }),
+        single: z.toJSONSchema(SingleCitationResponseSchema),
+      },
+    },
+    null,
+    2,
+  )}\n`;
+}

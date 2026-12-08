@@ -65,6 +65,9 @@ on:
       - "apps/wire/test/unit/claims-list-read.test.ts"
       - "apps/wire/test/support/claims-list-fixture.ts"
       - "apps/wire/src/ledger/claim-dependency-assessment.ts"
+      - "apps/wire/src/ledger/claim-statement-context.ts"
+      - "apps/wire/src/ledger/claim-norm-reservations.ts"
+      - "apps/wire/test/unit/claim-norm-reservations.test.ts"
       - "apps/wire/src/ledger/reduction-review-completion.ts"
       - "apps/wire/src/mega-commands/ledger-moves.ts"
       - "apps/wire/src/mega-commands/live-provider.ts"
@@ -116,6 +119,10 @@ on:
       - "apps/web/app/reviews/**"
       - "apps/web/test/unit/*review-queue-view.test.ts"
       - "apps/wire/test/unit/statement-review-queue.test.ts"
+      - "apps/wire/test/unit/review-statement-drift.test.ts"
+      - "apps/wire/test/unit/statement-moves.test.ts"
+      - "apps/wire/src/inbox/sponsor-follow-activity.ts"
+      - "apps/wire/test/unit/sponsor-follow-activity.test.ts"
       - "apps/wire/test/integration/statement-review-real-bindings.mjs"
       - "apps/web/app/console/page.tsx"
       - "apps/web/app/console/review-*.ts*"
@@ -188,6 +195,8 @@ jobs:
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/session-intent-context.test.ts apps/wire/test/unit/working-moves.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/problem-membership-admission.test.ts
+          bun test /dev/null --timeout=120000 --test-name-pattern 'centralized Fellow write authorization' apps/wire/test/unit/enrollment.test.ts
           bun test /dev/null --timeout=120000 apps/wire/test/unit/session-intent-routes.test.ts --test-name-pattern 'session intent'
           bun test /dev/null --timeout=120000 apps/wire/test/unit/artifact-store.test.ts apps/wire/test/unit/artifact-publication-retry.test.ts apps/wire/test/unit/artifact-publication-review.test.ts apps/wire/test/unit/session-directory.test.ts apps/wire/test/unit/enrollment-router.test.ts apps/wire/test/unit/enrollment-sponsor-routes.test.ts apps/wire/test/unit/mega-commands.test.ts
           bun test /dev/null --timeout=120000 apps/wire/test/unit/session-routes.test.ts --test-name-pattern 'session directory|session open acknowledges|session open without|stale protocol and refused|private admission checks|same-key races atomically|revoke landing before the open'
@@ -255,6 +264,7 @@ jobs:
           CLOUDFLARE_CF_FETCH_ENABLED: "false"
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/replacement-claim-moves.test.ts apps/wire/test/unit/public-moves.test.ts
+          bun test /dev/null --timeout=120000 --test-name-pattern 'claim norm reservations|P11' apps/wire/test/unit/claim-norm-reservations.test.ts
           node apps/wire/test/integration/moves-real-bindings.mjs
       - name: Error reference and recovery regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
@@ -320,6 +330,7 @@ jobs:
           CLOUDFLARE_CF_FETCH_ENABLED: "false"
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/*review-request*.test.ts apps/wire/test/unit/review-matching-*.test.ts apps/wire/test/unit/review-invitation-pack.test.ts apps/wire/test/unit/review-queue-pack.test.ts apps/wire/test/unit/review-pack-autoselection.test.ts apps/wire/test/unit/review-queue-read.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/review-statement-drift.test.ts apps/wire/test/unit/statement-moves.test.ts apps/wire/test/unit/sponsor-follow-activity.test.ts
           node apps/wire/test/integration/matchmaking-real-bindings.mjs
       - name: Sponsor invitation context and exact Fellow review steering
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}

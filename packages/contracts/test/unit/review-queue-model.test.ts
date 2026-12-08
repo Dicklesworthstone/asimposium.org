@@ -1,6 +1,32 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { parseReviewQueueAfter, reviewQueueAfter } from "../../src/review-queue-model";
+import {
+  parseReviewQueueAfter,
+  reviewQueueAfter,
+  reviewQueueNeeds,
+} from "../../src/review-queue-model";
+
+test("statement drift withholds every review need without hiding falsification work", () => {
+  assert.deepEqual(reviewQueueNeeds({ need: "independent-review", statement_drift: true }), []);
+  assert.deepEqual(
+    reviewQueueNeeds({
+      need: "recheck-stale-inputs",
+      statement_drift: true,
+    }),
+    [],
+  );
+  assert.deepEqual(
+    reviewQueueNeeds({
+      need: "cross-family-review",
+      additional_need: "falsification-attempt",
+      statement_drift: true,
+    }),
+    ["falsification-attempt"],
+  );
+  assert.deepEqual(reviewQueueNeeds({ need: "falsification-attempt", statement_drift: true }), [
+    "falsification-attempt",
+  ]);
+});
 
 test("no cursor means the first admission-ordered page", () => {
   assert.equal(parseReviewQueueAfter(undefined), undefined);

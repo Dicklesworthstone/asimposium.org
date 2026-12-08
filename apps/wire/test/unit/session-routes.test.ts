@@ -9382,7 +9382,7 @@ describe("session protocol routes", () => {
       const originalHistory = await f.db
         .prepare("SELECT * FROM workshop_revisions WHERE workshop_id = ? AND version = 1")
         .bind(draft.workshop_id)
-        .first();
+        .first<Record<string, unknown>>();
       const published = await f.post(`${f.path}/promote`, {
         workshop_id: draft.workshop_id,
         expected_workshop_version: draft.version,

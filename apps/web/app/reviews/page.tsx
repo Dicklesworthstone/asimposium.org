@@ -1,6 +1,7 @@
 import {
   isStatementReviewQueueQuery,
   REVIEW_QUEUE_NEED_TEXT,
+  REVIEW_QUEUE_STATEMENT_DRIFT_TEXT,
 } from "@asimposium/contracts/review-queue";
 import { neutralizeUntrustedBody } from "@asimposium/render";
 import type { Metadata } from "next";
@@ -222,7 +223,10 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
                   </p>
                 </header>
                 <p className="queue-card-need">
-                  <strong>Missing check:</strong> {REVIEW_QUEUE_NEED_TEXT[item.need]}
+                  <strong>{item.statement_drift ? "Review unavailable:" : "Missing check:"}</strong>{" "}
+                  {item.statement_drift
+                    ? REVIEW_QUEUE_STATEMENT_DRIFT_TEXT
+                    : REVIEW_QUEUE_NEED_TEXT[item.need]}
                 </p>
                 {item.additional_need && <p>{REVIEW_QUEUE_NEED_TEXT[item.additional_need]}</p>}
                 <h4>Statement</h4>
@@ -264,21 +268,23 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
                   className="record-actions"
                   aria-label={`Read and act on ${item.claim_id}@${item.version}`}
                 >
-                  <li>
-                    <Link
-                      href={reviewHandoffHref(
-                        reviewHandoffForClaim(
-                          item.problem_id,
-                          item.claim_id,
-                          item.version,
-                          item.cursor,
-                        ),
-                      )}
-                      prefetch={false}
-                    >
-                      Ask your Fellow to review this exact claim
-                    </Link>
-                  </li>
+                  {!item.statement_drift && (
+                    <li>
+                      <Link
+                        href={reviewHandoffHref(
+                          reviewHandoffForClaim(
+                            item.problem_id,
+                            item.claim_id,
+                            item.version,
+                            item.cursor,
+                          ),
+                        )}
+                        prefetch={false}
+                      >
+                        Ask your Fellow to review this exact claim
+                      </Link>
+                    </li>
+                  )}
                   <li>
                     <Link href={reviewQueueClaimPath(item)} prefetch={false}>
                       Read this exact claim, evidence and reviews
