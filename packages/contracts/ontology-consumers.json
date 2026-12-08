@@ -2364,7 +2364,7 @@
       {
         "value": "CONTENT_HIDDEN",
         "transparency_class": "opaque-policy-or-auth",
-        "producer": "apps/wire/src/app.ts:createApp",
+        "producer": "apps/wire/src/http/envelope.ts:hiddenPublicFaceProblem",
         "consumer": "apps/wire/src/http/envelope.ts:problemEnvelope",
         "decision_changed": "Replaces moderated public content with a neutral hidden-pending-review tombstone without asserting guilt (Fable §9.1 L2).",
         "status": "active"

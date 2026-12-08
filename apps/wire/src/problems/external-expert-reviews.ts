@@ -408,19 +408,31 @@ export async function revokeExternalExpertReview(
   ]);
   const results = checkedD1Batch(
     await db.batch([
-      db.prepare(
-        `INSERT INTO operator_audit
+      db
+        .prepare(
+          `INSERT INTO operator_audit
          (event_id, seq, operator_id, action, target_id, reason, before_state_digest, after_state_digest, created_at)
          SELECT ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM operator_audit), ?,
                 'external-expert-review-revoked', review_record_id, ?, ?, ?, ?
          FROM external_expert_reviews
          WHERE problem_id = ? AND review_record_id = ? AND revoked_at IS NULL`,
-      ).bind(mintModerationId("OA"), operatorId, input.reason, beforeDigest, afterDigest,
-        revokedAt, problemId, input.review_record_id),
-      db.prepare(
-        `UPDATE external_expert_reviews SET revoked_at = ?, revoked_by_operator_id = ?
+        )
+        .bind(
+          mintModerationId("OA"),
+          operatorId,
+          input.reason,
+          beforeDigest,
+          afterDigest,
+          revokedAt,
+          problemId,
+          input.review_record_id,
+        ),
+      db
+        .prepare(
+          `UPDATE external_expert_reviews SET revoked_at = ?, revoked_by_operator_id = ?
          WHERE problem_id = ? AND review_record_id = ? AND revoked_at IS NULL`,
-      ).bind(revokedAt, operatorId, problemId, input.review_record_id),
+        )
+        .bind(revokedAt, operatorId, problemId, input.review_record_id),
       read,
     ]),
     3,

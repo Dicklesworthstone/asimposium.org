@@ -30,7 +30,10 @@ import {
 import { listSynthesisDraftsForSponsor, publishSynthesisDraftForSponsor } from "./synthesis-drafts";
 
 const PROBLEMS_SCHEMA_URL = "https://a.asimposium.org/schemas/problems.v1.json";
-const REVOKE_EXAMPLE = { review_record_id: "EER-00000000000000000000000001", reason: "recorded-in-error" };
+const REVOKE_EXAMPLE = {
+  review_record_id: "EER-00000000000000000000000001",
+  reason: "recorded-in-error",
+};
 
 function privateResponse(response: Response) {
   response.headers.set("cache-control", "private, no-store");
@@ -338,8 +341,7 @@ export function createSynthesisDraftsAndExternalReviewsApp(
           status: 415,
           code: "SCHEMA_INVALID",
           title: "Content-Type application/json is required",
-          detail:
-            `${route} requires Content-Type: application/json.`,
+          detail: `${route} requires Content-Type: application/json.`,
           fixHint: "Send header Content-Type: application/json with the JSON body.",
           rule: "A5",
           extensions: {
@@ -398,15 +400,21 @@ export function createSynthesisDraftsAndExternalReviewsApp(
           code: "SCHEMA_INVALID",
           title: "Malformed JSON body",
           detail: "The external expert review request body must be valid JSON.",
-          fixHint: operation === "revoke" ? "Send the review record id and revocation reason." : "Send an ExternalExpertReviewCreateRequest JSON object.",
+          fixHint:
+            operation === "revoke"
+              ? "Send the review record id and revocation reason."
+              : "Send an ExternalExpertReviewCreateRequest JSON object.",
           rule: "A5",
           extensions: {
             schema: PROBLEMS_SCHEMA_URL,
-            example: operation === "revoke" ? REVOKE_EXAMPLE : {
-              claim_id: "C-1",
-              claim_version: 1,
-              verdict: "supports-resolution",
-            },
+            example:
+              operation === "revoke"
+                ? REVOKE_EXAMPLE
+                : {
+                    claim_id: "C-1",
+                    claim_version: 1,
+                    verdict: "supports-resolution",
+                  },
           },
         }),
       );
@@ -414,32 +422,41 @@ export function createSynthesisDraftsAndExternalReviewsApp(
     if (operation === "revoke") {
       const parsed = ExternalExpertReviewRevokeRequestSchema.safeParse(bodyValue);
       if (!parsed.success) {
-        return privateResponse(validatedProblem({
-          status: 422,
-          code: "SCHEMA_INVALID",
-          title: "Invalid external review revocation",
-          detail: "Revocation requires an exact review record id and a supported reason.",
-          rule: "A5",
-          fixHint: "Supply review_record_id and a reason of withdrawn-by-reviewer or recorded-in-error.",
-          extensions: {
-            schema: PROBLEMS_SCHEMA_URL,
-            example: REVOKE_EXAMPLE,
-          },
-        }));
+        return privateResponse(
+          validatedProblem({
+            status: 422,
+            code: "SCHEMA_INVALID",
+            title: "Invalid external review revocation",
+            detail: "Revocation requires an exact review record id and a supported reason.",
+            rule: "A5",
+            fixHint:
+              "Supply review_record_id and a reason of withdrawn-by-reviewer or recorded-in-error.",
+            extensions: {
+              schema: PROBLEMS_SCHEMA_URL,
+              example: REVOKE_EXAMPLE,
+            },
+          }),
+        );
       }
       const record = await revokeExternalExpertReview(
-        options.db, problemId, authenticated.principal.operatorId, parsed.data,
+        options.db,
+        problemId,
+        authenticated.principal.operatorId,
+        parsed.data,
       );
       if (record === null) {
-        return privateResponse(validatedProblem({
-          status: 404,
-          code: "MODERATION_TARGET_NOT_FOUND",
-          title: "External review record unavailable",
-          detail: "This problem has no matching external expert review record.",
-          fixHint: "Inspect the problem's recorded external reviews and select the intended identifier.",
-          rule: "A5",
-          extensions: { schema: PROBLEMS_SCHEMA_URL, example: parsed.data },
-        }));
+        return privateResponse(
+          validatedProblem({
+            status: 404,
+            code: "MODERATION_TARGET_NOT_FOUND",
+            title: "External review record unavailable",
+            detail: "This problem has no matching external expert review record.",
+            fixHint:
+              "Inspect the problem's recorded external reviews and select the intended identifier.",
+            rule: "A5",
+            extensions: { schema: PROBLEMS_SCHEMA_URL, example: parsed.data },
+          }),
+        );
       }
       return privateResponse(c.json(record, 200));
     }
