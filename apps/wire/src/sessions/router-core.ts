@@ -693,7 +693,7 @@ const DEFAULT_PACK_TOKENS: Readonly<Record<PackProfile, number>> = {
   hello: 400,
   orient: 1500,
   working: 4000,
-  claim: 2500,
+  claim: 4000,
   review: 4000,
   digest: 800,
   graveyard: 2000,

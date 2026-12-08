@@ -700,7 +700,7 @@
         "value": "claim",
         "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
         "consumer": "cli/src/session_reads.rs:read_path",
-        "decision_changed": "Focuses the 2,500-token pack budget on a single version-pinned claim C-n@v (validating PackTargetQuerySchema and disclosing omitted claim-detail when untargeted).",
+        "decision_changed": "Focuses the 4,000-token default pack budget on a single version-pinned claim C-n@v (validating PackTargetQuerySchema and disclosing omitted claim-detail when untargeted).",
         "status": "active"
       },
       {

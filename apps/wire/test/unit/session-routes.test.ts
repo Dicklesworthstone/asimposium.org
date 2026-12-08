@@ -25227,6 +25227,17 @@ describe("committed promotion outbox nudge", () => {
         reviewPack.items.some((item) => item.kind === "claim-evidence" && item.id === evidenceId),
       ).toBe(true);
 
+      const claimPackRes = await reviewer.call(
+        `/v1/sessions/${reviewerSession}/pack?profile=claim&target=${claimId}@1`,
+      );
+      expect(claimPackRes.status).toBe(200);
+      const claimPack = PackResponseSchema.parse(await claimPackRes.json());
+      expect(claimPack.budget_tokens).toBe(4000);
+      expect(claimPack.items.some((item) => item.kind === "claim-detail")).toBe(true);
+      expect(
+        claimPack.items.some((item) => item.kind === "claim-evidence" && item.id === evidenceId),
+      ).toBe(true);
+
       const workingPackRes = await reviewer.call(
         `/v1/sessions/${reviewerSession}/pack?profile=working`,
       );
