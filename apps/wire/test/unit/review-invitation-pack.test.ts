@@ -370,16 +370,48 @@ test("view projection cannot leak private work products, global counters or supp
   }
 });
 
-test("target withdrawal is displayed as unavailable rather than a fresh review instruction", async () => {
+test("an unavailable accepted claim target preserves uncertainty without a review instruction", async () => {
   const f = fixture();
   try {
     f.add(1, "accept");
     const pack = await f.read("P-DEMO", async () =>
-      view(1, { effective_status: "target-unavailable" }),
+      view(1, { status: "accepted", effective_status: "target-unavailable" }),
     );
     assert.equal(JSON.parse(pack.candidates[0]!.body).effective_status, "target-unavailable");
     assert.equal(pack.acceptedTargets, undefined);
+    assert.deepEqual(
+      pack.omitted.map((item) => item.reason),
+      ["review_assignment_unavailable"],
+    );
     assert.ok(!pack.candidates[0]!.body.includes('"method":"POST"'));
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("expired, closed and unaccepted invitations do not block automatic claim review", async () => {
+  const f = fixture();
+  try {
+    f.add(1, "accept");
+    for (const patch of [
+      { status: "accepted", expires_at: 1000 },
+      { status: "offered" },
+      { status: "completed" },
+      { status: "cancelled" },
+      { status: "declined" },
+    ] as const) {
+      const pack = await f.read("P-DEMO", async () =>
+        view(1, { effective_status: "target-unavailable", ...patch }),
+      );
+      assert.equal(pack.acceptedTargets, undefined);
+      assert.deepEqual(pack.omitted, []);
+    }
+    const statement = await f.read("P-DEMO", async () =>
+      statementView(1, { status: "accepted", effective_status: "target-unavailable" }),
+    );
+    assert.equal(statement.acceptedTargets, undefined);
+    assert.equal(statement.statementTargets, undefined);
+    assert.deepEqual(statement.omitted, []);
   } finally {
     f.sqlite.close();
   }

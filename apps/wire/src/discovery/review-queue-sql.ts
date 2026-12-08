@@ -1,5 +1,6 @@
 import { eventContentHiddenSql } from "../krater/public-content";
 import { offScopeClaimSql, offScopeProblemSql, offScopePublicationSql } from "./public-scope.ts";
+import type { ReviewQueueSnapshot } from "./review-queue-admissions";
 
 /** Read-only query plans. Admission order is immutable; ranking is page-local.
  * All SQL values are bound. Never derive queue priority from engagement data. */
@@ -12,6 +13,7 @@ function discoverySql(
   knownProblem = false,
   excludeOffScope = false,
   areaScoped = false,
+  nomination = "",
 ): string {
   return `
 WITH review_scope AS (${scope})
@@ -42,6 +44,7 @@ WITH review_scope AS (${scope})
       AND NOT ${eventContentHiddenSql("a")}`
         : ""
     }
+    ${nomination}
     AND (? IS NULL OR p.id = ?)
     AND (a.created_at > ? OR (a.created_at = ? AND a.id > ?))
   ORDER BY a.created_at ASC, a.id ASC LIMIT ?`;
@@ -69,11 +72,35 @@ export const REVIEW_QUEUE_AREA_DISCOVERY_SQL = discoverySql(
  * this mode. The three additional bindings are through, problem and through. */
 const SNAPSHOT_SCOPE =
   "SELECT p.*, ? AS cursor FROM problems p WHERE p.id = ? AND p.public_seq >= ?";
-export const REVIEW_QUEUE_SNAPSHOT_SQL = discoverySql(SNAPSHOT_SCOPE);
-export const REVIEW_QUEUE_DISCOVERY_SNAPSHOT_SQL = discoverySql(SNAPSHOT_SCOPE, false, true);
 /** Known-URL unlisted work is readable only at an explicit single-problem cut.
- * This query cannot enumerate other unlisted problems or expose private drafts. */
-export const REVIEW_QUEUE_KNOWN_PROBLEM_SQL = discoverySql(SNAPSHOT_SCOPE, true);
+ * Reviewer nomination only removes work the ordinary post-filter would refuse;
+ * canonical body/privacy/scientific checks still decide each admitted target. */
+export function reviewQueueSnapshotSql(snapshot: ReviewQueueSnapshot): string {
+  const reviewer = snapshot.nomination?.reviewer;
+  return discoverySql(
+    SNAPSHOT_SCOPE,
+    snapshot.includeUnlisted === true,
+    snapshot.excludeOffScope === true,
+    false,
+    `${
+      // Authorship belongs to the original publication, never its latest editor
+      // or the author's current sponsor. Null identities reach canonical checks.
+      reviewer ? "AND a.actor_fellow_id IS NOT ? AND a.actor_sponsor_id IS NOT ?" : ""
+    }
+    ${
+      snapshot.nomination?.excludeReviewed
+        ? `AND NOT EXISTS (SELECT 1 FROM reviews r JOIN events e ON e.id = r.source_event_id
+          AND e.problem_id = r.problem_id AND e.object_id = r.review_id
+          AND e.object_kind = 'review' AND e.type = 'review.created'
+          AND e.seq = r.source_seq AND e.actor_fellow_id = r.reviewer_fellow_id
+          WHERE r.problem_id = p.id AND r.reviewer_fellow_id = ?
+            AND r.target_claim_id = h.object_id AND r.target_version = h.object_version
+            AND e.seq <= p.cursor)`
+        : ""
+    }
+    ${snapshot.exactTarget ? "AND a.object_id = ? AND h.object_version = ?" : ""}`,
+  );
+}
 
 /** Body and dependency metadata are read in the same D1 batch as the shared
  * scientific fold. Present-day visibility/redaction wins over captured cursors.

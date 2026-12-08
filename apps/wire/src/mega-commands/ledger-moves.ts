@@ -534,7 +534,19 @@ export async function loadLedgerMoves(
   ) {
     return { items: [], moves: [], degraded: false, continuation: null };
   }
-  const queue = await loadLedgerMoveQueue(db, problemId, dependencies, through, options);
+  const queue = await loadLedgerMoveQueue(db, problemId, dependencies, through, {
+    ...options,
+    // Authors and previous reviewers cannot exhaust a review-only admission
+    // budget. Evidence and private friction still need those same targets.
+    ...(through !== undefined && permissions.review && !permissions.evidence && !privateFriction
+      ? {
+          nomination: {
+            reviewer: viewer,
+            excludeReviewed: !dependencies.refutationFollowups || options.now === undefined,
+          },
+        }
+      : {}),
+  });
   const { items } = queue;
   const reviewed = new Set<string>();
   const reviewItems = items.filter(
@@ -613,7 +625,10 @@ export async function loadLedgerMoveQueue(
   problemId: string,
   dependencies: Pick<LedgerMovesDependencies, "loadQueue">,
   through?: number,
-  options: { readonly includeUnlisted?: boolean } = {},
+  options: {
+    readonly includeUnlisted?: boolean;
+    readonly nomination?: ReviewQueueSnapshot["nomination"];
+  } = {},
 ): Promise<{ items: ReviewQueueItem[]; degraded: boolean; continuation: string | null }> {
   const items: ReviewQueueItem[] = [];
   if (through !== undefined && (!Number.isSafeInteger(through) || through < 0)) {
@@ -621,7 +636,8 @@ export async function loadLedgerMoveQueue(
   }
   if (
     (options.includeUnlisted !== undefined && typeof options.includeUnlisted !== "boolean") ||
-    (options.includeUnlisted === true && through === undefined)
+    ((options.includeUnlisted === true || options.nomination !== undefined) &&
+      through === undefined)
   )
     throw new Error("MOVE_QUEUE_SNAPSHOT_INVALID");
   const snapshot: ReviewQueueSnapshot | undefined =
@@ -631,6 +647,7 @@ export async function loadLedgerMoveQueue(
           problemId,
           through,
           ...(options.includeUnlisted === true ? { includeUnlisted: true } : {}),
+          ...(options.nomination === undefined ? {} : { nomination: options.nomination }),
         };
   let after: string | undefined;
   let degraded = false;

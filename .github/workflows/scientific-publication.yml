@@ -319,7 +319,7 @@ jobs:
         env:
           CLOUDFLARE_CF_FETCH_ENABLED: "false"
         run: |
-          bun test /dev/null --timeout=120000 apps/wire/test/unit/*review-request*.test.ts apps/wire/test/unit/review-matching-*.test.ts apps/wire/test/unit/review-invitation-pack.test.ts apps/wire/test/unit/review-queue-pack.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/*review-request*.test.ts apps/wire/test/unit/review-matching-*.test.ts apps/wire/test/unit/review-invitation-pack.test.ts apps/wire/test/unit/review-queue-pack.test.ts apps/wire/test/unit/review-pack-autoselection.test.ts apps/wire/test/unit/review-queue-read.test.ts
           node apps/wire/test/integration/matchmaking-real-bindings.mjs
       - name: Sponsor invitation context and exact Fellow review steering
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
