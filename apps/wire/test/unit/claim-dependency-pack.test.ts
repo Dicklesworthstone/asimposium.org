@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
-import { ClaimFaceResponseSchema } from "@asimposium/contracts";
+import { ClaimFaceResponseSchema, ProblemGovernanceEventSchema } from "@asimposium/contracts";
 import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
 import { type Projection, renderAllFaces } from "@asimposium/render";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
@@ -203,9 +203,9 @@ for (const { name, result } of unconfirmedReads) {
       return results;
     }) as D1Database["batch"];
     // Every constituent is mandatory: target, evidence, reviews, premise
-    // closure and assessment, relations, proof gaps, and scientific timeline.
-    for (faultAt = 0; faultAt < 8; faultAt++) {
-      if (faultAt < 7) {
+    // closure and assessment, proof gaps, statement context, and scientific timeline.
+    for (faultAt = 0; faultAt < 9; faultAt++) {
+      if (faultAt < 8) {
         await expect(readTargetClaimPack(f.d1, "P-PACK", 3, "C-3@1")).rejects.toThrow(
           "Target claim snapshot unavailable",
         );
@@ -242,7 +242,7 @@ test("the production claim pack composes direct and transitive records in one ba
   const f = fixture();
   await f.chain();
   const section = await f.pack();
-  expect(f.batches).toEqual([7]);
+  expect(f.batches).toEqual([8]);
   const deps = bodies(section, "claim-dependency");
   expect(deps.map((d) => [d.claim_id, d.dependency_depth])).toEqual([
     ["C-2", 1],
@@ -268,7 +268,7 @@ test("public snapshots share the same dependencies while retaining the scientifi
   const f = fixture();
   await f.chain();
   const snapshot = await readPublicClaimSnapshot(f.d1, "P-PACK", 3, "C-3", 1);
-  expect(f.batches).toEqual([8]);
+  expect(f.batches).toEqual([9]);
   expect(snapshot.fold.currentVersion).toBe(1);
   expect(snapshot.section).toEqual(await f.pack());
 });
@@ -1481,9 +1481,9 @@ test("production review and retry recommendations share premise standing with ex
   expect(
     (await loadReviewQueueAtCursor(f.d1, "P-PACK", 5)).candidates.map((c) => c.claim_id),
   ).toContain("C-3");
-  // One admission snapshot, one metadata/timeline batch, and one bounded
+  // One admission snapshot, one metadata/timeline/formulation batch, and one bounded
   // graph batch per dependent root; leaf claims need no extra graph read.
-  expect(f.batches).toEqual([2, 6, 2, 2]);
+  expect(f.batches).toEqual([2, 9, 2, 2]);
   expect(
     (await loadDeadEndRetryPage(f.d1, "P-PACK", 5)).items.map((item) => item.dead_end_id),
   ).toEqual(["DE-1"]);
@@ -1631,7 +1631,7 @@ test("proof obligations: root and transitive gaps are composed in the claim tran
   await proofGapEvent(f, 5, { claim: "C-1" });
   const section = await f.pack("C-3@1", 5),
     gaps = bodies(section, "claim-proof-gap");
-  expect(f.batches).toEqual([7]);
+  expect(f.batches).toEqual([8]);
   expect(gaps.map((g) => g.target)).toEqual(["C-3@1", "C-1@1"]);
   expect(gaps[1].dependency_path).toEqual(["C-3@1", "C-2@1", "C-1@1"]);
   expect(gaps[1].filing.fellow_id).toBe("F-gap-author");
@@ -1651,7 +1651,7 @@ test("proof obligations: public snapshots and isolated claim packs retain identi
   await f.chain();
   await proofGapEvent(f, 4);
   const snapshot = await readPublicClaimSnapshot(f.d1, "P-PACK", 4, "C-3", 1);
-  expect(f.batches).toEqual([8]);
+  expect(f.batches).toEqual([9]);
   expect(snapshot.section).toEqual(await f.pack("C-3@1", 4));
   expect(snapshot.fold.disposition).toBe("open");
   expect(bodies(snapshot.section, "claim-proof-gap")[0].status).toBe("open");
@@ -1739,7 +1739,7 @@ test("proof obligations: unrelated history cannot crowd out the root and pinned 
   const section = await f.pack("C-3@1", 13),
     summary = bodies(section, "claim-detail")[0].proof_obligations,
     gaps = bodies(section, "claim-proof-gap");
-  expect(f.batches).toEqual([7]);
+  expect(f.batches).toEqual([8]);
   expect(gaps.map((gap) => [gap.gap_id, gap.target])).toEqual([
     ["G-12", "C-3@1"],
     ["G-13", "C-1@1"],
@@ -1864,4 +1864,129 @@ test("proof obligations: root redaction still suppresses the entire target secti
   await proofGapEvent(f, 4);
   f.db.exec("UPDATE event_content SET redacted_at='now' WHERE event_id='E-3'");
   expect((await f.pack("C-3@1", 4)).candidates).toEqual([]);
+});
+
+async function appendFormulationContextSource(
+  f: ReturnType<typeof fixture>,
+  type: "problem.admitted" | "problem.statement-revised" | "claim.reanchored",
+  version: number,
+  payload: object,
+): Promise<number> {
+  const seq = (
+    f.db.query("SELECT COALESCE(MAX(seq),0)+1 AS seq FROM events").get() as { seq: number }
+  ).seq;
+  const event = `E-formulation-context-${seq}`;
+  const raw = JSON.stringify(payload);
+  const hash = await digest(raw);
+  const reanchor = type === "claim.reanchored";
+  f.db
+    .prepare(`INSERT INTO events VALUES (?, 'P-PACK', ?, ?, ?, ?, ?, ?,
+    'F-fixture', 'usr-fixture', 'S-fixture', 'declared-model', 'declared-harness',
+    '2026-10-01T00:00:00.000Z')`)
+    .run(
+      event,
+      reanchor ? "C-1" : "P-PACK",
+      version,
+      type,
+      reanchor ? "claim" : "problem",
+      seq,
+      hash,
+    );
+  f.db.prepare("INSERT INTO event_content VALUES (?, ?, ?, NULL)").run(event, hash, raw);
+  return seq;
+}
+
+async function claimPackFormulation(f: ReturnType<typeof fixture>, version: number) {
+  const payload = ProblemGovernanceEventSchema.parse({
+    action: version === 1 ? "publish" : "revise-statement",
+    previous_status: version === 1 ? "private-draft" : "active",
+    previous_statement_version: Math.max(1, version - 1),
+    acting_principal: { type: "sponsor", id: "usr_fixture" },
+    source_fellow_id: "F-fixture",
+    problem: {
+      id: "P-PACK",
+      title: "Exact claim formulation context",
+      status: version === 1 ? "sharpening" : "active",
+      current_statement_version: version,
+      statement: `Every input in the finite domain 1..${version * 10} satisfies the predicate.`,
+      falsifier: "An input in the stated finite domain that violates the predicate.",
+      motivation: "Claims and reviews must identify the formulation they address.",
+      updated_at: "2026-10-01T00:00:00.000Z",
+    },
+  });
+  return appendFormulationContextSource(
+    f,
+    version === 1 ? "problem.admitted" : "problem.statement-revised",
+    version,
+    payload,
+  );
+}
+
+test("exact claim and review context follows formulation drift and explicit reanchor at the captured cut", async () => {
+  const f = fixture();
+  await claimPackFormulation(f, 1);
+  await f.add(1);
+  const before = await f.pack("C-1@1", 2);
+  expect(bodies(before, "claim-detail")[0].statement_context).toEqual({
+    through: 2,
+    anchored_statement: { version: 1, read_url: "/p/P-PACK/statements/1.md?through=2" },
+    current_statement: { version: 1, read_url: "/p/P-PACK/statements/1.md?through=2" },
+    drifted: false,
+  });
+  const revisedAt = await claimPackFormulation(f, 2);
+  const drifted = await f.pack("C-1@1", revisedAt);
+  expect(bodies(drifted, "claim-detail")[0].statement_context).toEqual({
+    through: revisedAt,
+    anchored_statement: { version: 1, read_url: `/p/P-PACK/statements/1.md?through=${revisedAt}` },
+    current_statement: { version: 2, read_url: `/p/P-PACK/statements/2.md?through=${revisedAt}` },
+    drifted: true,
+  });
+  const warning = drifted.candidates.find((item) => item.id === "SYS-claim-statement-drift");
+  expect(warning).toMatchObject({ scope: "system", untrusted: false });
+  expect(warning?.body).toContain("anchored to S@1");
+  expect(warning?.body).toContain("cursor uses S@2");
+  expect((await readPublicClaimSnapshot(f.d1, "P-PACK", revisedAt, "C-1", 1)).section).toEqual(
+    drifted,
+  );
+  expect(await f.pack("C-1@1", 2)).toEqual(before);
+
+  const reanchoredAt = await appendFormulationContextSource(f, "claim.reanchored", 1, {
+    claim_id: "C-1",
+    base_version: 1,
+    statement_version: 2,
+  });
+  const reanchored = await f.pack("C-1@1", reanchoredAt);
+  expect(bodies(reanchored, "claim-detail")[0].statement_context).toMatchObject({
+    anchored_statement: { version: 2 },
+    current_statement: { version: 2 },
+    drifted: false,
+  });
+  expect(reanchored.candidates.some((item) => item.id === "SYS-claim-statement-drift")).toBe(false);
+  expect(await f.pack("C-1@1", revisedAt)).toEqual(drifted);
+});
+
+test("unavailable formulation context is explicit while the exact claim remains readable", async () => {
+  const f = fixture();
+  await claimPackFormulation(f, 1);
+  await f.add(1);
+  const revisedAt = await claimPackFormulation(f, 2);
+  control(f, `#${revisedAt}`);
+  const hidden = await f.pack("C-1@1", revisedAt);
+  expect(bodies(hidden, "claim-detail")[0]).toMatchObject({ statement: "Proposition 1." });
+  expect(bodies(hidden, "claim-detail")[0].statement_context).toBeUndefined();
+  expect(hidden.omitted).toContainEqual({
+    reason: "statement_context_unavailable",
+    detail:
+      "C-1@1: the claim's anchoring and current formulation could not both be verified at this cursor.",
+  });
+  expect(hidden.candidates.some((item) => item.id === "SYS-claim-statement-drift")).toBe(false);
+  control(f, `#${revisedAt}`, "visible");
+  f.db
+    .prepare("UPDATE event_content SET payload_json='{}' WHERE event_id=?")
+    .run(`E-formulation-context-${revisedAt}`);
+  const corrupt = await f.pack("C-1@1", revisedAt);
+  expect(bodies(corrupt, "claim-detail")[0].statement_context).toBeUndefined();
+  expect(corrupt.omitted).toContainEqual(
+    expect.objectContaining({ reason: "statement_context_unavailable" }),
+  );
 });

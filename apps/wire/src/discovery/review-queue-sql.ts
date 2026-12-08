@@ -98,6 +98,22 @@ export function reviewQueueSnapshotSql(snapshot: ReviewQueueSnapshot): string {
             AND e.seq <= p.cursor)`
         : ""
     }
+    ${
+      // Review-only discovery must reach claims beyond a prefix awaiting
+      // reanchoring. Exact assignments still inspect their source and explain
+      // unavailability; broad evidence/private-work reads keep every target.
+      reviewer && !snapshot.exactTarget
+        ? `AND NOT EXISTS (SELECT 1 FROM events formulation
+          WHERE formulation.problem_id = p.id AND formulation.object_kind = 'problem'
+            AND formulation.object_id = p.id AND formulation.type = 'problem.statement-revised'
+            AND formulation.seq > h.seq AND formulation.seq <= p.cursor
+            AND NOT EXISTS (SELECT 1 FROM events anchor
+              WHERE anchor.problem_id = p.id AND anchor.object_kind = 'claim'
+                AND anchor.object_id = h.object_id AND anchor.object_version = h.object_version
+                AND anchor.type = 'claim.reanchored' AND anchor.seq > formulation.seq
+                AND anchor.seq <= p.cursor))`
+        : ""
+    }
     ${snapshot.exactTarget ? "AND a.object_id = ? AND h.object_version = ?" : ""}`,
   );
 }
@@ -114,6 +130,10 @@ SELECT p.id AS problem_id, h.id AS event_id, h.object_id AS claim_id,
   a.actor_sponsor_id AS author_sponsor_id, a.payload_sha256 AS author_payload_sha256,
   ac.payload_json AS author_payload_json,
   v.kind, v.statement, v.falsifier, v.content_digest,
+  EXISTS (SELECT 1 FROM events formulation WHERE formulation.problem_id = p.id
+    AND formulation.object_kind = 'problem' AND formulation.object_id = p.id
+    AND formulation.type = 'problem.statement-revised' AND formulation.seq <= ?)
+    AS has_statement_revision,
   (SELECT json_group_array(json(dependency_json)) FROM (
     SELECT json_object('event_id', de.id, 'claim_id', de.object_id,
       'payload_sha256', de.payload_sha256, 'payload_json', dc.payload_json) AS dependency_json

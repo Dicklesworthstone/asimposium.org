@@ -10,6 +10,7 @@ import {
 } from "@asimposium/contracts";
 import { tryBuildEvidenceArtifactDiscovery } from "@asimposium/contracts/artifact-publications";
 import { eventTailPath } from "@asimposium/contracts/event-tail";
+import { statementVersionPath } from "@asimposium/contracts/statements";
 import {
   neutralizeUntrustedBody,
   type PackCandidate,
@@ -36,6 +37,11 @@ import {
   prepareDependencyClosure,
 } from "../ledger/claim-dependency-closure";
 import { readClaimRelations } from "../ledger/claim-relations-read.ts";
+import {
+  type ClaimStatementContextRow,
+  decodeClaimStatementContext,
+  prepareClaimStatementContext,
+} from "../ledger/claim-statement-context.ts";
 import { loadClaimsList } from "../ledger/claims-list-read.ts";
 import { loadProblemDeadEnds } from "../ledger/dead-ends";
 import { loadFormalRecords } from "../ledger/formal-records-service";
@@ -276,7 +282,7 @@ export async function readReviewQueuePack(
 export function workingReviewMove(target: string | undefined): PackCandidate | undefined {
   if (target === undefined) return undefined;
   PublicClaimTargetSchema.parse(target);
-  const [claimId, versionText] = target.split("@");
+  const [claimId = "", versionText] = target.split("@");
   if (versionText === undefined) throw new Error("A review move needs an exact claim version.");
   const template = getMoveTemplate("review");
   if (template.availability !== "available") return undefined;
@@ -501,7 +507,7 @@ function targetClaimStatements(
   target: string,
   focus?: string,
 ): D1PreparedStatement[] {
-  const [claimId, versionText] = target.split("@");
+  const [claimId = "", versionText] = target.split("@");
   const version = Number(versionText);
   return [
     db
@@ -606,6 +612,7 @@ function targetClaimStatements(
     prepareDependencyClosure(db, problemId, cursor, target),
     prepareDependencyAssessment(db, problemId, cursor, target),
     ...prepareProofGapSnapshot(db, problemId, { through: cursor }, undefined, target),
+    prepareClaimStatementContext(db, problemId, { claimId, version }, cursor),
   ];
 }
 
@@ -691,7 +698,7 @@ async function composeTargetClaimPack(
     section.omitted.push({ reason: "content_unavailable", detail: target });
     return section;
   }
-  const [claimId, versionText] = target.split("@");
+  const [claimId = "", versionText] = target.split("@");
   const version = Number(versionText);
   const claimBody = JSON.parse(claim.body) as Record<string, unknown>;
   let dependencyPins: ClaimDependencyPin[] | null = null;
@@ -739,12 +746,19 @@ async function composeTargetClaimPack(
   }
   const scienceRows = results[4]?.results as DependencyScientificRow[] | undefined;
   if (scienceRows === undefined) throw new Error("Premise scientific snapshot unavailable");
-  const [extraNotices, inputStatuses, assessments, decodedGaps] = await Promise.all([
-    readPublicationNotices(db, problemId, noticeSeqsToRead),
-    claimInputStatuses(scienceRows, problemId, target, through),
-    composeDependencyAssessment(closureRows, closure, scienceRows, problemId, target, through),
-    decodeProofGapSnapshot(results.slice(5, 7), problemId, { through }),
-  ]);
+  const [extraNotices, inputStatuses, assessments, decodedGaps, statementContext] =
+    await Promise.all([
+      readPublicationNotices(db, problemId, noticeSeqsToRead),
+      claimInputStatuses(scienceRows, problemId, target, through),
+      composeDependencyAssessment(closureRows, closure, scienceRows, problemId, target, through),
+      decodeProofGapSnapshot(results.slice(5, 7), problemId, { through }),
+      decodeClaimStatementContext(
+        problemId,
+        { claimId, version },
+        through,
+        results[7] as D1Result<ClaimStatementContextRow>,
+      ),
+    ]);
   for (const [seq, notice] of extraNotices) screeningNotices.set(seq, notice);
   assessStanding?.(dependencyPins, assessments, closure.complete);
   // Proof obligations are part of the same database snapshot as the statement,
@@ -833,6 +847,29 @@ async function composeTargetClaimPack(
                 "Claim content does not match the requested identity.",
               );
             projected.statement = payload.statement;
+            if (statementContext !== undefined)
+              projected.statement_context = {
+                through,
+                anchored_statement: {
+                  version: statementContext.anchored.problem.current_statement_version,
+                  read_url: statementVersionPath(
+                    problemId,
+                    statementContext.anchored.problem.current_statement_version,
+                    "md",
+                    { through },
+                  ),
+                },
+                current_statement: {
+                  version: statementContext.current.problem.current_statement_version,
+                  read_url: statementVersionPath(
+                    problemId,
+                    statementContext.current.problem.current_statement_version,
+                    "md",
+                    { through },
+                  ),
+                },
+                drifted: statementContext.drifted,
+              };
             projected.dependency_pins = dependencyPins;
             projected.dependency_assessment = rootAssessment ?? null;
             projected.proof_obligations = obligations.summary;
@@ -991,6 +1028,24 @@ async function composeTargetClaimPack(
       });
   }
   section.candidates.push(...obligations.candidates);
+  if (section.candidates.some(({ kind }) => kind === "claim-detail")) {
+    if (statementContext === undefined)
+      section.omitted.push({
+        reason: "statement_context_unavailable",
+        detail: `${target}: the claim's anchoring and current formulation could not both be verified at this cursor.`,
+      });
+    else if (statementContext.drifted)
+      section.candidates.push({
+        kind: "standing-context",
+        id: "SYS-claim-statement-drift",
+        scope: "system",
+        untrusted: false,
+        tokens: 1,
+        body: `${target} is anchored to S@${statementContext.anchored.problem.current_statement_version}; this cursor uses S@${statementContext.current.problem.current_statement_version}. Compare the linked formulations before relying on this version. A drifted current head needs its author's re-anchor before a new review can be submitted. Historical versions remain historical.`,
+        why_included: "expose verified formulation drift alongside the exact claim version",
+        stable_prefix: 2,
+      });
+  }
   return section;
 }
 

@@ -149,7 +149,7 @@ function fixture() {
   const metadata = (a: ReviewAdmission) =>
     sql
       .prepare(REVIEW_QUEUE_METADATA_SQL)
-      .get(a.cursor, a.cursor, a.cursor, a.head_id, a.problem_id, a.cursor) as
+      .get(a.cursor, a.cursor, a.cursor, a.cursor, a.head_id, a.problem_id, a.cursor) as
       | ReviewMetadata
       | null
       | undefined;

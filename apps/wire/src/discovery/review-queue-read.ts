@@ -9,8 +9,13 @@ import {
   REVIEW_QUEUE_SCHEMA_ID,
   reviewQueueAfter,
 } from "@asimposium/contracts/review-queue";
-import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
+import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import { claimContentDigest } from "../krater/claim-version";
+import {
+  type ClaimStatementContextRow,
+  decodeClaimStatementContext,
+  prepareClaimStatementContext,
+} from "../ledger/claim-statement-context";
 import { ScientificInputError } from "../ledger/scientific-checks";
 import type {
   ScientificDisposition,
@@ -60,6 +65,7 @@ export interface ReviewMetadata {
   statement: string;
   falsifier: string | null;
   content_digest: string;
+  has_statement_revision: number;
   dependents_json: string;
 }
 
@@ -178,6 +184,7 @@ export async function verifiedReviewMetadata(
     !Number.isSafeInteger(row.seq) ||
     row.seq < 1 ||
     row.seq > admission.cursor ||
+    ![0, 1].includes(row.has_statement_revision) ||
     ![row.author_fellow_id, row.author_sponsor_id].every(
       (x) => typeof x === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(x),
     ) ||
@@ -246,6 +253,7 @@ export async function readReviewQueue(
         row.cursor,
         row.cursor,
         row.cursor,
+        row.cursor,
         row.head_id,
         row.problem_id,
         row.cursor,
@@ -258,6 +266,12 @@ export async function readReviewQueue(
       1,
       { claimId: row.claim_id, version: row.version },
       REVIEW_HISTORY_BUDGET,
+    ),
+    prepareClaimStatementContext(
+      db,
+      row.problem_id,
+      { claimId: row.claim_id, version: row.version },
+      row.cursor,
     ),
   ]);
   const snapshots = statements.length === 0 ? [] : await db.batch(statements);
@@ -280,8 +294,8 @@ export async function readReviewQueue(
       };
   const evaluated = await Promise.all(
     scanned.map(async (admission, index): Promise<CandidateOutcome> => {
-      const row = snapshots[index * 2]?.results[0] as ReviewMetadata | undefined;
-      const timeline = snapshots[index * 2 + 1]?.results as ScientificRow[] | undefined;
+      const row = snapshots[index * 3]?.results[0] as ReviewMetadata | undefined;
+      const timeline = snapshots[index * 3 + 1]?.results as ScientificRow[] | undefined;
       if (!Array.isArray(timeline)) throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
       if (
         timeline.length > REVIEW_HISTORY_BUDGET.maxRows ||
@@ -299,6 +313,20 @@ export async function readReviewQueue(
       ) {
         return { kind: "omitted", reason: "content_unavailable" };
       }
+      // Before any statement revision there is no formulation drift to undo.
+      // Legacy claims can lack an admitting formulation source. Once revised,
+      // every review needs verified anchoring; missing sources stay unavailable.
+      const context =
+        row.has_statement_revision === 0
+          ? undefined
+          : await decodeClaimStatementContext(
+              row.problem_id,
+              { claimId: row.claim_id, version: row.version },
+              admission.cursor,
+              snapshots[index * 3 + 2] as D1Result<ClaimStatementContextRow>,
+            );
+      if (row.has_statement_revision !== 0 && !context)
+        return { kind: "omitted", reason: "content_unavailable" };
       let screeningNotice: ReviewQueueItem["screening_notice"];
       try {
         screeningNotice = publicationScreeningNotice(row.screening_provenance_json);
@@ -343,6 +371,7 @@ export async function readReviewQueue(
           falsifier: row.falsifier,
           disposition: fold.disposition as ReviewQueueItem["disposition"],
           ...(fold.stale ? { stale: true as const } : {}),
+          ...(context?.drifted ? { statement_drift: true as const } : {}),
           need: need.need,
           ...(need.additionalNeed ? { additional_need: need.additionalNeed } : {}),
           best_recorded_tier: need.bestRecordedTier,

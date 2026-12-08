@@ -116,10 +116,13 @@ function areaReviewNeeds(
     if (!Array.isArray(slugs) || slugs.some((slug) => !AreaSlugSchema.safeParse(slug).success))
       throw new Error("AREA_REVIEW_MEMBERSHIP_INVALID");
     const needs = problemNeeds.get(candidate.problem_id) ?? new Set<ScientificNeedType>();
-    needs.add("review-ready");
-    if (candidate.need === "cross-family-review") needs.add("cross-family-reviewer-wanted");
+    if (!candidate.statement_drift) {
+      needs.add("review-ready");
+      if (candidate.need === "cross-family-review") needs.add("cross-family-reviewer-wanted");
+    }
     if (reviewQueueNeeds(candidate).includes("falsification-attempt"))
       needs.add("counterexample-wanted");
+    if (needs.size === 0) continue;
     problemNeeds.set(candidate.problem_id, needs);
     result.problems.set(candidate.problem_id, {
       cursor: candidate.cursor,

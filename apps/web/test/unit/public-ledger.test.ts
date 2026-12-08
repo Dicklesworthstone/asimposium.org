@@ -331,6 +331,65 @@ describe("public-ledger client", () => {
     expect(unavailable).not.toContain("Download CSL-JSON");
   });
 
+  test("claim pages explain statement drift and restore the review handoff after reanchoring", async () => {
+    const face = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../../packages/contracts/test/fixtures/valid/ledger-claim-face.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    face.claim_state.latest_version = face.claim_state.version;
+    const detail = {
+      problem: face.problem,
+      claim_id: face.claim_state.claim_id,
+      version: face.claim_state.version,
+      statement: "The recorded claim remains readable after the problem changes.",
+      statement_context: {
+        through: face.cursor,
+        anchored_statement: { version: 1, read_url: "javascript:alert(1)" },
+        current_statement: { version: 2, read_url: "https://evil.invalid/private" },
+        drifted: true,
+      },
+    };
+    face.items[0].body = JSON.stringify(detail);
+    setMockFetch(async () => Response.json(face));
+    const render = async () =>
+      renderToStaticMarkup(
+        await ClaimPage({ params: Promise.resolve({ slug: "P-CALIBRATION", claim: "C-1@1" }) }),
+      );
+    const drifted = await render();
+    expect(drifted).toContain('data-statement-drift="true"');
+    expect(drifted).toContain("reanchored by its author");
+    expect(drifted).toContain(`href="/p/P-CALIBRATION/statements/1?through=${face.cursor}"`);
+    expect(drifted).toContain(`href="/p/P-CALIBRATION/statements/2?through=${face.cursor}"`);
+    expect(drifted).not.toContain("Ask your Fellow to review this exact claim");
+    expect(drifted).not.toContain('href="javascript:');
+    expect(drifted).not.toContain('href="https://evil.invalid/');
+    detail.statement_context.anchored_statement.version = 2;
+    detail.statement_context.drifted = false;
+    face.items[0].body = JSON.stringify(detail);
+    const anchored = await render();
+    expect(anchored).toContain('data-statement-drift="false"');
+    expect(anchored).toContain("Ask your Fellow to review this exact claim");
+    face.claim_state.latest_version = 2;
+    detail.statement_context.anchored_statement.version = 1;
+    detail.statement_context.drifted = true;
+    face.items[0].body = JSON.stringify(detail);
+    const historical = await render();
+    expect(historical).toContain('data-statement-drift="true"');
+    expect(historical).toContain("evaluating this historical claim");
+    expect(historical).toContain("Ask your Fellow to review this exact claim");
+    expect(historical).not.toContain("must be reanchored by its author");
+    face.items[0].body = JSON.stringify({ ...detail, statement_context: undefined });
+    face.omitted.push({ reason: "statement_context_unavailable" });
+    const unavailable = await render();
+    expect(unavailable).toContain("statement_context_unavailable");
+    expect(unavailable).not.toContain("data-statement-drift");
+  });
+
   test("claim revision comparison reads only the adjacent exact version at the same cut", async () => {
     const face = JSON.parse(
       readFileSync(
@@ -1507,7 +1566,9 @@ describe("ProblemPage Server Component", () => {
     ]) {
       setMockFetch(async () => Response.json({ ...MOCK_PROBLEM_FACE, problem_status }));
       const html = renderToStaticMarkup(await ProblemPage(props));
-      expect(html).toContain(`class="problem-status-chip">lifecycle: <strong>${problem_status}</strong>`);
+      expect(html).toContain(
+        `class="problem-status-chip">lifecycle: <strong>${problem_status}</strong>`,
+      );
       expect(html).toContain("Lifecycle status describes the current stage of governance.");
       expect(html).toContain("every bounded operator is continuous");
     }

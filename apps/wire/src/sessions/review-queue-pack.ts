@@ -30,6 +30,7 @@ function reference(item: ReviewQueueItem) {
     ...(item.stale === true
       ? { stale: true, recovery_boundary: REVIEW_QUEUE_NEED_TEXT["recheck-stale-inputs"] }
       : {}),
+    ...(item.statement_drift === true ? { statement_drift: true } : {}),
     review_need: item.need,
     ...(item.additional_need ? { additional_need: item.additional_need } : {}),
     best_recorded_tier: item.best_recorded_tier,

@@ -87,8 +87,11 @@ export async function readSponsorFollowActivity(
       queue.value.candidates.some((claim) => claim.cursor !== cursor)
     )
       throw new Error("SPONSOR_FOLLOW_REVIEW_SCOPE");
-    item.reviews = queue.value.candidates.slice(0, 2);
-    if (queue.value.candidates.length > 2) item.omitted.push("review_preview_limit");
+    const reviewable = queue.value.candidates.filter((claim) => !claim.statement_drift);
+    item.reviews = reviewable.slice(0, 2);
+    if (reviewable.length < queue.value.candidates.length)
+      item.omitted.push("reviews_statement_drift");
+    if (reviewable.length > 2) item.omitted.push("review_preview_limit");
     for (const omission of queue.value.omitted) {
       // Excluding non-ready claims is the queue's selection, not data loss.
       if (omission.reason !== "not_review_ready") item.omitted.push("reviews_" + omission.reason);

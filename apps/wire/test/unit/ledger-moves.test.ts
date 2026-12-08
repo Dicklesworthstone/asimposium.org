@@ -12,6 +12,7 @@ import {
   type MovePermissions,
   reviewTargetKey,
   selectLedgerMoves,
+  selectPublicLedgerMoves,
 } from "../../src/mega-commands/ledger-moves.ts";
 
 const viewer = { fellowId: "F-READER", sponsorId: "SP-READER" };
@@ -98,6 +99,19 @@ test("review carries exact-version, snapshot and session instructions without a 
   assert.equal(move?.selection_boundary, LEDGER_MOVES_BOUNDARY);
   assert.match(JSON.stringify(move?.contract), /C-1@2.md\?through=10/);
   assert.ok(!JSON.stringify(move?.contract.prefilled_hints).includes("verdict"));
+});
+test("statement drift withholds authenticated and public review contracts but keeps evidence", () => {
+  const drifted = item({
+    statement_drift: true,
+    best_recorded_tier: "T0",
+    additional_need: "falsification-attempt",
+  });
+  for (const moves of [choose([drifted]), selectPublicLedgerMoves([drifted], templateFor)])
+    assert.deepEqual(
+      moves.map((move) => move.move),
+      ["add-refuter"],
+    );
+  assert.deepEqual(choose([drifted], { session_open: true, review: true }), []);
 });
 test("stale recovery keeps the ordinary review action with exact reads and honest limits", () => {
   const recovery = item({ need: "recheck-stale-inputs", stale: true, disposition: "disputed" });

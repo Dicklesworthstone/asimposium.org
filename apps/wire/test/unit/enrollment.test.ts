@@ -2211,7 +2211,10 @@ describe("centralized Fellow write authorization", () => {
         usage: { eventsRecorded: 2 },
       }),
     ).toEqual({ decision: "allow", effect: "session.close" });
-    const refusals: readonly [Partial<FellowCredentialBinding>, string][] = [
+    const refusals: readonly [
+      Partial<FellowCredentialBinding>,
+      FellowAuthorizationRefusalReason,
+    ][] = [
       [{ revokedAt: NOW }, "credential_revoked"],
       [{ issuedAt: NOW + 1 }, "credential_not_yet_valid"],
       [{ expiresAt: NOW }, "credential_expired"],

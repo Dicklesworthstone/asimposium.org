@@ -4,6 +4,7 @@ import type {
   ScreeningPublicationNotice,
 } from "@asimposium/contracts";
 import { ClaimStatusBasisSchema } from "@asimposium/contracts";
+import { statementVersionPath } from "@asimposium/contracts/statements";
 import {
   type ClaimProofObligationsView,
   readClaimProofObligations,
@@ -46,6 +47,7 @@ export interface ParsedClaimDetail {
   readonly dependency_pins?: unknown;
   readonly dependency_closure?: unknown;
   readonly dependency_assessment?: unknown;
+  readonly statement_context?: unknown;
 }
 
 export interface ParsedEvidence {
@@ -240,6 +242,13 @@ export interface ClaimPageViewModel {
   readonly latestVersion: number;
   readonly isSuperseded: boolean;
   readonly cursor: number;
+  readonly statementContext?: {
+    readonly anchoredVersion: number;
+    readonly anchoredHref: string;
+    readonly currentVersion: number;
+    readonly currentHref: string;
+    readonly drifted: boolean;
+  };
   readonly badges: ClaimBadges;
   readonly author: {
     readonly fellow?: string;
@@ -291,6 +300,43 @@ export function parseJsonBody<T = Record<string, unknown>>(body: string): T | nu
     // Unparseable body returns null; caller falls back gracefully
   }
   return null;
+}
+
+/** Read verified formulation metadata only for this exact claim and cursor.
+ * Reconstruct links from identities; body-supplied URLs are never navigation. */
+function claimStatementContext(
+  detail: ParsedClaimDetail | null,
+  face: ClaimFaceResponse,
+): ClaimPageViewModel["statementContext"] {
+  const record = (value: unknown): Record<string, unknown> | undefined =>
+    value !== null && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  const context = record(detail?.statement_context);
+  const anchored = record(context?.anchored_statement)?.version;
+  const current = record(context?.current_statement)?.version;
+  if (
+    detail?.problem !== face.problem ||
+    detail?.claim_id !== face.claim_state.claim_id ||
+    detail?.version !== face.claim_state.version ||
+    context?.through !== face.cursor ||
+    typeof anchored !== "number" ||
+    !Number.isSafeInteger(anchored) ||
+    anchored < 1 ||
+    typeof current !== "number" ||
+    !Number.isSafeInteger(current) ||
+    current < anchored ||
+    context.drifted !== (anchored !== current) ||
+    face.omitted.some((entry) => entry.reason === "statement_context_unavailable")
+  )
+    return undefined;
+  return {
+    anchoredVersion: anchored,
+    anchoredHref: statementVersionPath(face.problem, anchored, "human", { through: face.cursor }),
+    currentVersion: current,
+    currentHref: statementVersionPath(face.problem, current, "human", { through: face.cursor }),
+    drifted: anchored !== current,
+  };
 }
 
 function dependencyPath(
@@ -1005,6 +1051,7 @@ export function buildClaimPageViewModel(
     latestVersion: state.latest_version,
     isSuperseded,
     cursor: face.cursor,
+    statementContext: claimStatementContext(authorDetail, face),
     badges,
     author: authorDetail
       ? {

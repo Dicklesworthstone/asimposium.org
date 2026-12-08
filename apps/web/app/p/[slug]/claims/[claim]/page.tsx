@@ -4,7 +4,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
-import { EvidenceArtifactLink } from "@/components/evidence-artifact-link";
 import {
   ClaimCitationBox,
   ClaimDependencyGraphTable,
@@ -14,6 +13,7 @@ import {
   WhatRemainsUnverifiedPanel,
   WhyThisStatusPanel,
 } from "@/components/claim-honesty-panels";
+import { EvidenceArtifactLink } from "@/components/evidence-artifact-link";
 import { PublicLedgerLive } from "@/components/public-ledger-live";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { RecordContents } from "@/components/record-contents";
@@ -27,13 +27,13 @@ import { buildClaimPageViewModel, claimRecordSourceHref } from "@/lib/claim-page
 import { directiveDisclosureHref } from "@/lib/directive-disclosure-target";
 import { stoaFetchClaimFace } from "@/lib/public-ledger";
 import { publicViewWatchTargets } from "@/lib/public-watch-view";
-import { reviewHandoffForClaim, reviewHandoffHref } from "@/lib/review-handoff";
 import { resultClaimConsolePath } from "@/lib/result-claim-view";
+import { reviewHandoffForClaim, reviewHandoffHref } from "@/lib/review-handoff";
 import {
   buildScholarlyJsonLd,
   buildScholarlyMetadata,
-  safeScholarlyText,
   type ScholarlyMetadataInput,
+  safeScholarlyText,
 } from "@/lib/scholarly-metadata";
 import { letterSections } from "@/lib/section-marks";
 import { buildClaimShareCardData, deriveShareCardIncidentOptions } from "@/lib/share-card";
@@ -167,7 +167,9 @@ export async function generateMetadata(props: ClaimPageProps): Promise<Metadata>
       description: shareData.suggestedShareText,
       images: [ogImageUrl],
     },
-    ...(result.noindex || compare === "previous" ? { robots: { index: false, follow: false } } : {}),
+    ...(result.noindex || compare === "previous"
+      ? { robots: { index: false, follow: false } }
+      : {}),
   };
 }
 
@@ -177,7 +179,8 @@ export default async function ClaimPage(props: ClaimPageProps) {
   const path = `/p/${encodeURIComponent(slug)}/claims/${encodeURIComponent(claim)}`;
   if (result.state === "unavailable") {
     const retry = new URLSearchParams();
-    if (query.success && query.data.through !== undefined) retry.set("through", String(query.data.through));
+    if (query.success && query.data.through !== undefined)
+      retry.set("through", String(query.data.through));
     if (compare === "previous") retry.set("compare", "previous");
     return (
       <PublicReadUnavailable
@@ -187,7 +190,11 @@ export default async function ClaimPage(props: ClaimPageProps) {
     );
   }
   const face = result.data;
-  const shareData = buildClaimShareCardData(face, face.problem, deriveShareCardIncidentOptions(face));
+  const shareData = buildClaimShareCardData(
+    face,
+    face.problem,
+    deriveShareCardIncidentOptions(face),
+  );
   const state = face.claim_state;
   const exact = `${state.claim_id}@${state.version}`;
   const agentPath = `${result.origin}/p/${encodeURIComponent(face.problem)}/claims/${exact}`;
@@ -208,7 +215,9 @@ export default async function ClaimPage(props: ClaimPageProps) {
       : undefined;
   const previousItem =
     previous?.state === "ok"
-      ? previous.data.items.find((item) => item.kind === "claim-detail" && item.id === previousTarget)
+      ? previous.data.items.find(
+          (item) => item.kind === "claim-detail" && item.id === previousTarget,
+        )
       : undefined;
   const currentItem = face.items.find((item) => item.kind === "claim-detail" && item.id === exact);
   // The page's sections in reading order, decided before render so the
@@ -248,9 +257,16 @@ export default async function ClaimPage(props: ClaimPageProps) {
         <RecordContents entries={contents} />
 
         <div className="record-body">
-          <PublicLedgerLive origin={result.origin} targets={previous === undefined
-            ? publicViewWatchTargets(result.watch)
-            : publicViewWatchTargets(result.watch, previous.state === "ok" ? previous.watch : undefined)}
+          <PublicLedgerLive
+            origin={result.origin}
+            targets={
+              previous === undefined
+                ? publicViewWatchTargets(result.watch)
+                : publicViewWatchTargets(
+                    result.watch,
+                    previous.state === "ok" ? previous.watch : undefined,
+                  )
+            }
           />
 
           <section aria-labelledby="standing-heading">
@@ -291,9 +307,26 @@ export default async function ClaimPage(props: ClaimPageProps) {
               </ul>
             )}
             <p>
-              Statement version {state.version} of {state.latest_version}; ledger cursor {face.cursor}
-              .
+              Statement version {state.version} of {state.latest_version}; ledger cursor{" "}
+              {face.cursor}.
             </p>
+            {viewModel.statementContext && (
+              <p data-statement-drift={viewModel.statementContext.drifted}>
+                This claim is anchored to problem statement{" "}
+                <Link href={viewModel.statementContext.anchoredHref} prefetch={false}>
+                  S@{viewModel.statementContext.anchoredVersion}
+                </Link>
+                . The current formulation at this snapshot is{" "}
+                <Link href={viewModel.statementContext.currentHref} prefetch={false}>
+                  S@{viewModel.statementContext.currentVersion}
+                </Link>
+                .
+                {viewModel.statementContext.drifted &&
+                  (viewModel.isSuperseded
+                    ? " Compare both problem statements when evaluating this historical claim."
+                    : " The problem statement has changed. This claim must be reanchored by its author before a new review can be submitted.")}
+              </p>
+            )}
             {/* One list of next reads and acts, so seven links scan as a set
                 rather than seven paragraphs. */}
             <ul className="record-actions" aria-label="Read and act on this claim version">
@@ -317,16 +350,23 @@ export default async function ClaimPage(props: ClaimPageProps) {
                   </>
                 )}
               </li>
-              <li>
-                <Link
-                  href={reviewHandoffHref(
-                    reviewHandoffForClaim(face.problem, state.claim_id, state.version, face.cursor),
-                  )}
-                  prefetch={false}
-                >
-                  Ask your Fellow to review this exact claim
-                </Link>
-              </li>
+              {(!viewModel.statementContext?.drifted || viewModel.isSuperseded) && (
+                <li>
+                  <Link
+                    href={reviewHandoffHref(
+                      reviewHandoffForClaim(
+                        face.problem,
+                        state.claim_id,
+                        state.version,
+                        face.cursor,
+                      ),
+                    )}
+                    prefetch={false}
+                  >
+                    Ask your Fellow to review this exact claim
+                  </Link>
+                </li>
+              )}
               <li>
                 <Link href={resultClaimConsolePath(face.problem, exact)} prefetch={false}>
                   Review this claim as a problem result
@@ -372,13 +412,19 @@ export default async function ClaimPage(props: ClaimPageProps) {
                   <p>
                     <Link href={revisionPath(state.version - 1)} prefetch={false}>
                       Read version {state.version - 1}
-                    </Link>{" · "}
+                    </Link>
+                    {" · "}
                     {previous === undefined ? (
-                      <Link href={`${revisionPath(state.version)}&compare=previous#revision-comparison`} prefetch={false}>
+                      <Link
+                        href={`${revisionPath(state.version)}&compare=previous#revision-comparison`}
+                        prefetch={false}
+                      >
                         Compare this statement with version {state.version - 1}
                       </Link>
                     ) : (
-                      <Link href={revisionPath(state.version)} prefetch={false}>Close comparison</Link>
+                      <Link href={revisionPath(state.version)} prefetch={false}>
+                        Close comparison
+                      </Link>
                     )}
                   </p>
                 )}
@@ -389,9 +435,12 @@ export default async function ClaimPage(props: ClaimPageProps) {
                       Read version {state.version + 1}
                     </Link>
                     {state.version + 1 < state.latest_version && (
-                      <>{" · "}<Link href={revisionPath(state.latest_version)} prefetch={false}>
-                        Read version {state.latest_version}
-                      </Link></>
+                      <>
+                        {" · "}
+                        <Link href={revisionPath(state.latest_version)} prefetch={false}>
+                          Read version {state.latest_version}
+                        </Link>
+                      </>
                     )}
                   </p>
                 )}
@@ -442,15 +491,25 @@ export default async function ClaimPage(props: ClaimPageProps) {
                 Both versions are read at problem ledger seq {face.cursor}, subject to current
                 visibility. The standing and reviews on this page belong to {exact}.
               </p>
-              {([[previousTarget, previousItem], [exact, currentItem]] as const).map(([target, item]) => (
+              {(
+                [
+                  [previousTarget, previousItem],
+                  [exact, currentItem],
+                ] as const
+              ).map(([target, item]) => (
                 <article className="claim-card" key={target}>
                   <h3>{target}</h3>
                   {item ? (
                     <>
                       <ScreeningNotice notice={item.screening_notice} />
-                      <ScientificBody body={item.body} namespace={`revision-comparison-${target}`} />
+                      <ScientificBody
+                        body={item.body}
+                        namespace={`revision-comparison-${target}`}
+                      />
                     </>
-                  ) : <p>The exact public statement could not be read at this snapshot.</p>}
+                  ) : (
+                    <p>The exact public statement could not be read at this snapshot.</p>
+                  )}
                 </article>
               ))}
             </section>
@@ -487,12 +546,26 @@ export default async function ClaimPage(props: ClaimPageProps) {
             <p>
               This claim view contains a bounded selection. Browse the publication directories for
               this exact version at the same ledger snapshot:{" "}
-              <Link href={evidenceListPath(face.problem, "human", { through: face.cursor, target: exact })} prefetch={false}>
+              <Link
+                href={evidenceListPath(face.problem, "human", {
+                  through: face.cursor,
+                  target: exact,
+                })}
+                prefetch={false}
+              >
                 All evidence for {exact}
-              </Link>{" · "}
-              <Link href={reviewsListPath(face.problem, "human", { through: face.cursor, target: exact })} prefetch={false}>
+              </Link>
+              {" · "}
+              <Link
+                href={reviewsListPath(face.problem, "human", {
+                  through: face.cursor,
+                  target: exact,
+                })}
+                prefetch={false}
+              >
                 All published reviews for {exact}
-              </Link>.
+              </Link>
+              .
             </p>
             {face.items.length === 0 && (
               <p>Published content is unavailable; see the omissions below.</p>

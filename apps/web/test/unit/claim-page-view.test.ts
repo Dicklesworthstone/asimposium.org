@@ -80,9 +80,85 @@ function makeClaimFace(overrides: Partial<ClaimFaceResponse> = {}): ClaimFaceRes
 }
 
 describe("Claim Page View-Model & Diptych Honesty Panels", () => {
+  test("formulation context binds to this exact claim and rebuilds safe links at its cursor", () => {
+    const face = makeClaimFace();
+    const publication = face.items[0];
+    if (!publication) throw new Error("Fixture claim publication missing.");
+    const detail = JSON.parse(publication.body);
+    detail.statement_context = {
+      through: face.cursor,
+      anchored_statement: { version: 1, read_url: "javascript:alert(1)" },
+      current_statement: { version: 2, read_url: "https://evil.invalid/private" },
+      drifted: true,
+    };
+    publication.body = JSON.stringify(detail);
+    expect(buildClaimPageViewModel(face).statementContext).toEqual({
+      anchoredVersion: 1,
+      anchoredHref: "/p/P-MATH-1/statements/1?through=10",
+      currentVersion: 2,
+      currentHref: "/p/P-MATH-1/statements/2?through=10",
+      drifted: true,
+    });
+    detail.statement_context.anchored_statement.version = 2;
+    detail.statement_context.drifted = false;
+    publication.body = JSON.stringify(detail);
+    expect(buildClaimPageViewModel(face).statementContext).toMatchObject({
+      anchoredVersion: 2,
+      currentVersion: 2,
+      drifted: false,
+    });
+  });
+
+  test("missing or inconsistent formulation context never invents a drift decision", () => {
+    const face = makeClaimFace();
+    const publication = face.items[0];
+    if (!publication) throw new Error("Fixture claim publication missing.");
+    const detail = JSON.parse(publication.body);
+    expect(buildClaimPageViewModel(face).statementContext).toBeUndefined();
+    const context = {
+      through: face.cursor,
+      anchored_statement: { version: 1 },
+      current_statement: { version: 2 },
+      drifted: true,
+    };
+    for (const invalid of [
+      { ...context, through: face.cursor - 1 },
+      { ...context, drifted: false },
+      { ...context, drifted: "true" },
+      { ...context, anchored_statement: { version: 0 } },
+      { ...context, anchored_statement: { version: 3 } },
+      { ...context, current_statement: { version: 1.5 } },
+      { ...context, current_statement: { version: Number.MAX_SAFE_INTEGER + 1 } },
+      [],
+      null,
+    ]) {
+      publication.body = JSON.stringify({ ...detail, statement_context: invalid });
+      expect(buildClaimPageViewModel(face).statementContext).toBeUndefined();
+    }
+    for (const identity of [{ problem: "P-OTHER" }, { claim_id: "C-2" }, { version: 2 }]) {
+      publication.body = JSON.stringify({
+        ...detail,
+        ...identity,
+        statement_context: context,
+      });
+      expect(buildClaimPageViewModel(face).statementContext).toBeUndefined();
+    }
+    publication.body = JSON.stringify({ ...detail, statement_context: context });
+    face.omitted = [{ reason: "statement_context_unavailable" }];
+    expect(buildClaimPageViewModel(face).statementContext).toBeUndefined();
+  });
+
   test("a recorded formal artifact earns the machine-checked badge only with current strongest standing", () => {
     const face = makeClaimFace();
-    for (const disposition of ["open", "corroborated", "disputed", "malformed", "refuted", "withdrawn", "superseded"] as const) {
+    for (const disposition of [
+      "open",
+      "corroborated",
+      "disputed",
+      "malformed",
+      "refuted",
+      "withdrawn",
+      "superseded",
+    ] as const) {
       const vm = buildClaimPageViewModel({
         ...face,
         claim_state: { ...face.claim_state, disposition, certified_artifact: true },
@@ -91,7 +167,12 @@ describe("Claim Page View-Model & Diptych Honesty Panels", () => {
     }
     const stale = buildClaimPageViewModel({
       ...face,
-      claim_state: { ...face.claim_state, disposition: "strongly-supported", certified_artifact: true, stale: true },
+      claim_state: {
+        ...face.claim_state,
+        disposition: "strongly-supported",
+        certified_artifact: true,
+        stale: true,
+      },
     });
     expect(stale.badges.machineChecked).toEqual({ earned: false, label: null });
   });

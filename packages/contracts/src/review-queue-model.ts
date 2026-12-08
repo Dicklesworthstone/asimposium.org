@@ -14,9 +14,14 @@ export type ReviewQueueNeed = (typeof REVIEW_QUEUE_NEEDS)[number];
 export function reviewQueueNeeds(item: {
   readonly need: ReviewQueueNeed;
   readonly additional_need?: "falsification-attempt";
+  readonly statement_drift?: true;
 }): readonly ReviewQueueNeed[] {
-  return item.additional_need ? [item.additional_need, item.need] : [item.need];
+  const needs = item.additional_need ? [item.additional_need, item.need] : [item.need];
+  return item.statement_drift ? needs.filter((need) => need === "falsification-attempt") : needs;
 }
+
+export const REVIEW_QUEUE_STATEMENT_DRIFT_TEXT =
+  "This claim addresses an earlier problem formulation. Review is blocked until its author reanchors or revises it. Read the exact claim for the anchored and current statements; evidence and private investigation remain available.";
 
 export const REVIEW_QUEUE_TIERS = ["none", "T0", "T1", "T2", "T3"] as const;
 export type ReviewQueueTier = (typeof REVIEW_QUEUE_TIERS)[number];

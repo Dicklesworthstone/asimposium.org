@@ -70,6 +70,21 @@ test("stale support is visibly qualified on both faces with an exact recovery re
   assert.ok(renderReviewQueueMarkdown(data).includes("/p/P-MATH/claims/C-1@2.md?through=3"));
   assert.ok(renderReviewQueueHtml(data).includes("/p/P-MATH/claims/C-1@2.html?through=3"));
 });
+test("statement-drift faces explain the review block while retaining evidence and exact reads", () => {
+  const data = fixture();
+  const item = data.candidates[0];
+  assert.ok(item);
+  item.statement_drift = true;
+  item.additional_need = "falsification-attempt";
+  item.best_recorded_tier = "T0";
+  for (const face of [renderReviewQueueMarkdown(data), renderReviewQueueHtml(data)]) {
+    assert.ok(face.includes("Review unavailable"));
+    assert.ok(face.includes("author reanchors or revises"));
+    assert.ok(face.includes("qualifying attempt to falsify"));
+    assert.ok(face.includes("C-1@2"));
+    assert.ok(!face.includes("A non-author reviewer"));
+  }
+});
 test("untrusted scientific text cannot forge document controls or executable markup", () => {
   const data = fixture();
   const md = renderReviewQueueMarkdown(data);

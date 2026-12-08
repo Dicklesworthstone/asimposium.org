@@ -82,6 +82,27 @@ function queue(cursor: number, count = 0) {
 }
 
 describe("follow activity reuses public sources without private work products", () => {
+  test("statement-drifted claims cannot become sponsor review handoffs or consume the preview bound", async () => {
+    const f = fixture(4);
+    try {
+      const page = queue(4, 4);
+      for (const claim of page.candidates.slice(0, 2)) claim.statement_drift = true;
+      const result = await readSponsorFollowActivity(
+        f.db,
+        {
+          problem_id: "P-DEMO",
+          followed_at: 1000,
+          cursor: 4,
+        },
+        { tail: readPublicEventTail, reviews: async () => page },
+      );
+      expect(result.reviews.map((claim) => claim.claim_id)).toEqual(["C-3", "C-4"]);
+      expect(result.omitted).toEqual(["reviews_statement_drift"]);
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("newest material envelopes and exact review targets share the captured cut", async () => {
     const f = fixture(50);
     try {
