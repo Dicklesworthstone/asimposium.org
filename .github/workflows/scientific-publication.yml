@@ -66,6 +66,8 @@ on:
       - "apps/wire/test/support/claims-list-fixture.ts"
       - "apps/wire/src/ledger/claim-dependency-assessment.ts"
       - "apps/wire/src/ledger/claim-statement-context.ts"
+      - "apps/wire/src/ledger/claim-norm-reservations.ts"
+      - "apps/wire/test/unit/claim-norm-reservations.test.ts"
       - "apps/wire/src/ledger/reduction-review-completion.ts"
       - "apps/wire/src/mega-commands/ledger-moves.ts"
       - "apps/wire/src/mega-commands/live-provider.ts"
@@ -262,6 +264,7 @@ jobs:
           CLOUDFLARE_CF_FETCH_ENABLED: "false"
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/replacement-claim-moves.test.ts apps/wire/test/unit/public-moves.test.ts
+          bun test /dev/null --timeout=120000 --test-name-pattern 'claim norm reservations|P11' apps/wire/test/unit/claim-norm-reservations.test.ts
           node apps/wire/test/integration/moves-real-bindings.mjs
       - name: Error reference and recovery regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
