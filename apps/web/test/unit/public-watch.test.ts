@@ -672,3 +672,24 @@ test("REGRESSION (Bug #4): replaceTargets on same problem keeps live WS alive an
   assert.ok(refreshes >= 1);
   watch.stop();
 });
+
+test("same-cursor citation withdrawals and commentary tombstones refresh their rendered page", async () => {
+  for (const path of [
+    "/p/P-DEMO/citations.json?through=42&limit=8",
+    "/p/P-DEMO/commentary.json?cursor=23&limit=20",
+  ]) {
+    const f = fixture([...INITIAL, { path, etag: '"original"' }]);
+    await f.start();
+    assert.equal(f.last()?.status, "current");
+    f.tags.set(path, '"withdrawn"');
+    await f.clock.advance(60_000);
+    assert.equal(f.refreshes(), 1, path);
+    assert.equal(f.last()?.status, "refreshing", path);
+    const probe = f.calls.at(-1);
+    assert.equal(probe?.init.method, "HEAD");
+    assert.ok(probe);
+    assert.equal(probe.url.pathname + probe.url.search, path);
+    assert.equal(new Headers(probe.init.headers).get("if-none-match"), '"original"');
+    f.watch.stop();
+  }
+});

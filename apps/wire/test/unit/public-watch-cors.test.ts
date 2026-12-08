@@ -14,6 +14,8 @@ test("public cursor and face validators are visible cross-origin without credent
     "/p/P-DEMO.json",
     "/p/P-DEMO/claims/C-1%402.json?through=3",
     "/reviews.json",
+    "/p/P-DEMO/citations.json?through=42&limit=8",
+    "/p/P-DEMO/commentary.json?cursor=21&limit=20",
     "/p/P-DEMO/events.json?since=0&limit=200&through=42",
   ]) {
     const response = await publicWatchFetch(

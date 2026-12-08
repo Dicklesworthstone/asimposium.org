@@ -1,7 +1,7 @@
 /** Public-browser liveness uses existing read contracts, not a second ledger.
  * Keep this transport vocabulary dependency-free: the Worker and the small
  * client island share the exact same route/ETag/cursor grammar. */
-export const PUBLIC_WATCH_MAX_TARGETS = 10;
+export const PUBLIC_WATCH_MAX_TARGETS = 12;
 export const PUBLIC_WATCH_INTERVAL_MS = 10_000;
 export const PUBLIC_WATCH_MAX_BACKOFF_MS = 120_000;
 export const PUBLIC_WATCH_REQUEST_TIMEOUT_MS = 3_000;
@@ -103,6 +103,7 @@ export function publicWatchPath(path: string): "cursor" | "face" | "sse" | undef
   const claim = /^\/p\/([^/]+)\/claims\/C-([1-9][0-9]*)(?:@([1-9][0-9]*))?\.json$/.exec(decoded);
   const deadEnds = /^\/p\/([^/]+)\/dead-ends\.json$/.exec(decoded);
   const events = /^\/p\/([^/]+)\/events\.json$/.exec(decoded);
+  const previews = /^\/p\/([^/]+)\/(citations|commentary)\.json$/.exec(decoded);
   if (problem && PROBLEM.test(problem[1] ?? "")) {
     permitted = [];
   } else if (
@@ -135,6 +136,20 @@ export function publicWatchPath(path: string): "cursor" | "face" | "sse" | undef
       through - since > limit
     )
       return undefined;
+  } else if (previews && PROBLEM.test(previews[1] ?? "")) {
+    // Probe the bounded public list actually rendered, including its snapshot
+    // or discussion page. Neither collection grants write or private access.
+    const citations = previews[2] === "citations";
+    const limit = parsePublicWatchCursor(query.get("limit") ?? "");
+    if (limit === undefined || limit < 1 || limit > (citations ? 200 : 100)) return undefined;
+    if (citations) {
+      permitted = ["through", "limit"];
+      if (parsePublicWatchCursor(query.get("through") ?? "") === undefined) return undefined;
+    } else {
+      permitted = ["cursor", "limit"];
+      const cursor = query.get("cursor");
+      if (cursor !== null && parsePublicWatchCursor(cursor) === undefined) return undefined;
+    }
   } else if (decoded === "/problems.json") {
     permitted = ["after"];
     const after = query.get("after");

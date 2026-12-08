@@ -152,7 +152,7 @@ test("watch manifests are bounded, nonempty, unique and seeded from actual repre
   );
   assert.equal(
     validPublicWatchTargets(
-      Array.from({ length: 11 }, (_, i) => ({
+      Array.from({ length: 13 }, (_, i) => ({
         path: `/p/P-DEMO/claims/C-${i + 1}.json`,
         etag: '"one"',
       })),
@@ -206,7 +206,7 @@ test("event watches require one complete bounded snapshot and never permit long 
     assert.equal(publicWatchPath(path), undefined, path);
 });
 
-test("a full problem preview can watch its digest, eight claim reads and recent history", () => {
+test("a full problem preview tracks all eight claims, recent history, bibliography and discussion", () => {
   const targets = [
     { path: "/p/P-DEMO.json", etag: '"digest"' },
     ...Array.from({ length: 8 }, (_, index) => ({
@@ -214,10 +214,31 @@ test("a full problem preview can watch its digest, eight claim reads and recent 
       etag: '"claim"',
     })),
     { path: "/p/P-DEMO/events.json?since=0&limit=200&through=42", etag: '"events"' },
+    { path: "/p/P-DEMO/citations.json?through=42&limit=8", etag: '"citations"' },
+    { path: "/p/P-DEMO/commentary.json?cursor=21&limit=20", etag: '"commentary"' },
   ];
   assert.equal(validPublicWatchTargets(targets), true);
   assert.equal(
     validPublicWatchTargets([...targets, { path: "/now.json", etag: '"extra"' }]),
     false,
   );
+});
+
+test("bibliography and discussion watches preserve their own bounded reading windows", () => {
+  for (const path of [
+    "/p/P-DEMO/citations.json?through=0&limit=8",
+    "/p/P-DEMO/commentary.json?limit=20",
+    "/p/P-DEMO/commentary.json?cursor=23&limit=20",
+  ]) assert.equal(publicWatchPath(path), "face", path);
+  for (const path of [
+    "/p/P-DEMO/citations.json?limit=8",
+    "/p/P-DEMO/citations.json?through=42&limit=201",
+    "/p/P-DEMO/citations.json?through=42&limit=8&after=1",
+    "/p/P-DEMO/citations.json?through=42&through=8&limit=8",
+    "/p/P-DEMO/commentary.json?cursor=01&limit=20",
+    "/p/P-DEMO/commentary.json?limit=0",
+    "/p/P-DEMO/commentary.json?cursor=1&limit=101",
+    "/p/P-DEMO/commentary.json?limit=20&token=secret",
+    "/v1/sponsors/commentary.json?limit=20",
+  ]) assert.equal(publicWatchPath(path), undefined, path);
 });
