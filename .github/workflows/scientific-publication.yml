@@ -230,6 +230,7 @@ jobs:
           bun test /dev/null --timeout=120000 apps/wire/test/unit/formal-pack.test.ts apps/wire/test/unit/research-frontier-pack.test.ts apps/wire/test/unit/claim-dependency-pack.test.ts
           bun test /dev/null --timeout=120000 apps/wire/test/unit/questions-pack.test.ts apps/wire/test/unit/questions-public-source.test.ts
           bun test /dev/null --timeout=120000 apps/wire/test/unit/literature-pack.test.ts apps/wire/test/unit/session-intent-context.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/session-routes.test.ts --test-name-pattern 'producer-backed ledger pack sections'
           node apps/wire/test/integration/dead-ends-real-bindings.mjs
       - name: Authored handback continuity regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}

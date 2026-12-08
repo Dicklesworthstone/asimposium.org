@@ -941,6 +941,7 @@ describe("producer-backed ledger pack sections (ceq.5)", () => {
     });
     expect(secondSessionRes.status).toBe(201);
     const secondSession = (await secondSessionRes.json()) as { session_id: string };
+    const filings = [f.gap];
     for (let index = 0; index < 20; index += 1) {
       const response = await second.call(`/v1/sessions/${secondSession.session_id}/gaps`, {
         method: "POST",
@@ -956,6 +957,7 @@ describe("producer-backed ledger pack sections (ceq.5)", () => {
         }),
       });
       expect(response.status).toBe(201);
+      filings.push(GapFiledResponseSchema.parse(await response.json()));
     }
     const head = await f.db
       .prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'")
@@ -964,12 +966,79 @@ describe("producer-backed ledger pack sections (ceq.5)", () => {
     expect(head?.public_seq).toBe(Number(f.relation.seq) + 20);
     const section = await readLedgerPackSection(f.db, "P-4DSP", head.public_seq, "formal");
     const gaps = section.candidates.filter((item) => item.kind === "proof-gap");
-    expect(gaps).toHaveLength(16);
-    expect(gaps[0]?.id).toBe(f.gap.gap_id);
-    expect(new Set(gaps.map((item) => item.id)).size).toBe(16);
-    expect(section.omitted.find((item) => item.reason === "candidate_limit")?.detail).toContain(
-      "examined sixteen gap filings; continue /p/P-4DSP/gaps.md?",
-    );
+    // The bounded reader reserves eight admissions for ordinary history and
+    // eight for nominally open work. With an entirely open prefix these sets
+    // overlap completely: their deduplicated union is eight, not sixteen.
+    expect(gaps.map((item) => item.id)).toEqual(filings.slice(0, 8).map((item) => item.gap_id));
+    expect(new Set(gaps.map((item) => item.id)).size).toBe(8);
+    const eighthFiling = filings[7];
+    assert.ok(eighthFiling);
+    const limits = section.omitted.filter((item) => item.reason === "candidate_limit");
+    expect(limits).toHaveLength(2);
+    expect(limits[0]?.detail).toContain("history beyond eight admissions is unexamined");
+    expect(limits[1]?.detail).toContain("more nominally open gap candidates remain");
+    for (const limit of limits)
+      expect(limit.detail).toContain(
+        `/p/P-4DSP/gaps.md?through=${head.public_seq}&after=${eighthFiling.seq}`,
+      );
+
+    // Settle the first sixteen through the real route, using another enrolled
+    // Fellow's available write allowance. Later obligations must now surface
+    // through both mounted pack profiles without scanning that settled prefix.
+    const settler = await addApprovedFellow(f, {
+      suffix: "gap-settler",
+      scopes: ["promote", "review"],
+    });
+    const settlerSessionResponse = await settler.call("/v1/sessions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "settler-session-open" },
+      body: JSON.stringify({ problem_id: "P-4DSP", intent: "prove" }),
+    });
+    expect(settlerSessionResponse.status).toBe(201);
+    const settlerSession = SessionOpenResponseSchema.parse(await settlerSessionResponse.json());
+    for (const filing of filings.slice(0, 16)) {
+      const response = await settler.call(`/v1/sessions/${settlerSession.session_id}/gaps/close`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": `settle-prefix-${filing.gap_id}`,
+        },
+        body: JSON.stringify({ gap_id: filing.gap_id, outcome: "withdrawn" }),
+      });
+      expect(response.status, await response.clone().text()).toBe(201);
+    }
+    const currentCursor = head.public_seq + 16;
+    const remaining = filings.slice(16);
+    for (const profile of ["formal", "working"] as const) {
+      const response = await f.call(`${f.path}/pack?profile=${profile}&max_tokens=8000`);
+      expect(response.status, await response.clone().text()).toBe(200);
+      const pack = PackResponseSchema.parse(await response.json());
+      expect(pack.cursor).toBe(currentCursor);
+      const selected = pack.items.filter(
+        (item) => item.kind === (profile === "formal" ? "proof-gap" : "open-proof-gap"),
+      );
+      const expected = profile === "formal" ? remaining : remaining.slice(0, 3);
+      expect(selected.map((item) => item.id)).toEqual(expected.map((item) => item.gap_id));
+      for (const [index, item] of selected.entries()) {
+        expect(JSON.parse(item.body)).toMatchObject({
+          gap_id: expected[index]?.gap_id,
+          status: "open",
+          filing: { seq: expected[index]?.seq },
+          source: `/p/P-4DSP/gaps.md?through=${currentCursor}&target=${item.id}`,
+        });
+      }
+      expect(
+        pack.omitted.some(
+          (item) =>
+            item.reason === "candidate_limit" &&
+            item.detail?.includes(
+              `/p/P-4DSP/gaps.md?through=${currentCursor}&after=${eighthFiling.seq}`,
+            ),
+        ),
+      ).toBe(true);
+    }
+    expect(remaining).toHaveLength(5);
+    expect(gaps.every((item) => !remaining.some((filing) => filing.gap_id === item.id))).toBe(true);
     for (const profile of ["formal", "graveyard", "claim-graph"] as const) {
       for (const [problem, cursor] of [
         ["P-4DSP", 0],
