@@ -9,7 +9,11 @@ import {
 import { screeningNoticeText } from "@asimposium/render";
 import type { Env } from "../../src/env.ts";
 import { sha256Hex, writeLedgerEvent } from "../../src/krater/krater.ts";
-import { loadProblemQuestions, validateQuestionSubstance } from "../../src/ledger/questions.ts";
+import {
+  loadProblemQuestions,
+  loadUnansweredProblemQuestions,
+  validateQuestionSubstance,
+} from "../../src/ledger/questions.ts";
 import { createLedgerFaceRoutes } from "../../src/ledger-face.ts";
 import { operatorContentControl } from "../../src/moderation/operator-http.ts";
 import {
@@ -17,6 +21,7 @@ import {
   type ScreenedPublication,
   screeningPublicationStatements,
 } from "../../src/screening/ingress.ts";
+import { readQuestionPack } from "../../src/sessions/questions-pack.ts";
 import {
   directiveDisclosureFixture,
   DISCLOSURE_PROBLEM as problemId,
@@ -445,6 +450,121 @@ test("answer and withdrawal states are verified from events, never stale project
   });
 });
 
+test("arrival reaches unanswered research after more than forty answered questions", async () => {
+  const f = await fixture();
+  for (let index = 1; index <= 45; index++) {
+    await publish(f, `Q-${index}`);
+    await publish(f, `Q-${index}`, "question.answered", { resolved_by_object: "C-1@1" });
+  }
+  const open = await publish(f, "Q-LATE-OPEN");
+  await publish(f, "Q-LATE-LEASED");
+  const leased = await publish(f, "Q-LATE-LEASED", "question.leased", {
+    leased_by: f.binding.fellowId,
+    leased_until: "2099-01-01T02:00:00.000Z",
+    objective: "Check the late boundary question",
+    deliverable: "A cited counterexample or a precise remaining obstruction",
+  });
+  const pack = await readQuestionPack(f.db, problemId, leased.seq);
+  expect(pack.candidates.map((item) => item.id)).toEqual(["Q-LATE-OPEN", "Q-LATE-LEASED"]);
+  expect(pack.candidates.map((item) => JSON.parse(item.body).status)).toEqual(["open", "leased"]);
+  expect(pack.omitted.some((item) => item.reason === "candidate_limit")).toBe(true);
+  expect(pack.actions[0]?.url).toContain(`through=${leased.seq}&target=Q-LATE-OPEN`);
+  const historical = await readQuestionPack(f.db, problemId, open.seq);
+  expect(historical.candidates.map((item) => item.id)).toEqual(["Q-LATE-OPEN"]);
+  control(f, "Q-LATE-OPEN", "hidden", 1);
+  expect(
+    (await readQuestionPack(f.db, problemId, leased.seq)).candidates.map((item) => item.id),
+  ).toEqual(["Q-LATE-LEASED"]);
+  control(f, `#${leased.seq}`, "hidden", 1);
+  const withheld = await readQuestionPack(f.db, problemId, leased.seq);
+  expect(withheld.candidates).toEqual([]);
+  expect(withheld.omitted.some((item) => item.reason === "source_omission")).toBe(true);
+  expect(withheld.omitted.some((item) => item.reason === "unexamined_history")).toBe(true);
+});
+
+test("unanswered nomination verifies sources without declaring unavailable answers settled", async () => {
+  for (const mode of ["hidden", "corrupt", "missing"] as const) {
+    const f = await fixture();
+    await publish(f, "Q-ANSWERED");
+    const answer = await publish(f, "Q-ANSWERED", "question.answered", {
+      resolved_by_object: "C-1@1",
+    });
+    await publish(f, "Q-OPEN");
+    if (mode === "hidden") control(f, `#${answer.seq}`, "hidden", 1);
+    else if (mode === "missing")
+      f.sql.query("DELETE FROM event_content WHERE event_id=?").run(answer.eventId);
+    else {
+      f.sql.exec("DROP TRIGGER event_content_lawful_redaction_only");
+      f.sql
+        .query("UPDATE event_content SET payload_json=? WHERE event_id=?")
+        .run(
+          JSON.stringify({ question_id: "Q-ANSWERED", resolved_by_object: "CORRUPT" }),
+          answer.eventId,
+        );
+    }
+    const history = await loadProblemQuestions(f.db, problemId);
+    expect(history.questions.map((item) => item.question_id)).toEqual(["Q-OPEN"]);
+    expect(history.omitted).toContain("Some question content or lifecycle history is unavailable.");
+    const nominated = await loadUnansweredProblemQuestions(f.db, problemId);
+    expect(nominated.questions.map((item) => item.question_id)).toEqual(["Q-OPEN"]);
+    expect(nominated.omitted.some((item) => item.includes("does not assess answered"))).toBe(true);
+    const pack = await readQuestionPack(f.db, problemId, nominated.cursor);
+    expect(pack.candidates.map((item) => item.id)).toEqual(["Q-OPEN"]);
+    expect(pack.omitted.some((item) => item.reason === "source_omission")).toBe(true);
+    control(f, "problem", "hidden", 1);
+    const privateRead = await loadUnansweredProblemQuestions(f.db, problemId);
+    expect(privateRead.problem).toBeNull();
+    expect(privateRead.questions).toEqual([]);
+  }
+});
+
+test("unanswered nomination keeps bounded continuation over withheld candidate sources", async () => {
+  const f = await fixture();
+  await publish(f, "Q-1");
+  await publish(f, "Q-2");
+  control(f, "Q-1", "hidden", 1);
+  const first = await loadUnansweredProblemQuestions(f.db, problemId, { limit: 1 });
+  expect(first.questions).toEqual([]);
+  expect(first.omitted).toContain("Some question content or lifecycle history is unavailable.");
+  expect(first.next_after).not.toBeNull();
+  if (first.next_after === null) throw new Error("Expected the withheld candidate continuation.");
+  const next = await loadUnansweredProblemQuestions(f.db, problemId, {
+    through: first.cursor,
+    after: first.next_after,
+    limit: 1,
+  });
+  expect(next.questions.map((item) => item.question_id)).toEqual(["Q-2"]);
+  expect(next.next_after).toBeNull();
+});
+
+test("arrival withholds a history question hidden before the unanswered nomination read", async () => {
+  const f = await fixture();
+  await publish(f, "Q-1");
+  for (let index = 2; index <= 21; index++) {
+    await publish(f, `Q-${index}`);
+    await publish(f, `Q-${index}`, "question.answered", { resolved_by_object: "C-1@1" });
+  }
+  const late = await publish(f, "Q-LATE");
+  let historyReads = 0;
+  const result = await readQuestionPack(
+    f.db,
+    problemId,
+    late.seq,
+    async (db, problem, query) => {
+      historyReads++;
+      const history = await loadProblemQuestions(db, problem, query);
+      expect(history.questions.some((item) => item.question_id === "Q-1")).toBe(true);
+      control(f, "Q-1", "hidden", 1);
+      return history;
+    },
+    loadUnansweredProblemQuestions,
+  );
+  expect(historyReads).toBe(1);
+  expect(result.candidates).toEqual([]);
+  expect(result.omitted[0]?.reason).toBe("public_questions_unavailable");
+  expect(JSON.stringify(result)).not.toContain(body);
+});
+
 test("question snapshots retain the committed lease term despite operational projection changes", async () => {
   const f = await fixture();
   await publish(f);
@@ -479,6 +599,9 @@ test("only known generic lease events are excluded from the scientific question 
   for (const type of ["lease.acquired", "lease.released", "lease.challenged"]) {
     await publish(f, "Q-1", type, { object_ref: "Q-1", object_kind: "question" });
     expect((await loadProblemQuestions(f.db, problemId)).questions).toEqual(original.questions);
+    expect((await loadUnansweredProblemQuestions(f.db, problemId)).questions).toEqual(
+      original.questions,
+    );
     expect(await loadProblemQuestions(f.db, problemId, { through: admitted.seq })).toEqual(
       original,
     );
@@ -493,6 +616,9 @@ test("only known generic lease events are excluded from the scientific question 
   const leased = await loadProblemQuestions(f.db, problemId);
   expect(leased.questions[0]?.status).toBe("leased");
   expect(leased.questions[0]?.leased_until).toBe("2099-01-01T02:00:00.000Z");
+  expect((await loadUnansweredProblemQuestions(f.db, problemId)).questions).toEqual(
+    leased.questions,
+  );
 
   // A new event family must be reviewed explicitly, never swallowed by a
   // lease.* prefix filter or a permissive allow-list of scientific states.
@@ -501,6 +627,11 @@ test("only known generic lease events are excluded from the scientific question 
   expect(unknown.target_status).toBe("unavailable");
   expect(unknown.questions).toEqual([]);
   expect(unknown.omitted).toContain("Some question content or lifecycle history is unavailable.");
+  const unknownNomination = await loadUnansweredProblemQuestions(f.db, problemId);
+  expect(unknownNomination.questions).toEqual([]);
+  expect(unknownNomination.omitted.some((item) => item.includes("unknown lifecycle heads"))).toBe(
+    true,
+  );
   expect(await loadProblemQuestions(f.db, problemId, { through: coordinated.seq })).toEqual(leased);
 });
 

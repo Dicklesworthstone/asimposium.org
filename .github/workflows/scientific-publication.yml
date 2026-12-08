@@ -58,6 +58,9 @@ on:
       - "apps/wire/test/unit/proof-gaps-read.test.ts"
       - "apps/wire/test/unit/formal-pack.test.ts"
       - "apps/wire/test/unit/research-frontier-pack.test.ts"
+      - "apps/wire/src/ledger/questions.ts"
+      - "apps/wire/test/unit/questions-pack.test.ts"
+      - "apps/wire/test/unit/questions-public-source.test.ts"
       - "apps/wire/test/unit/claims-list-read.test.ts"
       - "apps/wire/test/support/claims-list-fixture.ts"
       - "apps/wire/src/ledger/claim-dependency-assessment.ts"
@@ -224,6 +227,7 @@ jobs:
           bun test /dev/null --timeout=120000 apps/wire/test/unit/formal-pack-contract.test.ts apps/wire/test/unit/retry-move-contract.test.ts apps/wire/test/unit/retry-moves.test.ts apps/wire/test/unit/dead-end-retries.test.ts apps/wire/test/unit/dead-end-retry-membership.test.ts apps/wire/test/unit/dead-end-retry-science.test.ts
           bun test /dev/null --timeout=120000 apps/wire/test/unit/public-read-rtt-budget.test.ts apps/wire/test/unit/proof-gaps-read.test.ts apps/wire/test/unit/claims-list-read.test.ts
           bun test /dev/null --timeout=120000 apps/wire/test/unit/formal-pack.test.ts apps/wire/test/unit/research-frontier-pack.test.ts apps/wire/test/unit/claim-dependency-pack.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/questions-pack.test.ts apps/wire/test/unit/questions-public-source.test.ts
           node apps/wire/test/integration/dead-ends-real-bindings.mjs
       - name: Authored handback continuity regressions
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
