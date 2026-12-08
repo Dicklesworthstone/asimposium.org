@@ -264,6 +264,8 @@ fn binary() -> Command {
 #[test]
 fn research_lifecycle_commands_expose_help_and_require_authenticated_files() {
     for args in [
+        vec!["citation", "record", "S-1"],
+        vec!["citation", "correct", "S-1"],
         vec!["hypothesis", "create", "S-1"],
         vec!["hypothesis", "kill", "S-1", "H-1"],
         vec!["gap", "open", "S-1"],

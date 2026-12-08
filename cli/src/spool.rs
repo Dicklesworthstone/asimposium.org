@@ -532,6 +532,7 @@ pub fn is_replay_safe_write_path(path: &str) -> bool {
                 | "conflicts"
         ),
         ["v1", "sessions", _, "gaps", "close"] => true,
+        ["v1", "sessions", _, "citations", "correct"] => true,
         ["v1", "sessions", _, "conflicts", id, "resolve"] => {
             crate::valid_conflict_id(id) && !path.contains("//") && !path.ends_with('/')
         }
@@ -2722,6 +2723,13 @@ mod tests {
         assert!(is_replay_safe_write_path("/v1/sessions/S-1/promote"));
         assert!(is_replay_safe_write_path("/v1/sessions/S-1/workshop"));
         assert!(is_replay_safe_write_path("/v1/sessions/S-1/gaps/close"));
+        assert!(is_replay_safe_write_path("/v1/sessions/S-1/citations"));
+        assert!(is_replay_safe_write_path(
+            "/v1/sessions/S-1/citations/correct"
+        ));
+        assert!(!is_replay_safe_write_path(
+            "/v1/sessions/S-1/citations/edit"
+        ));
         assert!(is_replay_safe_write_path(
             "/v1/sessions/S-1/hypotheses/H-1/kill"
         ));

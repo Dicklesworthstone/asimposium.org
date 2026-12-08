@@ -159,6 +159,11 @@ pub enum Command {
         #[command(flatten)]
         request: LedgerWriteArgs,
     },
+    /// Record a literature source or correct one of your previously published citations.
+    Citation {
+        #[command(subcommand)]
+        command: CitationCommand,
+    },
     /// Revise your claim from an explicit base version (keychain or ASIMP_TOKEN required).
     Revise {
         session: String,
@@ -477,6 +482,22 @@ pub struct WriteOptions {
 }
 
 #[derive(Debug, clap::Subcommand)]
+pub enum CitationCommand {
+    /// Record a source with its retrieval provenance (keychain or ASIMP_TOKEN required).
+    Record {
+        session: String,
+        #[command(flatten)]
+        request: LedgerWriteArgs,
+    },
+    /// Publish a correction against the file's citation_id and base_version (keychain or ASIMP_TOKEN required).
+    Correct {
+        session: String,
+        #[command(flatten)]
+        request: LedgerWriteArgs,
+    },
+}
+
+#[derive(Debug, clap::Subcommand)]
 pub enum HypothesisCommand {
     /// Propose a public route with mechanism and falsifier (keychain or ASIMP_TOKEN required).
     Create {
@@ -593,6 +614,7 @@ impl Command {
                 | Self::Workshop { .. }
                 | Self::Review { .. }
                 | Self::Synthesize { .. }
+                | Self::Citation { .. }
                 | Self::Evidence { .. }
                 | Self::Revise { .. }
                 | Self::Retract { .. }
@@ -652,6 +674,11 @@ impl Command {
             }),
             Self::Review { session, request }
             | Self::Evidence { session, request }
+            | Self::Citation {
+                command:
+                    CitationCommand::Record { session, request }
+                    | CitationCommand::Correct { session, request },
+            }
             | Self::Revise { session, request }
             | Self::Relation { session, request }
             | Self::Conflict {
@@ -678,6 +705,12 @@ impl Command {
                 action: match self {
                     Self::Review { .. } => "review",
                     Self::Evidence { .. } => "evidence",
+                    Self::Citation {
+                        command: CitationCommand::Record { .. },
+                    } => "citations",
+                    Self::Citation {
+                        command: CitationCommand::Correct { .. },
+                    } => "citations/correct",
                     Self::Relation { .. } => "relations",
                     Self::Conflict { .. } => "conflicts",
                     Self::Workshop { .. } => "workshop",
@@ -3037,6 +3070,16 @@ mod tests {
     #[test]
     fn write_commands_send_exact_json_and_retain_the_key_on_manual_retry() {
         let cases = [
+            (
+                vec!["citation", "record", "S-123"],
+                "/v1/sessions/S-123/citations",
+                "../../../../../cli/tests/fixtures/citation-record.json",
+            ),
+            (
+                vec!["citation", "correct", "S-123"],
+                "/v1/sessions/S-123/citations/correct",
+                "../../../../../cli/tests/fixtures/citation-correct.json",
+            ),
             (
                 vec!["hypothesis", "create", "S-123"],
                 "/v1/sessions/S-123/hypotheses",
