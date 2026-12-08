@@ -226,16 +226,13 @@ function publicObjectUrl(problemId: string, row: TailRow, through: number): stri
     /^L-[0-9]+$/.test(row.object_id ?? "")
   )
     return `${prefix}/citations/${row.object_id}@${row.object_version}.json?through=${through}`;
-  // Evidence and review ids identify immutable publications. Their exact
-  // readers intentionally accept no query parameters: the selected source
-  // stays pinned while its surrounding claim assessment uses current safety
-  // and scientific state. Do not attach an unsupported snapshot parameter.
+  // The publication is immutable. Its standing must use the tail's captured cut.
   if (
     row.object_version === 1 &&
     ((row.object_kind === "evidence" && /^E-[0-9A-HJKMNP-TV-Z]{1,78}$/.test(row.object_id ?? "")) ||
       (row.object_kind === "review" && /^R-[0-9A-HJKMNP-TV-Z]{1,78}$/.test(row.object_id ?? "")))
   )
-    return `${prefix}/${row.object_kind === "evidence" ? "evidence" : "reviews"}/${row.object_id}.json`;
+    return `${prefix}/${row.object_kind === "evidence" ? "evidence" : "reviews"}/${row.object_id}.json?through=${through}`;
   if (row.object_kind === "hypothesis" && PublicHypothesisIdSchema.safeParse(row.object_id).success)
     return `${prefix}/hypotheses/${row.object_id}.json?through=${through}`;
   if (row.object_kind === "gap" && ProofGapIdSchema.safeParse(row.object_id).success)

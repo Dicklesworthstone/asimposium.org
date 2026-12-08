@@ -258,8 +258,8 @@ describe("W6.4 actual SQLite public event tail", () => {
   test("scientific events link to their exact mounted readers at the captured snapshot", async () => {
     const f = fixture();
     const cases = [
-      ["evidence", "evidence.created", "E-01AB", 1, "/evidence/E-01AB.json"],
-      ["review", "review.created", "R-01AB", 1, "/reviews/R-01AB.json"],
+      ["evidence", "evidence.created", "E-01AB", 1, "/evidence/E-01AB.json?through=8"],
+      ["review", "review.created", "R-01AB", 1, "/reviews/R-01AB.json?through=8"],
       ["hypothesis", "hypothesis.created", "H-01AB", 1, "/hypotheses/H-01AB.json?through=8"],
       ["hypothesis", "hypothesis.narrowed", "H-01AB", 2, "/hypotheses/H-01AB.json?through=8"],
       ["gap", "gap.filed", "G-7", 1, "/gaps.json?target=G-7&through=8"],
@@ -292,8 +292,8 @@ describe("W6.4 actual SQLite public event tail", () => {
         renderEventTail(page, "ndjson"),
         renderEventTailMarkdown(page),
       ]) {
-        expect(body).toContain("/evidence/E-01AB.json");
-        expect(body).toContain("/reviews/R-01AB.json");
+        expect(body).toContain("/evidence/E-01AB.json?through=8");
+        expect(body).toContain("/reviews/R-01AB.json?through=8");
         expect(body).not.toContain("PRIVATE-");
       }
       f.sql.exec("UPDATE event_content SET redacted_at='2026-11-15T00:00:00.000Z'");

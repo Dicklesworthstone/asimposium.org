@@ -100,6 +100,8 @@ describe("W6.4 strict public event contracts", () => {
     for (const object_url of [
       "/p/P-DEMO/evidence/E-1.json",
       "/p/P-DEMO/reviews/R-1.json",
+      "/p/P-DEMO/evidence/E-1.json?through=10",
+      "/p/P-DEMO/reviews/R-1.json?through=10",
       "/p/P-DEMO/hypotheses/H-1.json?through=10",
       "/p/P-DEMO/gaps.json?target=G-1&through=10",
       "/p/P-DEMO/syntheses/SYNTH-1@1.json",

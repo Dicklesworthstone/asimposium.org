@@ -1323,6 +1323,8 @@ describe("ProblemPage Server Component", () => {
       expect(html).toContain(label);
     expect(html).toContain("Published with a screening context notice: dual-use-boundary.");
     expect(html).toContain("not a complete history or a measure of scientific progress");
+    expect(html).toContain('href="/r/p/P-SP4D/reviews/R-6?through=9"');
+    expect(html).toContain('href="' + PRODUCTION_STOA_ORIGIN + '/p/P-SP4D/reviews/R-6.json?through=9"');
     const retractionCard = html.match(/data-research-seq="9"[^>]*>([\s\S]*?)<\/li>/)?.[1];
     expect(retractionCard).toContain("Retraction recorded");
     expect(retractionCard).toContain('href="/r/p/P-SP4D/events/9"');
@@ -1358,7 +1360,7 @@ describe("ProblemPage Server Component", () => {
         "/syntheses/SYNTH-5@1.json",
         "/syntheses/SYNTH-5@1",
       ],
-      ["review.created", "review", "R-6", 1, "/reviews/R-6.json", null],
+      ["review.created", "review", "R-6", 1, "/reviews/R-6.json?through=8", null],
       ["relation.disputed", "relation", "REL-7", 2, null, null],
       ["question.leased", "question", "Q-8", 2, null, null],
     ] as const;
