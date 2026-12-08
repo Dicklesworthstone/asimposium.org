@@ -154,6 +154,7 @@ function createDenseScopedProblemFace() {
         payload_digest: "c".repeat(64),
         covers_through: 39,
       },
+      current_result: { status: "supported", through: face.cursor },
       screening_notice: {
         category: "off-topic",
         action: "published-with-warning",
@@ -362,8 +363,44 @@ describe("Problem Share Card View Model", () => {
       createMinimalProblemFace({ problem_status: "resolved" }),
     );
     expect(data.statusKind).toBe("resolved");
+    expect(data.statusBadge).toBe("RECORDED RESOLUTION");
+    expect(data.status).toContain("current result unverified");
     expect(data.scopeNotice).toContain("unavailable in this digest");
     expect(data.suggestedShareText).not.toContain("bound strictly to verified scope");
+  });
+
+  test("resolution sharing qualifies changed, unsupported and unavailable result evidence", () => {
+    const face = createDenseScopedProblemFace();
+    const item = face.items.find((entry) => entry.kind === "problem-resolution");
+    if (!item) throw new Error("Fixture resolution missing.");
+    const record = JSON.parse(item.body);
+    const supported = buildProblemShareCardData(face);
+    expect(supported.statusBadge).toBe("RESOLVED (WITH SCOPE)");
+    expect(supported.scopeNotice).toContain("retains strong scientific support");
+    for (const [assessment, label] of [
+      [{ status: "needs-review", through: face.cursor }, "result needs review"],
+      [{ status: "changed", through: face.cursor }, "result version changed"],
+      [{ status: "unavailable", through: face.cursor }, "current result unverified"],
+      [{ status: "supported", through: face.cursor - 1 }, "current result unverified"],
+      [undefined, "current result unverified"],
+    ] as const) {
+      item.body = JSON.stringify({ ...record, current_result: assessment });
+      const data = buildProblemShareCardData(face);
+      expect(data.statusKind).toBe("resolved");
+      expect(data.statusBadge).toBe("RECORDED RESOLUTION");
+      expect(data.status).toContain(label);
+      expect(data.suggestedShareText).toContain(label);
+      expect(data.scopeNotice).toContain("Recorded scope excerpt");
+      expect(data.closingSynthesisScreeningNotice).toBe(supported.closingSynthesisScreeningNotice);
+      const markup = renderToStaticMarkup(renderShareCard(data));
+      expect(markup).toContain("RECORDED RESOLUTION");
+      if (data.scopeNotice === undefined) throw new Error("Resolution qualification scope missing.");
+      expect(markup).toContain(data.scopeNotice);
+      expect(markup).not.toContain("RESOLVED (WITH SCOPE)");
+    }
+    const incident = buildProblemShareCardData(face, { incident: "freeze" });
+    expect(incident.statusKind).toBe("incident");
+    expect(incident.statusBadge).toBe("INCIDENT FREEZE");
   });
 
   test("builds active problem share card with honest counts", () => {
@@ -485,6 +522,7 @@ describe("Problem Share Card View Model", () => {
           payload_digest: "c".repeat(64),
           covers_through: 39,
         },
+        current_result: { status: "supported", through: face.cursor },
       }),
       why_included: "Recorded resolution",
       untrusted: true,

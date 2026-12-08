@@ -297,6 +297,25 @@ test("closing resolution warning goldens preserve public-only notices and exact 
   const { screening_notice: _notice, ...unwarned } = valid;
   expect(ProblemResolutionRecordSchema.parse(unwarned)).toEqual(unwarned);
   expect(published(unwarned)).toBe(true);
+  const { current_result: _currentResult, ...historical } = valid;
+  expect(ProblemResolutionRecordSchema.parse(historical)).toEqual(historical);
+  expect(published(historical)).toBe(true);
+  for (const status of ["supported", "needs-review", "changed", "unavailable"]) {
+    const record = { ...valid, current_result: { status, through: 12 } };
+    expect(ProblemResolutionRecordSchema.parse(record)).toEqual(record);
+    expect(published(record)).toBe(true);
+  }
+  for (const current_result of [
+    { status: "proved", through: 12 },
+    { status: "supported", through: -1 },
+    { status: "supported", through: 1.5 },
+    { status: "supported", through: Number.MAX_SAFE_INTEGER + 1 },
+    { status: "supported", through: 12, external_expert_valid: true },
+  ]) {
+    const record = { ...valid, current_result };
+    expect(ProblemResolutionRecordSchema.safeParse(record).success).toBe(false);
+    expect(published(record)).toBe(false);
+  }
   for (const notice of [
     { category: "off-topic", action: "published-with-warning", notice: "off-scope" },
     { category: "injection", action: "published-with-warning", notice: "screening-warning" },

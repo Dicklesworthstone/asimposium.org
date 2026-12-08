@@ -1649,6 +1649,9 @@ describe("ProblemPage Server Component", () => {
     expect(html).toContain("Limits of this resolution");
     expect(html).toContain("The finite result at version two.");
     expect(html).toContain("No external expert certification.");
+    expect(html).toContain('href="/p/P-SP4D/claims/C-1%402?through=42"');
+    expect(html).toContain('data-resolution-result="unavailable"');
+    expect(html).toContain("Current result unverified");
     expect(html).toContain("/p/P-SP4D/syntheses/SYNTH-CLOSE.md");
     expect(html).toContain('href="/p/P-SP4D/syntheses/SYNTH-CLOSE%401"');
     expect(html).toContain('href="/p/P-SP4D/syntheses?through=42"');
@@ -1665,6 +1668,54 @@ describe("ProblemPage Server Component", () => {
     expect(resolutionSection?.indexOf("Off-scope science")).toBeLessThan(
       resolutionSection?.indexOf("The finite result holds") ?? -1,
     );
+
+    for (const [status, label] of [
+      ["supported", "Strong support retained"],
+      ["needs-review", "Result needs review"],
+      ["changed", "Result version changed"],
+      ["unavailable", "Current result unverified"],
+    ] as const) {
+      setMockFetch(async () =>
+        Response.json({
+          ...face,
+          items: [
+            ...MOCK_PROBLEM_FACE.items,
+            {
+              ...item,
+              body: JSON.stringify({
+                ...resolution,
+                current_result: { status, through: face.cursor },
+              }),
+            },
+          ],
+        }),
+      );
+      const qualified = renderToStaticMarkup(await ProblemPage(props));
+      expect(qualified).toContain(`data-resolution-result="${status}"`);
+      expect(qualified).toContain(label);
+      expect(qualified).toContain("Recorded direction: <strong>affirmed</strong>");
+      expect(qualified).toContain("The finite result at version two.");
+      expect(qualified).toContain('href="/p/P-SP4D/claims/C-1%402?through=42"');
+    }
+
+    setMockFetch(async () =>
+      Response.json({
+        ...face,
+        items: [
+          ...MOCK_PROBLEM_FACE.items,
+          {
+            ...item,
+            body: JSON.stringify({
+              ...resolution,
+              current_result: { status: "supported", through: face.cursor - 1 },
+            }),
+          },
+        ],
+      }),
+    );
+    const mismatched = renderToStaticMarkup(await ProblemPage(props));
+    expect(mismatched).toContain('data-resolution-result="unavailable"');
+    expect(mismatched).not.toContain("Strong support retained");
 
     setMockFetch(async () =>
       Response.json({

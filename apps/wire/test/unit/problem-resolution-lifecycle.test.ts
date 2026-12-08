@@ -15,6 +15,7 @@ import { readPublishedProblemResolution } from "../../src/ledger/problem-resolut
 import { SCIENTIFIC_INDEPENDENCE_POLICY } from "../../src/ledger/scientific-checks.ts";
 import { applyPublicProblemGovernance } from "../../src/problems/lifecycle-ledger.ts";
 import { prepareProblemResolution } from "../../src/problems/resolution-admission.ts";
+import { readFullPack } from "../../src/sessions/full-pack.ts";
 import {
   FELLOW,
   NOW,
@@ -124,7 +125,11 @@ async function fixture() {
     undefined,
     null,
   );
-  const publishResult = async (claimId = CLAIM, version = 1) => {
+  const publishResult = async (
+    claimId = CLAIM,
+    version = 1,
+    dependencies: ClaimDependencyPin[] = [],
+  ) => {
     const suffix = claimId === CLAIM && version === 1 ? "" : `C${claimId.slice(2)}V${version}`;
     const proofId = `E-PROOF${suffix}`;
     const claimBody = {
@@ -144,7 +149,7 @@ async function fixture() {
         claim_id: claimId,
         ...(version > 1 ? { base_version: version - 1 } : {}),
         ...claimBody,
-        dependency_pins: [],
+        dependency_pins: dependencies,
         scientific_provenance: { model_family_self_declared: "gpt" },
       },
       ({ sequence, payloadSha256, createdAt }) => [
@@ -415,12 +420,14 @@ async function fixture() {
       no_claim_boundary: BOUNDARY,
     },
   };
-  const hide = (target: string) =>
+  const control = (target: string, visibility: "hidden" | "visible") =>
     f.sql
       .query(`INSERT INTO content_controls
     (control_id,problem_id,target_kind,target_ref,visibility,source,reason_category,actor,reason,version,created_at)
-    VALUES(?,?,'evidence',?,'hidden','operator','privacy','operator-fixture','Current exact visibility control.',1,?)`)
-      .run(`CC-${++serial}`, PROBLEM, target, NOW());
+    SELECT ?,?,'ledger',?,?,'operator','privacy','operator-fixture','Current exact visibility control.',
+      COALESCE(MAX(version),0)+1,? FROM content_controls WHERE problem_id=? AND target_ref=?`)
+      .run(`CC-${++serial}`, PROBLEM, target, visibility, NOW(), PROBLEM, target);
+  const hide = (target: string) => control(target, "hidden");
   return {
     ...f,
     source,
@@ -429,6 +436,7 @@ async function fixture() {
     resolve,
     publishClosing,
     publishResult,
+    control,
     hide,
     proof,
     claim,
@@ -562,6 +570,225 @@ test("ordinary result resolution commits through the actual lifecycle transactio
     );
     expect(different.status).toBe(409);
     expect(ledgerState(f)).toEqual(afterHide);
+  }));
+
+test("a recorded resolution retains its historical scope while current hidden result evidence is qualified", () =>
+  using(async (f) => {
+    const closing = await ready(f);
+    const response = await f.apply(f.resolve, "resolve-current-evidence");
+    expect(response.status, await response.clone().text()).toBe(200);
+    const through = closing.seq + 1;
+    const before = await readPublishedProblemResolution(f.db, PROBLEM, through);
+    expect(before).toMatchObject({
+      summary: SUMMARY,
+      result_claim: f.resultClaim,
+      current_result: { status: "supported", through },
+    });
+    f.hide("E-PROOF@1");
+    expect(await readPublishedProblemResolution(f.db, PROBLEM, through)).toMatchObject({
+      summary: SUMMARY,
+      result_claim: f.resultClaim,
+      current_result: { status: "unavailable", through },
+    });
+    expect(snapshot(f).status).toBe("resolved");
+  }));
+
+for (const target of ["C-1", "C-1@1", "publication"]) {
+  test(`current ${target} controls qualify an admitted result and append-only restoration recovers support`, () =>
+    using(async (f) => {
+      const closing = await ready(f);
+      expect((await f.apply(f.resolve, "resolve-current-control")).status).toBe(200);
+      const through = closing.seq + 1;
+      // Unlisted publications remain publicly readable; recognition's listed-
+      // only policy must not be imported into this scientific qualification.
+      f.sql.query("UPDATE problems SET unlisted=1 WHERE id=?").run(PROBLEM);
+      const before = await readPublishedProblemResolution(f.db, PROBLEM, through);
+      expect(before?.current_result).toEqual({ status: "supported", through });
+      const reference = target === "publication" ? `#${f.claim.seq}` : target;
+      f.hide(reference);
+      const hidden = await readPublishedProblemResolution(f.db, PROBLEM, through);
+      expect(hidden).toMatchObject({
+        summary: SUMMARY,
+        result_claim: f.resultClaim,
+        current_result: { status: "unavailable", through },
+      });
+      f.control(reference, "visible");
+      expect(await readPublishedProblemResolution(f.db, PROBLEM, through)).toEqual(before);
+      expect(snapshot(f).status).toBe("resolved");
+    }));
+}
+
+test("redacting the result source qualifies the retained resolution without copying unavailable claim bytes", () =>
+  using(async (f) => {
+    const closing = await ready(f);
+    expect((await f.apply(f.resolve, "resolve-redacted-result")).status).toBe(200);
+    const through = closing.seq + 1;
+    f.sql
+      .query(`UPDATE event_content SET payload_json='{}',redacted_at=?,
+        redaction_reason='Current lawful redaction.' WHERE event_id=?`)
+      .run(NOW(), f.claim.eventId);
+    expect(await readPublishedProblemResolution(f.db, PROBLEM, through)).toMatchObject({
+      summary: SUMMARY,
+      result_claim: f.resultClaim,
+      current_result: { status: "unavailable", through },
+    });
+  }));
+
+test("a newer result version qualifies the recorded pin without rewriting its historical evidence cut", () =>
+  using(async (f) => {
+    const closing = await ready(f);
+    expect((await f.apply(f.resolve, "resolve-before-revision")).status).toBe(200);
+    const resolvedThrough = closing.seq + 1;
+    // Seed an immutable later publication below route admission. This is a
+    // reader regression, not permission to revise a terminal problem.
+    await f.publishResult(CLAIM, 2);
+    const through = snapshot(f).public_seq;
+    expect(await readPublishedProblemResolution(f.db, PROBLEM, through)).toMatchObject({
+      result_claim: f.resultClaim,
+      current_result: { status: "changed", through },
+    });
+    // A revision invalidates the old sponsor disclosure in the current
+    // projection. Historical cuts retain that qualification too.
+    expect(
+      (await readPublishedProblemResolution(f.db, PROBLEM, resolvedThrough))?.current_result,
+    ).toEqual({ status: "needs-review", through: resolvedThrough });
+  }));
+
+test("an authored retraction removes current support while preserving recorded resolution history", () =>
+  using(async (f) => {
+    const closing = await ready(f);
+    expect((await f.apply(f.resolve, "resolve-before-retraction")).status).toBe(200);
+    const resolvedThrough = closing.seq + 1;
+    const reason = "Author correction: the original equality argument used an invalid boundary.";
+    const retraction = await f.source(
+      "object.retracted",
+      "retraction",
+      "RT-RESULT",
+      { target_object: CLAIM, reason },
+      ({ sequence, createdAt }) => [
+        f.db
+          .prepare(`INSERT INTO retractions
+          (retraction_id,problem_id,target_object,reason,author_fellow_id,created_at,seq)
+          VALUES('RT-RESULT',?,?,?,?,?,?)`)
+          .bind(PROBLEM, CLAIM, reason, FELLOW, createdAt, sequence),
+      ],
+    );
+    expect(await readPublishedProblemResolution(f.db, PROBLEM, retraction.seq)).toMatchObject({
+      summary: SUMMARY,
+      result_claim: f.resultClaim,
+      current_result: { status: "needs-review", through: retraction.seq },
+    });
+    expect(
+      (await readPublishedProblemResolution(f.db, PROBLEM, resolvedThrough))?.current_result,
+    ).toEqual({ status: "supported", through: resolvedThrough });
+  }));
+
+test("a hidden pinned premise qualifies a separately supported result and restoration recovers the whole chain", () =>
+  using(async (f) => {
+    const dependent = await f.publishResult("C-2", 1, [f.resultClaim]);
+    const entered = await f.apply(
+      { ...f.enter, result_claim: { claim_id: "C-2", version: 1 } },
+      "enter-dependent-result",
+    );
+    expect(entered.status, await entered.clone().text()).toBe(200);
+    const closing = await f.publishClosing(dependent);
+    const response = await f.apply(f.resolve, "resolve-dependent-result");
+    expect(response.status, await response.clone().text()).toBe(200);
+    const through = closing.seq + 1;
+    const before = await readPublishedProblemResolution(f.db, PROBLEM, through);
+    expect(before?.current_result).toEqual({ status: "supported", through });
+    f.hide("C-1@1");
+    expect(await readPublishedProblemResolution(f.db, PROBLEM, through)).toMatchObject({
+      result_claim: dependent.resultClaim,
+      current_result: { status: "unavailable", through },
+    });
+    f.control("C-1@1", "visible");
+    expect(await readPublishedProblemResolution(f.db, PROBLEM, through)).toEqual(before);
+  }));
+
+test("a result hidden after scientific assessment cannot escape the final resolution source check", () =>
+  using(async (f) => {
+    const closing = await ready(f);
+    expect((await f.apply(f.resolve, "resolve-before-read-race")).status).toBe(200);
+    const through = closing.seq + 1;
+    let raced = false;
+    const db = {
+      prepare: f.db.prepare.bind(f.db),
+      async batch(statements: readonly D1PreparedStatement[]) {
+        if (
+          !raced &&
+          statements.some((statement) =>
+            (statement as unknown as { text: string }).text.includes("JOIN events resolution"),
+          )
+        ) {
+          raced = true;
+          f.hide("C-1@1");
+        }
+        return f.db.batch([...statements]);
+      },
+    } as unknown as D1Database;
+    expect(await readPublishedProblemResolution(db, PROBLEM, through)).toBeUndefined();
+    expect(raced).toBe(true);
+    expect(await readPublishedProblemResolution(f.db, PROBLEM, through)).toMatchObject({
+      summary: SUMMARY,
+      current_result: { status: "unavailable", through },
+    });
+  }));
+
+test("a full public page rechecks result science outside its event window before releasing qualified resolution", () =>
+  using(async (f) => {
+    const closing = await ready(f);
+    expect((await f.apply(f.resolve, "resolve-full-page-evidence")).status).toBe(200);
+    const through = closing.seq + 1;
+    let release: (() => Promise<void>) | undefined;
+    const input = {
+      session: "PUBLIC-FACE",
+      problem: PROBLEM,
+      through,
+      after: closing.seq,
+      requestedMaxTokens: 8000,
+      membership: "none" as const,
+    };
+    const page = await readFullPack(f.db, {
+      ...input,
+      publicFace: {
+        preamble: "Historical publications with current source qualifications.",
+        context: [],
+        actions: [],
+        omitted: [{ reason: "historical_publications" }],
+        witnesses: [],
+        captureRelease: (guard) => {
+          release = guard;
+        },
+      },
+    });
+    const record = JSON.parse(
+      page.items.find((item) => item.kind === "full-event")?.body ?? "null",
+    );
+    expect(record.content_omitted).toBeNull();
+    expect(record.content.current_result).toEqual({ status: "supported", through });
+    expect(release).toBeFunction();
+    if (release === undefined)
+      throw new Error("The public page did not capture its release guard.");
+    f.hide("E-PROOF@1");
+    await expect(release()).rejects.toThrow("FULL_PACK_SOURCE_CHANGED");
+    const refreshed = await readFullPack(f.db, {
+      ...input,
+      publicFace: {
+        preamble: "Historical publications with current source qualifications.",
+        context: [],
+        actions: [],
+        omitted: [{ reason: "historical_publications" }],
+        witnesses: [],
+      },
+    });
+    const current = JSON.parse(
+      refreshed.items.find((item) => item.kind === "full-event")?.body ?? "null",
+    );
+    expect(current.content).toMatchObject({
+      summary: SUMMARY,
+      current_result: { status: "unavailable", through },
+    });
   }));
 
 for (const [name, mutate] of [

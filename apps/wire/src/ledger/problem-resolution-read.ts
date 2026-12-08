@@ -1,7 +1,9 @@
 import {
+  type ClaimDependencyPin,
   type ProblemDetail,
   ProblemDetailSchema,
   ProblemGovernanceEventSchema,
+  type ProblemResolutionCurrentResult,
   SynthesisItemSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -12,6 +14,11 @@ import {
   PUBLIC_EVENT_CONTENT_MAX_BYTES,
   verifiedCitationContent,
 } from "./citation-read-integrity.ts";
+import type { DependencyClosureRow } from "./claim-dependency-closure.ts";
+import {
+  type ClaimDependencySnapshot,
+  readClaimDependencySnapshot,
+} from "./claim-dependency-snapshot.ts";
 import { readSynthesisPage, SynthesisReadError } from "./synthesis-read.ts";
 
 interface ResolutionRow extends CitationContentRow {
@@ -46,9 +53,40 @@ LEFT JOIN event_content c ON c.event_id = e.id
 WHERE p.id = ? AND p.status <> 'private-draft' AND ? <= p.public_seq
   AND NOT ${eventContentHiddenSql("e")}`;
 
+function currentResultStatus(
+  snapshot: ClaimDependencySnapshot,
+  publication: DependencyClosureRow | undefined,
+  pin: ClaimDependencyPin,
+): ProblemResolutionCurrentResult["status"] {
+  if (
+    !snapshot.closure.root_available ||
+    publication?.event_id !== pin.event_id ||
+    publication.payload_sha256 !== pin.payload_digest ||
+    publication.content_digest !== pin.content_digest
+  )
+    return "unavailable";
+  const result = snapshot.assessments.get(snapshot.target);
+  if (!result?.standing.complete) return "unavailable";
+  if (result.standing.latest_version !== pin.version) return "changed";
+  if (
+    !snapshot.closure.complete ||
+    ["source-unavailable", "dependency-history-unavailable", "dependency-cycle"].includes(
+      result.chain.reason,
+    )
+  )
+    return "unavailable";
+  return result.standing.disposition === "strongly-supported" &&
+    !result.standing.stale &&
+    result.chain.complete
+    ? "supported"
+    : "needs-review";
+}
+
 /** Public resolution is the admitted ledger record and the exact attributed
  * closing synthesis it names. Mutable problem columns never supply the prose.
- * Current controls apply to both publications even at a historical cursor. */
+ * Current controls apply to both publications even at a historical cursor.
+ * The separate current_result qualifies the pinned scientific basis at that
+ * cursor; it never changes governance history or re-admits the resolution. */
 export async function readPublishedProblemResolution(
   db: D1Database,
   problemId: string,
@@ -140,9 +178,31 @@ export async function readPublishedProblemResolution(
     )
   )
     return undefined;
+  const resultWitnesses: {
+    sql: string;
+    bindings: readonly (string | number | null)[];
+    rows: readonly unknown[];
+  }[] = [];
+  const resultSnapshot = await readClaimDependencySnapshot(
+    db,
+    problemId,
+    through,
+    `${resolved.result_claim.claim_id}@${resolved.result_claim.version}`,
+    (sql, bindings, rows) => resultWitnesses.push({ sql, bindings, rows }),
+  );
+  // The shared reader captures its publication closure first. Its canonical
+  // byte verification must succeed before this identity can qualify the pin.
+  const currentResult: ProblemResolutionCurrentResult = {
+    through,
+    status: currentResultStatus(
+      resultSnapshot,
+      resultWitnesses[0]?.rows[0] as DependencyClosureRow | undefined,
+      resolved.result_claim,
+    ),
+  };
   // The two source reads above are separate D1 snapshots. Recheck both exact
-  // witnesses together so a hide, redaction or changed retained body between
-  // reads cannot publish a copied conclusion from an unavailable source.
+  // publications together with the result's scientific inputs so a hide,
+  // redaction or changed retained body cannot leave favorable qualification.
   const resolutionWitnessSql = `SELECT 1 AS available,
     (SELECT CASE WHEN typeof(s.provenance_json)='text'
       AND length(CAST(s.provenance_json AS BLOB))<=4096
@@ -187,14 +247,23 @@ export async function readPublishedProblemResolution(
     through,
     through,
   ] as const;
-  const current = await db
-    .prepare(resolutionWitnessSql)
-    .bind(...resolutionWitnessBindings)
-    .all<{ available: number; screening_provenance: string | null }>();
+  const current = await db.batch([
+    ...resultWitnesses.map((witness) => db.prepare(witness.sql).bind(...witness.bindings)),
+    db.prepare(resolutionWitnessSql).bind(...resolutionWitnessBindings),
+  ]);
+  if (current.length !== resultWitnesses.length + 1) return undefined;
+  for (const [index, witness] of resultWitnesses.entries()) {
+    const rows = checkedD1Rows(current[index]);
+    if (JSON.stringify(rows) !== JSON.stringify(witness.rows)) return undefined;
+    capture?.(witness.sql, witness.bindings, rows);
+  }
   // A composed public page may perform further awaited reads. Retain this
-  // exact two-source guard so its final transaction can recheck the closing
-  // synthesis even when that publication is outside the page's event window.
-  const currentRows = checkedD1Rows(current);
+  // publication guard along with the scientific snapshots so its final
+  // transaction checks sources outside the page's event window too.
+  const currentRows = checkedD1Rows(current[resultWitnesses.length]) as {
+    available: number;
+    screening_provenance: string | null;
+  }[];
   capture?.(resolutionWitnessSql, resolutionWitnessBindings, currentRows);
   if (currentRows.length !== 1 || currentRows[0]?.available !== 1) return undefined;
   try {
@@ -214,6 +283,7 @@ export async function readPublishedProblemResolution(
     no_claim_boundary: resolved.resolution_no_claim_boundary,
     result_claim: resolved.result_claim,
     closing_synthesis: closing,
+    current_result: currentResult,
     ...(item.synthesis.screening_notice === undefined
       ? {}
       : { screening_notice: item.synthesis.screening_notice }),

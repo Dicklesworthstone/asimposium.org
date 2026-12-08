@@ -82,6 +82,33 @@ function fixture(synthesisChange: Record<string, unknown> = {}) {
     INSERT INTO problems(id,public_seq,status,resolution_direction,resolution_summary,resolution_no_claim_boundary)
       VALUES ('P-RESOLUTION',0,'resolved','refuted-as-stated','FORGED-PROJECTION','{}');
   `);
+  // This deliberately non-admitted record has no scientific standing. Use
+  // the real table shapes so its current-result read reports unavailable
+  // instead of substituting a favorable mock assessment.
+  const schema = migratedSqlite();
+  try {
+    for (const table of [
+      "claims",
+      "claim_versions",
+      "reviews",
+      "evidence",
+      "retractions",
+      "scientific_withdrawals",
+      "claim_concessions",
+      "directive_disclosure_targets",
+      "directive_disclosure_records",
+    ]) {
+      const definition = schema
+        .query<{ sql: string }, [string]>(
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+        )
+        .get(table);
+      if (!definition) throw new Error(`Missing scientific read table: ${table}`);
+      sql.run(definition.sql);
+    }
+  } finally {
+    schema.close();
+  }
   const queries: string[] = [];
   let queryHook: ((query: string) => void) | undefined;
   let beforeRelease: (() => void) | undefined;
@@ -106,9 +133,13 @@ function fixture(synthesisChange: Record<string, unknown> = {}) {
       };
     },
     async batch(statements: Statement[]) {
-      const hook = beforeRelease;
-      beforeRelease = undefined;
-      hook?.();
+      // Target the outer full-page release, not the new scientific snapshot
+      // and its local source recheck performed while hydrating a resolution.
+      if (statements.some((statement) => statement.query.includes("WITH cut AS"))) {
+        const hook = beforeRelease;
+        beforeRelease = undefined;
+        hook?.();
+      }
       return sql.transaction(() => statements.map(read))();
     },
   } as unknown as D1Database;
@@ -236,6 +267,7 @@ function fixture(synthesisChange: Record<string, unknown> = {}) {
     no_claim_boundary: boundary,
     result_claim: resultClaim,
     closing_synthesis: closing,
+    current_result: { status: "unavailable" as const, through: 3 },
   };
   return {
     sql,
@@ -625,8 +657,6 @@ describe("immutable published problem resolution", () => {
 
 function digestRoutes(f: ReturnType<typeof fixture>) {
   f.sql.exec(`
-    CREATE TABLE claims(problem_id TEXT,id TEXT,statement TEXT,source_seq INTEGER,payload_sha256 TEXT);
-    CREATE TABLE claim_versions(problem_id TEXT,claim_id TEXT,version INTEGER,content_digest TEXT);
     CREATE TABLE projection_health(problem_id TEXT,status TEXT,source_cursor INTEGER);
     CREATE TABLE problem_statement_reviews(problem_id TEXT,version INTEGER,reviewer_fellow_id TEXT,
       verdict TEXT,basis TEXT,created_at TEXT);
@@ -725,6 +755,14 @@ test("primary digest and full Markdown expose only verified resolution and exist
         url: `/p/${PROBLEM}/syntheses/SYNTH-CLOSE.md`,
       }),
     );
+    for (const suffix of ["json", "md"]) {
+      expect(face.next_actions).toContainEqual(
+        expect.objectContaining({
+          method: "GET",
+          url: `/p/${PROBLEM}/claims/C-1@1.${suffix}?through=${face.cursor}`,
+        }),
+      );
+    }
     for (const suffix of ["md", "full.md"]) {
       const response = await get(suffix);
       expect(response.status).toBe(200);

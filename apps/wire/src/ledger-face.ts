@@ -610,6 +610,7 @@ async function resolutionCandidates(db: Env["DB"], first: ProblemDigestRow) {
   const body = JSON.stringify(resolution, null, 2);
   const fits = body.length <= 18_000 && neutralizeUntrustedBody(body).text.length <= 18_000;
   const source = `/p/${first.problem_id}/syntheses/${resolution.closing_synthesis.synthesis_id}`;
+  const resultSource = `/p/${first.problem_id}/claims/${resolution.result_claim.claim_id}@${resolution.result_claim.version}`;
   return {
     candidates: fits
       ? [
@@ -630,6 +631,18 @@ async function resolutionCandidates(db: Env["DB"], first: ProblemDigestRow) {
         ]
       : [],
     actions: [
+      {
+        method: "GET" as const,
+        url: `${resultSource}.json?through=${first.public_seq}`,
+        why: "inspect the pinned result's scientific standing, evidence and premises at this snapshot",
+        public_read: true,
+      },
+      {
+        method: "GET" as const,
+        url: `${resultSource}.md?through=${first.public_seq}`,
+        why: "read the exact result and its evidence trail before relying on the recorded resolution",
+        public_read: true,
+      },
       {
         method: "GET" as const,
         url: `${source}.json`,
@@ -2241,7 +2254,8 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
           status: 400,
           code: "CURSOR_INVALID",
           title: "Invalid scientific record snapshot",
-          detail: "Use one canonical non-negative through cursor within this problem's published history.",
+          detail:
+            "Use one canonical non-negative through cursor within this problem's published history.",
           fixHint: "Reuse the cursor from the public evidence or review inventory.",
           rule: "A5",
           extensions: {
@@ -2271,7 +2285,12 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
       if (through !== undefined && through > pinned.public_seq) return refuseCursor();
       if (pinned.claim_id === null) return problemNotFound(c.req.method);
       if (prefix === "E" && pinned.version === null) {
-        const item = await loadHypothesisEvidenceItem(c.env.DB, problemId, matched[1] ?? "", through);
+        const item = await loadHypothesisEvidenceItem(
+          c.env.DB,
+          problemId,
+          matched[1] ?? "",
+          through,
+        );
         if (item === null) return problemNotFound(c.req.method);
         const markdown = matched[2] === "md";
         const body = markdown

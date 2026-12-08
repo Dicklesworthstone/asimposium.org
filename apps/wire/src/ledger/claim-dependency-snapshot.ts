@@ -1,12 +1,14 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import {
   composeDependencyAssessment,
+  DEPENDENCY_SCIENCE_SQL,
   type DependencyScientificRow,
   type PremiseAssessment,
   prepareDependencyAssessment,
 } from "./claim-dependency-assessment.ts";
 import {
   composeDependencyClosure,
+  DEPENDENCY_CLOSURE_SQL,
   type DependencyClosure,
   type DependencyClosureRow,
   prepareDependencyClosure,
@@ -25,6 +27,8 @@ export interface ClaimDependencySnapshot {
  * 64-node and per-query row/byte bounds. Current withholding still wins over
  * the captured cursor. Missing/corrupt science stays explicitly incomplete;
  * storage failure is never converted into an empty or favorable assessment.
+ * A composed consumer can capture both exact SQL snapshots, publication first,
+ * for its final source/visibility recheck after other asynchronous reads.
  * No workshop, mutable dependency projection or write participates.
  */
 export async function readClaimDependencySnapshot(
@@ -32,6 +36,11 @@ export async function readClaimDependencySnapshot(
   problem: string,
   through: number,
   target: string,
+  capture?: (
+    sql: string,
+    bindings: readonly (string | number | null)[],
+    rows: readonly unknown[],
+  ) => void,
 ): Promise<ClaimDependencySnapshot> {
   // prepareDependencyClosure validates the exact target and cursor before any
   // I/O. Keep that canonical validation even when the timeline reader evolves.
@@ -51,6 +60,12 @@ export async function readClaimDependencySnapshot(
   }
   const rows = results[0].results as DependencyClosureRow[];
   const sources = results[1].results as DependencyScientificRow[];
+  if (capture !== undefined) {
+    const [claim, version] = target.split("@");
+    const input = JSON.stringify({ problem, claim, version: Number(version), cursor: through });
+    capture(DEPENDENCY_CLOSURE_SQL, [input], rows);
+    capture(DEPENDENCY_SCIENCE_SQL, [input, input], sources);
+  }
   const closure = await composeDependencyClosure(rows, problem, target);
   const assessments = await composeDependencyAssessment(
     rows,
