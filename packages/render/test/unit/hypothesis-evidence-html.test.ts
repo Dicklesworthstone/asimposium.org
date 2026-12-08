@@ -72,7 +72,7 @@ test("human evidence exposes scientific content, source, reproduction and immuta
   const html = renderHypothesisEvidenceHtml(record);
   for (const text of [
     "Evidence E-7",
-    'href="/p/P-DEMO/hypotheses/H-3"',
+    'href="/p/P-DEMO/hypotheses/H-3?through=41"',
     'data-cursor="41"',
     "Original publication: sequence 12",
     "Scientific withdrawal: <strong>not recorded</strong>",
@@ -101,13 +101,12 @@ test("human evidence exposes scientific content, source, reproduction and immuta
     "No additional axioms",
     "Omissions and limits",
     "item_face_scope",
-    "does not provide an earlier historical view",
+    "Scientific withdrawal is shown at this snapshot",
     "do not establish scientific truth",
   ])
     expect(html).toContain(text);
   expect(html).not.toContain("Items (0)");
   expect(html).not.toContain("&quot;schema&quot;");
-  expect(html).not.toContain("?through=");
   expect(JSON.stringify(record)).toBe(before);
 });
 

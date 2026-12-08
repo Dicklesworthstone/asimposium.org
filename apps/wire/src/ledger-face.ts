@@ -2233,17 +2233,45 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
       const matched = new RegExp(`^(${prefix}-${LEDGER_ITEM_ID_SUFFIX})\\.(md|json)$`).exec(
         c.req.param("target"),
       );
-      const pinned =
-        matched && new URL(c.req.url).search === ""
-          ? await c.env.DB.prepare(
-              `SELECT ${claimColumn} AS claim_id, ${versionColumn} AS version FROM ${table}
-                WHERE problem_id = ? AND ${idColumn} = ? LIMIT 1`,
-            )
-              .bind(problemId, matched[1])
-              .first<{ claim_id: string; version: number | null }>()
-          : null;
-      if (prefix === "E" && matched && pinned?.version === null) {
-        const item = await loadHypothesisEvidenceItem(c.env.DB, problemId, matched[1] ?? "");
+      if (!matched) return problemNotFound(c.req.method);
+      const parameters = new URL(c.req.url).searchParams;
+      const query = ClaimFaceQuerySchema.safeParse(Object.fromEntries(parameters));
+      const refuseCursor = () => {
+        const refusal = problemDocument({
+          status: 400,
+          code: "CURSOR_INVALID",
+          title: "Invalid scientific record snapshot",
+          detail: "Use one canonical non-negative through cursor within this problem's published history.",
+          fixHint: "Reuse the cursor from the public evidence or review inventory.",
+          rule: "A5",
+          extensions: {
+            schema: `${LEDGER_SCHEMA_URL}#/properties/claim_face_query`,
+            example: { path: "/p/P-CALIBRATION/reviews/R-2.json?through=42" },
+          },
+        });
+        return new Response(c.req.method === "HEAD" ? null : refusal.body, {
+          status: refusal.status,
+          headers: { ...Object.fromEntries(refusal.headers), "cache-control": "no-store" },
+        });
+      };
+      if (!query.success || parameters.getAll("through").length > 1) return refuseCursor();
+      const through = query.data.through === undefined ? undefined : Number(query.data.through);
+      // Read the public head independently of the requested item's existence. A
+      // future cutoff cannot distinguish which records exist in a hidden scope.
+      const pinned = await c.env.DB.prepare(
+        `SELECT p.public_seq, x.${claimColumn} AS claim_id, x.${versionColumn} AS version
+           FROM problems p LEFT JOIN ${table} x ON x.problem_id = p.id AND x.${idColumn} = ?
+          WHERE p.id = ? AND p.status != 'private-draft'
+            AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
+          LIMIT 1`,
+      )
+        .bind(matched[1], problemId)
+        .first<{ public_seq: number; claim_id: string | null; version: number | null }>();
+      if (!pinned) return problemNotFound(c.req.method);
+      if (through !== undefined && through > pinned.public_seq) return refuseCursor();
+      if (pinned.claim_id === null) return problemNotFound(c.req.method);
+      if (prefix === "E" && pinned.version === null) {
+        const item = await loadHypothesisEvidenceItem(c.env.DB, problemId, matched[1] ?? "", through);
         if (item === null) return problemNotFound(c.req.method);
         const markdown = matched[2] === "md";
         const body = markdown
@@ -2270,18 +2298,18 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
         return new Response(c.req.method === "HEAD" ? null : body, { status: 200, headers });
       }
       const projection =
-        pinned && /^C-[0-9]+$/.test(pinned.claim_id) && pinned.version !== null
+        /^C-[0-9]+$/.test(pinned.claim_id) && pinned.version !== null
           ? await loadClaimFace(
               c.env.DB,
               problemId,
               `${pinned.claim_id}@${pinned.version}`,
-              undefined,
-              matched?.[1],
+              through,
+              matched[1],
             )
           : null;
-      if (projection === null || projection === "cursor_ahead")
-        return problemNotFound(c.req.method);
-      const face = matched?.[2] === "md" ? projection.md : projection.json;
+      if (projection === "cursor_ahead") return refuseCursor();
+      if (projection === null) return problemNotFound(c.req.method);
+      const face = matched[2] === "md" ? projection.md : projection.json;
       const etag = await strongEtag(face.format === "md" ? "markdown" : "json", face.body);
       const headers = {
         "content-type": face.media_type,

@@ -516,6 +516,21 @@ test("scientific withdrawal retains original work and removes promotion eligibil
     expect(face.content?.body_md).toBe(f.payload.body_md);
     expect(face.computed?.drives_promotion).toBe(false);
     expect(face.cursor).toBe(3);
+    const pinned = await f.request("json", {}, "?through=2");
+    expect(pinned.status).toBe(200);
+    const earlier = HypothesisEvidenceItemResponseSchema.parse(await pinned.json());
+    expect(earlier.cursor).toBe(2);
+    expect(earlier.withdrawn).toBe(false);
+    expect(earlier.computed?.drives_promotion).toBe(true);
+    const conditional = await f.request("md", { method: "HEAD" }, "?through=2");
+    expect(conditional.status).toBe(200);
+    expect(await conditional.text()).toBe("");
+    f.sql.query("INSERT INTO content_controls VALUES(?,?,1,'hidden')").run(PROBLEM, HYPOTHESIS);
+    const hidden = await f.request("json", {
+      headers: { "if-none-match": pinned.headers.get("etag") ?? "" },
+    }, "?through=2");
+    expect(hidden.status).toBe(404);
+    expect(await hidden.text()).not.toContain(f.payload.body_md);
   } finally {
     f.sql.close();
   }
@@ -529,7 +544,16 @@ test("unlisted evidence uses private no-store and unknown query/private-target a
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
-    expect((await f.request("json", {}, "?through=2")).status).toBe(404);
+    const pinned = await f.request("json", {}, "?through=2");
+    expect(pinned.status).toBe(200);
+    expect(pinned.headers.get("cache-control")).toBe("private, no-store");
+    expect((await f.request("json", {}, "?through=1")).status).toBe(404);
+    for (const query of ["?through=3", "?through=2&through=2", "?through=02", "?session=1"]) {
+      const refused = await f.request("json", {}, query);
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ code: "CURSOR_INVALID" });
+      expect(refused.headers.get("cache-control")).toBe("no-store");
+    }
   } finally {
     f.sql.close();
   }

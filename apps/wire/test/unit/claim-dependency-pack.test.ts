@@ -804,6 +804,17 @@ for (const kind of ["evidence", "review"] as const) {
       const record = face.items.find((record) => record.id === source.id);
       if (!record) throw new Error("The public face must retain the withdrawn record.");
       expect(JSON.parse(record.body).scientific_status).toEqual(body.scientific_status);
+      const historical = await app.request(
+        `https://a.asimposium.org/p/P-PACK/${path}.json?through=2`,
+        {},
+        { DB: f.d1 } as Env,
+      );
+      expect(historical.status).toBe(200);
+      const atPublication = ClaimFaceResponseSchema.parse(await historical.json());
+      expect(atPublication.cursor).toBe(2);
+      const prior = atPublication.items.find((entry) => entry.id === source.id);
+      expect(prior).toBeDefined();
+      expect(JSON.parse(prior!.body).scientific_status).toBeUndefined();
     }
   });
 }
@@ -1018,7 +1029,10 @@ test("exact public item URLs read the twenty-first record while ordinary faces r
     const markdown = await f.read(`${segment}/${record.id}.md`);
     expect(markdown.status).toBe(200);
     expect(await markdown.text()).toContain(canary);
-    expect((await f.read(`${segment}/${record.id}.json?through=43`)).status).toBe(404);
+    const pinned = await f.read(`${path}?through=43`);
+    expect(pinned.status).toBe(200);
+    expect(ClaimFaceResponseSchema.parse(await pinned.json()).cursor).toBe(43);
+    expect((await f.read(`${path}?through=41`)).status).toBe(404);
   }
 });
 
@@ -1043,6 +1057,7 @@ test("focused public records retain current controls, immutable bodies, privacy 
     for (const target of [record.id, `${record.id}@1`, `#${record === f.review ? 42 : 43}`]) {
       control(f, target);
       expect((await f.read(path, { headers: { "If-None-Match": etag } })).status).toBe(404);
+      expect((await f.read(`${path}?through=43`, { headers: { "If-None-Match": etag } })).status).toBe(404);
       const head = await f.read(path, { method: "HEAD" });
       expect(head.status).toBe(404);
       expect(await head.text()).toBe("");

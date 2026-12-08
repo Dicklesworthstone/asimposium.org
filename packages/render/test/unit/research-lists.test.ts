@@ -41,7 +41,8 @@ test("evidence faces retain exact targets, all attribution and the captured cont
       expect(body).toContain(value);
     expect(body).toContain("a".repeat(64));
     expect(body).toContain("/p/P-RESEARCH/evidence/E-1.json");
-    expect(body).not.toContain("/p/P-RESEARCH/evidence/E-1.json?through");
+    expect(body).toContain(`/p/P-RESEARCH/evidence/E-1.json?through=${face.cursor}`);
+    expect(body).toContain(`/p/P-RESEARCH/evidence/E-1.md?through=${face.cursor}`);
     expect(body).toContain("content controls");
   }
   expect(markdown).toContain("/p/P-RESEARCH/evidence.md?through=40&after=20");
@@ -59,8 +60,9 @@ test("completed review faces retain recorded independence and distinguish open o
     expect(body).toContain("cannot-verify");
     expect(body).toContain("Recomputed the stated boundary case.");
     expect(body).toContain("Open review opportunities");
-    expect(body).toContain("current reader");
-    expect(body).not.toContain("/p/P-RESEARCH/reviews/R-1.json?through");
+    expect(body).toContain("Latest source");
+    expect(body).toContain(`/p/P-RESEARCH/reviews/R-1.json?through=${face.cursor}`);
+    expect(body).toContain(`/p/P-RESEARCH/reviews/R-1.md?through=${face.cursor}`);
   }
 });
 
