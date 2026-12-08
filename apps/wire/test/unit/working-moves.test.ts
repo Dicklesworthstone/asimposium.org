@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { getMoveTemplate, type MoveKind, type NextMoveCandidate } from "@asimposium/contracts";
-import { composePack, type PackComposerInput } from "@asimposium/render";
+import { type ComposedPackItem, composePack, type PackComposerInput } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { FellowCredentialBinding } from "../../src/enrollment/service.ts";
 import { firstClaimMove } from "../../src/mega-commands/ledger-moves.ts";
@@ -458,7 +458,7 @@ test("working-pack token buckets retain the longest fitting prefix of complete r
     const selection = { ...base, requested_max_tokens: bucket };
     const pack = composeWithWorkingMoveBudget(selection, composePack);
     assert.ok(pack.tokens_estimate <= bucket);
-    const served = pack.items.find(({ id }) => id === candidate.id);
+    const served: ComposedPackItem | undefined = pack.items.find(({ id }) => id === candidate.id);
     assert.ok(served, `primary must fit bucket ${bucket}`);
     const body = JSON.parse(served.body);
     assert.deepEqual(body, {
