@@ -1282,7 +1282,7 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
     }
     const get = (path: string, accept = "application/json") =>
       app.fetch(
-        new Request(new URL(path, "https://a.asimposium.org"), {
+        new Request(new URL(path, "https://a.asimposium.org").href, {
           headers: { authorization: `Bearer ${fellow.token}`, accept },
         }),
         env,

@@ -690,7 +690,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
 
     try {
       if (replacesEnrollmentId === undefined && idempotency === undefined) {
-        const inserted = await insert().run();
+        const inserted: { readonly success?: boolean } = await insert().run();
         if (inserted.success === false) throw new EnrollmentPersistenceError();
         return true;
       }
