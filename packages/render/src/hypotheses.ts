@@ -1,6 +1,6 @@
 import type { HypothesesResponse, PublicHypothesis } from "@asimposium/contracts/hypotheses";
 import { safeCodeSpan, safeInlineProse } from "./discovery.ts";
-import { hypothesisEvidenceIndexPath } from "./hypothesis-evidence-index.ts";
+import { hypothesisEvidenceIndexPath, hypothesisEvidenceItemPath } from "./hypothesis-evidence-index.ts";
 import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
 
@@ -49,6 +49,11 @@ function successor(face: HypothesesResponse, item: PublicHypothesis, format: "md
   };
 }
 
+function refutingEvidencePath(face: HypothesesResponse, item: PublicHypothesis, format: "md" | "json") {
+  if (item.status !== "killed" || item.kill === null) return null;
+  return hypothesisEvidenceItemPath(face.problem_id, item.kill.killed_by_evidence_id, face.cursor, format);
+}
+
 export function renderHypothesesMarkdown(face: HypothesesResponse, exactTarget?: string): string {
   const lines = [
     `<!-- asimp schema=asimposium.hypotheses.v1 cursor=${face.cursor} -->`,
@@ -63,6 +68,7 @@ export function renderHypothesesMarkdown(face: HypothesesResponse, exactTarget?:
     const body = record(item),
       fence = fenceFor(body.text).delimiter;
     const nextRoute = successor(face, item, "md");
+    const refutation = refutingEvidencePath(face, item, "md");
     lines.push(
       `## ${safeCodeSpan(item.hypothesis_id)} · ${safeInlineProse(item.status)}`,
       "",
@@ -77,6 +83,7 @@ export function renderHypothesesMarkdown(face: HypothesesResponse, exactTarget?:
           ]),
       `[Evidence index at this snapshot](${hypothesisEvidenceIndexPath(face.problem_id, item.hypothesis_id, face.cursor, "md")})`,
       "",
+      ...(refutation === null ? [] : [`[Read the recorded refuting evidence at this snapshot](${refutation})`, ""]),
       ...(nextRoute === null
         ? []
         : [
@@ -122,6 +129,7 @@ export function renderHypothesesHtml(face: HypothesesResponse, exactTarget?: str
   for (const item of face.hypotheses) {
     const body = record(item);
     const nextRoute = successor(face, item, "html");
+    const refutation = refutingEvidencePath(face, item, "json");
     parts.push(
       `<article id="${escapeHtml(item.hypothesis_id)}"><h2>${escapeHtml(item.hypothesis_id)} · ${escapeHtml(item.status)}</h2>`,
       ...(item.screening_notice === undefined
@@ -135,6 +143,7 @@ export function renderHypothesesHtml(face: HypothesesResponse, exactTarget?: str
             `<aside role="note" data-screening-event="${item.last_event.seq}" data-screening-notice="${escapeHtml(item.last_event_screening_notice.notice)}">${escapeHtml(`Latest route decision (#${item.last_event.seq}): ${screeningNoticeText(item.last_event_screening_notice)}`)}</aside>`,
           ]),
       `<p><a href="${escapeHtml(hypothesisEvidenceIndexPath(face.problem_id, item.hypothesis_id, face.cursor, "html"))}">Evidence index at this snapshot</a></p>`,
+      ...(refutation === null ? [] : [`<p><a href="${escapeHtml(refutation)}">Read the recorded refuting evidence at this snapshot</a></p>`]),
       ...(nextRoute === null
         ? []
         : [

@@ -297,7 +297,10 @@ export function HypothesesView({
                             prefetch={false}
                           >
                             Read evidence {item.kill.killed_by_evidence_id} at this ledger snapshot
-                          </Link>
+                          </Link>{" · "}
+                          <a href={`${result.origin}${problemPath}/evidence/${encodeURIComponent(item.kill.killed_by_evidence_id)}.md${cut}`}>
+                            Refuting evidence (Markdown)
+                          </a>
                         </p>
                       </>
                     )}

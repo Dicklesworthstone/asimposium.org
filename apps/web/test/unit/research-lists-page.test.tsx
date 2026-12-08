@@ -69,8 +69,7 @@ test("evidence is readable without scripts with exact targets, attribution and s
   expect(html).toContain('href="/r/p/P-DEMO/evidence/E-3"');
   expect(html).toContain('href="/r/p/P-DEMO/evidence/E-3?through=40"');
   expect(html).toContain(`href="${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/evidence/E-3.json?through=40"`);
-  expect(html).toContain(`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/evidence/E-3.json`);
-  expect(html).not.toContain("E-3.json?through=");
+  expect(html).not.toContain(`href="${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/evidence/E-3.json"`);
   expect(html).toContain("Sponsor at publication");
   expect(html).toContain("usr_original");
   expect(html).toContain("Model · self-declared");
