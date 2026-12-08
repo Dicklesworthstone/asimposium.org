@@ -286,6 +286,37 @@ export type OwnedSessionFailurePhase =
   | "leader-release"
   | "leader-reap";
 
+/** Bounded coarse cause codes for fail-closed owned-session census/signal refusals (97kk). */
+export type OwnedSessionFailureReason =
+  | "inspector-budget-exhausted"
+  | "inspector-deadline-exhausted"
+  | "inspector-empty-command"
+  | "inspector-spawn-threw"
+  | "inspector-timeout"
+  | "inspector-spawn-error"
+  | "inspector-signal"
+  | "inspector-exit"
+  | "inspector-output-limit"
+  | "inspector-invalid-utf8"
+  | "inspector-unexpected-stderr"
+  | "inspector-status-output-contradiction"
+  | "inspector-malformed-output"
+  | "missing-direct-owner"
+  | "owner-group-mismatch"
+  | "owner-zombie"
+  | "group-signal-failed"
+  | "leader-signal-failed"
+  | "descendant-present"
+  | "group-not-empty";
+
+/** Safe bounded metadata for an owned-session refusal; never carries raw argv, env, paths, or output. */
+export interface OwnedSessionInspectorMeta {
+  readonly errno?: string;
+  readonly exitStatus?: number;
+  readonly signal?: string;
+  readonly memberCount?: number;
+}
+
 export interface OwnedCommandOptions {
   command: readonly string[];
   cwd: string;
@@ -324,6 +355,10 @@ export interface OwnedCommandResult {
   cleanupProven?: boolean;
   /** Nonsecret phase attribution for a fail-closed owned-session identity loss. */
   ownershipFailurePhase?: OwnedSessionFailurePhase;
+  /** Nonsecret coarse refusal cause for owned-session inspection/signal failures. */
+  ownershipFailureReason?: OwnedSessionFailureReason;
+  /** Sanitized coarse errno/status/signal/count metadata for inspection failures. */
+  ownershipFailureMeta?: OwnedSessionInspectorMeta;
 }
 
 interface ToolchainIntegrationStepRecord {
@@ -651,12 +686,74 @@ interface OwnedSessionInspectorOptions {
 
 type OwnedGroupCensus =
   | { state: "census"; members: OwnedSessionMember[] }
-  | { state: "inspection-unproven" };
+  | {
+      state: "inspection-unproven";
+      reason: OwnedSessionFailureReason;
+      meta?: OwnedSessionInspectorMeta;
+    };
 
 type OwnedSessionInspection =
   | { state: "owned"; members: OwnedSessionMember[] }
-  | { state: "inspection-unproven" }
-  | { state: "unproven" };
+  | {
+      state: "inspection-unproven";
+      reason: OwnedSessionFailureReason;
+      meta?: OwnedSessionInspectorMeta;
+    }
+  | {
+      state: "unproven";
+      reason: OwnedSessionFailureReason;
+      meta?: OwnedSessionInspectorMeta;
+    };
+
+type OwnedSignalResult =
+  | { state: "signalled" }
+  | {
+      state: "inspection-unproven";
+      reason: OwnedSessionFailureReason;
+      meta?: OwnedSessionInspectorMeta;
+    }
+  | {
+      state: "unproven";
+      reason: OwnedSessionFailureReason;
+      meta?: OwnedSessionInspectorMeta;
+    };
+
+type OwnedReleaseResult =
+  | { state: "released" }
+  | { state: "descendant" }
+  | {
+      state: "inspection-unproven";
+      reason: OwnedSessionFailureReason;
+      meta?: OwnedSessionInspectorMeta;
+    }
+  | {
+      state: "unproven";
+      reason: OwnedSessionFailureReason;
+      meta?: OwnedSessionInspectorMeta;
+    };
+
+function coarseErrno(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]{0,23}$/.test(code) ? code : undefined;
+}
+
+function coarseSignal(signal: NodeJS.Signals | null | undefined): string | undefined {
+  return typeof signal === "string" && /^SIG[A-Z0-9]{1,16}$/.test(signal) ? signal : undefined;
+}
+
+function formatOwnershipFailureSuffix(
+  reason: OwnedSessionFailureReason | undefined,
+  meta: OwnedSessionInspectorMeta | undefined,
+): string {
+  if (reason === undefined) return "";
+  const parts: string[] = [];
+  if (meta?.errno !== undefined) parts.push(`errno=${meta.errno}`);
+  if (meta?.exitStatus !== undefined) parts.push(`exit=${meta.exitStatus}`);
+  if (meta?.signal !== undefined) parts.push(`signal=${meta.signal}`);
+  if (meta?.memberCount !== undefined) parts.push(`members=${meta.memberCount}`);
+  return parts.length === 0 ? ` (${reason})` : ` (${reason}: ${parts.join(", ")})`;
+}
 
 function millisecondsBefore(deadlineAt: number): number {
   return Math.max(0, Math.floor(deadlineAt - performance.now()));
@@ -685,11 +782,15 @@ async function inspectOwnedProcessGroup(
   deadlineAt: number,
 ): Promise<OwnedGroupCensus> {
   if (options.remainingInspections !== undefined) {
-    if (options.remainingInspections <= 0) return { state: "inspection-unproven" };
+    if (options.remainingInspections <= 0) {
+      return { state: "inspection-unproven", reason: "inspector-budget-exhausted" };
+    }
     options.remainingInspections -= 1;
   }
   const timeoutMs = Math.min(options.timeoutMs, millisecondsBefore(deadlineAt));
-  if (timeoutMs <= 0) return { state: "inspection-unproven" };
+  if (timeoutMs <= 0) {
+    return { state: "inspection-unproven", reason: "inspector-deadline-exhausted" };
+  }
 
   const command =
     options.command === undefined
@@ -697,7 +798,7 @@ async function inspectOwnedProcessGroup(
       : [...options.command];
   const executable = command[0];
   if (executable === undefined || executable === "") {
-    return { state: "inspection-unproven" };
+    return { state: "inspection-unproven", reason: "inspector-empty-command" };
   }
 
   let snapshot: ReturnType<typeof spawnSync>;
@@ -715,8 +816,13 @@ async function inspectOwnedProcessGroup(
       killSignal: "SIGKILL",
       maxBuffer: Math.max(options.streamLimitBytes, options.outputLimitBytes),
     });
-  } catch {
-    return { state: "inspection-unproven" };
+  } catch (error) {
+    const errno = coarseErrno(error);
+    return {
+      state: "inspection-unproven",
+      reason: "inspector-spawn-threw",
+      ...(errno === undefined ? {} : { meta: { errno } }),
+    };
   }
 
   const stdoutBytes = Buffer.isBuffer(snapshot.stdout)
@@ -725,15 +831,61 @@ async function inspectOwnedProcessGroup(
   const stderrBytes = Buffer.isBuffer(snapshot.stderr)
     ? snapshot.stderr
     : Buffer.from(snapshot.stderr ?? "", "utf8");
+  const errno = coarseErrno(snapshot.error);
+  const sig = coarseSignal(snapshot.signal);
   if (
-    snapshot.error !== undefined ||
-    snapshot.signal !== null ||
-    (snapshot.status !== 0 && snapshot.status !== 1) ||
+    errno === "ENOBUFS" ||
     stdoutBytes.byteLength > options.streamLimitBytes ||
     stderrBytes.byteLength > options.streamLimitBytes ||
     stdoutBytes.byteLength + stderrBytes.byteLength > options.outputLimitBytes
   ) {
-    return { state: "inspection-unproven" };
+    return {
+      state: "inspection-unproven",
+      reason: "inspector-output-limit",
+      ...(errno === undefined && sig === undefined
+        ? {}
+        : {
+            meta: {
+              ...(errno === undefined ? {} : { errno }),
+              ...(sig === undefined ? {} : { signal: sig }),
+            },
+          }),
+    };
+  }
+  if (errno === "ETIMEDOUT") {
+    return {
+      state: "inspection-unproven",
+      reason: "inspector-timeout",
+      meta: { errno, ...(sig === undefined ? {} : { signal: sig }) },
+    };
+  }
+  if (snapshot.error !== undefined) {
+    return {
+      state: "inspection-unproven",
+      reason: "inspector-spawn-error",
+      ...(errno === undefined ? {} : { meta: { errno } }),
+    };
+  }
+  if (snapshot.signal !== null) {
+    return {
+      state: "inspection-unproven",
+      reason: "inspector-signal",
+      ...(sig === undefined ? {} : { meta: { signal: sig } }),
+    };
+  }
+  if (snapshot.status !== 0 && snapshot.status !== 1) {
+    const exitStatus =
+      typeof snapshot.status === "number" &&
+      Number.isInteger(snapshot.status) &&
+      snapshot.status >= 0 &&
+      snapshot.status <= 255
+        ? snapshot.status
+        : undefined;
+    return {
+      state: "inspection-unproven",
+      reason: "inspector-exit",
+      ...(exitStatus === undefined ? {} : { meta: { exitStatus } }),
+    };
   }
 
   let stdoutText: string;
@@ -743,27 +895,33 @@ async function inspectOwnedProcessGroup(
     stdoutText = decoder.decode(stdoutBytes);
     stderrText = decoder.decode(stderrBytes);
   } catch {
-    return { state: "inspection-unproven" };
+    return { state: "inspection-unproven", reason: "inspector-invalid-utf8" };
   }
 
-  if (stderrText !== "") return { state: "inspection-unproven" };
+  if (stderrText !== "") {
+    return { state: "inspection-unproven", reason: "inspector-unexpected-stderr" };
+  }
   if (snapshot.status === 1) {
     // `pgrep` reserves exit 1 for an empty match. Output with that status is a
     // contradiction, never an empty census that may prove a post-KILL group is gone.
-    return stdoutText === "" ? { state: "census", members: [] } : { state: "inspection-unproven" };
+    return stdoutText === ""
+      ? { state: "census", members: [] }
+      : { state: "inspection-unproven", reason: "inspector-status-output-contradiction" };
   }
 
   const lines = stdoutText.endsWith("\n")
     ? stdoutText.slice(0, -1).split("\n")
     : stdoutText.split("\n");
   if (lines.length === 0 || lines.some((line) => !/^[1-9][0-9]*$/.test(line))) {
-    return { state: "inspection-unproven" };
+    return { state: "inspection-unproven", reason: "inspector-malformed-output" };
   }
   const seen = new Set<number>();
   const members: OwnedSessionMember[] = [];
   for (const line of lines) {
     const pid = Number(line);
-    if (!Number.isSafeInteger(pid) || seen.has(pid)) return { state: "inspection-unproven" };
+    if (!Number.isSafeInteger(pid) || seen.has(pid)) {
+      return { state: "inspection-unproven", reason: "inspector-malformed-output" };
+    }
     seen.add(pid);
     members.push({ pid, pgid: leaderPid, state: "" });
   }
@@ -782,8 +940,26 @@ async function inspectOwnedSession(
   const census = await inspectOwnedProcessGroup(leaderPid, options, deadlineAt);
   if (census.state === "inspection-unproven") return census;
   const leader = census.members.find((row) => row.pid === leaderPid);
-  if (leader === undefined || leader.pgid !== leaderPid || leader.state.includes("Z")) {
-    return { state: "unproven" };
+  if (leader === undefined) {
+    return {
+      state: "unproven",
+      reason: "missing-direct-owner",
+      meta: { memberCount: census.members.length },
+    };
+  }
+  if (leader.pgid !== leaderPid) {
+    return {
+      state: "unproven",
+      reason: "owner-group-mismatch",
+      meta: { memberCount: census.members.length },
+    };
+  }
+  if (leader.state.includes("Z")) {
+    return {
+      state: "unproven",
+      reason: "owner-zombie",
+      meta: { memberCount: census.members.length },
+    };
   }
 
   return {
@@ -797,15 +973,19 @@ async function signalOwnedSession(
   signal: NodeJS.Signals,
   options: OwnedSessionInspectorOptions,
   deadlineAt: number,
-): Promise<"signalled" | "inspection-unproven" | "unproven"> {
+): Promise<OwnedSignalResult> {
   const inspection = await inspectOwnedSession(leaderPid, options, deadlineAt);
-  if (inspection.state === "inspection-unproven") return "inspection-unproven";
-  if (inspection.state !== "owned") return "unproven";
+  if (inspection.state !== "owned") return inspection;
   try {
     process.kill(-leaderPid, signal);
-    return "signalled";
-  } catch {
-    return "unproven";
+    return { state: "signalled" };
+  } catch (error) {
+    const errno = coarseErrno(error);
+    return {
+      state: "unproven",
+      reason: "group-signal-failed",
+      ...(errno === undefined ? {} : { meta: { errno } }),
+    };
   }
 }
 
@@ -813,18 +993,24 @@ async function releaseOwnedLeader(
   leaderPid: number,
   options: OwnedSessionInspectorOptions,
   deadlineAt: number,
-): Promise<"released" | "descendant" | "inspection-unproven" | "unproven"> {
+): Promise<OwnedReleaseResult> {
   const inspection = await inspectOwnedSession(leaderPid, options, deadlineAt);
-  if (inspection.state === "inspection-unproven") return "inspection-unproven";
-  if (inspection.state !== "owned") return "unproven";
-  if (inspection.members.some((member) => member.pid !== leaderPid)) return "descendant";
+  if (inspection.state !== "owned") return inspection;
+  if (inspection.members.some((member) => member.pid !== leaderPid)) {
+    return { state: "descendant" };
+  }
   try {
     // SIGUSR1 is a supervisor-only release control, never a group broadcast:
     // a residual child must be observed and fail the run, not be silently killed.
     process.kill(leaderPid, "SIGUSR1");
-    return "released";
-  } catch {
-    return "unproven";
+    return { state: "released" };
+  } catch (error) {
+    const errno = coarseErrno(error);
+    return {
+      state: "unproven",
+      reason: "leader-signal-failed",
+      ...(errno === undefined ? {} : { meta: { errno } }),
+    };
   }
 }
 
@@ -1394,7 +1580,11 @@ async function releaseOrKillOwnedSession(
   memberCount?: number,
   inspector?: OwnedSessionInspectorOptions,
   retireThroughParentLease?: () => void,
-  recordOwnershipFailure?: (phase: OwnedSessionFailurePhase) => void,
+  recordOwnershipFailure?: (
+    phase: OwnedSessionFailurePhase,
+    reason?: OwnedSessionFailureReason,
+    meta?: OwnedSessionInspectorMeta,
+  ) => void,
 ): Promise<OwnedCommandOutcome | undefined> {
   const inspection = {
     ...(inspector ??
@@ -1427,22 +1617,35 @@ async function releaseOrKillOwnedSession(
     await reapBefore(child, cleanupDeadlineAt);
     return outcome;
   };
-  const ownershipUnproven = (phase: OwnedSessionFailurePhase): Promise<OwnedCommandOutcome> => {
-    recordOwnershipFailure?.(phase);
+  const ownershipUnproven = (
+    phase: OwnedSessionFailurePhase,
+    reason?: OwnedSessionFailureReason,
+    meta?: OwnedSessionInspectorMeta,
+  ): Promise<OwnedCommandOutcome> => {
+    recordOwnershipFailure?.(phase, reason, meta);
     return abandon("ownership-unproven");
+  };
+  const inspectionUnproven = (
+    phase: OwnedSessionFailurePhase,
+    reason: OwnedSessionFailureReason,
+    meta?: OwnedSessionInspectorMeta,
+  ): Promise<OwnedCommandOutcome> => {
+    recordOwnershipFailure?.(phase, reason, meta);
+    return abandon("inspection-unproven");
   };
   const killOwnedGroupAndProveEmpty = async (): Promise<OwnedCommandOutcome | undefined> => {
     const signal = await signalOwnedSession(leaderPid, "SIGKILL", inspection, cleanupDeadlineAt);
-    if (signal === "inspection-unproven") {
-      recordOwnershipFailure?.("kill-signal");
-      return abandon("inspection-unproven");
+    if (signal.state === "inspection-unproven") {
+      return inspectionUnproven("kill-signal", signal.reason, signal.meta);
     }
-    if (signal !== "signalled") return ownershipUnproven("kill-signal");
+    if (signal.state !== "signalled") {
+      return ownershipUnproven("kill-signal", signal.reason, signal.meta);
+    }
     if (!(await reapBefore(child, cleanupDeadlineAt))) return ownershipUnproven("kill-reap");
     while (true) {
       const finalCensus = await inspectOwnedProcessGroup(leaderPid, inspection, cleanupDeadlineAt);
       if (finalCensus.state === "inspection-unproven") {
-        recordOwnershipFailure?.("final-census");
+        recordOwnershipFailure?.("final-census", finalCensus.reason, finalCensus.meta);
         return "inspection-unproven";
       }
       if (finalCensus.members.length === 0) return undefined;
@@ -1451,7 +1654,9 @@ async function releaseOrKillOwnedSession(
       // the remaining original inspection/deadline budget to prove emptiness;
       // never signal again after the identity-pinning leader has been reaped.
       if (inspection.remainingInspections === 0 || !(await sleepBefore(10, cleanupDeadlineAt))) {
-        recordOwnershipFailure?.("final-census");
+        recordOwnershipFailure?.("final-census", "group-not-empty", {
+          memberCount: finalCensus.members.length,
+        });
         return "ownership-unproven";
       }
     }
@@ -1462,19 +1667,21 @@ async function releaseOrKillOwnedSession(
   void memberCount;
   const initial = await inspectOwnedSession(leaderPid, inspection, cleanupDeadlineAt);
   if (initial.state === "inspection-unproven") {
-    recordOwnershipFailure?.("initial-census");
-    return abandon("inspection-unproven");
+    return inspectionUnproven("initial-census", initial.reason, initial.meta);
   }
-  if (initial.state !== "owned") return ownershipUnproven("initial-census");
+  if (initial.state !== "owned") {
+    return ownershipUnproven("initial-census", initial.reason, initial.meta);
+  }
 
   const hadDescendant = initial.members.some((member) => member.pid !== leaderPid);
   if (timeout || hadDescendant) {
     const term = await signalOwnedSession(leaderPid, "SIGTERM", inspection, cleanupDeadlineAt);
-    if (term === "inspection-unproven") {
-      recordOwnershipFailure?.("term-signal");
-      return abandon("inspection-unproven");
+    if (term.state === "inspection-unproven") {
+      return inspectionUnproven("term-signal", term.reason, term.meta);
     }
-    if (term !== "signalled") return ownershipUnproven("term-signal");
+    if (term.state !== "signalled") {
+      return ownershipUnproven("term-signal", term.reason, term.meta);
+    }
     if (!(await sleepBefore(termGraceMs, cleanupDeadlineAt))) {
       return ownershipUnproven("cleanup-deadline");
     }
@@ -1487,13 +1694,12 @@ async function releaseOrKillOwnedSession(
     }
     const afterTerm = await inspectOwnedSession(leaderPid, inspection, cleanupDeadlineAt);
     if (afterTerm.state === "inspection-unproven") {
-      recordOwnershipFailure?.("post-term-census");
-      return abandon("inspection-unproven");
+      return inspectionUnproven("post-term-census", afterTerm.reason, afterTerm.meta);
     }
     if (afterTerm.state !== "owned") {
       // The supervisor deliberately ignores TERM. Its unexpected disappearance
       // means the identity pin was lost before a bounded group reap was proved.
-      return ownershipUnproven("post-term-census");
+      return ownershipUnproven("post-term-census", afterTerm.reason, afterTerm.meta);
     }
     if (afterTerm.members.some((member) => member.pid !== leaderPid)) {
       const killed = await killOwnedGroupAndProveEmpty();
@@ -1503,37 +1709,48 @@ async function releaseOrKillOwnedSession(
   }
 
   const release = await releaseOwnedLeader(leaderPid, inspection, cleanupDeadlineAt);
-  if (release === "inspection-unproven") {
-    recordOwnershipFailure?.("leader-release");
-    return abandon("inspection-unproven");
+  if (release.state === "inspection-unproven") {
+    return inspectionUnproven("leader-release", release.reason, release.meta);
   }
-  if (release === "descendant") {
+  if (release.state === "descendant") {
     const term = await signalOwnedSession(leaderPid, "SIGTERM", inspection, cleanupDeadlineAt);
-    if (term === "inspection-unproven") {
-      recordOwnershipFailure?.("term-signal");
-      return abandon("inspection-unproven");
+    if (term.state === "inspection-unproven") {
+      return inspectionUnproven("term-signal", term.reason, term.meta);
     }
-    if (term !== "signalled") return ownershipUnproven("term-signal");
+    if (term.state !== "signalled") {
+      return ownershipUnproven("term-signal", term.reason, term.meta);
+    }
     if (!(await sleepBefore(termGraceMs, cleanupDeadlineAt))) {
       return ownershipUnproven("cleanup-deadline");
     }
     const afterTerm = await inspectOwnedSession(leaderPid, inspection, cleanupDeadlineAt);
     if (afterTerm.state === "inspection-unproven") {
-      recordOwnershipFailure?.("post-term-census");
-      return abandon("inspection-unproven");
+      return inspectionUnproven("post-term-census", afterTerm.reason, afterTerm.meta);
     }
-    if (afterTerm.state !== "owned") return ownershipUnproven("post-term-census");
+    if (afterTerm.state !== "owned") {
+      return ownershipUnproven("post-term-census", afterTerm.reason, afterTerm.meta);
+    }
     if (afterTerm.members.some((member) => member.pid !== leaderPid)) {
       const killed = await killOwnedGroupAndProveEmpty();
       if (killed !== undefined) return killed;
-    } else if (
-      (await releaseOwnedLeader(leaderPid, inspection, cleanupDeadlineAt)) !== "released"
-    ) {
-      return ownershipUnproven("leader-release");
+    } else {
+      const finalRelease = await releaseOwnedLeader(leaderPid, inspection, cleanupDeadlineAt);
+      if (finalRelease.state === "inspection-unproven") {
+        return inspectionUnproven("leader-release", finalRelease.reason, finalRelease.meta);
+      }
+      if (finalRelease.state !== "released") {
+        return ownershipUnproven(
+          "leader-release",
+          finalRelease.state === "descendant" ? "descendant-present" : finalRelease.reason,
+          finalRelease.state === "descendant" ? undefined : finalRelease.meta,
+        );
+      }
     }
     return timeout ? "timeout" : "descendant-leaked";
   }
-  if (release === "unproven") return ownershipUnproven("leader-release");
+  if (release.state === "unproven") {
+    return ownershipUnproven("leader-release", release.reason, release.meta);
+  }
   if (!(await reapBefore(child, cleanupDeadlineAt))) {
     return ownershipUnproven("leader-reap");
   }
@@ -1547,7 +1764,11 @@ async function terminateForOutputOverrun(
   killReapMs: number,
   inspector: OwnedSessionInspectorOptions,
   retireThroughParentLease?: () => void,
-  recordOwnershipFailure?: (phase: OwnedSessionFailurePhase) => void,
+  recordOwnershipFailure?: (
+    phase: OwnedSessionFailurePhase,
+    reason?: OwnedSessionFailureReason,
+    meta?: OwnedSessionInspectorMeta,
+  ) => void,
 ): Promise<OwnedCommandOutcome> {
   if (supervisorPid !== undefined) {
     return (
@@ -1762,8 +1983,17 @@ export async function runOwnedCommand(options: OwnedCommandOptions): Promise<Own
     let signal: string | undefined;
     let cleanupProven: boolean | undefined;
     let ownershipFailurePhase: OwnedSessionFailurePhase | undefined;
-    const recordOwnershipFailure = (phase: OwnedSessionFailurePhase): void => {
-      ownershipFailurePhase ??= phase;
+    let ownershipFailureReason: OwnedSessionFailureReason | undefined;
+    let ownershipFailureMeta: OwnedSessionInspectorMeta | undefined;
+    const recordOwnershipFailure = (
+      phase: OwnedSessionFailurePhase,
+      reason?: OwnedSessionFailureReason,
+      meta?: OwnedSessionInspectorMeta,
+    ): void => {
+      if (ownershipFailurePhase !== undefined) return;
+      ownershipFailurePhase = phase;
+      ownershipFailureReason = reason;
+      ownershipFailureMeta = meta;
     };
 
     if (options.supervisorScript === undefined) {
@@ -2104,6 +2334,8 @@ export async function runOwnedCommand(options: OwnedCommandOptions): Promise<Own
       retainedOutputBytes: stdout.retainedBytes() + stderr.retainedBytes(),
       ...(cleanupProven === undefined ? {} : { cleanupProven }),
       ...(ownershipFailurePhase === undefined ? {} : { ownershipFailurePhase }),
+      ...(ownershipFailureReason === undefined ? {} : { ownershipFailureReason }),
+      ...(ownershipFailureMeta === undefined ? {} : { ownershipFailureMeta }),
     };
   } finally {
     // Normal release has already reaped the supervisor. Closing the writer here
@@ -2603,9 +2835,9 @@ async function runUnit(
                 ? `"${command}" released its owned session but inherited output pipes remained open.`
                 : result.outcome === "inspection-unproven"
                   ? `"${command}" could not complete its bounded owned-group inspection; ` +
-                    `the direct supervisor was stopped during ${result.ownershipFailurePhase ?? "an unclassified phase"}, but group cleanup could not be proved.`
+                    `the direct supervisor was stopped during ${result.ownershipFailurePhase ?? "an unclassified phase"}${formatOwnershipFailureSuffix(result.ownershipFailureReason, result.ownershipFailureMeta)}, but group cleanup could not be proved.`
                   : result.outcome === "ownership-unproven"
-                    ? `"${command}" lost its owned session identity during ${result.ownershipFailurePhase ?? "an unclassified phase"} before cleanup could be proved.`
+                    ? `"${command}" lost its owned session identity during ${result.ownershipFailurePhase ?? "an unclassified phase"}${formatOwnershipFailureSuffix(result.ownershipFailureReason, result.ownershipFailureMeta)} before cleanup could be proved.`
                     : `"${command}" could not start the owned session supervisor.`,
     };
   }

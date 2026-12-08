@@ -1676,20 +1676,104 @@ describe("owned session launcher", () => {
   });
 
   test.each([
-    ["exit 1 with stdout", 'print "999\\n"; exit 1;'],
-    ["exit 0 with no PID", "exit 0;"],
-    ["a malformed PID line", 'print "not-a-pid\\n"; exit 0;'],
-  ])("PLANTED: contradictory pgrep census %s is inspection-unproven", async (_label, source) => {
-    const result = await runOwnedCommand({
+    ["exit 1 with stdout", 'print "999\\n"; exit 1;', "inspector-status-output-contradiction"],
+    ["exit 0 with no PID", "exit 0;", "inspector-malformed-output"],
+    ["a malformed PID line", 'print "not-a-pid\\n"; exit 0;', "inspector-malformed-output"],
+  ] as const)(
+    "PLANTED: contradictory pgrep census %s is inspection-unproven",
+    async (_label, source, expectedReason) => {
+      const result = await runOwnedCommand({
+        command: ["perl", "-e", "exit 0;"],
+        cwd: process.cwd(),
+        env: childEnvironment(),
+        timeoutMs: 2_000,
+        inspectionCommand: ["perl", "-e", source],
+      });
+
+      expect(result.outcome).toBe("inspection-unproven");
+      expect(result.ownershipFailurePhase).toBe("initial-census");
+      expect(result.ownershipFailureReason).toBe(expectedReason);
+    },
+  );
+
+  test("PLANTED: initial-census classifies timeout, launch/exit/stderr refusal, and missing owner without leaking raw text (97kk)", async () => {
+    const secretStderr = `SECRET_INSPECTOR_STDERR_${crypto.randomUUID()}`;
+    const secretPath = `/nonexistent/secret-inspector-${crypto.randomUUID()}`;
+
+    const missingExec = await runOwnedCommand({
       command: ["perl", "-e", "exit 0;"],
       cwd: process.cwd(),
       env: childEnvironment(),
       timeoutMs: 2_000,
-      inspectionCommand: ["perl", "-e", source],
+      inspectionCommand: [secretPath],
     });
+    expect(missingExec.outcome).toBe("inspection-unproven");
+    expect(missingExec.ownershipFailurePhase).toBe("initial-census");
+    expect(missingExec.ownershipFailureReason).toBe("inspector-spawn-error");
+    expect(missingExec.ownershipFailureMeta?.errno).toBe("ENOENT");
+    expect(JSON.stringify(missingExec.ownershipFailureMeta)).not.toContain(secretPath);
 
-    expect(result.outcome).toBe("inspection-unproven");
-    expect(result.ownershipFailurePhase).toBe("initial-census");
+    const exitRefusal = await runOwnedCommand({
+      command: ["perl", "-e", "exit 0;"],
+      cwd: process.cwd(),
+      env: childEnvironment(),
+      timeoutMs: 2_000,
+      inspectionCommand: ["perl", "-e", `print STDERR "${secretStderr}\\n"; exit 2;`],
+    });
+    expect(exitRefusal.outcome).toBe("inspection-unproven");
+    expect(exitRefusal.ownershipFailurePhase).toBe("initial-census");
+    expect(exitRefusal.ownershipFailureReason).toBe("inspector-exit");
+    expect(exitRefusal.ownershipFailureMeta).toEqual({ exitStatus: 2 });
+    expect(JSON.stringify(exitRefusal)).not.toContain(secretStderr);
+
+    const unexpectedStderr = await runOwnedCommand({
+      command: ["perl", "-e", "exit 0;"],
+      cwd: process.cwd(),
+      env: childEnvironment(),
+      timeoutMs: 2_000,
+      inspectionCommand: ["perl", "-e", `print STDERR "${secretStderr}\\n"; exit 1;`],
+    });
+    expect(unexpectedStderr.outcome).toBe("inspection-unproven");
+    expect(unexpectedStderr.ownershipFailurePhase).toBe("initial-census");
+    expect(unexpectedStderr.ownershipFailureReason).toBe("inspector-unexpected-stderr");
+    expect(JSON.stringify(unexpectedStderr)).not.toContain(secretStderr);
+
+    const emptyOwner = await runOwnedCommand({
+      command: ["perl", "-e", "exit 0;"],
+      cwd: process.cwd(),
+      env: childEnvironment(),
+      timeoutMs: 2_000,
+      inspectionCommand: ["perl", "-e", "exit 1;"],
+    });
+    expect(emptyOwner.outcome).toBe("ownership-unproven");
+    expect(emptyOwner.ownershipFailurePhase).toBe("initial-census");
+    expect(emptyOwner.ownershipFailureReason).toBe("missing-direct-owner");
+    expect(emptyOwner.ownershipFailureMeta).toEqual({ memberCount: 0 });
+
+    const otherOwner = await runOwnedCommand({
+      command: ["perl", "-e", "exit 0;"],
+      cwd: process.cwd(),
+      env: childEnvironment(),
+      timeoutMs: 2_000,
+      inspectionCommand: ["perl", "-e", 'print "99999999\\n"; exit 0;'],
+    });
+    expect(otherOwner.outcome).toBe("ownership-unproven");
+    expect(otherOwner.ownershipFailurePhase).toBe("initial-census");
+    expect(otherOwner.ownershipFailureReason).toBe("missing-direct-owner");
+    expect(otherOwner.ownershipFailureMeta).toEqual({ memberCount: 1 });
+
+    const oversized = await runOwnedCommand({
+      command: ["perl", "-e", "exit 0;"],
+      cwd: process.cwd(),
+      env: childEnvironment(),
+      timeoutMs: 2_000,
+      inspectionCommand: ["perl", "-e", 'syswrite(STDOUT, "1" x 129); exit 0;'],
+      inspectionTimeoutMs: 2_000,
+      inspectionOutputBytes: 128,
+    });
+    expect(oversized.outcome).toBe("inspection-unproven");
+    expect(oversized.ownershipFailurePhase).toBe("initial-census");
+    expect(oversized.ownershipFailureReason).toBe("inspector-output-limit");
   });
 
   test.each([
@@ -1729,7 +1813,15 @@ describe("owned session launcher", () => {
       expect(observations).toBeGreaterThan(0);
       expect(Number(total)).toBeLessThanOrEqual(6);
       if (mode === "once" || mode === "error") expect(observations).toBe(2);
-      if (mode !== "once") expect(result.ownershipFailurePhase).toBe("final-census");
+      if (mode === "persistent") {
+        expect(result.ownershipFailurePhase).toBe("final-census");
+        expect(result.ownershipFailureReason).toBe("group-not-empty");
+        expect(result.ownershipFailureMeta?.memberCount).toBeGreaterThan(0);
+      }
+      if (mode === "error") {
+        expect(result.ownershipFailurePhase).toBe("final-census");
+        expect(result.ownershipFailureReason).toBe("inspector-exit");
+      }
     },
   );
 
@@ -1796,6 +1888,7 @@ describe("owned session launcher", () => {
 
     expect(result.outcome).toBe("inspection-unproven");
     expect(result.ownershipFailurePhase).toBe("initial-census");
+    expect(result.ownershipFailureReason).toBe("inspector-timeout");
     // The inspector itself is pinned to 25ms; leave bounded host scheduling
     // headroom for spawn, lease retirement, group reap, and the final census.
     expect(performance.now() - startedAt).toBeLessThan(2_000);
@@ -1824,6 +1917,10 @@ describe("owned session launcher", () => {
 
     expect(result.outcome).toBe("inspection-unproven");
     expect(result.ownershipFailurePhase).toBe("initial-census");
+    expect(
+      result.ownershipFailureReason === "inspector-output-limit" ||
+        result.ownershipFailureReason === "inspector-timeout",
+    ).toBe(true);
     expect(performance.now() - startedAt).toBeLessThan(2_000);
     expect(processTable()).not.toContain(marker);
   });
