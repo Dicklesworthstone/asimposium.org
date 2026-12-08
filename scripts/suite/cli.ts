@@ -1745,6 +1745,9 @@ async function releaseOrKillOwnedSession(
           finalRelease.state === "descendant" ? undefined : finalRelease.meta,
         );
       }
+      if (!(await reapBefore(child, cleanupDeadlineAt))) {
+        return ownershipUnproven("leader-reap");
+      }
     }
     return timeout ? "timeout" : "descendant-leaked";
   }

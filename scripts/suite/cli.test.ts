@@ -1776,6 +1776,87 @@ describe("owned session launcher", () => {
     expect(oversized.ownershipFailureReason).toBe("inspector-output-limit");
   });
 
+  test("PLANTED: post-TERM late-descendant finalRelease reaps supervisor and preserves inspection-unproven", async () => {
+    const inspectorScript = String.raw`
+      use strict; use warnings;
+      my ($pid_path, $count_path, $fifth_mode) = @ARGV;
+      open(my $pf, "<", $pid_path) or exit 2;
+      chomp(my $pid = <$pf>); close $pf;
+      my $n = 0;
+      if (open(my $cf, "<", $count_path)) { chomp($n = <$cf> // 0); close $cf; }
+      $n += 1;
+      open(my $wf, ">", $count_path) or exit 2;
+      print {$wf} "$n\n"; close $wf;
+      if ($n == 1 || $n == 4) { print "$pid\n"; exit 0; }
+      if ($n == 2 || $n == 3) { print "$pid\n99999999\n"; exit 0; }
+      if ($fifth_mode eq "error") { exit 2; }
+      print "$pid\n"; exit 0;
+    `;
+    const reapNonce = crypto.randomUUID();
+    const reapPidPath = capturePath(`late-reap-${reapNonce}.pid`);
+    const reapCountPath = capturePath(`late-reap-${reapNonce}.count`);
+    try {
+      const reapResult = await runOwnedCommand({
+        command: ["perl", "-e", "exit 0;"],
+        cwd: process.cwd(),
+        env: childEnvironment(),
+        timeoutMs: 2_000,
+        termGraceMs: 20,
+        killReapMs: 40,
+        pipeDrainMs: 200,
+        inspectionTimeoutMs: 80,
+        supervisorScript: stubbornReleaseSupervisor(reapPidPath),
+        inspectionCommand: ["perl", "-e", inspectorScript, reapPidPath, reapCountPath, "owner"],
+      });
+      expect(reapResult.outcome).toBe("ownership-unproven");
+      expect(reapResult.ownershipFailurePhase).toBe("leader-reap");
+      expect(reapResult.cleanupProven).not.toBe(true);
+      expect(Number(readFileSync(reapCountPath, "utf8").trim())).toBe(5);
+      await Bun.sleep(20);
+      expect(ownedGroupPids(Number(readFileSync(reapPidPath, "utf8").trim()))).toEqual([]);
+    } finally {
+      if (existsSync(reapPidPath)) {
+        await stopOwnedFixtureGroup(readFixtureGroupId(reapPidPath));
+      }
+    }
+
+    const inspectNonce = crypto.randomUUID();
+    const inspectPidPath = capturePath(`late-inspect-${inspectNonce}.pid`);
+    const inspectCountPath = capturePath(`late-inspect-${inspectNonce}.count`);
+    try {
+      const inspectResult = await runOwnedCommand({
+        command: ["perl", "-e", "exit 0;"],
+        cwd: process.cwd(),
+        env: childEnvironment(),
+        timeoutMs: 2_000,
+        termGraceMs: 20,
+        killReapMs: 40,
+        pipeDrainMs: 200,
+        inspectionTimeoutMs: 200,
+        supervisorScript: stubbornReleaseSupervisor(inspectPidPath),
+        inspectionCommand: [
+          "perl",
+          "-e",
+          inspectorScript,
+          inspectPidPath,
+          inspectCountPath,
+          "error",
+        ],
+      });
+      expect(inspectResult.outcome).toBe("inspection-unproven");
+      expect(inspectResult.ownershipFailurePhase).toBe("leader-release");
+      expect(inspectResult.ownershipFailureReason).toBe("inspector-exit");
+      expect(inspectResult.ownershipFailureMeta).toEqual({ exitStatus: 2 });
+      expect(Number(readFileSync(inspectCountPath, "utf8").trim())).toBe(5);
+      await Bun.sleep(20);
+      expect(ownedGroupPids(Number(readFileSync(inspectPidPath, "utf8").trim()))).toEqual([]);
+    } finally {
+      if (existsSync(inspectPidPath)) {
+        await stopOwnedFixtureGroup(readFixtureGroupId(inspectPidPath));
+      }
+    }
+  });
+
   test.each([
     ["once", "output-overrun", true],
     ["persistent", "ownership-unproven", false],
