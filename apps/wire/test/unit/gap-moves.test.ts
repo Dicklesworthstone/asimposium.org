@@ -364,6 +364,36 @@ test("a revised claim does not silently inherit a gap about its predecessor", as
     f.close();
   }
 });
+test("superseded targets cannot exhaust both move pages ahead of a current obligation", async () => {
+  const f = fixture();
+  try {
+    await f.claim();
+    for (let seq = 2; seq <= 18; seq++) await f.gap(seq);
+    await f.claim(19, 2);
+    await f.gap(20, 2);
+
+    assert.deepEqual((await f.read(18)).move?.refs, ["P-DEMO", "G-2", "C-1@1"]);
+    assert.deepEqual((await f.read()).move?.refs, ["P-DEMO", "G-20", "C-1@2"]);
+    assert.deepEqual((await f.read(undefined, true)).move?.refs, ["P-DEMO", "G-20", "C-1@2"]);
+    assert.deepEqual(f.pages, [0, 0, 0]);
+
+    // The obligation about the old claim is still open in public history.
+    const history = await readProofGaps(
+      f.db,
+      "P-DEMO",
+      { through: 20 },
+      {
+        filed: (value) => value as GapFileRequest,
+        settled: (value) => value as GapTransitionRequest,
+      },
+    );
+    assert.equal(history.face.gaps[0]?.gap_id, "G-2");
+    assert.equal(history.face.gaps[0]?.status, "open");
+    assert.equal(history.face.next_after, 9);
+  } finally {
+    f.close();
+  }
+});
 for (const mutation of ["altered", "withdrawn", "missing", "invalid-identity", "empty-statement"]) {
   test(`${mutation} claim targets do not create work recommendations`, async () => {
     const f = fixture();
