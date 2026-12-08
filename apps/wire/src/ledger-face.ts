@@ -5,13 +5,13 @@ import {
   DeadEndsListQuerySchema,
   DeadEndsListResponseSchema,
   deadEndsQueryString,
-  MAX_DEAD_ENDS_PER_PAGE,
   EnrollmentDeclaredRuntimeSchema,
   FullPackPageSchema,
   type FullPackQuery,
   FullPackQuerySchema,
   GroundedFalsificationCheckSchema,
   LedgerContractsSchema,
+  MAX_DEAD_ENDS_PER_PAGE,
   ProblemFaceResponseSchema,
   ProblemFullResponseSchema,
   ProblemGovernanceEventSchema,
@@ -75,8 +75,8 @@ import {
 } from "./discovery/problem-needs-sql.ts";
 import type { Env } from "./env";
 import {
-  hiddenPublicFaceProblem,
   HINT_RETRY_UNCHANGED_CURSOR,
+  hiddenPublicFaceProblem,
   validatedProblem as problemDocument,
   SCHEMA_BASE,
   STRICT_HTML_CSP,
@@ -1180,7 +1180,8 @@ async function handleDeadEndsList(
       detail: missing
         ? "No readable public dead end with this id is available in this problem."
         : "Choose one exact DE- target or a list page of 1–200 records. Each continuation requires its original through cursor and a positive before sequence within that snapshot.",
-      fixHint: "Use the list’s next_before with its through cursor, or read a single record with ?target=DE-EXAMPLE.",
+      fixHint:
+        "Use the list’s next_before with its through cursor, or read a single record with ?target=DE-EXAMPLE.",
       rule: "A5",
       extensions: {
         schema: missing ? DEAD_ENDS_SCHEMA_ID : `${DEAD_ENDS_SCHEMA_ID}#/$defs/query`,
@@ -1220,29 +1221,33 @@ async function handleDeadEndsList(
   ];
   // The original JSON contract is strict. A paging parameter opts into the
   // page object; every truncated representation still carries a next link.
-  const paged = query.data.through !== undefined || before !== undefined || query.data.limit !== undefined;
+  const paged =
+    query.data.through !== undefined || before !== undefined || query.data.limit !== undefined;
   const face = DeadEndsListResponseSchema.parse({
     schema: DEAD_ENDS_SCHEMA_ID,
     problem_id: problemId,
     dead_ends: items,
     ...(paged
-      ? { page: {
-          through,
-          before: before ?? null,
-          next_before: nextBefore ?? null,
-          limit,
-          include_superseded: includeSuperseded,
-        } }
+      ? {
+          page: {
+            through,
+            before: before ?? null,
+            next_before: nextBefore ?? null,
+            limit,
+            include_superseded: includeSuperseded,
+          },
+        }
       : {}),
     omitted,
   });
-  const next = nextBefore === undefined
-    ? null
-    : `/p/${encodeURIComponent(problemId)}/dead-ends.${format}${deadEndsQueryString({
-        ...query.data,
-        through: String(through),
-        before: String(nextBefore),
-      })}`;
+  const next =
+    nextBefore === undefined
+      ? null
+      : `/p/${encodeURIComponent(problemId)}/dead-ends.${format}${deadEndsQueryString({
+          ...query.data,
+          through: String(through),
+          before: String(nextBefore),
+        })}`;
   const body =
     format === "json"
       ? JSON.stringify(face, null, 2)

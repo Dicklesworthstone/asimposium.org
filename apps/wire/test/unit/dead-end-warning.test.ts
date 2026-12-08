@@ -227,22 +227,30 @@ describe("dead-end warning publications", () => {
     withFixture(async (f) => {
       const route = await routeFixture(f);
       const publish = async (approach: string, supersedes?: string) =>
-        RecordDeadEndResponseSchema.parse(await route.post(
-          `/v1/sessions/${route.session.session_id}/dead-ends`,
-          {
+        RecordDeadEndResponseSchema.parse(
+          await route.post(`/v1/sessions/${route.session.session_id}/dead-ends`, {
             ...BODY,
             approach,
             ...(supersedes === undefined ? {} : { supersedes_dead_end_id: supersedes }),
-          },
-        ));
+          }),
+        );
       const oldest = await publish("Exhaust binary trees with the prescribed branching bounds.");
-      const middle = await publish("Enumerate prime residues in every admissible congruence class.");
-      const latest = await publish("Construct the finite-dimensional transfer matrix for each orbit.");
+      const middle = await publish(
+        "Enumerate prime residues in every admissible congruence class.",
+      );
+      const latest = await publish(
+        "Construct the finite-dimensional transfer matrix for each orbit.",
+      );
       const root = `/p/${PROBLEM}/dead-ends`;
       for (const suffix of ["", "?include_superseded=true", `?target=${oldest.dead_end_id}`]) {
         const legacy = await route.request(`${root}.json${suffix}`);
         expect(legacy.status).toBe(200);
-        expect(Object.keys(await legacy.json()).sort()).toEqual(["dead_ends", "omitted", "problem_id", "schema"]);
+        expect(Object.keys((await legacy.json()) as Record<string, unknown>).sort()).toEqual([
+          "dead_ends",
+          "omitted",
+          "problem_id",
+          "schema",
+        ]);
       }
       const first = await route.request(`${root}.json?limit=1`);
       const firstPage = DeadEndsListResponseSchema.parse(await first.json());
@@ -258,20 +266,27 @@ describe("dead-end warning publications", () => {
         );
       }
 
-      await publish("Recompute the branching bounds using a strictly larger state space.", oldest.dead_end_id);
+      await publish(
+        "Recompute the branching bounds using a strictly larger state space.",
+        oldest.dead_end_id,
+      );
       f.visible(middle.dead_end_id, "hidden", 1);
       const second = await route.request(`${root}.json?${secondQuery}`);
       const secondPage = DeadEndsListResponseSchema.parse(await second.json());
       expect(secondPage.dead_ends).toEqual([]);
       expect(secondPage.omitted.join(" ")).toContain("unavailable");
       expect(secondPage.page?.next_before).toBe(middle.seq);
-      const third = await route.request(`${root}.json?through=${through}&before=${middle.seq}&limit=1`);
+      const third = await route.request(
+        `${root}.json?through=${through}&before=${middle.seq}&limit=1`,
+      );
       const thirdPage = DeadEndsListResponseSchema.parse(await third.json());
       expect(thirdPage.dead_ends.map((item) => item.dead_end_id)).toEqual([oldest.dead_end_id]);
       expect(thirdPage.dead_ends[0]?.superseded_by).toBeNull();
       expect(thirdPage.page?.next_before).toBeNull();
       expect(third.headers.get("link")).not.toContain('rel="next"');
-      const current = DeadEndsListResponseSchema.parse(await (await route.request(`${root}.json`)).json());
+      const current = DeadEndsListResponseSchema.parse(
+        await (await route.request(`${root}.json`)).json(),
+      );
       expect(current.dead_ends.some((item) => item.dead_end_id === oldest.dead_end_id)).toBe(false);
 
       f.visible("problem", "hidden", 1);

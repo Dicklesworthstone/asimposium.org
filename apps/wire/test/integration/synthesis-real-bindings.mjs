@@ -317,16 +317,25 @@ await runLocalWorkerJourney(
 
     const revokePath = expertReviewPath + "/revoke";
     const revokeAction = "operator.external-expert-reviews.revoke";
-    const revokeBody = { review_record_id: recoveredReview.review_record_id, reason: "recorded-in-error" };
+    const revokeBody = {
+      review_record_id: recoveredReview.review_record_id,
+      reason: "recorded-in-error",
+    };
     await sponsorCall(sponsorA, "POST", revokePath, revokeAction, revokeBody, 401, revokePath);
-    const revoke = () => operatorCall("POST", revokePath, revokeAction, revokeBody, 200, revokePath);
+    const revoke = () =>
+      operatorCall("POST", revokePath, revokeAction, revokeBody, 200, revokePath);
     const [revoked, retried] = await Promise.all([revoke(), revoke()]);
     assert.ok(ExternalExpertReviewRecordSchema.parse(revoked).revoked_at);
     assert.deepEqual(retried, revoked);
     assert.deepEqual(await createExpertReview("external-review-missing"), revoked);
-    assert.deepEqual(await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM operator_audit WHERE target_id = ? AND action = 'external-expert-review-revoked'",
-    ).bind(recoveredReview.review_record_id).first(), { n: 1 });
+    assert.deepEqual(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM operator_audit WHERE target_id = ? AND action = 'external-expert-review-revoked'",
+      )
+        .bind(recoveredReview.review_record_id)
+        .first(),
+      { n: 1 },
+    );
 
     // 4. Test unanchored anchor (Rule P13) with unknown claim
     const unanchoredNonexistent = await call(

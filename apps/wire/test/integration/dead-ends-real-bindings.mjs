@@ -2168,15 +2168,20 @@ await runLocalWorkerJourney(async (context) => {
   // unchanged 200-entry list cap. These later entries are explicit fixture
   // events, not 200 claimed HTTP publications or independent research results.
   await fixtures.seedLaterDeadEnds(problemId, authorA, sessionIdA);
-  const busyResponse = await worker.fetch(`${origin}/p/${problemId}/dead-ends.json?include_superseded=true`, {
-    headers: { "User-Agent": userAgent },
-  });
+  const busyResponse = await worker.fetch(
+    `${origin}/p/${problemId}/dead-ends.json?include_superseded=true`,
+    {
+      headers: { "User-Agent": userAgent },
+    },
+  );
   assert.equal(busyResponse.status, 200);
   const busyList = await busyResponse.json();
   assert.deepEqual(Object.keys(busyList).sort(), ["dead_ends", "omitted", "problem_id", "schema"]);
   assert.equal(busyList.dead_ends.length, 200);
   assert.ok(!busyList.dead_ends.some((item) => item.dead_end_id === deadEnd1.dead_end_id));
-  const nextHistoryPath = /<([^>]+)>;\s*rel="next"/.exec(busyResponse.headers.get("link") ?? "")?.[1];
+  const nextHistoryPath = /<([^>]+)>;\s*rel="next"/.exec(
+    busyResponse.headers.get("link") ?? "",
+  )?.[1];
   assert.ok(nextHistoryPath, "the legacy first page exposes its continuation in Link");
   const continuation = new URL(nextHistoryPath, origin);
   assert.equal(continuation.origin, origin);

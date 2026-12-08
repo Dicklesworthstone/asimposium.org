@@ -458,7 +458,9 @@ test("working-pack token buckets retain the longest fitting prefix of complete r
     const selection = { ...base, requested_max_tokens: bucket };
     const pack = composeWithWorkingMoveBudget(selection, composePack);
     assert.ok(pack.tokens_estimate <= bucket);
-    const served = pack.items.find(({ id }) => id === candidate.id);
+    const served: (typeof pack.items)[number] | undefined = pack.items.find(
+      ({ id }) => id === candidate.id,
+    );
     assert.ok(served, `primary must fit bucket ${bucket}`);
     const body = JSON.parse(served.body);
     assert.deepEqual(body, {

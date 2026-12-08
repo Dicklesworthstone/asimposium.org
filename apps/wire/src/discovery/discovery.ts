@@ -1464,7 +1464,10 @@ function operationFor(operation: DisclosedOperation, origins: DiscoveryOrigins):
               "before",
               "Continue from page.next_before with the original through and filters. A page of withheld records can still lead to older work.",
             ],
-            ["limit", "Maximum records examined per page, from 1 to 200. Defaults to 200. Supplying limit, through, or before includes page metadata in JSON. Follow the next Link header on a truncated first page."],
+            [
+              "limit",
+              "Maximum records examined per page, from 1 to 200. Defaults to 200. Supplying limit, through, or before includes page metadata in JSON. Follow the next Link header on a truncated first page.",
+            ],
             ["include_superseded", "Include superseded filings in the negative-evidence history."],
             [
               "target",

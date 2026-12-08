@@ -121,7 +121,10 @@ export const DeadEndsListQuerySchema = z
     target: DeadEndIdSchema.optional(),
     through: sequenceParameter.optional(),
     before: sequenceParameter.optional(),
-    limit: z.string().regex(/^(?:[1-9]|[1-9][0-9]|1[0-9]{2}|200)$(?![\s\S])/).optional(),
+    limit: z
+      .string()
+      .regex(/^(?:[1-9]|[1-9][0-9]|1[0-9]{2}|200)$(?![\s\S])/)
+      .optional(),
     include_superseded: z
       .string()
       .regex(/^(?:true|false|1|0)$/)
@@ -137,7 +140,9 @@ export const DeadEndsListQuerySchema = z
   .refine(
     (query) =>
       query.before === undefined ||
-      (query.through !== undefined && Number(query.before) > 0 && Number(query.before) <= Number(query.through)),
+      (query.through !== undefined &&
+        Number(query.before) > 0 &&
+        Number(query.before) <= Number(query.through)),
     { message: "Use a positive before sequence at or below the original through cursor." },
   )
   .meta({

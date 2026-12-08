@@ -1324,7 +1324,11 @@ await runLocalWorkerJourney(
     const protocolAction = (hello) =>
       hello.next_actions.find(({ url }) => new URL(url).pathname === "/protocol.md");
     assert.equal(lonerHello.protocol_acknowledged, false);
-    assert.equal(protocolAction(lonerHello)?.action, "read");
+    // d923bdd8: /v1/hello embeds the canonical inline protocol_document before
+    // acknowledgment, so /protocol.md is advertised as an optional "reference".
+    assert.equal(lonerHello.protocol_document?.digest, lonerHello.protocol_digest);
+    assert.ok((lonerHello.protocol_document?.body_md.length ?? 0) > 0);
+    assert.equal(protocolAction(lonerHello)?.action, "reference");
     assert.deepEqual(lonerHello.assignments, [], "an unassigned Fellow has no assignments");
     assert.deepEqual(lonerHello.open_sessions, [], "an unassigned Fellow has no sessions");
     assert.deepEqual(sessionReads(lonerHello), []);

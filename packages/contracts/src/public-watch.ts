@@ -104,7 +104,9 @@ export function publicWatchPath(path: string): "cursor" | "face" | "sse" | undef
   const deadEnds = /^\/p\/([^/]+)\/dead-ends\.json$/.exec(decoded);
   const events = /^\/p\/([^/]+)\/events\.json$/.exec(decoded);
   const hypotheses =
-    /^\/p\/([^/]+)\/hypotheses(?:\/(H-(?:[0-9A-HJKMNP-TV-Z]{1,78}|[0-9a-f]{64})))?\.json$/.exec(decoded);
+    /^\/p\/([^/]+)\/hypotheses(?:\/(H-(?:[0-9A-HJKMNP-TV-Z]{1,78}|[0-9a-f]{64})))?\.json$/.exec(
+      decoded,
+    );
   const previews = /^\/p\/([^/]+)\/(citations|commentary)\.json$/.exec(decoded);
   if (problem && PROBLEM.test(problem[1] ?? "")) {
     permitted = [];
