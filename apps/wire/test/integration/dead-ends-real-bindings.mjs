@@ -2170,8 +2170,23 @@ await runLocalWorkerJourney(async (context) => {
   await fixtures.seedLaterDeadEnds(problemId, authorA, sessionIdA);
   const busyList = await call(`/p/${problemId}/dead-ends.json?include_superseded=true`);
   assert.equal(busyList.dead_ends.length, 200);
-  assert.ok(busyList.omitted.some((item) => item.includes("beyond the first 200")));
   assert.ok(!busyList.dead_ends.some((item) => item.dead_end_id === deadEnd1.dead_end_id));
+  assert.equal(busyList.page.next_before, busyList.dead_ends.at(-1).seq);
+  assert.equal(busyList.page.include_superseded, true);
+  const olderQuery = new URLSearchParams({
+    through: String(busyList.page.through),
+    before: String(busyList.page.next_before),
+    include_superseded: "true",
+  });
+  const olderList = await call(`/p/${problemId}/dead-ends.json?${olderQuery}`);
+  assert.equal(olderList.page.through, busyList.page.through);
+  assert.equal(olderList.page.before, busyList.page.next_before);
+  assert.equal(olderList.page.next_before, null);
+  assert.ok(olderList.dead_ends.every((item) => item.seq < busyList.page.next_before));
+  assert.equal(
+    olderList.dead_ends.find((item) => item.dead_end_id === deadEnd1.dead_end_id)?.approach,
+    publishedBody.approach,
+  );
   const oldNoticeTarget = await call(servedAction.url);
   assert.deepEqual(
     oldNoticeTarget.dead_ends.map((item) => item.dead_end_id),
