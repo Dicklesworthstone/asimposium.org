@@ -9,7 +9,11 @@ import {
 import { Hono } from "hono";
 import type { Env } from "../env.ts";
 import { problem } from "../http/envelope.ts";
-import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Batch,
+  checkedD1Rows,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 
 const MAX_IDEMPOTENCY_KEY = 160;
 
@@ -176,11 +180,12 @@ export function createDirectiveRouter(options: DirectiveRouterOptions): Hono<{ B
     const requestedProblem = parsed.data.problem_id ?? null;
     const text = parsed.data.text ?? null;
 
-    await c.env.DB.batch([
-      // Insert the inbox receipt first: sponsor_directives has an immediate
-      // foreign key to this row. Authority is repeated in both statements and
-      // a final guard aborts the entire batch if either side did not materialize.
-      c.env.DB.prepare(`INSERT INTO fellow_inbox_notices
+    try {
+      const statements = [
+        // Insert the inbox receipt first: sponsor_directives has an immediate
+        // foreign key to this row. Authority is repeated in both statements and
+        // a final guard aborts the entire batch if either side did not materialize.
+        c.env.DB.prepare(`INSERT INTO fellow_inbox_notices
         (id, fellow_id, problem_id, notice_type, seq, title, detail, impact_kind,
          caused_by_event_id, target_id, acknowledged_at, expires_at, created_at)
         SELECT ?, f.fellow_id,
@@ -201,22 +206,22 @@ export function createDirectiveRouter(options: DirectiveRouterOptions): Hono<{ B
               WHERE m.problem_id = ? AND m.fellow_id = f.fellow_id) OR
             (${OPEN_PROBLEM_FOCUS_SQL}))
         ON CONFLICT(id) DO NOTHING`).bind(
-        noticeId,
-        requestedProblem,
-        parsed.data.verb,
-        text,
-        directiveId,
-        createdAt,
-        parsed.data.fellow_id,
-        sponsorId,
-        requestedProblem,
-        requestedProblem,
-        requestedProblem,
-        requestedProblem,
-        parsed.data.verb,
-        requestedProblem,
-      ),
-      c.env.DB.prepare(`INSERT INTO sponsor_directives
+          noticeId,
+          requestedProblem,
+          parsed.data.verb,
+          text,
+          directiveId,
+          createdAt,
+          parsed.data.fellow_id,
+          sponsorId,
+          requestedProblem,
+          requestedProblem,
+          requestedProblem,
+          requestedProblem,
+          parsed.data.verb,
+          requestedProblem,
+        ),
+        c.env.DB.prepare(`INSERT INTO sponsor_directives
         (id, sponsor_id, fellow_id, problem_id, verb, body, notice_id,
          idempotency_key, request_digest, created_at)
         SELECT ?, ?, f.fellow_id,
@@ -235,45 +240,47 @@ export function createDirectiveRouter(options: DirectiveRouterOptions): Hono<{ B
               WHERE m.problem_id = ? AND m.fellow_id = f.fellow_id) OR
             (${OPEN_PROBLEM_FOCUS_SQL}))
         ON CONFLICT(sponsor_id, idempotency_key) DO NOTHING`).bind(
-        directiveId,
-        sponsorId,
-        requestedProblem,
-        parsed.data.verb,
-        text,
-        noticeId,
-        key,
-        requestDigest,
-        createdAt,
-        noticeId,
-        directiveId,
-        parsed.data.fellow_id,
-        sponsorId,
-        requestedProblem,
-        requestedProblem,
-        requestedProblem,
-        requestedProblem,
-        parsed.data.verb,
-        requestedProblem,
-      ),
-      c.env.DB.prepare(`SELECT CASE WHEN EXISTS (
+          directiveId,
+          sponsorId,
+          requestedProblem,
+          parsed.data.verb,
+          text,
+          noticeId,
+          key,
+          requestDigest,
+          createdAt,
+          noticeId,
+          directiveId,
+          parsed.data.fellow_id,
+          sponsorId,
+          requestedProblem,
+          requestedProblem,
+          requestedProblem,
+          requestedProblem,
+          parsed.data.verb,
+          requestedProblem,
+        ),
+        c.env.DB.prepare(`SELECT CASE WHEN EXISTS (
           SELECT 1 FROM sponsor_directives d
           JOIN fellow_inbox_notices n ON n.id = d.notice_id
           WHERE d.id = ? AND d.sponsor_id = ? AND d.fellow_id = ?
             AND d.idempotency_key = ? AND d.request_digest = ?
             AND n.fellow_id = d.fellow_id AND n.target_id = d.id
         ) THEN 1 ELSE json_extract('[]', '$[SPONSOR_DIRECTIVE_NOT_COMMITTED') END`).bind(
-        directiveId,
-        sponsorId,
-        parsed.data.fellow_id,
-        key,
-        requestDigest,
-      ),
-    ]).catch((error: unknown) => {
+          directiveId,
+          sponsorId,
+          parsed.data.fellow_id,
+          key,
+          requestDigest,
+        ),
+      ];
+      checkedD1Batch(await c.env.DB.batch(statements), statements.length);
+    } catch (error: unknown) {
       // The guard aborts the batch when current ownership or problem routing
       // no longer permits delivery, or a concurrent request took the key:
       // the read below answers 404 or 409, not 500. Other failures throw.
       if (!isDirectiveNotCommitted(error)) throw error;
-    });
+    }
 
     const saved = await readDirective(c.env.DB, sponsorId, key);
     if (!saved) {

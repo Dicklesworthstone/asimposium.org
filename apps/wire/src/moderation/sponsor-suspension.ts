@@ -12,7 +12,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope";
 import { createRetentionControlRecord, deletionJournalStatement } from "../krater/retention.ts";
 import { sha256Hex } from "../split/policy";
-import { AUTOMATED_REJECTION_DECIDED_BY, mintModerationId } from "./store";
+import { AUTOMATED_REJECTION_DECIDED_BY, mintModerationId, runModerationBatch } from "./store";
 
 interface SuspensionRow {
   event_id: string;
@@ -229,9 +229,11 @@ export async function suspendSponsor(
   try {
     // Consequence counts are captured by the INSERT's own snapshot, not the
     // UI preview. The trigger validates them and applies the whole cascade.
-    const result = await db.batch([
-      db
-        .prepare(`INSERT INTO sponsor_suspension_events (
+    await runModerationBatch(
+      db,
+      [
+        db
+          .prepare(`INSERT INTO sponsor_suspension_events (
         event_id, sponsor_id, operator_id, reviewed_case_id, basis, reason, created_at,
         step_up_authenticated_at, idempotency_key_hash, request_digest,
         paused_fellows, revoked_credentials, cancelled_enrollments, cancelled_transfers
@@ -243,24 +245,25 @@ export async function suspendSponsor(
             WHERE p.enrollment_id = e.enrollment_id AND p.status <> 'pending')),
         (SELECT COUNT(*) FROM sponsor_fellow_transfers WHERE status = 'pending'
           AND (source_sponsor_id = ?2 OR target_sponsor_id = ?2))`)
-        .bind(
-          eventId,
-          sponsorId,
-          operatorId,
-          command.reviewed_case_id,
-          command.basis,
-          command.reason,
-          now,
-          command.step_up_authenticated_at,
-          keyHash,
-          digest,
-        ),
-      deletionJournalStatement(db, control, {
-        sql: "EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE event_id = ?)",
-        bindings: [eventId],
-      }),
-    ]);
-    if (result.some((item) => !item.success)) throw new Error("SPONSOR_SUSPENSION_STORAGE_FAILED");
+          .bind(
+            eventId,
+            sponsorId,
+            operatorId,
+            command.reviewed_case_id,
+            command.basis,
+            command.reason,
+            now,
+            command.step_up_authenticated_at,
+            keyHash,
+            digest,
+          ),
+        deletionJournalStatement(db, control, {
+          sql: "EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE event_id = ?)",
+          bindings: [eventId],
+        }),
+      ],
+      "SPONSOR_SUSPENSION_STORAGE_FAILED",
+    );
   } catch (error) {
     const concurrent = await replay();
     if (concurrent !== null) return concurrent;

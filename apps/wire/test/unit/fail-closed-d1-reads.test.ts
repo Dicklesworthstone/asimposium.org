@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import { createApp } from "../../src/app.ts";
 import { CommentaryService } from "../../src/commentary/service.ts";
+import { createDirectiveRouter } from "../../src/directives/router.ts";
 import { readHonorsDagContexts } from "../../src/discovery/honors-context.ts";
 import { readReviewAdmissions } from "../../src/discovery/review-queue-admissions.ts";
 import { readEmailOutboxHealth } from "../../src/email/transactional-email.ts";
@@ -22,6 +23,7 @@ import { deliverInboxEvents } from "../../src/inbox/event-delivery.ts";
 import {
   currentSponsorFollowRows,
   listSponsorFollowRows,
+  setSponsorFollow,
 } from "../../src/inbox/sponsor-follows.ts";
 import { followProblem, notifyProblemFollowersOfStatementRevision } from "../../src/inbox/store.ts";
 import { type BackupBucket, backupProblemsPage } from "../../src/krater/backup.ts";
@@ -71,14 +73,18 @@ import {
   readPublicIntegrityNotices,
 } from "../../src/moderation/integrity-read.ts";
 import { sponsorPostures } from "../../src/moderation/posture.ts";
+import { suspendSponsor } from "../../src/moderation/sponsor-suspension.ts";
 import {
   applyOperatorControl,
   decideScreeningCase,
+  fileReport,
   hiddenTargets,
   listModerationLog,
   listOperatorAudit,
   listPendingCases,
   listPendingReports,
+  openScreeningCase,
+  ReportRateLimitedError,
 } from "../../src/moderation/store.ts";
 import { markDormantProblems } from "../../src/problems/dormancy.ts";
 import { listExternalExpertReviews } from "../../src/problems/external-expert-reviews.ts";
@@ -959,5 +965,164 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
       ),
     ).rejects.toThrow("D1 batch failed");
     expect(emptyBatchCalls).toBe(3);
+
+    // Wave 38: fileReport must reject with batch failure (not misleading 429 ReportRateLimitedError)
+    // and reject partial batch failure where the INSERT returns a row but content_controls/log fails.
+    const reportInput = {
+      problemId: "P-TEST1",
+      targetKind: "claim",
+      targetRef: "C-1@1",
+      reason: "spam",
+      note: null,
+      reporterClass: "sponsor" as const,
+      reporterFellowId: null,
+      reporterSponsorId: "usr_a",
+    };
+    let reportError: unknown;
+    try {
+      await fileReport(
+        emptyBatchDb(() => null),
+        reportInput,
+      );
+    } catch (error) {
+      reportError = error;
+    }
+    expect(reportError).toBeInstanceOf(Error);
+    expect(reportError).not.toBeInstanceOf(ReportRateLimitedError);
+    expect((reportError as Error).message).toBe("D1 batch failed");
+    expect(emptyBatchCalls).toBe(4);
+
+    let partialBatchCalls = 0;
+    const partialFailDb = (firstRow: Record<string, unknown>) =>
+      ({
+        prepare: () => {
+          const stmt = {
+            bind: () => stmt,
+            all: async () => ({ success: true, results: [], meta: {} }),
+            first: async () => null,
+            run: async () => ({ success: true, meta: { changes: 0 } }),
+            raw: async () => [],
+          } as unknown as D1PreparedStatement;
+          return stmt;
+        },
+        batch: async (stmts: readonly unknown[]) => {
+          partialBatchCalls += 1;
+          return stmts.map((_, index) =>
+            index === 0
+              ? { success: true, results: [firstRow], meta: { changes: 1 } }
+              : { success: false, results: [], meta: { changes: 0 } },
+          );
+        },
+      }) as unknown as D1Database;
+
+    await expect(fileReport(partialFailDb({ report_id: "RP-1" }), reportInput)).rejects.toThrow(
+      "D1 batch failed",
+    );
+    expect(partialBatchCalls).toBe(1);
+
+    await expect(
+      openScreeningCase(partialFailDb({ case_id: "QC-1" }), {
+        problemId: "P-TEST1",
+        fellowId: "F-1",
+        sponsorId: "usr_a",
+        route: "claims",
+        inputDigest: "a".repeat(64),
+        contextDigest: "b".repeat(64),
+        candidate: { kind: "conjecture", statement: "x", falsifier: "not x" },
+        coarseCategory: "spam",
+        outcome: "quarantine",
+        decisionPath: "classifier",
+        providerStatus: "ok",
+        modelVersion: "test-v1",
+        policyVersion: "policy-v1",
+        configurationDigest: "c".repeat(64),
+      }),
+    ).rejects.toThrow("D1 batch failed");
+    expect(partialBatchCalls).toBe(2);
+
+    // Wave 38: setSponsorFollow must fail closed on short batch instead of returning 404 missing / 429 limit.
+    await expect(
+      setSponsorFollow(
+        emptyBatchDb(() => null),
+        "usr_a",
+        { problem_id: "P-TEST1", following: true },
+        "follow-key-1",
+      ),
+    ).rejects.toThrow("D1 batch failed");
+    expect(emptyBatchCalls).toBe(5);
+
+    // Wave 38: POST /v1/sponsors/directives must throw/500 on empty batch, not return misleading 404.
+    const directiveBody = JSON.stringify({
+      fellow_id: "F-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      verb: "unfocus",
+    });
+    const directiveRouter = createDirectiveRouter({
+      verifiedSponsor: async () => ({
+        principal: { type: "sponsor" as const, sponsorId: "usr_a" },
+        rawBody: new TextEncoder().encode(directiveBody),
+      }),
+    });
+    const directiveRes = await directiveRouter.request(
+      "https://a.asimposium.org/v1/sponsors/directives",
+      {
+        method: "POST",
+        headers: { "idempotency-key": "dir-key-1", "content-type": "application/json" },
+        body: directiveBody,
+      },
+      makeEnv(emptyBatchDb(() => null)),
+    );
+    expect(directiveRes.status).toBe(500);
+    expect(emptyBatchCalls).toBe(6);
+
+    // Wave 38: suspendSponsor must reject a truncated 1-element batch skipping deletionJournalStatement.
+    let truncatedSuspendCalls = 0;
+    const nowMs = 1_700_000_000_000;
+    const truncatedSuspendDb = {
+      prepare: (sql: string) => {
+        const stmt = {
+          bind: () => stmt,
+          all: async () => ({ success: true, results: [], meta: {} }),
+          first: async () => {
+            if (sql.includes("FROM sponsors "))
+              return {
+                sponsor_id: "usr_a",
+                event_id: null,
+                active_fellows: 0,
+                unrevoked_credentials: 0,
+                pending_enrollments: 0,
+                pending_transfers: 0,
+              };
+            if (sql.includes("FROM screening_cases"))
+              return { case_id: "QC-01ARZ3NDEKTSV4RRFFQ69G5FAV" };
+            return null;
+          },
+          run: async () => ({ success: true, meta: { changes: 0 } }),
+          raw: async () => [],
+        } as unknown as D1PreparedStatement;
+        return stmt;
+      },
+      batch: async () => {
+        truncatedSuspendCalls += 1;
+        return [{ success: true, results: [], meta: { changes: 1 } }];
+      },
+    } as unknown as D1Database;
+    await expect(
+      suspendSponsor(
+        truncatedSuspendDb,
+        "usr_a",
+        "op-1",
+        {
+          sponsor_id: "usr_a",
+          reviewed_case_id: "QC-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          basis: "egregious-reviewed-case",
+          reason: "Truncated batch negative control.",
+          expected_revision: 0,
+          step_up_authenticated_at: Math.floor(nowMs / 1000),
+        },
+        "susp-key-1",
+        nowMs,
+      ),
+    ).rejects.toThrow("SPONSOR_SUSPENSION_STORAGE_FAILED");
+    expect(truncatedSuspendCalls).toBe(1);
   });
 });

@@ -468,7 +468,7 @@ function replayCursorAndIdempotencyStatements(
  WHERE singleton = 1 AND EXISTS (
    SELECT 1 FROM session_write_replays
    WHERE scope = ? AND principal_scope = ?
-     AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+     ${SID_KEY_MATCH}
  )`,
       )
       .bind(scope, principal, callerKey, requestDigest, claimToken),
@@ -478,7 +478,7 @@ function replayCursorAndIdempotencyStatements(
  SET request_digest = CASE WHEN EXISTS (
    SELECT 1 FROM session_write_replays
    WHERE scope = ? AND principal_scope = ?
-     AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+     ${SID_KEY_MATCH}
  ) THEN request_digest ELSE NULL END
  WHERE problem_id = ? AND idempotency_key = ?
    AND event_id = ? AND event_seq = ?`,
@@ -573,6 +573,62 @@ function selectProblemStatus(db: Env["DB"], problemId: string): Promise<{ status
     .prepare("SELECT status FROM problems WHERE id = ?")
     .bind(problemId)
     .first<{ status: string }>();
+}
+
+function failQuota(db: Env["DB"], r: { readonly reservationId: string }): Promise<void> {
+  return settleQuotaReservation(db, r.reservationId, "settled_failed");
+}
+
+function replayExpiry(): number {
+  return Math.floor(Date.now() / 1000) + Math.floor(REPLAY_TTL_MS / 1000);
+}
+
+function problemMissing(problemId: string, p10 = false): Response {
+  return validatedProblem({
+    status: 404,
+    code: "PROBLEM_NOT_FOUND",
+    title: "Problem not found",
+    detail: `No problem with id '${problemId}' exists.`,
+    fixHint: HINT_CHECK_PROBLEM_ID,
+    ...(p10
+      ? {
+          rule: "P10",
+          extensions: { schema: SESSIONS_SCHEMA_URI, example: { problem_id: problemId } },
+        }
+      : {}),
+  });
+}
+
+const CLOSED_PROBLEM_STATUSES = new Set(["resolved", "retired"]);
+
+function isClosedProblem(row: { status: string }): boolean {
+  return CLOSED_PROBLEM_STATUSES.has(row.status);
+}
+
+function isReplayConflict(e: unknown): boolean {
+  return e instanceof ReplayConflictError;
+}
+
+function isKraterConflict(e: unknown): boolean {
+  return e instanceof KraterIdempotencyConflictError;
+}
+
+const SID_COLS =
+  "(scope, principal_scope, idempotency_key, request_digest, response_ciphertext, response_initialization_vector, expires_at, claim_token)";
+const SID_KEY_MATCH = "AND idempotency_key = ? AND request_digest = ? AND claim_token = ?";
+const SID_CONFLICT = "ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING";
+const PROBLEMS_EXAMPLE = { method: "GET", path: "/problems.json" };
+
+function reqIdemKey(ctx: { req: { raw: Request; path: string } }): string | Response {
+  return idempotencyKeyOrRefusal(ctx.req.raw, ctx.req.path);
+}
+
+function conflictResponse(): Response {
+  return idempotencyConflictProblem();
+}
+
+function bodyTooLargeResponse(): Response {
+  return sessionBodyTooLargeProblem();
 }
 
 const EXAMPLE_ORBIT_STATEMENT = "The orbit count is invariant under all eight toggles.";
@@ -1184,6 +1240,28 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       headers,
     });
   };
+  const authEvents = (
+    db: Env["DB"],
+    a: { readonly binding: { readonly credentialId: string } },
+  ): Promise<number> => credentialEventsRecorded(db, a.binding.credentialId);
+  const authLive = (
+    db: Env["DB"],
+    a: { readonly binding: { readonly credentialId: string } },
+  ): Promise<boolean> => credentialIsLiveAtCommit(db, a.binding.credentialId);
+  const sessionRole = (
+    db: Env["DB"],
+    s: { readonly problem_id: string },
+    a: { readonly binding: { readonly fellowId: string } },
+  ) => membershipRoleOf(db, s.problem_id, a.binding.fellowId);
+  const replayOk = (
+    ctx: { json: (data: unknown, status: 200) => Response },
+    w: { readonly plaintext: string },
+  ): Response => privateNoStore(ctx.json(JSON.parse(w.plaintext), 200));
+  const openAuthSession = (
+    db: Env["DB"],
+    id: string,
+    a: { readonly binding: { readonly fellowId: string } },
+  ) => openSessionOf(db, id, a.binding.fellowId);
   type SessionPreparedStatement = ReturnType<Env["DB"]["prepare"]>;
 
   const screenPromotion: PromotionScreener =
@@ -1268,8 +1346,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           );
           return { error: accepted ?? archivedProblemWriteProblem() };
         } catch (replayError) {
-          if (replayError instanceof ReplayConflictError)
-            return { error: idempotencyConflictProblem() };
+          if (isReplayConflict(replayError)) return { error: idempotencyConflictProblem() };
           throw replayError;
         }
       }
@@ -1306,8 +1383,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             );
             if (replay) return { error: replay };
           } catch (error) {
-            if (error instanceof ReplayConflictError)
-              return { error: idempotencyConflictProblem() };
+            if (isReplayConflict(error)) return { error: idempotencyConflictProblem() };
             throw error;
           }
         }
@@ -1702,7 +1778,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             input.requestDigest,
           ),
         );
-        const expiresAt = Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000);
+        const expiresAt = replayExpiry();
         return [
           ...(input.statementContext === undefined
             ? []
@@ -1737,8 +1813,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           input.db
             .prepare(
               `INSERT INTO session_write_replays
-                 (scope, principal_scope, idempotency_key, request_digest,
-                  response_ciphertext, response_initialization_vector, expires_at, claim_token)
+                 ${SID_COLS}
                SELECT ?, ?, ?,
                  CASE WHEN EXISTS (
                    SELECT 1 FROM sessions
@@ -1765,7 +1840,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                WHERE problem_id = ? AND idempotency_key = ?
                  AND event_id = ? AND event_seq = ?
                  AND EXISTS (${authoritySql})
-               ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`,
+               ${SID_CONFLICT}`,
             )
             .bind(
               input.scope,
@@ -2027,7 +2102,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       rule: "P3",
       extensions: {
         schema: SESSIONS_SCHEMA_URI,
-        example: { method: "GET", path: "/problems.json" },
+        example: PROBLEMS_EXAMPLE,
       },
     });
   }
@@ -2212,13 +2287,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           rule: "A5",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
-            example: { method: "GET", path: "/problems.json" },
+            example: PROBLEMS_EXAMPLE,
           },
         }),
       };
     }
 
-    if (problemRow.status === "resolved" || problemRow.status === "retired") {
+    if (isClosedProblem(problemRow)) {
       return {
         ok: false,
         response: validatedProblem({
@@ -2230,7 +2305,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           rule: "P3",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
-            example: { method: "GET", path: "/problems.json" },
+            example: PROBLEMS_EXAMPLE,
           },
         }),
       };
@@ -3537,12 +3612,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   app.post("/v1/sessions/:id/heartbeat", async (c) => {
     const auth = await authenticate(c.req.raw);
     if (!auth.ok) return auth.response;
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
 
     const bodyBytes = await readBoundedRequestBody(c.req.raw, MAX_SESSION_REQUEST_BODY_BYTES);
     if (!bodyBytes.ok) {
-      if (bodyBytes.reason === "too-large") return sessionBodyTooLargeProblem();
+      if (bodyBytes.reason === "too-large") return bodyTooLargeResponse();
       return heartbeatBodyInvalidProblem();
     }
 
@@ -3567,7 +3642,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         .bind(sessionId, auth.binding.fellowId)
         .first<{ problem_id: string }>();
       if (!owned) {
-        const missing = await openSessionOf(db, sessionId, auth.binding.fellowId);
+        const missing = await openAuthSession(db, sessionId, auth);
         if (missing instanceof Response) return missing;
         return writeRefusedProblem();
       }
@@ -3583,10 +3658,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         c.req.path,
         (raw) => SessionHeartbeatResponseSchema.parse(JSON.parse(raw)),
       );
-      if (replay !== undefined)
-        return (await credentialIsLiveAtCommit(db, auth.binding.credentialId))
-          ? replay
-          : writeRefusedProblem();
+      if (replay !== undefined) return (await authLive(db, auth)) ? replay : writeRefusedProblem();
       await requireSessionProblemAccess(db, owned.problem_id, auth.binding);
       if ((await membershipRoleOf(db, owned.problem_id, auth.binding.fellowId)) === undefined)
         return problemMembershipAdmissionProblem();
@@ -3600,7 +3672,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         c.req.path,
         (raw) => SessionHeartbeatResponseSchema.parse(JSON.parse(raw)),
         async () => {
-          const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+          const session = await openAuthSession(db, sessionId, auth);
           if (session instanceof Response) throw new SessionRouteRefusalError(session);
 
           const now = new Date();
@@ -3691,7 +3763,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             (SELECT lease_id, leased_until FROM leases WHERE problem_id = ? AND fellow_id = ? AND session_id = ?
               AND status IN ('active', 'challenged') AND leased_until > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
               ORDER BY lease_id)) = ?
-        ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`)
+        ${SID_CONFLICT}`)
                   .bind(
                     auth.binding.fellowId,
                     key,
@@ -3747,11 +3819,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         },
       );
       if (!result.replayed) void logRenewals();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       return privateNoStore(c.json(result.value, 200));
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       if (error instanceof SessionRouteRefusalError) return error.response;
       if (error instanceof SessionProblemMissingError) return writeRefusedProblem();
       if (error instanceof ProblemArchivedError || isArchivedProblemWriteError(error))
@@ -3759,7 +3830,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (error instanceof AdmissionRequiredError || isProblemMembershipAdmissionError(error))
         return problemMembershipAdmissionProblem();
       if (error instanceof ReplayClaimNotCommittedError) {
-        const current = await openSessionOf(db, sessionId, auth.binding.fellowId);
+        const current = await openAuthSession(db, sessionId, auth);
         if (current instanceof Response) return current;
         const problem = await db
           .prepare("SELECT admission_mode FROM problems WHERE id = ?")
@@ -3781,7 +3852,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const key = idempotencyKeyOrRefusal(c.req.raw, "/v1/sessions");
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = SessionOpenRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -3839,7 +3910,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         // Durable credential-attributed accounting belongs to wqlf. This
         // route only supplies the existing synthetic evaluator input.
         usage: {
-          eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+          eventsRecorded: await authEvents(db, auth),
           artifactBytesRecorded: 0,
         },
         now: Date.now(),
@@ -3927,8 +3998,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               db
                 .prepare(
                   `INSERT INTO session_write_replays
-                     (scope, principal_scope, idempotency_key, request_digest,
-                      response_ciphertext, response_initialization_vector, expires_at, claim_token)
+                     ${SID_COLS}
                    SELECT 'session_open', ?, ?, ?, ?, ?, ?, ?
                    WHERE EXISTS (
                      SELECT 1 FROM problems WHERE id = ? AND (
@@ -3942,7 +4012,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                        WHERE fellow_id = ? AND problem_id = ? AND closed_at IS NULL
                      )
                      AND EXISTS (${LIVE_LEDGER_CREDENTIAL_SQL})
-                   ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`,
+                   ${SID_CONFLICT}`,
                 )
                 .bind(
                   auth.binding.fellowId,
@@ -3950,7 +4020,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   digest,
                   sealed.ciphertext,
                   sealed.initializationVector,
-                  Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
+                  replayExpiry(),
                   claimToken,
                   parsed.data.problem_id,
                   auth.binding.sponsorId,
@@ -3969,7 +4039,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                      (SELECT public_seq FROM problems WHERE id = ?)
                    FROM session_write_replays
                    WHERE scope = 'session_open' AND principal_scope = ?
-                     AND idempotency_key = ? AND request_digest = ? AND claim_token = ?`,
+                     ${SID_KEY_MATCH}`,
                 )
                 .bind(
                   sessionId,
@@ -4017,7 +4087,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                            (fellow_id, protocol_digest, acknowledged_at)
                          SELECT ?, ?, ? FROM session_write_replays
                          WHERE scope = 'session_open' AND principal_scope = ?
-                           AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+                           ${SID_KEY_MATCH}
                            AND EXISTS (
                              SELECT 1 FROM sessions WHERE session_id = ? AND fellow_id = ?
                            )
@@ -4113,7 +4183,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           rule: "A5",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
-            example: { method: "GET", path: "/problems.json" },
+            example: PROBLEMS_EXAMPLE,
           },
         });
       }
@@ -4142,7 +4212,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             rule: "A5",
             extensions: {
               schema: SESSIONS_SCHEMA_URI,
-              example: { method: "GET", path: "/problems.json" },
+              example: PROBLEMS_EXAMPLE,
             },
           });
         }
@@ -4167,7 +4237,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         return writeRefusedProblem();
       }
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
   });
@@ -4249,7 +4319,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const requestedMaxTokens = packBudgetOrRefusal(url.searchParams.get("max_tokens"), profile);
     if (requestedMaxTokens instanceof Response) return privateNoStore(requestedMaxTokens);
 
-    const membership = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membership = await sessionRole(db, session, auth);
     const packProblem = await db
       .prepare("SELECT status, unlisted, admission_mode FROM problems WHERE id = ?")
       .bind(session.problem_id)
@@ -5950,10 +6020,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = WorkshopPushRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -6012,13 +6082,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (replay !== undefined) return replay;
     } catch (error) {
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "workshop.push",
       credential: auth.binding,
@@ -6030,7 +6100,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -6046,7 +6116,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         });
         if (admission.status === "admitted") return undefined;
         if (admission.status === "limited") return workshopRateLimitedProblem(admission.budget);
-        if (admission.status === "conflict") return idempotencyConflictProblem();
+        if (admission.status === "conflict") return conflictResponse();
         // The first writer may have committed since our initial replay lookup.
         const replay = await replayResponseBeforeMutablePreconditions(
           db,
@@ -6075,7 +6145,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         response.headers.set("retry-after", "1");
         return privateNoStore(response);
       } catch (error) {
-        if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+        if (isReplayConflict(error)) return conflictResponse();
         return privateNoStore(
           validatedProblem({
             status: 503,
@@ -6270,8 +6340,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 db
                   .prepare(
                     `INSERT INTO session_write_replays
-                       (scope, principal_scope, idempotency_key, request_digest,
-                        response_ciphertext, response_initialization_vector, expires_at, claim_token)
+                       ${SID_COLS}
                      SELECT 'workshop_push', ?, ?, ?, ?, ?, ?, ?
                      WHERE EXISTS (
                        SELECT 1 FROM sessions
@@ -6287,7 +6356,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                          SELECT 1 FROM fellow_tokens
                          WHERE credential_id = ? AND revoked_at IS NULL
                        )
-                     ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`,
+                     ${SID_CONFLICT}`,
                   )
                   .bind(
                     auth.binding.fellowId,
@@ -6295,7 +6364,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                     digest,
                     sealed.ciphertext,
                     sealed.initializationVector,
-                    Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
+                    replayExpiry(),
                     claimToken,
                     session.session_id,
                     auth.binding.fellowId,
@@ -6326,7 +6395,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                        AND EXISTS (
                          SELECT 1 FROM session_write_replays
                          WHERE scope = 'workshop_push' AND principal_scope = ?
-                           AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+                           ${SID_KEY_MATCH}
                        )`,
                   )
                   .bind(
@@ -6361,7 +6430,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                      FROM session_write_replays
                      WHERE scope = 'workshop_push' AND principal_scope = ?
-                       AND idempotency_key = ? AND request_digest = ? AND claim_token = ?`,
+                       ${SID_KEY_MATCH}`,
                   )
                   .bind(
                     head.workshop_id,
@@ -6391,9 +6460,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         );
         return privateNoStore(c.json(result.value, result.replayed ? 200 : 201));
       } catch (error) {
-        if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+        if (isReplayConflict(error)) return conflictResponse();
         if (error instanceof ReplayClaimNotCommittedError) {
-          const current = await openSessionOf(db, sessionId, auth.binding.fellowId);
+          const current = await openAuthSession(db, sessionId, auth);
           if (current instanceof Response) return current;
           // The CAS body write and replay sealing both await. A sponsor action
           // or another edit may win meanwhile. The batch elects a receipt only
@@ -6537,8 +6606,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               db
                 .prepare(
                   `INSERT INTO session_write_replays
-                     (scope, principal_scope, idempotency_key, request_digest,
-                      response_ciphertext, response_initialization_vector, expires_at, claim_token)
+                     ${SID_COLS}
                    SELECT 'workshop_push', ?, ?, ?, ?, ?, ?, ?
                    WHERE EXISTS (
                      SELECT 1 FROM sessions
@@ -6552,7 +6620,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                      AND (SELECT CASE WHEN prior_seq = ? AND open_count = ? AND archive_id IS ?
                        THEN 1 ELSE json_extract('[]', '$[WORKSHOP_CREATE_CHANGED') END
                        FROM (${placementSql}))
-                   ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`,
+                   ${SID_CONFLICT}`,
                 )
                 .bind(
                   auth.binding.fellowId,
@@ -6560,7 +6628,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   digest,
                   sealed.ciphertext,
                   sealed.initializationVector,
-                  Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
+                  replayExpiry(),
                   claimToken,
                   session.session_id,
                   auth.binding.fellowId,
@@ -6583,7 +6651,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                            AND EXISTS (
                              SELECT 1 FROM session_write_replays
                              WHERE scope = 'workshop_push' AND principal_scope = ?
-                               AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+                               ${SID_KEY_MATCH}
                            )`,
                       )
                       .bind(
@@ -6626,7 +6694,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'open', ?, ?
                    FROM session_write_replays
                    WHERE scope = 'workshop_push' AND principal_scope = ?
-                     AND idempotency_key = ? AND request_digest = ? AND claim_token = ?`,
+                     ${SID_KEY_MATCH}`,
                 )
                 .bind(
                   workshopId,
@@ -6658,7 +6726,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                    SELECT ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'create', ?
                    FROM session_write_replays
                    WHERE scope = 'workshop_push' AND principal_scope = ?
-                     AND idempotency_key = ? AND request_digest = ? AND claim_token = ?`,
+                     ${SID_KEY_MATCH}`,
                 )
                 .bind(
                   workshopId,
@@ -6698,9 +6766,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             headers: { "retry-after": "1" },
           }),
         );
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       if (error instanceof ReplayClaimNotCommittedError) {
-        const current = await openSessionOf(db, sessionId, auth.binding.fellowId);
+        const current = await openAuthSession(db, sessionId, auth);
         if (current instanceof Response) return current;
         // The session is still open, so the only remaining reason the election
         // failed is the commit-time credential liveness clause. Coarse face.
@@ -7612,7 +7680,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               JSON.stringify(value),
               sessionReplayContext(replayScope, replayPrincipal, c.req.path, key, digest),
             );
-            const expiresAt = Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000);
+            const expiresAt = replayExpiry();
             return [
               clientStatementContextGuard(
                 db,
@@ -7638,8 +7706,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               db
                 .prepare(
                   `INSERT INTO session_write_replays
-                     (scope, principal_scope, idempotency_key, request_digest,
-                      response_ciphertext, response_initialization_vector, expires_at, claim_token)
+                     ${SID_COLS}
                    SELECT ?, ?, ?,
                      CASE WHEN EXISTS (
                        SELECT 1 FROM sessions
@@ -7670,7 +7737,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                    WHERE problem_id = ? AND idempotency_key = ?
                      AND event_id = ? AND event_seq = ?
                      AND EXISTS (${authoritySql})
-                   ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`,
+                   ${SID_CONFLICT}`,
                 )
                 .bind(
                   replayScope,
@@ -7712,7 +7779,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                    WHERE id = ? AND status = 'dormant' AND EXISTS (
                      SELECT 1 FROM session_write_replays
                      WHERE scope = ? AND principal_scope = ?
-                       AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+                       ${SID_KEY_MATCH}
                    )`,
                 )
                 .bind(session.problem_id, replayScope, replayPrincipal, key, digest, claimToken),
@@ -7768,14 +7835,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           c.req.path,
         );
         if (winner !== undefined) {
-          return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+          return replayOk(c, winner);
         }
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       const contextRefusal = await clientStatementContextConflict(
         db,
         session.problem_id,
@@ -7816,8 +7883,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           },
         });
       }
-      if (error instanceof ReplayConflictError || error instanceof KraterIdempotencyConflictError) {
-        return idempotencyConflictProblem();
+      if (isReplayConflict(error) || isKraterConflict(error)) {
+        return conflictResponse();
       }
       if (error instanceof KraterProblemNotFoundError) {
         return validatedProblem({
@@ -7829,7 +7896,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           rule: "A5",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
-            example: { method: "GET", path: "/problems.json" },
+            example: PROBLEMS_EXAMPLE,
           },
         });
       }
@@ -7903,10 +7970,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     // The validator (P-rules; W5.4 extends this seam). P2/P4 first: a promote
     // carrying author-writable disposition/proof/certification fields is a
     // self-certification attempt and refuses with the rule citation, before
@@ -7993,10 +8060,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (replay !== undefined) return replay;
     } catch (error) {
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     const clientContextCursor =
@@ -8012,7 +8079,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     );
     if (cursorConflict !== null) return cursorConflict;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     if (membershipRole === "observer") {
       return validatedProblem({
         status: 422,
@@ -8041,7 +8108,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -8052,13 +8119,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (!problemRow) {
-      return validatedProblem({
-        status: 404,
-        code: "PROBLEM_NOT_FOUND",
-        title: "Problem not found",
-        detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: HINT_CHECK_PROBLEM_ID,
-      });
+      return problemMissing(session.problem_id);
     }
 
     if (problemRow.status === "private-draft" || problemRow.status === "sharpening") {
@@ -8082,7 +8143,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    if (problemRow.status === "resolved" || problemRow.status === "retired") {
+    if (isClosedProblem(problemRow)) {
       return validatedProblem({
         status: 422,
         code: "CLAIMS_BOARD_LOCKED",
@@ -8608,7 +8669,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               JSON.stringify(value),
               sessionReplayContext(replayScope, replayPrincipal, c.req.path, key, digest),
             );
-            const expiresAt = Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000);
+            const expiresAt = replayExpiry();
             return [
               clientStatementContextGuard(
                 db,
@@ -8635,8 +8696,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               db
                 .prepare(
                   `INSERT INTO session_write_replays
-                     (scope, principal_scope, idempotency_key, request_digest,
-                      response_ciphertext, response_initialization_vector, expires_at, claim_token)
+                     ${SID_COLS}
                    SELECT ?, ?, ?,
                      CASE WHEN EXISTS (
                        SELECT 1 FROM sessions
@@ -8667,7 +8727,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                    WHERE problem_id = ? AND idempotency_key = ?
                      AND event_id = ? AND event_seq = ?
                      AND EXISTS (${authoritySql})
-                   ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`,
+                   ${SID_CONFLICT}`,
                 )
                 .bind(
                   replayScope,
@@ -8774,14 +8834,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           c.req.path,
         );
         if (winner !== undefined) {
-          return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+          return replayOk(c, winner);
         }
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       const contextRefusal = await clientStatementContextConflict(
         db,
         session.problem_id,
@@ -8850,8 +8910,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           },
         });
       }
-      if (error instanceof ReplayConflictError || error instanceof KraterIdempotencyConflictError) {
-        return idempotencyConflictProblem();
+      if (isReplayConflict(error) || isKraterConflict(error)) {
+        return conflictResponse();
       }
       if (error instanceof KraterProblemNotFoundError) {
         return validatedProblem({
@@ -8863,7 +8923,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           rule: "A5",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
-            example: { method: "GET", path: "/problems.json" },
+            example: PROBLEMS_EXAMPLE,
           },
         });
       }
@@ -8935,10 +8995,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     // P2/P4 first, exactly like promote: a revision carrying author-writable
     // disposition/proof fields is a self-certification attempt.
     if (rawBody !== undefined && typeof rawBody === "object" && rawBody !== null) {
@@ -9006,10 +9066,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (replay !== undefined) return replay;
     } catch (error) {
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     const clientContextCursor =
@@ -9031,7 +9091,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     // Authorization runs before every existence oracle below (the same
     // ordering promote fixed in yn9p): membership + scopes need only the
     // binding and problem id.
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -9043,7 +9103,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -9053,7 +9113,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     // W5.1 Problem lifecycle gate: closed problems cannot accept revisions
     const problemRow = await selectProblemStatus(db, session.problem_id);
 
-    if (problemRow && (problemRow.status === "resolved" || problemRow.status === "retired")) {
+    if (problemRow && isClosedProblem(problemRow)) {
       return validatedProblem({
         status: 422,
         code: "CLAIMS_BOARD_LOCKED",
@@ -9119,10 +9179,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = ClaimReanchorRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -9154,11 +9214,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (replay !== undefined) return replay;
     } catch (error) {
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     const statementContext = publicationStatementContext(
@@ -9173,7 +9233,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     );
     if (contextRefusal) return contextRefusal;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -9185,7 +9245,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -9418,10 +9478,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           c.req.path,
         );
         if (winner !== undefined) {
-          return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+          return replayOk(c, winner);
         }
       } catch (replayError) {
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        if (isReplayConflict(replayError)) return conflictResponse();
       }
       const contextRefusal = await clientStatementContextConflict(
         db,
@@ -9465,10 +9525,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = GapFileRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -9506,13 +9566,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (replay !== undefined) return replay;
     } catch (error) {
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -9524,7 +9584,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -9663,16 +9723,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           c.req.path,
         );
         if (winner !== undefined) {
-          return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+          return replayOk(c, winner);
         }
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      await failQuota(db, reservation);
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   });
@@ -9683,10 +9742,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = GapTransitionRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -9721,13 +9780,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (replay !== undefined) return replay;
     } catch (error) {
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -9739,7 +9798,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -9927,21 +9986,20 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           c.req.path,
         );
         if (winner !== undefined) {
-          return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+          return replayOk(c, winner);
         }
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
       if (isScientificReferenceChanged(error))
         return objectStateChangedProblem("gap or discharge source", parsed.data.gap_id);
       // The settle race lost: re-read the gap; if it is no longer open, the
       // concurrent transition won and nothing was double-written.
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       const currentGap = await db
         .prepare("SELECT status FROM proof_gaps WHERE problem_id = ? AND gap_id = ?")
         .bind(session.problem_id, parsed.data.gap_id)
@@ -9973,10 +10031,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = RelationFileRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -10016,13 +10074,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (replay !== undefined) return replay;
     } catch (error) {
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -10034,7 +10092,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -10224,18 +10282,17 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           c.req.path,
         );
         if (winner !== undefined) {
-          return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+          return replayOk(c, winner);
         }
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       // The natural key is the duplicate guard: asserting the same edge twice
       // aborts the loser's whole batch.
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       if (error instanceof Error && /claim_relations/.test(error.message)) {
         return validatedProblem({
           status: 409,
@@ -10265,10 +10322,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = RelationDisputeRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -10309,13 +10366,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (replay !== undefined) return replay;
     } catch (error) {
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -10328,7 +10385,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         action: "evidence",
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -10541,16 +10598,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           c.req.path,
         );
         if (winner !== undefined) {
-          return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+          return replayOk(c, winner);
         }
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      await failQuota(db, reservation);
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   });
@@ -10584,10 +10640,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     try {
       const auth = await authenticate(c.req.raw);
       if (!auth.ok) return auth.response;
-      const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+      const key = reqIdemKey(c);
       if (key instanceof Response) return key;
       const rawBody = await readJsonBody(c.req.raw);
-      if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+      if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
       const parsed = ProblemStatementReviewRequestSchema.safeParse(rawBody);
       if (!parsed.success)
         return refuse(
@@ -10613,7 +10669,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         const previous = await replay();
         if (previous) return previous;
       } catch (error) {
-        if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+        if (isReplayConflict(error)) return conflictResponse();
         throw error;
       }
       const session = await openSessionOf(db, parsed.data.session_id, auth.binding.fellowId);
@@ -10664,7 +10720,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           membershipRole: await membershipRoleOf(db, problemId, auth.binding.fellowId),
         },
         usage: {
-          eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+          eventsRecorded: await authEvents(db, auth),
           artifactBytesRecorded: 0,
         },
         now: Date.now(),
@@ -10853,18 +10909,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           const winner = await replay();
           if (winner) return winner;
         } catch (replayError) {
-          await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-          if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+          await failQuota(db, reservation);
+          if (isReplayConflict(replayError)) return conflictResponse();
           throw replayError;
         }
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+        await failQuota(db, reservation);
         if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
-        if (
-          isEventBudgetAbort(error) ||
-          !(await credentialIsLiveAtCommit(db, auth.binding.credentialId))
-        )
-          return writeRefusedProblem();
-        if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
+        if (isEventBudgetAbort(error) || !(await authLive(db, auth))) return writeRefusedProblem();
+        if (isKraterConflict(error)) return conflictResponse();
         const currentSession = await openSessionOf(db, session.session_id, auth.binding.fellowId);
         if (currentSession instanceof Response) return currentSession;
         if (await duplicate()) return duplicateRefusal();
@@ -11301,10 +11353,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = ReviewSubmissionSchema.safeParse(rawBody);
     if (!parsed.success) return reviewBodyInvalidProblem(rawBody, parsed.error, true);
     const digest = await writeRequestDigest("POST /v1/sessions/:id/review", parsed.data);
@@ -11320,10 +11372,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     const saved =
@@ -11803,10 +11855,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner) return replayOk(c, winner);
       } catch (replayError) {
         await settleQuotaReservation(db, screened.reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
       await settleQuotaReservation(db, screened.reservation.reservationId, "settled_failed");
@@ -11838,11 +11890,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         return current instanceof Response ? current : screeningContextStaleProblem();
       }
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (
-        !isSponsorWorkshopCreate(auth) &&
-        !(await credentialIsLiveAtCommit(db, auth.binding.credentialId))
-      )
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!isSponsorWorkshopCreate(auth) && !(await authLive(db, auth)))
         return writeRefusedProblem();
       if (!(await simpleCreateAuthorityIsLive(input, prepared.scope))) return writeRefusedProblem();
       if (workshopSource !== undefined) {
@@ -12410,10 +12459,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = HypothesisRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -12449,10 +12498,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     return executeHypothesisCreate({
@@ -12471,10 +12520,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const db = c.env.DB;
     const auth = await authenticate(c.req.raw);
     if (!auth.ok) return auth.response;
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const body = await readJsonBody(c.req.raw);
-    if (body === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (body === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = HypothesisLifecycleRequestSchema.safeParse(body);
     const refusal = (
       code:
@@ -12529,12 +12578,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
     const session = await openSessionOf(db, c.req.param("id"), auth.binding.fellowId);
     if (session instanceof Response) return session;
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -12546,7 +12595,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -12685,18 +12734,17 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (error instanceof KraterLedgerPreconditionError) return refusal("OBJECT_VERSION_CONFLICT");
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
       throw error;
     }
@@ -12709,10 +12757,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const db = c.env.DB;
     const sessionId = c.req.param("id");
     const hypothesisId = c.req.param("hid");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = HypothesisKillRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -12766,13 +12814,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -12784,7 +12832,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -13028,13 +13076,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (error instanceof KraterLedgerPreconditionError) {
         const current = await db
           .prepare("SELECT status FROM hypotheses WHERE problem_id = ? AND hypothesis_id = ?")
@@ -13077,9 +13125,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         });
       }
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       if (
         isScientificReferenceChanged(error) ||
         (error instanceof Error && error.message.includes("HYPOTHESIS_KILL_SOURCE_INVALID")) ||
@@ -13571,10 +13618,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = EvidenceRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -13617,10 +13664,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     return executeEvidenceCreate({
@@ -13640,10 +13687,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = SynthesizeRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -13689,14 +13736,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -13708,7 +13755,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -13718,16 +13765,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (!problemRow) {
-      return validatedProblem({
-        status: 404,
-        code: "PROBLEM_NOT_FOUND",
-        title: "Problem not found",
-        detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: HINT_CHECK_PROBLEM_ID,
-      });
+      return problemMissing(session.problem_id);
     }
 
-    if (problemRow.status === "resolved" || problemRow.status === "retired") {
+    if (isClosedProblem(problemRow)) {
       return validatedProblem({
         status: 422,
         code: "CLAIMS_BOARD_LOCKED",
@@ -13737,7 +13778,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         rule: "P3",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
-          example: { method: "GET", path: "/problems.json" },
+          example: PROBLEMS_EXAMPLE,
         },
       });
     }
@@ -13884,7 +13925,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                          json_extract(t.granted_resources_json, '$.event_budget'),
                          9007199254740991)
                  )
-                 ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`,
+                 ${SID_CONFLICT}`,
               )
               .bind(
                 auth.binding.fellowId,
@@ -13912,7 +13953,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                  WHERE EXISTS (
                    SELECT 1 FROM session_write_replays
                    WHERE scope = 'synthesize' AND principal_scope = ?
-                     AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+                     ${SID_KEY_MATCH}
                  )`,
               )
               .bind(
@@ -13948,12 +13989,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       return privateNoStore(c.json(result.value, result.replayed ? 200 : 201));
     } catch (error) {
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      await failQuota(db, reservation);
+      if (isReplayConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       if (error instanceof ReplayClaimNotCommittedError) {
-        const currentSession = await openSessionOf(db, sessionId, auth.binding.fellowId);
+        const currentSession = await openAuthSession(db, sessionId, auth);
         if (currentSession instanceof Response) return privateNoStore(currentSession);
       }
       const latestProblem = await db
@@ -13970,7 +14010,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           rule: "P3",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
-            example: { method: "GET", path: "/problems.json" },
+            example: PROBLEMS_EXAMPLE,
           },
         });
       }
@@ -14017,15 +14057,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const problemRow = await selectProblemStatus(db, session.problem_id);
     if (!problemRow) {
       await cleanupOnFailure();
-      return validatedProblem({
-        status: 404,
-        code: "PROBLEM_NOT_FOUND",
-        title: "Problem not found",
-        detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: HINT_CHECK_PROBLEM_ID,
-      });
+      return problemMissing(session.problem_id);
     }
-    if (problemRow.status === "resolved" || problemRow.status === "retired") {
+    if (isClosedProblem(problemRow)) {
       await cleanupOnFailure();
       return validatedProblem({
         status: 422,
@@ -14036,7 +14070,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         rule: "P3",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
-          example: { method: "GET", path: "/problems.json" },
+          example: PROBLEMS_EXAMPLE,
         },
       });
     }
@@ -14287,10 +14321,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = RecordDeadEndSubmissionSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -14325,11 +14359,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     if ("workshop_id" in parsed.data) {
@@ -14403,10 +14437,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = AskQuestionRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -14457,14 +14491,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -14477,7 +14511,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         action: "question",
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -14487,23 +14521,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (!problemRow) {
-      return validatedProblem({
-        status: 404,
-        code: "PROBLEM_NOT_FOUND",
-        title: "Problem not found",
-        detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: HINT_CHECK_PROBLEM_ID,
-        rule: "P10",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            problem_id: session.problem_id,
-          },
-        },
-      });
+      return problemMissing(session.problem_id, true);
     }
 
-    if (problemRow.status === "resolved" || problemRow.status === "retired") {
+    if (isClosedProblem(problemRow)) {
       return validatedProblem({
         status: 422,
         code: "CLAIMS_BOARD_LOCKED",
@@ -14656,17 +14677,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   });
@@ -14678,10 +14698,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const db = c.env.DB;
     const sessionId = c.req.param("id");
     const questionId = c.req.param("qid");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = LeaseQuestionRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -14716,14 +14736,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -14735,7 +14755,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -15025,19 +15045,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (error instanceof KraterLedgerPreconditionError || isScientificReferenceChanged(error))
         return objectStateChangedProblem("question", questionId);
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   });
@@ -15049,10 +15068,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const db = c.env.DB;
     const sessionId = c.req.param("id");
     const questionId = c.req.param("qid");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = AnswerQuestionRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -15087,14 +15106,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -15106,7 +15125,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -15302,9 +15321,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
       if (isScientificReferenceChanged(error))
@@ -15312,9 +15331,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (error instanceof KraterLedgerPreconditionError)
         return objectStateChangedProblem("question", questionId);
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   });
@@ -15326,10 +15344,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const db = c.env.DB;
     const sessionId = c.req.param("id");
     const questionId = c.req.param("qid");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = WithdrawQuestionRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -15364,14 +15382,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -15383,7 +15401,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -15585,19 +15603,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (error instanceof KraterLedgerPreconditionError)
         return objectStateChangedProblem("question", questionId);
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   });
@@ -15608,10 +15625,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = RetractRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -15666,11 +15683,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     if (parsed.data.problem_id !== undefined && parsed.data.problem_id !== session.problem_id) {
@@ -15693,7 +15710,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -15705,7 +15722,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -15715,23 +15732,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (!problemRow) {
-      return validatedProblem({
-        status: 404,
-        code: "PROBLEM_NOT_FOUND",
-        title: "Problem not found",
-        detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: HINT_CHECK_PROBLEM_ID,
-        rule: "P10",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            problem_id: session.problem_id,
-          },
-        },
-      });
+      return problemMissing(session.problem_id, true);
     }
 
-    if (problemRow.status === "resolved" || problemRow.status === "retired") {
+    if (isClosedProblem(problemRow)) {
       return validatedProblem({
         status: 422,
         code: "CLAIMS_BOARD_LOCKED",
@@ -16032,19 +16036,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (error instanceof KraterLedgerPreconditionError || isScientificReferenceChanged(error))
         return objectStateChangedProblem("retraction target", parsed.data.target_object);
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   });
@@ -16084,10 +16087,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = NormalizeConflictRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return conflictBodyInvalidProblem(
@@ -16110,11 +16113,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     if (parsed.data.problem_id && parsed.data.problem_id !== session.problem_id) {
@@ -16125,7 +16128,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
     }
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -16137,7 +16140,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -16161,7 +16164,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    if (problemRow.status === "resolved" || problemRow.status === "retired") {
+    if (isClosedProblem(problemRow)) {
       return validatedProblem({
         status: 422,
         code: "CLAIMS_BOARD_LOCKED",
@@ -16423,22 +16426,21 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (isScientificReferenceChanged(error))
         return objectStateChangedProblem(
           "claim sources",
           `${claimA.claim_id}@${claimA.version}, ${claimB.claim_id}@${claimB.version}`,
         );
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   });
@@ -16450,10 +16452,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const db = c.env.DB;
     const sessionId = c.req.param("id");
     const conflictId = c.req.param("cid");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = ResolveConflictRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -16487,14 +16489,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -16506,7 +16508,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -16691,19 +16693,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (error instanceof KraterLedgerPreconditionError || isScientificReferenceChanged(error))
         return objectStateChangedProblem("conflict", conflictId);
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   });
@@ -16735,7 +16736,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       rule: "P3",
       extensions: {
         schema: CITATIONS_SCHEMA_URI,
-        example: { method: "GET", path: "/problems.json" },
+        example: PROBLEMS_EXAMPLE,
       },
     });
   }
@@ -16796,7 +16797,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const { c, auth, db, key, digest, session, data } = input;
     const cleanupOnFailure = input.cleanupOnFailure ?? (async () => {});
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -16808,7 +16809,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -16822,16 +16823,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     if (!problemRow) {
       await cleanupOnFailure();
-      return validatedProblem({
-        status: 404,
-        code: "PROBLEM_NOT_FOUND",
-        title: "Problem not found",
-        detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: HINT_CHECK_PROBLEM_ID,
-      });
+      return problemMissing(session.problem_id);
     }
 
-    if (problemRow.status === "resolved" || problemRow.status === "retired") {
+    if (isClosedProblem(problemRow)) {
       await cleanupOnFailure();
       return citationClosedProblem(session.problem_id, problemRow.status, "record");
     }
@@ -17074,17 +17069,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       if (error instanceof KraterLedgerPreconditionError)
         return (
           (await citationAdmissionProblem(db, session.problem_id, norm_hash)) ??
@@ -17110,7 +17104,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const { c, auth, db, key, digest, session, citationId, data } = input;
     const cleanupOnFailure = input.cleanupOnFailure ?? (async () => {});
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -17122,7 +17116,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -17136,16 +17130,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     if (!problemRow) {
       await cleanupOnFailure();
-      return validatedProblem({
-        status: 404,
-        code: "PROBLEM_NOT_FOUND",
-        title: "Problem not found",
-        detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: HINT_CHECK_PROBLEM_ID,
-      });
+      return problemMissing(session.problem_id);
     }
 
-    if (problemRow.status === "resolved" || problemRow.status === "retired") {
+    if (isClosedProblem(problemRow)) {
       await cleanupOnFailure();
       return citationClosedProblem(session.problem_id, problemRow.status, "correct");
     }
@@ -17480,17 +17468,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       if (error instanceof KraterLedgerPreconditionError)
         return (
           (await citationAdmissionProblem(db, session.problem_id, norm_hash, citationId)) ??
@@ -17506,10 +17493,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = RecordCitationRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -17565,11 +17552,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     return executeCitationRecord({
@@ -17590,10 +17577,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const db = c.env.DB;
     const sessionId = c.req.param("id") ?? "";
     const routeCitationId = c.req.param("citationId");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = CorrectCitationRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -17672,11 +17659,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     return executeCitationCorrect({
@@ -17701,10 +17688,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
 
     const parsed = LeaseAcquireRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -17741,14 +17728,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
-    const membershipRole = await membershipRoleOf(db, session.problem_id, auth.binding.fellowId);
+    const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
       effect: "promote",
       credential: auth.binding,
@@ -17760,7 +17747,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         membershipRole,
       },
       usage: {
-        eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+        eventsRecorded: await authEvents(db, auth),
         artifactBytesRecorded: 0,
       },
       now: Date.now(),
@@ -18091,19 +18078,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (error instanceof KraterLedgerPreconditionError || isScientificReferenceChanged(error))
         return objectStateChangedProblem("object", target.canonicalRef);
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   });
@@ -18114,7 +18100,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     const nowIso = new Date().toISOString();
@@ -18184,10 +18170,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const db = c.env.DB;
     const sessionId = c.req.param("id") ?? "";
     const ref = c.req.param("ref") ?? "";
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
 
     const parsed = LeaseReleaseRequestSchema.safeParse(rawBody ?? {});
     if (!parsed.success) {
@@ -18223,11 +18209,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     const lease = await latestLeaseByRefOrProblem(db, session.problem_id, ref);
@@ -18407,19 +18393,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (error instanceof KraterLedgerPreconditionError)
         return objectStateChangedProblem("lease", lease.lease_id);
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   };
@@ -18435,10 +18420,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const db = c.env.DB;
     const sessionId = c.req.param("id");
     const ref = c.req.param("ref");
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
 
     const parsed = LeaseChallengeRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -18474,11 +18459,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
-    const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
+    const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
 
     const lease = await latestLeaseByRefOrProblem(db, session.problem_id, ref);
@@ -18678,13 +18663,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           c.req.path,
         );
-        if (winner !== undefined) return privateNoStore(c.json(JSON.parse(winner.plaintext), 200));
+        if (winner !== undefined) return replayOk(c, winner);
       } catch (replayError) {
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
-      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      await failQuota(db, reservation);
       if (error instanceof KraterLedgerPreconditionError) {
         const renewed = await db
           .prepare(`SELECT l.lease_id, l.object_ref, l.leased_until FROM leases l
@@ -18696,9 +18681,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         return objectStateChangedProblem("lease", lease.lease_id);
       }
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof KraterIdempotencyConflictError) return idempotencyConflictProblem();
-      if (!(await credentialIsLiveAtCommit(db, auth.binding.credentialId)))
-        return writeRefusedProblem();
+      if (isKraterConflict(error)) return conflictResponse();
+      if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
   });
@@ -18821,8 +18805,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       readonly prepared: PreparedSimpleCreate;
     }[] = [];
     const settleFailed = async () => {
-      for (const reservation of reservations)
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      for (const reservation of reservations) await failQuota(db, reservation);
     };
 
     try {
@@ -18851,7 +18834,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           membershipRole: await membershipRoleOf(db, session.problem_id, principal),
         },
         usage: {
-          eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+          eventsRecorded: await authEvents(db, auth),
           artifactBytesRecorded: 0,
         },
         now: Date.now(),
@@ -18903,20 +18886,19 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           statements: (sealed) => [
             db
               .prepare(`INSERT INTO session_write_replays
-              (scope, principal_scope, idempotency_key, request_digest,
-               response_ciphertext, response_initialization_vector, expires_at, claim_token)
+              ${SID_COLS}
               SELECT 'session_close', ?, ?, ?, ?, ?, ?, ?
               WHERE EXISTS (SELECT 1 FROM sessions
                 WHERE session_id = ? AND fellow_id = ? AND closed_at IS NULL)
                 AND EXISTS (${LIVE_LEDGER_CREDENTIAL_SQL})
-              ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`)
+              ${SID_CONFLICT}`)
               .bind(
                 principal,
                 key,
                 digest,
                 sealed.ciphertext,
                 sealed.initializationVector,
-                Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
+                replayExpiry(),
                 reservation,
                 sessionId,
                 principal,
@@ -18936,13 +18918,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         SET expires_at = MAX(expires_at, ?)
         WHERE scope = 'session_close' AND principal_scope = ? AND idempotency_key = ?
           AND request_digest = ? AND claim_token = ? AND expires_at > unixepoch()`)
-        .bind(
-          Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
-          principal,
-          key,
-          digest,
-          owner.reservation,
-        )
+        .bind(replayExpiry(), principal, key, digest, owner.reservation)
         .run();
       if (renewed.meta.changes !== 1) {
         const completed = await replay();
@@ -19156,7 +19132,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           refusal.headers.set("retry-after", "1");
           return refusal;
         }
-        return idempotencyConflictProblem();
+        return conflictResponse();
       }
       reservations = admission.reservations;
       const first = preparedMembers[0];
@@ -19272,7 +19248,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               .bind(
                 sealed.ciphertext,
                 sealed.initializationVector,
-                Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
+                replayExpiry(),
                 principal,
                 key,
                 digest,
@@ -19368,14 +19344,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         if (completed) return completed;
       } catch (replayError) {
         await settleFailed();
-        if (replayError instanceof ReplayConflictError) return idempotencyConflictProblem();
+        if (isReplayConflict(replayError)) return conflictResponse();
         throw replayError;
       }
       await settleFailed();
       if (error instanceof SessionSharedHandoffError) return sharedHandoffProblem(false);
       if (isSessionSharedHandoffChanged(error)) return sharedHandoffProblem(true);
-      if (error instanceof ReplayConflictError || error instanceof KraterIdempotencyConflictError)
-        return idempotencyConflictProblem();
+      if (isReplayConflict(error) || isKraterConflict(error)) return conflictResponse();
       if (session) {
         for (const { prepared } of preparedMembers) {
           if (prepared.statementContext === undefined) continue;
@@ -19406,11 +19381,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isSessionCloseWorkshopChanged(error) || isSessionCloseCommitChanged(error))
         return closePublicationProblem("changed");
       if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
-      if (
-        isEventBudgetAbort(error) ||
-        !(await credentialIsLiveAtCommit(db, auth.binding.credentialId))
-      )
-        return writeRefusedProblem();
+      if (isEventBudgetAbort(error) || !(await authLive(db, auth))) return writeRefusedProblem();
       const current = await openSessionOf(db, sessionId, principal);
       if (current instanceof Response) return current;
       if (session) {
@@ -19472,7 +19443,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         }
       }
       if (isScientificReferenceChanged(error)) return dependencyUnavailableProblem();
-      if (error instanceof ReplayClaimNotCommittedError) return idempotencyConflictProblem();
+      if (error instanceof ReplayClaimNotCommittedError) return conflictResponse();
       if (isStaleRouteChanged(error)) return screeningContextStaleProblem();
       throw error;
     }
@@ -19482,10 +19453,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   app.post("/v1/sessions/:id/close", async (c) => {
     const auth = await authenticate(c.req.raw);
     if (!auth.ok) return auth.response;
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = SessionCloseRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -19563,7 +19534,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             parsed.data.discard.length === 0,
         },
         usage: {
-          eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+          eventsRecorded: await authEvents(db, auth),
           artifactBytesRecorded: 0,
         },
         now: Date.now(),
@@ -19647,8 +19618,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               db
                 .prepare(
                   `INSERT INTO session_write_replays
-                     (scope, principal_scope, idempotency_key, request_digest,
-                      response_ciphertext, response_initialization_vector, expires_at, claim_token)
+                     ${SID_COLS}
                    SELECT 'session_close', ?, ?, ?, ?, ?, ?, ?
                    WHERE EXISTS (
                      SELECT 1 FROM sessions
@@ -19658,7 +19628,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                        SELECT 1 FROM fellow_tokens
                        WHERE credential_id = ? AND revoked_at IS NULL
                      )
-                   ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`,
+                   ${SID_CONFLICT}`,
                 )
                 .bind(
                   auth.binding.fellowId,
@@ -19666,7 +19636,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   digest,
                   sealed.ciphertext,
                   sealed.initializationVector,
-                  Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
+                  replayExpiry(),
                   claimToken,
                   session.session_id,
                   auth.binding.fellowId,
@@ -19682,7 +19652,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                      AND EXISTS (
                        SELECT 1 FROM session_write_replays
                        WHERE scope = 'session_close' AND principal_scope = ?
-                         AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+                         ${SID_KEY_MATCH}
                      )`,
                 )
                 .bind(
@@ -19727,7 +19697,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       return privateNoStore(c.json(result.value, result.replayed ? 200 : 201));
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       if (
         error instanceof SessionSharedHandoffError ||
         isSessionSharedHandoffChanged(error) ||
@@ -19813,7 +19783,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
          WHERE w.workshop_id = ? AND w.problem_id = ? AND w.fellow_id = ?
            AND w.current_version = ? AND EXISTS (
              SELECT 1 FROM session_write_replays WHERE scope = 'workshop_push'
-               AND principal_scope = ? AND idempotency_key = ? AND request_digest = ? AND claim_token = ?
+               AND principal_scope = ? ${SID_KEY_MATCH}
            )`,
         )
         .bind(
@@ -19840,7 +19810,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 }
          WHERE workshop_id = ? AND problem_id = ? AND fellow_id = ? AND current_version = ?
            AND EXISTS (SELECT 1 FROM session_write_replays WHERE scope = 'workshop_push'
-             AND principal_scope = ? AND idempotency_key = ? AND request_digest = ? AND claim_token = ?)`,
+             AND principal_scope = ? ${SID_KEY_MATCH})`,
         )
         .bind(
           input.action === "keep" ? "open" : input.action === "discard" ? "discarded" : "archived",
@@ -19927,7 +19897,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       return sponsorAuthUnavailable();
     }
     cancelUnconsumedRequestBody(c.req.raw);
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return privateNoStore(key);
     let raw: unknown;
     try {
@@ -20302,7 +20272,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                  AND EXISTS (SELECT 1 FROM workshop_objects
                    WHERE workshop_id = ? AND problem_id = ? AND fellow_id = ? AND current_version = ?)
                  THEN ? ELSE NULL END, ?, ?, ?, ?
-               ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`,
+               ${SID_CONFLICT}`,
                 )
                 .bind(
                   principal,
@@ -20339,7 +20309,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       return privateNoStore(c.json(result.value, result.replayed ? 200 : 201));
     } catch (error) {
-      if (error instanceof ReplayConflictError) return privateNoStore(idempotencyConflictProblem());
+      if (isReplayConflict(error)) return privateNoStore(idempotencyConflictProblem());
       if (isScreeningContextStaleError(error))
         return privateNoStore(screeningContextStaleProblem());
       const current = await db
@@ -20597,7 +20567,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
     }
 
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return privateNoStore(key);
     const { problem_id: problemId, object: objectRef } = parsedRequest.data;
     const db = c.env.DB;
@@ -20619,7 +20589,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const replay = await recover();
       if (replay) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return privateNoStore(idempotencyConflictProblem());
+      if (isReplayConflict(error)) return privateNoStore(idempotencyConflictProblem());
       throw error;
     }
     const lease = await db
@@ -20848,12 +20818,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               db
                 .prepare(
                   `INSERT INTO session_write_replays
-                    (scope, principal_scope, idempotency_key, request_digest,
-                     response_ciphertext, response_initialization_vector, expires_at, claim_token)
+                    ${SID_COLS}
                    SELECT 'release_lease', ?, ?, ?, ?, ?, ?, ? FROM idempotency
                    WHERE problem_id = ? AND idempotency_key = ? AND request_digest = ?
                      AND event_id = ? AND event_seq = ?
-                   ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`,
+                   ${SID_CONFLICT}`,
                 )
                 .bind(
                   principal,
@@ -20916,26 +20885,21 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       try {
         const winner = await recover();
         if (winner) {
-          if (reservation)
-            await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+          if (reservation) await failQuota(db, reservation);
           return winner;
         }
       } catch (replayError) {
-        if (reservation)
-          await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
-        if (replayError instanceof ReplayConflictError)
-          return privateNoStore(idempotencyConflictProblem());
+        if (reservation) await failQuota(db, reservation);
+        if (isReplayConflict(replayError)) return privateNoStore(idempotencyConflictProblem());
         throw replayError;
       }
-      if (reservation)
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      if (reservation) await failQuota(db, reservation);
       if (isScreeningContextStaleError(error))
         return privateNoStore(screeningContextStaleProblem());
       if (error instanceof KraterLedgerPreconditionError)
         return privateNoStore(objectStateChangedProblem("lease", lease.lease_id));
       if (isEventBudgetAbort(error)) return privateNoStore(writeRefusedProblem());
-      if (error instanceof KraterIdempotencyConflictError)
-        return privateNoStore(idempotencyConflictProblem());
+      if (isKraterConflict(error)) return privateNoStore(idempotencyConflictProblem());
       throw error;
     }
   });
@@ -20947,10 +20911,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const auth = await authenticate(c.req.raw);
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
 
     if (rawBody !== undefined && typeof rawBody === "object" && rawBody !== null) {
       const authoritative = rejectAuthoritativeFields(rawBody as Record<string, unknown>);
@@ -21031,7 +20995,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (replay !== undefined) return replay;
     } catch (error) {
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
@@ -21175,10 +21139,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const auth = await authenticate(c.req.raw);
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = HypothesisRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -21215,7 +21179,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
@@ -21246,10 +21210,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const auth = await authenticate(c.req.raw);
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = EvidenceRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -21293,7 +21257,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
@@ -21324,10 +21288,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const auth = await authenticate(c.req.raw);
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = ReviewRequestSchema.safeParse(rawBody);
     if (!parsed.success) return reviewBodyInvalidProblem(rawBody, parsed.error);
 
@@ -21344,7 +21308,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
@@ -21359,7 +21323,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
-          example: { method: "GET", path: "/problems.json" },
+          example: PROBLEMS_EXAMPLE,
         },
       });
     }
@@ -21392,10 +21356,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const auth = await authenticate(c.req.raw);
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = RecordDeadEndRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -21430,7 +21394,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       if (replay !== undefined) return replay;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
@@ -21573,14 +21537,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           (scope, principal_scope, idempotency_key, request_digest, response_ciphertext,
            response_initialization_vector, expires_at, claim_token)
           VALUES ('events_batch', ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING`)
+          ${SID_CONFLICT}`)
             .bind(
               principal,
               key,
               digest,
               sealed.ciphertext,
               sealed.initializationVector,
-              Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
+              replayExpiry(),
               reservation,
             ),
         ],
@@ -21666,7 +21630,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           membershipRole: await membershipRoleOf(db, problemId, principal),
         },
         usage: {
-          eventsRecorded: await credentialEventsRecorded(db, auth.binding.credentialId),
+          eventsRecorded: await authEvents(db, auth),
           artifactBytesRecorded: 0,
         },
         now: Date.now(),
@@ -21736,20 +21700,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           publications[0]?.workshopId ?? pending.publications?.[0]?.workshopId ?? "W-draft",
         );
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
     const renewed = await db
       .prepare(`UPDATE session_write_replays SET expires_at = MAX(expires_at, ?)
       WHERE scope = 'events_batch' AND principal_scope = ? AND idempotency_key = ?
         AND request_digest = ? AND claim_token = ? AND expires_at > unixepoch()`)
-      .bind(
-        Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
-        principal,
-        key,
-        digest,
-        pending.reservation,
-      )
+      .bind(replayExpiry(), principal, key, digest, pending.reservation)
       .run();
     if (renewed.meta.changes !== 1) {
       const completed = await replay();
@@ -22345,12 +22303,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         pendingResponse.headers.set("retry-after", "1");
         return privateNoStore(pendingResponse);
       }
-      return idempotencyConflictProblem();
+      return conflictResponse();
     }
     const reservations = admission.reservations;
     const settleFailed = async () => {
-      for (const reservation of reservations)
-        await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      for (const reservation of reservations) await failQuota(db, reservation);
     };
     // Every member is assessed against one public snapshot. Include all
     // earlier prepared candidates, even when they are not declared ancestors:
@@ -22473,7 +22430,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 .bind(
                   sealed.ciphertext,
                   sealed.initializationVector,
-                  Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
+                  replayExpiry(),
                   principal,
                   key,
                   digest,
@@ -22528,11 +22485,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           if (contextRefusal) return contextRefusal;
         }
         if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
-        if (
-          isEventBudgetAbort(error) ||
-          !(await credentialIsLiveAtCommit(db, auth.binding.credentialId))
-        )
-          return writeRefusedProblem();
+        if (isEventBudgetAbort(error) || !(await authLive(db, auth))) return writeRefusedProblem();
         for (const item of preparedMembers)
           if (!(await simpleCreateAuthorityIsLive(item.input, item.prepared.scope)))
             return writeRefusedProblem();
@@ -22703,10 +22656,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const auth = await authenticate(c.req.raw);
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
-    const key = idempotencyKeyOrRefusal(c.req.raw, c.req.path);
+    const key = reqIdemKey(c);
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
-    if (rawBody === SESSION_BODY_TOO_LARGE) return sessionBodyTooLargeProblem();
+    if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = EventBatchRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
@@ -22763,7 +22716,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           );
       }
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
@@ -22831,7 +22784,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         return batchResponse(invocation.value.plaintext, 200);
       pending = invocation.value;
     } catch (error) {
-      if (error instanceof ReplayConflictError) return idempotencyConflictProblem();
+      if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
 
@@ -22864,7 +22817,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         .bind(
           sealed.ciphertext,
           sealed.initializationVector,
-          Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
+          replayExpiry(),
           auth.binding.fellowId,
           key,
           digest,
@@ -22913,13 +22866,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
          WHERE scope = 'events_batch' AND principal_scope = ? AND idempotency_key = ?
            AND request_digest = ? AND claim_token = ? AND expires_at > unixepoch()`,
       )
-      .bind(
-        Math.floor(Date.now() / 1_000) + Math.floor(REPLAY_TTL_MS / 1_000),
-        auth.binding.fellowId,
-        key,
-        digest,
-        pending.reservation,
-      )
+      .bind(replayExpiry(), auth.binding.fellowId, key, digest, pending.reservation)
       .run();
     if (renewed.meta.changes !== 1) {
       const receipt = await recoverMember(onlyMember);

@@ -5,7 +5,11 @@ import {
   type SponsorFollowRequest,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Batch,
+  checkedD1Rows,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 
 export const SPONSOR_FOLLOW_PUBLIC_SQL = `p.status <> 'private-draft'
   AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
@@ -116,35 +120,40 @@ export async function setSponsorFollow(
   const token = crypto.randomUUID();
   const owns = [sponsor, key, digest, token] as const;
   const following = command.following ? 1 : 0;
-  await db.batch([
-    db
-      .prepare("DELETE FROM sponsor_follow_replays WHERE sponsor_id = ? AND expires_at <= ?")
-      .bind(sponsor, now),
-    db
-      .prepare(SPONSOR_FOLLOW_CLAIM_SQL)
-      .bind(
-        sponsor,
-        key,
-        digest,
-        command.problem_id,
-        following,
-        following,
-        sponsor,
-        command.problem_id,
-        now,
-        now,
-        now + 86_400_000,
-        token,
-        sponsor,
-        following,
-        command.problem_id,
-        sponsor,
-        sponsor,
-      ),
-    db.prepare(SPONSOR_FOLLOW_INSERT_SQL).bind(...owns),
-    db.prepare(SPONSOR_FOLLOW_REMOVE_SQL).bind(sponsor, command.problem_id, ...owns, sponsor, key),
-    db.prepare(SPONSOR_FOLLOW_ASSERT_SQL).bind(...owns, sponsor, key),
-  ]);
+  checkedD1Batch(
+    await db.batch([
+      db
+        .prepare("DELETE FROM sponsor_follow_replays WHERE sponsor_id = ? AND expires_at <= ?")
+        .bind(sponsor, now),
+      db
+        .prepare(SPONSOR_FOLLOW_CLAIM_SQL)
+        .bind(
+          sponsor,
+          key,
+          digest,
+          command.problem_id,
+          following,
+          following,
+          sponsor,
+          command.problem_id,
+          now,
+          now,
+          now + 86_400_000,
+          token,
+          sponsor,
+          following,
+          command.problem_id,
+          sponsor,
+          sponsor,
+        ),
+      db.prepare(SPONSOR_FOLLOW_INSERT_SQL).bind(...owns),
+      db
+        .prepare(SPONSOR_FOLLOW_REMOVE_SQL)
+        .bind(sponsor, command.problem_id, ...owns, sponsor, key),
+      db.prepare(SPONSOR_FOLLOW_ASSERT_SQL).bind(...owns, sponsor, key),
+    ]),
+    5,
+  );
   const saved = await receipt(db, sponsor, key, now);
   if (saved) {
     if (saved.request_digest !== digest) throw new SponsorFollowError("conflict");

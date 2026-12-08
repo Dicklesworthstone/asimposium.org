@@ -20,7 +20,7 @@ import {
   ScreeningCoarseCategorySchema,
   type ScreeningPublicationContextInput,
 } from "@asimposium/contracts";
-import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
+import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import { contentControlJournalStatements } from "../krater/retention.ts";
@@ -40,6 +40,14 @@ export const COMMUNITY_HIDE_THRESHOLD = 3;
 /** All report entry points spend one accountable sponsor's rolling-day budget. */
 export const REPORTS_PER_SPONSOR_PER_DAY = 30;
 const REPORT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export async function runModerationBatch<T = unknown>(
+  db: D1Database,
+  statements: D1PreparedStatement[],
+  message?: string,
+): Promise<readonly D1Result<T>[]> {
+  return checkedD1Batch(await db.batch<T>(statements), statements.length, message);
+}
 
 export class ReportRateLimitedError extends Error {
   constructor() {
@@ -299,6 +307,32 @@ export async function screeningCaseFor(
  * exact bytes: a retry of the same held write is the same case, never a
  * second queue entry.
  */
+const SPONSOR_CASE_COLS =
+  "case_id, problem_id, sponsor_id, route, input_digest, context_digest, candidate_json, coarse_category, outcome, decision_path, provider_status, model_version, policy_version, configuration_digest, state, created_at";
+const FELLOW_CASE_COLS =
+  "case_id, problem_id, fellow_id, sponsor_id, route, input_digest, context_digest, candidate_json, coarse_category, outcome, decision_path, provider_status, model_version, policy_version, configuration_digest, state, created_at";
+
+function candidateCaseLog(
+  db: D1Database,
+  table: "sponsor_screening_cases" | "screening_cases",
+  caseId: string,
+  action: "quarantined" | "rejected",
+  input: Pick<ScreeningCaseInput, "logCategory" | "coarseCategory" | "problemId">,
+  createdAt: string,
+): D1PreparedStatement {
+  return moderationLogStatement(
+    db,
+    {
+      action,
+      category: input.logCategory ?? input.coarseCategory,
+      subject: "candidate",
+      problemId: input.problemId,
+      createdAt,
+    },
+    { sql: `EXISTS (SELECT 1 FROM ${table} WHERE case_id = ?)`, bindings: [caseId] },
+  );
+}
+
 export async function openScreeningCase(
   db: D1Database,
   input: ScreeningCaseInput,
@@ -319,13 +353,11 @@ export async function openScreeningCase(
   if (sponsorActorId !== null) {
     if (sponsorActorId !== input.sponsorId)
       throw new Error("sponsor screening case actor does not match sponsorId");
-    const [inserted] = await db.batch<{ case_id: string }>([
+    const [inserted] = await runModerationBatch<{ case_id: string }>(db, [
       db
         .prepare(
           `INSERT INTO sponsor_screening_cases
-             (case_id, problem_id, sponsor_id, route, input_digest, context_digest,
-              candidate_json, coarse_category, outcome, decision_path, provider_status,
-              model_version, policy_version, configuration_digest, state, created_at, contextual_input_json)
+             (${SPONSOR_CASE_COLS}, contextual_input_json)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
            ON CONFLICT (sponsor_id, problem_id, input_digest) DO NOTHING
            RETURNING case_id`,
@@ -348,33 +380,18 @@ export async function openScreeningCase(
           createdAt,
           contextualJson,
         ),
-      moderationLogStatement(
-        db,
-        {
-          action: "quarantined",
-          category: input.logCategory ?? input.coarseCategory,
-          subject: "candidate",
-          problemId: input.problemId,
-          createdAt,
-        },
-        {
-          sql: "EXISTS (SELECT 1 FROM sponsor_screening_cases WHERE case_id = ?)",
-          bindings: [caseId],
-        },
-      ),
+      candidateCaseLog(db, "sponsor_screening_cases", caseId, "quarantined", input, createdAt),
     ]);
     if ((inserted?.results.length ?? 0) > 0) return { caseId, state: "pending" };
     const existing = await screeningCaseFor(db, input.fellowId, input.problemId, input.inputDigest);
     if (existing === undefined) throw new Error("sponsor screening case vanished after a conflict");
     return { caseId: existing.case_id, state: existing.state };
   }
-  const [inserted] = await db.batch<{ case_id: string }>([
+  const [inserted] = await runModerationBatch<{ case_id: string }>(db, [
     db
       .prepare(
         `INSERT INTO screening_cases
-           (case_id, problem_id, fellow_id, sponsor_id, route, input_digest, context_digest,
-            candidate_json, coarse_category, outcome, decision_path, provider_status,
-            model_version, policy_version, configuration_digest, state, created_at, contextual_input_json)
+           (${FELLOW_CASE_COLS}, contextual_input_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
          ON CONFLICT (fellow_id, problem_id, input_digest) DO NOTHING
          RETURNING case_id`,
@@ -398,17 +415,7 @@ export async function openScreeningCase(
         createdAt,
         contextualJson,
       ),
-    moderationLogStatement(
-      db,
-      {
-        action: "quarantined",
-        category: input.logCategory ?? input.coarseCategory,
-        subject: "candidate",
-        problemId: input.problemId,
-        createdAt,
-      },
-      { sql: "EXISTS (SELECT 1 FROM screening_cases WHERE case_id = ?)", bindings: [caseId] },
-    ),
+    candidateCaseLog(db, "screening_cases", caseId, "quarantined", input, createdAt),
   ]);
   if ((inserted?.results.length ?? 0) > 0) return { caseId, state: "pending" };
   const existing = await screeningCaseFor(db, input.fellowId, input.problemId, input.inputDigest);
@@ -474,13 +481,11 @@ export async function recordRejectedScreeningCase(
   if (sponsorActorId !== null) {
     if (sponsorActorId !== input.sponsorId)
       throw new Error("sponsor screening case actor does not match sponsorId");
-    const [inserted] = await db.batch<{ case_id: string }>([
+    const [inserted] = await runModerationBatch<{ case_id: string }>(db, [
       db
         .prepare(
           `INSERT INTO sponsor_screening_cases
-             (case_id, problem_id, sponsor_id, route, input_digest, context_digest,
-              candidate_json, coarse_category, outcome, decision_path, provider_status,
-              model_version, policy_version, configuration_digest, state, created_at,
+             (${SPONSOR_CASE_COLS},
               decided_at, decided_by, decision_reason, contextual_input_json)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'rejected', ?, ?, ?, ?, ?)
            ON CONFLICT (sponsor_id, problem_id, input_digest) DO NOTHING
@@ -507,20 +512,7 @@ export async function recordRejectedScreeningCase(
           AUTOMATED_REJECTION_REASON,
           contextualJson,
         ),
-      moderationLogStatement(
-        db,
-        {
-          action: "rejected",
-          category: input.logCategory ?? input.coarseCategory,
-          subject: "candidate",
-          problemId: input.problemId,
-          createdAt,
-        },
-        {
-          sql: "EXISTS (SELECT 1 FROM sponsor_screening_cases WHERE case_id = ?)",
-          bindings: [caseId],
-        },
-      ),
+      candidateCaseLog(db, "sponsor_screening_cases", caseId, "rejected", input, createdAt),
       ...extraBatchStatements,
     ]);
     if ((inserted?.results.length ?? 0) > 0) {
@@ -548,13 +540,11 @@ export async function recordRejectedScreeningCase(
       coarseCategory: existing.coarse_category,
     };
   }
-  const [inserted] = await db.batch<{ case_id: string }>([
+  const [inserted] = await runModerationBatch<{ case_id: string }>(db, [
     db
       .prepare(
         `INSERT INTO screening_cases
-           (case_id, problem_id, fellow_id, sponsor_id, route, input_digest, context_digest,
-            candidate_json, coarse_category, outcome, decision_path, provider_status,
-            model_version, policy_version, configuration_digest, state, created_at,
+           (${FELLOW_CASE_COLS},
             decided_at, decided_by, decision_reason, contextual_input_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'rejected', ?, ?, ?, ?, ?)
          ON CONFLICT (fellow_id, problem_id, input_digest) DO NOTHING
@@ -582,17 +572,7 @@ export async function recordRejectedScreeningCase(
         AUTOMATED_REJECTION_REASON,
         contextualJson,
       ),
-    moderationLogStatement(
-      db,
-      {
-        action: "rejected",
-        category: input.logCategory ?? input.coarseCategory,
-        subject: "candidate",
-        problemId: input.problemId,
-        createdAt,
-      },
-      { sql: "EXISTS (SELECT 1 FROM screening_cases WHERE case_id = ?)", bindings: [caseId] },
-    ),
+    candidateCaseLog(db, "screening_cases", caseId, "rejected", input, createdAt),
     ...extraBatchStatements,
   ]);
   if ((inserted?.results.length ?? 0) > 0) {
@@ -825,7 +805,7 @@ export async function decideScreeningCase(
         ]),
     ...operatorReceiptStatements(db, command, auditEventId, decidedAt),
   ];
-  const [update] = checkedD1Batch(await db.batch(statements), statements.length);
+  const [update] = await runModerationBatch(db, statements);
   if ((update?.meta.changes ?? 0) !== 1) return { ok: false, reason: "not-pending" };
   return { ok: true, auditEventId, decidedAt };
 }
@@ -1030,7 +1010,7 @@ export async function applyOperatorControl(
     ),
     ...operatorReceiptStatements(db, command, auditEventId, appliedAt),
   ];
-  const [control] = checkedD1Batch(await db.batch(statements), statements.length);
+  const [control] = await runModerationBatch(db, statements);
   if ((control?.meta.changes ?? 0) !== 1) return { ok: false, reason: "unchanged" };
   return { ok: true, auditEventId, appliedAt };
 }
@@ -1106,7 +1086,7 @@ export async function fileReport(db: D1Database, input: ReportInput): Promise<Fi
     input.problemId,
     input.targetRef,
   ];
-  const [inserted] = await db.batch<{ report_id: string }>([
+  const [inserted] = await runModerationBatch<{ report_id: string }>(db, [
     db
       .prepare(
         `INSERT INTO reports
@@ -1456,7 +1436,7 @@ export async function resolveReport(
     );
   }
   statements.push(...operatorReceiptStatements(db, command, auditEventId, resolvedAt));
-  const [update] = checkedD1Batch(await db.batch(statements), statements.length);
+  const [update] = await runModerationBatch(db, statements);
   if ((update?.meta.changes ?? 0) !== 1) return { ok: false, reason: "not-pending" };
   return { ok: true, auditEventId, resolvedAt };
 }
