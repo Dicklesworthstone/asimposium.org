@@ -37,8 +37,11 @@ const pages = [
     "app/p/[slug]/claims/[claim]/page.tsx",
     "result.origin",
     `previous === undefined
-            ? publicViewWatchTargets(result.watch)
-            : publicViewWatchTargets(result.watch, previous.state === "ok" ? previous.watch : undefined)`,
+                ? publicViewWatchTargets(result.watch)
+                : publicViewWatchTargets(
+                    result.watch,
+                    previous.state === "ok" ? previous.watch : undefined,
+                  )`,
   ],
   ["app/now/page.tsx", "nowData.origin", "publicViewWatchTargets(nowData.watch)"],
   [
