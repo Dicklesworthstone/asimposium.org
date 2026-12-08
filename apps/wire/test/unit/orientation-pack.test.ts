@@ -52,7 +52,7 @@ async function fixture(boundaries?: ProblemStatementBoundaries) {
   const sql = new Database(":memory:");
   sql.exec(`
     CREATE TABLE problems (
-      id TEXT PRIMARY KEY, public_seq INTEGER, status TEXT, unlisted INTEGER,
+      id TEXT PRIMARY KEY, public_seq INTEGER, status TEXT, unlisted INTEGER, last_material_event_id TEXT,
       title TEXT DEFAULT 'UNCOMMITTED-TITLE-CANARY',
       current_statement_version INTEGER DEFAULT 1, areas TEXT DEFAULT '[]',
       created_at TEXT DEFAULT '2026-09-24T00:00:00.000Z',
@@ -651,6 +651,33 @@ describe("cursor-aware orientation context", () => {
       expect(response.status).toBe(404);
       expect(await response.text()).not.toContain("UNCOMMITTED-");
       expect(f.queries.some((query) => query.includes("FROM events"))).toBe(false);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("arrival recovers earlier scientific work after a long process tail without changing catch-up", async () => {
+    const f = await fixture();
+    try {
+      for (let i = 0; i < 7; i++) await f.append("claim.created", "claim");
+      f.sql.exec("UPDATE problems SET last_material_event_id = 'E-8'");
+      for (let i = 0; i < 205; i++) await f.append("session.heartbeat", "session");
+      const arrival = await readOrientationPack(f.db, "P-DEMO", f.cursor);
+      expect(sequences(arrival)).toEqual([4, 5, 6, 7, 8]);
+      expect(arrival.actions.some((action) => action.url.includes("through=8"))).toBe(true);
+      expect(sequences(await readOrientationPack(f.db, "P-DEMO", f.cursor, 8))).toEqual([]);
+
+      // Current controls also apply to the older window and its location hint.
+      f.sql.exec("INSERT INTO content_controls VALUES ('P-DEMO','#7','hidden',1)");
+      expect(sequences(await readOrientationPack(f.db, "P-DEMO", f.cursor))).toEqual([
+        3, 4, 5, 6, 8,
+      ]);
+      f.sql.exec("INSERT INTO content_controls VALUES ('P-DEMO','#7','visible',2)");
+      expect(sequences(await readOrientationPack(f.db, "P-DEMO", f.cursor))).toEqual([
+        4, 5, 6, 7, 8,
+      ]);
+      f.sql.exec("INSERT INTO content_controls VALUES ('P-DEMO','#8','hidden',1)");
+      expect(sequences(await readOrientationPack(f.db, "P-DEMO", f.cursor))).toEqual([]);
     } finally {
       f.sql.close();
     }
