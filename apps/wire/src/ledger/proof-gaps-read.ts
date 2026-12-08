@@ -12,6 +12,10 @@ import { DEPENDENCY_CLOSURE_SQL } from "./claim-dependency-closure.ts";
 
 const PAGE_SIZE = 8;
 const MAX_CONTENT_BYTES = 16384;
+// Generic leases use the gap's object identity. They coordinate work without
+// changing its scientific history; every other unknown event remains visible
+// to the canonical decoder as an unavailable lifecycle.
+const COORDINATION_TYPES_SQL = "'lease.acquired', 'lease.released', 'lease.challenged'";
 export class ProofGapReadError extends Error {
   readonly code: "query" | "not-found" | "unavailable";
   constructor(code: "query" | "not-found" | "unavailable") {
@@ -125,7 +129,8 @@ export function proofGapsSql(unowned: boolean, claimScoped = false): string {
   SELECT g.object_id AS gap_id, g.object_version AS filed_version,
     h.object_version AS last_version, h.type AS last_type,
     (SELECT COUNT(*) FROM (SELECT 1 FROM events n WHERE n.problem_id = g.problem_id
-      AND n.object_kind = 'gap' AND n.object_id = g.object_id AND n.seq <= cut.cursor LIMIT 3)) AS event_count,
+      AND n.object_kind = 'gap' AND n.object_id = g.object_id AND n.seq <= cut.cursor
+      AND n.type NOT IN (${COORDINATION_TYPES_SQL}) LIMIT 3)) AS event_count,
     ${eventJson("g")} AS filing_json, ${eventJson("h")} AS last_json,
     CASE WHEN g.admission_ordinal <= ${PAGE_SIZE}
       AND c.redacted_at IS NULL AND length(CAST(c.payload_json AS BLOB)) <= ${MAX_CONTENT_BYTES}
@@ -150,6 +155,7 @@ export function proofGapsSql(unowned: boolean, claimScoped = false): string {
   FROM admitted g JOIN cut ON cut.id = g.problem_id
   JOIN events h ON h.id = (SELECT n.id FROM events n WHERE n.problem_id = g.problem_id
     AND n.object_kind = 'gap' AND n.object_id = g.object_id AND n.seq <= cut.cursor
+    AND n.type NOT IN (${COORDINATION_TYPES_SQL})
     ORDER BY n.seq DESC LIMIT 1)
   LEFT JOIN event_content c ON c.event_id = g.id AND c.payload_sha256 = g.payload_sha256
   LEFT JOIN event_content hc ON hc.event_id = h.id AND hc.payload_sha256 = h.payload_sha256

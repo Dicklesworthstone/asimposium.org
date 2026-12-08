@@ -157,6 +157,36 @@ test("historical reads keep the open gap before its recorded settlement", async 
     f.close();
   }
 });
+for (const leaseType of ["lease.acquired", "lease.released", "lease.challenged"]) {
+  test(`${leaseType} preserves the exact open and settled scientific gap history`, async () => {
+    const f = fixture();
+    try {
+      const filing = await f.add(2);
+      await f.add(3, leaseType, "G-2", { lease_id: "L-1", object_ref: "G-2" });
+      const open = (await f.read({ through: 3 })).face;
+      assert.equal(open.gaps[0]?.status, "open");
+      assert.equal(open.gaps[0]?.last_event.event_id, filing);
+      assert.deepEqual(open.omitted, []);
+      const settlement = await f.add(4, "gap.closed-by", "G-2", {
+        gap_id: "G-2",
+        outcome: "closed-by",
+        closed_by: "C-8@2",
+      });
+      await f.add(5, leaseType, "G-2", { lease_id: "L-2", object_ref: "G-2" });
+      const closed = (await f.read()).face;
+      assert.equal(closed.gaps[0]?.status, "closed-by");
+      assert.equal(closed.gaps[0]?.closed_by, "C-8@2");
+      assert.equal(closed.gaps[0]?.last_event.event_id, settlement);
+      assert.deepEqual(closed.omitted, []);
+      await f.add(6, "gap.partial", "G-2", { gap_id: "G-2" });
+      const unknown = (await f.read()).face;
+      assert.equal(unknown.gaps[0]?.status, "unavailable");
+      assert.ok(unknown.omitted.includes("history_unavailable"));
+    } finally {
+      f.close();
+    }
+  });
+}
 test("settlement notices belong to their exact event and remain separate from filing notices", async () => {
   const f = fixture();
   const receipt = JSON.parse(
