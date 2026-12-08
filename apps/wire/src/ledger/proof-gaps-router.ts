@@ -3,7 +3,7 @@ import { PROOF_GAPS_SCHEMA_ID, ProofGapsQuerySchema } from "@asimposium/contract
 import { renderProjection } from "@asimposium/render";
 import { Hono } from "hono";
 import type { Env } from "../env";
-import { validatedProblem } from "../http/envelope";
+import { HINT_RETRY_UNCHANGED_CURSOR, validatedProblem } from "../http/envelope";
 import { proofGapResponse, proofGapsProjection } from "./proof-gaps-face";
 import { ProofGapReadError } from "./proof-gaps-read";
 import { loadProofGaps } from "./proof-gaps-service";
@@ -45,7 +45,7 @@ function refusal(kind: ProofGapReadError["code"], method: string): Response {
             code: "INTERNAL_ERROR",
             title: "Proof-gap history is unavailable",
             detail: "The bounded history could not be established. This is not an empty gap list.",
-            fixHint: "Retry the unchanged request without advancing your saved cursor.",
+            fixHint: HINT_RETRY_UNCHANGED_CURSOR,
             headers: { "cache-control": "private, no-store", "retry-after": "5" },
           },
   );

@@ -15,7 +15,11 @@ import { wrongPrincipalProblem } from "../auth/refusal.ts";
 import { buildHelloResponse, completeHelloInboxFeedback } from "../enrollment/router.ts";
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
-import { validatedProblem as problem } from "../http/envelope.ts";
+import {
+  DETAIL_NO_PUBLIC_PROBLEM,
+  HINT_BEARER_AUTH,
+  validatedProblem as problem,
+} from "../http/envelope.ts";
 import { InboxReadAuthorityError } from "../inbox/store.ts";
 import { readRosterRoleSuggestion } from "../problems/roster.ts";
 import { admitFellowRead, fellowReadBudgetHeaders } from "../sessions/read-quota.ts";
@@ -59,8 +63,7 @@ export function createMegaCommandsRouter(
         code: "FELLOW_TOKEN_INVALID",
         title: "Fellow bearer token is not accepted",
         detail: "No bearer token was provided in Authorization.",
-        fixHint:
-          "Obtain a token through an explicitly approved enrollment flow and send it in Authorization.",
+        fixHint: HINT_BEARER_AUTH,
       });
     }
     const binding = await options.service.credentialBinding(token);
@@ -70,8 +73,7 @@ export function createMegaCommandsRouter(
         code: "FELLOW_TOKEN_INVALID",
         title: "Fellow bearer token is not accepted",
         detail: "The bearer token was not accepted.",
-        fixHint:
-          "Obtain a token through an explicitly approved enrollment flow and send it in Authorization.",
+        fixHint: HINT_BEARER_AUTH,
       });
     }
     return binding;
@@ -234,7 +236,7 @@ export function createMegaCommandsRouter(
         status: 404,
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
-        detail: "No public problem is available at this identifier.",
+        detail: DETAIL_NO_PUBLIC_PROBLEM,
         fixHint: "Specify a valid problem identifier like P-4DSP.",
         rule: "A5",
         extensions: {
@@ -261,7 +263,7 @@ export function createMegaCommandsRouter(
           status: 404,
           code: "PROBLEM_NOT_FOUND",
           title: "Problem not found",
-          detail: "No public problem is available at this identifier.",
+          detail: DETAIL_NO_PUBLIC_PROBLEM,
           fixHint: "Choose an existing problem from /problems.json.",
           rule: "A5",
           extensions: {

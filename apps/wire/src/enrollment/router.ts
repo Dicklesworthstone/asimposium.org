@@ -95,7 +95,7 @@ import { wrongPrincipalProblem } from "../auth/refusal.ts";
 import { readActiveDirectivePage } from "../directives/active-page.ts";
 import { enqueueSponsorNotificationIfConfigured } from "../email/transactional-email.ts";
 import type { Env } from "../env.ts";
-import { validatedProblem } from "../http/envelope.ts";
+import { HINT_BEARER_AUTH, validatedProblem } from "../http/envelope.ts";
 import { ifNoneMatchMatches, selectMediaFace } from "../http/representation.ts";
 import {
   confirmInboxReadAuthority,
@@ -2438,7 +2438,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
           "FELLOW_TOKEN_INVALID",
           "Fellow bearer token is not accepted",
           "The bearer token was not accepted.",
-          "Obtain a token through an explicitly approved enrollment flow and send it in Authorization.",
+          HINT_BEARER_AUTH,
         );
       }
       const env = (c.env ?? {}) as Partial<Env>;
@@ -2504,7 +2504,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
           "FELLOW_TOKEN_INVALID",
           "Fellow bearer token is not accepted",
           "The bearer token was not accepted.",
-          "Obtain a token through an explicitly approved enrollment flow and send it in Authorization.",
+          HINT_BEARER_AUTH,
         );
       }
       const bodyResult = await readBoundedRequestBody(c.req.raw, MAX_ENROLLMENT_REQUEST_BODY_BYTES);

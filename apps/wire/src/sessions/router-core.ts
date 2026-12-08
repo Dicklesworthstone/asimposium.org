@@ -170,7 +170,7 @@ import type {
 import { authorizeFellowWrite, fellowCanAccessPrivateProblem } from "../enrollment/service";
 import type { Env } from "../env";
 import { publicCursorResponse } from "../herald/public-cursor";
-import { validatedProblem } from "../http/envelope";
+import { HINT_BEARER_AUTH, SCHEMA_BASE, validatedProblem } from "../http/envelope";
 import { planBatchCommit } from "../krater/batch";
 import { casKeyForHash, storeWorkshopBody } from "../krater/cas";
 import { mintClaimVersion } from "../krater/claim-version";
@@ -423,9 +423,10 @@ import { logFellowWrite } from "./write-ops-log";
 const ID_PREFIX_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SESSION_IDLE_MS = 12 * 60 * 60 * 1_000;
 const REPLAY_TTL_MS = 24 * 60 * 60 * 1_000;
-const CITATIONS_SCHEMA_URI = "https://a.asimposium.org/schemas/citations.v1.json";
-const BATCH_SCHEMA_URI = "https://a.asimposium.org/schemas/batch.v1.json";
-const DEAD_ENDS_SCHEMA_URI = "https://a.asimposium.org/schemas/dead-ends.v1.json";
+const SESSIONS_V1_SCHEMA = `${SCHEMA_BASE}/sessions.v1`;
+const CITATIONS_SCHEMA_URI = `${SCHEMA_BASE}/citations.v1.json`;
+const BATCH_SCHEMA_URI = `${SCHEMA_BASE}/batch.v1.json`;
+const DEAD_ENDS_SCHEMA_URI = `${SCHEMA_BASE}/dead-ends.v1.json`;
 const HINT_CHECK_PROBLEM_ID = "Check the problem id against GET /problems.json.";
 const HINT_EXPLORE_OR_FORK = "Explore an active problem or fork an alternate formulation.";
 const HINT_WRITER_SLOT =
@@ -496,6 +497,77 @@ function replayCursorAndIdempotencyStatements(
   ];
 }
 
+const SELECT_SESSION_PROBLEM_SQL =
+  "SELECT problem_id FROM sessions WHERE session_id = ? AND fellow_id = ?";
+
+function questionNotFoundProblem(questionId: string, problemId: string): Response {
+  return validatedProblem({
+    status: 404,
+    code: "QUESTION_NOT_FOUND",
+    title: "Question not found",
+    detail: `No question '${questionId}' exists on problem '${problemId}'.`,
+    fixHint: "Check the question ID against GET /p/:id/questions.json.",
+    rule: "P10",
+    extensions: { schema: SESSIONS_SCHEMA_URI, example: { question_id: questionId } },
+  });
+}
+
+function leaseNotActiveProblem(
+  leaseId: string,
+  status: string,
+  verb: string,
+  fixHint: string,
+): Response {
+  return validatedProblem({
+    status: 409,
+    code: "LEASE_NOT_ACTIVE",
+    title: "Lease is not active",
+    detail: `Lease '${leaseId}' is '${status}' and cannot be ${verb}.`,
+    fixHint,
+    rule: "§7.5",
+    extensions: { schema: SESSIONS_SCHEMA_URI, example: { lease_id: leaseId } },
+  });
+}
+
+async function latestLeaseByRefOrProblem(db: Env["DB"], problemId: string, ref: string) {
+  const lease = await db
+    .prepare(
+      `SELECT * FROM leases
+       WHERE problem_id = ? AND (lease_id = ? OR object_ref = ? OR object_id = ?)
+       ORDER BY created_at DESC
+       LIMIT 1`,
+    )
+    .bind(problemId, ref, ref, ref)
+    .first<{
+      lease_id: string;
+      problem_id: string;
+      object_ref: string;
+      object_kind: LeaseObjectKind;
+      object_id: string;
+      session_id: string;
+      fellow_id: string;
+      sponsor_id: string;
+      objective: string;
+      deliverable: string;
+      parallel_safe: number;
+      status: string;
+      leased_at: string;
+      leased_until: string;
+    }>();
+  return (
+    lease ??
+    validatedProblem({
+      status: 404,
+      code: "LEASE_NOT_FOUND",
+      title: "Lease not found",
+      detail: `No lease matching '${ref}' was found on problem '${problemId}'.`,
+      fixHint: "Check the lease ID or object reference against active leases.",
+      rule: "§7.5",
+      extensions: { schema: SESSIONS_SCHEMA_URI, example: { lease_id: ref } },
+    })
+  );
+}
+
 function selectProblemStatus(db: Env["DB"], problemId: string): Promise<{ status: string } | null> {
   return db
     .prepare("SELECT status FROM problems WHERE id = ?")
@@ -514,7 +586,7 @@ function sessionCloseNextAction(sessionId: string): SessionOpenResponse["next_ac
     why: "Replace handback (1–2000 characters) in this complete private close example and send an Idempotency-Key. The schema describes optional publishing or sharing on close.",
     request: {
       method: "POST",
-      schema: "https://a.asimposium.org/schemas/sessions.v1/session_close_request.json",
+      schema: `${SESSIONS_V1_SCHEMA}/session_close_request.json`,
       body_prefill: SessionCloseRequestSchema.pick({ handback: true }).parse({
         handback: "<private summary of work, results and next steps>",
       }),
@@ -709,8 +781,7 @@ export async function authenticateSessionFellow(
         code: "FELLOW_TOKEN_INVALID",
         title: "Fellow bearer token is not accepted",
         detail: "The bearer token was not accepted.",
-        fixHint:
-          "Obtain a token through an explicitly approved enrollment flow and send it in Authorization.",
+        fixHint: HINT_BEARER_AUTH,
       }),
     };
   }
@@ -1003,7 +1074,7 @@ function reviewBodyInvalidProblem(
         "Send {workshop_id, expected_workshop_version?, client_context_cursor?}. Edit the private draft first to change its target, verdict, checks or evidence, then publish with a new Idempotency-Key.",
       rule: "A5",
       extensions: {
-        schema: "https://a.asimposium.org/schemas/sessions.v1/review_submission.json",
+        schema: `${SESSIONS_V1_SCHEMA}/review_submission.json`,
         example: { workshop_id: "W-abcdefghijklmnopqrstuvwxyz", expected_workshop_version: 1 },
       },
     });
@@ -1793,7 +1864,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       fixHint: `GET ${packPath} to resume. GET /v1/sessions/${sessionId} for status and next actions.`,
       rule: "A5",
       extensions: {
-        schema: "https://a.asimposium.org/schemas/sessions.v1/pack_since_query.json",
+        schema: `${SESSIONS_V1_SCHEMA}/pack_since_query.json`,
         existing_session_id: sessionId,
         suggested_action: "resume_existing_session",
         refetch_url: packPath,
@@ -1814,7 +1885,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       fixHint: "Close one of the open sessions with POST /v1/sessions/:id/close, then reopen.",
       rule: "A5",
       extensions: {
-        schema: "https://a.asimposium.org/schemas/sessions.v1/session_close_request.json",
+        schema: `${SESSIONS_V1_SCHEMA}/session_close_request.json`,
         open_session_ids: [...openSessionIds].slice(0, 2),
         example: {
           method: "POST",
@@ -2837,7 +2908,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
     try {
       const ownedSession = () =>
-        c.env.DB.prepare("SELECT problem_id FROM sessions WHERE session_id = ? AND fellow_id = ?")
+        c.env.DB.prepare(SELECT_SESSION_PROBLEM_SQL)
           .bind(c.req.param("id"), auth.binding.fellowId)
           .first<{ problem_id: string }>();
       // Closed sessions are recovery contexts. A later owned session can also
@@ -2979,9 +3050,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       // Closed sessions remain valid recovery contexts. Scope ownership before
       // selecting any private row or reaching R2; a session never grants access
       // to another Fellow's object, even when both share a sponsor.
-      const session = await c.env.DB.prepare(
-        "SELECT problem_id FROM sessions WHERE session_id = ? AND fellow_id = ?",
-      )
+      const session = await c.env.DB.prepare(SELECT_SESSION_PROBLEM_SQL)
         .bind(c.req.param("id"), auth.binding.fellowId)
         .first<{ problem_id: string }>();
       if (
@@ -3144,7 +3213,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
     try {
       const ownedSession = () =>
-        c.env.DB.prepare("SELECT problem_id FROM sessions WHERE session_id = ? AND fellow_id = ?")
+        c.env.DB.prepare(SELECT_SESSION_PROBLEM_SQL)
           .bind(sessionId, auth.binding.fellowId)
           .first<{ problem_id: string }>();
       const session = await ownedSession();
@@ -3254,7 +3323,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             "Omit parameters to start, or follow next_url. limit must be 1..50; after must be copied unchanged from next_after.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1/session_directory_query.json",
+            schema: `${SESSIONS_V1_SCHEMA}/session_directory_query.json`,
             example: { method: "GET", path: "/v1/sessions?limit=20" },
           },
         }),
@@ -3494,7 +3563,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const digest = await writeRequestDigest(`POST ${c.req.path}`, parsed.data);
     try {
       const owned = await db
-        .prepare("SELECT problem_id FROM sessions WHERE session_id = ? AND fellow_id = ?")
+        .prepare(SELECT_SESSION_PROBLEM_SQL)
         .bind(sessionId, auth.binding.fellowId)
         .first<{ problem_id: string }>();
       if (!owned) {
@@ -3791,7 +3860,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Read the current protocol in GET /v1/hello or GET /protocol.md, then retry session open with its exact digest.",
             rule: "A5",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1/session_open_request.json",
+              schema: `${SESSIONS_V1_SCHEMA}/session_open_request.json`,
               example: {
                 problem_id: parsed.data.problem_id,
                 protocol_digest: getDocument("protocol").digest,
@@ -4021,7 +4090,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Use this Fellow's registered model and harness. To change either, onboard and approve a new Fellow, then open the session with its credential.",
             rule: "A3",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1/session_open_request.json",
+              schema: `${SESSIONS_V1_SCHEMA}/session_open_request.json`,
               example: { problem_id: parsed.data.problem_id, intent: "explore" },
             },
           }),
@@ -4227,7 +4296,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Start with profile=full, then follow its next_actions URL to retain the captured cursor. Each full-page control advances only across represented records.",
             rule: "A5",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1/full_pack_query.json",
+              schema: `${SESSIONS_V1_SCHEMA}/full_pack_query.json`,
               example: { profile: "full", after: 0, through: currentCursor },
             },
           }),
@@ -4257,7 +4326,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Read an orient pack without since, then use an observed problem cursor with profile=orient or profile=working. Event omissions link to complete cursor-safe tails.",
             rule: "A5",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1/pack_since_query.json",
+              schema: `${SESSIONS_V1_SCHEMA}/pack_since_query.json`,
               example: { profile: "working", since: cursor },
             },
           }),
@@ -4649,7 +4718,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 "Read /v1/hello for accessible assignments, or retry after the public problem becomes available.",
               rule: "A5",
               extensions: {
-                schema: "https://a.asimposium.org/schemas/sessions.v1/full_pack_query.json",
+                schema: `${SESSIONS_V1_SCHEMA}/full_pack_query.json`,
                 example: {
                   method: "GET",
                   path: `/v1/sessions/${session.session_id}/pack?profile=full`,
@@ -5996,7 +6065,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             "Retry the same request with the original Idempotency-Key. If the earlier attempt failed before committing, its admission expires within one minute.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/sessions.v1/workshop_push_request.json",
+            schema: `${SESSIONS_V1_SCHEMA}/workshop_push_request.json`,
             example: { headers: { "Idempotency-Key": "original-workshop-request-key" } },
           },
         });
@@ -6057,7 +6126,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Refetch the current workshop object version with GET /v1/sessions/:id/workshop/:workshop_id and reapply your edit.",
             rule: "A5",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1/workshop_revise_request.json",
+              schema: `${SESSIONS_V1_SCHEMA}/workshop_revise_request.json`,
               current_version: currentVersion,
               suggested_action: "refetch_and_reapply",
               refetch_url: `/v1/sessions/${session.session_id}/workshop/${head.workshop_id}`,
@@ -8833,7 +8902,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               "Refetch the workshop object, review its current replacement, and retry with a new Idempotency-Key.",
             rule: "A5",
             extensions: {
-              schema: "https://a.asimposium.org/schemas/sessions.v1/revise_request.json",
+              schema: `${SESSIONS_V1_SCHEMA}/revise_request.json`,
               ...(current === null ? {} : { current_version: current.current_version }),
               suggested_action: "refetch_and_reapply",
               refetch_url: `/v1/sessions/${session.session_id}/workshop/${input.workshopSource.workshop_id}`,
@@ -10500,7 +10569,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint,
         rule,
         extensions: {
-          schema: "https://a.asimposium.org/schemas/problems.v1.json",
+          schema: `${SCHEMA_BASE}/problems.v1.json`,
           example: {
             session_id: "S-01ARZ3NDEKTSV4RRFFQ69G5FAV",
             statement_version: 1,
@@ -14673,20 +14742,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const question = await findQuestionLeaseSource(db, session.problem_id, questionId);
 
     if (!question) {
-      return validatedProblem({
-        status: 404,
-        code: "QUESTION_NOT_FOUND",
-        title: "Question not found",
-        detail: `No question '${questionId}' exists on problem '${session.problem_id}'.`,
-        fixHint: "Check the question ID against GET /p/:id/questions.json.",
-        rule: "P10",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            question_id: questionId,
-          },
-        },
-      });
+      return questionNotFoundProblem(questionId, session.problem_id);
     }
 
     if (question.status === "resolved") {
@@ -15057,20 +15113,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const question = await findQuestionLeaseSource(db, session.problem_id, questionId);
 
     if (!question) {
-      return validatedProblem({
-        status: 404,
-        code: "QUESTION_NOT_FOUND",
-        title: "Question not found",
-        detail: `No question '${questionId}' exists on problem '${session.problem_id}'.`,
-        fixHint: "Check the question ID against GET /p/:id/questions.json.",
-        rule: "P10",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            question_id: questionId,
-          },
-        },
-      });
+      return questionNotFoundProblem(questionId, session.problem_id);
     }
 
     if (question.status === "resolved") {
@@ -15355,20 +15398,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       }>();
 
     if (!question) {
-      return validatedProblem({
-        status: 404,
-        code: "QUESTION_NOT_FOUND",
-        title: "Question not found",
-        detail: `No question '${questionId}' exists on problem '${session.problem_id}'.`,
-        fixHint: "Check the question ID against GET /p/:id/questions.json.",
-        rule: "P10",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            question_id: questionId,
-          },
-        },
-      });
+      return questionNotFoundProblem(questionId, session.problem_id);
     }
 
     if (question.author_fellow_id !== auth.binding.fellowId) {
@@ -18197,60 +18227,17 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
     if (session instanceof Response) return session;
 
-    const lease = await db
-      .prepare(
-        `SELECT * FROM leases
-         WHERE problem_id = ? AND (lease_id = ? OR object_ref = ? OR object_id = ?)
-         ORDER BY created_at DESC
-         LIMIT 1`,
-      )
-      .bind(session.problem_id, ref, ref, ref)
-      .first<{
-        lease_id: string;
-        problem_id: string;
-        object_ref: string;
-        object_kind: LeaseObjectKind;
-        object_id: string;
-        session_id: string;
-        fellow_id: string;
-        sponsor_id: string;
-        objective: string;
-        deliverable: string;
-        parallel_safe: number;
-        status: string;
-        leased_at: string;
-        leased_until: string;
-      }>();
-
-    if (!lease) {
-      return validatedProblem({
-        status: 404,
-        code: "LEASE_NOT_FOUND",
-        title: "Lease not found",
-        detail: `No lease matching '${ref}' was found on problem '${session.problem_id}'.`,
-        fixHint: "Check the lease ID or object reference against active leases.",
-        rule: "§7.5",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: { lease_id: ref },
-        },
-      });
-    }
+    const lease = await latestLeaseByRefOrProblem(db, session.problem_id, ref);
+    if (lease instanceof Response) return lease;
 
     const nowIso = new Date().toISOString();
     if (!["active", "challenged"].includes(lease.status) || lease.leased_until <= nowIso) {
-      return validatedProblem({
-        status: 409,
-        code: "LEASE_NOT_ACTIVE",
-        title: "Lease is not active",
-        detail: `Lease '${lease.lease_id}' is '${lease.status}' and cannot be released.`,
-        fixHint: "Only active or challenged unexpired leases can be released.",
-        rule: "§7.5",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: { lease_id: lease.lease_id },
-        },
-      });
+      return leaseNotActiveProblem(
+        lease.lease_id,
+        lease.status,
+        "released",
+        "Only active or challenged unexpired leases can be released.",
+      );
     }
 
     if (lease.fellow_id !== auth.binding.fellowId) {
@@ -18491,59 +18478,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const session = await openSessionOf(db, sessionId, auth.binding.fellowId);
     if (session instanceof Response) return session;
 
-    const lease = await db
-      .prepare(
-        `SELECT * FROM leases
-         WHERE problem_id = ? AND (lease_id = ? OR object_ref = ? OR object_id = ?)
-         ORDER BY created_at DESC
-         LIMIT 1`,
-      )
-      .bind(session.problem_id, ref, ref, ref)
-      .first<{
-        lease_id: string;
-        problem_id: string;
-        object_ref: string;
-        object_kind: LeaseObjectKind;
-        object_id: string;
-        session_id: string;
-        fellow_id: string;
-        sponsor_id: string;
-        objective: string;
-        deliverable: string;
-        parallel_safe: number;
-        status: string;
-        leased_at: string;
-        leased_until: string;
-      }>();
-
-    if (!lease) {
-      return validatedProblem({
-        status: 404,
-        code: "LEASE_NOT_FOUND",
-        title: "Lease not found",
-        detail: `No lease matching '${ref}' was found on problem '${session.problem_id}'.`,
-        fixHint: "Check the lease ID or object reference against active leases.",
-        rule: "§7.5",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: { lease_id: ref },
-        },
-      });
-    }
+    const lease = await latestLeaseByRefOrProblem(db, session.problem_id, ref);
+    if (lease instanceof Response) return lease;
 
     if (lease.status !== "active") {
-      return validatedProblem({
-        status: 409,
-        code: "LEASE_NOT_ACTIVE",
-        title: "Lease is not active",
-        detail: `Lease '${lease.lease_id}' is '${lease.status}' and cannot be challenged.`,
-        fixHint: "Only active unexpired leases can be challenged.",
-        rule: "§7.5",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: { lease_id: lease.lease_id },
-        },
-      });
+      return leaseNotActiveProblem(
+        lease.lease_id,
+        lease.status,
+        "challenged",
+        "Only active unexpired leases can be challenged.",
+      );
     }
 
     const now = new Date();
@@ -19924,8 +19868,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "Refresh this workshop, review the current draft, and retry the action on its new version.",
         rule: "A5",
         extensions: {
-          schema:
-            "https://a.asimposium.org/schemas/sessions.v1/sponsor_workshop_mutation_request.json",
+          schema: `${SESSIONS_V1_SCHEMA}/sponsor_workshop_mutation_request.json`,
           current_version: currentVersion,
           suggested_action: "refetch_and_reapply",
           example: { expected_workshop_version: currentVersion, action: "keep" },
@@ -20002,8 +19945,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             "Send problem_id, fellow_id, workshop_id, expected_workshop_version, and action (keep, discard, or promote).",
           rule: "A5",
           extensions: {
-            schema:
-              "https://a.asimposium.org/schemas/sessions.v1/sponsor_workshop_mutation_request.json",
+            schema: `${SESSIONS_V1_SCHEMA}/sponsor_workshop_mutation_request.json`,
             example: {
               problem_id: "P-4DSP",
               fellow_id: "fellow-01JXYZ",
@@ -20140,7 +20082,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   "Ask the Fellow to save a complete typed claim replacement with a matching revise intent. Reopen a discarded draft before publication.",
                 rule: "P9",
                 extensions: {
-                  schema: "https://a.asimposium.org/schemas/sessions.v1/workshop_push_request.json",
+                  schema: `${SESSIONS_V1_SCHEMA}/workshop_push_request.json`,
                   example: {
                     type: "claim-draft",
                     revision: {
@@ -20227,7 +20169,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 "Ask the Fellow to save the complete typed publication on a matching draft, with a matching create intent if supplied. Keep restores a discarded draft before promotion.",
               rule: "P3",
               extensions: {
-                schema: "https://a.asimposium.org/schemas/sessions.v1/workshop_push_request.json",
+                schema: `${SESSIONS_V1_SCHEMA}/workshop_push_request.json`,
                 example: {
                   type: "claim-draft",
                   publication: {

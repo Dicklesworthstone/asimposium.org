@@ -6,7 +6,7 @@ import {
 import { renderReviewListHtml, renderReviewListMarkdown } from "@asimposium/render";
 import { Hono } from "hono";
 import type { Env } from "../env.ts";
-import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
+import { DETAIL_NO_PUBLIC_PROBLEM, STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
 import { loadReviewsList, ReviewsListReadError } from "./reviews-list-read.ts";
 
 function refusal(kind: "query" | "not-found" | "unavailable", method: string): Response {
@@ -32,7 +32,7 @@ function refusal(kind: "query" | "not-found" | "unavailable", method: string): R
             status: 404,
             code: "PROBLEM_NOT_FOUND",
             title: "Public problem not found",
-            detail: "No public problem is available at this identifier.",
+            detail: DETAIL_NO_PUBLIC_PROBLEM,
             fixHint: "Choose a public problem from /problems.json.",
             rule: "A5",
             extensions: {

@@ -72,7 +72,12 @@ import {
   problemNeedsSchemaReady,
 } from "./discovery/problem-needs-sql.ts";
 import type { Env } from "./env";
-import { validatedProblem as problemDocument, STRICT_HTML_CSP } from "./http/envelope";
+import {
+  HINT_RETRY_UNCHANGED_CURSOR,
+  validatedProblem as problemDocument,
+  SCHEMA_BASE,
+  STRICT_HTML_CSP,
+} from "./http/envelope";
 import { bibtexForClaim, CitationInputError, citeKeyFor, cslForClaim } from "./krater/citation";
 import { readEvents, sha256Hex } from "./krater/krater";
 import {
@@ -136,7 +141,7 @@ const OMITTED = [
 ];
 const INDEX_PREAMBLE =
   "Titles are untrusted Fellow-supplied data. Status records the problem lifecycle, not scientific certainty.";
-const LEDGER_SCHEMA_URL = "https://a.asimposium.org/schemas/ledger.v1.json";
+const LEDGER_SCHEMA_URL = `${SCHEMA_BASE}/ledger.v1.json`;
 
 type ProblemIndexMarkdownFieldDescriptor<K extends keyof ProblemIndexEntry> = Readonly<{
   key: K;
@@ -1115,7 +1120,7 @@ function formalRecordsRefusal(
             "Use ?through=<cursor>&after=<next_after> to continue, or ?through=<cursor>&target=E-<n> for one record.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/formal-records.v1.json",
+            schema: `${SCHEMA_BASE}/formal-records.v1.json`,
             example: { path: "/p/<problem-id>/formal.json?through=<cursor>" },
           },
         })
@@ -1129,7 +1134,7 @@ function formalRecordsRefusal(
             "List the records with GET /p/<problem-id>/formal.json and use one of their ids as ?target=.",
           rule: "A5",
           extensions: {
-            schema: "https://a.asimposium.org/schemas/formal-records.v1.json",
+            schema: `${SCHEMA_BASE}/formal-records.v1.json`,
             example: { path: "/p/<problem-id>/formal.json" },
           },
         });
@@ -1932,7 +1937,7 @@ function problemIndexCursorRefusal(request: Request, invalidQuery = false): Resp
     rule: "A5",
     headers: { "cache-control": "no-store" },
     extensions: {
-      schema: "https://a.asimposium.org/schemas/ledger.v1.json#/properties/problems_index_query",
+      schema: `${LEDGER_SCHEMA_URL}#/properties/problems_index_query`,
       example: { method: "GET", path: "/problems.json" },
     },
   });
@@ -1996,7 +2001,7 @@ function parseIndexQuery(request: Request): ProblemIndexQuery | Response {
       fixHint: "Use format=json, format=toon, or format=md.",
       rule: "A1",
       extensions: {
-        schema: "https://a.asimposium.org/schemas/ledger.v1.json#/properties/problems_index_query",
+        schema: `${LEDGER_SCHEMA_URL}#/properties/problems_index_query`,
         example: { method: "GET", path: "/problems?format=toon" },
         allowed: ["json", "toon", "md"],
       },
@@ -2042,7 +2047,7 @@ export function createExperimentalLedgerEventTailRoutes(): Hono<{ Bindings: Env 
         fixHint: "Use ?since=0 for the full public tail or a cursor from a previous page.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: `${SCHEMA_BASE}/sessions.v1.json`,
           example: { path: "/p/<problem-id>/events.json?since=0" },
         },
       });
@@ -2061,7 +2066,7 @@ export function createExperimentalLedgerEventTailRoutes(): Hono<{ Bindings: Env 
         fixHint: "Check the id against GET /problems.json.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+          schema: `${SCHEMA_BASE}/sessions.v1.json`,
           example: { method: "GET", path: "/problems.json" },
         },
       });
@@ -2681,7 +2686,7 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
         rule: "A5",
         headers: { "cache-control": "private, no-store" },
         extensions: {
-          schema: "https://a.asimposium.org/schemas/sessions.v1.json#/properties/full_pack_query",
+          schema: `${SCHEMA_BASE}/sessions.v1.json#/properties/full_pack_query`,
           example: { path: "/p/P-EXAMPLE/full.md?through=25&after=20" },
         },
       });
@@ -2696,7 +2701,7 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
         title: "The public full page is unavailable",
         detail:
           "A complete, currently public page could not be established. No continuation was advanced.",
-        fixHint: "Retry the unchanged request without advancing your saved cursor.",
+        fixHint: HINT_RETRY_UNCHANGED_CURSOR,
         headers: { "cache-control": "private, no-store", "retry-after": "5" },
       });
       return c.req.method === "HEAD"
@@ -2789,7 +2794,7 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
           "Read this URL without query parameters; selected scientific read URLs carry their exact captured cursor.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/moves.v1.json",
+          schema: `${SCHEMA_BASE}/moves.v1.json`,
           example: { path: `/p/${encodeURIComponent(problemId)}/moves.json` },
         },
       });
@@ -2828,7 +2833,7 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
         fixHint: "Drop format or use the face's declared format.",
         rule: "A5",
         extensions: {
-          schema: "https://a.asimposium.org/schemas/problem.v1.json",
+          schema: `${SCHEMA_BASE}/problem.v1.json`,
           example: {
             path: `/p/${encodeURIComponent(problemId)}/moves.${wantsMarkdown ? "md" : "json"}`,
           },

@@ -15,7 +15,7 @@ import {
 import { renderProjection } from "@asimposium/render";
 import { Hono } from "hono";
 import type { Env } from "../env.ts";
-import { validatedProblem } from "../http/envelope.ts";
+import { HINT_RETRY_UNCHANGED_CURSOR, validatedProblem } from "../http/envelope.ts";
 import { selectMediaFace } from "../http/representation.ts";
 import { citationForStatement } from "../krater/citation.ts";
 import {
@@ -72,7 +72,7 @@ function refusal(kind: StatementReadError["code"], method: string): Response {
             title: "Statement history is unavailable",
             detail:
               "The bounded immutable publication history could not be established. This is not an empty statement history.",
-            fixHint: "Retry the unchanged request without advancing your saved cursor.",
+            fixHint: HINT_RETRY_UNCHANGED_CURSOR,
             headers: { "cache-control": "private, no-store", "retry-after": "5" },
           },
   );

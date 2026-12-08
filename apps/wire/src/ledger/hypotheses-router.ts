@@ -8,7 +8,7 @@ import {
 import { renderHypothesesHtml, renderHypothesesMarkdown } from "@asimposium/render";
 import { Hono } from "hono";
 import type { Env } from "../env";
-import { validatedProblem } from "../http/envelope";
+import { DETAIL_NO_PUBLIC_PROBLEM, validatedProblem } from "../http/envelope";
 import { hypothesisItemPath, hypothesisResponse } from "./hypotheses-face";
 import { HypothesisReadError } from "./hypotheses-read";
 import { loadPublicHypotheses, loadPublicHypothesisItem } from "./hypotheses-service";
@@ -38,7 +38,7 @@ function refusal(kind: "query" | "missing" | "unavailable", method: string): Res
             status: 404,
             code: "PROBLEM_NOT_FOUND",
             title: "Public problem not found",
-            detail: "No public problem is available at this identifier.",
+            detail: DETAIL_NO_PUBLIC_PROBLEM,
             fixHint: "Choose a public problem from /problems.json.",
             rule: "A5",
             extensions: {

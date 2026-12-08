@@ -1817,8 +1817,9 @@ export const PLANTS = [
     replace: "AND c.redacted_at IS NULL",
     also: [
       {
-        find: "    if (fold.currentVersion !== row.version) {",
-        replace: "    if (false && fold.currentVersion !== row.version) {",
+        find: '        if (fold.currentVersion !== row.version) return { omission: "standing_unavailable" };',
+        replace:
+          '        if (false && fold.currentVersion !== row.version) return { omission: "standing_unavailable" };',
       },
     ],
     command: LANE("content-hide-sweep"),

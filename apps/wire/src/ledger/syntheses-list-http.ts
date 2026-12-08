@@ -8,7 +8,11 @@ import {
 import { escapeHtml } from "@asimposium/render";
 import type { Context } from "hono";
 import type { Env } from "../env.ts";
-import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
+import {
+  HINT_RETRY_UNCHANGED_CURSOR,
+  STRICT_HTML_CSP,
+  validatedProblem,
+} from "../http/envelope.ts";
 import {
   loadProblemSynthesisListPage,
   renderSynthesesHtmlFragment,
@@ -48,7 +52,7 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
             title: "Synthesis collection temporarily unavailable",
             detail:
               "The bounded publication snapshot could not be established. This is not an empty collection.",
-            fixHint: "Retry the unchanged request without advancing your saved cursor.",
+            fixHint: HINT_RETRY_UNCHANGED_CURSOR,
           }),
     ...(kind === "unavailable"
       ? {}

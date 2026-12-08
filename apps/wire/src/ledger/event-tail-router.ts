@@ -7,7 +7,11 @@ import {
 } from "@asimposium/contracts/event-tail";
 import { Hono } from "hono";
 import type { Env } from "../env";
-import { validatedProblem } from "../http/envelope";
+import {
+  DETAIL_NO_PUBLIC_PROBLEM,
+  HINT_RETRY_UNCHANGED_CURSOR,
+  validatedProblem,
+} from "../http/envelope";
 import { readPublicEventFeed } from "./event-feed-read";
 import { eventTailExportResponse, eventTailFeedResponse } from "./event-tail-feeds";
 import { eventTailResponse } from "./event-tail-http";
@@ -56,7 +60,7 @@ function refusal(
       status: 404,
       code: "PROBLEM_NOT_FOUND",
       title: "Public problem not found",
-      detail: "No public problem is available at this identifier.",
+      detail: DETAIL_NO_PUBLIC_PROBLEM,
       fixHint: "Choose a problem from /problems.json.",
       rule: "A5",
       extensions: {
@@ -72,7 +76,7 @@ function refusal(
       title: "The public event page is unavailable",
       detail:
         "A complete public event page could not be established. No resume cursor was advanced.",
-      fixHint: "Retry the unchanged request without advancing your saved cursor.",
+      fixHint: HINT_RETRY_UNCHANGED_CURSOR,
       headers: { "cache-control": "private, no-store", "retry-after": "5" },
     });
   }

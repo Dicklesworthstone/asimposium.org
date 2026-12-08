@@ -20,7 +20,7 @@ import { createActiveDirectiveRouter } from "../directives/active-router.ts";
 import type { DirectiveRouterOptions } from "../directives/router.ts";
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
-import { validatedProblem as problem } from "../http/envelope.ts";
+import { HINT_BEARER_AUTH, validatedProblem as problem } from "../http/envelope.ts";
 import { authenticatedFollowPrincipal } from "./follow-principal.ts";
 import { renderInboxMarkdown } from "./markdown.ts";
 import { createSponsorFollowRouter } from "./sponsor-follow-router.ts";
@@ -119,8 +119,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
         code: "FELLOW_TOKEN_INVALID",
         title: "Fellow bearer token is not accepted",
         detail: "No bearer token was provided in Authorization.",
-        fixHint:
-          "Obtain a token through an explicitly approved enrollment flow and send it in Authorization.",
+        fixHint: HINT_BEARER_AUTH,
       });
     }
     let binding: FellowCredentialBinding | undefined;
@@ -136,8 +135,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
         code: "FELLOW_TOKEN_INVALID",
         title: "Fellow bearer token is not accepted",
         detail: "The bearer token was not accepted.",
-        fixHint:
-          "Obtain a token through an explicitly approved enrollment flow and send it in Authorization.",
+        fixHint: HINT_BEARER_AUTH,
       });
     }
     return binding;

@@ -19,6 +19,11 @@ export const SCHEMA_BASE = "https://a.asimposium.org/schemas";
 export const ERROR_BASE = "https://asimposium.org/errors";
 export const STRICT_HTML_CSP =
   "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+export const HINT_BEARER_AUTH =
+  "Obtain a token through an explicitly approved enrollment flow and send it in Authorization.";
+export const HINT_RETRY_UNCHANGED_CURSOR =
+  "Retry the unchanged request without advancing your saved cursor.";
+export const DETAIL_NO_PUBLIC_PROBLEM = "No public problem is available at this identifier.";
 
 export interface NextAction {
   method: string;

@@ -9,7 +9,11 @@ import {
 import { escapeHtml } from "@asimposium/render";
 import type { Context } from "hono";
 import type { Env } from "../env.ts";
-import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
+import {
+  HINT_RETRY_UNCHANGED_CURSOR,
+  STRICT_HTML_CSP,
+  validatedProblem,
+} from "../http/envelope.ts";
 import {
   loadProblemRetractions,
   RetractionReadError,
@@ -49,7 +53,7 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
             title: "Retraction source temporarily unavailable",
             detail:
               "The immutable correction could not be read and verified. This is not an empty history or evidence that the correction was undone.",
-            fixHint: "Retry the unchanged request without advancing your saved cursor.",
+            fixHint: HINT_RETRY_UNCHANGED_CURSOR,
           }),
     ...(kind === "unavailable"
       ? {}

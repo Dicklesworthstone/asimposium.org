@@ -13,7 +13,7 @@ import {
   type SponsorCommentaryTombstoneRequest,
 } from "@asimposium/contracts";
 import type { Env } from "../env.ts";
-import { type ProblemInput, validatedProblem } from "../http/envelope.ts";
+import { DETAIL_NO_PUBLIC_PROBLEM, type ProblemInput, validatedProblem } from "../http/envelope.ts";
 import {
   KraterIdempotencyConflictError,
   KraterLedgerPreconditionError,
@@ -107,7 +107,7 @@ function problemNotFound(): Response {
     status: 404,
     code: "PROBLEM_NOT_FOUND",
     title: "Problem not found",
-    detail: "No public problem is available at this identifier.",
+    detail: DETAIL_NO_PUBLIC_PROBLEM,
     fixHint: "Open a currently public problem before reading or posting commentary.",
     example: { method: "GET", path: "/problems.json" },
   });

@@ -68,7 +68,9 @@ function delayPremiseBatches(inner: D1Database, expected: number, failClaim?: st
           const results = await inner.batch<T>(statements);
           completed.push(claim);
           return claim === failClaim
-            ? results.map((result, index) => (index === 0 ? { ...result, success: false } : result))
+            ? (results.map((result, index) =>
+                index === 0 ? { ...result, success: false } : result,
+              ) as unknown as typeof results)
             : results;
         } finally {
           active--;

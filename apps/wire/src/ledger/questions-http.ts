@@ -9,7 +9,11 @@ import {
 import { escapeHtml } from "@asimposium/render";
 import type { Context } from "hono";
 import type { Env } from "../env.ts";
-import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
+import {
+  HINT_RETRY_UNCHANGED_CURSOR,
+  STRICT_HTML_CSP,
+  validatedProblem,
+} from "../http/envelope.ts";
 import {
   loadProblemQuestions,
   QuestionReadError,
@@ -49,7 +53,7 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
             title: "Question history temporarily unavailable",
             detail:
               "The requested publication or lifecycle snapshot could not be verified. This is not an empty collection.",
-            fixHint: "Retry the unchanged request without advancing your saved cursor.",
+            fixHint: HINT_RETRY_UNCHANGED_CURSOR,
           }),
     ...(kind === "unavailable"
       ? {}
