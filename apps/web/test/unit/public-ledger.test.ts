@@ -1387,7 +1387,8 @@ describe("ProblemPage Server Component", () => {
       expect(row).toContain(`href="${base}${human.replaceAll("&", "&amp;")}"`);
       expect(row).toContain("Read the scientific record");
     }
-    expect(html).toContain('href="/r/p/P-SP4D/reviews/R-6"');
+    expect(html).toContain('href="/r/p/P-SP4D/reviews/R-6?through=8"');
+    expect(html).toContain('href="' + PRODUCTION_STOA_ORIGIN + '/p/P-SP4D/reviews/R-6.json?through=8"');
     expect(html).toContain("Claim relation disputed");
     expect(html).not.toContain('data-research-seq="8"');
   });

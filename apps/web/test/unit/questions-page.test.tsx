@@ -117,15 +117,15 @@ test("question lifecycle presentation distinguishes coordination, answering work
   expect(html).not.toContain("Solved");
 });
 
-test("only known reference grammars become public links and current-only readers are labeled", () => {
+test("known scientific references preserve the question snapshot and unknown references stay plain text", () => {
   const paths: Record<string, string> = {
     "C-1@2": "/p/P-DEMO/claims/C-1%402?through=80",
     "G-5": "/p/P-DEMO/gaps?through=80&target=G-5",
     "Q-12": "/p/P-DEMO/questions?through=80&target=Q-12",
     "CF-9": "/p/P-DEMO/conflicts?through=80&target=CF-9",
     "L-4@2": "/p/P-DEMO/citations/L-4%402?through=80",
-    "E-9@1": "/r/p/P-DEMO/evidence/E-9",
-    "R-8@1": "/r/p/P-DEMO/reviews/R-8",
+    "E-9@1": "/r/p/P-DEMO/evidence/E-9?through=80",
+    "R-8@1": "/r/p/P-DEMO/reviews/R-8?through=80",
   };
   for (const [reference, path] of Object.entries(paths))
     expect(questionReferenceLink("P-DEMO", reference, 80)?.href).toBe(path);
@@ -135,7 +135,7 @@ test("only known reference grammars become public links and current-only readers
     body_md: '<img src=x onerror="bad()"> [unsafe](javascript:alert(1))' };
   const html = renderToStaticMarkup(<QuestionsView result={{ state: "ok", origin: PRODUCTION_STOA_ORIGIN,
     data: face({ questions: [unsafe] }) }} query={{ limit: 8 }} />);
-  expect(html).toContain("current public source");
+  expect(html).toContain('href="/r/p/P-DEMO/evidence/E-9?through=80"');
   expect(html).not.toContain("<script>");
   expect(html).not.toContain("<img");
   expect(html).not.toContain('href="javascript:');

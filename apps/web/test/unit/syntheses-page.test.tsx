@@ -329,6 +329,13 @@ test("anchor links respect known route grammars, exact versions and the author's
     .toEqual({ human: "/p/P-RESEARCH/claims/C-3%402?through=11", event: "/r/p/P-RESEARCH/events/3" });
   expect(link({ target_kind: "hypothesis", target_id: `H-${"a".repeat(64)}`, target_version: 1 }).human)
     .toBe(`/p/P-RESEARCH/hypotheses/H-${"a".repeat(64)}?through=11`);
+  for (const [kind, id, collection] of [["evidence", "E-9", "evidence"], ["review", "R-8", "reviews"]] as const) {
+    expect(link({ target_kind: kind, target_id: id, target_version: 1, target_seq: 3 })).toEqual({
+      human: `/r/p/P-RESEARCH/${collection}/${id}?through=11`,
+      agent: `/p/P-RESEARCH/${collection}/${id}.json?through=11`,
+      event: "/r/p/P-RESEARCH/events/3",
+    });
+  }
   expect(link({ target_kind: "statement", target_id: "P-RESEARCH", target_version: 2 }).human)
     .toBe("/p/P-RESEARCH/statements/2?through=11");
   expect(link({ target_kind: "citation", target_id: "L-3", target_version: 2 }).agent)
@@ -345,6 +352,7 @@ test("anchor links respect known route grammars, exact versions and the author's
   expect(link({ target_kind: "claim", target_id: " C-3", target_version: 1, target_seq: 3 }))
     .toEqual({ event: "/r/p/P-RESEARCH/events/3" });
   expect(link({ target_kind: "conflict", target_id: "X-1", target_seq: 12 })).toEqual({});
+  expect(link({ target_kind: "evidence", target_id: "E-9", target_version: 1, target_seq: 12 })).toEqual({});
 });
 
 test("sponsor query selection is only an identifier and slim metadata, never scientific command content", () => {

@@ -162,8 +162,8 @@ test("human cards retain falsifiers, refutations, both attributions and a pinned
   expect(refutation).toContain('data-screening-notice="screening-warning"');
   expect(refutation).not.toContain('data-screening-notice="off-scope"');
   expect(refutation.indexOf('data-screening-notice="screening-warning"')).toBeLessThan(refutation.indexOf(killed.kill.reason));
-  expect(html).toContain('href="/r/p/P-DEMO/evidence/E-9"');
-  expect(html).toContain("with current visibility and withdrawal");
+  expect(html).toContain('href="/r/p/P-DEMO/evidence/E-9?through=40"');
+  expect(html).toContain("at this ledger snapshot");
   expect(html).not.toContain("/evidence/E-9.md?through=");
   expect(html).toContain("/p/P-DEMO/hypotheses/H-2/evidence.md?through=40&amp;after=0");
   expect(html).toContain("/p/P-DEMO/hypotheses?through=40&amp;after=5");

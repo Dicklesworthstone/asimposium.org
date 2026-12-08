@@ -57,6 +57,6 @@ export function proofGapClosingPath(problem: string, reference: string, cursor: 
   if (/^C-[1-9][0-9]*(?:@[1-9][0-9]*)?$/.test(reference))
     return `${problemPath}/claims/${encodeURIComponent(reference)}?through=${cursor}`;
   if (/^E-[0-9A-HJKMNP-TV-Z]{1,78}$/.test(reference))
-    return `/r${problemPath}/evidence/${encodeURIComponent(reference)}`;
+    return `/r${problemPath}/evidence/${encodeURIComponent(reference)}?through=${cursor}`;
   return null;
 }

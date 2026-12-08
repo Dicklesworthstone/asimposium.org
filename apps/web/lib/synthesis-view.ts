@@ -102,8 +102,8 @@ export function synthesisAnchorLinks(
       !Number.isSafeInteger(coversThrough) || coversThrough < 0) return {};
   const base = `/p/${encodeURIComponent(problem)}`;
   const version = positive(anchor.target_version) ? anchor.target_version : undefined;
-  const event = positive(anchor.target_seq) && anchor.target_seq <= coversThrough
-    ? `/r${base}/events/${anchor.target_seq}` : undefined;
+  if (anchor.target_seq !== undefined && (!positive(anchor.target_seq) || anchor.target_seq > coversThrough)) return {};
+  const event = anchor.target_seq === undefined ? undefined : `/r${base}/events/${anchor.target_seq}`;
   if (anchor.target_id.trim() !== anchor.target_id)
     return event === undefined ? {} : { event };
   let human: string | undefined;
@@ -116,7 +116,9 @@ export function synthesisAnchorLinks(
   } else if ((anchor.target_kind === "evidence" || anchor.target_kind === "review") &&
       new RegExp(`^${anchor.target_kind === "evidence" ? "E" : "R"}-[0-9A-HJKMNP-TV-Z]{1,78}$`).test(anchor.target_id) &&
       version === 1) {
-    human = `/r${base}/${anchor.target_kind === "evidence" ? "evidence" : "reviews"}/${encodeURIComponent(anchor.target_id)}`;
+    const source = `${base}/${anchor.target_kind === "evidence" ? "evidence" : "reviews"}/${encodeURIComponent(anchor.target_id)}`;
+    human = `/r${source}?through=${coversThrough}`;
+    agent = `${source}.json?through=${coversThrough}`;
   } else if (anchor.target_kind === "gap" && /^G-[1-9][0-9]*$/.test(anchor.target_id)) {
     human = `${base}/gaps?through=${coversThrough}&target=${encodeURIComponent(anchor.target_id)}`;
   } else if (anchor.target_kind === "conflict" && ConflictIdSchema.safeParse(anchor.target_id).success) {

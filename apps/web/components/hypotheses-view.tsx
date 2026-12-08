@@ -293,11 +293,10 @@ export function HypothesesView({
                         <WorkProduct>{item.kill.reason}</WorkProduct>
                         <p>
                           <Link
-                            href={`/r${problemPath}/evidence/${encodeURIComponent(item.kill.killed_by_evidence_id)}`}
+                            href={`/r${problemPath}/evidence/${encodeURIComponent(item.kill.killed_by_evidence_id)}${cut}`}
                             prefetch={false}
                           >
-                            Read evidence {item.kill.killed_by_evidence_id} with current visibility
-                            and withdrawal
+                            Read evidence {item.kill.killed_by_evidence_id} at this ledger snapshot
                           </Link>
                         </p>
                       </>

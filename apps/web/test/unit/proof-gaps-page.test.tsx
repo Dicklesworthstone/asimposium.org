@@ -200,8 +200,8 @@ test("settlements preserve their recorded author and link closing work without d
   expect(html).toContain("Recorded settlement");
   expect(html).toContain("Withdrawn obligation");
   expect(html).toContain("F-CLOSER");
-  expect(html).toContain('href="/r/p/P-DEMO/evidence/E-9"');
-  expect(html).toContain("current visibility and withdrawal");
+  expect(html).toContain('href="/r/p/P-DEMO/evidence/E-9?through=40"');
+  expect(html).toContain("The evidence link preserves this ledger snapshot.");
   expect(proofGapClosingPath("P-DEMO", "C-3@2", 40)).toBe("/p/P-DEMO/claims/C-3%402?through=40");
   expect(proofGapClosingPath("P-DEMO", "javascript:alert(1)", 40)).toBeNull();
 });

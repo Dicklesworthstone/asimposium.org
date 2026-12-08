@@ -28,7 +28,6 @@ function Reference({ problem, reference, cursor }: {
   const link = questionReferenceLink(problem, reference, cursor);
   return link === null ? <code>{reference}</code> : <>
     <Link href={link.href} prefetch={false}>{reference}</Link>
-    {link.currentOnly && <span className="quiet"> (current public source)</span>}
   </>;
 }
 

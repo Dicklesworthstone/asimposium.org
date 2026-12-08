@@ -224,7 +224,7 @@ export function ProofGapsView({
                     )}
                     .
                     {gap.closed_by.startsWith("E-") &&
-                      " Evidence is read with current visibility and withdrawal."}
+                      " The evidence link preserves this ledger snapshot. Current visibility controls apply."}
                   </p>
                 )}
                 <details>
