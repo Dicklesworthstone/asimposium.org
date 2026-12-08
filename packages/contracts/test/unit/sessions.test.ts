@@ -799,8 +799,8 @@ test("workshop scientific fields can be explicitly cleared only in revisions in 
   const revise = ajv.compile({ $ref: "sessions#/properties/workshop_revise_request" });
   const create = ajv.compile({ $ref: "sessions#/properties/workshop_create_request" });
   const push = ajv.compile({ $ref: "sessions#/properties/workshop_push_request" });
-  expect(WorkshopReviseRequestSchema.parse(valid)).toEqual(valid);
-  expect(WorkshopPushRequestSchema.parse(valid)).toEqual(valid);
+  expect<unknown>(WorkshopReviseRequestSchema.parse(valid)).toEqual(valid);
+  expect<unknown>(WorkshopPushRequestSchema.parse(valid)).toEqual(valid);
   expect(revise(valid), JSON.stringify(revise.errors)).toBe(true);
   expect(push(valid), JSON.stringify(push.errors)).toBe(true);
   expect(WorkshopCreateRequestSchema.safeParse(invalid).success).toBe(false);

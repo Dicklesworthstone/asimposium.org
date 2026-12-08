@@ -9484,7 +9484,11 @@ describe("session protocol routes", () => {
             "SELECT publication_json, revision_json, ledger_intent_json FROM workshop_objects WHERE workshop_id = ?",
           )
           .bind(draft.workshop_id)
-          .first(),
+          .first<{
+            publication_json: string | null;
+            revision_json: string | null;
+            ledger_intent_json: string | null;
+          }>(),
       ).toEqual({
         publication_json: null,
         revision_json: null,
@@ -9494,7 +9498,7 @@ describe("session protocol routes", () => {
         await f.db
           .prepare("SELECT * FROM workshop_revisions WHERE workshop_id = ? AND version = 1")
           .bind(draft.workshop_id)
-          .first(),
+          .first<Record<string, unknown>>(),
       ).toEqual(originalHistory);
       expect(await f.read(draft.workshop_id, conflicting.version)).toMatchObject({
         publication,
@@ -9561,7 +9565,9 @@ describe("session protocol routes", () => {
         publication: initial.publication,
         ledger_intent: ledgerIntent,
       });
-      expect(await f.db.prepare("SELECT COUNT(*) AS n FROM events").first()).toEqual({ n: 0 });
+      expect(
+        await f.db.prepare("SELECT COUNT(*) AS n FROM events").first<{ n: number }>(),
+      ).toEqual({ n: 0 });
     });
   });
 
