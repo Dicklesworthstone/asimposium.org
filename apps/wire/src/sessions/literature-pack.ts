@@ -32,7 +32,10 @@ export const LITERATURE_PACK_NOTICE =
   "retrieved provenance is an author declaration, not a platform source check. " +
   "Claim kind and stale are not scientific verdicts. Open each exact source for full " +
   "attribution, evidence, objections and standing. At most twenty citation heads and " +
-  "sixteen claim heads are examined; omitted entries and continuations describe the rest.";
+  "sixteen claim candidates are examined. Source kind fields nominate claim candidates " +
+  "before this budget; unreadable bodies or malformed kind fields remain candidates. This selection " +
+  "is not an exhaustive integrity audit: damaged source fields may remove a nomination. " +
+  "Omitted entries and continuations describe the remaining selected work.";
 
 function appendItem(
   section: LiteraturePackSection,
@@ -142,7 +145,7 @@ async function claimSection(
     const seen = new Set<string>();
     for (let page = 0; page < CLAIM_PAGES; page++) {
       const query = { through: cursor, after };
-      const result = await dependencies.claims(db, problem, query);
+      const result = await dependencies.claims(db, problem, query, "literature");
       const face = ClaimsListResponseSchema.parse(result.face);
       if (!claimsListMatchesQuery(problem, query, face)) throw new Error("LITERATURE_CLAIM_SCOPE");
       for (const claim of face.claims) {
@@ -185,7 +188,7 @@ async function claimSection(
       if (page === CLAIM_PAGES - 1)
         section.omitted.push({
           reason: "candidate_limit",
-          detail: `literature: examined at most ${CLAIM_PAGES * CLAIMS_LIST_PAGE_SIZE} claim heads; continue ${claimsListPath(problem, "md", { through: cursor, after })}`,
+          detail: `literature: examined at most ${CLAIM_PAGES * CLAIMS_LIST_PAGE_SIZE} claim candidates; continue ${claimsListPath(problem, "md", { through: cursor, after })}`,
         });
     }
     if (filtered)
@@ -251,7 +254,7 @@ export async function readLiteraturePack(
               scope: "system" as const,
               untrusted: false,
               tokens: 1,
-              body: "No readable published citations, literature claims or novelty claims are available at this problem cursor. This is not a claim that no relevant literature exists.",
+              body: "No readable citations or literature/novelty claim candidates were selected at this problem cursor. This bounded selection does not establish that no relevant literature or other public work exists.",
               why_included: "state the literature baseline without inventing a source or finding",
               stable_prefix: 20,
             },

@@ -21,8 +21,7 @@ export function prioritizeSessionContext(
   if (kinds === undefined) return [...candidates];
   const preferred = candidates
     .filter(
-      (item) =>
-        item.scope === "ledger" && item.stable_prefix >= 40 && kinds.includes(item.kind),
+      (item) => item.scope === "ledger" && item.stable_prefix >= 40 && kinds.includes(item.kind),
     )
     .sort(
       (left, right) =>

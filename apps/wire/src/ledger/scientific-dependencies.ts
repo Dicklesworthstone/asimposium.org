@@ -34,7 +34,8 @@ export function withPremiseStaleness(
 /** Enrich a bounded headline selection with the same immutable graph and
  * scientific assessment used by exact claim reads. The raw scientific fold
  * stays dependency-independent, so assessment never recursively re-enters this
- * reader. Each root is processed sequentially with the canonical read budgets. */
+ * reader. Each root retains the canonical read budgets; callers bound the
+ * number of roots assessed concurrently. */
 export async function readPremiseAwareDisposition(
   db: D1Database,
   problem: string,

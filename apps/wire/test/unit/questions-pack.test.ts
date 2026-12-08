@@ -49,7 +49,8 @@ function page(questions: QuestionItem[] = [], after = 0, next: number | null = n
     omitted: [],
   };
 }
-const read = (reader: Reader) => readQuestionPack(db, problem, cursor, reader);
+const read = (reader: Reader, nominated: Reader = reader) =>
+  readQuestionPack(db, problem, cursor, reader, nominated);
 
 test("arrival exposes unanswered questions with provenance and exact read-only navigation", async () => {
   const notice = {
@@ -92,18 +93,23 @@ test("arrival exposes unanswered questions with provenance and exact read-only n
 
 test("resolved prefixes do not hide later unanswered work or reset the captured cursor", async () => {
   const calls: unknown[] = [];
-  const result = await read(async (_db, _problem, query) => {
-    calls.push(query);
-    return query?.after === 0
-      ? { ...page([question(1, "resolved")], 0, 20), omitted: ["Withheld question source."] }
-      : page([question(21)], 20);
-  });
+  const result = await read(
+    async (_db, _problem, query) => {
+      calls.push({ lane: "history", query });
+      return { ...page([question(1, "resolved")], 0, 20), omitted: ["Withheld question source."] };
+    },
+    async (_db, _problem, query) => {
+      calls.push({ lane: "unanswered", query });
+      return page([question(81)]);
+    },
+  );
   expect(calls).toEqual([
-    { through: cursor, after: 0, limit: 20 },
-    { through: cursor, after: 20, limit: 20 },
+    { lane: "history", query: { through: cursor, after: 0, limit: 20 } },
+    { lane: "unanswered", query: { through: cursor, after: 0, limit: 20 } },
   ]);
-  expect(result.candidates.map((item) => item.id)).toEqual(["Q-21"]);
+  expect(result.candidates.map((item) => item.id)).toEqual(["Q-81"]);
   expect(result.omitted.some((item) => item.reason === "source_omission")).toBe(true);
+  expect(result.omitted.some((item) => item.reason === "unexamined_history")).toBe(true);
 });
 
 test("bounded scans retain a continuation even when both pages contain no unanswered match", async () => {
@@ -115,13 +121,23 @@ test("bounded scans retain a continuation even when both pages contain no unansw
   });
   expect(calls).toBe(2);
   expect(result.candidates).toEqual([]);
-  expect(result.omitted).toEqual([
-    {
-      reason: "candidate_limit",
-      detail: `public-questions: more creation positions remain; continue at /p/${problem}/questions.md?through=100&after=40&limit=20`,
-    },
-  ]);
+  expect(result.omitted).toContainEqual({
+    reason: "candidate_limit",
+    detail: `public-questions: more creation positions remain; continue at /p/${problem}/questions.md?through=100&after=20&limit=20`,
+  });
+  expect(result.omitted.some((item) => item.reason === "unexamined_history")).toBe(true);
   expect(result.actions).toHaveLength(1);
+});
+
+test("history and nomination merge matching pins and keep the earliest unread history", async () => {
+  const result = await read(
+    async () => page([question(1)], 0, 20),
+    async () => page([question(1), question(81), question(82), question(83)]),
+  );
+  expect(result.candidates.map((item) => item.id)).toEqual(["Q-1", "Q-81", "Q-82"]);
+  expect(result.omitted.find((item) => item.reason === "candidate_limit")?.detail).toContain(
+    "through=100&after=20&limit=20",
+  );
 });
 
 test("the three-question bound continues after the last selected request without skipping unread work", async () => {
@@ -131,15 +147,19 @@ test("the three-question bound continues after the last selected request without
 });
 
 test("changed scope, cursor, duplicate pages and unavailable sources never become an empty-help assertion", async () => {
-  for (const fault of ["failure", "scope", "cursor", "duplicate", "private"] as const) {
+  for (const fault of ["failure", "scope", "cursor", "duplicate", "private", "resolved"] as const) {
+    let calls = 0;
     const result = await read(async (_db, _problem, query) => {
+      calls++;
       if (fault === "failure") throw new Error("PRIVATE-DATABASE-CONTENT");
       if (fault === "private") return { ...page(), problem: null };
-      if (query?.after === 0) return page([question(1)], 0, 20);
-      const next = page([question(21)], 20);
+      expect(query?.after).toBe(0);
+      if (calls === 1) return page([question(1)], 0, 20);
+      const next = page([question(21)]);
       if (fault === "scope") next.problem = { id: "P-PRIVATE", unlisted: 1 };
       if (fault === "cursor") next.cursor++;
       if (fault === "duplicate") next.questions[0]!.question_id = "Q-1";
+      if (fault === "resolved") next.questions[0]!.status = "resolved";
       return next;
     });
     expect(result.candidates).toEqual([]);

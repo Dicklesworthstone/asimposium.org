@@ -12,6 +12,10 @@ import { DEPENDENCY_CLOSURE_SQL } from "./claim-dependency-closure.ts";
 
 const PAGE_SIZE = 8;
 const MAX_CONTENT_BYTES = 16384;
+// Generic leases use the gap's object identity. They coordinate work without
+// changing its scientific history; every other unknown event remains visible
+// to the canonical decoder as an unavailable lifecycle.
+const COORDINATION_TYPES_SQL = "'lease.acquired', 'lease.released', 'lease.challenged'";
 export class ProofGapReadError extends Error {
   readonly code: "query" | "not-found" | "unavailable";
   constructor(code: "query" | "not-found" | "unavailable") {
@@ -66,8 +70,11 @@ const eventJson = (alias: string) => `json_object(
  * fields and the bounded publication-pin walk before the admission limit.
  * Digest/lifecycle decoding and the verified closure remain authoritative;
  * nomination is not an exhaustive integrity audit of excluded source fields.
- * Public history remains unfiltered. */
-export function proofGapsSql(unowned: boolean, claimScoped = false): string {
+ * Nominal-open context selection includes filings with no later scientific
+ * envelope. It must accompany ordinary history, never establish that an
+ * excluded terminal envelope is a verified settlement. Public history remains
+ * unfiltered, and context selection never filters current leases. */
+export function proofGapsSql(unowned: boolean, claimScoped = false, nominalOpen = false): string {
   return `WITH cut AS (
     SELECT id, ? AS cursor FROM problems WHERE id = ? AND public_seq >= ? AND status <> 'private-draft'
       AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}
@@ -93,6 +100,14 @@ export function proofGapsSql(unowned: boolean, claimScoped = false): string {
       AND g.seq > ? AND (? IS NULL OR g.object_id = ?)
       AND g.seq = (SELECT MIN(a.seq) FROM events a WHERE a.problem_id = g.problem_id
         AND a.object_kind = 'gap' AND a.object_id = g.object_id AND a.type = 'gap.filed')
+      ${
+        nominalOpen
+          ? `AND NOT EXISTS (SELECT 1 FROM events later WHERE later.problem_id = g.problem_id
+        AND later.object_kind = 'gap' AND later.object_id = g.object_id
+        AND later.seq > g.seq AND later.seq <= cut.cursor
+        AND later.type NOT IN (${COORDINATION_TYPES_SQL}))`
+          : ""
+      }
       ${
         unowned
           ? `AND NOT EXISTS (SELECT 1 FROM events done WHERE done.problem_id = g.problem_id
@@ -125,7 +140,8 @@ export function proofGapsSql(unowned: boolean, claimScoped = false): string {
   SELECT g.object_id AS gap_id, g.object_version AS filed_version,
     h.object_version AS last_version, h.type AS last_type,
     (SELECT COUNT(*) FROM (SELECT 1 FROM events n WHERE n.problem_id = g.problem_id
-      AND n.object_kind = 'gap' AND n.object_id = g.object_id AND n.seq <= cut.cursor LIMIT 3)) AS event_count,
+      AND n.object_kind = 'gap' AND n.object_id = g.object_id AND n.seq <= cut.cursor
+      AND n.type NOT IN (${COORDINATION_TYPES_SQL}) LIMIT 3)) AS event_count,
     ${eventJson("g")} AS filing_json, ${eventJson("h")} AS last_json,
     CASE WHEN g.admission_ordinal <= ${PAGE_SIZE}
       AND c.redacted_at IS NULL AND length(CAST(c.payload_json AS BLOB)) <= ${MAX_CONTENT_BYTES}
@@ -150,6 +166,7 @@ export function proofGapsSql(unowned: boolean, claimScoped = false): string {
   FROM admitted g JOIN cut ON cut.id = g.problem_id
   JOIN events h ON h.id = (SELECT n.id FROM events n WHERE n.problem_id = g.problem_id
     AND n.object_kind = 'gap' AND n.object_id = g.object_id AND n.seq <= cut.cursor
+    AND n.type NOT IN (${COORDINATION_TYPES_SQL})
     ORDER BY n.seq DESC LIMIT 1)
   LEFT JOIN event_content c ON c.event_id = g.id AND c.payload_sha256 = g.payload_sha256
   LEFT JOIN event_content hc ON hc.event_id = h.id AND hc.payload_sha256 = h.payload_sha256
@@ -220,6 +237,7 @@ function checkQuery(
   query: ProofGapsQuery,
   unownedAt?: string,
   claimTarget?: string,
+  selection?: "nominal-open",
 ): void {
   const after = query.after ?? 0;
   if (
@@ -237,22 +255,29 @@ function checkQuery(
         query.target !== undefined ||
         unownedAt !== undefined)) ||
     (unownedAt !== undefined &&
-      (!Number.isFinite(Date.parse(unownedAt)) || new Date(unownedAt).toISOString() !== unownedAt))
+      (!Number.isFinite(Date.parse(unownedAt)) ||
+        new Date(unownedAt).toISOString() !== unownedAt)) ||
+    (selection !== undefined &&
+      (selection !== "nominal-open" ||
+        unownedAt !== undefined ||
+        claimTarget !== undefined ||
+        query.target !== undefined))
   ) {
     throw new ProofGapReadError("query");
   }
 }
 
-/** unownedAt is a server clock used only for move selection. It is NOT a
- * public query parameter. Current leases are never called historical facts. */
+/** unownedAt and selection are internal candidate selection, never public
+ * query parameters. Current leases are never called historical facts. */
 export async function readProofGaps(
   db: D1Database,
   problem: string,
   query: ProofGapsQuery,
   decoders: ProofGapDecoders,
   unownedAt?: string,
+  selection?: "nominal-open",
 ): Promise<ProofGapPage> {
-  checkQuery(problem, query, unownedAt);
+  checkQuery(problem, query, unownedAt, undefined, selection);
   const first = checkedHead(
     await db.prepare(PROOF_GAPS_HEAD_SQL).bind(problem).first<Head>(),
     problem,
@@ -260,7 +285,9 @@ export async function readProofGaps(
   const cursor = query.through ?? first.public_seq;
   if (cursor > first.public_seq) throw new ProofGapReadError("query");
   const cut = { ...query, through: cursor };
-  const batch = await db.batch(prepareProofGapSnapshot(db, problem, cut, unownedAt));
+  const batch = await db.batch(
+    prepareProofGapSnapshot(db, problem, cut, unownedAt, undefined, selection),
+  );
   return composeProofGapSnapshot(batch, problem, cut, decoders);
 }
 
@@ -276,8 +303,9 @@ export function prepareProofGapSnapshot(
   query: ProofGapsQuery & { through: number },
   unownedAt?: string,
   claimTarget?: string,
+  selection?: "nominal-open",
 ): D1PreparedStatement[] {
-  checkQuery(problem, query, unownedAt, claimTarget);
+  checkQuery(problem, query, unownedAt, claimTarget, selection);
   const cursor = query.through;
   const values: (string | number | null)[] = [cursor, problem, cursor];
   if (claimTarget !== undefined) {
@@ -290,7 +318,15 @@ export function prepareProofGapSnapshot(
   // appends cannot move this cut; present-day withdrawal always applies.
   return [
     db.prepare(PROOF_GAPS_HEAD_SQL).bind(problem),
-    db.prepare(proofGapsSql(unownedAt !== undefined, claimTarget !== undefined)).bind(...values),
+    db
+      .prepare(
+        proofGapsSql(
+          unownedAt !== undefined,
+          claimTarget !== undefined,
+          selection === "nominal-open",
+        ),
+      )
+      .bind(...values),
   ];
 }
 

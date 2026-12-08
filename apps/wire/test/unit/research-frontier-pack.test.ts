@@ -198,26 +198,28 @@ test("arrival includes actual routes and obligations with exact source pins and 
   );
 });
 
-test("settled gap prefixes are traversed before selecting later obligations at the same cursor", async () => {
+test("nominally open obligations bypass settled prefixes while unexamined history stays disclosed", async () => {
   const calls: unknown[] = [];
   const result = await read({
-    gaps: async (_db, _id, query) => {
-      calls.push(query);
-      return query?.after === 0
+    gaps: async (_db, _id, query, unownedAt, selection) => {
+      calls.push({ query, unownedAt, selection });
+      return selection === undefined
         ? gaps(
             Array.from({ length: 8 }, (_, index) => gap(index + 1, "withdrawn")),
             0,
             8,
           )
-        : gaps([gap(9), gap(10, "closed-by"), gap(11)], 8);
+        : gaps([gap(19), gap(21)]);
     },
   });
   expect(calls).toEqual([
-    { through: cursor, after: 0 },
-    { through: cursor, after: 8 },
+    { query: { through: cursor, after: 0 }, unownedAt: undefined, selection: undefined },
+    { query: { through: cursor, after: 0 }, unownedAt: undefined, selection: "nominal-open" },
   ]);
-  expect(result.candidates.map((item) => item.id)).toEqual(["G-9", "G-11"]);
-  expect(result.omitted).toEqual([]);
+  expect(result.candidates.map((item) => item.id)).toEqual(["G-19", "G-21"]);
+  expect(result.omitted).toHaveLength(1);
+  expect(result.omitted[0]?.detail).toContain("history beyond eight admissions is unexamined");
+  expect(result.omitted[0]?.detail).toContain("gaps.md?through=100&after=8");
 });
 
 test("candidate and scan limits expose continuations without skipping omitted open gaps", async () => {
@@ -226,8 +228,9 @@ test("candidate and scan limits expose continuations without skipping omitted op
   expect(selected.omitted[0]?.detail).toContain("through=100&after=3");
   let calls = 0;
   const bounded = await read({
-    gaps: async (_db, _id, query) => {
+    gaps: async (_db, _id, query, _unownedAt, selection) => {
       calls++;
+      if (selection === "nominal-open") return gaps();
       const after = query?.after ?? 0;
       return gaps(
         Array.from({ length: 8 }, (_, index) => gap(after + index + 1, "withdrawn")),
@@ -238,7 +241,7 @@ test("candidate and scan limits expose continuations without skipping omitted op
   });
   expect(calls).toBe(2);
   expect(bounded.candidates).toEqual([]);
-  expect(bounded.omitted[0]?.detail).toContain("through=100&after=16");
+  expect(bounded.omitted[0]?.detail).toContain("through=100&after=8");
   expect(bounded.actions).toHaveLength(1);
   const routes = await read({
     hypotheses: async () => hypotheses([hypothesis(1), hypothesis(2), hypothesis(3)], 3),
@@ -269,17 +272,33 @@ test("withheld and unknown history never becomes a clean or empty frontier", asy
   expect(JSON.stringify(result)).not.toContain(hypothesis().content.route);
 });
 
+test("conflicting copies across context selections cannot restore a newly withheld obligation", async () => {
+  const visible = gap(2);
+  visible.content.obligation = "WITHDRAWN-OBLIGATION-CANARY";
+  const result = await read({
+    gaps: async (_db, _id, _query, _unownedAt, selection) => {
+      if (selection === undefined) return gaps([visible]);
+      const page = gaps([{ ...visible, status: "unavailable", content: null }]);
+      page.face.omitted = ["content_unavailable", "history_unavailable"];
+      return page;
+    },
+  });
+  expect(result.candidates).toEqual([]);
+  expect(result.omitted.some((item) => item.reason === "open_proof_gaps_unavailable")).toBe(true);
+  expect(JSON.stringify(result)).not.toContain("WITHDRAWN-OBLIGATION-CANARY");
+});
+
 test("scope changes, regressing pages and reader failures are isolated and do not leak diagnostics", async () => {
   for (const fault of ["scope", "cursor", "repeat", "continuation", "failure"] as const) {
     const result = await read({
       hypotheses: async () => hypotheses([hypothesis()]),
-      gaps: async (_db, _id, query) => {
+      gaps: async (_db, _id, _query, _unownedAt, selection) => {
         if (fault === "failure") throw new Error("PRIVATE-SOURCE-CANARY");
-        if (query?.after === 0) return gaps([gap(1, "withdrawn")], 0, 1);
-        const page = gaps([gap(2)], 1);
+        if (selection === undefined) return gaps([gap(1, "withdrawn")], 0, 1);
+        const page = gaps([gap(2)]);
         if (fault === "scope") page.face.problem_id = "P-PRIVATE";
         if (fault === "cursor") page.face.cursor++;
-        if (fault === "repeat") page.face.gaps = [gap(1)];
+        if (fault === "repeat") page.face.gaps = [gap(2), gap(2)];
         if (fault === "continuation") page.face.next_after = 1;
         return page;
       },

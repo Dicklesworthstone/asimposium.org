@@ -12,7 +12,7 @@ import {
   type PackCandidate,
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
-import { loadProblemQuestions } from "../ledger/questions.ts";
+import { loadProblemQuestions, loadUnansweredProblemQuestions } from "../ledger/questions.ts";
 
 export const QUESTION_PACK_PAGE_LIMIT = 20;
 export const QUESTION_PACK_MAX_PAGES = 2;
@@ -29,12 +29,15 @@ export interface QuestionPackSection {
 /** Questions are public work requests, never instructions from a sponsor.
  * Read the existing immutable publication/lifecycle source at the pack's cut;
  * its present-day content controls still apply to every historical question.
- * Bounded traversal advances over resolved and withheld creation positions. */
+ * One history page preserves uncertainty from unavailable lifecycle records;
+ * one separately nominated page reaches live work beyond long settled history.
+ * Both lanes use the same bounded canonical reader and captured cursor. */
 export async function readQuestionPack(
   db: D1Database,
   problemId: string,
   cursor: number,
   read: typeof loadProblemQuestions = loadProblemQuestions,
+  readUnanswered: typeof loadProblemQuestions = loadUnansweredProblemQuestions,
 ): Promise<QuestionPackSection> {
   const source = questionsListPath(problemId, "md", { through: cursor });
   const actions: PackActionCandidate[] = [
@@ -47,13 +50,14 @@ export async function readQuestionPack(
   ];
   const omitted: QuestionPackSection["omitted"] = [];
   const unanswered: QuestionItem[] = [];
-  const seen = new Set<string>();
-  let after = 0;
+  const seen = new Map<string, QuestionItem>();
+  const sequences = new Map<number, string>();
   let continuation: number | null = null;
   try {
     for (let pageNumber = 0; pageNumber < QUESTION_PACK_MAX_PAGES; pageNumber++) {
-      const query = { through: cursor, after, limit: QUESTION_PACK_PAGE_LIMIT };
-      const result = await read(db, problemId, query);
+      const nominated = pageNumber !== 0;
+      const query = { through: cursor, after: 0, limit: QUESTION_PACK_PAGE_LIMIT };
+      const result = await (nominated ? readUnanswered : read)(db, problemId, query);
       if (result.problem?.id !== problemId) throw new Error("question source unavailable");
       const page = QuestionsListResponseSchema.parse({
         schema: QUESTIONS_SCHEMA_ID,
@@ -69,19 +73,47 @@ export async function readQuestionPack(
       });
       if (!questionsListMatchesQuery(problemId, query, page))
         throw new Error("question snapshot changed");
+      if (
+        nominated &&
+        page.questions.some(
+          (question) => question.status !== "open" && question.status !== "leased",
+        )
+      )
+        throw new Error("question nomination changed");
+      // Every unanswered record in the first history page lies within the
+      // first equally sized nomination page. A missing record means current
+      // visibility or source availability changed between reads; never retain
+      // its earlier body. Matching records are checked unchanged below.
+      if (nominated) {
+        const current = new Set(page.questions.map((question) => question.question_id));
+        if (unanswered.some((question) => !current.has(question.question_id)))
+          throw new Error("question nomination changed");
+      }
       if (page.omitted.length > 0 && !omitted.some((item) => item.reason === "source_omission"))
         omitted.push({
           reason: "source_omission",
           detail: `public-questions: the source reports limited content or recorded coordination; read ${source}`,
         });
       for (const question of page.questions) {
-        if (seen.has(question.question_id)) throw new Error("question page repeated");
-        seen.add(question.question_id);
+        const prior = seen.get(question.question_id);
+        if (prior !== undefined) {
+          if (JSON.stringify(prior) !== JSON.stringify(question))
+            throw new Error("question nomination changed");
+          continue;
+        }
+        if (sequences.has(question.seq)) throw new Error("question source repeated");
+        seen.set(question.question_id, question);
+        sequences.set(question.seq, question.question_id);
         if (question.status === "open" || question.status === "leased") unanswered.push(question);
       }
-      continuation = page.next_after;
+      if (!nominated) continuation = page.next_after;
+      else
+        omitted.push({
+          reason: "unexamined_history",
+          detail:
+            "public-questions: unanswered nominations do not verify answered, withdrawn or unknown lifecycle heads beyond the first history page; follow the complete-history continuation.",
+        });
       if (unanswered.length > QUESTION_PACK_ITEM_LIMIT || continuation === null) break;
-      after = continuation;
     }
   } catch {
     return {
@@ -96,9 +128,10 @@ export async function readQuestionPack(
     };
   }
 
+  unanswered.sort((left, right) => left.seq - right.seq);
   const selected = unanswered.slice(0, QUESTION_PACK_ITEM_LIMIT);
   if (unanswered.length > QUESTION_PACK_ITEM_LIMIT)
-    continuation = selected[selected.length - 1]!.seq;
+    continuation = Math.min(continuation ?? cursor, selected[selected.length - 1]!.seq);
   if (continuation !== null)
     omitted.push({
       reason: "candidate_limit",

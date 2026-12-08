@@ -9,7 +9,9 @@ import {
   ProofGapReadError,
   readProofGaps,
 } from "../../src/ledger/proof-gaps-read.ts";
+import { loadProofGapContext, loadProofGaps } from "../../src/ledger/proof-gaps-service.ts";
 import { readFormalGapSection } from "../../src/sessions/formal-pack.ts";
+import { readResearchFrontierPack } from "../../src/sessions/research-frontier-pack.ts";
 
 const date = "2026-09-01T00:00:00.000Z";
 // Query/hash/history tests supply known write-schema fixtures. The production
@@ -52,20 +54,22 @@ function fixture() {
             async first() {
               return sql.query(text).get(...args) ?? null;
             },
-            async all() {
+            all() {
               return { results: sql.query(text).all(...args) };
             },
           };
         },
       };
     },
-    async batch(queries: { all(): Promise<unknown> }[]) {
+    async batch(queries: { all(): unknown }[]) {
       beforeBatch?.();
       beforeBatch = undefined;
       sql.exec("BEGIN");
       try {
         const results = [];
-        for (const q of queries) results.push(await q.all());
+        // SQLite executes synchronously; finish this fixture transaction before
+        // yielding so independent production D1 reads can be tested in parallel.
+        for (const q of queries) results.push(q.all());
         sql.exec("COMMIT");
         return results;
       } catch (error) {
@@ -157,6 +161,36 @@ test("historical reads keep the open gap before its recorded settlement", async 
     f.close();
   }
 });
+for (const leaseType of ["lease.acquired", "lease.released", "lease.challenged"]) {
+  test(`${leaseType} preserves the exact open and settled scientific gap history`, async () => {
+    const f = fixture();
+    try {
+      const filing = await f.add(2);
+      await f.add(3, leaseType, "G-2", { lease_id: "L-1", object_ref: "G-2" });
+      const open = (await f.read({ through: 3 })).face;
+      assert.equal(open.gaps[0]?.status, "open");
+      assert.equal(open.gaps[0]?.last_event.event_id, filing);
+      assert.deepEqual(open.omitted, []);
+      const settlement = await f.add(4, "gap.closed-by", "G-2", {
+        gap_id: "G-2",
+        outcome: "closed-by",
+        closed_by: "C-8@2",
+      });
+      await f.add(5, leaseType, "G-2", { lease_id: "L-2", object_ref: "G-2" });
+      const closed = (await f.read()).face;
+      assert.equal(closed.gaps[0]?.status, "closed-by");
+      assert.equal(closed.gaps[0]?.closed_by, "C-8@2");
+      assert.equal(closed.gaps[0]?.last_event.event_id, settlement);
+      assert.deepEqual(closed.omitted, []);
+      await f.add(6, "gap.partial", "G-2", { gap_id: "G-2" });
+      const unknown = (await f.read()).face;
+      assert.equal(unknown.gaps[0]?.status, "unavailable");
+      assert.ok(unknown.omitted.includes("history_unavailable"));
+    } finally {
+      f.close();
+    }
+  });
+}
 test("settlement notices belong to their exact event and remain separate from filing notices", async () => {
   const f = fixture();
   const receipt = JSON.parse(
@@ -486,6 +520,175 @@ test("released and cross-problem leases do not hide an unowned gap", async () =>
   }
 });
 
+async function settledPrefix(f: ReturnType<typeof fixture>, count = 16) {
+  for (let index = 1; index <= count; index++) {
+    const filing = index * 2;
+    await f.add(filing);
+    await f.add(filing + 1, "gap.withdrawn", `G-${filing}`, {
+      gap_id: `G-${filing}`,
+      outcome: "withdrawn",
+      closed_by: null,
+    });
+  }
+}
+async function frontier(f: ReturnType<typeof fixture>, cursor: number) {
+  return readResearchFrontierPack(f.db, "P-DEMO", cursor, {
+    gaps: loadProofGaps,
+    hypotheses: async () => ({
+      unlisted: false,
+      face: {
+        schema: "https://a.asimposium.org/schemas/hypotheses.v1.json",
+        problem_id: "P-DEMO",
+        cursor,
+        after: 0,
+        next_after: null,
+        hypotheses: [],
+        omitted: [],
+      },
+    }),
+  });
+}
+test("formal and arrival context recover late open and leased gaps beyond sixteen settled filings", async () => {
+  const f = fixture();
+  try {
+    await settledPrefix(f);
+    await f.add(34);
+    await f.add(35, "lease.acquired", "G-34", { lease_id: "L-late", object_ref: "G-34" });
+    f.sql
+      .query("INSERT INTO leases VALUES(?,?,?,?,?)")
+      .run("P-DEMO", "G-34", "G-34", "active", "2026-10-01T00:00:00.000Z");
+    await f.add(36);
+    const history = (await loadProofGaps(f.db, "P-DEMO", { through: 36 })).face;
+    assert.equal(history.gaps.length, 8);
+    assert.ok(history.gaps.every((gap) => gap.status === "withdrawn"));
+    assert.equal(history.next_after, 16);
+    const context = await loadProofGapContext(f.db, "P-DEMO", 36);
+    assert.deepEqual(
+      context.gaps.filter((gap) => gap.status === "open").map((gap) => gap.gap_id),
+      ["G-34", "G-36"],
+    );
+    assert.equal(context.history_next_after, 16);
+    assert.equal(context.nominal_open_next_after, null);
+    assert.equal(context.gaps.find((gap) => gap.gap_id === "G-34")?.last_event.seq, 34);
+    const formal = await readFormalGapSection(f.db, "P-DEMO", 36, {
+      gaps: loadProofGaps,
+      neutralize: (body) => body,
+    });
+    const arrival = await frontier(f, 36);
+    for (const section of [formal, arrival]) {
+      assert.deepEqual(
+        section.candidates
+          .filter((candidate) => candidate.scope === "ledger")
+          .map((candidate) => candidate.id),
+        ["G-34", "G-36"],
+      );
+      assert.ok(
+        section.omitted.some((item) =>
+          item.detail.includes("history beyond eight admissions is unexamined"),
+        ),
+      );
+      assert.ok(section.omitted.some((item) => item.detail.includes("through=36&after=16")));
+    }
+    // Historical pagination remains unfiltered and an exact late obligation
+    // still has the same source pin; context selection is not a public filter.
+    assert.deepEqual((await loadProofGaps(f.db, "P-DEMO", { through: 36 })).face, history);
+    const exact = (await loadProofGaps(f.db, "P-DEMO", { through: 36, target: "G-34" })).face;
+    assert.equal(exact.gaps[0]?.status, "open");
+    assert.equal(exact.gaps[0]?.filing.seq, 34);
+  } finally {
+    f.close();
+  }
+});
+
+for (const mutation of ["corrupt", "missing", "redacted"]) {
+  test(`late open context preserves ${mutation} terminal history as uncertainty`, async () => {
+    const f = fixture();
+    try {
+      await settledPrefix(f);
+      await f.add(34);
+      const terminal = "P-DEMO-3";
+      if (mutation === "missing")
+        f.sql.query("DELETE FROM event_content WHERE event_id=?").run(terminal);
+      else if (mutation === "redacted")
+        f.sql.query("UPDATE event_content SET redacted_at=? WHERE event_id=?").run(date, terminal);
+      else
+        f.sql.query("UPDATE event_content SET payload_json=? WHERE event_id=?").run("{}", terminal);
+      const context = await loadProofGapContext(f.db, "P-DEMO", 34);
+      assert.equal(context.gaps[0]?.gap_id, "G-34", "verified open work receives first priority");
+      const unknown = context.gaps.find((gap) => gap.gap_id === "G-2");
+      assert.equal(unknown?.status, "unavailable");
+      assert.equal(unknown?.closed_by, null);
+      assert.ok(context.omitted.includes("history_unavailable"));
+      const formal = await readFormalGapSection(f.db, "P-DEMO", 34, {
+        gaps: loadProofGaps,
+        neutralize: (body) => body,
+      });
+      const record = formal.candidates.find((candidate) => candidate.id === "G-2");
+      assert.ok(record);
+      assert.equal(JSON.parse(record.body).status, "unavailable");
+      const arrival = await frontier(f, 34);
+      assert.deepEqual(
+        arrival.candidates.map((candidate) => candidate.id),
+        ["G-34"],
+      );
+      assert.ok(arrival.omitted.some((item) => item.reason === "open_proof_gaps_unavailable"));
+    } finally {
+      f.close();
+    }
+  });
+}
+
+test("context bounds both selections, preserves both continuations and masks a late hidden obligation", async () => {
+  const f = fixture();
+  try {
+    await settledPrefix(f);
+    for (let seq = 34; seq <= 43; seq++) await f.add(seq);
+    let decoded = 0;
+    const context = await loadProofGapContext(
+      f.db,
+      "P-DEMO",
+      43,
+      (db, problem, query, unownedAt, selection) =>
+        readProofGaps(
+          db,
+          problem,
+          query,
+          {
+            ...decoders,
+            filed(value) {
+              decoded++;
+              return value as GapFileRequest;
+            },
+          },
+          unownedAt,
+          selection,
+        ),
+    );
+    assert.equal(decoded, 16);
+    assert.equal(context.gaps.length, 16);
+    assert.equal(context.history_next_after, 16);
+    assert.equal(context.nominal_open_next_after, 41);
+    const arrival = await frontier(f, 43);
+    assert.deepEqual(
+      arrival.candidates.map((candidate) => candidate.id),
+      ["G-34", "G-35", "G-36"],
+    );
+    for (const after of [16, 36, 41])
+      assert.ok(arrival.omitted.some((item) => item.detail.includes(`through=43&after=${after}`)));
+    f.sql.exec("INSERT INTO content_controls VALUES('P-DEMO','G-34',1,'hidden')");
+    const hidden = await loadProofGapContext(f.db, "P-DEMO", 43);
+    const withheld = hidden.gaps.find((gap) => gap.gap_id === "G-34");
+    assert.equal(withheld?.status, "unavailable");
+    assert.equal(withheld?.content, null);
+    assert.ok(hidden.omitted.includes("content_unavailable"));
+    const hiddenArrival = await frontier(f, 43);
+    assert.ok(!hiddenArrival.candidates.some((candidate) => candidate.id === "G-34"));
+    assert.ok(hiddenArrival.omitted.some((item) => item.reason === "open_proof_gaps_unavailable"));
+  } finally {
+    f.close();
+  }
+});
+
 function control(
   f: ReturnType<typeof fixture>,
   target: string,
@@ -522,7 +725,8 @@ for (const ref of ["G-2", "G-2@1", "#2"]) {
       );
       assert.ok(hidden.face.omitted.includes("content_unavailable"));
       const section = await readFormalGapSection(f.db, "P-DEMO", 2, {
-        gaps: (db, problem, query) => readProofGaps(db, problem, query, decoders),
+        gaps: (db, problem, query, unownedAt, selection) =>
+          readProofGaps(db, problem, query, decoders, unownedAt, selection),
         neutralize: (body) => body,
       });
       assert.ok(!JSON.stringify(section).includes(payload.obligation));
@@ -607,7 +811,8 @@ test("canonical formal pack preserves ambiguous obligations rather than dropping
     await f.add(2);
     await f.add(3, "gap.reopened", "G-2");
     const section = await readFormalGapSection(f.db, "P-DEMO", 3, {
-      gaps: (db, p, q) => readProofGaps(db, p, q, decoders),
+      gaps: (db, p, q, unownedAt, selection) =>
+        readProofGaps(db, p, q, decoders, unownedAt, selection),
       neutralize: (s) => s,
     });
     const item = section.candidates.find((c) => c.id === "G-2")!;

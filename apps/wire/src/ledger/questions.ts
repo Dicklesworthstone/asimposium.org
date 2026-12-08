@@ -141,10 +141,11 @@ async function questionPayload(raw: string | null, digest: string) {
   }
 }
 
-export async function loadProblemQuestions(
+async function readProblemQuestionPage(
   db: D1Database,
   problemId: string,
-  options: LoadProblemQuestionsOptions = {},
+  options: LoadProblemQuestionsOptions,
+  unansweredOnly: boolean,
 ): Promise<{
   questions: QuestionItem[];
   omitted: string[];
@@ -166,9 +167,20 @@ export async function loadProblemQuestions(
   );
   if (!parsedOptions.success) throw new QuestionReadError("CURSOR_INVALID");
   const { through, after = 0, target, status: requestedStatus } = parsedOptions.data;
+  if (unansweredOnly && (target !== undefined || requestedStatus !== undefined))
+    throw new QuestionReadError("CURSOR_INVALID");
   const limit =
     target === undefined ? (parsedOptions.data.limit ?? QUESTIONS_LIST_DEFAULT_LIMIT) : 1;
-  const omitted: string[] = [];
+  const omitted: string[] = unansweredOnly
+    ? [
+        "Unanswered nomination does not assess answered, withdrawn or unknown lifecycle heads; inspect the complete question history.",
+      ]
+    : [];
+  const latestQuestionSequence = `SELECT MAX(latest.seq) FROM events latest
+    WHERE latest.problem_id = p.id AND latest.object_kind = 'question'
+      AND latest.object_id = a.object_id AND latest.seq <= p.public_seq
+      AND latest.seq <= p.through
+      AND latest.type NOT IN ('lease.acquired', 'lease.released', 'lease.challenged')`;
 
   const query = `
     WITH scope AS (
@@ -182,7 +194,17 @@ export async function loadProblemQuestions(
         AND (? IS NULL OR e.object_id = ?)
       GROUP BY e.object_id
     ), page AS (
-      SELECT a.* FROM admissions a WHERE a.first_seq > ? ORDER BY a.first_seq LIMIT ?
+      SELECT a.* FROM admissions a ${unansweredOnly ? "JOIN scope p" : ""}
+      WHERE a.first_seq > ?
+      ${
+        unansweredOnly
+          ? `AND EXISTS (SELECT 1 FROM events nominated
+              WHERE nominated.problem_id = p.id
+                AND nominated.seq = (${latestQuestionSequence})
+                AND nominated.type IN ('question.asked', 'question.leased'))`
+          : ""
+      }
+      ORDER BY a.first_seq LIMIT ?
     ), sources AS (
     SELECT
       e.object_id AS question_id,
@@ -216,13 +238,7 @@ export async function loadProblemQuestions(
         THEN 1 ELSE 0 END AS withheld
     FROM page a JOIN scope p
     JOIN events e ON e.problem_id = p.id AND e.seq = a.first_seq
-    JOIN events h ON h.problem_id = p.id AND h.seq = (
-      SELECT MAX(latest.seq) FROM events latest
-      WHERE latest.problem_id = p.id AND latest.object_kind = 'question'
-        AND latest.object_id = a.object_id AND latest.seq <= p.public_seq
-        AND latest.seq <= p.through
-        AND latest.type NOT IN ('lease.acquired', 'lease.released', 'lease.challenged')
-    )
+    JOIN events h ON h.problem_id = p.id AND h.seq = (${latestQuestionSequence})
     LEFT JOIN event_content ec ON ec.event_id = e.id
                          AND ec.payload_sha256 = e.payload_sha256
     LEFT JOIN event_content hc ON hc.event_id = h.id
@@ -426,6 +442,29 @@ export async function loadProblemQuestions(
       "Lease state reflects the recorded event at this snapshot; heartbeat renewals and current availability are not implied.",
     );
   return { questions, omitted, problem, ...page };
+}
+
+/** Public collection traversal keeps its original history and continuation
+ * contract. A status filter applies only after source verification. */
+export function loadProblemQuestions(
+  db: D1Database,
+  problemId: string,
+  options: LoadProblemQuestionsOptions = {},
+) {
+  return readProblemQuestionPage(db, problemId, options, false);
+}
+
+/** Server-only nomination for arrival packs, before the bounded source read.
+ * Envelope types locate possible unanswered work; the ordinary digest and
+ * lifecycle reader must still verify every returned question. Skipped terminal
+ * or unknown heads are not declared settled, and the historical lane remains
+ * necessary to disclose unavailable answers and omitted history. */
+export function loadUnansweredProblemQuestions(
+  db: D1Database,
+  problemId: string,
+  options: LoadProblemQuestionsOptions = {},
+) {
+  return readProblemQuestionPage(db, problemId, options, true);
 }
 
 /** Render Diptych Markdown face: GET /p/:id/questions.md */

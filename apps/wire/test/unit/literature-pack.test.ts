@@ -9,13 +9,17 @@ import {
 import { neutralizeUntrustedBody } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { CommittedCitationsRead } from "../../src/ledger/citation-read.ts";
+import { loadProblemCitations } from "../../src/ledger/citations.ts";
+import { loadClaimsList } from "../../src/ledger/claims-list-read.ts";
 import {
   type LiteraturePackDependencies,
   readLiteraturePack,
 } from "../../src/sessions/literature-pack.ts";
+import { appendClaimsListFixture } from "../support/claims-list-fixture.ts";
+import { publicationContextFixture } from "../support/publication-context.ts";
 
-// Composition fixtures only. The pack journey separately exercises the
-// mounted production readers and real local Workerd/D1/R2 publications.
+// Composition and actual-SQL unit fixtures. Neither is native Workerd/D1/R2
+// acceptance; the pack journey exercises those separately.
 const db = {} as D1Database;
 const PROBLEM = "P-LITERATURE";
 const CURSOR = 100;
@@ -97,6 +101,195 @@ function deps(overrides: Partial<LiteraturePackDependencies> = {}): LiteraturePa
 }
 const read = (dependencies = deps()) => readLiteraturePack(db, PROBLEM, CURSOR, dependencies);
 
+const sqlDependencies: LiteraturePackDependencies = {
+  citations: loadProblemCitations,
+  claims: loadClaimsList,
+  neutralize: (body) => neutralizeUntrustedBody(body).text,
+};
+
+async function ordinaryClaimPrefix() {
+  const fixture = await publicationContextFixture();
+  await fixture.seedProblem(PROBLEM);
+  for (let number = 1; number <= 16; number++)
+    await appendClaimsListFixture(fixture.db, PROBLEM, number);
+  return fixture;
+}
+
+function hideClaim(fixture: Awaited<ReturnType<typeof publicationContextFixture>>, target: string) {
+  fixture.sql
+    .query(`INSERT INTO content_controls
+    (control_id,problem_id,target_kind,target_ref,visibility,source,reason_category,actor,reason,version,created_at)
+    VALUES(?,?,'claim',?,'hidden','operator','privacy','operator','fixture',1,?)`)
+    .run(`CC-literature-${target}`, PROBLEM, target, created);
+}
+
+test("SQL literature selection reaches relevant heads after sixteen ordinary claims", async () => {
+  const fixture = await ordinaryClaimPrefix();
+  try {
+    await appendClaimsListFixture(fixture.db, PROBLEM, 17, 1, [], "literature-claim");
+    await appendClaimsListFixture(fixture.db, PROBLEM, 18, 1, [], "novelty-claim");
+    for (const after of [0, 8]) {
+      const ordinary = await loadClaimsList(fixture.db, PROBLEM, { through: 18, after });
+      assert.deepEqual(
+        ordinary.face.claims.map((item) => item.id),
+        Array.from({ length: 8 }, (_, index) => `C-${after + index + 1}`),
+      );
+      assert.equal(ordinary.face.next_after, after + 8);
+    }
+    const canonical = await loadClaimsList(fixture.db, PROBLEM, { through: 18, after: 16 });
+    assert.deepEqual(
+      canonical.face.claims.map((item) => item.id),
+      ["C-17", "C-18"],
+    );
+    const result = await readLiteraturePack(fixture.db, PROBLEM, 18, sqlDependencies);
+    assert.deepEqual(
+      result.candidates.filter((item) => item.scope === "ledger").map((item) => item.id),
+      ["C-17@1", "C-18@1"],
+    );
+    assert.deepEqual(result.omitted, []);
+  } finally {
+    fixture.sql.close();
+  }
+});
+
+test("SQL literature candidates remain bounded with an exact public continuation", async () => {
+  const fixture = await ordinaryClaimPrefix();
+  try {
+    for (let number = 17; number <= 33; number++)
+      await appendClaimsListFixture(fixture.db, PROBLEM, number, 1, [], "literature-claim");
+    const pages: ClaimsListResponse[] = [];
+    const result = await readLiteraturePack(fixture.db, PROBLEM, 33, {
+      ...sqlDependencies,
+      claims: async (database, problem, query, selection) => {
+        assert.equal(selection, "literature");
+        const result = await loadClaimsList(database, problem, query, selection);
+        pages.push(result.face);
+        return result;
+      },
+    });
+    assert.deepEqual(
+      pages.map((page) => [page.after, page.count, page.next_after]),
+      [
+        [0, 8, 24],
+        [24, 8, 32],
+      ],
+    );
+    assert.deepEqual(
+      result.candidates.filter((item) => item.scope === "ledger").map((item) => item.id),
+      Array.from({ length: 16 }, (_, index) => `C-${index + 17}@1`),
+    );
+    assert.ok(result.omitted.some((item) => item.detail.includes("through=33&after=32")));
+    const continuation = await loadClaimsList(fixture.db, PROBLEM, { through: 33, after: 32 });
+    assert.deepEqual(
+      continuation.face.claims.map((item) => item.id),
+      ["C-33"],
+    );
+  } finally {
+    fixture.sql.close();
+  }
+});
+
+test("SQL literature selection uses the latest head at its cut without reviving hidden revisions", async () => {
+  const fixture = await ordinaryClaimPrefix();
+  const selected = async (through: number) =>
+    readLiteraturePack(fixture.db, PROBLEM, through, sqlDependencies);
+  const ids = (section: Awaited<ReturnType<typeof selected>>) =>
+    section.candidates.filter((item) => item.scope === "ledger").map((item) => item.id);
+  try {
+    await appendClaimsListFixture(fixture.db, PROBLEM, 17, 1, [], "literature-claim");
+    await appendClaimsListFixture(fixture.db, PROBLEM, 18);
+    await appendClaimsListFixture(fixture.db, PROBLEM, 17, 2, [], "definition");
+    await appendClaimsListFixture(fixture.db, PROBLEM, 18, 2, [], "novelty-claim");
+    assert.deepEqual(ids(await selected(17)), ["C-17@1"]);
+    assert.deepEqual(ids(await selected(20)), ["C-18@2"]);
+    hideClaim(fixture, "C-18@2");
+    const current = await selected(20);
+    assert.deepEqual(ids(current), []);
+    assert.ok(current.omitted.some((item) => item.reason === "content_unavailable"));
+    assert.ok(!JSON.stringify(current).includes("fixture path 18"));
+    assert.deepEqual(ids(await selected(17)), ["C-17@1"]);
+    hideClaim(fixture, "C-17@1");
+    const historical = await selected(17);
+    assert.deepEqual(ids(historical), []);
+    assert.ok(historical.omitted.some((item) => item.reason === "content_unavailable"));
+    assert.ok(!JSON.stringify(historical).includes("fixture path 17"));
+  } finally {
+    fixture.sql.close();
+  }
+});
+
+for (const fault of [
+  "hidden-ordinary",
+  "redacted",
+  "missing",
+  "malformed",
+  "unknown-kind",
+  "digest",
+] as const) {
+  test(`SQL literature selection retains ${fault} source uncertainty`, async () => {
+    const fixture = await ordinaryClaimPrefix();
+    try {
+      await appendClaimsListFixture(
+        fixture.db,
+        PROBLEM,
+        17,
+        1,
+        [],
+        fault === "hidden-ordinary" ? "definition" : "literature-claim",
+      );
+      await appendClaimsListFixture(fixture.db, PROBLEM, 18, 1, [], "novelty-claim");
+      const event = `EV-${PROBLEM}-17-1`;
+      if (fault === "hidden-ordinary") hideClaim(fixture, "C-17");
+      else if (fault === "redacted")
+        fixture.sql
+          .query(
+            "UPDATE event_content SET redacted_at=?,redaction_reason='privacy' WHERE event_id=?",
+          )
+          .run(created, event);
+      else {
+        // Damaged-source unit fixtures only; normal immutable writes refuse this.
+        fixture.sql.exec("DROP TRIGGER event_content_lawful_redaction_only");
+        if (fault === "missing")
+          fixture.sql
+            .query("UPDATE event_content SET payload_sha256=? WHERE event_id=?")
+            .run("b".repeat(64), event);
+        else if (fault === "malformed")
+          fixture.sql
+            .query("UPDATE event_content SET payload_json='{' WHERE event_id=?")
+            .run(event);
+        else if (fault === "unknown-kind")
+          fixture.sql
+            .query(
+              "UPDATE event_content SET payload_json=json_set(payload_json,'$.kind','unrecognized') WHERE event_id=?",
+            )
+            .run(event);
+        else
+          fixture.sql
+            .query(
+              "UPDATE event_content SET payload_json=json_set(payload_json,'$.statement','CORRUPT-LITERATURE') WHERE event_id=?",
+            )
+            .run(event);
+      }
+      const candidates = await loadClaimsList(fixture.db, PROBLEM, { through: 18 }, "literature");
+      assert.deepEqual(
+        candidates.face.claims.map((item) => item.id),
+        ["C-18"],
+      );
+      assert.deepEqual(candidates.face.omitted, ["content_unavailable"]);
+      const result = await readLiteraturePack(fixture.db, PROBLEM, 18, sqlDependencies);
+      assert.deepEqual(
+        result.candidates.filter((item) => item.scope === "ledger").map((item) => item.id),
+        ["C-18@1"],
+      );
+      assert.ok(result.omitted.some((item) => item.reason === "content_unavailable"));
+      assert.ok(!JSON.stringify(result).includes("CORRUPT-LITERATURE"));
+      assert.ok(!JSON.stringify(result).includes("fixture path 17"));
+    } finally {
+      fixture.sql.close();
+    }
+  });
+}
+
 test("literature combines exact sources and relevant claim summaries without upgrading them", async () => {
   const calls: unknown[] = [];
   const result = await read(
@@ -105,8 +298,8 @@ test("literature combines exact sources and relevant claim summaries without upg
         calls.push(["citations", problem, query]);
         return citationPage([citation(), citation(4, true)]);
       },
-      claims: async (_db, problem, query) => {
-        calls.push(["claims", problem, query]);
+      claims: async (_db, problem, query, selection) => {
+        calls.push(["claims", problem, query, selection]);
         return {
           face: claimPage([claim(), claim(3, "novelty-claim"), claim(5, "conjecture")]),
           unlisted: false,
@@ -116,7 +309,7 @@ test("literature combines exact sources and relevant claim summaries without upg
   );
   assert.deepEqual(calls, [
     ["citations", PROBLEM, { through: CURSOR, limit: 20 }],
-    ["claims", PROBLEM, { through: CURSOR, after: 0 }],
+    ["claims", PROBLEM, { through: CURSOR, after: 0 }, "literature"],
   ]);
   const records = result.candidates
     .filter((item) => item.scope === "ledger")
