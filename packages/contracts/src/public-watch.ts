@@ -103,6 +103,8 @@ export function publicWatchPath(path: string): "cursor" | "face" | "sse" | undef
   const claim = /^\/p\/([^/]+)\/claims\/C-([1-9][0-9]*)(?:@([1-9][0-9]*))?\.json$/.exec(decoded);
   const deadEnds = /^\/p\/([^/]+)\/dead-ends\.json$/.exec(decoded);
   const events = /^\/p\/([^/]+)\/events\.json$/.exec(decoded);
+  const hypotheses =
+    /^\/p\/([^/]+)\/hypotheses(?:\/(H-(?:[0-9A-HJKMNP-TV-Z]{1,78}|[0-9a-f]{64})))?\.json$/.exec(decoded);
   const previews = /^\/p\/([^/]+)\/(citations|commentary)\.json$/.exec(decoded);
   if (problem && PROBLEM.test(problem[1] ?? "")) {
     permitted = [];
@@ -115,6 +117,11 @@ export function publicWatchPath(path: string): "cursor" | "face" | "sse" | undef
     permitted = ["through"];
     const through = query.get("through");
     if (through !== null && parsePublicWatchCursor(through) === undefined) return undefined;
+  } else if (hypotheses && PROBLEM.test(hypotheses[1] ?? "")) {
+    permitted = hypotheses[2] === undefined ? ["after", "through"] : ["through"];
+    const after = parsePublicWatchCursor(query.get("after") ?? "0");
+    const through = parsePublicWatchCursor(query.get("through") ?? String(Number.MAX_SAFE_INTEGER));
+    if (after === undefined || through === undefined || after > through) return undefined;
   } else if (deadEnds && PROBLEM.test(deadEnds[1] ?? "")) {
     permitted = ["include_superseded"];
     const history = query.get("include_superseded");
@@ -154,7 +161,7 @@ export function publicWatchPath(path: string): "cursor" | "face" | "sse" | undef
     permitted = ["after"];
     const after = query.get("after");
     if (after !== null && !PROBLEM.test(after)) return undefined;
-  } else if (decoded === "/now.json") {
+  } else if (decoded === "/now.json" || decoded === "/results.json") {
     permitted = ["before"];
   } else if (decoded === "/reviews.json") {
     permitted = ["kind", "problem", "area", "after"];

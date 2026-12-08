@@ -693,3 +693,26 @@ test("same-cursor citation withdrawals and commentary tombstones refresh their r
     f.watch.stop();
   }
 });
+
+test("hypothesis and honors pages revalidate their exact rendered resource after a ledger change", async () => {
+  const before = encodeURIComponent(JSON.stringify(["n1", "2026-11-13T00:00:00.000Z", "P-DEMO", 8, "EV-8"]));
+  for (const path of [
+    "/p/P-DEMO/hypotheses.json?through=42&after=8",
+    "/p/P-DEMO/hypotheses/H-1.json?through=42",
+    "/results.json",
+    `/results.json?before=${before}`,
+  ]) {
+    const f = fixture([{ path, etag: '"rendered"' }]);
+    await f.start();
+    assert.equal(f.last()?.status, "current", path);
+    f.cursor(2);
+    f.tags.set(path, '"revised"');
+    await f.clock.advance(10_000);
+    assert.equal(f.refreshes(), 1, path);
+    const probe = f.calls.at(-1);
+    assert.ok(probe);
+    assert.equal(probe.url.pathname + probe.url.search, path);
+    assert.equal(new Headers(probe.init.headers).get("if-none-match"), '"rendered"');
+    f.watch.stop();
+  }
+});
