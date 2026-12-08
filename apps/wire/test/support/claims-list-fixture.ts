@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ClaimDependencyPin } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { writeLedgerEvent } from "../../src/krater/krater.ts";
@@ -10,6 +11,7 @@ export async function appendClaimsListFixture(
   problem: string,
   number: number,
   version = 1,
+  dependencyPins?: readonly ClaimDependencyPin[],
 ) {
   const id = `C-${number}`;
   const statement = `Let the fixture path ${number} have ${version} distinguished endpoints.`;
@@ -35,6 +37,7 @@ export async function appendClaimsListFixture(
         kind: "definition",
         statement,
         falsifier: null,
+        ...(dependencyPins === undefined ? {} : { dependency_pins: dependencyPins }),
         ...(version > 1 ? { base_version: version - 1 } : {}),
       }),
       attribution: {

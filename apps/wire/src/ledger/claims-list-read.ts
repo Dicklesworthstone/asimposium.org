@@ -171,75 +171,84 @@ export async function loadClaimsList(
   const sources = snapshot[1]?.results as unknown as Source[];
   if (!Array.isArray(sources) || sources.length !== admitted.length)
     throw new ClaimsListReadError("unavailable");
+  // At most eight roots share this captured cut. Each keeps the canonical
+  // scientific/dependency byte and row limits, but independent premise reads
+  // need not pay eight sequential D1 round trips. Collect results in admission
+  // order only after every assessment succeeds; completion order must never
+  // change either the public page or its omission metadata.
+  const assessed = await Promise.all(
+    sources.map(
+      async (
+        row,
+        index,
+      ): Promise<
+        { claim: ClaimListEntry } | { omission: "content_unavailable" | "standing_unavailable" }
+      > => {
+        const admission = admitted[index];
+        if (
+          !admission ||
+          row.event_id !== admission.event_id ||
+          row.id !== admission.id ||
+          row.version !== admission.version ||
+          row.source_seq !== admission.source_seq
+        )
+          throw new ClaimsListReadError("unavailable");
+        if (row.payload_json === null) return { omission: "content_unavailable" };
+        let payload: Record<string, unknown>;
+        try {
+          payload = await checkedScientificPayload({
+            payload_json: row.payload_json,
+            payload_sha256: row.payload_sha256,
+          });
+        } catch (error) {
+          if (!(error instanceof ScientificInputError)) throw error;
+          return { omission: "content_unavailable" };
+        }
+        const kind = ClaimKindSchema.safeParse(payload.kind);
+        if (
+          !kind.success ||
+          payload.claim_id !== row.id ||
+          typeof payload.statement !== "string" ||
+          payload.statement.length < 1 ||
+          payload.statement.length > 8192 ||
+          (row.version > 1 && payload.base_version !== row.version - 1)
+        )
+          return { omission: "content_unavailable" };
+        const history = snapshot[index + 2]?.results as unknown as ScientificRow[];
+        if (!Array.isArray(history)) throw new ClaimsListReadError("unavailable");
+        if (
+          history.length > SCIENTIFIC_READ_BUDGET.maxRows ||
+          history.some((entry) => entry.scientific_budget_exceeded !== 0)
+        )
+          return { omission: "standing_unavailable" };
+        const science = history.filter((entry) => entry.target_version <= row.version);
+        let fold = await foldScientificRows(science);
+        if (fold.currentVersion !== row.version) return { omission: "standing_unavailable" };
+        fold = await readPremiseAwareDisposition(db, problem, cursor, row.id, science, fold);
+        const notice = publicationScreeningNotice(row.screening_provenance);
+        const created = new Date(row.created_at);
+        if (!Number.isFinite(created.getTime())) throw new ClaimsListReadError("unavailable");
+        return {
+          claim: {
+            id: row.id,
+            version: row.version,
+            kind: kind.data,
+            statement: payload.statement,
+            source_seq: row.source_seq,
+            created_at: created.toISOString(),
+            stale: fold.stale,
+            ...(notice === undefined ? {} : { screening_notice: notice }),
+          },
+        };
+      },
+    ),
+  );
   const claims: ClaimListEntry[] = [];
   const omitted = new Set<ClaimsListResponse["omitted"][number]>();
   if (admitted.length < page.length) omitted.add("content_unavailable");
-  for (const [index, row] of sources.entries()) {
-    const admission = admitted[index];
-    if (
-      !admission ||
-      row.event_id !== admission.event_id ||
-      row.id !== admission.id ||
-      row.version !== admission.version ||
-      row.source_seq !== admission.source_seq
-    )
-      throw new ClaimsListReadError("unavailable");
-    if (row.payload_json === null) {
-      omitted.add("content_unavailable");
-      continue;
-    }
-    let payload: Record<string, unknown>;
-    try {
-      payload = await checkedScientificPayload({
-        payload_json: row.payload_json,
-        payload_sha256: row.payload_sha256,
-      });
-    } catch (error) {
-      if (!(error instanceof ScientificInputError)) throw error;
-      omitted.add("content_unavailable");
-      continue;
-    }
-    const kind = ClaimKindSchema.safeParse(payload.kind);
-    if (
-      !kind.success ||
-      payload.claim_id !== row.id ||
-      typeof payload.statement !== "string" ||
-      payload.statement.length < 1 ||
-      payload.statement.length > 8192 ||
-      (row.version > 1 && payload.base_version !== row.version - 1)
-    ) {
-      omitted.add("content_unavailable");
-      continue;
-    }
-    const history = snapshot[index + 2]?.results as unknown as ScientificRow[];
-    if (!Array.isArray(history)) throw new ClaimsListReadError("unavailable");
-    if (
-      history.length > SCIENTIFIC_READ_BUDGET.maxRows ||
-      history.some((entry) => entry.scientific_budget_exceeded !== 0)
-    ) {
-      omitted.add("standing_unavailable");
-      continue;
-    }
-    const science = history.filter((entry) => entry.target_version <= row.version);
-    let fold = await foldScientificRows(science);
-    if (fold.currentVersion !== row.version) {
-      omitted.add("standing_unavailable");
-      continue;
-    }
-    fold = await readPremiseAwareDisposition(db, problem, cursor, row.id, science, fold);
-    const notice = publicationScreeningNotice(row.screening_provenance);
-    const created = new Date(row.created_at);
-    if (!Number.isFinite(created.getTime())) throw new ClaimsListReadError("unavailable");
-    claims.push({
-      id: row.id,
-      version: row.version,
-      kind: kind.data,
-      statement: payload.statement,
-      source_seq: row.source_seq,
-      created_at: created.toISOString(),
-      stale: fold.stale,
-      ...(notice === undefined ? {} : { screening_notice: notice }),
-    });
+  for (const result of assessed) {
+    if ("claim" in result) claims.push(result.claim);
+    else omitted.add(result.omission);
   }
   const scanned = page.at(-1)?.source_seq ?? after;
   const next = selection.results.length > CLAIMS_LIST_PAGE_SIZE ? scanned : null;
