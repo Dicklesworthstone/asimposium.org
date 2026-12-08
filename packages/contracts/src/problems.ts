@@ -11,6 +11,7 @@ import {
   SponsorProblemHideRequestSchema,
 } from "./problem-hiding.ts";
 import {
+  ExternalExpertReviewRevokeRequestSchema,
   ProblemNoClaimBoundarySchema,
   ProblemResolutionDirectionSchema,
 } from "./problem-resolution.ts";
@@ -1316,6 +1317,7 @@ export const ProblemLifecycleContractsSchema = z
   .object({
     status: ProblemStatusSchema,
     resolution_direction: ProblemResolutionDirectionSchema,
+    external_expert_review_revoke_request: ExternalExpertReviewRevokeRequestSchema,
     famous_guardrail: ProblemFamousGuardrailSchema,
     no_claim_boundary: ProblemNoClaimBoundarySchema,
     closing_synthesis: ProblemClosingSynthesisSchema,

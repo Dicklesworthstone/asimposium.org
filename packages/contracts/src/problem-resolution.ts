@@ -91,6 +91,16 @@ export type ExternalExpertReviewCreateRequest = z.infer<
   typeof ExternalExpertReviewCreateRequestSchema
 >;
 
+export const ExternalExpertReviewRevokeRequestSchema = z
+  .object({
+    review_record_id: ExternalExpertReviewIdSchema,
+    reason: z.enum(["withdrawn-by-reviewer", "recorded-in-error"]),
+  })
+  .strict();
+export type ExternalExpertReviewRevokeRequest = z.infer<
+  typeof ExternalExpertReviewRevokeRequestSchema
+>;
+
 export const ExternalExpertReviewRecordSchema = z
   .object({
     review_record_id: ExternalExpertReviewIdSchema,

@@ -888,6 +888,8 @@ export {
   ExternalExpertReviewIdSchema,
   type ExternalExpertReviewRecord,
   ExternalExpertReviewRecordSchema,
+  type ExternalExpertReviewRevokeRequest,
+  ExternalExpertReviewRevokeRequestSchema,
   type ExternalExpertReviewVerdict,
   ExternalExpertReviewVerdictSchema,
 } from "./problem-resolution.ts";

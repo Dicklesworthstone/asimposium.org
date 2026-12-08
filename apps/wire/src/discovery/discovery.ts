@@ -275,6 +275,7 @@ export const DISCOVERY_UNDISCLOSED_ROUTES: Readonly<Record<string, true>> = Obje
   "POST /v1/operators/problems/:problemId/search-index/rebuild": true,
   "GET /v1/operators/problems/:id/external-expert-reviews": true,
   "POST /v1/operators/problems/:id/external-expert-reviews": true,
+  "POST /v1/operators/problems/:id/external-expert-reviews/revoke": true,
   // OPS.7 minimal transactional email sponsor/operator/human-unsubscribe surface.
   "GET /v1/sponsors/email-preferences": true,
   "POST /v1/sponsors/email-preferences": true,

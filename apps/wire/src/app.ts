@@ -727,7 +727,7 @@ function isEnrollmentPath(pathname: string): boolean {
       segments[5] !== "" &&
       !segments[5]?.includes("/") &&
       segments[6] === "publish") ||
-    (segments.length === 5 &&
+    ((segments.length === 5 || (segments.length === 6 && segments[5] === "revoke")) &&
       segments[0] === "v1" &&
       segments[1] === "operators" &&
       segments[2] === "problems" &&

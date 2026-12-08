@@ -1271,9 +1271,28 @@ test("Fable §6.2 & 2026-11-02: famous-problem resolve requires verified operato
       reviewed_at: "2026-11-21T12:10:00.000Z",
       no_claim_boundary: BOUNDARY,
     });
-    f.sql
-      .query("UPDATE external_expert_reviews SET revoked_at = ? WHERE review_record_id = ?")
-      .run("2026-11-21T12:12:00.000Z", revokedRec.review_record_id);
+    const revokePath = `/v1/operators/problems/${PROBLEM}/external-expert-reviews/revoke`;
+    const revoke = (body: unknown, path = revokePath) => router.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const command = { review_record_id: revokedRec.review_record_id, reason: "withdrawn-by-reviewer" };
+    expect((await revoke({ ...command, reason: "unknown" })).status).toBe(422);
+    expect((await revoke(command, revokePath.replace(PROBLEM, "P-OTHER"))).status).toBe(404);
+    const revocations = await Promise.all([revoke(command), revoke(command)]);
+    expect(revocations.map((response) => response.status)).toEqual([200, 200]);
+    const receipt = ExternalExpertReviewRecordSchema.parse(await revocations[0]!.json());
+    expect(receipt.revoked_at).not.toBeNull();
+    expect(receipt).toEqual({ ...revokedRec, revoked_at: receipt.revoked_at });
+    expect(await revocations[1]!.json()).toEqual(receipt);
+    expect(f.sql.query(
+      "SELECT operator_id, reason, before_state_digest, after_state_digest FROM operator_audit WHERE action = 'external-expert-review-revoked' AND target_id = ?",
+    ).all(revokedRec.review_record_id)).toEqual([{
+      operator_id: "usr_op_famous", reason: command.reason,
+      before_state_digest: await sha256Hex(canonicalJson(revokedRec)),
+      after_state_digest: await sha256Hex(canonicalJson(receipt)),
+    }]);
     const revokedRes = await apply(
       { ...baseResolve, external_expert_review_proof: revokedRec.review_record_id },
       "famous-revoked",

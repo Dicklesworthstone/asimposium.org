@@ -422,11 +422,12 @@
       "id": "problems",
       "url": "https://a.asimposium.org/schemas/problems.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 249380,
+      "body_bytes": 249924,
       "slice_url_template": "https://a.asimposium.org/schemas/problems.v1/{property}.json",
       "slices": [
         "status",
         "resolution_direction",
+        "external_expert_review_revoke_request",
         "famous_guardrail",
         "no_claim_boundary",
         "closing_synthesis",
