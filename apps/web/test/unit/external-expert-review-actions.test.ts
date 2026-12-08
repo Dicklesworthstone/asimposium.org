@@ -20,6 +20,7 @@ beforeAll(async () => {
   actualTransport = { ...(await import("../../lib/external-expert-reviews")) };
   mock.module("@/lib/admin", () => ({ ...actualAdmin, requireOperatorSession: async () => session }));
   mock.module("@/lib/external-expert-reviews", () => ({ ...actualTransport,
+    stoaRevokeExternalExpertReview: async (...args: unknown[]) => { writes.push(args); return response; },
     stoaRecordExternalExpertReview: async (...args: unknown[]) => {
       writes.push(args);
       if (fail) throw new Error("PRIVATE_OPERATOR_FAILURE");
@@ -28,6 +29,25 @@ beforeAll(async () => {
   }));
   const path: string = "../../app/admin/external-reviews/actions?isolated-external-review-test";
   actions = await import(path) as typeof actions;
+});
+
+test("revocation rechecks current authority and explicit confirmation before writing the selected record", async () => {
+  const data = new FormData();
+  data.set("reason", "recorded-in-error");
+  const revoke = () => actions.revokeExternalReviewAction(externalReviewOperator, externalReviewProblem,
+    externalReviewRecord.review_record_id, data);
+  expect((await revoke()).ok).toBe(false);
+  data.set("confirmed", "yes");
+  session = { state: "step_up_required", operatorId: externalReviewOperator, authIssuedAt: undefined };
+  expect((await revoke()).ok).toBe(false);
+  expect(writes).toEqual([]);
+  session = { state: "authorized", operatorId: externalReviewOperator, authIssuedAt: Math.floor(Date.now() / 1000) };
+  const revokedAt = "2026-12-01T12:00:00.000Z";
+  response = { ok: true, data: { ...externalReviewRecord, revoked_at: revokedAt } };
+  expect(await revoke()).toEqual({ ok: true, revokedAt });
+  expect(writes).toEqual([[externalReviewOperator, externalReviewProblem, {
+    review_record_id: externalReviewRecord.review_record_id, reason: "recorded-in-error",
+  }]]);
 });
 beforeEach(() => {
   session = { state: "authorized", operatorId: externalReviewOperator, authIssuedAt: Math.floor(Date.now() / 1000) };

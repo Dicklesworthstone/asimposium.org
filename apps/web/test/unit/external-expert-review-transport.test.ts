@@ -6,7 +6,7 @@ import {
 } from "../fixtures/external-expert-review";
 
 mock.module("server-only", () => ({}));
-const { stoaExternalExpertReviews, stoaRecordExternalExpertReview } = await import("../../lib/external-expert-reviews");
+const { stoaExternalExpertReviews, stoaRecordExternalExpertReview, stoaRevokeExternalExpertReview } = await import("../../lib/external-expert-reviews");
 const envKeys = ["STOA_ORIGIN", "SERVICE_ENVELOPE_PRIVATE_KEY_HEX", "SERVICE_ENVELOPE_KID", "OPERATOR_PRINCIPAL_IDS"] as const;
 const realFetch = globalThis.fetch;
 let previous: Map<string, string | undefined>;
@@ -46,6 +46,28 @@ test("operator records and retries the exact signed attestation with one retaine
       principal_type: "operator", principal_id: externalReviewOperator, route: path,
       action: "operator.external-expert-reviews.create", payload_sha256: await payloadDigest(JSON.stringify(externalReviewInput)),
     });
+  }
+});
+
+test("revocation signs the exact operator command and requires the selected record to be revoked", async () => {
+  const command = { review_record_id: externalReviewRecord.review_record_id, reason: "withdrawn-by-reviewer" } as const;
+  const revoked = { ...externalReviewRecord, revoked_at: "2026-12-01T12:00:00.000Z" };
+  let receipt = revoked;
+  globalThis.fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
+    const path = "/v1/operators/problems/" + externalReviewProblem + "/external-expert-reviews/revoke";
+    expect(String(url)).toBe(PRODUCTION_STOA_ORIGIN + path);
+    expect(init?.body).toBe(JSON.stringify(command));
+    expect(JSON.parse(new Headers(init?.headers).get(SERVICE_ENVELOPE_HEADER) ?? "{}").claims).toMatchObject({
+      principal_type: "operator", principal_id: externalReviewOperator, action: "operator.external-expert-reviews.revoke",
+      route: path, payload_sha256: await payloadDigest(JSON.stringify(command)),
+    });
+    return Response.json(receipt);
+  }) as unknown as typeof fetch;
+  const revoke = () => stoaRevokeExternalExpertReview(externalReviewOperator, externalReviewProblem, command);
+  expect(await revoke()).toEqual({ ok: true, data: revoked });
+  for (const changed of [{ problem_id: "P-OTHER" }, { review_record_id: "EER-" + "0".repeat(26) }, { revoked_at: null }]) {
+    receipt = { ...revoked, ...changed } as typeof revoked;
+    expect(await revoke()).toEqual({ ok: false, reason: "unreachable" });
   }
 });
 
