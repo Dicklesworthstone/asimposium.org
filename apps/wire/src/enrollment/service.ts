@@ -675,7 +675,7 @@ export interface FellowSessionAdmissionTarget {
   readonly problemId: string;
 }
 
-/** A close is authorized against the existing owned session and actual membership. */
+/** A close targets an owned session; workshop/publication actions also require membership. */
 export interface FellowSessionCloseTarget {
   readonly kind: "session-close";
   readonly problemId: string;
@@ -857,7 +857,11 @@ function evaluateFellowWriteAuthorization(input: {
     if (binding !== undefined && binding !== target.problemId) {
       return refusalEvaluation("problem_binding_mismatch");
     }
-    if (target.membershipRole === undefined) return refusalEvaluation("not_a_member");
+    // Removing workspace access must not strand an owned session slot or its
+    // leases. Cleanup writes only a private handback; it grants no workspace
+    // access and cannot mutate drafts or publish a shared handoff.
+    if (target.membershipRole === undefined && target.cleanupOnly !== true)
+      return refusalEvaluation("not_a_member");
   } else {
     if (target.kind !== "existing-problem") return refusalEvaluation("target_not_writable");
     if (effect === "artifact.publication-retry" && target.action !== "evidence")

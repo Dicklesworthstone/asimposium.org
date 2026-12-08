@@ -3465,6 +3465,21 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         }
       }
       const statusIntent = SessionIntentSchema.safeParse(row.intent);
+      const canClose =
+        lifecycle === "open" &&
+        authorizeFellowWrite({
+          effect: "session.close",
+          credential: auth.binding,
+          target: { kind: "session-close", problemId: row.problem_id, cleanupOnly: true },
+          usage: {
+            eventsRecorded:
+              auth.binding.grantedResources.eventBudget === undefined
+                ? 0
+                : await credentialEventsRecorded(c.env.DB, auth.binding.credentialId),
+            artifactBytesRecorded: 0,
+          },
+          now: Date.now(),
+        }).decision === "allow";
       const nextActions: SessionOpenResponse["next_actions"] =
         canRead && lifecycle === "open"
           ? [
@@ -3477,7 +3492,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 row.session_id,
                 statusIntent.success ? statusIntent.data : undefined,
               ),
-              sessionCloseNextAction(row.session_id),
             ]
           : [
               {
@@ -3486,6 +3500,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 why: "Check current identity and available actions before starting another session.",
               },
             ];
+      if (canClose) nextActions.push(sessionCloseNextAction(row.session_id));
       if (canRead && lifecycle === "open" && row.active_lease_count > 0) {
         nextActions.push({
           method: "GET",

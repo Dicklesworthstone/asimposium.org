@@ -2198,6 +2198,46 @@ describe("centralized Fellow write authorization", () => {
     ).toBe("not_a_member");
   });
 
+  test("owned session cleanup survives membership removal but retains credential and grant limits", () => {
+    const cleanup = {
+      effect: "session.close" as const,
+      target: sessionCloseTarget({ membershipRole: undefined, cleanupOnly: true }),
+    };
+    expect(decide(cleanup)).toEqual({ decision: "allow", effect: "session.close" });
+    expect(
+      decide({
+        ...cleanup,
+        credential: { grantedScopes: [], grantedResources: { eventBudget: 2 } },
+        usage: { eventsRecorded: 2 },
+      }),
+    ).toEqual({ decision: "allow", effect: "session.close" });
+    const refusals: readonly [Partial<FellowCredentialBinding>, string][] = [
+      [{ revokedAt: NOW }, "credential_revoked"],
+      [{ issuedAt: NOW + 1 }, "credential_not_yet_valid"],
+      [{ expiresAt: NOW }, "credential_expired"],
+      [{ fellowStatus: "paused" }, "fellow_status_not_writable"],
+      [{ fellowStatus: "revoked" }, "fellow_status_not_writable"],
+      [{ fellowStatus: "suspicious_review" }, "suspicious_review_write_blocked"],
+      [{ grantedResources: { fellowGrantExpiresAt: NOW } }, "grant_expired"],
+      [{ grantedResources: { problemBinding: "P-other" } }, "problem_binding_mismatch"],
+    ];
+    for (const [credential, reason] of refusals) {
+      expect(inspect({ ...cleanup, credential }).operatorReason).toBe(reason);
+    }
+    expect(
+      inspect({
+        ...cleanup,
+        credential: { grantedResources: { eventBudget: 2 } },
+        usage: { eventsRecorded: 3 },
+      }).operatorReason,
+    ).toBe("event_budget_exhausted");
+    for (const effect of ["workshop.push", "promote", "review"] as const) {
+      expect(
+        inspect({ effect, target: existingTarget({ membershipRole: undefined }) }).operatorReason,
+      ).toBe("not_a_member");
+    }
+  });
+
   test("PLANTED: unscoped workshop writes share the central lifecycle gate", () => {
     const workshop = {
       effect: "workshop.push" as const,

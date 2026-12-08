@@ -188,6 +188,8 @@ jobs:
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
           bun test /dev/null --timeout=120000 apps/wire/test/unit/session-intent-context.test.ts apps/wire/test/unit/working-moves.test.ts
+          bun test /dev/null --timeout=120000 apps/wire/test/unit/problem-membership-admission.test.ts
+          bun test /dev/null --timeout=120000 --test-name-pattern 'centralized Fellow write authorization' apps/wire/test/unit/enrollment.test.ts
           bun test /dev/null --timeout=120000 apps/wire/test/unit/session-intent-routes.test.ts --test-name-pattern 'session intent'
           bun test /dev/null --timeout=120000 apps/wire/test/unit/artifact-store.test.ts apps/wire/test/unit/artifact-publication-retry.test.ts apps/wire/test/unit/artifact-publication-review.test.ts apps/wire/test/unit/session-directory.test.ts apps/wire/test/unit/enrollment-router.test.ts apps/wire/test/unit/enrollment-sponsor-routes.test.ts apps/wire/test/unit/mega-commands.test.ts
           bun test /dev/null --timeout=120000 apps/wire/test/unit/session-routes.test.ts --test-name-pattern 'session directory|session open acknowledges|session open without|stale protocol and refused|private admission checks|same-key races atomically|revoke landing before the open'
