@@ -118,10 +118,9 @@ export async function hideSponsorProblem(
     applied_at: appliedAt,
   });
   try {
-    const [control] = checkedD1Batch(
-      await db.batch([
-        db
-          .prepare(`INSERT INTO content_controls
+    const statements = [
+      db
+        .prepare(`INSERT INTO content_controls
         (control_id, problem_id, target_kind, target_ref, visibility, source,
          reason_category, actor, reason, version, created_at, actor_kind)
         SELECT ?, ?, 'problem', 'problem', 'hidden', 'operator',
@@ -131,66 +130,66 @@ export async function hideSponsorProblem(
           AND COALESCE((SELECT control_id FROM content_controls
             WHERE problem_id = ? AND target_ref = 'problem'
             ORDER BY version DESC LIMIT 1), '') = ?`)
-          .bind(
-            controlId,
-            request.problem_id,
-            sponsorId,
-            request.reason,
-            receipt.version,
-            appliedAt,
-            request.problem_id,
-            sponsorId,
-            request.step_up_authenticated_at - PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS,
-            request.step_up_authenticated_at +
-              PROBLEM_HIDE_AUTH_WINDOW_SECONDS +
-              PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS,
-            request.problem_id,
-            current?.control_id ?? "",
-          ),
-        ...(await contentControlJournalStatements(db, {
-          control_id: controlId,
-          problem_id: request.problem_id,
-          target_kind: "problem",
-          target_ref: "problem",
-          visibility: "hidden",
-          source: "operator",
-          reason_category: "sponsor-requested",
-          actor: sponsorId,
-          reason: request.reason,
-          version: receipt.version,
-          created_at: appliedAt,
-          actor_kind: "sponsor",
-        })),
-        db
-          .prepare(`INSERT INTO moderation_log
+        .bind(
+          controlId,
+          request.problem_id,
+          sponsorId,
+          request.reason,
+          receipt.version,
+          appliedAt,
+          request.problem_id,
+          sponsorId,
+          request.step_up_authenticated_at - PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS,
+          request.step_up_authenticated_at +
+            PROBLEM_HIDE_AUTH_WINDOW_SECONDS +
+            PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS,
+          request.problem_id,
+          current?.control_id ?? "",
+        ),
+      ...(await contentControlJournalStatements(db, {
+        control_id: controlId,
+        problem_id: request.problem_id,
+        target_kind: "problem",
+        target_ref: "problem",
+        visibility: "hidden",
+        source: "operator",
+        reason_category: "sponsor-requested",
+        actor: sponsorId,
+        reason: request.reason,
+        version: receipt.version,
+        created_at: appliedAt,
+        actor_kind: "sponsor",
+      })),
+      db
+        .prepare(`INSERT INTO moderation_log
         (entry_id, seq, action, category, subject, problem_id, created_at)
         SELECT ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM moderation_log),
           'hidden', 'sponsor-requested', 'problem',
           (SELECT p.id FROM problems p WHERE p.id = ? AND p.unlisted = 0
             AND p.status <> 'private-draft' AND p.public_seq > 0), ?
         WHERE EXISTS (SELECT 1 FROM content_controls WHERE control_id = ?)`)
-          .bind(mintModerationId("ML"), request.problem_id, appliedAt, controlId),
-        // This unique key is last: a concurrent loser rolls back every earlier effect.
-        db
-          .prepare(`INSERT INTO sponsor_problem_hide_receipts
+        .bind(mintModerationId("ML"), request.problem_id, appliedAt, controlId),
+      // This unique key is last: a concurrent loser rolls back every earlier effect.
+      db
+        .prepare(`INSERT INTO sponsor_problem_hide_receipts
         (sponsor_id, key_digest, request_digest, problem_id, control_id, control_version,
          step_up_authenticated_at, receipt_json, created_at)
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
         WHERE EXISTS (SELECT 1 FROM content_controls WHERE control_id = ?)`)
-          .bind(
-            sponsorId,
-            keyDigest,
-            requestDigest,
-            request.problem_id,
-            controlId,
-            receipt.version,
-            request.step_up_authenticated_at,
-            JSON.stringify(receipt),
-            appliedAt,
-            controlId,
-          ),
-      ]),
-    );
+        .bind(
+          sponsorId,
+          keyDigest,
+          requestDigest,
+          request.problem_id,
+          controlId,
+          receipt.version,
+          request.step_up_authenticated_at,
+          JSON.stringify(receipt),
+          appliedAt,
+          controlId,
+        ),
+    ];
+    const [control] = checkedD1Batch(await db.batch(statements), statements.length);
     const committed = await replay();
     if (committed !== null) return committed;
     await requireOwner(db, request.problem_id, sponsorId);

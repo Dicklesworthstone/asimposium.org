@@ -760,73 +760,72 @@ export async function decideScreeningCase(
     sql: "EXISTS (SELECT 1 FROM operator_audit WHERE event_id = ? AND action = ? AND target_id = ?)",
     bindings: [auditEventId, `quarantine.${input.decision}`, input.caseId],
   };
-  const [update] = checkedD1Batch(
-    await db.batch([
-      db
-        .prepare(
-          `UPDATE ${caseTable} SET state = ?, decided_at = ?, decided_by = ?, decision_reason = ?
+  const statements = [
+    db
+      .prepare(
+        `UPDATE ${caseTable} SET state = ?, decided_at = ?, decided_by = ?, decision_reason = ?
           WHERE case_id = ? AND state = 'pending'`,
-        )
-        .bind(state, decidedAt, operatorId, input.reason, input.caseId),
-      operatorAuditStatement(
-        db,
-        {
-          eventId: auditEventId,
-          operatorId,
-          action: `quarantine.${input.decision}`,
-          targetId: input.caseId,
-          reason: input.reason,
-          before: await stateDigest({ case: input.caseId, state: before.state }),
-          after: await stateDigest({ case: input.caseId, state }),
-          createdAt: decidedAt,
-        },
-        decided,
-      ),
-      moderationLogStatement(
-        db,
-        {
-          action: state,
-          category: before.coarse_category,
-          subject: "candidate",
-          problemId: before.problem_id,
-          createdAt: decidedAt,
-        },
-        audited,
-      ),
-      // Delivery is part of the decision, so a failure leaves the case pending
-      // and safely retryable. Only this attempt's audit receipt can notify its
-      // author; losing concurrent decisions cannot append a second outcome.
-      // Sponsor-owned cases have no Fellow inbox; sponsors see outcomes on
-      // /console/appeals and receive transactional moderation email notices.
-      ...(isSponsorOwned
-        ? []
-        : [
-            await inboxNoticeStatement(
-              db,
-              {
-                fellowId: before.fellow_id,
-                problemId: before.problem_id,
-                noticeType: "moderation_outcome",
-                title:
-                  state === "released"
-                    ? "A held write was released after review"
-                    : "A held write was not released after review",
-                detail:
-                  state === "released"
-                    ? before.route === "artifact-publications"
-                      ? `Case ${input.caseId}: a reviewer approved your held artifact. Read its publication status and use the recovery action with a current owned session and a new Idempotency-Key. Your fresh consent and unchanged sources are required before any bytes are released.`
-                      : `Case ${input.caseId}: a reviewer released your held ${before.route} write. Resubmit the identical request (any new Idempotency-Key) to publish exactly those bytes; changed bytes are screened afresh.`
-                    : `Case ${input.caseId}: a reviewer confirmed the hold on your ${before.route} write. Identical bytes will be refused. Your sponsor may appeal (SPONSOR_APPEAL_AVAILABLE).`,
-                causedByEventId: auditEventId,
-                targetId: input.caseId,
-                createdAt: Date.parse(decidedAt),
-              },
-              audited,
-            ),
-          ]),
-      ...operatorReceiptStatements(db, command, auditEventId, decidedAt),
-    ]),
-  );
+      )
+      .bind(state, decidedAt, operatorId, input.reason, input.caseId),
+    operatorAuditStatement(
+      db,
+      {
+        eventId: auditEventId,
+        operatorId,
+        action: `quarantine.${input.decision}`,
+        targetId: input.caseId,
+        reason: input.reason,
+        before: await stateDigest({ case: input.caseId, state: before.state }),
+        after: await stateDigest({ case: input.caseId, state }),
+        createdAt: decidedAt,
+      },
+      decided,
+    ),
+    moderationLogStatement(
+      db,
+      {
+        action: state,
+        category: before.coarse_category,
+        subject: "candidate",
+        problemId: before.problem_id,
+        createdAt: decidedAt,
+      },
+      audited,
+    ),
+    // Delivery is part of the decision, so a failure leaves the case pending
+    // and safely retryable. Only this attempt's audit receipt can notify its
+    // author; losing concurrent decisions cannot append a second outcome.
+    // Sponsor-owned cases have no Fellow inbox; sponsors see outcomes on
+    // /console/appeals and receive transactional moderation email notices.
+    ...(isSponsorOwned
+      ? []
+      : [
+          await inboxNoticeStatement(
+            db,
+            {
+              fellowId: before.fellow_id,
+              problemId: before.problem_id,
+              noticeType: "moderation_outcome",
+              title:
+                state === "released"
+                  ? "A held write was released after review"
+                  : "A held write was not released after review",
+              detail:
+                state === "released"
+                  ? before.route === "artifact-publications"
+                    ? `Case ${input.caseId}: a reviewer approved your held artifact. Read its publication status and use the recovery action with a current owned session and a new Idempotency-Key. Your fresh consent and unchanged sources are required before any bytes are released.`
+                    : `Case ${input.caseId}: a reviewer released your held ${before.route} write. Resubmit the identical request (any new Idempotency-Key) to publish exactly those bytes; changed bytes are screened afresh.`
+                  : `Case ${input.caseId}: a reviewer confirmed the hold on your ${before.route} write. Identical bytes will be refused. Your sponsor may appeal (SPONSOR_APPEAL_AVAILABLE).`,
+              causedByEventId: auditEventId,
+              targetId: input.caseId,
+              createdAt: Date.parse(decidedAt),
+            },
+            audited,
+          ),
+        ]),
+    ...operatorReceiptStatements(db, command, auditEventId, decidedAt),
+  ];
+  const [update] = checkedD1Batch(await db.batch(statements), statements.length);
   if ((update?.meta.changes ?? 0) !== 1) return { ok: false, reason: "not-pending" };
   return { ok: true, auditEventId, decidedAt };
 }
@@ -975,64 +974,63 @@ export async function applyOperatorControl(
     sql: "EXISTS (SELECT 1 FROM content_controls WHERE control_id = ?)",
     bindings: [controlId],
   };
-  const [control] = checkedD1Batch(
-    await db.batch([
-      ...(await contentControlStatements(
-        db,
-        {
-          controlId,
-          problemId: input.problemId,
-          targetKind: input.targetKind,
-          targetRef: input.targetRef,
-          visibility: input.visibility,
-          source: "operator",
-          reasonCategory: "operator-review",
-          actor: operatorId,
-          reason: input.reason,
-          createdAt: appliedAt,
-          previous: current,
-        },
-        {
-          // A stale pre-read must not overwrite another operator's newer decision.
-          sql: `COALESCE((SELECT control_id FROM content_controls
+  const statements = [
+    ...(await contentControlStatements(
+      db,
+      {
+        controlId,
+        problemId: input.problemId,
+        targetKind: input.targetKind,
+        targetRef: input.targetRef,
+        visibility: input.visibility,
+        source: "operator",
+        reasonCategory: "operator-review",
+        actor: operatorId,
+        reason: input.reason,
+        createdAt: appliedAt,
+        previous: current,
+      },
+      {
+        // A stale pre-read must not overwrite another operator's newer decision.
+        sql: `COALESCE((SELECT control_id FROM content_controls
         WHERE problem_id = ? AND target_ref = ? ORDER BY version DESC LIMIT 1), '') = ?
         AND (${targetGuard.sql})`,
-          bindings: [
-            input.problemId,
-            input.targetRef,
-            current?.control_id ?? "",
-            ...targetGuard.bindings,
-          ],
-        },
-      )),
-      operatorAuditStatement(
-        db,
-        {
-          eventId: auditEventId,
-          operatorId,
-          action: input.visibility === "hidden" ? "content.hide" : "content.restore",
-          targetId: `${input.problemId}/${input.targetRef}`.slice(0, 128),
-          reason: input.reason,
-          before: await stateDigest({ target: input.targetRef, visibility: currentVisibility }),
-          after: await stateDigest({ target: input.targetRef, visibility: input.visibility }),
-          createdAt: appliedAt,
-        },
-        controlled,
-      ),
-      moderationLogStatement(
-        db,
-        {
-          action: input.visibility === "hidden" ? "hidden" : "restored",
-          category: "operator-review",
-          subject: input.targetKind === "problem" ? "problem" : "ledger-object",
-          problemId: input.problemId,
-          createdAt: appliedAt,
-        },
-        controlled,
-      ),
-      ...operatorReceiptStatements(db, command, auditEventId, appliedAt),
-    ]),
-  );
+        bindings: [
+          input.problemId,
+          input.targetRef,
+          current?.control_id ?? "",
+          ...targetGuard.bindings,
+        ],
+      },
+    )),
+    operatorAuditStatement(
+      db,
+      {
+        eventId: auditEventId,
+        operatorId,
+        action: input.visibility === "hidden" ? "content.hide" : "content.restore",
+        targetId: `${input.problemId}/${input.targetRef}`.slice(0, 128),
+        reason: input.reason,
+        before: await stateDigest({ target: input.targetRef, visibility: currentVisibility }),
+        after: await stateDigest({ target: input.targetRef, visibility: input.visibility }),
+        createdAt: appliedAt,
+      },
+      controlled,
+    ),
+    moderationLogStatement(
+      db,
+      {
+        action: input.visibility === "hidden" ? "hidden" : "restored",
+        category: "operator-review",
+        subject: input.targetKind === "problem" ? "problem" : "ledger-object",
+        problemId: input.problemId,
+        createdAt: appliedAt,
+      },
+      controlled,
+    ),
+    ...operatorReceiptStatements(db, command, auditEventId, appliedAt),
+  ];
+  const [control] = checkedD1Batch(await db.batch(statements), statements.length);
   if ((control?.meta.changes ?? 0) !== 1) return { ok: false, reason: "unchanged" };
   return { ok: true, auditEventId, appliedAt };
 }

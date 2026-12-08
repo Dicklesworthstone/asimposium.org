@@ -30,6 +30,7 @@ import { captureDatabaseSql } from "../../src/krater/database-backup.ts";
 import { doctorProblemIdentifiers } from "../../src/krater/doctor.ts";
 import {
   explainUndigestedEventProbe,
+  inspectProblem,
   readClaimProjections,
   readEvents,
   rebuildPublicClaimFts,
@@ -897,5 +898,66 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
       ),
     ).rejects.toThrow("D1 batch failed");
     expect(batchCalls).toBe(3);
+
+    // Wave 37: empty [] batch responses must not slip past vacuous [].every() or missing expectedLength.
+    let emptyBatchCalls = 0;
+    const emptyBatchDb = (firstFor: (sql: string) => unknown) =>
+      ({
+        prepare: (sql: string) => {
+          const stmt = {
+            bind: () => stmt,
+            all: async () => ({ success: true, results: [], meta: {} }),
+            first: async () => firstFor(sql),
+            run: async () => ({ success: true, meta: { changes: 0 } }),
+            raw: async () => [],
+          } as unknown as D1PreparedStatement;
+          return stmt;
+        },
+        batch: async () => {
+          emptyBatchCalls += 1;
+          return [];
+        },
+      }) as unknown as D1Database;
+
+    const store = new D1EnrollmentStore(emptyBatchDb(() => null));
+    await expect(
+      store.create(
+        {
+          enrollmentId: "ASIMP-EN-0123456789ABCDEFGHJKMNPQRS",
+          sponsorId: "usr_a",
+          secretHash: "a".repeat(64),
+          secretExpiresAt: 1_800_000_000_000,
+          requestedScopes: ["promote"],
+          requestedResources: {},
+          createdAt: 1_700_000_000_000,
+          invalidated: false,
+        },
+        "ASIMP-EN-0123456789ABCDEFGHJKMNPQRT",
+      ),
+    ).rejects.toThrow();
+    expect(emptyBatchCalls).toBe(1);
+
+    await expect(
+      inspectProblem(
+        emptyBatchDb(() => null),
+        "P-TEST1",
+      ),
+    ).rejects.toThrow("problem state could not be inspected.");
+    expect(emptyBatchCalls).toBe(2);
+
+    await expect(
+      applyOperatorControl(
+        emptyBatchDb(() => null),
+        "op-1",
+        {
+          problemId: "P-TEST1",
+          targetKind: "claim",
+          targetRef: "C-1@1",
+          visibility: "hidden",
+          reason: "Short batch regression check.",
+        },
+      ),
+    ).rejects.toThrow("D1 batch failed");
+    expect(emptyBatchCalls).toBe(3);
   });
 });

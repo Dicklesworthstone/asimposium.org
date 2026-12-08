@@ -12,12 +12,12 @@ export function checkedD1Rows<T>(
 /** Fail closed when D1 batch returns fewer statements or any `{ success: false }`. */
 export function checkedD1Batch<T extends { readonly success?: boolean }>(
   results: readonly T[] | null | undefined,
-  expectedLength?: number,
+  expectedLength: number,
   message = "D1 batch failed",
 ): readonly T[] {
   if (
     !Array.isArray(results) ||
-    (expectedLength !== undefined && results.length !== expectedLength) ||
+    results.length !== expectedLength ||
     results.some((part) => !part || part.success === false)
   ) {
     throw new Error(message);

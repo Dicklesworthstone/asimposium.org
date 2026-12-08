@@ -27,6 +27,18 @@ const REDACTION_REASONS = new Set(["legal", "privacy", "severe-safety"]);
 const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const SEQ_PREDECESSOR_ERROR =
   "Krater sequence allocation refuses an inexact or exhausted predecessor.";
+const INSERT_IDEMPOTENCY_SQL = `INSERT INTO idempotency (problem_id, idempotency_key, request_digest, created_at)
+ SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM problems WHERE id = ?)
+ ON CONFLICT(problem_id, idempotency_key) DO NOTHING`;
+
+async function runKraterBatch<T = unknown>(
+  db: D1Database,
+  statements: D1PreparedStatement[],
+): Promise<D1Result<T>[]> {
+  const results = await db.batch<T>(statements);
+  checkedD1Batch(results, statements.length);
+  return results;
+}
 
 /** The sole chain formula accepted by current writes, reads, replay, and exports. */
 export const KRATER_CHAIN_VERSION = 2 as const;
@@ -1577,7 +1589,7 @@ export async function backfillKraterIntegrity(
     ),
   );
   try {
-    const batchResults = await db.batch(updates);
+    const batchResults = await runKraterBatch(db, updates);
     recordD1Results(cost, batchResults);
   } catch (_error) {
     // D1 can lose a batch response after committing it. Without result
@@ -1782,12 +1794,10 @@ export async function writeClaim(
       })) ?? [];
     let results: D1Result<SequenceRow>[];
     try {
-      results = await db.batch<SequenceRow>([
+      results = await runKraterBatch<SequenceRow>(db, [
         statement(
           db,
-          `INSERT INTO idempotency (problem_id, idempotency_key, request_digest, created_at)
-           SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM problems WHERE id = ?)
-           ON CONFLICT(problem_id, idempotency_key) DO NOTHING`,
+          INSERT_IDEMPOTENCY_SQL,
           input.problemId,
           input.idempotencyKey,
           requestDigest,
@@ -2372,12 +2382,10 @@ export async function writeClaimRevision(
       })) ?? [];
     let results: D1Result<SequenceRow>[];
     try {
-      results = await db.batch<SequenceRow>([
+      results = await runKraterBatch<SequenceRow>(db, [
         statement(
           db,
-          `INSERT INTO idempotency (problem_id, idempotency_key, request_digest, created_at)
-           SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM problems WHERE id = ?)
-           ON CONFLICT(problem_id, idempotency_key) DO NOTHING`,
+          INSERT_IDEMPOTENCY_SQL,
           input.problemId,
           input.idempotencyKey,
           requestDigest,
@@ -3094,7 +3102,7 @@ export async function writeLedgerEvent(
         before,
         expiredBefore,
       );
-      results = await db.batch<SequenceRow>(prepared.statements);
+      results = await runKraterBatch<SequenceRow>(db, prepared.statements);
     } catch (error) {
       const latestHead = await readProblemHead(db, input.problemId);
       if (
@@ -3334,7 +3342,7 @@ export async function writeLedgerBatch(
     );
     statements.push(...(await afterAllEvents(settlements)));
     try {
-      await db.batch(statements);
+      await runKraterBatch(db, statements);
       return settlements;
     } catch (error) {
       const latest = await readProblemHead(db, problemId);
@@ -3484,12 +3492,10 @@ export async function writeGapEvent(
 
     let results: D1Result<SequenceRow>[];
     try {
-      results = await db.batch<SequenceRow>([
+      results = await runKraterBatch<SequenceRow>(db, [
         statement(
           db,
-          `INSERT INTO idempotency (problem_id, idempotency_key, request_digest, created_at)
-           SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM problems WHERE id = ?)
-           ON CONFLICT(problem_id, idempotency_key) DO NOTHING`,
+          INSERT_IDEMPOTENCY_SQL,
           input.problemId,
           input.idempotencyKey,
           payloadSha256,
@@ -3772,12 +3778,10 @@ export async function writeRelationEvent(
 
     let results: D1Result<SequenceRow>[];
     try {
-      results = await db.batch<SequenceRow>([
+      results = await runKraterBatch<SequenceRow>(db, [
         statement(
           db,
-          `INSERT INTO idempotency (problem_id, idempotency_key, request_digest, created_at)
-           SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM problems WHERE id = ?)
-           ON CONFLICT(problem_id, idempotency_key) DO NOTHING`,
+          INSERT_IDEMPOTENCY_SQL,
           input.problemId,
           input.idempotencyKey,
           payloadSha256,
@@ -4056,12 +4060,10 @@ export async function writeRelationDisputeEvent(
 
     let results: D1Result<SequenceRow>[];
     try {
-      results = await db.batch<SequenceRow>([
+      results = await runKraterBatch<SequenceRow>(db, [
         statement(
           db,
-          `INSERT INTO idempotency (problem_id, idempotency_key, request_digest, created_at)
-           SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM problems WHERE id = ?)
-           ON CONFLICT(problem_id, idempotency_key) DO NOTHING`,
+          INSERT_IDEMPOTENCY_SQL,
           input.problemId,
           input.idempotencyKey,
           payloadSha256,
@@ -4764,7 +4766,7 @@ export async function inspectProblem(
 ): Promise<Record<string, number>> {
   requireIdentifier("problemId", problemId);
   try {
-    const results = await db.batch<CountRow>([
+    const results = await runKraterBatch<CountRow>(db, [
       statement(db, "SELECT COUNT(*) AS count FROM claims WHERE problem_id = ?", problemId),
       statement(
         db,

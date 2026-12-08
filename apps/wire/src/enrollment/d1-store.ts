@@ -37,6 +37,7 @@ import {
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 
 import { constantTimeEqual } from "../auth/canonical.ts";
+import { checkedD1Batch } from "../krater/public-content.ts";
 import {
   createRetentionControlRecord,
   deletionJournalStatement,
@@ -310,7 +311,6 @@ interface FellowGrantRow {
   authority_valid: number;
 }
 
-/** xya1: a credential can serve or resume only these states (0090). */
 function reclaimExpiredDeviceCodeStatements(
   db: D1Database,
   now: number,
@@ -350,6 +350,7 @@ function reclaimExpiredDeviceCodeStatements(
   ];
 }
 
+/** xya1: a credential can serve or resume only these states (0090). */
 const REBIND_LIVE_FELLOW_SQL = "fellow.status IN ('active', 'paused', 'suspicious_review')";
 
 /** The rebind grant was moved after its sponsor's panic boundary (6prt). */
@@ -640,6 +641,12 @@ export class D1EnrollmentStore implements EnrollmentStore {
     this.#db = db;
   }
 
+  async #batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+    const results = await this.#db.batch<T>(statements);
+    checkedD1Batch(results, statements.length);
+    return results;
+  }
+
   async create(
     record: EnrollmentRecord,
     replacesEnrollmentId?: string,
@@ -683,7 +690,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
 
     try {
       if (replacesEnrollmentId === undefined && idempotency === undefined) {
-        await insert().run();
+        const inserted = await insert().run();
+        if (inserted.success === false) throw new EnrollmentPersistenceError();
         return true;
       }
       const statements: D1PreparedStatement[] = [];
@@ -719,7 +727,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         statements.push(insert());
       }
       if (idempotency !== undefined) statements.push(this.idempotencyStatement(idempotency));
-      const results = await this.#db.batch(statements);
+      const results = await this.#batch(statements);
       if (results.every((result) => result.meta.changes >= 1)) return true;
       await this.raceIfPresent(idempotency);
       throw new EnrollmentError("PAIRING_INVALID");
@@ -777,7 +785,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ),
       ];
       if (idempotency !== undefined) statements.push(this.idempotencyStatement(idempotency));
-      const results = await this.#db.batch(statements);
+      const results = await this.#batch(statements);
       if (results.every((result) => result.meta.changes >= 1)) return;
       await this.raceIfPresent(idempotency);
     } catch (error) {
@@ -958,7 +966,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
           ...(idempotency === undefined ? [] : [this.idempotencyStatement(idempotency)]),
           denialJournal,
         ];
-        const results = await this.#db.batch(statements);
+        const results = await this.#batch(statements);
         // A pre-existing sponsor makes the conditional INSERT a zero-change
         // no-op. Each later statement targets one product/replay row; its D1
         // count also includes the export revision trigger's writes.
@@ -1053,7 +1061,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ),
       ];
       if (idempotency !== undefined) statements.push(this.idempotencyStatement(idempotency));
-      const results = await this.#db.batch(statements);
+      const results = await this.#batch(statements);
       // The device-grant statement's AFTER trigger also writes the immutable
       // rate projection, so D1/Bun may report two affected rows for that one
       // statement. Every product statement must still change at least once.
@@ -1581,7 +1589,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ),
         ...(idempotency === undefined ? [] : [this.idempotencyStatement(idempotency)]),
       ];
-      const results = await this.#db.batch(statements);
+      const results = await this.#batch(statements);
       const collisionRow = (results[3]?.results?.[0] ?? undefined) as
         | { readonly collided?: number }
         | undefined;
@@ -1632,7 +1640,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
        )`;
     let results: D1Result<unknown>[];
     try {
-      results = await this.#db.batch([
+      results = await this.#batch([
         sql(
           this.#db,
           `DELETE FROM device_lookup_attempts
@@ -1854,7 +1862,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     // conditional INSERT then creates only the latter in the same batch. This
     // avoids INSERT OR IGNORE so the schema can reject raw INSERT OR REPLACE of
     // a sponsor that already anchors enrollment authority.
-    const results = await this.#db.batch([
+    const results = await this.#batch([
       sql(this.#db, "UPDATE sponsors SET last_seen_at = ? WHERE sponsor_id = ?", now, sponsorId),
       sql(
         this.#db,
@@ -2142,7 +2150,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     } satisfies OperatorFellowCapOverrideResult;
     const replay = await attempt.replayFor?.(result);
     try {
-      const results = await this.#db.batch([
+      const results = await this.#batch([
         sql(
           this.#db,
           `INSERT INTO sponsor_fellow_cap_audit_events (
@@ -2335,7 +2343,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
             sql(this.#db, EXPIRE_PENDING_PROPOSAL_SQL, row.proposal_id),
             ...(idempotency === undefined ? [] : [this.idempotencyStatement(idempotency)]),
           ];
-          const results = await this.#db.batch(statements);
+          const results = await this.#batch(statements);
           if (results.every((result) => result.meta.changes >= 1)) return decision;
           await this.raceIfPresent(idempotency);
           continue;
@@ -2379,7 +2387,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
             ? { kind: "slow-down", retryAfterSeconds: pacing.retryAfterSeconds }
             : { kind: "pending", retryAfterSeconds: pacing.retryAfterSeconds };
         try {
-          const [result] = await this.#db.batch([
+          const [result] = await this.#batch([
             sql(
               this.#db,
               `UPDATE enrollment_proposals
@@ -2406,7 +2414,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         const idempotency = await attempt.replayFor?.(decision);
         if (idempotency === undefined) return decision;
         try {
-          const [result] = await this.#db.batch([this.standaloneIdempotencyStatement(idempotency)]);
+          const [result] = await this.#batch([this.standaloneIdempotencyStatement(idempotency)]);
           if (result?.meta.changes === 1) return decision;
           await this.raceIfPresent(idempotency);
           throw new EnrollmentPersistenceError();
@@ -2474,7 +2482,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
             ),
             ...(idempotency === undefined ? [] : [this.idempotencyStatement(idempotency)]),
           ];
-          const results = await this.#db.batch(statements);
+          const results = await this.#batch(statements);
           if (results.every((result) => result.meta.changes >= 1)) return decision;
           await this.raceIfPresent(idempotency);
           continue;
@@ -2578,7 +2586,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
           ),
         ];
         if (idempotency !== undefined) statements.push(this.idempotencyStatement(idempotency));
-        const results = await this.#db.batch(statements);
+        const results = await this.#batch(statements);
         if (results.every((result) => result.meta.changes === 1)) return decision;
         await this.raceIfPresent(idempotency);
       } catch (error) {
@@ -3244,7 +3252,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ? (journal as readonly D1PreparedStatement[])
         : [journal as D1PreparedStatement];
       const offset = journalStatements.length;
-      const results = await this.#db.batch([
+      const results = await this.#batch([
         ...journalStatements,
         event,
         ...(replay === undefined ? [] : [this.idempotencyStatement(replay)]),
@@ -3684,7 +3692,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     }
 
     try {
-      const results = await this.#db.batch(statements);
+      const results = await this.#batch(statements);
       if ((results[0]?.meta.changes ?? 0) < 1) {
         throw new EnrollmentPersistenceError();
       }
@@ -4009,7 +4017,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     );
 
     try {
-      const results = await this.#db.batch(statements);
+      const results = await this.#batch(statements);
       // >= 1: 0089's supersede trigger adds its rows to this count on D1.
       if ((results[0]?.meta.changes ?? 0) < 1) {
         // Lost a race: teach the current state instead of a 5xx.
@@ -4111,8 +4119,10 @@ export class D1EnrollmentStore implements EnrollmentStore {
       if ((results[0]?.meta.changes ?? 0) < 1) {
         // Only a still-pending offer can be resolved; a racing accept,
         // reject or cancel won. Teach it instead of a 5xx.
+        checkedD1Batch(results, statements.length);
         throw new EnrollmentError("TRANSFER_NOT_PENDING");
       }
+      checkedD1Batch(results, statements.length);
       return response;
     } catch (error) {
       await this.raceIfPresent(replay ?? idempotency);
@@ -4189,8 +4199,10 @@ export class D1EnrollmentStore implements EnrollmentStore {
       if ((results[0]?.meta.changes ?? 0) < 1) {
         // Only a still-pending offer can be resolved; a racing accept,
         // reject or cancel won. Teach it instead of a 5xx.
+        checkedD1Batch(results, statements.length);
         throw new EnrollmentError("TRANSFER_NOT_PENDING");
       }
+      checkedD1Batch(results, statements.length);
       return response;
     } catch (error) {
       await this.raceIfPresent(replay ?? idempotency);
@@ -4252,7 +4264,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ),
       ];
       if (idempotency !== undefined) statements.push(this.idempotencyStatement(idempotency));
-      const results = await this.#db.batch(statements);
+      const results = await this.#batch(statements);
       if ((results[1]?.meta.changes ?? 0) === 1 && (results[2]?.meta.changes ?? 1) === 1) return;
       await this.raceIfPresent(idempotency);
     } catch (error) {
@@ -4321,7 +4333,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ),
       ];
       if (idempotency !== undefined) statements.push(this.idempotencyStatement(idempotency));
-      const results = await this.#db.batch(statements);
+      const results = await this.#batch(statements);
       if (results.every((result) => result.meta.changes === 1)) return;
       await this.raceIfPresent(idempotency);
     } catch (error) {
@@ -4411,7 +4423,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ),
       ];
       if (idempotency !== undefined) statements.push(this.idempotencyStatement(idempotency));
-      const results = await this.#db.batch(statements);
+      const results = await this.#batch(statements);
       if (results.every((result) => result.meta.changes === 1)) return response;
       await this.raceIfPresent(idempotency);
     } catch (error) {
@@ -4470,7 +4482,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
           ),
         ];
         if (idempotency !== undefined) statements.push(this.idempotencyStatement(idempotency));
-        const results = await this.#db.batch(statements);
+        const results = await this.#batch(statements);
         if (results.every((result) => result.meta.changes === 1)) return terminal;
         await this.raceIfPresent(idempotency);
       } catch (error) {
@@ -4521,7 +4533,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ),
       ];
       if (idempotency !== undefined) statements.push(this.idempotencyStatement(idempotency));
-      const results = await this.#db.batch(statements);
+      const results = await this.#batch(statements);
       if (results.every((result) => result.meta.changes === 1)) return decision;
       await this.raceIfPresent(idempotency);
     } catch (error) {
@@ -4777,7 +4789,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     }
 
     try {
-      const results = await this.#db.batch(statements);
+      const results = await this.#batch(statements);
       if ((results[1]?.meta.changes ?? 0) < 1) {
         throw new EnrollmentPersistenceError();
       }

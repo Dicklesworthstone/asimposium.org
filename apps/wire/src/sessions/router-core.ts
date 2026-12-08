@@ -200,6 +200,7 @@ import {
 } from "../krater/krater";
 import { KRATER_OUTBOX_NUDGE_DEADLINE_MS, requestKraterOutbox } from "../krater/outbox-do";
 import {
+  checkedD1Batch,
   checkedD1Rows,
   eventContentHiddenSql,
   PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL,
@@ -1465,7 +1466,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sessionReplayContext(scope, principal, target, key, requestDigest),
       );
       try {
-        await db.batch([...mutation.statements(sealed, claimToken)]);
+        const statements = [...mutation.statements(sealed, claimToken)];
+        checkedD1Batch(await db.batch(statements), statements.length);
       } catch (error) {
         const winner = await readReplayRecord(db, scope, principal, key, requestDigest, target);
         if (winner !== undefined) {
@@ -2236,7 +2238,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const idleCloseAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
     const provenanceJson = JSON.stringify(snapshotSessionProvenance(binding, "implicit"));
 
-    const created = db.batch([
+    const statements = [
       db
         .prepare(
           `INSERT INTO sessions
@@ -2275,9 +2277,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
            ON CONFLICT(problem_id, fellow_id) DO NOTHING`,
         )
         .bind(problemId, fellowId, problemId, openedAt, problemId),
-    ]);
+    ];
     try {
-      await created;
+      checkedD1Batch(await db.batch(statements), statements.length);
     } catch (error) {
       if (isProblemMembershipAdmissionError(error))
         return { ok: false, response: problemMembershipAdmissionProblem() };

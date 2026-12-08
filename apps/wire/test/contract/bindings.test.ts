@@ -115,7 +115,8 @@ describe("binding names agree with the Worker configuration", () => {
             run: async () => ({ success: true }),
           };
         },
-        batch: async () => [],
+        batch: async (batch: readonly unknown[]) =>
+          batch.map(() => ({ success: true, results: [], meta: { changes: 0 } })),
       } as unknown as D1Database,
       KRATER_OUTBOX: {
         idFromName: (name: string) => name,
