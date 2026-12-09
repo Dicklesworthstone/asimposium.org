@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ArtifactUploadIdSchema } from "./artifact-uploads.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 
 export const ARTIFACT_PUBLICATIONS_SCHEMA_ID =
@@ -13,6 +14,104 @@ const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const cursor = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const positive = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const statusPath = z.string().regex(/^\/v1\/artifact-publications\/AP-[a-f0-9]{32}$/);
+export const ARTIFACT_PUBLICATION_INVENTORY_DEFAULT_LIMIT = 20;
+export const ARTIFACT_PUBLICATION_INVENTORY_MAX_LIMIT = 50;
+export const ArtifactPublicationInventoryQuerySchema = z
+  .object({
+    after: publicationId.length(35).optional(),
+    upload_id: ArtifactUploadIdSchema.length(35).optional(),
+    limit: z
+      .string()
+      .regex(/^(?:[1-9]|[1-4][0-9]|50)$(?![\s\S])/)
+      .optional(),
+  })
+  .strict();
+export type ArtifactPublicationInventoryQuery = z.infer<
+  typeof ArtifactPublicationInventoryQuerySchema
+>;
+
+/** Owner-only discovery of accepted publications, including undelivered work.
+ * Refresh the first page to discover new random IDs and changed delivery states. */
+export function artifactPublicationInventoryPath(
+  input: ArtifactPublicationInventoryQuery = {},
+): string {
+  const query = ArtifactPublicationInventoryQuerySchema.parse(input);
+  const values = [
+    ...(query.after === undefined ? [] : [`after=${query.after}`]),
+    ...(query.upload_id === undefined ? [] : [`upload_id=${query.upload_id}`]),
+    ...(query.limit === undefined ? [] : [`limit=${query.limit}`]),
+  ];
+  return `/v1/artifact-publications${values.length === 0 ? "" : `?${values.join("&")}`}`;
+}
+
+export const ArtifactPublicationInventorySchema = z
+  .object({
+    schema: z.literal(ARTIFACT_PUBLICATIONS_SCHEMA_ID),
+    upload_id: ArtifactUploadIdSchema.nullable(),
+    after: publicationId.nullable(),
+    next_after: publicationId.nullable(),
+    next_path: z.string().max(256).nullable(),
+    items: z
+      .array(
+        z
+          .object({
+            publication_id: publicationId,
+            upload_id: ArtifactUploadIdSchema,
+            problem_id: problemId,
+            evidence_id: evidenceId,
+            sha256: hash,
+            created_at: positive,
+            delivery: z.enum(["queued", "held", "release-authorized", "published"]),
+            status_path: statusPath,
+          })
+          .strict(),
+      )
+      .max(ARTIFACT_PUBLICATION_INVENTORY_MAX_LIMIT),
+    omitted: z.array(z.literal("page_limit")).max(1),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    let previous = value.after ?? "";
+    for (const item of value.items) {
+      if (
+        item.publication_id <= previous ||
+        (value.upload_id !== null && item.upload_id !== value.upload_id) ||
+        item.status_path !== `/v1/artifact-publications/${item.publication_id}`
+      )
+        context.addIssue({
+          code: "custom",
+          message:
+            "Publication entries must preserve owner-directory order, upload filter and exact status identity.",
+        });
+      previous = item.publication_id;
+    }
+    let next: ArtifactPublicationInventoryQuery | undefined;
+    if (value.next_path !== null) {
+      try {
+        const url = new URL(value.next_path, "https://a.asimposium.org");
+        next = ArtifactPublicationInventoryQuerySchema.parse(Object.fromEntries(url.searchParams));
+        if (artifactPublicationInventoryPath(next) !== value.next_path || next.limit === undefined)
+          next = undefined;
+      } catch {
+        /* Invalid continuations remain invalid below. */
+      }
+    }
+    if (
+      value.next_after === null
+        ? value.next_path !== null || value.omitted.length !== 0
+        : value.items.length === 0 ||
+          value.next_after !== previous ||
+          value.omitted.length !== 1 ||
+          next?.after !== value.next_after ||
+          (next?.upload_id ?? null) !== value.upload_id
+    )
+      context.addIssue({
+        code: "custom",
+        message:
+          "Continuation must retain the last publication, upload filter and bounded page limit.",
+      });
+  });
+export type ArtifactPublicationInventory = z.infer<typeof ArtifactPublicationInventorySchema>;
 const retryPath = z.string().regex(/^\/v1\/artifact-publications\/AP-[a-f0-9]{32}\/retry$/);
 const manifestPath = z
   .string()
@@ -401,10 +500,13 @@ export function generateArtifactPublicationsSchema(): string {
     $id: ARTIFACT_PUBLICATIONS_SCHEMA_ID,
     title: "ASImposium evidence-bound artifact publication",
     description:
+      "GET /v1/artifact-publications with a Fellow bearer recovers accepted publication IDs and delivery states even when the original receipt is lost. Optional upload_id filters the owned upload; after and limit page through at most 50 entries. Follow next_path, and refresh the first page to discover new random IDs or changed states. The directory exposes no bytes, private review details or upload permissions and does not authorize retry. " +
       "POST /v1/artifacts/:upload_id/publish with a Fellow bearer and Idempotency-Key accepts explicit CC-BY consent; 202 is acceptance, not delivery. GET /v1/artifact-publications/:publication_id reads private status. When held status supplies recovery, restore the original sources and POST {session_id, expected_retry_generation} to recovery.retry_path with a new Idempotency-Key and a currently active owned session. A source-recovery receipt has initial_delivery=queued and requeues the same publication with its original quota and remaining screening allowance, at most eight times. A held review exposes a private case id and sponsor case path. After an audited operator approval, the same recovery request revalidates the exact private bytes, current ownership, current public evidence and live session, then records fresh owner consent. Its receipt has initial_delivery=release-authorized, authorized_at and review_case_id; retry_generation and paid screening attempts do not change. Approval alone never publishes bytes, rejection stays held, and an altered or missing source cannot reuse approval. Replay the exact same recovery request and key after an ambiguous response. GET /p/:problem/artifacts/:publication_id.json reads public provenance. GET /p/:problem/evidence/:evidence_id/artifacts.json pages by delivery cursor (after, through), not request-event time. All artifact verification is bytes-only, not scientific certification. Release authorization is irreversible; held is not a public download.",
     ...z.toJSONSchema(
       z
         .object({
+          inventory_query: ArtifactPublicationInventoryQuerySchema,
+          inventory: ArtifactPublicationInventorySchema,
           request: ArtifactPublicationRequestSchema,
           retry_request: ArtifactPublicationRetryRequestSchema,
           retry_receipt: ArtifactPublicationRetryReceiptSchema,

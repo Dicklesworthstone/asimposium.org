@@ -111,6 +111,10 @@ function fixture() {
       calls.push(["publish", ...args]);
       return receipt;
     },
+    async inventory(...args) {
+      calls.push(["inventory", ...args]);
+      return { items: [], next_after: null, next_path: null };
+    },
     async retry(...args) {
       calls.push(["retry", ...args]);
       return retryReceipt;
@@ -145,6 +149,67 @@ async function response(req: Request, f = fixture()) {
   assert.ok(result);
   return { result, ...f };
 }
+
+test("publication inventory authenticates, preserves its bounded query and never caches private metadata", async () => {
+  const path = `/v1/artifact-publications?after=${publication}&upload_id=${upload}&limit=2`;
+  const { result, calls } = await response(
+    request(path, { headers: { authorization: "Bearer TEST-TOKEN" } }),
+  );
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("cache-control"), "private, no-store");
+  assert.equal(result.headers.get("x-robots-tag"), "noindex, nofollow");
+  assert.equal(result.headers.get("etag"), null);
+  assert.deepEqual(calls, [
+    ["auth", "TEST-TOKEN"],
+    ["inventory", actor, { after: publication, upload_id: upload, limit: "2" }],
+  ]);
+});
+
+test("publication inventory refuses unauthenticated callers and ambiguous or principal-selecting queries", async () => {
+  const absent = await response(request("/v1/artifact-publications"));
+  assert.equal(absent.result.status, 401);
+  for (const query of [
+    "limit=0",
+    "limit=51",
+    "limit=01",
+    "limit=1%0A",
+    "fellow_id=another",
+    `upload_id=${upload}&upload_id=${upload}`,
+    `after=${publication}&after=${publication}`,
+    `after=${publication}%0A`,
+    `upload_id=${upload}%0A`,
+    "upload_id=AU-%2Fprivate",
+  ]) {
+    const { result, calls } = await response(
+      request(`/v1/artifact-publications?${query}`, {
+        headers: { authorization: "Bearer TEST-TOKEN" },
+      }),
+    );
+    assert.equal(result.status, 400, query);
+    const problem = (await result.json()) as {
+      code: string;
+      example: { method: string; path: string };
+    };
+    assert.equal(problem.code, "SCHEMA_INVALID");
+    assert.equal(problem.example.method, "GET");
+    assert.equal(problem.example.path, "/v1/artifact-publications?limit=20");
+    assert.ok(!calls.some((call) => call[0] === "inventory"));
+  }
+  const wrong = await response(
+    request("/v1/artifact-publications", {
+      method: "POST",
+      headers: { authorization: "Bearer TEST-TOKEN" },
+    }),
+  );
+  assert.equal(wrong.result.status, 405);
+  assert.equal(wrong.result.headers.get("allow"), "GET");
+  const service = await response(
+    request("/v1/artifact-publications", {
+      headers: { authorization: "Bearer TEST-TOKEN", "asimp-service-envelope": "not-a-fellow" },
+    }),
+  );
+  assert.equal(service.result.status, 401);
+});
 
 test("POST accepts consent through the service and reports acceptance, not delivery", async () => {
   const { result, calls } = await response(post());

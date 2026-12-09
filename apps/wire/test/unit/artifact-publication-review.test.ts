@@ -551,6 +551,9 @@ test("existing owner retry route returns a truthful validated release-authorized
     publish: async () => {
       throw new Error("unused");
     },
+    inventory: async () => {
+      throw new Error("unused");
+    },
     retry: async (actor, id, input, key) =>
       ArtifactPublicationRetryReceiptSchema.parse(
         await retryArtifactPublication(f.options, actor, id, input, key),

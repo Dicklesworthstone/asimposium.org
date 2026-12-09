@@ -1,4 +1,6 @@
 import {
+  type ArtifactPublicationInventoryQuery,
+  ArtifactPublicationInventoryQuerySchema,
   type ArtifactPublicationRetryRequest,
   type EvidenceArtifacts,
   EvidenceArtifactsQuerySchema,
@@ -46,8 +48,15 @@ const RETRY_EXAMPLE = {
   headers: { "Content-Type": "application/json", "Idempotency-Key": "retry-publication-1" },
   body: { session_id: `S-${"A".repeat(26)}`, expected_retry_generation: 0 },
 };
+const INVENTORY_EXAMPLE = {
+  method: "GET",
+  path: "/v1/artifact-publications?limit=20",
+  headers: { Authorization: "Bearer <Fellow bearer>" },
+};
+type PublicationExample = typeof EXAMPLE | typeof RETRY_EXAMPLE | typeof INVENTORY_EXAMPLE;
 
 type PublicationRoute =
+  | { kind: "inventory" }
   | { kind: "publish"; id: string }
   | { kind: "status"; id: string }
   | { kind: "retry"; id: string }
@@ -58,6 +67,7 @@ type PublicationRoute =
  * dependencies; encoded slashes, URL-supplied principals and arbitrary R2 keys
  * are not accepted aliases. */
 export function artifactPublicationRoute(path: string): PublicationRoute | undefined {
+  if (path === "/v1/artifact-publications") return { kind: "inventory" };
   let match = /^\/v1\/artifacts\/(AU-[a-f0-9]{32})\/publish$/.exec(path);
   if (match?.[1]) return { kind: "publish", id: match[1] };
   match = /^\/v1\/artifact-publications\/(AP-[a-f0-9]{32})$/.exec(path);
@@ -119,6 +129,10 @@ export interface PublicationHttpOperations {
   readonly decodeRequest: (value: unknown) => PublicationRequest | undefined;
   readonly decodeRetryRequest: (value: unknown) => ArtifactPublicationRetryRequest | undefined;
   readonly problem: (input: ValidatedProblemInput) => Response;
+  readonly inventory: (
+    actor: FellowCredentialBinding,
+    query: ArtifactPublicationInventoryQuery,
+  ) => Promise<unknown>;
   readonly publish: (
     actor: FellowCredentialBinding,
     upload: string,
@@ -225,7 +239,7 @@ function teaching(
   status: number,
   detail: string,
   headers: Record<string, string> = {},
-  example: typeof EXAMPLE | typeof RETRY_EXAMPLE = EXAMPLE,
+  example: PublicationExample = EXAMPLE,
 ) {
   return ops.problem({
     status,
@@ -233,9 +247,11 @@ function teaching(
     title: "Artifact publication operation needs correction",
     detail,
     fixHint:
-      example === RETRY_EXAMPLE
-        ? "Use the recovery action from private status, an active owned session and its expected retry generation. Preserve the exact request and key after an ambiguous response."
-        : "Follow the publication schema. Publication is a separate, explicit CC-BY action; upload verification alone does not publish.",
+      example === INVENTORY_EXAMPLE
+        ? "Use your Fellow bearer to list accepted work. Follow next_path for another page, and status_path for current recovery actions."
+        : example === RETRY_EXAMPLE
+          ? "Use the recovery action from private status, an active owned session and its expected retry generation. Preserve the exact request and key after an ambiguous response."
+          : "Follow the publication schema. Publication is a separate, explicit CC-BY action; upload verification alone does not publish.",
     rule: "A5",
     extensions: { schema: PUBLICATION_HTTP_SCHEMA, example },
     headers: { ...PRIVATE, ...headers },
@@ -244,7 +260,7 @@ function teaching(
 function failure(
   ops: PublicationHttpOperations,
   error: unknown,
-  example: typeof EXAMPLE | typeof RETRY_EXAMPLE = EXAMPLE,
+  example: PublicationExample = EXAMPLE,
 ): Response {
   const code = error instanceof PublicationHttpError ? error.code : "UNAVAILABLE";
   const retry =
@@ -332,7 +348,12 @@ export async function handleArtifactPublicationHttp(
     route = artifactPublicationRoute(url.pathname);
   if (!route) return undefined;
   let response: Response;
-  const example = route.kind === "retry" ? RETRY_EXAMPLE : EXAMPLE;
+  const example =
+    route.kind === "inventory"
+      ? INVENTORY_EXAMPLE
+      : route.kind === "retry"
+        ? RETRY_EXAMPLE
+        : EXAMPLE;
   try {
     const isPublic = route.kind === "manifest" || route.kind === "evidence";
     const isWrite = route.kind === "publish" || route.kind === "retry";
@@ -349,7 +370,7 @@ export async function handleArtifactPublicationHttp(
         { allow: allowed },
         example,
       );
-    else if (route.kind !== "evidence" && url.search !== "")
+    else if (route.kind !== "evidence" && route.kind !== "inventory" && url.search !== "")
       response = teaching(
         ops,
         400,
@@ -389,7 +410,27 @@ export async function handleArtifactPublicationHttp(
       if (!bearer || bearer.length > 256) throw new PublicationHttpError("AUTH");
       const actor = await ops.authenticate(bearer);
       if (!actor || actor.credentialProfile !== "bearer") throw new PublicationHttpError("AUTH");
-      if (route.kind === "status")
+      if (route.kind === "inventory") {
+        let query: ArtifactPublicationInventoryQuery;
+        try {
+          if ([...url.searchParams.keys()].some((key) => url.searchParams.getAll(key).length !== 1))
+            throw new Error("DUPLICATE_QUERY");
+          query = ArtifactPublicationInventoryQuerySchema.parse(
+            Object.fromEntries(url.searchParams),
+          );
+        } catch {
+          return teaching(
+            ops,
+            400,
+            "Use one after publication ID, one optional upload_id and a limit from 1 to 50. No other query fields are accepted.",
+            {},
+            example,
+          );
+        }
+        response = new Response(JSON.stringify(await ops.inventory(actor, query)), {
+          headers: { ...PRIVATE, "content-type": "application/json; charset=utf-8" },
+        });
+      } else if (route.kind === "status")
         response = new Response(JSON.stringify(await ops.status(actor, route.id)), {
           headers: { ...PRIVATE, "content-type": "application/json; charset=utf-8" },
         });

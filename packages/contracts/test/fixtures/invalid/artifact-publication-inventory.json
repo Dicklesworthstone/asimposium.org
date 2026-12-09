@@ -1,0 +1,10 @@
+{
+  "schema": "https://a.asimposium.org/schemas/artifact-publications.v1.json",
+  "upload_id": null,
+  "after": null,
+  "next_after": null,
+  "next_path": null,
+  "items": [],
+  "omitted": [],
+  "screen_receipt_json": "private-provider-receipt"
+}

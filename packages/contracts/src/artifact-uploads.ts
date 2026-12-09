@@ -231,6 +231,10 @@ export const ArtifactStatusResponseSchema = z.discriminatedUnion("state", [
       content_type: z.enum(["text/plain; charset=utf-8", "application/gzip"]),
       verified_at: timestamp,
       content_path: contentPath,
+      publications_path: z
+        .string()
+        .regex(/^\/v1\/artifact-publications\?upload_id=AU-[a-f0-9]{32}$/)
+        .optional(),
     })
     .strict(),
 ]);
