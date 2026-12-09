@@ -9630,26 +9630,26 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
 
-    // The pin must name an existing claim version on this problem — a gap
-    // against an unknown or future version obligates nothing.
-    const targetHead = await db
-      .prepare(
-        `SELECT MAX(version) AS head_version FROM claim_versions
-         WHERE problem_id = ? AND claim_id = ?`,
-      )
-      .bind(session.problem_id, parsed.data.target_claim_id)
-      .first<{ head_version: number | null }>();
-    if (
-      targetHead === null ||
-      targetHead.head_version === null ||
-      parsed.data.target_version > targetHead.head_version
-    ) {
+    // A gap names an inspectable exact publication, including available
+    // history. A larger projection head cannot establish its source.
+    let targetSource: ScientificClaim | null = null;
+    try {
+      targetSource = await readScientificClaim(
+        db,
+        session.problem_id,
+        parsed.data.target_claim_id,
+        parsed.data.target_version,
+      );
+    } catch (error) {
+      if (!(error instanceof ScientificInputError)) throw error;
+    }
+    if (targetSource === null) {
       return validatedProblem({
         status: 422,
         code: "GAP_TARGET_UNKNOWN",
-        title: "The pinned claim version does not exist",
-        detail: `No version ${parsed.data.target_version} of ${parsed.data.target_claim_id} exists on this problem.`,
-        fixHint: "Pin the exact published version your pack shows (C-n@v).",
+        title: "The pinned claim version is unavailable",
+        detail: `No readable canonical publication of ${parsed.data.target_claim_id}@${parsed.data.target_version} is available on this problem.`,
+        fixHint: "Pin an exact published version with available source content (C-n@v).",
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -9730,6 +9730,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           credentialId: auth.binding.credentialId,
           session,
           reservationId: reservation.reservationId,
+          statementsAfterReplay: scientificContentGuards(db, [targetSource]),
           responseFor: (settlement) =>
             GapFiledResponseSchema.parse({
               gap_id: `G-${settlement.sequence}`,
@@ -9770,6 +9771,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         throw replayError;
       }
       await failQuota(db, reservation);
+      if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
+      if (isScientificReferenceChanged(error))
+        return objectStateChangedProblem(
+          "gap target claim version",
+          `${parsed.data.target_claim_id}@${parsed.data.target_version}`,
+        );
       if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
