@@ -1,7 +1,13 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0179_artifact_interrupted_screening_review.sql`.
+schema through `0180_directive_disclosure_work_origins.sql`.
+
+Migration `0180_directive_disclosure_work_origins.sql` indexes immutable workshop
+publication links so exact-result disclosure can distinguish independently
+begun post-transfer work from carried drafts. Origin checks remain bounded and
+private. Apply before the matching Worker; no public or private history is
+rewritten.
 
 Migration `0179_artifact_interrupted_screening_review.sql` lets exhausted
 artifact screening with no recorded result enter operator review. Its guards

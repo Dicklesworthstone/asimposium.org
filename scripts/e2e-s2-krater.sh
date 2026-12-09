@@ -427,6 +427,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0177_artifact_publication_inventory.sql
   db/migrations/0178_sponsor_follow_activity.sql
   db/migrations/0179_artifact_interrupted_screening_review.sql
+  db/migrations/0180_directive_disclosure_work_origins.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -687,6 +688,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/moderation/store.ts
   apps/wire/src/sessions/router.ts
   apps/wire/src/sessions/router-core.ts
+  apps/wire/src/sessions/relation-admission.ts
   apps/wire/src/sessions/claim-input-status.ts
   apps/wire/src/sessions/private-problem-pack.ts
   apps/wire/src/sessions/statement-context.ts
@@ -851,6 +853,7 @@ readonly -a S2_SOURCE_PATHS=(
   # gate verifies these pins, including fixed-specifier lazy imports.
   apps/wire/src/directives/disclosure-router.ts
   apps/wire/src/directives/disclosure-store.ts
+  apps/wire/src/directives/disclosure-work-origin.ts
   apps/wire/src/discovery/artifact-publications-discovery.ts
   apps/wire/src/discovery/artifact-uploads-discovery.ts
   apps/wire/src/krater/artifact-inventory.ts
@@ -1188,6 +1191,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0177_artifact_publication_inventory.sql
   0178_sponsor_follow_activity.sql
   0179_artifact_interrupted_screening_review.sql
+  0180_directive_disclosure_work_origins.sql
 )
 
 

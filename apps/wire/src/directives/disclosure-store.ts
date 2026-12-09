@@ -50,6 +50,12 @@ import {
   settleQuotaReservation,
   settleQuotaReservationStatement,
 } from "../sessions/quota.ts";
+import {
+  type DisclosureWorkOrigin,
+  disclosureWorkBeganAt,
+  disclosureWorkOriginsAvailableSql,
+  readDisclosureWorkOrigins,
+} from "./disclosure-work-origin.ts";
 import { enrollmentInstructionId } from "./initial-instruction.ts";
 
 export interface DisclosureTarget {
@@ -69,7 +75,7 @@ function targetSql(problem: string, claim: string, version: string): string {
 }
 
 function sourcesAvailableSql(): string {
-  return `NOT EXISTS (
+  return `(NOT EXISTS (
     SELECT 1 FROM json_each(dt.lineage_json, '$.pins') pin
     LEFT JOIN events pe ON pe.id = json_extract(pin.value, '$.event_id')
       AND pe.problem_id = dt.problem_id AND pe.object_kind = 'claim'
@@ -80,7 +86,7 @@ function sourcesAvailableSql(): string {
     WHERE pe.id IS NULL OR pc.payload_json IS NULL OR pc.redacted_at IS NOT NULL
       OR pc.payload_json <> json_extract(pin.value, '$.payload_json')
       OR ${eventContentHiddenSql("pe")}
-  )`;
+  ) AND ${disclosureWorkOriginsAvailableSql("dt.lineage_json")})`;
 }
 
 function coveredSql(cursor?: string): string {
@@ -421,6 +427,12 @@ export async function readDirectiveDisclosureSnapshot(
   const scopes: Scope[] = [];
   const lineageFellows: Record<string, unknown>[] = [];
   const guards: Record<string, unknown>[] = [];
+  const origins = await readDisclosureWorkOrigins(
+    db,
+    problemId,
+    nodes.map((node) => node.row),
+  );
+  const requiredOrigins: DisclosureWorkOrigin[] = [];
   for (const fellow of fellows) {
     const history = transfers.filter((row) => row.fellow_id === fellow.fellow_id);
     const steering = directives.filter((row) => row.fellow_id === fellow.fellow_id);
@@ -452,6 +464,36 @@ export async function readDirectiveDisclosureSnapshot(
       pins.some((pin) => pin.fellow_id === fellow.fellow_id && !intervals.has(pin.sponsor_id!))
     )
       throw new DirectiveDisclosureError("unavailable");
+    const ownPins = pins.filter((pin) => pin.fellow_id === fellow.fellow_id);
+    // Each Fellow has an independent sponsorship history. Only a complete
+    // proof for every one of their exact contributing publications may exclude
+    // earlier intervals. A retained draft, old premise or unknown legacy source
+    // therefore preserves prior influence even when its publication is recent.
+    const firstInterval = ownPins.reduce((earliest, pin) => {
+      const origin = origins.get(pin.event_id);
+      const beganAt = origin && disclosureWorkBeganAt(origin);
+      if (!origin || beganAt === undefined) return 0;
+      const publishedAt = Date.parse(origin.publication_created_at);
+      let interval = 0;
+      let publishingSponsor = fellow.initial_sponsor_id;
+      for (const [index, transfer] of history.entries()) {
+        // Equal timestamps cannot prove which action came first.
+        if (transfer.resolved_at < beganAt) interval = index + 1;
+        if (transfer.resolved_at <= publishedAt) publishingSponsor = transfer.target_sponsor_id;
+      }
+      return publishingSponsor === pin.sponsor_id ? Math.min(earliest, interval) : 0;
+    }, history.length);
+    const originProofs: DisclosureWorkOrigin[] = [];
+    if (firstInterval > 0) {
+      for (const pin of ownPins) {
+        const origin = origins.get(pin.event_id);
+        if (!origin) throw new DirectiveDisclosureError("unavailable");
+        originProofs.push(origin);
+      }
+    }
+    requiredOrigins.push(...originProofs);
+    const firstTransfer = firstInterval > 0 ? history[firstInterval - 1] : undefined;
+    if (firstInterval > 0 && !firstTransfer) throw new DirectiveDisclosureError("unavailable");
     let first: unknown;
     try {
       first = JSON.parse(fellow.granted_resources_json).firstDirective ?? null;
@@ -481,6 +523,7 @@ export async function readDirectiveDisclosureSnapshot(
       first_directive_digest: firstDigest,
       transfers: history,
       directives: metadata,
+      ...(firstTransfer ? { work_started_after_transfer: firstTransfer.transfer_id } : {}),
     });
     guards.push({
       fellow_id: fellow.fellow_id,
@@ -491,10 +534,23 @@ export async function readDirectiveDisclosureSnapshot(
       transfers: transferFingerprint(history),
       directives: directiveFingerprint(steering),
     });
-    for (const [owner, periods] of [...intervals.entries()].sort(([a], [b]) =>
+    for (const [owner, allPeriods] of [...intervals.entries()].sort(([a], [b]) =>
       a.localeCompare(b),
     )) {
-      const ownDirectives = steering.filter((d) => d.sponsor_id === owner);
+      const periods = allPeriods.filter(
+        (period) =>
+          firstInterval === 0 ||
+          (period.start !== null &&
+            history.findIndex((transfer) => transfer.transfer_id === period.start) >=
+              firstInterval - 1),
+      );
+      if (periods.length === 0) continue;
+      const ownDirectives = steering.filter(
+        (d) =>
+          d.sponsor_id === owner &&
+          (firstTransfer === undefined || d.created_at >= firstTransfer.resolved_at),
+      );
+      const includesEnrollment = firstInterval === 0 && owner === fellow.initial_sponsor_id;
       const scopeId = await sha256Hex(
         canonicalJson({ target: exact, fellow_id: fellow.fellow_id, sponsor_id: owner }),
       );
@@ -505,8 +561,9 @@ export async function readDirectiveDisclosureSnapshot(
           fellow_id: fellow.fellow_id,
           sponsor_id: owner,
           intervals: periods,
-          directives: metadata.filter((d) => d.sponsor_id === owner),
-          initial_directive: owner === fellow.initial_sponsor_id ? firstDigest : null,
+          directives: ownDirectives.map(({ body: _body, ...row }) => row),
+          initial_directive: includesEnrollment ? firstDigest : null,
+          ...(originProofs.length > 0 ? { work_origins: originProofs } : {}),
         }),
       );
       const latest = records.find((row) => row.scope_id === scopeId);
@@ -519,9 +576,7 @@ export async function readDirectiveDisclosureSnapshot(
         directives: ownDirectives,
         latest,
         receipt,
-        ...(owner === fellow.initial_sponsor_id && initialInstruction
-          ? { initialInstruction }
-          : {}),
+        ...(includesEnrollment && initialInstruction ? { initialInstruction } : {}),
       });
     }
   }
@@ -533,6 +588,7 @@ export async function readDirectiveDisclosureSnapshot(
     problem_statement_version: head.current_statement_version,
     pins,
     fellows: lineageFellows,
+    ...(requiredOrigins.length > 0 ? { work_origins: requiredOrigins } : {}),
   });
   if (new TextEncoder().encode(lineageJson).length > 524_288)
     throw new DirectiveDisclosureError("unavailable");
@@ -625,7 +681,7 @@ export async function readDirectiveDisclosureSnapshot(
           AND e.payload_sha256 = json_extract(pin.value, '$.payload_digest') AND c.redacted_at IS NULL
           AND c.payload_json = json_extract(pin.value, '$.payload_json')
           AND NOT ${eventContentHiddenSql("e")}
-      ))`,
+      )) AND ${disclosureWorkOriginsAvailableSql("?")}`,
     bindings: [
       problemId,
       claimId,
@@ -637,6 +693,7 @@ export async function readDirectiveDisclosureSnapshot(
       problemId,
       JSON.stringify(pins),
       problemId,
+      JSON.stringify({ work_origins: requiredOrigins }),
     ],
   };
   // Sequential reads above may race a directive, transfer or revision. Refuse a
