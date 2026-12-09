@@ -1,6 +1,10 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import {
+  directiveDisclosureCompleteSql,
+  readPublicDirectiveDisclosure,
+} from "../directives/disclosure-store.ts";
 import type { ReviewQueueScience } from "../discovery/review-queue-read.ts";
-import { checkedD1Rows } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import type { RetryAdmission } from "./dead-end-retries.ts";
 import type { ScientificRow } from "./scientific-disposition.ts";
 
@@ -32,8 +36,9 @@ FROM scope LEFT JOIN event_content c ON c.event_id = scope.id
   AND c.payload_sha256 = scope.payload_sha256 AND c.redacted_at IS NULL`;
 
 /** A stored firing is a discovery hint, not proof of a transition. Recompute
- * before/after/current from the SAME bounded canonical timeline. Later loss of
- * support or a revised target suppresses the old recommendation. */
+ * before/after/current from the same bounded canonical event history, preparing
+ * cursor-dependent disclosure metadata at each cut. Later loss of support or a
+ * revised target suppresses the old recommendation. */
 export async function verifyRetryClaimTransition(
   db: D1Database,
   row: RetryAdmission,
@@ -58,7 +63,18 @@ export async function verifyRetryClaimTransition(
     return "unavailable";
   const rows = checkedD1Rows(
     await science
-      .prepare(db, row.problem_id, through, 1, { claimId: claim, version: Number.MAX_SAFE_INTEGER })
+      .prepare(
+        db,
+        row.problem_id,
+        through,
+        1,
+        { claimId: claim, version: Number.MAX_SAFE_INTEGER },
+        {
+          maxRows: RETRY_SCIENCE_MAX_EVENTS,
+          maxPayloadBytes: RETRY_SCIENCE_MAX_BYTES,
+          maxTotalPayloadBytes: RETRY_SCIENCE_MAX_BYTES,
+        },
+      )
       .all<ScientificRow>(),
   );
   if (
@@ -67,35 +83,86 @@ export async function verifyRetryClaimTransition(
     rows.length > RETRY_SCIENCE_MAX_EVENTS
   )
     return "unavailable";
-  const firing = rows.find((event) => event.event_id === row.event_id);
-  if (
-    !firing ||
-    firing.claim_id !== claim ||
-    firing.seq !== row.seq ||
-    firing.payload_sha256 !== row.payload_sha256 ||
-    firing.payload_json !== row.payload_json ||
-    !Number.isSafeInteger(firing.target_version) ||
-    firing.target_version < 1
-  )
-    return "unavailable";
+  let firingVersion: number;
+  if (row.event_type === "directive.disclosure-recorded") {
+    // A sponsor declaration is a separate canonical publication, never a
+    // fabricated review row or scientific contribution. Its exact target must
+    // agree with the immutable disclosure record and the firing envelope.
+    const declaration = await readPublicDirectiveDisclosure(db, row.problem_id, row.event_id);
+    const receipt = declaration?.receipt;
+    if (
+      !receipt ||
+      reaches !== "strongly-supported" ||
+      receipt.decision === "withdraw" ||
+      receipt.target.problem_id !== row.problem_id ||
+      receipt.target.claim_id !== claim ||
+      receipt.seq !== row.seq ||
+      receipt.revision !== row.object_version ||
+      receipt.sponsor_id !== row.sponsor_id ||
+      row.object_kind !== "directive-disclosure" ||
+      row.object_id !== row.event_id
+    )
+      return "unavailable";
+    firingVersion = receipt.target.version;
+  } else {
+    const firing = rows.find((event) => event.event_id === row.event_id);
+    if (
+      !firing ||
+      firing.claim_id !== claim ||
+      firing.seq !== row.seq ||
+      firing.payload_sha256 !== row.payload_sha256 ||
+      firing.payload_json !== row.payload_json ||
+      !Number.isSafeInteger(firing.target_version) ||
+      firing.target_version < 1
+    )
+      return "unavailable";
+    firingVersion = firing.target_version;
+  }
   if (rows.some((event) => event.claim_id !== claim || event.seq > through)) return "unavailable";
-  // Premise history belongs to each causal cut as well. Using the current cut
-  // for all three folds could invent or erase an earlier transition.
+  const rowsAt = async (cut: number) => {
+    if (cut === through) return rows;
+    const historical = checkedD1Rows(
+      await science
+        .prepare(
+          db,
+          row.problem_id,
+          cut,
+          1,
+          { claimId: claim, version: Number.MAX_SAFE_INTEGER },
+          {
+            maxRows: RETRY_SCIENCE_MAX_EVENTS,
+            maxPayloadBytes: RETRY_SCIENCE_MAX_BYTES,
+            maxTotalPayloadBytes: RETRY_SCIENCE_MAX_BYTES,
+          },
+        )
+        .all<ScientificRow>(),
+    );
+    const expected = rows.filter((event) => event.seq <= cut);
+    if (
+      historical.length !== expected.length ||
+      historical.some((event, index) => {
+        const pin = expected[index];
+        return (
+          !pin ||
+          event.claim_id !== claim ||
+          event.event_id !== pin.event_id ||
+          event.seq !== pin.seq ||
+          event.target_version !== pin.target_version ||
+          event.payload_sha256 !== pin.payload_sha256 ||
+          event.payload_json !== pin.payload_json
+        );
+      })
+    )
+      return null;
+    return historical;
+  };
+  // Filtering current rows would retain today's disclosure state on the old
+  // claim publication and erase the very transition the declaration caused.
+  const [beforeRows, afterRows] = await Promise.all([rowsAt(row.seq - 1), rowsAt(row.seq)]);
+  if (beforeRows === null || afterRows === null) return "unavailable";
   const at = { db, problem: row.problem_id, claim };
-  const before = await science.fold(
-    rows.filter((event) => event.seq < row.seq),
-    {
-      ...at,
-      through: row.seq - 1,
-    },
-  );
-  const after = await science.fold(
-    rows.filter((event) => event.seq <= row.seq),
-    {
-      ...at,
-      through: row.seq,
-    },
-  );
+  const before = await science.fold(beforeRows, { ...at, through: row.seq - 1 });
+  const after = await science.fold(afterRows, { ...at, through: row.seq });
   const current = through === row.seq ? after : await science.fold(rows, { ...at, through });
   if (before.stale || after.stale || current.stale) return "unavailable";
   const pins = rows
@@ -110,13 +177,25 @@ export async function verifyRetryClaimTransition(
     JOIN events e ON e.id = json_extract(pin.value,'$.event_id') AND e.problem_id = ?
     JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
       AND c.redacted_at IS NULL AND c.payload_json = json_extract(pin.value,'$.body')
-    WHERE e.payload_sha256 = json_extract(pin.value,'$.digest') AND e.seq <= ?`)
+    WHERE e.payload_sha256 = json_extract(pin.value,'$.digest') AND e.seq <= ?
+      AND NOT ${eventContentHiddenSql("e")}`)
     .bind(JSON.stringify(pins), row.problem_id, through)
     .first<{ n: number }>();
   if (available?.n !== pins.length) return "unavailable";
+  if (current.disposition === "strongly-supported") {
+    // Private steering can invalidate coverage without advancing public_seq.
+    // Recheck it after every scientific read, including historical firings.
+    const coverage = await db
+      .prepare(`WITH coverage AS MATERIALIZED (
+        SELECT ${directiveDisclosureCompleteSql("?", "?", "?")} AS complete
+      ) SELECT complete FROM coverage`)
+      .bind(row.problem_id, claim, current.currentVersion)
+      .first<{ complete: number }>();
+    if (coverage?.complete !== 1) return "unavailable";
+  }
   return before.disposition !== reaches &&
     after.disposition === reaches &&
-    after.currentVersion === firing.target_version &&
+    after.currentVersion === firingVersion &&
     current.currentVersion === after.currentVersion &&
     current.disposition === reaches
     ? "holds"

@@ -271,16 +271,20 @@ export async function scientificJourney({
       view.scopes.length > 0,
       "The scientific publication must have an accountable sponsor",
     );
+    const receipts = [];
     for (const scope of view.scopes) {
       assert.equal(scope.sponsor_id, "usr_scienceauthor");
-      await sponsorCall(scope.sponsor_id, "POST", path, "sponsor.disclosure.write", {
-        scope_id: scope.scope_id,
-        expected_lineage_digest: view.lineage_digest,
-        expected_revision: scope.revision,
-        decision: "no-undisclosed",
-        disclosures: [],
-      });
+      receipts.push(
+        await sponsorCall(scope.sponsor_id, "POST", path, "sponsor.disclosure.write", {
+          scope_id: scope.scope_id,
+          expected_lineage_digest: view.lineage_digest,
+          expected_revision: scope.revision,
+          decision: "no-undisclosed",
+          disclosures: [],
+        }),
+      );
     }
+    return receipts.at(-1);
   }
   await fixtures.seedProblem(problem);
   await assert.rejects(
@@ -1186,8 +1190,72 @@ export async function scientificJourney({
     201,
   );
   await standing("corroborated");
-  await disclose(claim.claim_id, 1);
+  // The final missing prerequisite is a sponsor declaration. Its accepted
+  // event must wake a preserved negative route through the production cron,
+  // without inventing another scientific review or claiming the route works.
+  const retryAuthor = await enroll("science-disclosure-retry", "usr_science_retry");
+  const retrySession = await call(
+    "/v1/sessions",
+    { problem_id: problem, intent: "explore" },
+    retryAuthor,
+    201,
+  );
+  const disclosureRetry = await call(
+    `/v1/sessions/${retrySession.session_id}/dead-ends`,
+    {
+      approach: "Use the independently checked prime bound as a premise for the wider argument.",
+      why_it_fails: "The required strongest standing still lacks complete sponsor disclosure.",
+      retry_predicate: "Re-examine this route when the exact claim first earns strong standing.",
+      retry_when: {
+        kind: "claim-reaches",
+        claim_id: claim.claim_id,
+        reaches: "strongly-supported",
+      },
+    },
+    retryAuthor,
+    201,
+  );
+  const retryFiring = () =>
+    env.DB.prepare(
+      "SELECT event_id,trigger_kind FROM dead_end_fired_triggers WHERE problem_id = ? AND dead_end_id = ?",
+    )
+      .bind(problem, disclosureRetry.dead_end_id)
+      .first();
+  assert.equal(await retryFiring(), null);
+  const strongDisclosure = await disclose(claim.claim_id, 1);
   await standing("strongly-supported");
+  for (let tick = 0; tick < 20 && (await retryFiring()) === null; tick++)
+    assert.equal((await worker.scheduled({ cron: "*/5 * * * *" })).outcome, "ok");
+  assert.deepEqual(await retryFiring(), {
+    event_id: strongDisclosure.event_id,
+    trigger_kind: "claim-reaches",
+  });
+  const canonicalRetries = JSON.parse(
+    await fixtures.deadEndRetriesAt(problem, strongDisclosure.seq),
+  );
+  assert.equal(canonicalRetries.items.length, 1);
+  assert.equal(canonicalRetries.items[0].dead_end_id, disclosureRetry.dead_end_id);
+  assert.equal(canonicalRetries.items[0].firing.event_id, strongDisclosure.event_id);
+  const retryEchoes = async () =>
+    (await call("/v1/inbox?limit=100", undefined, retryAuthor)).items.filter(
+      (item) =>
+        item.type === "impact_echo" &&
+        item.impact_kind === "retry_trigger_fired" &&
+        item.target_id === disclosureRetry.dead_end_id,
+    );
+  const echoes = await retryEchoes();
+  assert.equal(echoes.length, 1);
+  assert.equal(echoes[0].caused_by_event_id, strongDisclosure.event_id);
+  assert.deepEqual(
+    echoes[0].next_actions.map((action) => action.url),
+    [`/p/${problem}/dead-ends.json?target=${disclosureRetry.dead_end_id}`],
+  );
+  assert.equal((await worker.scheduled({ cron: "*/5 * * * *" })).outcome, "ok");
+  assert.equal(
+    (await retryEchoes()).length,
+    1,
+    "Repeated scheduled delivery cannot duplicate the original-author echo",
+  );
   const recordedProof = await env.DB.prepare(
     "SELECT computed_class FROM evidence WHERE problem_id = ? AND evidence_id = ?",
   )

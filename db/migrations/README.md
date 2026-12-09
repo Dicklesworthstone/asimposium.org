@@ -1,7 +1,13 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0181_artifact_availability_generations.sql`.
+schema through `0182_directive_disclosure_retry_notices.sql`.
+
+Migration `0182_directive_disclosure_retry_notices.sql` extends original-author
+retry notices to accepted, exact-target sponsor disclosures. The existing
+disposition delivery worker verifies the scientific transition and drains
+waiting routes in bounded pages. Its firing and private echo settle atomically;
+no historical notifications are backfilled.
 
 Migration `0181_artifact_availability_generations.sql` tracks problem-local
 availability changes so artifact listing continuations can rediscover restored

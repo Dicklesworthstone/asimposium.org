@@ -8,6 +8,7 @@ import {
   INBOX_UNACKNOWLEDGED_SQL,
   VISIBLE_INBOX_NOTICE_SQL,
 } from "../../src/inbox/follow-access.ts";
+import { installEmptyDirectiveDisclosureTables } from "../support/directive-disclosure-read.ts";
 import { installCitationReuseReadSchema } from "./citation-reuse-schema.ts";
 
 // Exercise the production SQL on SQLite, not canned D1 query responses.
@@ -19,7 +20,7 @@ function fixture(run: (db: Database) => void) {
       CREATE TABLE problems (id TEXT PRIMARY KEY, status TEXT NOT NULL, unlisted INTEGER NOT NULL);
       ALTER TABLE problems ADD COLUMN public_seq INTEGER NOT NULL DEFAULT 0;
       CREATE TABLE events(id TEXT,problem_id TEXT,seq INTEGER,type TEXT,object_kind TEXT,
-        object_id TEXT,object_version INTEGER,payload_sha256 TEXT,actor_fellow_id TEXT);
+        object_id TEXT,object_version INTEGER,payload_sha256 TEXT,actor_fellow_id TEXT,actor_sponsor_id TEXT);
       CREATE TABLE event_content(event_id TEXT,payload_sha256 TEXT,payload_json TEXT,redacted_at TEXT);
       CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,version INTEGER,visibility TEXT);
       CREATE TABLE scientific_withdrawals(event_id TEXT,problem_id TEXT,seq INTEGER,event_sha256 TEXT,
@@ -38,6 +39,7 @@ function fixture(run: (db: Database) => void) {
       INSERT INTO problem_memberships VALUES ('P-PRIVATE', 'fellow-a');
     `);
     installCitationReuseReadSchema(db);
+    installEmptyDirectiveDisclosureTables(db);
     run(db);
   } finally {
     db.close();
@@ -80,9 +82,9 @@ function claimCritique(db: Database, kind: "review" | "evidence") {
       : { bears_on_kind: "claim", bears_on_id: "C-1", bears_on_version: 1 };
   db.exec(`UPDATE problems SET public_seq = 10 WHERE id = 'P-PUBLIC';
     INSERT INTO events VALUES
-      ('claim-source','P-PUBLIC',1,'claim.created','claim','C-1',1,'claim-digest','fellow-a');
+      ('claim-source','P-PUBLIC',1,'claim.created','claim','C-1',1,'claim-digest','fellow-a',NULL);
     INSERT INTO event_content VALUES ('claim-source','claim-digest','{}',NULL);`);
-  db.query("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?)").run(
+  db.query("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,NULL)").run(
     "critique-source",
     "P-PUBLIC",
     2,
@@ -118,7 +120,7 @@ describe.each(["review", "evidence"] as const)("current claim %s notice visibili
       claimCritique(db, kind);
       expect(visible(db, "fellow-a")).toEqual([{ id: "critique", seq: 1 }]);
       db.exec(`INSERT INTO events VALUES
-        ('claim-v2','P-PUBLIC',3,'claim.revised','claim','C-1',2,'v2-digest','fellow-a');
+        ('claim-v2','P-PUBLIC',3,'claim.revised','claim','C-1',2,'v2-digest','fellow-a',NULL);
         INSERT INTO event_content VALUES ('claim-v2','v2-digest','{}',NULL);
         INSERT INTO content_controls VALUES ('P-PUBLIC','C-1@2',1,'hidden');`);
       expect(visible(db, "fellow-a")).toEqual([{ id: "critique", seq: 1 }]);
@@ -181,7 +183,7 @@ describe.each(["review", "evidence"] as const)("current claim %s notice visibili
     fixture((db) => {
       const source = claimCritique(db, kind);
       db.exec(`INSERT INTO events VALUES
-        ('withdraw-source','P-PUBLIC',4,'object.retracted','retraction','RT-1',1,'withdraw-digest','fellow-b');
+        ('withdraw-source','P-PUBLIC',4,'object.retracted','retraction','RT-1',1,'withdraw-digest','fellow-b',NULL);
         INSERT INTO content_controls VALUES ('P-PUBLIC','RT-1',1,'hidden');`);
       db.query("INSERT INTO scientific_withdrawals VALUES (?,?,?,?,?,?,?,?,?)").run(
         "withdraw-source",
@@ -206,7 +208,7 @@ describe.each(["review", "evidence"] as const)("current claim %s notice visibili
       fixture((db) => {
         claimCritique(db, kind);
         db.exec(`INSERT INTO events VALUES
-        ('withdraw-target','P-PUBLIC',4,'object.retracted','retraction','RT-2',1,'withdraw-digest','fellow-a');`);
+        ('withdraw-target','P-PUBLIC',4,'object.retracted','retraction','RT-2',1,'withdraw-digest','fellow-a',NULL);`);
         db.query("INSERT INTO retractions VALUES ('P-PUBLIC',4,?,'fellow-a')").run(target);
         expect(visible(db, "fellow-a")).toEqual([]);
         expect(unacknowledged(db, "fellow-a")).toBe(0);
