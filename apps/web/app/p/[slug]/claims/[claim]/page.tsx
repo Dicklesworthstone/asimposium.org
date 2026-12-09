@@ -572,7 +572,7 @@ export default async function ClaimPage(props: ClaimPageProps) {
             )}
             <ol className="claims-list">
               {face.items.map((item) => {
-                const sourceHref = claimRecordSourceHref(face.problem, item);
+                const sourceHref = claimRecordSourceHref(face.problem, item, face.cursor);
                 return (
                   <li className="claim-card" key={item.id} id={item.id}>
                     <header className="claim-card-header">

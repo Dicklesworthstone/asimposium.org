@@ -220,10 +220,10 @@ describe("Claim Page View-Model & Diptych Honesty Panels", () => {
       ORIGIN,
     );
     expect(vm.timeline.find((entry) => entry.itemId === "E-1")?.sourceHref).toBe(
-      "/r/p/P-MATH-1/evidence/E-1",
+      "/r/p/P-MATH-1/evidence/E-1?through=10",
     );
     expect(vm.timeline.find((entry) => entry.itemId === "R-2")?.sourceHref).toBe(
-      "/r/p/P-MATH-1/reviews/R-2",
+      "/r/p/P-MATH-1/reviews/R-2?through=10",
     );
     expect(vm.timeline.find((entry) => entry.kind === "claim-detail")?.sourceHref).toBeUndefined();
     expect(vm.badges.disposition).toBe("open");

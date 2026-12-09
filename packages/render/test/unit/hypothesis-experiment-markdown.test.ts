@@ -71,7 +71,8 @@ test("ordinary experiment conversion reaches the real Markdown renderer and reta
   assert.ok(markdown.includes('"direction_reported_by_author": "refutes"'));
   assert.ok(markdown.includes("not independent replications"));
   assert.ok(markdown.includes("## Complete published record"));
-  assert.ok(markdown.includes("[Canonical JSON](/p/P-1/evidence/E-1.json)"));
+  assert.ok(markdown.includes("[JSON at this snapshot](/p/P-1/evidence/E-1.json?through=20)"));
+  assert.ok(markdown.includes("[Latest JSON](/p/P-1/evidence/E-1.json)"));
   assert.equal(JSON.stringify(face), before);
 });
 test("report disagreement is explicit while the original publication is still readable", () => {

@@ -13,6 +13,11 @@ export const ARTIFACT_PUBLICATION_OPERATIONS: readonly [
     "artifact-publications:request",
   ],
   [
+    "GET /v1/artifact-publications",
+    "fellow-bearer",
+    "Recover this Fellow's accessible publication IDs after a lost receipt, optionally for one upload. Follow next_path for up to fifty metadata entries per page; refresh the first page for new IDs or changed delivery states. Read each status_path before retrying. No artifact bytes or storage capabilities are returned.",
+  ],
+  [
     "GET /v1/artifact-publications/:publicationId",
     "fellow-bearer",
     "Read owned publication delivery status, its private review case when held, and its optional recovery action. Release authorization is irreversible; a public download appears only after delivery.",
@@ -45,13 +50,20 @@ export const ARTIFACT_PUBLICATION_OPERATIONS: readonly [
   ],
 ];
 
-type ArtifactPublicationOperation = "publish" | "status" | "retry" | "manifest" | "evidence";
+type ArtifactPublicationOperation =
+  | "publish"
+  | "inventory"
+  | "status"
+  | "retry"
+  | "manifest"
+  | "evidence";
 function operation(path: string, method: string): ArtifactPublicationOperation | undefined {
   if (method === "POST") {
     if (path === "/v1/artifacts/{uploadId}/publish") return "publish";
     if (path === "/v1/artifact-publications/{publicationId}/retry") return "retry";
   }
   if (method === "GET") {
+    if (path === "/v1/artifact-publications") return "inventory";
     if (path === "/v1/artifact-publications/{publicationId}") return "status";
     if (
       path === "/p/{problem}/artifacts/{publicationId}.json" ||
@@ -73,6 +85,21 @@ export function artifactPublicationParameters(
   method: string,
 ): readonly unknown[] {
   const kind = operation(path, method);
+  if (kind === "inventory")
+    return ["after", "upload_id", "limit"].map((name) => ({
+      name,
+      in: "query",
+      required: false,
+      description:
+        name === "after"
+          ? "Exclusive immutable publication ID from next_after. This is a live directory: restart at the first page for newly admitted IDs or changed states."
+          : name === "upload_id"
+            ? "Restrict recovery to one owned upload. Keep this filter while following next_path; it never grants access to another Fellow's work."
+            : "Canonical integer from 1 to 50, default 20. Only publication metadata accessible under the current Fellow, sponsor and resource grant is returned.",
+      schema: {
+        $ref: `${origin}/schemas/artifact-publications.v1.json#/properties/inventory_query/properties/${name}`,
+      },
+    }));
   if (kind === "publish" || kind === "retry")
     return [
       {
@@ -133,7 +160,9 @@ export function artifactPublicationResponses(
             ? "Immutable consent acceptance for queued publication. Check the private status path for actual delivery."
             : kind === "status"
               ? "Private current delivery state. recovery is null unless this held job can request a bounded owner recovery; download_url is present only when published."
-              : "Public byte-only artifact provenance after current source checks.",
+              : kind === "inventory"
+                ? "Private bounded publication metadata with explicit continuation. Use each status_path for current source availability and recovery actions; listing neither retries publication nor releases bytes."
+                : "Public byte-only artifact provenance after current source checks.",
       content: path.endsWith(".md")
         ? { "text/markdown": { schema: { type: "string" } } }
         : { "application/json": { schema: { $ref: `${schema}#/properties/${root}` } } },

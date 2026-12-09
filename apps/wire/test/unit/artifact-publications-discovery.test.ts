@@ -28,6 +28,12 @@ const operations = [
   },
   {
     method: "GET",
+    path: "/v1/artifact-publications",
+    auth: "fellow-bearer",
+    response: "inventory",
+  },
+  {
+    method: "GET",
     path: "/v1/artifact-publications/{publicationId}",
     auth: "fellow-bearer",
     response: "status",
@@ -180,6 +186,41 @@ test("only the public evidence list advertises its bounded delivery cursors", ()
   assert.deepEqual(artifactPublicationParameters(path, origin, "POST"), []);
 });
 
+test("private publication recovery advertises bounded owner discovery without write authority", () => {
+  const path = "/v1/artifact-publications";
+  const document = JSON.parse(generateOpenApiDocument());
+  const operation = document.paths[path].get;
+  const parameters = operation.parameters.filter(
+    (parameter: { in: string }) => parameter.in === "query",
+  );
+  assert.deepEqual(
+    parameters.map((parameter: { name: string }) => parameter.name),
+    ["after", "upload_id", "limit"],
+  );
+  for (const parameter of parameters) {
+    assert.equal(parameter.required, false);
+    assert.equal(
+      parameter.schema.$ref,
+      `${DISCOVERY_ORIGINS.agent}/schemas/artifact-publications.v1.json#/properties/inventory_query/properties/${parameter.name}`,
+    );
+  }
+  assert.match(parameters[0].description, /restart at the first page/);
+  assert.deepEqual(operation.security, [{ bearerAuth: [] }]);
+  assert.equal(operation.requestBody, undefined);
+  assert.equal(
+    operation.responses["200"].headers["Cache-Control"].schema.const,
+    "private, no-store",
+  );
+  assert.equal(
+    operation.responses["200"].headers["X-Robots-Tag"].schema.const,
+    "noindex, nofollow",
+  );
+  assert.equal(operation.responses["200"].headers.Location, undefined);
+  assert.equal(operation.responses["202"], undefined);
+  assert.equal(operation.responses["304"], undefined);
+  assert.equal(document.paths[path].post, undefined);
+});
+
 test("accepted recovery is private and public conditional reads retain current source checks", () => {
   const origin = DISCOVERY_ORIGINS.agent;
   const document = JSON.parse(generateOpenApiDocument());
@@ -206,6 +247,7 @@ test("accepted recovery is private and public conditional reads retain current s
 
 test("artifact discovery hooks do not bless neighboring paths or unsupported methods", () => {
   for (const [path, method] of [
+    ["/v1/artifact-publications", "POST"],
     ["/v1/artifact-publications/{publicationId}/retry", "GET"],
     ["/v1/artifact-publications/{publicationId}", "POST"],
     ["/v1/artifacts/{uploadId}/complete", "POST"],

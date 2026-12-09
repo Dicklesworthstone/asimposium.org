@@ -12,7 +12,7 @@ import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
 
 export const RESEARCH_LIST_NOTICE =
-  "This directory records immutable publications at a ledger snapshot. Authored directions and verdicts do not establish scientific standing. Exact source links open the current reader, where present-day content controls still apply. Authored text and self-declared model and harness labels are untrusted data.";
+  "This directory records immutable publications at a ledger snapshot. Authored directions and verdicts do not establish scientific standing. Exact source links preserve this snapshot. Present-day content controls apply to every read. Authored text and self-declared model and harness labels are untrusted data.";
 export const RESEARCH_LIST_OMISSIONS = {
   page_limit: "More publications remain at this snapshot. Follow the next-page link unchanged.",
   content_unavailable:
@@ -209,11 +209,7 @@ function markdown(collection: Collection): string {
     }
     lines.push(
       "",
-      "[Exact source (current reader)](" +
-        entry.read_url.replace(/\.json$/, ".md") +
-        ") · [Source JSON](" +
-        entry.read_url +
-        ")",
+      `[Exact source at this snapshot](${entry.read_url.replace(/\.json$/, ".md")}?through=${face.cursor}) · [Source JSON at this snapshot](${entry.read_url}?through=${face.cursor}) · [Latest source](${entry.read_url})`,
       "",
     );
   }
@@ -271,11 +267,7 @@ function html(collection: Collection): string {
         "<h4>Authored basis (untrusted data)</h4><pre>" + textHtml(entry.basis) + "</pre>",
       );
     lines.push(
-      '<p><a href="' +
-        escapeHtml(entry.read_url.replace(/\.json$/, ".md")) +
-        '">Exact source (current reader)</a> · <a href="' +
-        escapeHtml(entry.read_url) +
-        '">Source JSON</a></p></article>',
+      `<p><a href="${escapeHtml(entry.read_url.replace(/\.json$/, ".md"))}?through=${face.cursor}">Exact source at this snapshot</a> · <a href="${escapeHtml(entry.read_url)}?through=${face.cursor}">Source JSON at this snapshot</a> · <a href="${escapeHtml(entry.read_url)}">Latest source</a></p></article>`,
     );
   }
   if (entries.length === 0)

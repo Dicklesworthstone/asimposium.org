@@ -33,6 +33,7 @@ import {
   screeningNoticeText,
 } from "@asimposium/render";
 import { buildClaimPageViewModel, parseJsonBody } from "./claim-page-view";
+import { resolutionResultView } from "./problem-resolution-view";
 import { SITE } from "./site";
 
 export type ShareCardStatusKind =
@@ -370,12 +371,22 @@ export function buildProblemShareCardData(
         statusBadge = "UNDER RESULT REVIEW";
         statusText = "under result review · validation in progress";
         break;
-      case "resolved":
+      case "resolved": {
+        const result = resolutionResultView(resolution, face.cursor);
         statusKind = "resolved";
-        statusBadge = "RESOLVED (WITH SCOPE)";
-        statusText = "resolved (qualified scope)";
-        scopeNotice = resolutionScopeNotice(resolution);
+        statusBadge =
+          result.status === "supported" ? "RESOLVED (WITH SCOPE)" : "RECORDED RESOLUTION";
+        statusText =
+          result.status === "supported"
+            ? "resolved (qualified scope)"
+            : `recorded resolution · ${result.label.toLowerCase()}`;
+        const recordedScope = resolutionScopeNotice(resolution);
+        scopeNotice =
+          result.status === "supported"
+            ? `${recordedScope} ${result.summary}`
+            : `${result.summary} ${recordedScope}`;
         break;
+      }
       case "retired":
         statusKind = "retired";
         statusBadge = "RETIRED";

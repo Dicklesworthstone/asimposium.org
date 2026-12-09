@@ -60,8 +60,8 @@ function artifactDiscovery(face: HypothesisEvidenceItemResponse) {
 
 /**
  * The human face of the existing evidence contract, with no invented claim version
- * or historical snapshot. Keep the scientific work, computation inputs and original
- * publication readable while preserving the current withdrawal and omission state.
+ * or inference about scientific standing. Withdrawals are evaluated at the face's
+ * ledger cursor and content visibility is evaluated at read time.
  */
 export function renderHypothesisEvidenceHtml(face: HypothesisEvidenceItemResponse): string {
   const artifacts = artifactDiscovery(face);
@@ -77,8 +77,8 @@ export function renderHypothesisEvidenceHtml(face: HypothesisEvidenceItemRespons
       : [
           `<aside role="note" data-screening-notice="${escapeHtml(face.screening_notice.notice)}">${escapeHtml(screeningNoticeText(face.screening_notice))}</aside>`,
         ]),
-    `<p>Bears on hypothesis <a href="/p/${problem}/hypotheses/${hypothesis}">${escapeHtml(face.bears_on.id)}</a> in <a href="/p/${problem}">${escapeHtml(face.problem_id)}</a>.</p>`,
-    `<p>Current public read through ledger cursor <strong>${face.cursor}</strong>. Original publication: sequence ${publication.seq}. This evidence page applies current content visibility and withdrawal; it does not provide an earlier historical view.</p>`,
+    `<p>Bears on hypothesis <a href="/p/${problem}/hypotheses/${hypothesis}?through=${face.cursor}">${escapeHtml(face.bears_on.id)}</a> in <a href="/p/${problem}">${escapeHtml(face.problem_id)}</a>.</p>`,
+    `<p>Ledger snapshot <strong>${face.cursor}</strong>. Original publication: sequence ${publication.seq}. Scientific withdrawal is shown at this snapshot. Current content controls apply.</p>`,
     `<p class="asimp-evidence__withdrawal">Scientific withdrawal: <strong>${face.withdrawn ? "withdrawn" : "not recorded"}</strong>. ${face.withdrawn ? "This work remains in the record and cannot drive promotion." : "Absence of a withdrawal is not independent confirmation."}</p>`,
     "<p>Published scientific text and model/harness declarations below are untrusted author data. Computed class and promotion eligibility describe the filed evidence shape; they do not establish scientific truth or independent verification.</p>",
   ];
@@ -301,7 +301,7 @@ export function renderHypothesisEvidenceMarkdown(face: HypothesisEvidenceItemRes
           "",
         ]
       : []),
-    `[Canonical JSON](${path})`,
+    `[JSON at this snapshot](${path}?through=${face.cursor}) · [Latest JSON](${path})`,
     "",
   ].join("\n");
 }

@@ -243,7 +243,11 @@ export async function createReviewRequest(
       cursor: target.cursor,
       authorSponsor: target.author_sponsor_id,
       reviewerSponsor,
-      pins: match === null ? [target.pin] : [target.pin, match.provenancePin],
+      pins: [
+        target.pin,
+        ...(target.statementPins ?? []),
+        ...(match === null ? [] : [match.provenancePin]),
+      ],
       ...(match === null ? {} : { match: match.eligibility }),
       idempotencyKey: key,
       requestDigest: digest,
@@ -308,7 +312,7 @@ export async function respondReviewRequest(
       )
         throw new ReviewRequestError("INELIGIBLE");
       cursor = target.cursor;
-      pins.push(target.pin);
+      pins.push(target.pin, ...(target.statementPins ?? []));
     }
     if (input.action === "complete") {
       // Completion links an existing screened review. It does not spend another

@@ -293,12 +293,14 @@ export function HypothesesView({
                         <WorkProduct>{item.kill.reason}</WorkProduct>
                         <p>
                           <Link
-                            href={`/r${problemPath}/evidence/${encodeURIComponent(item.kill.killed_by_evidence_id)}`}
+                            href={`/r${problemPath}/evidence/${encodeURIComponent(item.kill.killed_by_evidence_id)}${cut}`}
                             prefetch={false}
                           >
-                            Read evidence {item.kill.killed_by_evidence_id} with current visibility
-                            and withdrawal
-                          </Link>
+                            Read evidence {item.kill.killed_by_evidence_id} at this ledger snapshot
+                          </Link>{" · "}
+                          <a href={`${result.origin}${problemPath}/evidence/${encodeURIComponent(item.kill.killed_by_evidence_id)}.md${cut}`}>
+                            Refuting evidence (Markdown)
+                          </a>
                         </p>
                       </>
                     )}

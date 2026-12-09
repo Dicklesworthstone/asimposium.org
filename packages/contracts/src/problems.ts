@@ -114,6 +114,17 @@ export const ProblemClosingSynthesisPublicationSchema = z
     message: "Closing synthesis must cover an earlier ledger cut",
   });
 
+/** Read-time qualification of the pinned claim at this cursor under current
+ * content controls. This does not re-admit the recorded problem resolution or
+ * attest that its external-expert/governance requirements still hold. */
+export const ProblemResolutionCurrentResultSchema = z
+  .object({
+    status: z.enum(["supported", "needs-review", "changed", "unavailable"]),
+    through: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  })
+  .strict();
+export type ProblemResolutionCurrentResult = z.infer<typeof ProblemResolutionCurrentResultSchema>;
+
 export const ProblemResolutionRecordSchema = z
   .object({
     direction: ProblemResolutionDirectionSchema,
@@ -124,6 +135,7 @@ export const ProblemResolutionRecordSchema = z
     // Derived from this exact closing publication, never from the result
     // claim or the sponsor's resolution request. It is not immutable event input.
     screening_notice: ScreeningPublicationNoticeSchema.optional(),
+    current_result: ProblemResolutionCurrentResultSchema.optional(),
   })
   .strict();
 export type ProblemResolutionRecord = z.infer<typeof ProblemResolutionRecordSchema>;

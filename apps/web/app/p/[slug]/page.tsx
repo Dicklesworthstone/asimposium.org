@@ -29,6 +29,7 @@ import {
   commentaryPageHref,
 } from "@/lib/commentary-page";
 import { eventHistoryPath } from "@/lib/event-history";
+import { resolutionResultView } from "@/lib/problem-resolution-view";
 import {
   stoaFetchCitations,
   stoaFetchClaimFace,
@@ -249,6 +250,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
   const resolution = resolutionFromBody(
     face.items.find((item) => item.kind === "problem-resolution")?.body,
   );
+  const resolutionResult = resolutionResultView(resolution, face.cursor);
   const resolutionLinks = face.next_actions.filter((action) =>
     action.why.startsWith("the closing synthesis"),
   );
@@ -473,10 +475,18 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                   </p>
                   <p className="quiet">
                     Exact result:{" "}
-                    <code>
-                      {resolution.result_claim.claim_id}@{resolution.result_claim.version}
-                    </code>
+                    <Link
+                      href={`/p/${encodeURIComponent(face.problem)}/claims/${encodeURIComponent(`${resolution.result_claim.claim_id}@${resolution.result_claim.version}`)}?through=${face.cursor}`}
+                      prefetch={false}
+                    >
+                      <code>
+                        {resolution.result_claim.claim_id}@{resolution.result_claim.version}
+                      </code>
+                    </Link>
                     . The closing work declares the scope and limits below.
+                  </p>
+                  <p data-resolution-result={resolutionResult.status}>
+                    <strong>{resolutionResult.label}.</strong> {resolutionResult.detail}
                   </p>
                   <ScreeningNotice notice={resolution.screening_notice} />
                   <ScientificBody body={resolution.summary} namespace="resolution-summary" />

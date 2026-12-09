@@ -1,5 +1,6 @@
 import { isTrustedStoaOrigin } from "@asimposium/contracts";
 import {
+  ArtifactPublicationInventorySchema,
   ArtifactPublicationReceiptSchema,
   ArtifactPublicationRequestSchema,
   ArtifactPublicationRetryReceiptSchema,
@@ -27,6 +28,7 @@ import {
   PublicationHttpError,
   type PublicationHttpOperations,
 } from "./artifact-publication-http.ts";
+import { listArtifactPublications } from "./artifact-publication-inventory.ts";
 import {
   drainArtifactPublications,
   publicationScreenContext,
@@ -87,6 +89,12 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
       const parsed = ArtifactPublicationRetryRequestSchema.safeParse(value);
       return parsed.success ? parsed.data : undefined;
     },
+    inventory: (actor, query) =>
+      mapped(async () =>
+        ArtifactPublicationInventorySchema.parse(
+          await listArtifactPublications(env.DB, actor, originFor(env), query),
+        ),
+      ),
     retry: (actor, id, input, key) =>
       mapped(async () =>
         ArtifactPublicationRetryReceiptSchema.parse(

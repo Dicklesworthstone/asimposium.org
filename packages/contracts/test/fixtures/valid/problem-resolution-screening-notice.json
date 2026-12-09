@@ -21,6 +21,10 @@
     "payload_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "covers_through": 9
   },
+  "current_result": {
+    "status": "unavailable",
+    "through": 12
+  },
   "screening_notice": {
     "category": "off-topic",
     "action": "published-with-warning",

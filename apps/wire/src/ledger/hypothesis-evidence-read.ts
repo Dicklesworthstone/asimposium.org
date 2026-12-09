@@ -14,10 +14,14 @@ import { checkedScientificPayload, ScientificInputError } from "./scientific-che
 
 const CONTENT_MAX_BYTES = 512 * 1024;
 
-/** One SELECT captures the current public cursor, current controls, exact source
+/** One SELECT captures the requested public cursor, current controls, exact source
  * bytes, target publication and withdrawal state. Projections locate immutable
  * events; their retained body/class fields are never served as source content. */
-export const HYPOTHESIS_EVIDENCE_ITEM_SQL = `SELECT p.public_seq AS cursor, p.unlisted,
+export const HYPOTHESIS_EVIDENCE_ITEM_SQL = `WITH cut AS (
+  SELECT id, public_seq, unlisted, COALESCE(?, public_seq) AS cursor
+  FROM problems WHERE id = ? AND status <> 'private-draft'
+)
+SELECT p.cursor, p.unlisted,
   x.evidence_id, x.bears_on_id, e.id AS event_id, e.seq, e.created_at, e.payload_sha256,
   e.actor_fellow_id AS fellow_id, e.actor_sponsor_id AS sponsor_id,
   e.actor_session_id AS session_id, e.model_string_self_declared AS model_self_declared,
@@ -37,13 +41,13 @@ export const HYPOTHESIS_EVIDENCE_ITEM_SQL = `SELECT p.public_seq AS cursor, p.un
       AND we.object_kind = 'retraction' AND we.object_id = w.retraction_id
     WHERE w.problem_id = p.id AND w.target_kind = 'evidence'
       AND w.target_object = x.evidence_id AND w.source_event_id = e.id
-      AND w.source_sha256 = e.payload_sha256 AND we.seq <= p.public_seq
+      AND w.source_sha256 = e.payload_sha256 AND we.seq <= p.cursor
   ) THEN 1 ELSE 0 END AS withdrawn
-FROM evidence x JOIN problems p ON p.id = x.problem_id AND p.status <> 'private-draft'
+FROM evidence x JOIN cut p ON p.id = x.problem_id AND p.cursor <= p.public_seq
 JOIN events e ON e.id = x.source_event_id AND e.problem_id = x.problem_id
   AND e.seq = x.source_seq AND e.object_id = x.evidence_id AND e.object_version = 1
   AND e.type = 'evidence.created' AND e.object_kind = 'evidence'
-  AND e.actor_fellow_id = x.author_fellow_id AND e.seq <= p.public_seq
+  AND e.actor_fellow_id = x.author_fellow_id AND e.seq <= p.cursor
 LEFT JOIN event_content c ON c.event_id = e.id
 LEFT JOIN screening_publications screening ON screening.event_id = e.id
 JOIN hypotheses h ON h.problem_id = x.problem_id AND h.hypothesis_id = x.bears_on_id
@@ -52,7 +56,7 @@ JOIN events he ON he.id = h.source_event_id AND he.problem_id = h.problem_id
   AND he.type = 'hypothesis.created' AND he.object_kind = 'hypothesis'
   AND he.actor_fellow_id = h.author_fellow_id AND he.seq < e.seq
 LEFT JOIN event_content hc ON hc.event_id = he.id
-WHERE x.problem_id = ? AND x.evidence_id = ?
+WHERE x.evidence_id = ?
   AND x.bears_on_kind = 'hypothesis' AND x.bears_on_version IS NULL
   AND NOT ${eventContentHiddenSql("e")}
   AND NOT ${eventContentHiddenSql("he")}
@@ -83,6 +87,7 @@ export async function loadHypothesisEvidenceItem(
   db: D1Database,
   problemId: string,
   evidenceId: string,
+  through?: number,
 ): Promise<{ face: HypothesisEvidenceItemResponse; unlisted: boolean } | null> {
   if (
     !PublicLedgerProblemIdSchema.safeParse(problemId).success ||
@@ -91,7 +96,7 @@ export async function loadHypothesisEvidenceItem(
     return null;
   const row = await db
     .prepare(HYPOTHESIS_EVIDENCE_ITEM_SQL)
-    .bind(problemId, evidenceId)
+    .bind(through ?? null, problemId, evidenceId)
     .first<EvidenceItemRow>();
   if (
     !row ||

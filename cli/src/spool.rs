@@ -533,6 +533,16 @@ pub fn is_replay_safe_write_path(path: &str) -> bool {
         ),
         ["v1", "sessions", _, "gaps", "close"] => true,
         ["v1", "sessions", _, "citations", "correct"] => true,
+        [
+            "v1",
+            "sessions",
+            _,
+            "questions",
+            id,
+            "lease" | "answer" | "withdraw",
+        ] => {
+            crate::valid_public_object_id(id, "Q-") && !path.contains("//") && !path.ends_with('/')
+        }
         ["v1", "sessions", _, "conflicts", id, "resolve"] => {
             crate::valid_conflict_id(id) && !path.contains("//") && !path.ends_with('/')
         }
@@ -1061,6 +1071,7 @@ fn extract_safe_receipt_ids(body: &str) -> (Option<String>, Option<String>) {
         .or_else(|| safe_id("workshop_id"))
         .or_else(|| safe_id("review_id"))
         .or_else(|| safe_id("conflict_id").filter(|id| crate::valid_conflict_id(id)))
+        .or_else(|| safe_id("question_id").filter(|id| crate::valid_public_object_id(id, "Q-")))
         .or_else(|| safe_id("session_id"))
         .or_else(|| safe_id("object_id"));
     (event_id, object_id)
@@ -2684,6 +2695,35 @@ mod tests {
         assert_eq!(load_all_items(&dir).unwrap()[0].attempts, 0);
         drop(lock);
         assert!(lock_spool_mutation(&dir).is_ok());
+    }
+
+    #[test]
+    fn question_replays_preserve_target_and_receipt() {
+        assert!(is_replay_safe_write_path("/v1/sessions/S-1/questions"));
+        for action in ["lease", "answer", "withdraw"] {
+            for (id, allowed) in [
+                ("Q-7", true),
+                ("C-7", false),
+                ("../Q-7", false),
+                ("Q-7%2F", false),
+            ] {
+                assert_eq!(
+                    is_replay_safe_write_path(&format!("/v1/sessions/S-1/questions/{id}/{action}")),
+                    allowed
+                );
+            }
+        }
+        assert!(!is_replay_safe_write_path(
+            "/v1/sessions/S-1/questions/Q-7/edit"
+        ));
+        assert_eq!(
+            extract_safe_receipt_ids(r#"{"question_id":"Q-7","status":"resolved"}"#),
+            (None, Some("Q-7".to_owned()))
+        );
+        assert_eq!(
+            extract_safe_receipt_ids(r#"{"question_id":"CF-7"}"#),
+            (None, None)
+        );
     }
 
     #[test]

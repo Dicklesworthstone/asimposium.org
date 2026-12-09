@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import type { D1Database } from "@cloudflare/workers-types";
-import { determineRetractionKind } from "../../src/ledger/retractions";
+import { determineRetractionKind, retractionKindGuard } from "../../src/ledger/retractions";
 
 // Execute the production classification SQL. This does not attest to the
 // review-admission policy, promotion transaction, or a deployed D1 binding.
@@ -130,5 +130,64 @@ describe("version-specific correction credit preserves negative knowledge", () =
     await expect(determineRetractionKind(db, "p", "C-90@3", "F-author")).rejects.toThrow(
       "classification unavailable",
     );
+  });
+
+  for (const verdict of ["refute", "fails-to-reproduce"] as const) {
+    test(`a late external ${verdict} aborts previously prepared exact-version credit`, async () => {
+      const f = fixture();
+      const expected = await f.kind("C-90@3");
+      const guard = retractionKindGuard(f.db, "p", "C-90@3", "F-author", expected);
+      await expect(guard.first()).resolves.toBeDefined();
+      f.review(3, verdict);
+      await expect(guard.first()).rejects.toThrow("SCIENTIFIC_REFERENCE_CHANGED");
+      expect(await f.kind("C-90@3")).toBe("externally-refuted");
+    });
+  }
+
+  test("a whole-claim guard includes a late refutation of any version", async () => {
+    const f = fixture();
+    const expected = await f.kind("C-90");
+    const guard = retractionKindGuard(f.db, "p", "C-90", "F-author", expected);
+    f.review(1);
+    await expect(guard.first()).rejects.toThrow("SCIENTIFIC_REFERENCE_CHANGED");
+  });
+
+  test("an exact guard ignores another version, self-refutation and unrelated review scopes", async () => {
+    const f = fixture();
+    const expected = await f.kind("C-90@3");
+    const guard = retractionKindGuard(f.db, "p", "C-90@3", "F-author", expected);
+    f.review(1);
+    f.review(3, "refute", "F-author");
+    f.review(3, "support");
+    f.review(3, "refute", "F-reviewer", "other");
+    f.review(3, "refute", "F-reviewer", "p", "C-900");
+    await expect(guard.first()).resolves.toBeDefined();
+  });
+
+  test("already externally-refuted credit survives additional refutations", async () => {
+    const f = fixture();
+    f.review(3);
+    const expected = await f.kind("C-90@3");
+    const guard = retractionKindGuard(f.db, "p", "C-90@3", "F-author", expected);
+    f.review(3, "fails-to-reproduce", "F-second");
+    await expect(guard.first()).resolves.toBeDefined();
+  });
+
+  test("a failed classification guard rolls back an earlier write in the same transaction", async () => {
+    const f = fixture();
+    const guard = retractionKindGuard(f.db, "p", "C-90@3", "F-author", "self-corrected");
+    f.review(3);
+    f.sql.exec("CREATE TABLE publications (id TEXT PRIMARY KEY)");
+    f.sql.exec("BEGIN");
+    try {
+      f.sql.exec("INSERT INTO publications VALUES ('stale-correction')");
+      await guard.first();
+      throw new Error("Expected the classification guard to fail");
+    } catch (error) {
+      f.sql.exec("ROLLBACK");
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain("SCIENTIFIC_REFERENCE_CHANGED");
+    }
+    expect(f.sql.query("SELECT COUNT(*) AS n FROM publications").get()).toEqual({ n: 0 });
   });
 });

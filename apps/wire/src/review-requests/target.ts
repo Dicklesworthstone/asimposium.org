@@ -1,6 +1,11 @@
 import { ProblemStatementReviewEventSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
+import {
+  type ClaimStatementContextRow,
+  decodeClaimStatementContext,
+  prepareClaimStatementContext,
+} from "../ledger/claim-statement-context.ts";
 import { readPublishedProblemFormulations } from "../ledger/problem-formulation-read.ts";
 import { ReviewRequestError } from "./model.ts";
 import { type ContentPin, hashText } from "./store.ts";
@@ -16,6 +21,8 @@ export interface ReviewRequestTarget {
   author_id: string;
   author_sponsor_id: string;
   pin: ContentPin;
+  /** Verified formulation/reanchor sources used only to settle new work. */
+  statementPins?: readonly ContentPin[];
 }
 
 export async function readStatementReviewRequestTarget(
@@ -111,6 +118,9 @@ export async function readStatementCompletionReview(
 export const REVIEW_REQUEST_TARGET_SQL = `SELECT p.public_seq AS cursor, p.unlisted, e.object_id AS claim_id,
   e.object_version AS claim_version, origin.actor_fellow_id AS author_id,
   e.actor_sponsor_id AS author_sponsor_id, e.id AS event_id, e.payload_sha256 AS digest,
+  EXISTS (SELECT 1 FROM events formulation WHERE formulation.problem_id = p.id
+    AND formulation.object_kind = 'problem' AND formulation.object_id = p.id
+    AND formulation.type = 'problem.statement-revised' AND formulation.seq <= p.public_seq) AS has_statement_revision,
   CASE WHEN length(CAST(c.payload_json AS BLOB)) <= 32768 THEN c.payload_json END AS payload_json
   FROM problems p JOIN events e ON e.problem_id = p.id AND e.object_kind = 'claim'
     AND e.object_id = ? AND e.type IN ('claim.created','claim.revised')
@@ -118,8 +128,10 @@ export const REVIEW_REQUEST_TARGET_SQL = `SELECT p.public_seq AS cursor, p.unlis
       AND object_kind = 'claim' AND type IN ('claim.created','claim.revised') AND seq <= p.public_seq)
   JOIN events origin ON origin.problem_id = p.id AND origin.object_id = e.object_id
     AND origin.type = 'claim.created' AND origin.object_kind = 'claim' AND origin.object_version = 1
+  JOIN claims head ON head.problem_id = p.id AND head.id = e.object_id AND head.statement_drift = 0
   JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256 AND c.redacted_at IS NULL
   WHERE p.id = ? AND p.status IN ('active','dormant','under-result-review')
+    AND p.admission_mode <> 'archived-read-only'
     AND NOT ${eventContentHiddenSql("e")}
     AND e.object_version = ? AND NOT EXISTS (
       SELECT 1 FROM retractions r JOIN events re ON re.problem_id = r.problem_id
@@ -147,8 +159,8 @@ async function verifiedPayload(row: ContentPin): Promise<Record<string, unknown>
     throw new ReviewRequestError("INELIGIBLE");
   return payload as Record<string, unknown>;
 }
-/** Invitation readiness means a current readable exact statement, not an
- * affirmative scientific standing. Authors may request scrutiny of disputes. */
+/** New invitations must target a current head that the review writer permits.
+ * Scientific standing remains separate: authors may request scrutiny of disputes. */
 export async function readReviewRequestTarget(
   db: D1Database,
   problem: string,
@@ -158,7 +170,10 @@ export async function readReviewRequestTarget(
   const result = await db
     .prepare(REVIEW_REQUEST_TARGET_SQL)
     .bind(claim, problem, version)
-    .all<Omit<ReviewRequestTarget, "pin" | "unlisted"> & ContentPin & { unlisted: number }>();
+    .all<
+      Omit<ReviewRequestTarget, "pin" | "unlisted"> &
+        ContentPin & { unlisted: number; has_statement_revision: number }
+    >();
   const targetRows = checkedD1Rows(result);
   const row = targetRows[0];
   if (
@@ -167,6 +182,7 @@ export async function readReviewRequestTarget(
     !Number.isSafeInteger(row.cursor) ||
     row.cursor < 1 ||
     (row.unlisted !== 0 && row.unlisted !== 1) ||
+    ![0, 1].includes(row.has_statement_revision) ||
     row.claim_id !== claim ||
     row.claim_version !== version ||
     typeof row.author_id !== "string" ||
@@ -181,6 +197,31 @@ export async function readReviewRequestTarget(
     (version > 1 && payload.base_version !== version - 1)
   )
     throw new ReviewRequestError("INELIGIBLE");
+  const statementPins: ContentPin[] = [];
+  // Legacy initial formulations cannot have drifted. Once any revision exists,
+  // require the latest canonical sources; hidden/corrupt sources never fall back
+  // to the mutable zero-drift flag or an older visible formulation/reanchor.
+  if (row.has_statement_revision === 1) {
+    const target = { claimId: claim, version };
+    const sources = await prepareClaimStatementContext(
+      db,
+      problem,
+      target,
+      row.cursor,
+    ).all<ClaimStatementContextRow>();
+    const context = await decodeClaimStatementContext(problem, target, row.cursor, sources);
+    if (!context || context.drifted) throw new ReviewRequestError("INELIGIBLE");
+    for (const source of checkedD1Rows(sources)) {
+      if (source.id === pin.event_id || statementPins.some((item) => item.event_id === source.id))
+        continue;
+      if (typeof source.payload_json !== "string") throw new ReviewRequestError("INELIGIBLE");
+      statementPins.push({
+        event_id: source.id,
+        digest: source.payload_sha256,
+        payload_json: source.payload_json,
+      });
+    }
+  }
   return {
     cursor: row.cursor,
     unlisted: row.unlisted === 1,
@@ -189,6 +230,7 @@ export async function readReviewRequestTarget(
     author_id: row.author_id,
     author_sponsor_id: row.author_sponsor_id,
     pin,
+    statementPins,
   };
 }
 export async function readCompletionReview(

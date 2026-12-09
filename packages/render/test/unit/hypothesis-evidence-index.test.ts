@@ -52,7 +52,7 @@ test("both reading formats preserve the evidence link, withdrawal and frozen con
     renderHypothesisEvidenceIndexMarkdown(value),
     renderHypothesisEvidenceIndexHtml(value),
   ]) {
-    assert.ok(body.includes("/p/P-DEMO/evidence/E-2.json"));
+    assert.ok(body.includes("/p/P-DEMO/evidence/E-2.json?through=10"));
     assert.ok(body.includes("withdrawn"));
     assert.ok(body.includes("index_scope"));
     assert.ok(body.includes("through=10"));
@@ -83,7 +83,7 @@ test("each evidence index entry preserves its own screening notice on both readi
     renderHypothesisEvidenceIndexHtml(value),
   ]) {
     assert.ok(body.includes("Published with a screening context notice: dual-use-boundary."));
-    assert.ok(body.includes("/p/P-DEMO/evidence/E-2.json"));
+    assert.ok(body.includes("/p/P-DEMO/evidence/E-2.json?through=10"));
   }
   assert.ok(
     renderHypothesisEvidenceIndexHtml(value).includes('data-screening-notice="screening-warning"'),
@@ -94,7 +94,7 @@ test("a caller-supplied read_url cannot become an executable reading link", () =
   value.evidence[0]!.read_url = "javascript:untrusted()";
   const html = renderHypothesisEvidenceIndexHtml(value);
   assert.equal(html.includes('href="javascript:'), false);
-  assert.ok(html.includes('href="/p/P-DEMO/evidence/E-2.json"'));
+  assert.ok(html.includes('href="/p/P-DEMO/evidence/E-2.json?through=10"'));
 });
 test("hypothesis faces expose the evidence index and exact-item JSON navigation", () => {
   const base = face();

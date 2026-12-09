@@ -297,7 +297,7 @@ export async function stoaFetchPublicRecord(
     0,
     "PROBLEM_NOT_FOUND",
     // An already validated exact range is missing when its cutoff exceeds the head.
-    target.kind === "event" ? "CURSOR_INVALID" : undefined,
+    target.kind === "event" || target.through !== undefined ? "CURSOR_INVALID" : undefined,
   );
 }
 

@@ -1323,6 +1323,8 @@ describe("ProblemPage Server Component", () => {
       expect(html).toContain(label);
     expect(html).toContain("Published with a screening context notice: dual-use-boundary.");
     expect(html).toContain("not a complete history or a measure of scientific progress");
+    expect(html).toContain('href="/r/p/P-SP4D/reviews/R-6?through=9"');
+    expect(html).toContain('href="' + PRODUCTION_STOA_ORIGIN + '/p/P-SP4D/reviews/R-6.json?through=9"');
     const retractionCard = html.match(/data-research-seq="9"[^>]*>([\s\S]*?)<\/li>/)?.[1];
     expect(retractionCard).toContain("Retraction recorded");
     expect(retractionCard).toContain('href="/r/p/P-SP4D/events/9"');
@@ -1358,7 +1360,7 @@ describe("ProblemPage Server Component", () => {
         "/syntheses/SYNTH-5@1.json",
         "/syntheses/SYNTH-5@1",
       ],
-      ["review.created", "review", "R-6", 1, "/reviews/R-6.json", null],
+      ["review.created", "review", "R-6", 1, "/reviews/R-6.json?through=8", null],
       ["relation.disputed", "relation", "REL-7", 2, null, null],
       ["question.leased", "question", "Q-8", 2, null, null],
     ] as const;
@@ -1387,7 +1389,8 @@ describe("ProblemPage Server Component", () => {
       expect(row).toContain(`href="${base}${human.replaceAll("&", "&amp;")}"`);
       expect(row).toContain("Read the scientific record");
     }
-    expect(html).toContain('href="/r/p/P-SP4D/reviews/R-6"');
+    expect(html).toContain('href="/r/p/P-SP4D/reviews/R-6?through=8"');
+    expect(html).toContain('href="' + PRODUCTION_STOA_ORIGIN + '/p/P-SP4D/reviews/R-6.json?through=8"');
     expect(html).toContain("Claim relation disputed");
     expect(html).not.toContain('data-research-seq="8"');
   });
@@ -1646,6 +1649,9 @@ describe("ProblemPage Server Component", () => {
     expect(html).toContain("Limits of this resolution");
     expect(html).toContain("The finite result at version two.");
     expect(html).toContain("No external expert certification.");
+    expect(html).toContain('href="/p/P-SP4D/claims/C-1%402?through=42"');
+    expect(html).toContain('data-resolution-result="unavailable"');
+    expect(html).toContain("Current result unverified");
     expect(html).toContain("/p/P-SP4D/syntheses/SYNTH-CLOSE.md");
     expect(html).toContain('href="/p/P-SP4D/syntheses/SYNTH-CLOSE%401"');
     expect(html).toContain('href="/p/P-SP4D/syntheses?through=42"');
@@ -1662,6 +1668,54 @@ describe("ProblemPage Server Component", () => {
     expect(resolutionSection?.indexOf("Off-scope science")).toBeLessThan(
       resolutionSection?.indexOf("The finite result holds") ?? -1,
     );
+
+    for (const [status, label] of [
+      ["supported", "Strong support retained"],
+      ["needs-review", "Result needs review"],
+      ["changed", "Result version changed"],
+      ["unavailable", "Current result unverified"],
+    ] as const) {
+      setMockFetch(async () =>
+        Response.json({
+          ...face,
+          items: [
+            ...MOCK_PROBLEM_FACE.items,
+            {
+              ...item,
+              body: JSON.stringify({
+                ...resolution,
+                current_result: { status, through: face.cursor },
+              }),
+            },
+          ],
+        }),
+      );
+      const qualified = renderToStaticMarkup(await ProblemPage(props));
+      expect(qualified).toContain(`data-resolution-result="${status}"`);
+      expect(qualified).toContain(label);
+      expect(qualified).toContain("Recorded direction: <strong>affirmed</strong>");
+      expect(qualified).toContain("The finite result at version two.");
+      expect(qualified).toContain('href="/p/P-SP4D/claims/C-1%402?through=42"');
+    }
+
+    setMockFetch(async () =>
+      Response.json({
+        ...face,
+        items: [
+          ...MOCK_PROBLEM_FACE.items,
+          {
+            ...item,
+            body: JSON.stringify({
+              ...resolution,
+              current_result: { status: "supported", through: face.cursor - 1 },
+            }),
+          },
+        ],
+      }),
+    );
+    const mismatched = renderToStaticMarkup(await ProblemPage(props));
+    expect(mismatched).toContain('data-resolution-result="unavailable"');
+    expect(mismatched).not.toContain("Strong support retained");
 
     setMockFetch(async () =>
       Response.json({

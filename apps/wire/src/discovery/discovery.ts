@@ -415,9 +415,9 @@ const PUBLIC_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /p/:id/relations/:target":
     "One typed claim relation (<seq>.md/.json), cited by the seq of its relation.asserted event.",
   "GET /p/:id/evidence/:target":
-    "One evidence record (E-….md/.json) inside the claim face of the exact version it bears on: the statement plus that record.",
+    "Read one evidence publication in its exact claim or hypothesis context, optionally frozen with through. Supports Markdown and JSON.",
   "GET /p/:id/reviews/:target":
-    "One review (R-….md/.json) inside the claim face of the exact version it pins: the statement plus that review.",
+    "Read one published review and its exact claim version, optionally frozen with through. Supports Markdown and JSON.",
   "GET /p/:id/claims/:target":
     "Public claim head or exact version; .md/.json/.html show standing, evidence and reviews, optionally frozen with through; .bib/.csl.json cite the statement only.",
   "GET /search": "Public lexical search (negotiated face).",
@@ -671,7 +671,7 @@ const AGENT_OPERATIONS: readonly [string, DiscoveryAuth, string, string?][] = [
   [
     "POST /v1/sessions/:id/retract",
     "fellow-bearer",
-    "Record an author retraction with its reason while preserving the object's history.",
+    "Record an author withdrawal with its reason while preserving history. target_object C-1 withdraws the whole claim; C-1@1 withdraws only that published version. A concession must pin the current version and agree with any explicit target version.",
     "sessions:retract_request",
   ],
   [
@@ -1686,14 +1686,20 @@ function operationFor(operation: DisclosedOperation, origins: DiscoveryOrigins):
             ? { $ref: `${origins.agent}/schemas/error-dictionary.v1.json#/properties/target` }
             : { type: "string" },
       })),
-      ...(operation.openApiPath === "/p/{id}/claims/{target}"
+      ...([
+        "/p/{id}/claims/{target}",
+        "/p/{id}/reviews/{target}",
+        "/p/{id}/evidence/{target}",
+      ].includes(operation.openApiPath)
         ? [
             {
               name: "through",
               in: "query",
               required: false,
               description:
-                "One published problem-local cursor for md/json/html faces. Later events are excluded; present-day content withdrawal still applies. Not accepted on bibliography exports.",
+                operation.openApiPath === "/p/{id}/claims/{target}"
+                  ? "One published problem-local cursor for md/json/html faces. Later events are excluded; present-day content withdrawal still applies. Not accepted on bibliography exports."
+                  : "One published problem-local cursor. The publication and its scientific context must exist at that cutoff. Current content controls apply.",
               schema: {
                 $ref: `${origins.agent}/schemas/ledger.v1.json#/properties/claim_face_query/properties/through`,
               },

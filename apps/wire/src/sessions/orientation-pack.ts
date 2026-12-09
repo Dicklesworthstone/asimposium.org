@@ -26,6 +26,7 @@ import { isObjectLevelEvent } from "../mega-commands/materiality.ts";
 export const ORIENTATION_EVENT_SCAN_LIMIT = 200;
 export const ORIENTATION_EVENT_LIMIT = 5;
 const CONDITIONAL_MATERIALITY_LIMIT = 12;
+const PRIOR_ACTIVITY_WINDOW = 32;
 const MAX_ITEM_CHARACTERS = 18_000;
 
 export interface OrientationPackSection {
@@ -205,6 +206,71 @@ async function conditionalMateriality(
   return material;
 }
 
+async function materialInWindow(
+  db: D1Database,
+  problem: string,
+  cursor: number,
+  ordered: readonly PublicEventEnvelope[],
+) {
+  let conditional = new Map<number, boolean>();
+  try {
+    conditional = await conditionalMateriality(db, problem, cursor, ordered);
+  } catch {
+    // Missing conditional classifications are disclosed below. The verified
+    // public envelopes still remain useful; no projection text is used.
+  }
+  const material: PublicEventEnvelope[] = [];
+  let filtered = false;
+  let unclassified = false;
+  for (const envelope of ordered) {
+    const event = envelope.event;
+    if (event === null) {
+      filtered = true;
+      continue;
+    }
+    const included = [
+      "dead_end.recorded",
+      "problem.statement-revised",
+      "problem.statement-reviewed",
+    ].includes(event.type)
+      ? conditional.get(envelope.seq)
+      : isObjectLevelEvent({ type: event.type });
+    if (included === undefined) unclassified = true;
+    else if (included) material.push(envelope);
+    else filtered = true;
+  }
+
+  return { material, filtered, unclassified };
+}
+
+/** The activity clock is an indexed location hint. Re-read and classify its
+ * small surrounding window before linking it. A future, foreign, withdrawn or
+ * hidden event cannot supply the earlier activity summary. */
+async function priorActivityWindow(db: D1Database, problem: string, before: number) {
+  const anchor = await db
+    .prepare(`SELECT e.seq FROM problems p JOIN events e
+      ON e.id = p.last_material_event_id AND e.problem_id = p.id
+      WHERE p.id = ? AND p.status <> 'private-draft' AND e.seq BETWEEN 1 AND ?
+        AND e.seq <= p.public_seq AND NOT ${eventContentHiddenSql("e")}`)
+    .bind(problem, before)
+    .first<{ seq: number }>();
+  if (anchor === null) return null;
+  if (!Number.isSafeInteger(anchor.seq) || anchor.seq < 1 || anchor.seq > before)
+    throw new Error("Invalid earlier activity sequence");
+  const query = {
+    since: Math.max(0, anchor.seq - PRIOR_ACTIVITY_WINDOW),
+    through: anchor.seq,
+    limit: PRIOR_ACTIVITY_WINDOW,
+  };
+  const result = await readPublicEventTail(db, problem, query);
+  if (!result || result.page.page_end.has_more) throw new Error("Earlier activity unavailable");
+  // Current controls and content withdrawal also apply to this older window.
+  const events = result.page.events
+    .filter((event) => event.body_omitted === "separate_object_face")
+    .reverse();
+  return { query, events };
+}
+
 async function readEventDelta(
   db: D1Database,
   problem: string,
@@ -233,39 +299,41 @@ async function readEventDelta(
     // Catch-up starts with the earliest changes. An initial orientation
     // shows the newest changes. Both are emitted in chronological order.
     const ordered = since === undefined ? [...page.events].reverse() : page.events;
-    let conditional = new Map<number, boolean>();
-    try {
-      conditional = await conditionalMateriality(db, problem, cursor, ordered);
-    } catch {
-      // Missing conditional classifications are disclosed below. The verified
-      // public envelopes still remain useful; no projection text is used.
-    }
-    const material: PublicEventEnvelope[] = [];
-    let filtered = false;
-    let unclassified = false;
-    for (const envelope of ordered) {
-      const event = envelope.event;
-      if (event === null) {
-        filtered = true;
-        continue;
+    const recent = await materialInWindow(db, problem, cursor, ordered);
+    const material = recent.material;
+    let unclassified = recent.unclassified;
+    let priorSource: string | undefined;
+    if (since === undefined && start > 0 && !page.page_end.has_more && material.length === 0) {
+      try {
+        const prior = await priorActivityWindow(db, problem, start);
+        if (prior) {
+          const earlier = await materialInWindow(db, problem, prior.query.through, prior.events);
+          unclassified ||= earlier.unclassified;
+          if (earlier.material.some((item) => item.seq === prior.query.through)) {
+            material.push(...earlier.material);
+            priorSource = eventTailPath(problem, "json", prior.query);
+            section.actions.push({
+              method: "GET",
+              url: priorSource,
+              public_read: true,
+              why: "Inspect the public window around the earlier material event.",
+            });
+          }
+        }
+      } catch {
+        section.omitted.push({
+          reason: "prior_activity_unavailable",
+          detail:
+            "Earlier material activity could not be verified. The recent event page remains available.",
+        });
       }
-      const included = [
-        "dead_end.recorded",
-        "problem.statement-revised",
-        "problem.statement-reviewed",
-      ].includes(event.type)
-        ? conditional.get(envelope.seq)
-        : isObjectLevelEvent({ type: event.type });
-      if (included === undefined) unclassified = true;
-      else if (included) material.push(envelope);
-      else filtered = true;
     }
     const selected = material
       .slice(0, ORIENTATION_EVENT_LIMIT)
       .sort((left, right) => left.seq - right.seq);
     const notice =
       since === undefined
-        ? `Recent material events: up to five newest classifiable events in the returned page, in chronological order, from public sequences after ${start} through ${cursor}.`
+        ? `Recent material events: up to five classifiable events in chronological order. Recent public window: after ${start} through ${cursor}.${priorSource === undefined ? "" : ` Additional earlier window: ${priorSource}.`}`
         : `Changes after cursor ${since}: up to five earliest material events, in chronological order, through captured cursor ${cursor}.`;
     section.candidates.push({
       kind: "standing-context",
@@ -302,7 +370,7 @@ async function readEventDelta(
     if (since === undefined && start > 0) {
       section.omitted.push({
         reason: "history_window",
-        detail: `orientation-events before #${start + 1}; read ${eventTailPath(problem, "json", {
+        detail: `complete orientation-event history before #${start + 1}; read ${eventTailPath(problem, "json", {
           since: 0,
           through: start,
           limit: ORIENTATION_EVENT_SCAN_LIMIT,
@@ -316,7 +384,7 @@ async function readEventDelta(
           "Some statement-work/dead-end events could not be classified from bounded available publication content; the complete public tail remains linked.",
       });
     }
-    if (filtered) {
+    if (recent.filtered) {
       section.omitted.push({
         reason: "profile_summary",
         detail:

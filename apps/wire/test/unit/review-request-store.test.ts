@@ -80,6 +80,7 @@ async function fixture() {
     CREATE TABLE enrollment_fellow_security(fellow_id TEXT,family_revoked_through INTEGER);
     CREATE TABLE problem_memberships(problem_id TEXT,fellow_id TEXT,role TEXT);
     CREATE TABLE events(id TEXT PRIMARY KEY,problem_id TEXT,seq INTEGER,object_id TEXT,object_version INTEGER,type TEXT,object_kind TEXT,actor_fellow_id TEXT,actor_sponsor_id TEXT,writer_credential_id TEXT,payload_sha256 TEXT);
+    CREATE TABLE claims(id TEXT,problem_id TEXT,statement_drift INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(problem_id,id));
     CREATE TABLE event_content(event_id TEXT PRIMARY KEY,payload_sha256 TEXT,payload_json TEXT,redacted_at TEXT);
     CREATE TABLE reviews(review_id TEXT,source_event_id TEXT,problem_id TEXT,source_seq INTEGER,target_claim_id TEXT,target_version INTEGER,reviewer_fellow_id TEXT);
     CREATE TABLE retractions(problem_id TEXT,retraction_id TEXT,seq INTEGER,target_object TEXT);
@@ -138,6 +139,7 @@ async function fixture() {
       )
       .run(event, seq, id, AUTHOR, hash(payload));
     sql.query("INSERT INTO event_content VALUES(?,?,?,NULL)").run(event, hash(payload), payload);
+    sql.query("INSERT INTO claims VALUES(?,'P-DEMO',0)").run(id);
     sql.query("UPDATE problems SET public_seq=MAX(public_seq,?) WHERE id='P-DEMO'").run(seq);
     return { event_id: event, digest: hash(payload), payload_json: payload };
   }
@@ -700,9 +702,8 @@ function statementActor(reviewer = false): FellowCredentialBinding {
  * the native Worker journey separately exercises the real review writer. */
 async function statementFixture() {
   const f = await fixture();
-  let seq = 1;
   function publication(payload: object, type: string, version: number, actor: string) {
-    const n = ++seq,
+    const n = (f.sql.query("SELECT MAX(seq) AS n FROM events").get() as { n: number }).n + 1,
       id = `EV-statement-${n}`,
       json = JSON.stringify(payload),
       digest = hash(json);
@@ -796,6 +797,215 @@ async function statementFixture() {
       NOW + 1,
     );
   return { ...f, pin, input, offer, respond, reviewed, formulation };
+}
+
+/** Claims follow the initial formulation in this fixture. Later formulation
+ * and reanchor envelopes are explicit sources, with matching writer flags. */
+async function claimStatementFixture() {
+  const f = await statementFixture();
+  const cursor = () =>
+    (f.sql.query("SELECT public_seq AS n FROM problems WHERE id='P-DEMO'").get() as { n: number })
+      .n;
+  const claim = (number = 2) => f.claim(`C-${number}`, `EV-claim-${number}`, cursor() + 1);
+  claim();
+  f.sql.run("UPDATE problems SET status='active'");
+  const formulation = (version = 2) => {
+    const pin = f.formulation(version);
+    f.sql.run("UPDATE problems SET status='active'; UPDATE claims SET statement_drift=1");
+    return pin;
+  };
+  const reanchor = (author = AUTHOR) => {
+    const seq = cursor() + 1;
+    const id = `EV-reanchor-${seq}`;
+    const payload = JSON.stringify({ claim_id: "C-2", base_version: 1, statement_version: 2 });
+    f.sql
+      .query(
+        "INSERT INTO events VALUES(?,'P-DEMO',?,'C-2',1,'claim.reanchored','claim',?,'usr_author','cred-author',?)",
+      )
+      .run(id, seq, author, hash(payload));
+    f.sql.query("INSERT INTO event_content VALUES(?,?,?,NULL)").run(id, hash(payload), payload);
+    f.sql.query("UPDATE problems SET public_seq=? WHERE id='P-DEMO'").run(seq);
+    f.sql.run("UPDATE claims SET statement_drift=0 WHERE id='C-2'");
+    return id;
+  };
+  const offer = (number = 2, key = `claim-offer-${number}`, db = f.db) =>
+    createReviewRequest(
+      db,
+      f.crypto,
+      statementActor(),
+      "P-DEMO",
+      { claim_id: `C-${number}`, claim_version: 1, reviewer_id: REVIEWER },
+      key,
+      NOW,
+    );
+  const privateState = () =>
+    [
+      "review_requests",
+      "review_request_events",
+      "fellow_inbox_notices",
+      "review_request_replays",
+    ].map((table) => f.count(table));
+  return { ...f, claim, offer, formulation, reanchor, privateState };
+}
+
+for (const blocked of ["archived", "statement-drift"] as const) {
+  test(`four ${blocked} claim offers cannot consume a reviewer's entire invitation capacity`, async () => {
+    const f = await claimStatementFixture();
+    try {
+      for (const number of [3, 4, 5]) f.claim(number);
+      if (blocked === "archived")
+        f.sql.run("UPDATE problems SET admission_mode='archived-read-only'");
+      else f.formulation();
+      const outcomes = await Promise.allSettled([2, 3, 4, 5].map((number) => f.offer(number)));
+      assert.equal(outcomes.filter((outcome) => outcome.status === "rejected").length, 4);
+      for (const outcome of outcomes) {
+        assert.equal(outcome.status, "rejected");
+        if (outcome.status === "rejected") assert.match(String(outcome.reason), /INELIGIBLE/);
+      }
+      assert.deepEqual(f.privateState(), [0, 0, 0, 0]);
+    } finally {
+      f.sql.close();
+    }
+  });
+}
+
+test("an offer survives statement drift, but acceptance waits for its author's verified reanchor", async () => {
+  const f = await claimStatementFixture();
+  try {
+    const offered = await f.offer();
+    f.formulation();
+    await assert.rejects(f.respond(offered.request_id, "accept"), /INELIGIBLE/);
+    // A stale/mistaken projection cannot authorize a still-drifted head.
+    f.sql.run("UPDATE claims SET statement_drift=0 WHERE id='C-2'");
+    await assert.rejects(f.respond(offered.request_id, "accept"), /INELIGIBLE/);
+    assert.deepEqual(f.privateState(), [1, 1, 1, 1]);
+    f.reanchor();
+    const accepted = await f.respond(offered.request_id, "accept");
+    assert.equal(accepted.status, "accepted");
+    f.sql.run("UPDATE problems SET admission_mode='archived-read-only'");
+    assert.deepEqual(await f.respond(offered.request_id, "accept"), accepted);
+    assert.equal(
+      (
+        await respondReviewRequest(
+          f.db,
+          f.crypto,
+          statementActor(true),
+          "P-DEMO",
+          offered.request_id,
+          { action: "decline", expected_version: 2 },
+          "decline-blocked-accepted",
+          NOW + 2,
+        )
+      ).status,
+      "declined",
+    );
+    assert.deepEqual(f.privateState(), [1, 3, 3, 3]);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("a recorded claim review still completes its invitation after statement drift and archival", async () => {
+  const f = await claimStatementFixture();
+  try {
+    const offered = await f.offer();
+    await f.respond(offered.request_id, "accept");
+    const payload = JSON.stringify({ target_claim_id: "C-2", target_version: 1 });
+    f.sql
+      .query(
+        "INSERT INTO events VALUES('EV-review','P-DEMO',4,'R-1',1,'review.created','review',?,'usr_reviewer','cred-reviewer',?)",
+      )
+      .run(REVIEWER, hash(payload));
+    f.sql
+      .query("INSERT INTO event_content VALUES('EV-review',?,?,NULL)")
+      .run(hash(payload), payload);
+    f.sql.query("INSERT INTO reviews VALUES('R-1','EV-review','P-DEMO',4,'C-2',1,?)").run(REVIEWER);
+    f.sql.run("UPDATE problems SET public_seq=4");
+    f.formulation();
+    f.sql.run("UPDATE problems SET admission_mode='archived-read-only'");
+    const eventsBefore = f.count("events");
+    const completed = await respondReviewRequest(
+      f.db,
+      f.crypto,
+      statementActor(true),
+      "P-DEMO",
+      offered.request_id,
+      { action: "complete", expected_version: 2, review_id: "R-1" },
+      "complete-blocked-target",
+      NOW + 2,
+    );
+    assert.equal(completed.status, "completed");
+    assert.equal(completed.review_event_id, "EV-review");
+    assert.equal(f.count("events"), eventsBefore);
+    assert.deepEqual(f.privateState(), [1, 3, 3, 3]);
+  } finally {
+    f.sql.close();
+  }
+});
+
+for (const damage of ["formulation", "reanchor", "forged-reanchor"] as const) {
+  test(`claim invitations refuse unavailable or invalid latest ${damage} without falling back`, async () => {
+    const f = await claimStatementFixture();
+    try {
+      const formulation = f.formulation();
+      const reanchor = f.reanchor();
+      if (damage === "forged-reanchor") f.reanchor(REVIEWER);
+      else
+        f.sql
+          .query("UPDATE event_content SET payload_json='{}' WHERE event_id=?")
+          .run(damage === "formulation" ? formulation.event_id : reanchor);
+      await assert.rejects(f.offer(), /INELIGIBLE/);
+      assert.deepEqual(f.privateState(), [0, 0, 0, 0]);
+    } finally {
+      f.sql.close();
+    }
+  });
+}
+
+for (const phase of ["offer", "accept"] as const) {
+  for (const change of [
+    "archived",
+    "writer-drift",
+    "formulation-bytes",
+    "reanchor-bytes",
+    "new-statement",
+  ] as const) {
+    test(`claim ${phase} rolls back all private effects after ${change} changes during settlement`, async () => {
+      const f = await claimStatementFixture();
+      try {
+        const formulation = f.formulation();
+        const reanchor = f.reanchor();
+        const offered = phase === "accept" ? await f.offer() : undefined;
+        const before = f.privateState();
+        const racing = {
+          prepare: f.db.prepare.bind(f.db),
+          batch: async (statements: Parameters<D1Database["batch"]>[0]) => {
+            if (change === "archived")
+              f.sql.run("UPDATE problems SET admission_mode='archived-read-only'");
+            else if (change === "writer-drift")
+              f.sql.run("UPDATE claims SET statement_drift=1 WHERE id='C-2'");
+            else if (change === "new-statement") f.formulation(3);
+            else
+              f.sql
+                .query("UPDATE event_content SET payload_json='{}' WHERE event_id=?")
+                .run(change === "formulation-bytes" ? formulation.event_id : reanchor);
+            return f.db.batch(statements);
+          },
+        } as D1Database;
+        await assert.rejects(
+          offered
+            ? f.respond(offered.request_id, "accept", "accept", racing)
+            : f.offer(2, "race", racing),
+          /CONFLICT/,
+        );
+        assert.deepEqual(f.privateState(), before);
+        if (offered)
+          assert.equal((await f.respond(offered.request_id, "decline")).status, "declined");
+      } finally {
+        f.sql.close();
+      }
+    });
+  }
 }
 
 for (const verdict of ["statement-unclear", "statement-clear"] as const) {

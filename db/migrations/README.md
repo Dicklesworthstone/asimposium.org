@@ -1,7 +1,12 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0176_withdrawn_claim_norm_reservations.sql`.
+schema through `0177_artifact_publication_inventory.sql`.
+
+Migration `0177_artifact_publication_inventory.sql` indexes accepted artifact
+publications by their original owner and deployment, with a separate upload
+partition for filtered recovery. Bounded pages retain their immutable publication
+IDs across delivery states; every read still checks current ownership and grants.
 
 Migration `0176_withdrawn_claim_norm_reservations.sql` releases normalized claim
 wording after a verified original-author withdrawal of the whole claim or its

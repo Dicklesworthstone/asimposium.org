@@ -949,6 +949,8 @@ export {
   ProblemPublicationPreviewSchema,
   type ProblemPublicationResponse,
   ProblemPublicationResponseSchema,
+  type ProblemResolutionCurrentResult,
+  ProblemResolutionCurrentResultSchema,
   type ProblemResolutionDirection,
   ProblemResolutionDirectionSchema,
   type ProblemResolutionRecord,

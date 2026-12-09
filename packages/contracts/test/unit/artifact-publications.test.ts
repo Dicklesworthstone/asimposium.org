@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   ARTIFACT_PUBLICATIONS_SCHEMA_ID,
+  ArtifactPublicationInventoryQuerySchema,
+  ArtifactPublicationInventorySchema,
   ArtifactPublicationReceiptSchema,
   ArtifactPublicationRequestSchema,
   ArtifactPublicationRetryReceiptSchema,
   ArtifactPublicationRetryRequestSchema,
   ArtifactPublicationStatusSchema,
+  artifactPublicationInventoryPath,
   buildEvidenceArtifactDiscovery,
   EvidenceArtifactDiscoverySchema,
   EvidenceArtifactsQuerySchema,
@@ -75,6 +78,76 @@ const manifest = {
   published_at: 100,
   delivery_cursor: 3,
 };
+
+test("publication inventory carries only bounded owner metadata and exact continuations", () => {
+  const upload = `AU-${"d".repeat(32)}`;
+  const item = {
+    publication_id: id,
+    upload_id: upload,
+    problem_id: "P-DEMO",
+    evidence_id: "E-1",
+    sha256: hash,
+    created_at: 100,
+    delivery: "held",
+    status_path: receipt.status_path,
+  };
+  const page = {
+    schema: ARTIFACT_PUBLICATIONS_SCHEMA_ID,
+    upload_id: upload,
+    after: null,
+    next_after: id,
+    next_path: artifactPublicationInventoryPath({ after: id, upload_id: upload, limit: "1" }),
+    items: [item],
+    omitted: ["page_limit"],
+  };
+  assert.deepEqual(ArtifactPublicationInventorySchema.parse(page), page);
+  for (const change of [
+    {
+      next_path: `https://other.example/v1/artifact-publications?after=${id}&upload_id=${upload}&limit=1`,
+    },
+    { next_path: artifactPublicationInventoryPath({ after: id, limit: "1" }) },
+    { next_path: artifactPublicationInventoryPath({ after: id, upload_id: upload }) },
+    { next_after: null },
+    { omitted: [] },
+    { items: [] },
+    { items: [item, item] },
+    { items: [{ ...item, upload_id: `AU-${"e".repeat(32)}` }] },
+    { items: [{ ...item, status_path: "/v1/artifact-publications/AP-incorrect" }] },
+    { items: [{ ...item, screen_receipt_json: "private" }] },
+  ])
+    assert.equal(
+      ArtifactPublicationInventorySchema.safeParse({ ...page, ...change }).success,
+      false,
+    );
+  for (const query of [
+    { limit: "0" },
+    { limit: "51" },
+    { limit: "01" },
+    { upload_id: "AU-../private" },
+    { after: "AP-unknown" },
+    { fellow_id: "other" },
+  ])
+    assert.equal(ArtifactPublicationInventoryQuerySchema.safeParse(query).success, false);
+  assert.equal(
+    artifactPublicationInventoryPath({ upload_id: upload }),
+    `/v1/artifact-publications?upload_id=${upload}`,
+  );
+});
+
+test("publication inventory valid and invalid contract fixtures remain executable", () => {
+  for (const [name, schema] of [
+    ["artifact-publication-inventory-query", ArtifactPublicationInventoryQuerySchema],
+    ["artifact-publication-inventory", ArtifactPublicationInventorySchema],
+  ] as const) {
+    for (const expected of [true, false]) {
+      const directory = expected ? "valid" : "invalid";
+      const value = JSON.parse(
+        readFileSync(new URL(`../fixtures/${directory}/${name}.json`, import.meta.url), "utf8"),
+      );
+      assert.equal(schema.safeParse(value).success, expected, `${directory}/${name}`);
+    }
+  }
+});
 
 test("publication consent is strict and cannot be inferred from upload verification", () => {
   assert.deepEqual(ArtifactPublicationRequestSchema.parse(input), input);
@@ -481,6 +554,8 @@ test("the generated public schema comes from the same strict runtime contracts",
     "evidence_artifact_discovery",
     "evidence_artifacts",
     "evidence_artifacts_query",
+    "inventory",
+    "inventory_query",
     "manifest",
     "receipt",
     "request",

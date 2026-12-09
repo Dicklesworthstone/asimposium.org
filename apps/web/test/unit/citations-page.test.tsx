@@ -108,13 +108,12 @@ test("exact citation page preserves the requested version, correction history, e
   const html = renderToStaticMarkup(await CitationPage(exactProps("L-1@1", { through: "80" })));
   expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/citations/L-1%401.json?through=80`]);
   for (const text of ['<h1 class="record-title">L-1@1</h1>', "Versions visible at this snapshot", "Corrected boundary estimates",
-    "Selected version", "Recorded scientific references", "The source gives the boundary estimate.",
-    "current public source"]) expect(html).toContain(text);
+    "Selected version", "Recorded scientific references", "The source gives the boundary estimate."]) expect(html).toContain(text);
   for (const suffix of ["bib", "csl.json", "md", "json"])
     expect(html).toContain(`href="${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/citations/L-1%401.${suffix}?through=80"`);
   expect(html).toContain('href="/p/P-DEMO/citations/L-1%402?through=80"');
   expect(html).toContain('href="/p/P-DEMO/claims/C-9%402?through=80"');
-  expect(html).toContain('href="/r/p/P-DEMO/evidence/E-9"');
+  expect(html).toContain('href="/r/p/P-DEMO/evidence/E-9?through=80"');
   expect(html).toContain('href="/r/p/P-DEMO/events/40"');
 });
 

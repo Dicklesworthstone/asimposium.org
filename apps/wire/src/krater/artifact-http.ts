@@ -1,3 +1,4 @@
+import { artifactPublicationInventoryPath } from "@asimposium/contracts/artifact-publications";
 import {
   ARTIFACT_MAX_RESUMPTIONS,
   ARTIFACT_PART_SIZE_BYTES,
@@ -357,6 +358,9 @@ async function statusView(db: D1Database, row: ArtifactManifest, now: number, ma
     verified_at: row.verified_at,
     content_type: row.content_type,
     content_path: verified ? `/v1/artifacts/${row.upload_id}/content` : null,
+    ...(verified
+      ? { publications_path: artifactPublicationInventoryPath({ upload_id: row.upload_id }) }
+      : {}),
     ...(resumable ? { resumable } : {}),
   });
 }

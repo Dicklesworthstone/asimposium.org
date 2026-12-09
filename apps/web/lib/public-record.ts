@@ -25,13 +25,14 @@ export interface PublicRecordTarget {
   readonly title: string;
   readonly problemId: string;
   readonly recordId?: string;
+  readonly through?: number;
   readonly humanPath: string;
   readonly jsonPath: string;
   readonly markdownPath: string;
 }
 
 /** Resolve only registered public paths; a catch-all must not become a private API proxy. */
-export function resolvePublicRecord(slug: readonly string[]): PublicRecordTarget | null {
+export function resolvePublicRecord(slug: readonly string[], through?: number): PublicRecordTarget | null {
   if (slug.length < 3 || slug.some((part) => !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(part))) return null;
   const parts = ["r", ...slug];
   for (const entry of PUBLIC_RESOURCE_REGISTRY) {
@@ -60,14 +61,20 @@ export function resolvePublicRecord(slug: readonly string[]): PublicRecordTarget
     if (variables.seq !== undefined) variables.since = String(Number(variables.seq) - 1);
     const fill = (template: string) => template.replace(/:([A-Za-z]+)/g, (_match, key: string) => encodeURIComponent(variables[key] ?? ""));
     const recordId = variables.eid ?? variables.rid ?? variables.hid ?? variables.gid ?? variables.cid ?? variables.did ?? variables.qid ?? variables.relId ?? variables.seq;
+    if (through !== undefined && (
+      (entry.kind !== "evidence" && entry.kind !== "review") ||
+      !Number.isSafeInteger(through) || through < 0
+    )) return null;
+    const suffix = through === undefined ? "" : `?through=${through}`;
     return {
+      ...(through === undefined ? {} : { through }),
       kind: entry.kind,
       title: entry.title,
       problemId: variables.id as string,
       ...(recordId === undefined ? {} : { recordId }),
-      humanPath: `/${parts.map(encodeURIComponent).join("/")}`,
-      jsonPath: fill(entry.json_url),
-      markdownPath: fill(entry.agent_markdown_url),
+      humanPath: `/${parts.map(encodeURIComponent).join("/")}${suffix}`,
+      jsonPath: fill(entry.json_url) + suffix,
+      markdownPath: fill(entry.agent_markdown_url) + suffix,
     };
   }
   return null;
@@ -118,14 +125,16 @@ export function parsePublicRecord(value: unknown, target: PublicRecordTarget): P
   if (target.kind === "evidence") {
     const evidence = HypothesisEvidenceItemResponseSchema.safeParse(value);
     if (evidence.success) {
-      return evidence.data.problem_id === target.problemId && evidence.data.evidence_id === target.recordId
+      return evidence.data.problem_id === target.problemId && evidence.data.evidence_id === target.recordId &&
+        (target.through === undefined || evidence.data.cursor === target.through)
         ? { kind: "hypothesis-evidence", face: evidence.data }
         : null;
     }
   }
   if (target.kind === "evidence" || target.kind === "review") {
     const claim = ClaimFaceResponseSchema.safeParse(value);
-    if (!claim.success || claim.data.problem !== target.problemId || !claim.data.items.some((item) => item.id === target.recordId && item.kind === (target.kind === "evidence" ? "claim-evidence" : "claim-review"))) return null;
+    if (!claim.success || claim.data.problem !== target.problemId ||
+      (target.through !== undefined && claim.data.cursor !== target.through) || !claim.data.items.some((item) => item.id === target.recordId && item.kind === (target.kind === "evidence" ? "claim-evidence" : "claim-review"))) return null;
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;

@@ -294,7 +294,19 @@ SELECT (
       AND NOT ${eventContentHiddenSql("e")}
       AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals withdrawn WHERE withdrawn.source_event_id = e.id))
 ) AS content_available, (
-  (SELECT json_extract(j,'$.action') IN ('decline','cancel') OR json_extract(j,'$.target_kind') = 'claim' FROM input)
+  (SELECT json_extract(j,'$.action') IN ('decline','cancel')
+    OR (json_extract(j,'$.target_kind') = 'claim' AND json_extract(j,'$.action') = 'complete') FROM input)
+  OR EXISTS (SELECT 1 FROM input, problems p JOIN claims head ON head.problem_id = p.id
+      AND head.id = json_extract(j,'$.claim') AND head.statement_drift = 0
+    JOIN events e ON e.problem_id = p.id AND e.object_kind = 'claim' AND e.object_id = head.id
+      AND e.type IN ('claim.created','claim.revised')
+      AND e.seq = (SELECT MAX(seq) FROM events WHERE problem_id = p.id
+        AND object_kind = 'claim' AND object_id = head.id
+        AND type IN ('claim.created','claim.revised') AND seq <= p.public_seq)
+    WHERE p.id = json_extract(j,'$.problem') AND json_extract(j,'$.target_kind') = 'claim'
+      AND p.status IN ('active','dormant','under-result-review') AND p.admission_mode <> 'archived-read-only'
+      AND e.object_version = json_extract(j,'$.claim_version')
+      AND e.id = json_extract(j,'$.target_event') AND e.payload_sha256 = json_extract(j,'$.target_digest'))
   OR EXISTS (SELECT 1 FROM input, problems p JOIN events e ON e.problem_id = p.id
       AND e.object_kind = 'problem' AND e.object_id = p.id
       AND e.type IN ('problem.admitted','problem.statement-revised')

@@ -86,11 +86,10 @@ function researchReaderPath(
   const base = `/p/${encodeURIComponent(problem)}`;
   const id = encodeURIComponent(target);
   const pin = `?through=${through}`;
-  // Exact evidence and review URLs identify immutable publications. Their
-  // readers use current visibility and reject historical query parameters.
+  // Older event envelopes carry the canonical, unpinned publication URL.
   for (const [kind, route] of [["evidence", "evidence"], ["review", "reviews"]] as const) {
-    if (event.object_kind === kind && event.object_version === 1 && source === `${base}/${route}/${id}.json`)
-      return `/r${base}/${route}/${id}`;
+    if (event.object_kind === kind && event.object_version === 1 && (source === `${base}/${route}/${id}.json` || source === `${base}/${route}/${id}.json${pin}`))
+      return `/r${base}/${route}/${id}${pin}`;
   }
   const versioned = `${id}@${event.object_version}`;
   for (const [kind, route, selector, query] of [
@@ -187,6 +186,10 @@ export function ProblemRecentResearch({
           {entries.map(({ entry, event, label }) => {
             const objectPath = publicEventObjectPath(problemId, event.object_url);
             const reader = researchReaderPath(problemId, event, end.through, objectPath);
+            const source = reader !== null && objectPath !== null && !objectPath.includes("?") &&
+              (event.object_kind === "evidence" || event.object_kind === "review")
+              ? `${objectPath}?through=${end.through}`
+              : objectPath;
             return (
               <li key={event.id} className="event-card" data-research-seq={entry.seq}>
                 <h3>
@@ -215,10 +218,10 @@ export function ProblemRecentResearch({
                       <Link href={reader} prefetch={false}>Read the scientific record</Link>
                     </>
                   )}
-                  {objectPath === null ? null : (
+                  {source === null ? null : (
                     <>
                       {" · "}
-                      <a href={result.origin + objectPath}>Read the public source (JSON)</a>
+                      <a href={result.origin + source}>Read the public source (JSON)</a>
                     </>
                   )}
                 </p>

@@ -552,11 +552,16 @@ export async function readFullPackContent(
       if (content !== null && envelope.event.type === "problem.resolved") {
         const available = await readPublishedProblemResolution(db, problem, envelope.seq, capture);
         if (available === undefined) return absent("content_unavailable");
-        const { screening_notice: notice, ...committed } = available;
+        const {
+          screening_notice: notice,
+          current_result: _currentResult,
+          ...committed
+        } = available;
         // Publication notices are derived from the immutable screening receipt,
         // never authored fields of the governance event. Compare the committed
-        // declaration first, then retain its exact qualification in both the
-        // typed content and the platform-owned pack item metadata.
+        // declaration first, then retain its read-time scientific qualification
+        // and the closing source's notice. Neither derived field is authored
+        // resolution-event content.
         if (JSON.stringify(committed) !== JSON.stringify(content))
           return absent("content_unavailable");
         return {

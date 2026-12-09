@@ -115,6 +115,8 @@ test("latest-decision context stays distinct from creation context outside the u
   };
   const md = renderHypothesesMarkdown(f),
     html = renderHypothesesHtml(f);
+  expect(md).toContain("](/p/P-DEMO/evidence/E-2.md?through=10)");
+  expect(html).toContain('href="/p/P-DEMO/evidence/E-2.json?through=10"');
   const label = "Latest route decision (#3): Published with a screening context notice";
   for (const text of [md, html]) {
     expect(text).toContain("Off-scope science");
@@ -124,4 +126,7 @@ test("latest-decision context stays distinct from creation context outside the u
   expect(md.indexOf(label)).toBeLessThan(md.indexOf("```json"));
   expect(html.indexOf(label)).toBeLessThan(html.indexOf("<pre>"));
   expect(html).toContain('data-screening-event="3" data-screening-notice="screening-warning"');
+  record.kill = null;
+  expect(renderHypothesesMarkdown(f)).not.toContain("/evidence/E-2.md");
+  expect(renderHypothesesHtml(f)).not.toContain("/evidence/E-2.json");
 });
