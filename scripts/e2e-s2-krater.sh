@@ -643,6 +643,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/ledger/formal-records-service.ts
   apps/wire/src/ledger/evidence-grounding.ts
   apps/wire/src/ledger/scientific-content-guards.ts
+  apps/wire/src/ledger/scientific-review-resolutions.ts
   apps/wire/src/ledger/scientific-withdrawal-effects.ts
   apps/wire/src/ledger/scientific-withdrawal-http.ts
   apps/wire/src/ledger/scientific-withdrawals.ts

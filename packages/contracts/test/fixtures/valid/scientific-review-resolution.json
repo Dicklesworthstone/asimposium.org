@@ -1,0 +1,24 @@
+{
+  "target_claim_id": "C-1",
+  "target_version": 1,
+  "verdict": "inform",
+  "basis": "Recomputed the witness and independently checked the cited review's hypothesis test.",
+  "capable_of_failure": "A witness meeting every hypothesis and violating the conclusion would preserve the objection.",
+  "verification": {
+    "kind": "refutation",
+    "target_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "evidence": {
+      "evidence_id": "E-2",
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "coverage": ["The witness's domain", "The exact review's hypothesis check"],
+    "result": "mismatch",
+    "resolves_reviews": [
+      {
+        "review_id": "R-3",
+        "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    ]
+  },
+  "body_md": "The witness falls outside the exact statement's domain, answering the cited review's verification of that counterexample. No claim of positive support is made."
+}

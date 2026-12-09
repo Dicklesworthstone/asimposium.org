@@ -44,6 +44,7 @@ import {
   validateSupportingVerification,
 } from "./scientific-checks.ts";
 import { readPremiseAwareDisposition } from "./scientific-dependencies.ts";
+import { reviewResolutionMatches } from "./scientific-review-resolutions.ts";
 import { isNegativeReview, scientificInputEffects } from "./scientific-withdrawal-effects.ts";
 
 export interface ScientificRow {
@@ -159,7 +160,7 @@ export interface RefutationFollowup {
 export type ScientificDisposition = CurrentClaimDispositionFold & {
   stale: boolean;
   legacyReviews: number;
-  /** Every recorded review in this fold, for the computed review-state facet. */
+  /** Recorded reviews whose findings remain live, for the review-state facet. */
   reviewFacets: readonly RecordedReviewFacet[];
   directiveDisclosure: PublicClaimState["directive_disclosure"];
   /** Internal discovery fact from the complete exact-version premise snapshot.
@@ -532,6 +533,11 @@ export async function foldScientificRows(
   };
   const timeline: VersionedClaimTimelineEvent[] = [];
   const reviewFacets: RecordedReviewFacet[] = [];
+  const reviewFacetIds = new Map<RecordedReviewFacet, string>();
+  const recordReviewFacet = (id: string, facet: RecordedReviewFacet): void => {
+    reviewFacets.push(facet);
+    reviewFacetIds.set(facet, id);
+  };
   const earlyRefutations: Array<{
     review: ScientificRow;
     material: ScientificEvidence & { sequence: number };
@@ -793,9 +799,9 @@ export async function foldScientificRows(
       withdrawn.withdrawnEvents.has(review.event_id)
     )
       return undefined;
-    // There is no structured rebuttal-resolution contract yet. Any intervening
-    // non-adverse scientific response prevents the unattended-clock inference;
-    // a later confirmation cannot erase it by merely repeating its verdict.
+    // Any intervening non-adverse response prevents the unattended-clock
+    // inference. Explicit mismatches below answer named objections; a later
+    // confirmation cannot erase a response by merely repeating its verdict.
     if (!unansweredThrough(material, review.target_version, sourceTime, review.seq, reviewTime))
       return undefined;
     return {
@@ -957,7 +963,7 @@ export async function foldScientificRows(
       const carriesWeight = row.weighted_refutation === 1 || row.weighted_statement_defect === 1;
       const verdict =
         row.negative_review === 1 || row.weighted_refutation === 1 ? "refute" : "cannot-verify";
-      reviewFacets.push({
+      recordReviewFacet(row.object_id, {
         targetVersion: row.target_version,
         verdict,
         carriesWeight,
@@ -1050,6 +1056,7 @@ export async function foldScientificRows(
     let artifactEvidenceId: string | undefined;
     let settledRefutation: { evidenceId: string; unansweredHours: number } | undefined;
     let resolvedRefutationEvidenceId: string | undefined;
+    let resolvedRefutationReviewIds: string[] | undefined;
     let refutationCheck = false;
     if (payload.verification !== undefined && payload.verification !== null) {
       const verification = ScientificVerificationSchema.safeParse(payload.verification);
@@ -1106,8 +1113,50 @@ export async function foldScientificRows(
           carriesWeight &&
           tier !== "T0" &&
           !isNegativeReview(payload)
-        )
+        ) {
+          const references = verification.data.resolves_reviews ?? [];
+          if (
+            new Set(references.map((reference) => reference.review_id)).size !== references.length
+          )
+            throw new ScientificInputError("Resolved review references must be distinct.");
+          for (const reference of references) {
+            const sources = rows.filter(
+              (source) =>
+                source.type === "review.created" &&
+                source.object_version === 1 &&
+                source.object_id === reference.review_id &&
+                source.seq < row.seq,
+            );
+            const source = sources[0];
+            const body = source && contents.get(source.event_id);
+            if (
+              sources.length !== 1 ||
+              !source ||
+              !body ||
+              !reviewResolutionMatches(
+                claim,
+                material,
+                { fellowId: row.fellow_id, sponsorId: row.sponsor_id },
+                reference,
+                {
+                  reviewId: source.object_id,
+                  eventId: source.event_id,
+                  payloadDigest: source.payload_sha256,
+                  sequence: source.seq,
+                  fellowId: source.fellow_id,
+                  sponsorId: source.sponsor_id,
+                  payload: body,
+                  allowWithdrawnReview: true,
+                },
+              )
+            )
+              throw new ScientificInputError(
+                "The exact answered review is unavailable or unrelated.",
+              );
+          }
           resolvedRefutationEvidenceId = material.evidenceId;
+          resolvedRefutationReviewIds = references.map((reference) => reference.review_id);
+        }
       } catch (error) {
         if (!(error instanceof ScientificInputError)) throw error;
         if (!isNegativeReview(payload) && !adverseNovelty) carriesWeight = false;
@@ -1119,6 +1168,7 @@ export async function foldScientificRows(
       if (!isNegativeReview(payload) && !adverseNovelty) carriesWeight = false;
       settledRefutation = undefined;
       resolvedRefutationEvidenceId = undefined;
+      resolvedRefutationReviewIds = undefined;
       markStale(row);
     }
     if (noveltyVerdict !== undefined && carriesWeight && tier !== "T0")
@@ -1126,7 +1176,7 @@ export async function foldScientificRows(
     const rubric = Array.isArray(payload.rubric)
       ? (payload.rubric.filter((r) => typeof r === "string") as string[])
       : undefined;
-    reviewFacets.push({
+    recordReviewFacet(row.object_id, {
       targetVersion: row.target_version,
       verdict: typeof payload.verdict === "string" ? payload.verdict : "cannot-verify",
       statementDefect: hasStatementDefect(rubric),
@@ -1154,9 +1204,11 @@ export async function foldScientificRows(
       artifactEvidenceId,
       confirmedRefutation: settledRefutation,
       resolvedRefutationEvidenceId,
+      resolvedRefutationReviewIds,
     });
   }
   const folded = computeCurrentClaimDisposition(timeline);
+  const resolvedReviewIds = new Set(folded.resolvedReviewIds ?? []);
   const transition = folded.lastTransition;
   const transitionSource = transition && rows.find((row) => row.seq === transition.sequence);
   // Current withholding wins over a historical cursor. Never attach an event
@@ -1260,7 +1312,9 @@ export async function foldScientificRows(
         : folded.disposition,
     stale,
     legacyReviews,
-    reviewFacets,
+    reviewFacets: reviewFacets.filter(
+      (facet) => !resolvedReviewIds.has(reviewFacetIds.get(facet) ?? ""),
+    ),
     directiveDisclosure,
     ...(noveltyClaim ? { novelty } : {}),
     ...(refutationFollowups.length > 0 ? { refutationFollowups } : {}),

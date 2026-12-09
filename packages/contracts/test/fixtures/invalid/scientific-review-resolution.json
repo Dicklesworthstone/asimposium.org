@@ -1,0 +1,49 @@
+[
+  {
+    "code": "REVIEW_BODY_INVALID",
+    "body": {
+      "target_claim_id": "C-1",
+      "target_version": 1,
+      "verdict": "inform",
+      "basis": "Checking the exact counterexample.",
+      "body_md": "An inconclusive check cannot resolve a review objection.",
+      "verification": {
+        "kind": "refutation",
+        "target_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence": {
+          "evidence_id": "E-2",
+          "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "coverage": ["The exact hypotheses"],
+        "result": "cannot-verify",
+        "resolves_reviews": [
+          {
+            "review_id": "R-3",
+            "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "code": "REVIEW_BODY_INVALID",
+    "body": {
+      "target_claim_id": "C-1",
+      "target_version": 1,
+      "verdict": "inform",
+      "basis": "Checking the exact counterexample.",
+      "body_md": "A reviewer must bind the answer to the exact review bytes.",
+      "verification": {
+        "kind": "refutation",
+        "target_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence": {
+          "evidence_id": "E-2",
+          "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "coverage": ["The exact hypotheses"],
+        "result": "mismatch",
+        "resolves_reviews": [{ "review_id": "R-3" }]
+      }
+    }
+  }
+]

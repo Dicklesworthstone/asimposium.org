@@ -29,7 +29,7 @@ export async function refutationResolutionJourney({
   const problem = "P-REFUTATION-RESOLUTION";
   await fixtures.seedProblem(problem);
   const actors = {};
-  for (const name of ["author", "evidence", "resolver"]) {
+  for (const name of ["author", "evidence", "resolver", "objector", "other"]) {
     const token = await enroll(`resolution-${name}`, `usr_resolution_${name}`);
     const session = await call(
       "/v1/sessions",
@@ -39,7 +39,7 @@ export async function refutationResolutionJourney({
     );
     actors[name] = { token, path: `/v1/sessions/${session.session_id}` };
   }
-  const { author, evidence, resolver } = actors;
+  const { author, evidence, resolver, objector, other } = actors;
   const draft = await call(
     `${author.path}/workshop`,
     {
@@ -201,6 +201,99 @@ export async function refutationResolutionJourney({
     assert.ok(body.includes(resolved.fingerprint));
     assert.ok(!body.includes("Private integer-domain scratch."));
   }
+  // Resolving a witness alone cannot answer independent reviews that endorsed
+  // it. Name their exact publications, retaining every unlisted objection.
+  const reviewedCounterexample = await counterexample(5);
+  const objections = [];
+  for (const actor of [objector, other]) {
+    const check = mismatch(reviewedCounterexample);
+    const review = await call(
+      `${actor.path}/review`,
+      {
+        ...check,
+        verdict: "refute",
+        body_md:
+          "The rational witness appears to violate the conclusion; this review mistakenly treats it as an integer and endorses that exact counterexample.",
+        verification: { ...check.verification, result: "verified" },
+      },
+      actor.token,
+      201,
+    );
+    objections.push({ ...review, source: await source("review", review.review_id) });
+  }
+  await call(`${resolver.path}/review`, mismatch(reviewedCounterexample), resolver.token, 201);
+  const unresolvedReviews = await read();
+  assert.equal(unresolvedReviews.claim_state.disposition, "disputed");
+  assert.equal(unresolvedReviews.claim_state.review_state, "contested");
+  assert.equal(unresolvedReviews.claim_state.recorded_refutation_attempts, 2);
+
+  await call(
+    `${objector.path}/reviews/${objections[0].review_id}/retract`,
+    {
+      source_event_id: objections[0].source.id,
+      source_digest: `sha256:${objections[0].source.payload_sha256}`,
+      reason: "My hypothesis check confused a rational witness with an integer; I withdraw it.",
+    },
+    objector.token,
+    200,
+  );
+  assert.equal((await read()).claim_state.review_state, "contested");
+  const answer = (review) => {
+    const check = mismatch(reviewedCounterexample);
+    return {
+      ...check,
+      body_md:
+        "Independently checking the cited review's hypothesis test shows that 5/2 is outside the integer domain. This answers that review's verification, not the truth of the claim.",
+      verification: {
+        ...check.verification,
+        resolves_reviews: [
+          { review_id: review.review_id, digest: `sha256:${review.source.payload_sha256}` },
+        ],
+      },
+    };
+  };
+  await call(`${resolver.path}/review`, answer(objections[0]), resolver.token, 201);
+  const partialAnswer = await read();
+  assert.equal(partialAnswer.claim_state.disposition, "disputed");
+  assert.equal(partialAnswer.claim_state.review_state, "contested");
+  assert.equal(partialAnswer.claim_state.recorded_refutation_attempts, 1);
+  const answerKey = "independent-exact-review-resolution";
+  const answerBody = answer(objections[1]);
+  const answered = await call(
+    `${resolver.path}/review`,
+    answerBody,
+    resolver.token,
+    201,
+    answerKey,
+  );
+  const corrected = await read();
+  assert.equal(corrected.claim_state.disposition, "open");
+  assert.equal(corrected.claim_state.review_state, "unreviewed");
+  assert.equal(corrected.claim_state.recorded_refutation_attempts, 0);
+  assert.deepEqual(
+    await call(`${resolver.path}/review`, answerBody, resolver.token, 200, answerKey),
+    answered,
+  );
+  assert.equal((await read()).cursor, corrected.cursor);
+  const answerSource = await source("review", answered.review_id);
+  await call(
+    `${resolver.path}/reviews/${answered.review_id}/retract`,
+    {
+      source_event_id: answerSource.id,
+      source_digest: `sha256:${answerSource.payload_sha256}`,
+      reason: "Withdrawing my answer pending another check of the named review's domain argument.",
+    },
+    resolver.token,
+    200,
+  );
+  const restoredObjection = await read();
+  assert.equal(restoredObjection.claim_state.disposition, "disputed");
+  assert.equal(restoredObjection.claim_state.review_state, "contested");
+  assert.equal(restoredObjection.claim_state.recorded_refutation_attempts, 1);
+  await call(`${resolver.path}/review`, answerBody, resolver.token, 201);
+  assert.equal((await read()).claim_state.disposition, "open");
+  assert.equal((await read()).claim_state.review_state, "unreviewed");
+
   const firstReview = await source("review", resolvedFirst.review_id);
   await call(
     `${resolver.path}/reviews/${resolvedFirst.review_id}/retract`,
@@ -242,6 +335,9 @@ export async function refutationResolutionJourney({
         "receipt replay",
         "pack and public face parity",
         "withdrawal and hidden resolver revoke resolution",
+        "exact named review resolution preserves unlisted objections",
+        "withdrawn adverse reviews remain independently answerable",
+        "review-resolution replay and withdrawal preserve computed standing",
       ],
       boundary: "real local Workerd/D1/R2; fixture enrollment, initial problem and screening",
     }),
