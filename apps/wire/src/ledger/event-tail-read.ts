@@ -387,6 +387,21 @@ function publicCausality(
   }
 }
 
+function collectBoundedEnvelopes(rows: readonly TailRow[], through: number): PublicEventEnvelope[] {
+  const events: PublicEventEnvelope[] = [];
+  let eventBytes = 0;
+  for (const row of rows) {
+    const event = publicEnvelope(row, through);
+    const bytes = new TextEncoder().encode(JSON.stringify(event)).byteLength;
+    // Reserve completion, omission and SSE framing bytes. Resume after the
+    // last whole event included, without dropping a long causal parent list.
+    if (eventBytes + bytes > EVENT_TAIL_MAX_BYTES - 16 * 1024) break;
+    events.push(event);
+    eventBytes += bytes;
+  }
+  return events;
+}
+
 export async function readPublicEventTail(
   db: EventTailDatabase,
   problemId: string,
@@ -448,17 +463,7 @@ export async function readPublicEventTail(
     // Never produce a successful page_end for a missing/duplicated sequence.
     throw new EventTailReadError("EVENT_TAIL_UNAVAILABLE");
   }
-  const events: PublicEventEnvelope[] = [];
-  let eventBytes = 0;
-  for (const row of rows.slice(0, query.limit)) {
-    const event = publicEnvelope(row, through);
-    const bytes = new TextEncoder().encode(JSON.stringify(event)).byteLength;
-    // Reserve completion, omission and SSE framing bytes. Resume after the
-    // last whole event included, without dropping a long causal parent list.
-    if (eventBytes + bytes > EVENT_TAIL_MAX_BYTES - 16 * 1024) break;
-    events.push(event);
-    eventBytes += bytes;
-  }
+  const events = collectBoundedEnvelopes(rows.slice(0, query.limit), through);
   const nextCursor = query.since + events.length;
   const hasMore = nextCursor < through;
   const wait = query.wait === undefined ? {} : { wait: query.wait };
@@ -546,15 +551,7 @@ export async function readRecentPublicResearchActivity(
       throw new EventTailReadError("EVENT_TAIL_UNAVAILABLE");
     previous = row.seq;
   }
-  const events: PublicEventEnvelope[] = [];
-  let bytes = 0;
-  for (const row of selected.slice(0, limit)) {
-    const event = publicEnvelope(row, through);
-    const size = new TextEncoder().encode(JSON.stringify(event)).byteLength;
-    if (bytes + size > EVENT_TAIL_MAX_BYTES - 16 * 1024) break;
-    events.push(event);
-    bytes += size;
-  }
+  const events = collectBoundedEnvelopes(selected.slice(0, limit), through);
   return {
     problemId,
     through,

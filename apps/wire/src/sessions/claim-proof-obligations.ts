@@ -7,7 +7,7 @@ import type { ProofGapPage } from "../ledger/proof-gaps-read.ts";
 const LIMIT = 8;
 const MAX_ITEM_SIZE = 18000;
 export const CLAIM_OBLIGATIONS_BOUNDARY =
-  "Bounded proof-obligation inventory for this claim and verified pinned premises. Source fields nominate filings before the 8-record budget; unreadable rows stay candidates and damaged fields may drop nominations (not a full source-integrity audit). Only digest-verified filings and reachable pins associate. Later/unreadable rows or incomplete ancestry block completeness. Settlements are not independent proof; empty is not complete. Subject to pack budget; see pinned history.";
+  "Bounded proof-obligation inventory for this claim and verified pinned premises. Source fields nominate filings before the 8-record budget; unreadable rows stay candidates and damaged fields may drop nominations (not a full source-integrity audit). Only digest-verified filings and reachable pins associate. Later/unreadable rows or incomplete ancestry block completeness. Settlements are not independent proof; an empty recorded inventory does not establish mathematical completeness. Subject to pack budget; see pinned history.";
 
 export interface ClaimObligationSummary {
   readonly scope: "exact-claim-and-publication-pins";

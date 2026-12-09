@@ -541,7 +541,7 @@ export async function loadLedgerMoves(
     ...(through !== undefined && permissions.review && !permissions.evidence && !privateFriction
       ? {
           nomination: {
-            reviewer: viewer,
+            reviewer: { fellowId: viewer.fellowId, sponsorId: viewer.sponsorId },
             excludeReviewed: !dependencies.refutationFollowups || options.now === undefined,
           },
         }
