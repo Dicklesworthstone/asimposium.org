@@ -1,7 +1,7 @@
 import type { ScientificVerification } from "@asimposium/contracts";
 import { ScientificVerificationSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eventContentHiddenSql } from "../krater/public-content.ts";
+import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { hasStatementDefect } from "./dispositions.ts";
 import {
   checkedScientificPayload,
@@ -115,14 +115,14 @@ export async function readReviewResolutionSources(
       fellow_id: string;
       sponsor_id: string;
     }>();
+  const rows = checkedD1Rows(result);
   if (
-    !result.success ||
-    result.results.length !== references.length ||
-    new Set(result.results.map((row) => row.review_id)).size !== references.length
+    rows.length !== references.length ||
+    new Set(rows.map((row) => row.review_id)).size !== references.length
   )
     refused();
   const sources: ReviewResolutionSource[] = [];
-  for (const row of result.results) {
+  for (const row of rows) {
     const reference = references.find((value) => value.review_id === row.review_id);
     const source: ReviewResolutionSource = {
       reviewId: row.review_id,

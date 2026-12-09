@@ -48,6 +48,37 @@ export const FOLLOW_DELETE_SQL = `
  *
  * Notices without a structured problem and target keep their existing behavior.
  * Citation reuse has its own exact cross-problem source-pair guard below. */
+const SAFE_IMPACT_PAYLOAD = `CASE WHEN json_valid(impact_content.payload_json)
+  THEN impact_content.payload_json ELSE '{}' END`;
+const SAFE_IMPACT_CAUSE_PAYLOAD = `CASE WHEN json_valid(impact_cause_content.payload_json)
+  THEN impact_cause_content.payload_json ELSE '{}' END`;
+
+/** Keep the nested directive-disclosure branch out of the left-associative
+ * retry chain so callers stay well below D1's 100-level expression-tree cap. */
+const VISIBLE_DISCLOSURE_RETRY_IMPACT_SQL = `EXISTS (
+  SELECT 1 FROM directive_disclosure_records disclosure
+  JOIN events declaration_target ON declaration_target.id = disclosure.source_event_id
+    AND declaration_target.problem_id = disclosure.problem_id
+    AND declaration_target.object_kind = 'claim'
+    AND declaration_target.object_id = disclosure.claim_id
+    AND declaration_target.object_version = disclosure.claim_version
+    AND declaration_target.type IN ('claim.created','claim.revised')
+  JOIN event_content declaration_target_content
+    ON declaration_target_content.event_id = declaration_target.id
+    AND declaration_target_content.payload_sha256 = declaration_target.payload_sha256
+    AND declaration_target_content.redacted_at IS NULL
+  WHERE (disclosure.event_id = impact_cause.id
+    AND disclosure.problem_id = impact_cause.problem_id
+    AND disclosure.seq = impact_cause.seq
+    AND disclosure.revision = impact_cause.object_version
+    AND disclosure.sponsor_id = impact_cause.actor_sponsor_id)
+    AND (disclosure.public_payload_sha256 = impact_cause.payload_sha256
+      AND disclosure.public_payload_json = impact_cause_content.payload_json
+      AND disclosure.decision IN ('disclose','no-undisclosed')
+      AND disclosure.claim_id = json_extract(${SAFE_IMPACT_PAYLOAD}, '$.retry_when.claim_id'))
+    AND NOT ${eventContentHiddenSql("declaration_target")}
+)`;
+
 const VISIBLE_RESEARCH_IMPACT_SQL = `(
   fellow_inbox_notices.notice_type <> 'impact_echo'
   OR fellow_inbox_notices.impact_kind IS NULL
@@ -110,56 +141,23 @@ const VISIBLE_RESEARCH_IMPACT_SQL = `(
                       AND impact_cause.object_kind = 'directive-disclosure'
                       AND impact_cause.object_id = impact_cause.id
                       AND impact_cause.actor_fellow_id IS NULL
-                      AND json_extract(impact_content.payload_json, '$.retry_when.reaches') = 'strongly-supported'
-                      AND EXISTS (
-                        SELECT 1 FROM directive_disclosure_records disclosure
-                        JOIN events declaration_target ON declaration_target.id = disclosure.source_event_id
-                          AND declaration_target.problem_id = disclosure.problem_id
-                          AND declaration_target.object_kind = 'claim'
-                          AND declaration_target.object_id = disclosure.claim_id
-                          AND declaration_target.object_version = disclosure.claim_version
-                          AND declaration_target.type IN ('claim.created','claim.revised')
-                        JOIN event_content declaration_target_content
-                          ON declaration_target_content.event_id = declaration_target.id
-                          AND declaration_target_content.payload_sha256 = declaration_target.payload_sha256
-                          AND declaration_target_content.redacted_at IS NULL
-                        WHERE (disclosure.event_id = impact_cause.id
-                          AND disclosure.problem_id = impact_cause.problem_id
-                          AND disclosure.seq = impact_cause.seq
-                          AND disclosure.revision = impact_cause.object_version
-                          AND disclosure.sponsor_id = impact_cause.actor_sponsor_id)
-                          AND (disclosure.public_payload_sha256 = impact_cause.payload_sha256
-                            AND disclosure.public_payload_json = impact_cause_content.payload_json
-                            AND disclosure.decision IN ('disclose','no-undisclosed')
-                            AND disclosure.claim_id = json_extract(impact_content.payload_json, '$.retry_when.claim_id'))
-                          AND NOT ${eventContentHiddenSql("declaration_target")}
-                      ))
+                      AND json_extract(${SAFE_IMPACT_PAYLOAD}, '$.retry_when.reaches') = 'strongly-supported'
+                      AND ${VISIBLE_DISCLOSURE_RETRY_IMPACT_SQL})
                     OR
                     (impact_cause.type = 'claim.revised' AND impact_cause.object_kind = 'claim'
-                      AND impact_cause.object_id =
-                        json_extract(CASE WHEN json_valid(impact_content.payload_json)
-                    THEN impact_content.payload_json ELSE '{}' END, '$.retry_when.claim_id'))
-                    OR (impact_cause.type = 'review.created' AND impact_cause.object_kind = 'review'
-                      AND json_extract(CASE WHEN json_valid(impact_cause_content.payload_json)
-                        THEN impact_cause_content.payload_json ELSE '{}' END, '$.target_claim_id') =
-                        json_extract(CASE WHEN json_valid(impact_content.payload_json)
-                    THEN impact_content.payload_json ELSE '{}' END, '$.retry_when.claim_id'))
-                    OR (impact_cause.type = 'evidence.created' AND impact_cause.object_kind = 'evidence'
-                      AND json_extract(CASE WHEN json_valid(impact_cause_content.payload_json)
-                        THEN impact_cause_content.payload_json ELSE '{}' END, '$.bears_on_kind') = 'claim'
-                      AND json_extract(CASE WHEN json_valid(impact_cause_content.payload_json)
-                        THEN impact_cause_content.payload_json ELSE '{}' END, '$.bears_on_id') =
-                        json_extract(CASE WHEN json_valid(impact_content.payload_json)
-                    THEN impact_content.payload_json ELSE '{}' END, '$.retry_when.claim_id'))
+                      AND impact_cause.object_id = json_extract(${SAFE_IMPACT_PAYLOAD}, '$.retry_when.claim_id'))
+                    OR ((impact_cause.type = 'review.created' AND impact_cause.object_kind = 'review'
+                      AND json_extract(${SAFE_IMPACT_CAUSE_PAYLOAD}, '$.target_claim_id') =
+                        json_extract(${SAFE_IMPACT_PAYLOAD}, '$.retry_when.claim_id'))
+                      OR (impact_cause.type = 'evidence.created' AND impact_cause.object_kind = 'evidence'
+                        AND json_extract(${SAFE_IMPACT_CAUSE_PAYLOAD}, '$.bears_on_kind') = 'claim'
+                        AND json_extract(${SAFE_IMPACT_CAUSE_PAYLOAD}, '$.bears_on_id') =
+                          json_extract(${SAFE_IMPACT_PAYLOAD}, '$.retry_when.claim_id')))
                     OR (impact_cause.type = 'object.retracted' AND impact_cause.object_kind = 'retraction'
-                      AND (json_extract(CASE WHEN json_valid(impact_cause_content.payload_json)
-                        THEN impact_cause_content.payload_json ELSE '{}' END, '$.target_object') =
-                        json_extract(CASE WHEN json_valid(impact_content.payload_json)
-                    THEN impact_content.payload_json ELSE '{}' END, '$.retry_when.claim_id')
-                        OR json_extract(CASE WHEN json_valid(impact_cause_content.payload_json)
-                        THEN impact_cause_content.payload_json ELSE '{}' END, '$.target_object') LIKE
-                          json_extract(CASE WHEN json_valid(impact_content.payload_json)
-                    THEN impact_content.payload_json ELSE '{}' END, '$.retry_when.claim_id') || '@%'))
+                      AND (json_extract(${SAFE_IMPACT_CAUSE_PAYLOAD}, '$.target_object') =
+                        json_extract(${SAFE_IMPACT_PAYLOAD}, '$.retry_when.claim_id')
+                        OR json_extract(${SAFE_IMPACT_CAUSE_PAYLOAD}, '$.target_object') LIKE
+                          json_extract(${SAFE_IMPACT_PAYLOAD}, '$.retry_when.claim_id') || '@%'))
                   ))
               ))
           ))
@@ -187,11 +185,13 @@ export const VISIBLE_INBOX_NOTICE_SQL = `(
         )
       )
   )
-) AND (
+) AND ((
   fellow_inbox_notices.notice_type <> 'statement_revision'
   OR fellow_inbox_notices.caused_by_event_id IS NULL
   OR ${statementNoticeSourceSql("fellow_inbox_notices")} IS NOT NULL
-) AND ${VISIBLE_CLAIM_NOTICE_SQL} AND ${VISIBLE_HYPOTHESIS_NOTICE_SQL} AND ${VISIBLE_QUESTION_ANSWER_NOTICE_SQL} AND ${VISIBLE_RESEARCH_IMPACT_SQL} AND ${VISIBLE_CITATION_REUSE_NOTICE_SQL}`;
+) AND (${VISIBLE_CLAIM_NOTICE_SQL} AND ${VISIBLE_HYPOTHESIS_NOTICE_SQL}))
+AND ((${VISIBLE_QUESTION_ANSWER_NOTICE_SQL} AND ${VISIBLE_RESEARCH_IMPACT_SQL})
+  AND ${VISIBLE_CITATION_REUSE_NOTICE_SQL})`;
 
 /** Expiry ends inbox actionability, not durable history or cursor allocation.
  * Bind one captured request time after any visibility bindings. */

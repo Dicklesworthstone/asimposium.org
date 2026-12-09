@@ -606,7 +606,7 @@ export async function deliverDispositionChanges(
         if (standingChanged) result.changed++;
         else result.unchanged++;
         result.notices += notices;
-        log(hasMore ? "partial" : "delivered", {
+        log(hasMore || retries.hasMore ? "partial" : "delivered", {
           claim_id: claimId,
           from,
           to,

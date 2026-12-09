@@ -20,7 +20,6 @@ import { validatedProblem } from "../http/envelope.ts";
 import { UNEXPIRED_INBOX_NOTICE_SQL, VISIBLE_INBOX_NOTICE_SQL } from "./follow-access.ts";
 import {
   ledgerNoticeSourceColumnsSql,
-  ledgerNoticeSourcePinsSql,
   ledgerNoticeSourceRefs,
   noticeStatementSource,
 } from "./ledger-notice-sources.ts";
@@ -37,11 +36,14 @@ const MAX_REQUEST_BYTES = 2048;
 // Scope both content and counts inside the read. A transferred Fellow carries
 // research notices, but a former sponsor's private instructions never transfer
 // to the new sponsor's console. Numbered parameters are code-owned throughout.
+// Materialize eligible once per scoped read: flattening this predicate into the
+// verification query's correlated COUNT(*) subquery exceeds D1's 100-level SQL
+// expression-tree depth limit and would return 503 for every owned Fellow.
 const eligibleNotices = `WITH owned_fellow AS (
   SELECT f.fellow_id, f.name FROM enrollment_fellows f
   JOIN sponsors s ON s.sponsor_id = f.sponsor_id AND s.tombstoned_at IS NULL
   WHERE f.sponsor_id = ?1 AND f.fellow_id = ?2
-), eligible AS (
+), eligible AS MATERIALIZED (
   SELECT fellow_inbox_notices.* FROM fellow_inbox_notices
   JOIN owned_fellow f ON f.fellow_id = fellow_inbox_notices.fellow_id
   WHERE ${VISIBLE_INBOX_NOTICE_SQL}
@@ -166,15 +168,21 @@ export async function readSponsorInbox(
   const current = await db
     .prepare(`${eligibleNotices}, selected_notices AS MATERIALIZED (
       SELECT n.* FROM eligible n JOIN json_each(?4) selected ON n.id = json_extract(selected.value, '$.id')
-    ), ${reviewInvitationSourceCtesSql("selected_notices")} SELECT name,
+    ), ${reviewInvitationSourceCtesSql("selected_notices")}, verified_notices AS (
+      SELECT n.id, n.seq, n.acknowledged_at, ${ledgerNoticeSourceColumnsSql("n")},
+        invitation.pin AS source_review_invitation_pin
+      FROM selected_notices n LEFT JOIN invitation_context invitation ON invitation.notice_id = n.id
+    ) SELECT name,
       (SELECT COUNT(*) FROM eligible WHERE acknowledged_at IS NULL) AS unacknowledged,
-      (SELECT COUNT(*) FROM selected_notices n JOIN json_each(?4) pin
+      (SELECT COUNT(*) FROM verified_notices n JOIN json_each(?4) pin
         ON n.id = json_extract(pin.value, '$.id')
         AND n.seq = json_extract(pin.value, '$.seq')
         AND n.acknowledged_at IS json_extract(pin.value, '$.acknowledged_at')
-        AND ${ledgerNoticeSourcePinsSql("n", "pin")}
-        AND (SELECT invitation.pin FROM invitation_context invitation WHERE invitation.notice_id = n.id)
-          IS json_extract(pin.value, '$.source_review_invitation_pin')) AS matched,
+        AND n.source_statement_pin IS json_extract(pin.value, '$.source_statement_pin')
+        AND n.source_evidence_id IS json_extract(pin.value, '$.source_evidence_id')
+        AND n.source_review_id IS json_extract(pin.value, '$.source_review_id')
+        AND n.source_answer_reference IS json_extract(pin.value, '$.source_answer_reference')
+        AND n.source_review_invitation_pin IS json_extract(pin.value, '$.source_review_invitation_pin')) AS matched,
       ${REVIEW_INVITATION_PAYLOADS_SQL} AS invitation_payloads_json
       FROM owned_fellow`)
     .bind(sponsorId, request.fellow_id, now, JSON.stringify(pins))

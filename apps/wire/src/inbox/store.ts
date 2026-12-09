@@ -33,11 +33,7 @@ import {
   VISIBLE_INBOX_NOTICE_SQL,
 } from "./follow-access.ts";
 import { ledgerNoticeActions } from "./ledger-notice-actions.ts";
-import {
-  ledgerNoticeSourceColumnsSql,
-  ledgerNoticeSourcePinsSql,
-  noticeStatementSource,
-} from "./ledger-notice-sources.ts";
+import { ledgerNoticeSourceColumnsSql, noticeStatementSource } from "./ledger-notice-sources.ts";
 import {
   INBOX_NOTICE_RECEIPT_SQL,
   INSERT_INBOX_NOTICE_ONCE_SQL,
@@ -657,17 +653,23 @@ export async function getInboxNotices(
   const current = await db
     .prepare(`WITH authority AS (
       ${authority === undefined ? "SELECT 1 AS permitted" : INBOX_READ_AUTHORITY_SQL}
-    ), eligible AS (
+    ), eligible AS MATERIALIZED (
       SELECT * FROM fellow_inbox_notices WHERE fellow_id = ?1
         AND ${VISIBLE_INBOX_NOTICE_SQL}
         AND ${UNEXPIRED_INBOX_NOTICE_SQL.replace("?", "?6")}
+    ), verified_notices AS (
+      SELECT n.id, n.seq, n.acknowledged_at, ${ledgerNoticeSourceColumnsSql("n")}
+      FROM eligible n JOIN json_each(?7) selected ON n.id = json_extract(selected.value, '$.id')
     ) SELECT
       (SELECT COUNT(*) FROM eligible WHERE acknowledged_at IS NULL) AS unack,
-      (SELECT COUNT(*) FROM eligible n JOIN json_each(?7) pin
+      (SELECT COUNT(*) FROM verified_notices n JOIN json_each(?7) pin
         ON n.id = json_extract(pin.value, '$.id')
         AND n.seq = json_extract(pin.value, '$.seq')
         AND n.acknowledged_at IS json_extract(pin.value, '$.acknowledged_at')
-        AND ${ledgerNoticeSourcePinsSql("n", "pin")}) AS matched
+        AND n.source_statement_pin IS json_extract(pin.value, '$.source_statement_pin')
+        AND n.source_evidence_id IS json_extract(pin.value, '$.source_evidence_id')
+        AND n.source_review_id IS json_extract(pin.value, '$.source_review_id')
+        AND n.source_answer_reference IS json_extract(pin.value, '$.source_answer_reference')) AS matched
     FROM authority`)
     .bind(
       fellowId,
