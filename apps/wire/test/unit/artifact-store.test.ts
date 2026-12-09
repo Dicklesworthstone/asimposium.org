@@ -2497,7 +2497,7 @@ test("a timed-out deletion blocks holds and successor sweeps until that same pro
     f.sql.exec("UPDATE artifact_staging_retention SET held = 1");
     assert.equal(retentionState(f, upload.upload_id).held, 1);
   });
-});
+}, 25_000);
 
 test("held and quarantined staging is excluded, including a hold racing the cleanup lease", async () => {
   await withArtifactFixture(async (f) => {

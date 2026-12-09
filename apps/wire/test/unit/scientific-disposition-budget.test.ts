@@ -13,8 +13,8 @@ import {
   ScientificReadBudgetExceededError,
   type ScientificRow,
 } from "../../src/ledger/scientific-disposition.ts";
-
 import { loadPlatformStats } from "../../src/stats/service.ts";
+import { installEmptyDirectiveDisclosureWorkOriginTables } from "../support/directive-disclosure-read.ts";
 
 const BUDGET = { maxRows: 128, maxPayloadBytes: 16_384, maxTotalPayloadBytes: 131_072 };
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -57,6 +57,7 @@ async function fixture() {
       public_payload_json TEXT, coverage_digest TEXT, claim_id TEXT, claim_version INTEGER,
       content_digest TEXT, source_event_id TEXT);
   `);
+  installEmptyDirectiveDisclosureWorkOriginTables(sql);
   const db = {
     prepare(query: string) {
       const prepared = (values: (string | number | null)[]) => ({

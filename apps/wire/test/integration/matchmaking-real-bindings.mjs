@@ -405,7 +405,10 @@ await runLocalWorkerJourney(
           eventTailPath(problem, "json", { since: seq - 1, through: seq, limit: 1 }),
         );
         assert.equal(exact.page_end.has_more, false);
-        assert.equal(publicReview.object_url, `/p/${problem}/reviews/${review.review_id}.json`);
+        assert.equal(
+          publicReview.object_url,
+          `/p/${problem}/reviews/${review.review_id}.json?through=${seq}`,
+        );
         const contentBytes = await env.DB.prepare(
           "SELECT length(CAST(payload_json AS BLOB)) AS bytes FROM event_content WHERE event_id = ?",
         )

@@ -36,6 +36,7 @@ import {
   type PublicMoveSelectors,
 } from "../../src/mega-commands/public-moves.ts";
 import { readWorkingMovesPack } from "../../src/sessions/working-moves.ts";
+import { installEmptyDirectiveDisclosureWorkOriginTables } from "../support/directive-disclosure-read.ts";
 import { firstClaimAdmission } from "../support/first-claim-board.ts";
 
 // Real SQLite scientific/publication reads and the production fold, not a
@@ -100,6 +101,7 @@ function fixture() {
       public_payload_json TEXT, coverage_digest TEXT, claim_id TEXT, claim_version INTEGER,
       content_digest TEXT, source_event_id TEXT);
   `);
+  installEmptyDirectiveDisclosureWorkOriginTables(sql);
   // Exercise the actual availability-cursor triggers rather than a scripted
   // revision increment. This remains SQLite unit proof, not native D1 proof.
   sql.exec(

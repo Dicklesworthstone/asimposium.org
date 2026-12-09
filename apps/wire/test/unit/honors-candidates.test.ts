@@ -22,6 +22,7 @@ import { composeHonorsRecord, type HonorsReaders } from "../../src/discovery/hon
 import type { Env } from "../../src/env.ts";
 import { ScientificInputError } from "../../src/ledger/scientific-checks.ts";
 import { ScientificReadBudgetExceededError } from "../../src/ledger/scientific-disposition.ts";
+import { installEmptyDirectiveDisclosureWorkOriginTables } from "../support/directive-disclosure-read.ts";
 
 const databases: Database[] = [];
 afterEach(() => {
@@ -46,7 +47,7 @@ function fixture() {
     INSERT INTO public_cursor VALUES(1,42);
     CREATE TABLE events(id TEXT PRIMARY KEY,problem_id TEXT,seq INTEGER,created_at TEXT,
       type TEXT,object_kind TEXT,object_id TEXT,object_version INTEGER,payload_sha256 TEXT,
-      actor_fellow_id TEXT,actor_sponsor_id TEXT,UNIQUE(problem_id,seq));
+      actor_fellow_id TEXT,actor_sponsor_id TEXT,actor_session_id TEXT,UNIQUE(problem_id,seq));
     CREATE TABLE event_content(event_id TEXT PRIMARY KEY,payload_sha256 TEXT,payload_json TEXT,redacted_at TEXT);
     CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,version INTEGER,visibility TEXT);
     CREATE TABLE screening_publications(event_id TEXT PRIMARY KEY,provenance_json TEXT);
@@ -55,6 +56,7 @@ function fixture() {
     CREATE TABLE directive_disclosure_records(event_id TEXT,problem_id TEXT,claim_id TEXT,claim_version INTEGER,
       seq INTEGER,revision INTEGER,sponsor_id TEXT,scope_id TEXT,coverage_digest TEXT,content_digest TEXT,
       source_event_id TEXT,decision TEXT,public_payload_json TEXT,public_payload_sha256 TEXT);`);
+  installEmptyDirectiveDisclosureWorkOriginTables(sql);
   sql.exec(migration);
   let batches = 0;
   let beforeBatch: ((number: number) => void) | undefined;
@@ -120,7 +122,7 @@ function fixture() {
     const fellow =
       type === "directive.disclosure-recorded" || type === "problem.resolved" ? null : AUTHOR;
     sql
-      .query("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .query("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
       .run(
         id,
         problemId,
@@ -133,6 +135,7 @@ function fixture() {
         digest,
         fellow,
         "usr-owner",
+        null,
       );
     sql.query("INSERT INTO event_content VALUES(?,?,?,NULL)").run(id, digest, body);
     sql.query("UPDATE problems SET public_seq=? WHERE id=?").run(seq, problemId);

@@ -927,6 +927,7 @@ describe("face wire format", () => {
       ].sort(),
     );
     expect([...body.fellow_reads].sort()).toEqual([
+      "GET /v1/artifact-publications (bearer)",
       "GET /v1/artifact-publications/{publicationId} (bearer)",
       "GET /v1/artifacts (bearer)",
       "GET /v1/artifacts/{uploadId} (bearer)",
@@ -3236,6 +3237,8 @@ describe("W6.1 public faces: TOON, full pack, orders/moves, and claims", () => {
         "claim_concessions",
         "directive_disclosure_records",
         "directive_disclosure_targets",
+        "sessions",
+        "workshop_revisions",
         "problem_memberships",
         "enrollment_fellows",
       ]) {

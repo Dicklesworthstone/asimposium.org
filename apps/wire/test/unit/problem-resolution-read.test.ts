@@ -97,6 +97,8 @@ function fixture(synthesisChange: Record<string, unknown> = {}) {
       "claim_concessions",
       "directive_disclosure_targets",
       "directive_disclosure_records",
+      "sessions",
+      "workshop_revisions",
     ]) {
       const definition = schema
         .query<{ sql: string }, [string]>(

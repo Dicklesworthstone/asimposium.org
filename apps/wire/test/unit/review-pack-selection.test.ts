@@ -136,7 +136,11 @@ test("pack selection follows canonical consequence and missing-check priority, n
       pack.targets,
     );
     assert.equal(JSON.parse(pack.candidates[0]!.body).need, "independent-review");
-    assert.deepEqual(f.calls[0]?.snapshot, { problemId: "P-DEMO", through: 50 });
+    assert.deepEqual(f.calls[0]?.snapshot, {
+      problemId: "P-DEMO",
+      through: 50,
+      nomination: { reviewer: viewer, excludeReviewed: true },
+    });
   } finally {
     f.sqlite.close();
   }

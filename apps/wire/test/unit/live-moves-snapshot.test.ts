@@ -22,6 +22,10 @@ const credential = {
   grantedResources: {},
   credentialId: "TK-viewer",
 } as FellowCredentialBinding;
+const nomination = {
+  reviewer: { fellowId: credential.fellowId, sponsorId: credential.sponsorId },
+  excludeReviewed: true,
+};
 function response(problem: string, cursor: number): ReviewQueueResponse {
   return {
     schema: "https://a.asimposium.org/schemas/review-queue.v1.json",
@@ -162,7 +166,7 @@ test("production provider sends the captured membership cursor into the canonica
   try {
     const result = await f.next();
     assert.equal(result.primaryMove?.move, "review");
-    assert.deepEqual(f.calls[0]?.snapshot, { problemId: "P-DEMO", through: 50 });
+    assert.deepEqual(f.calls[0]?.snapshot, { problemId: "P-DEMO", through: 50, nomination });
     assert.match(JSON.stringify(result.primaryMove), /through=50/);
     assert.equal(result.effectivePermissions?.promote, false);
     assert.equal(result.viewerRole, "observer", "the caller's steward hint is not the stored role");
@@ -316,6 +320,7 @@ test("known unlisted membership retains a scoped recommendation", async () => {
       problemId: "P-DEMO",
       through: 50,
       includeUnlisted: true,
+      nomination,
     });
     assert.equal(result.capturedCursor, 50);
   } finally {
@@ -328,7 +333,7 @@ test("ordinary next also refuses an append during selection without a caller cur
   try {
     const result = await f.next();
     assert.equal(f.calls.length, 1);
-    assert.deepEqual(f.calls[0]?.snapshot, { problemId: "P-DEMO", through: 50 });
+    assert.deepEqual(f.calls[0]?.snapshot, { problemId: "P-DEMO", through: 50, nomination });
     assert.equal(result.primaryMove, null);
     assert.deepEqual(result.alternatives, []);
     assert.equal(result.degradedReason, "MOVES_CURSOR_CHANGED");
@@ -427,7 +432,7 @@ test("a working-pack cursor is verified before and after canonical selection", a
     assert.equal(result.primaryMove?.move, "review");
     assert.equal(result.capturedCursor, 50);
     assert.equal(result.degraded, false);
-    assert.deepEqual(f.calls[0]?.snapshot, { problemId: "P-DEMO", through: 50 });
+    assert.deepEqual(f.calls[0]?.snapshot, { problemId: "P-DEMO", through: 50, nomination });
   } finally {
     f.sqlite.close();
   }
@@ -488,6 +493,7 @@ test("unlisting during selection omits the old recommendation before scoped rese
       problemId: "P-DEMO",
       through: 50,
       includeUnlisted: true,
+      nomination,
     });
   } finally {
     f.sqlite.close();

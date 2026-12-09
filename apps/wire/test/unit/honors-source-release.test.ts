@@ -19,6 +19,7 @@ import {
   foldScientificRows,
   type ScientificDisposition,
 } from "../../src/ledger/scientific-disposition.ts";
+import { installEmptyDirectiveDisclosureWorkOriginTables } from "../support/directive-disclosure-read.ts";
 
 // Real SQLite predicates over modeled read tables. The Workerd journey covers
 // actual publication, disclosure, correction admission and retained projections.
@@ -55,6 +56,7 @@ function databaseFixture() {
     CREATE TABLE claim_concessions(event_id TEXT,event_sha256 TEXT,problem_id TEXT,claim_id TEXT);
     CREATE TABLE enrollment_fellows(fellow_id TEXT,name TEXT);
     INSERT INTO problems VALUES('P-TEST','resolved',0,3);`);
+  installEmptyDirectiveDisclosureWorkOriginTables(db);
   const d1 = {
     prepare(sql: string) {
       queries.push(sql);
