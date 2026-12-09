@@ -96,9 +96,10 @@ export async function readPublicArtifactManifest(
   return { face, unlisted };
 }
 
-/** Pagination is by delivery cursor, NOT the earlier request-event sequence:
- * a slow older upload that finishes later must remain discoverable by polling. */
-export async function readEvidenceArtifactsWithMetadata(
+/** A page is accepted only when its availability generation survives the
+ * final visibility read. A changed generation restarts delivery discovery;
+ * neither source digests nor immutable delivery positions are rewritten. */
+async function readEvidenceArtifactsPage(
   db: D1Database,
   origin: string,
   problem: string,
@@ -106,24 +107,48 @@ export async function readEvidenceArtifactsWithMetadata(
   after = 0,
   through?: number,
   evidenceDigest?: string,
+  availabilityGeneration?: number,
+  restart = false,
 ) {
   const source = await readPublicationEvidence(db, problem, evidence);
   if (evidenceDigest !== undefined && evidenceDigest !== `sha256:${source.evidence_sha256}`)
     return notFound();
   const head = await db
-    .prepare("SELECT cursor FROM public_cursor WHERE singleton = 1")
-    .first<{ cursor: number }>();
-  if (!head || !Number.isSafeInteger(head.cursor) || head.cursor < 0)
+    .prepare(`SELECT cursor, COALESCE((SELECT generation FROM artifact_availability_generations
+      WHERE problem_id = ?), 0) AS availability_generation
+      FROM public_cursor WHERE singleton = 1`)
+    .bind(problem)
+    .first<{ cursor: number; availability_generation: number }>();
+  if (
+    !head ||
+    !Number.isSafeInteger(head.cursor) ||
+    head.cursor < 0 ||
+    !Number.isSafeInteger(head.availability_generation) ||
+    head.availability_generation < 0
+  )
     throw new ArtifactPublicationError("UNAVAILABLE");
-  const cut = through ?? head.cursor;
+  let cut = through ?? head.cursor;
   if (
     !Number.isSafeInteger(after) ||
     !Number.isSafeInteger(cut) ||
     after < 0 ||
     cut < after ||
-    cut > head.cursor
+    cut > head.cursor ||
+    (availabilityGeneration !== undefined &&
+      (!Number.isSafeInteger(availabilityGeneration) ||
+        availabilityGeneration < 0 ||
+        availabilityGeneration > head.availability_generation))
   )
     throw new ArtifactPublicationError("CONFLICT");
+  const restarted =
+    restart ||
+    (availabilityGeneration === undefined
+      ? after > 0
+      : availabilityGeneration !== head.availability_generation);
+  if (restarted) {
+    after = 0;
+    cut = head.cursor;
+  }
   const result = await db
     .prepare(`${PUBLICATION_JOIN} WHERE b.problem_id = ? AND b.evidence_id = ? AND b.artifact_origin = ?
     AND j.state = 'published' AND j.delivery_cursor > ? AND j.delivery_cursor <= ?
@@ -170,7 +195,9 @@ export async function readEvidenceArtifactsWithMetadata(
       AND NOT ${eventContentHiddenSql("e")}
   )`
     } AS publication_ids,
-    (SELECT p.unlisted FROM problems p WHERE p.id = v.problem_id) AS unlisted
+    (SELECT p.unlisted FROM problems p WHERE p.id = v.problem_id) AS unlisted,
+    COALESCE((SELECT generation FROM artifact_availability_generations
+      WHERE problem_id = v.problem_id), 0) AS availability_generation
     FROM artifact_publication_evidence v
     WHERE ${PUBLICATION_EVIDENCE_PIN_SQL}`)
     .bind(
@@ -187,15 +214,19 @@ export async function readEvidenceArtifactsWithMetadata(
           ]),
       ...publicationEvidencePinBindings(owner),
     )
-    .first<{ publication_ids: string; unlisted: number }>();
+    .first<{ publication_ids: string; unlisted: number; availability_generation: number }>();
   if (!current || ![0, 1].includes(current.unlisted)) return notFound();
+  if (current.availability_generation !== head.availability_generation) return undefined;
   const visible = new Set(JSON.parse(current.publication_ids) as string[]);
   const artifacts = resolved
     .filter(({ face }) => visible.has(face.publication_id))
     .map(({ face }) => face);
   const more = result.results.length > ARTIFACT_PUBLICATION_PAGE_SIZE;
   const next = more ? scanned.at(-1)!.delivery_cursor! : null;
-  const pin = { evidence_digest: `sha256:${owner.evidence_sha256}` };
+  const pin = {
+    availability_generation: String(current.availability_generation),
+    evidence_digest: `sha256:${owner.evidence_sha256}`,
+  };
   return {
     unlisted: current.unlisted === 1,
     face: {
@@ -206,6 +237,8 @@ export async function readEvidenceArtifactsWithMetadata(
       evidence_digest: pin.evidence_digest,
       after,
       through: cut,
+      availability_generation: current.availability_generation,
+      restarted,
       artifacts,
       next_after: next,
       next_path:
@@ -221,6 +254,36 @@ export async function readEvidenceArtifactsWithMetadata(
   };
 }
 
+/** Pagination is by delivery cursor, NOT the earlier request-event sequence.
+ * Availability changes also replay earlier deliveries in bounded pages. A
+ * second concurrent visibility change fails closed instead of looping. */
+export async function readEvidenceArtifactsWithMetadata(
+  db: D1Database,
+  origin: string,
+  problem: string,
+  evidence: string,
+  after = 0,
+  through?: number,
+  evidenceDigest?: string,
+  availabilityGeneration?: number,
+) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await readEvidenceArtifactsPage(
+      db,
+      origin,
+      problem,
+      evidence,
+      after,
+      through,
+      evidenceDigest,
+      availabilityGeneration,
+      attempt > 0,
+    );
+    if (result !== undefined) return result;
+  }
+  throw new ArtifactPublicationError("UNAVAILABLE");
+}
+
 /** Structured consumers receive the unchanged public body. The HTTP gateway
  * also uses current source metadata, including empty lists, for robots policy. */
 export async function readEvidenceArtifacts(
@@ -231,6 +294,7 @@ export async function readEvidenceArtifacts(
   after = 0,
   through?: number,
   evidenceDigest?: string,
+  availabilityGeneration?: number,
 ) {
   return (
     await readEvidenceArtifactsWithMetadata(
@@ -241,6 +305,7 @@ export async function readEvidenceArtifacts(
       after,
       through,
       evidenceDigest,
+      availabilityGeneration,
     )
   ).face;
 }

@@ -1,7 +1,12 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0180_directive_disclosure_work_origins.sql`.
+schema through `0181_artifact_availability_generations.sql`.
+
+Migration `0181_artifact_availability_generations.sql` tracks problem-local
+availability changes so artifact listing continuations can rediscover restored
+files. Visibility changes update one keyed generation; publication receipts and
+delivery cursors remain immutable. Apply before the matching Worker.
 
 Migration `0180_directive_disclosure_work_origins.sql` indexes immutable workshop
 publication links so exact-result disclosure can distinguish independently

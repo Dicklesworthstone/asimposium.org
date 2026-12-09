@@ -17,6 +17,8 @@ export const ARTIFACT_BYTES_VERIFICATION_BOUNDARY =
   "Bytes-only verification checks the file digest and delivery. It does not establish that the computation is correct, that a proof succeeds, or that the scientific claim is independently verified.";
 export const CLAIM_ARTIFACT_DISCOVERY_BOUNDARY =
   "Evidence file links follow current delivery availability, which can change after this ledger snapshot. File availability does not establish scientific verification.";
+const ARTIFACT_DISCOVERY_RESTART =
+  "Artifact discovery restarted from the first page because its availability checkpoint changed or was missing. Replace previously collected pages for this evidence and follow the remaining pages before polling again.";
 
 /** A pack body is still untrusted data. Only a canonical discovery value bound
  * to this public item's identity and source may become an active link. */
@@ -126,7 +128,10 @@ export function renderPublicArtifactHtml(input: PublicArtifactManifest): string 
 
 export function renderEvidenceArtifactsMarkdown(input: EvidenceArtifacts): string {
   const face = EvidenceArtifactsSchema.parse(input);
-  const pin = { evidence_digest: face.evidence_digest };
+  const pin = {
+    availability_generation: String(face.availability_generation),
+    evidence_digest: face.evidence_digest,
+  };
   return [
     `<!-- asimp schema=${face.schema} delivery_cursor=${face.through} -->`,
     `# Published files for ${safeCodeSpan(face.problem_id)} · ${safeCodeSpan(face.evidence_id)}`,
@@ -138,6 +143,7 @@ export function renderEvidenceArtifactsMarkdown(input: EvidenceArtifacts): strin
     `Evidence publication: ${safeCodeSpan(face.evidence_event_id)} · ${safeCodeSpan(face.evidence_digest)}.`,
     `Delivery window: after ${face.after}, through ${face.through}.`,
     "",
+    ...(face.restarted ? [ARTIFACT_DISCOVERY_RESTART, ""] : []),
     ...(face.artifacts.length === 0
       ? ["No currently available public files occur in this delivery window.", ""]
       : face.artifacts.flatMap(manifestMarkdown)),
@@ -156,7 +162,10 @@ export function renderEvidenceArtifactsMarkdown(input: EvidenceArtifacts): strin
 
 export function renderEvidenceArtifactsHtml(input: EvidenceArtifacts): string {
   const face = EvidenceArtifactsSchema.parse(input);
-  const pin = { evidence_digest: face.evidence_digest };
+  const pin = {
+    availability_generation: String(face.availability_generation),
+    evidence_digest: face.evidence_digest,
+  };
   return [
     `<article class="asimp-face asimp-evidence-artifacts" data-evidence-id="${escapeHtml(face.evidence_id)}" data-delivery-cursor="${face.through}">`,
     `<h2>Published files for ${escapeHtml(face.evidence_id)}</h2>`,
@@ -164,6 +173,7 @@ export function renderEvidenceArtifactsHtml(input: EvidenceArtifacts): string {
     `<p>${escapeHtml(ARTIFACT_BYTES_VERIFICATION_BOUNDARY)}</p>`,
     `<p>Evidence publication: ${escapeHtml(face.evidence_event_id)} · <code>${escapeHtml(face.evidence_digest)}</code>.</p>`,
     `<p>Delivery window: after ${face.after}, through ${face.through}.</p>`,
+    ...(face.restarted ? [`<p role="note">${escapeHtml(ARTIFACT_DISCOVERY_RESTART)}</p>`] : []),
     ...(face.artifacts.length === 0
       ? ["<p>No currently available public files occur in this delivery window.</p>"]
       : face.artifacts.map(manifestHtml)),

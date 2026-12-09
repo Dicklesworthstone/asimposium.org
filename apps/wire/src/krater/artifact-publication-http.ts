@@ -153,6 +153,7 @@ export interface PublicationHttpOperations {
     after: number,
     through?: number,
     evidenceDigest?: string,
+    availabilityGeneration?: number,
   ) => Promise<PublicArtifactReadResult>;
 }
 
@@ -381,7 +382,10 @@ export async function handleArtifactPublicationHttp(
     else if (route.kind === "manifest")
       response = await publicFace(request, await ops.manifest(route.problem, route.id), route);
     else if (route.kind === "evidence") {
-      let after: number, through: number | undefined, evidenceDigest: string | undefined;
+      let after: number,
+        through: number | undefined,
+        evidenceDigest: string | undefined,
+        availabilityGeneration: number | undefined;
       try {
         if ([...url.searchParams.keys()].some((key) => url.searchParams.getAll(key).length !== 1))
           throw new Error("DUPLICATE_QUERY");
@@ -389,11 +393,15 @@ export async function handleArtifactPublicationHttp(
         after = Number(query.after ?? 0);
         through = query.through === undefined ? undefined : Number(query.through);
         evidenceDigest = query.evidence_digest;
+        availabilityGeneration =
+          query.availability_generation === undefined
+            ? undefined
+            : Number(query.availability_generation);
       } catch {
         const refused = teaching(
           ops,
           400,
-          "Use unique, nonnegative safe-integer after and through delivery cursors, with through at least after. An optional evidence_digest must pin the exact sha256 evidence source. No other query fields are accepted.",
+          "Use unique, nonnegative safe-integer after and through delivery cursors, with through at least after. Retain availability_generation from returned links so restored files remain discoverable; a stale or missing checkpoint restarts discovery. An optional evidence_digest must pin the exact sha256 evidence source. No other query fields are accepted.",
         );
         return request.method === "HEAD"
           ? new Response(null, { status: refused.status, headers: refused.headers })
@@ -401,7 +409,14 @@ export async function handleArtifactPublicationHttp(
       }
       response = await publicFace(
         request,
-        await ops.evidence(route.problem, route.evidence, after, through, evidenceDigest),
+        await ops.evidence(
+          route.problem,
+          route.evidence,
+          after,
+          through,
+          evidenceDigest,
+          availabilityGeneration,
+        ),
         route,
       );
     } else {

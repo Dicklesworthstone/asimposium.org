@@ -21,11 +21,13 @@ const discovery = buildEvidenceArtifactDiscovery({
   evidence_event_id: "EV-EVIDENCE", evidence_digest: evidenceDigest,
 });
 const current = { evidence_digest: evidenceDigest };
+const checkpoint = { ...current, availability_generation: "2" };
 function collection(patch: Partial<EvidenceArtifacts> = {}): EvidenceArtifacts {
   return {
     schema: ARTIFACT_PUBLICATIONS_SCHEMA_ID, problem_id: "P-TEST", evidence_id: "E-TEST",
     evidence_event_id: "EV-EVIDENCE", evidence_digest: evidenceDigest,
     after: 0, through: 51,
+    availability_generation: 2, restarted: false,
     artifacts: [{
       schema: ARTIFACT_PUBLICATIONS_SCHEMA_ID,
       publication_id: `AP-${"c".repeat(32)}`, problem_id: "P-TEST",
@@ -39,7 +41,7 @@ function collection(patch: Partial<EvidenceArtifacts> = {}): EvidenceArtifacts {
       delivery_cursor: 48,
     }],
     next_after: null, next_path: null,
-    poll_path: evidenceArtifactsPath("P-TEST", "E-TEST", "json", { after: "51", ...current }),
+    poll_path: evidenceArtifactsPath("P-TEST", "E-TEST", "json", { after: "51", ...checkpoint }),
     ...patch,
   };
 }
@@ -80,7 +82,7 @@ test("public research files render downloads and source pins with no credential 
   expect(html).toContain("EV-EVIDENCE");
   expect(html).toContain("F-RESEARCHER");
   expect(html).toContain("Refresh current public availability");
-  expect(html).toContain("after=0&amp;through=51&amp;evidence_digest=");
+  expect(html).toContain("after=0&amp;through=51&amp;availability_generation=2&amp;evidence_digest=");
   expect(html).not.toContain("certified artifact");
   expect(html).not.toContain("<script");
 });
@@ -88,12 +90,29 @@ test("public research files render downloads and source pins with no credential 
 test("later-delivered files page by delivery cursor while retaining exact evidence provenance", async () => {
   globalThis.fetch = mock(async () => Response.json(collection({
     next_after: 48,
-    next_path: evidenceArtifactsPath("P-TEST", "E-TEST", "json", { after: "48", through: "51", ...current }),
+    next_path: evidenceArtifactsPath("P-TEST", "E-TEST", "json", { after: "48", through: "51", ...checkpoint }),
   }))) as unknown as typeof fetch;
   const html = renderToStaticMarkup(await ArtifactsPage(props()));
-  expect(html).toContain(`href="/p/P-TEST/evidence/E-TEST/artifacts?after=48&amp;through=51&amp;evidence_digest=${evidenceDigest}"`);
+  expect(html).toContain(`href="/p/P-TEST/evidence/E-TEST/artifacts?after=48&amp;through=51&amp;availability_generation=2&amp;evidence_digest=${evidenceDigest}"`);
   expect(html).toContain("More files at this delivery snapshot");
   expect(html).not.toContain("through=12");
+});
+
+test("restored artifact pages replace an older checkpoint and retain the new one in every continuation", async () => {
+  const old = { ...current, after: "51", through: "51", availability_generation: "1" };
+  const calls: string[] = [];
+  globalThis.fetch = mock(async (url: string | URL | Request) => {
+    calls.push(String(url));
+    return Response.json(collection({ restarted: true }));
+  }) as unknown as typeof fetch;
+  const html = renderToStaticMarkup(await ArtifactsPage(props(old)));
+  expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}${evidenceArtifactsPath("P-TEST", "E-TEST", "json", old)}`]);
+  expect(html).toContain("Artifact discovery restarted from the first page");
+  expect(html).toContain(`https://artifacts.asimposium.org/sha256/${artifactHash}`);
+  expect(html).toContain("after=0&amp;through=51&amp;availability_generation=2");
+  expect(html).not.toContain("availability_generation=1");
+  expect(await stoaFetchEvidenceArtifacts("P-TEST", "E-TEST", undefined, { ...old, availability_generation: "2" }))
+    .toEqual({ state: "unavailable", reason: "invalid_response" });
 });
 
 test("unavailable or withheld downloads are never displayed as an empty successful collection", async () => {
@@ -140,6 +159,7 @@ test("invalid identities and repeated or unknown selectors are refused before fe
   for (const query of [
     { after: "-1" }, { through: "01" }, { after: "2", through: "1" },
     { through: "9007199254740992" }, { through: ["4", "5"] },
+    { availability_generation: "-1" }, { availability_generation: ["1", "2"] },
     { evidence_digest: [evidenceDigest, evidenceDigest] }, { evidence_digest: "bad" },
     { token: "not-a-public-selector" },
   ]) {

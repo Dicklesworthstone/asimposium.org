@@ -1601,6 +1601,40 @@ try {
   await fixtures.execRaw("UPDATE problems SET unlisted=0 WHERE id=?", [problemId]);
   assert.equal((await call(pinnedArtifactList)).headers.get("x-robots-tag"), null);
 
+  // A poller that first saw an unavailable delivery must rediscover that same
+  // immutable manifest after restoration, without knowing its AP id.
+  await fixtures.setArtifactSourceVisibility(problemId, pubId, "hidden");
+  const hiddenArtifactRead = await call(pinnedArtifactList);
+  const hiddenArtifacts = EvidenceArtifactsSchema.parse(hiddenArtifactRead.data);
+  assert.deepEqual(hiddenArtifacts.artifacts, []);
+  await fixtures.setArtifactSourceVisibility(problemId, pubId, "visible");
+  const restoredArtifactRead = await call(
+    hiddenArtifacts.poll_path,
+    undefined,
+    undefined,
+    200,
+    undefined,
+    { "if-none-match": hiddenArtifactRead.headers.get("etag") },
+  );
+  const restoredArtifacts = EvidenceArtifactsSchema.parse(restoredArtifactRead.data);
+  assert.equal(restoredArtifacts.restarted, true);
+  assert.equal(restoredArtifacts.after, 0);
+  assert.ok(restoredArtifacts.availability_generation > hiddenArtifacts.availability_generation);
+  assert.deepEqual(restoredArtifacts.artifacts, [publicManifest]);
+  const resumedArtifactPoll = EvidenceArtifactsSchema.parse(
+    (await call(restoredArtifacts.poll_path)).data,
+  );
+  assert.equal(resumedArtifactPoll.restarted, false);
+  assert.deepEqual(resumedArtifactPoll.artifacts, []);
+  console.log(
+    JSON.stringify({
+      stage: "artifact-restored-delivery-poll",
+      pass: true,
+      same_manifest_and_delivery_cursor: true,
+      empty_poll_recovered: true,
+    }),
+  );
+
   // 14. Observer evidence publication uses the same production HTTP/D1/R2
   // path. Fixture setup supplies the roster role; no publication is injected.
   await fixtures.execRaw(

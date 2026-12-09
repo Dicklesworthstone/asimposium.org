@@ -41,7 +41,7 @@ export const ARTIFACT_PUBLICATION_OPERATIONS: readonly [
   [
     "GET /p/:problem/evidence/:evidenceId/artifacts.json",
     "public",
-    "Read up to twenty delivered artifact manifests for exact evidence, using after and through global delivery cursors and an optional exact evidence_digest pin. Current source visibility applies to every page; HEAD is supported. Delivery cursors are not problem ledger cursors.",
+    "Read up to twenty delivered artifact manifests for exact evidence, using after and through global delivery cursors and an optional exact evidence_digest pin. Follow returned next_path then poll_path with availability_generation. Availability changes restart at after=0 with restarted=true; replace earlier pages so restored files are rediscovered. Current source visibility applies to every page; HEAD is supported. Delivery cursors are not problem ledger cursors.",
   ],
   [
     "GET /p/:problem/evidence/:evidenceId/artifacts.md",
@@ -114,16 +114,18 @@ export function artifactPublicationParameters(
       },
     ];
   if (kind !== "evidence") return [];
-  return ["after", "through", "evidence_digest"].map((name) => ({
+  return ["after", "through", "availability_generation", "evidence_digest"].map((name) => ({
     name,
     in: "query",
     required: false,
     description:
       name === "after"
-        ? "Nonnegative safe-integer delivery cursor. Use next_after for continuation or poll_path for newly delivered artifacts; omitted after starts at zero."
+        ? "Nonnegative safe-integer delivery cursor. Follow next_path or poll_path with their availability generation; omitted after starts at zero."
         : name === "through"
           ? "Pinned delivery cutoff from the first page, at least after. Keep it unchanged while following next_path. Omit it for a new delivery snapshot."
-          : "Exact sha256 evidence publication digest. A mismatch is unavailable; continuation retains this pin while following current delivery availability.",
+          : name === "availability_generation"
+            ? "Problem-local availability checkpoint from the last page. A changed generation or nonzero after without a checkpoint restarts at zero with restarted=true; replace prior pages before continuing."
+            : "Exact sha256 evidence publication digest. A mismatch is unavailable; continuation retains this pin while following current delivery availability.",
     schema: {
       $ref: `${origin}/schemas/artifact-publications.v1.json#/properties/evidence_artifacts_query/properties/${name}`,
     },

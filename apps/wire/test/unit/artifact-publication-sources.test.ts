@@ -1,6 +1,10 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { EvidenceArtifactsSchema } from "@asimposium/contracts/artifact-publications";
+import {
+  EvidenceArtifactsQuerySchema,
+  EvidenceArtifactsSchema,
+  evidenceArtifactsMatchesQuery,
+} from "@asimposium/contracts/artifact-publications";
 import { deliverArtifactPublication } from "../../src/krater/artifact-publication-outbox.ts";
 import {
   readEvidenceArtifacts,
@@ -43,6 +47,153 @@ async function noRelease(f: Awaited<ReturnType<typeof queue>>, screens: number) 
   assert.equal(f.screens(), screens);
   assert.equal(f.publicStore.writes(), 0);
 }
+
+async function followArtifactPath(f: Fixture, path: string) {
+  const url = new URL(path, "https://a.asimposium.org");
+  assert.equal(url.pathname, `/p/${f.problem}/evidence/E-1/artifacts.json`);
+  const query = EvidenceArtifactsQuerySchema.parse(Object.fromEntries(url.searchParams));
+  const face = await readEvidenceArtifacts(
+    f.db,
+    f.options.artifactOrigin,
+    f.problem,
+    "E-1",
+    Number(query.after ?? 0),
+    query.through === undefined ? undefined : Number(query.through),
+    query.evidence_digest,
+    query.availability_generation === undefined ? undefined : Number(query.availability_generation),
+  );
+  assert.ok(evidenceArtifactsMatchesQuery(face, f.problem, "E-1", query));
+  return EvidenceArtifactsSchema.parse(face);
+}
+
+for (const change of ["object", "version", "sequence", "redaction", "removed-content"] as const) {
+  test(`a restored ${change} artifact is rediscovered by the exact supplied poll link`, async () => {
+    const f = await queue();
+    try {
+      await deliverArtifactPublication(f.drainer, f.id);
+      const original = (
+        await readPublicArtifactManifest(f.db, f.options.artifactOrigin, f.problem, f.id)
+      ).face;
+      const target =
+        change === "version" ? `${f.id}@1` : change === "sequence" ? `#${f.receipt.seq}` : f.id;
+      const content = f.sql
+        .query("SELECT * FROM event_content WHERE event_id=?")
+        .get(f.receipt.event_id) as { payload_sha256: string; payload_json: string };
+      if (change === "redaction")
+        f.sql
+          .query("UPDATE event_content SET redacted_at='held' WHERE event_id=?")
+          .run(f.receipt.event_id);
+      else if (change === "removed-content")
+        f.sql.query("DELETE FROM event_content WHERE event_id=?").run(f.receipt.event_id);
+      else control(f, target);
+
+      const hidden = await readEvidenceArtifacts(f.db, f.options.artifactOrigin, f.problem, "E-1");
+      assert.equal(hidden.artifacts.length, 0);
+      assert.ok(hidden.through >= original.delivery_cursor);
+      assert.equal(hidden.restarted, false);
+      if (change === "redaction")
+        f.sql
+          .query("UPDATE event_content SET redacted_at=NULL WHERE event_id=?")
+          .run(f.receipt.event_id);
+      else if (change === "removed-content")
+        f.sql
+          .query("INSERT INTO event_content VALUES(?,?,?,NULL)")
+          .run(f.receipt.event_id, content.payload_sha256, content.payload_json);
+      else control(f, target, "visible");
+
+      const restored = await followArtifactPath(f, hidden.poll_path);
+      assert.equal(restored.restarted, true);
+      assert.equal(restored.after, 0);
+      assert.ok(restored.availability_generation > hidden.availability_generation);
+      assert.deepEqual(restored.artifacts, [original]);
+      assert.equal(restored.evidence_digest, hidden.evidence_digest);
+      const later = await followArtifactPath(f, restored.poll_path);
+      assert.equal(later.restarted, false);
+      assert.deepEqual(later.artifacts, []);
+      assert.equal(later.availability_generation, restored.availability_generation);
+      assert.equal(f.screens(), 1);
+      assert.equal(f.reservations(), 1);
+      assert.equal(f.publicStore.writes(), 1);
+      assert.deepEqual(f.sql.query("SELECT COUNT(*) AS count FROM artifact_publications").get(), {
+        count: 1,
+      });
+    } finally {
+      f.sql.close();
+    }
+  });
+}
+
+test("restoration during a poll restarts once before returning the previously skipped delivery", async () => {
+  const f = await queue();
+  try {
+    await deliverArtifactPublication(f.drainer, f.id);
+    control(f, f.id);
+    const hidden = await readEvidenceArtifacts(f.db, f.options.artifactOrigin, f.problem, "E-1");
+    let pages = 0;
+    f.hooks.afterRead = (sql) => {
+      if (!sql.includes("ORDER BY j.delivery_cursor LIMIT")) return;
+      if (++pages === 1) control(f, f.id, "visible");
+    };
+    const restored = await followArtifactPath(f, hidden.poll_path);
+    assert.equal(pages, 2);
+    assert.equal(restored.restarted, true);
+    assert.deepEqual(
+      restored.artifacts.map((item) => item.publication_id),
+      [f.id],
+    );
+    assert.equal(f.screens(), 1);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("continuous artifact availability changes stop after two bounded pages", async () => {
+  const f = await queue();
+  try {
+    await deliverArtifactPublication(f.drainer, f.id);
+    const first = await readEvidenceArtifacts(f.db, f.options.artifactOrigin, f.problem, "E-1");
+    let pages = 0;
+    f.hooks.afterRead = (sql) => {
+      if (sql.includes("ORDER BY j.delivery_cursor LIMIT"))
+        control(f, f.id, ++pages % 2 ? "hidden" : "visible");
+    };
+    await assert.rejects(
+      followArtifactPath(f, first.poll_path),
+      (error) => error instanceof ArtifactPublicationError && error.code === "UNAVAILABLE",
+    );
+    assert.equal(pages, 2);
+    assert.equal(f.screens(), 1);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("availability checkpoints are problem-local and an uncheckpointed old cursor restarts safely", async () => {
+  const f = await queue();
+  try {
+    await deliverArtifactPublication(f.drainer, f.id);
+    const first = await readEvidenceArtifacts(f.db, f.options.artifactOrigin, f.problem, "E-1");
+    f.sql.exec("INSERT INTO problems VALUES('P-OTHER','open',0,1)");
+    f.sql.exec("INSERT INTO content_controls VALUES('P-OTHER','C-1','hidden',1)");
+    const unchanged = await followArtifactPath(f, first.poll_path);
+    assert.equal(unchanged.restarted, false);
+    assert.equal(unchanged.availability_generation, first.availability_generation);
+    assert.deepEqual(unchanged.artifacts, []);
+    const legacy = await readEvidenceArtifacts(
+      f.db,
+      f.options.artifactOrigin,
+      f.problem,
+      "E-1",
+      first.through,
+      undefined,
+      first.evidence_digest,
+    );
+    assert.equal(legacy.restarted, true);
+    assert.deepEqual(legacy.artifacts, first.artifacts);
+  } finally {
+    f.sql.close();
+  }
+});
 
 for (const kind of ["claim", "hypothesis"] as const) {
   test(`${kind} file discovery pins its exact evidence source and applies current withdrawal`, async () => {
@@ -551,6 +702,7 @@ for (const change of [
     let reads = 0;
     f.hooks.afterRead = (sql) => {
       if (!sql.startsWith("SELECT * FROM artifact_publication_evidence") || ++reads !== 4) return;
+      f.hooks.afterRead = undefined;
       if (change === "publication-hide") control(f, f.id);
       if (change === "publication-redaction")
         f.sql
@@ -614,12 +766,30 @@ test("a full artifact page retains its delivery boundary when a publication is h
     "E-1",
     page.next_after!,
     page.through,
+    page.evidence_digest,
+    page.availability_generation,
   );
   assert.deepEqual(
     next.artifacts.map((item) => item.publication_id),
     [receipts[20]!.publication_id],
   );
   assert.equal(next.next_after, null);
+  control(f, receipts[2]!.publication_id, "visible");
+  const restarted = await followArtifactPath(f, page.next_path!);
+  assert.equal(restarted.restarted, true);
+  assert.equal(restarted.artifacts.length, 20);
+  assert.deepEqual(
+    restarted.artifacts.map((item) => item.publication_id),
+    receipts.slice(0, 20).map((item) => item.publication_id),
+  );
+  const remaining = await followArtifactPath(f, restarted.next_path!);
+  assert.equal(remaining.restarted, false);
+  assert.deepEqual(
+    remaining.artifacts.map((item) => item.publication_id),
+    [receipts[20]!.publication_id],
+  );
+  assert.equal(f.screens(), 21);
+  assert.equal(f.reservations(), 21);
 });
 
 test("an uncertain already-authorized public PUT reconciles after source moderation without a new pass", async () => {

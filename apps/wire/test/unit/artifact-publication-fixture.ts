@@ -102,9 +102,11 @@ export async function publicationFixture(targetKind: "claim" | "hypothesis" = "c
     "0106_current_artifact_publication_sources.sql",
     "0107_artifact_publication_retries.sql",
     "0128_artifact_publication_reviews.sql",
+    "0165_public_content_availability_cursor.sql",
     "0171_artifact_publication_content_recovery.sql",
     "0177_artifact_publication_inventory.sql",
     "0179_artifact_interrupted_screening_review.sql",
+    "0181_artifact_availability_generations.sql",
   ]) {
     sql.exec(
       readFileSync(new URL(`../../../../db/migrations/${migration}`, import.meta.url), "utf8"),

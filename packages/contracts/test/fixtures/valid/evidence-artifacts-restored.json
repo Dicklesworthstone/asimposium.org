@@ -1,0 +1,15 @@
+{
+  "schema": "https://a.asimposium.org/schemas/artifact-publications.v1.json",
+  "problem_id": "P-DEMO",
+  "evidence_id": "E-1",
+  "evidence_event_id": "EV-1",
+  "evidence_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "after": 0,
+  "through": 4,
+  "availability_generation": 2,
+  "restarted": true,
+  "artifacts": [],
+  "next_after": null,
+  "next_path": null,
+  "poll_path": "/p/P-DEMO/evidence/E-1/artifacts.json?after=4&availability_generation=2&evidence_digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}

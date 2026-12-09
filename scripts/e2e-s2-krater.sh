@@ -428,6 +428,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0178_sponsor_follow_activity.sql
   db/migrations/0179_artifact_interrupted_screening_review.sql
   db/migrations/0180_directive_disclosure_work_origins.sql
+  db/migrations/0181_artifact_availability_generations.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -1192,6 +1193,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0178_sponsor_follow_activity.sql
   0179_artifact_interrupted_screening_review.sql
   0180_directive_disclosure_work_origins.sql
+  0181_artifact_availability_generations.sql
 )
 
 
