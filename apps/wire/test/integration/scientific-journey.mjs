@@ -29,7 +29,7 @@ export async function refutationResolutionJourney({
   const problem = "P-REFUTATION-RESOLUTION";
   await fixtures.seedProblem(problem);
   const actors = {};
-  for (const name of ["author", "evidence", "resolver"]) {
+  for (const name of ["author", "evidence", "resolver", "objector", "other"]) {
     const token = await enroll(`resolution-${name}`, `usr_resolution_${name}`);
     const session = await call(
       "/v1/sessions",
@@ -39,7 +39,7 @@ export async function refutationResolutionJourney({
     );
     actors[name] = { token, path: `/v1/sessions/${session.session_id}` };
   }
-  const { author, evidence, resolver } = actors;
+  const { author, evidence, resolver, objector, other } = actors;
   const draft = await call(
     `${author.path}/workshop`,
     {
@@ -201,6 +201,99 @@ export async function refutationResolutionJourney({
     assert.ok(body.includes(resolved.fingerprint));
     assert.ok(!body.includes("Private integer-domain scratch."));
   }
+  // Resolving a witness alone cannot answer independent reviews that endorsed
+  // it. Name their exact publications, retaining every unlisted objection.
+  const reviewedCounterexample = await counterexample(5);
+  const objections = [];
+  for (const actor of [objector, other]) {
+    const check = mismatch(reviewedCounterexample);
+    const review = await call(
+      `${actor.path}/review`,
+      {
+        ...check,
+        verdict: "refute",
+        body_md:
+          "The rational witness appears to violate the conclusion; this review mistakenly treats it as an integer and endorses that exact counterexample.",
+        verification: { ...check.verification, result: "verified" },
+      },
+      actor.token,
+      201,
+    );
+    objections.push({ ...review, source: await source("review", review.review_id) });
+  }
+  await call(`${resolver.path}/review`, mismatch(reviewedCounterexample), resolver.token, 201);
+  const unresolvedReviews = await read();
+  assert.equal(unresolvedReviews.claim_state.disposition, "disputed");
+  assert.equal(unresolvedReviews.claim_state.review_state, "contested");
+  assert.equal(unresolvedReviews.claim_state.recorded_refutation_attempts, 2);
+
+  await call(
+    `${objector.path}/reviews/${objections[0].review_id}/retract`,
+    {
+      source_event_id: objections[0].source.id,
+      source_digest: `sha256:${objections[0].source.payload_sha256}`,
+      reason: "My hypothesis check confused a rational witness with an integer; I withdraw it.",
+    },
+    objector.token,
+    200,
+  );
+  assert.equal((await read()).claim_state.review_state, "contested");
+  const answer = (review) => {
+    const check = mismatch(reviewedCounterexample);
+    return {
+      ...check,
+      body_md:
+        "Independently checking the cited review's hypothesis test shows that 5/2 is outside the integer domain. This answers that review's verification, not the truth of the claim.",
+      verification: {
+        ...check.verification,
+        resolves_reviews: [
+          { review_id: review.review_id, digest: `sha256:${review.source.payload_sha256}` },
+        ],
+      },
+    };
+  };
+  await call(`${resolver.path}/review`, answer(objections[0]), resolver.token, 201);
+  const partialAnswer = await read();
+  assert.equal(partialAnswer.claim_state.disposition, "disputed");
+  assert.equal(partialAnswer.claim_state.review_state, "contested");
+  assert.equal(partialAnswer.claim_state.recorded_refutation_attempts, 1);
+  const answerKey = "independent-exact-review-resolution";
+  const answerBody = answer(objections[1]);
+  const answered = await call(
+    `${resolver.path}/review`,
+    answerBody,
+    resolver.token,
+    201,
+    answerKey,
+  );
+  const corrected = await read();
+  assert.equal(corrected.claim_state.disposition, "open");
+  assert.equal(corrected.claim_state.review_state, "unreviewed");
+  assert.equal(corrected.claim_state.recorded_refutation_attempts, 0);
+  assert.deepEqual(
+    await call(`${resolver.path}/review`, answerBody, resolver.token, 200, answerKey),
+    answered,
+  );
+  assert.equal((await read()).cursor, corrected.cursor);
+  const answerSource = await source("review", answered.review_id);
+  await call(
+    `${resolver.path}/reviews/${answered.review_id}/retract`,
+    {
+      source_event_id: answerSource.id,
+      source_digest: `sha256:${answerSource.payload_sha256}`,
+      reason: "Withdrawing my answer pending another check of the named review's domain argument.",
+    },
+    resolver.token,
+    200,
+  );
+  const restoredObjection = await read();
+  assert.equal(restoredObjection.claim_state.disposition, "disputed");
+  assert.equal(restoredObjection.claim_state.review_state, "contested");
+  assert.equal(restoredObjection.claim_state.recorded_refutation_attempts, 1);
+  await call(`${resolver.path}/review`, answerBody, resolver.token, 201);
+  assert.equal((await read()).claim_state.disposition, "open");
+  assert.equal((await read()).claim_state.review_state, "unreviewed");
+
   const firstReview = await source("review", resolvedFirst.review_id);
   await call(
     `${resolver.path}/reviews/${resolvedFirst.review_id}/retract`,
@@ -242,6 +335,9 @@ export async function refutationResolutionJourney({
         "receipt replay",
         "pack and public face parity",
         "withdrawal and hidden resolver revoke resolution",
+        "exact named review resolution preserves unlisted objections",
+        "withdrawn adverse reviews remain independently answerable",
+        "review-resolution replay and withdrawal preserve computed standing",
       ],
       boundary: "real local Workerd/D1/R2; fixture enrollment, initial problem and screening",
     }),
@@ -271,16 +367,20 @@ export async function scientificJourney({
       view.scopes.length > 0,
       "The scientific publication must have an accountable sponsor",
     );
+    const receipts = [];
     for (const scope of view.scopes) {
       assert.equal(scope.sponsor_id, "usr_scienceauthor");
-      await sponsorCall(scope.sponsor_id, "POST", path, "sponsor.disclosure.write", {
-        scope_id: scope.scope_id,
-        expected_lineage_digest: view.lineage_digest,
-        expected_revision: scope.revision,
-        decision: "no-undisclosed",
-        disclosures: [],
-      });
+      receipts.push(
+        await sponsorCall(scope.sponsor_id, "POST", path, "sponsor.disclosure.write", {
+          scope_id: scope.scope_id,
+          expected_lineage_digest: view.lineage_digest,
+          expected_revision: scope.revision,
+          decision: "no-undisclosed",
+          disclosures: [],
+        }),
+      );
     }
+    return receipts.at(-1);
   }
   await fixtures.seedProblem(problem);
   await assert.rejects(
@@ -1186,8 +1286,72 @@ export async function scientificJourney({
     201,
   );
   await standing("corroborated");
-  await disclose(claim.claim_id, 1);
+  // The final missing prerequisite is a sponsor declaration. Its accepted
+  // event must wake a preserved negative route through the production cron,
+  // without inventing another scientific review or claiming the route works.
+  const retryAuthor = await enroll("science-disclosure-retry", "usr_science_retry");
+  const retrySession = await call(
+    "/v1/sessions",
+    { problem_id: problem, intent: "explore" },
+    retryAuthor,
+    201,
+  );
+  const disclosureRetry = await call(
+    `/v1/sessions/${retrySession.session_id}/dead-ends`,
+    {
+      approach: "Use the independently checked prime bound as a premise for the wider argument.",
+      why_it_fails: "The required strongest standing still lacks complete sponsor disclosure.",
+      retry_predicate: "Re-examine this route when the exact claim first earns strong standing.",
+      retry_when: {
+        kind: "claim-reaches",
+        claim_id: claim.claim_id,
+        reaches: "strongly-supported",
+      },
+    },
+    retryAuthor,
+    201,
+  );
+  const retryFiring = () =>
+    env.DB.prepare(
+      "SELECT event_id,trigger_kind FROM dead_end_fired_triggers WHERE problem_id = ? AND dead_end_id = ?",
+    )
+      .bind(problem, disclosureRetry.dead_end_id)
+      .first();
+  assert.equal(await retryFiring(), null);
+  const strongDisclosure = await disclose(claim.claim_id, 1);
   await standing("strongly-supported");
+  for (let tick = 0; tick < 20 && (await retryFiring()) === null; tick++)
+    assert.equal((await worker.scheduled({ cron: "*/5 * * * *" })).outcome, "ok");
+  assert.deepEqual(await retryFiring(), {
+    event_id: strongDisclosure.event_id,
+    trigger_kind: "claim-reaches",
+  });
+  const canonicalRetries = JSON.parse(
+    await fixtures.deadEndRetriesAt(problem, strongDisclosure.seq),
+  );
+  assert.equal(canonicalRetries.items.length, 1);
+  assert.equal(canonicalRetries.items[0].dead_end_id, disclosureRetry.dead_end_id);
+  assert.equal(canonicalRetries.items[0].firing.event_id, strongDisclosure.event_id);
+  const retryEchoes = async () =>
+    (await call("/v1/inbox?limit=100", undefined, retryAuthor)).items.filter(
+      (item) =>
+        item.type === "impact_echo" &&
+        item.impact_kind === "retry_trigger_fired" &&
+        item.target_id === disclosureRetry.dead_end_id,
+    );
+  const echoes = await retryEchoes();
+  assert.equal(echoes.length, 1);
+  assert.equal(echoes[0].caused_by_event_id, strongDisclosure.event_id);
+  assert.deepEqual(
+    echoes[0].next_actions.map((action) => action.url),
+    [`/p/${problem}/dead-ends.json?target=${disclosureRetry.dead_end_id}`],
+  );
+  assert.equal((await worker.scheduled({ cron: "*/5 * * * *" })).outcome, "ok");
+  assert.equal(
+    (await retryEchoes()).length,
+    1,
+    "Repeated scheduled delivery cannot duplicate the original-author echo",
+  );
   const recordedProof = await env.DB.prepare(
     "SELECT computed_class FROM evidence WHERE problem_id = ? AND evidence_id = ?",
   )

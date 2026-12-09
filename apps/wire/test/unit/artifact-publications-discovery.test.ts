@@ -173,7 +173,7 @@ test("only the public evidence list advertises its bounded delivery cursors", ()
   }[];
   assert.deepEqual(
     parameters.map((row) => row.name),
-    ["after", "through", "evidence_digest"],
+    ["after", "through", "availability_generation", "evidence_digest"],
   );
   for (const parameter of parameters) {
     assert.equal(parameter.in, "query");

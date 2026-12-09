@@ -418,6 +418,10 @@ for (const query of [
   "after=9007199254740992",
   "after=1&after=2",
   "through=1&through=1",
+  "availability_generation=1&availability_generation=1",
+  "availability_generation=-1",
+  "availability_generation=01",
+  "availability_generation=9007199254740992",
   "evidence_digest=sha256:invalid",
   `evidence_digest=sha256:${"a".repeat(64)}&evidence_digest=sha256:${"b".repeat(64)}`,
   "after=2%0A",
@@ -433,13 +437,13 @@ for (const query of [
 }
 test("public listing preserves the pinned delivery cut and never authenticates supplied cookies", async () => {
   const { result, calls } = await response(
-    request(`${listPath}?after=3&through=15`, {
+    request(`${listPath}?after=3&through=15&availability_generation=2`, {
       headers: { cookie: "ignored", authorization: "Bearer ignored" },
     }),
   );
   assert.equal(result.status, 200);
   assert.equal(result.headers.get("cache-control"), "no-store");
-  assert.deepEqual(calls, [["evidence", "P-DEMO", "E-1", 3, 15, undefined]]);
+  assert.deepEqual(calls, [["evidence", "P-DEMO", "E-1", 3, 15, undefined, 2]]);
   assert.deepEqual(await result.json(), {
     artifacts: [],
     after: 3,
@@ -472,10 +476,12 @@ test("Markdown public artifact faces share source pins, bodyless conditions and 
     evidence_digest: digest,
     after: 0,
     through: 10,
+    availability_generation: 2,
+    restarted: false,
     artifacts: [manifest],
     next_after: null,
     next_path: null,
-    poll_path: `${listPath}?after=10&evidence_digest=${digest}`,
+    poll_path: `${listPath}?after=10&availability_generation=2&evidence_digest=${digest}`,
   };
   let unlisted = false;
   let publicPage = page;
@@ -491,7 +497,7 @@ test("Markdown public artifact faces share source pins, bodyless conditions and 
     },
   };
   const mdPath = listPath.replace(".json", ".md");
-  const pinned = `${mdPath}?after=0&through=10&evidence_digest=${encodeURIComponent(digest)}`;
+  const pinned = `${mdPath}?after=0&through=10&availability_generation=2&evidence_digest=${encodeURIComponent(digest)}`;
   const listing = await response(request(pinned), f);
   assert.equal(listing.result.status, 200);
   assert.equal(listing.result.headers.get("content-type"), "text/markdown; charset=utf-8");
@@ -499,7 +505,7 @@ test("Markdown public artifact faces share source pins, bodyless conditions and 
   assert.ok(markdown.includes(manifest.artifact.download_url));
   assert.ok(markdown.includes("not this problem's ledger sequence"));
   assert.ok(markdown.includes("screening context notice"));
-  assert.deepEqual(f.calls, [["evidence", "P-DEMO", "E-1", 0, 10, digest]]);
+  assert.deepEqual(f.calls, [["evidence", "P-DEMO", "E-1", 0, 10, digest, 2]]);
   const etag = listing.result.headers.get("etag")!;
   const head = await response(request(pinned, { method: "HEAD" }), f);
   assert.equal(head.result.headers.get("etag"), etag);

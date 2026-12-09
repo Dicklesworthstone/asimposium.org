@@ -162,7 +162,7 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
         const result = await readPublicArtifactManifest(env.DB, originFor(env), problem, id);
         return { face: PublicArtifactManifestSchema.parse(result.face), unlisted: result.unlisted };
       }),
-    evidence: (problem, evidence, after, through, evidenceDigest) =>
+    evidence: (problem, evidence, after, through, evidenceDigest, availabilityGeneration) =>
       mapped(async () => {
         const result = await readEvidenceArtifactsWithMetadata(
           env.DB,
@@ -172,6 +172,7 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
           after,
           through,
           evidenceDigest,
+          availabilityGeneration,
         );
         return { face: EvidenceArtifactsSchema.parse(result.face), unlisted: result.unlisted };
       }),

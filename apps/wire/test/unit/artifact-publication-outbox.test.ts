@@ -618,12 +618,13 @@ test("a successful PUT with lost readback remains authorized and retries without
   // The committed owner intent is already irreversible, including after a
   // subsequent redaction. Do not relabel the uncertain R2 effect as private.
   f.sql.exec("UPDATE event_content SET redacted_at='redacted' WHERE event_id='EV-1'");
+  assert.equal(cursor(f), 4, "public content availability advances the public cursor");
   fail = false;
   f.advance(60_000);
   assert.equal(await deliverArtifactPublication(f.drainer, f.id), "published");
   assert.equal(f.screens(), 1);
   assert.equal(f.publicStore.writes(), 1);
-  assert.equal(cursor(f), 4);
+  assert.equal(cursor(f), 5);
 });
 test("lease expiry after PUT leaves a recoverable delivery, not a false completion", async () => {
   const f = await queued();
@@ -872,7 +873,12 @@ test("delivery-order polling discovers an older request that finishes later", as
     f.problem,
     "E-1",
     first.through,
+    undefined,
+    first.evidence_digest,
+    first.availability_generation,
   );
+  assert.equal(next.restarted, false);
+  assert.equal(next.availability_generation, first.availability_generation);
   assert.deepEqual(
     next.artifacts.map((x) => x.publication_id),
     [f.id],

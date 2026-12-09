@@ -256,6 +256,7 @@ import {
   type ScientificDisposition,
   ScientificReadBudgetExceededError,
 } from "../ledger/scientific-disposition";
+import { readReviewResolutionSources } from "../ledger/scientific-review-resolutions.ts";
 import {
   findSettlementReference,
   settlementReferenceGuards,
@@ -11148,6 +11149,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     let scientificClaim: ScientificClaim;
     let methodEvidence: ScientificEvidence[] = [];
+    let reviewResolutions: ScientificContentIdentity[] = [];
     let verification: Awaited<ReturnType<typeof validateScientificVerification>> | undefined;
     try {
       scientificClaim = await readScientificClaim(
@@ -11191,6 +11193,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           );
         }
         validateSupportingVerification(data.verdict, verification);
+        if (data.verification.kind === "refutation" && data.verification.result === "mismatch")
+          reviewResolutions = await readReviewResolutionSources(
+            db,
+            session.problem_id,
+            scientificClaim,
+            verification.evidence,
+            data.verification,
+            { fellowId: auth.binding.fellowId, sponsorId: auth.binding.sponsorId },
+          );
       }
     } catch (error) {
       await cleanupOnFailure();
@@ -11214,6 +11225,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const scientificIdentities: ScientificContentIdentity[] = [
       scientificClaim,
       ...methodEvidence,
+      ...reviewResolutions,
       ...(verification ? [verification.evidence] : []),
     ];
     const targetGuard = claimTargetGuard(

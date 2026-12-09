@@ -85,6 +85,8 @@ export type VersionedClaimTimelineEvent =
       /** Exact counterevidence independently found mismatched by a retained,
        * weighted verification. This review gives no positive support credit. */
       readonly resolvedRefutationEvidenceId?: string;
+      /** Only explicitly named, independently answered reviews of that witness. */
+      readonly resolvedRefutationReviewIds?: readonly string[];
     }
   | {
       readonly kind: "refuting-evidence";
@@ -117,6 +119,8 @@ export interface CurrentClaimDispositionFold {
   readonly disposition: ClaimDisposition;
   readonly currentVersion: number | null;
   readonly context: ClaimTransitionContext;
+  /** Current-version adverse reviews explicitly discharged by checked rebuttals. */
+  readonly resolvedReviewIds?: readonly string[];
   readonly lastTransition: {
     readonly sequence: number;
     readonly from: ClaimDisposition;
@@ -167,6 +171,8 @@ export function computeCurrentClaimDisposition(
   const seenAttemptIds = new Set<string>();
   const unresolvedEvidence = new Set<string>();
   const unresolvedReviews = new Set<string>();
+  const recordedReviewObjections = new Set<string>();
+  const resolvedReviews = new Set<string>();
   let reductionTarget: string | undefined;
 
   const context = (): ClaimTransitionContext => ({
@@ -228,6 +234,8 @@ export function computeCurrentClaimDisposition(
       seenAttemptIds.clear();
       unresolvedEvidence.clear();
       unresolvedReviews.clear();
+      recordedReviewObjections.clear();
+      resolvedReviews.clear();
       reductionTarget = event.targetClaimId;
       apply({ kind: "promote" });
       if (event.targetClaimId) {
@@ -259,6 +267,8 @@ export function computeCurrentClaimDisposition(
       seenAttemptIds.clear();
       unresolvedEvidence.clear();
       unresolvedReviews.clear();
+      recordedReviewObjections.clear();
+      resolvedReviews.clear();
       reductionTarget = event.targetClaimId;
       continue;
     }
@@ -332,18 +342,26 @@ export function computeCurrentClaimDisposition(
           finding !== "statement-defect" &&
           event.carriesWeight &&
           event.review.tier !== "T0" &&
-          currentDisposition() === "disputed" &&
-          unresolvedEvidence.delete(event.resolvedRefutationEvidenceId)
+          ["open", "disputed", "corroborated", "strongly-supported", "reduced-to"].includes(
+            currentDisposition(),
+          )
         ) {
           // A failed counterexample is neither a surviving falsification check
           // nor a substitute for any independent review of the claim itself.
-          recordedRefutationAttempts = Math.max(0, recordedRefutationAttempts - 1);
-          apply({
-            kind: "refutation-resolved",
-            evidence_id: event.resolvedRefutationEvidenceId,
-            remaining_evidence_objections: unresolvedEvidence.size,
-            remaining_review_objections: unresolvedReviews.size,
-          });
+          let removed = unresolvedEvidence.delete(event.resolvedRefutationEvidenceId) ? 1 : 0;
+          for (const reviewId of event.resolvedRefutationReviewIds ?? []) {
+            if (!recordedReviewObjections.delete(reviewId)) continue;
+            resolvedReviews.add(reviewId);
+            if (unresolvedReviews.delete(reviewId)) removed++;
+          }
+          recordedRefutationAttempts = Math.max(0, recordedRefutationAttempts - removed);
+          if (removed > 0 && currentDisposition() === "disputed")
+            apply({
+              kind: "refutation-resolved",
+              evidence_id: event.resolvedRefutationEvidenceId,
+              remaining_evidence_objections: unresolvedEvidence.size,
+              remaining_review_objections: unresolvedReviews.size,
+            });
           if (currentDisposition() === "open") {
             if (reductionTarget) apply({ kind: "reduced-to", target_claim_id: reductionTarget });
             else {
@@ -354,6 +372,7 @@ export function computeCurrentClaimDisposition(
         }
         continue;
       }
+      if (finding === "dispute") recordedReviewObjections.add(event.review.review_id);
       if (!event.carriesWeight) continue;
       if (finding === null) continue;
       if (
@@ -381,5 +400,11 @@ export function computeCurrentClaimDisposition(
     }
   }
 
-  return { disposition, currentVersion, context: context(), lastTransition };
+  return {
+    disposition,
+    currentVersion,
+    context: context(),
+    lastTransition,
+    ...(resolvedReviews.size > 0 ? { resolvedReviewIds: [...resolvedReviews] } : {}),
+  };
 }

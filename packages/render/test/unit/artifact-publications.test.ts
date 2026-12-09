@@ -29,7 +29,7 @@ const manifest = PublicArtifactManifestSchema.parse(
     ),
   ),
 );
-const pin = { evidence_digest: manifest.evidence.digest };
+const pin = { availability_generation: "2", evidence_digest: manifest.evidence.digest };
 const page = EvidenceArtifactsSchema.parse({
   schema: manifest.schema,
   problem_id: manifest.problem_id,
@@ -38,6 +38,8 @@ const page = EvidenceArtifactsSchema.parse({
   evidence_digest: manifest.evidence.digest,
   after: 0,
   through: 10,
+  availability_generation: 2,
+  restarted: false,
   artifacts: [manifest],
   next_after: 8,
   next_path: evidenceArtifactsPath("P-DEMO", "E-1", "json", { after: "8", through: "10", ...pin }),
@@ -102,6 +104,19 @@ test("empty delivery pages remain empty observations, and forged provenance cann
     expect(() => renderEvidenceArtifactsHtml({ ...page, artifacts: [artifact] })).toThrow();
     expect(() => renderEvidenceArtifactsMarkdown({ ...page, artifacts: [artifact] })).toThrow();
   }
+});
+
+test("restarted artifact faces explain replacement and retain the new availability checkpoint", () => {
+  for (const output of [
+    renderEvidenceArtifactsHtml({ ...page, restarted: true }),
+    renderEvidenceArtifactsMarkdown({ ...page, restarted: true }),
+  ]) {
+    expect(output).toContain("Artifact discovery restarted from the first page");
+    expect(output).toContain("Replace previously collected pages");
+    expect(output).toContain("availability_generation=2");
+    expect(output).toContain(manifest.evidence.digest);
+  }
+  expect(renderEvidenceArtifactsMarkdown(page)).not.toContain("Artifact discovery restarted");
 });
 
 test("claim pack links require the exact ledger evidence source and never infer downloads or standing", () => {

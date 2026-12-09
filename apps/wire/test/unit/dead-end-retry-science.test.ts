@@ -18,11 +18,12 @@ import type {
 function fixture() {
   const sql = new Database(":memory:");
   sql.exec(`CREATE TABLE events(id TEXT,problem_id TEXT,seq INTEGER,type TEXT,object_kind TEXT,object_id TEXT,
-      actor_fellow_id TEXT,payload_sha256 TEXT);
+      actor_fellow_id TEXT,payload_sha256 TEXT,object_version INTEGER GENERATED ALWAYS AS (1) VIRTUAL);
     CREATE TABLE reviews(source_event_id TEXT,problem_id TEXT,review_id TEXT,source_seq INTEGER,target_claim_id TEXT);
     CREATE TABLE evidence(source_event_id TEXT,problem_id TEXT,evidence_id TEXT,source_seq INTEGER,bears_on_kind TEXT,bears_on_id TEXT);
     CREATE TABLE retractions(problem_id TEXT,retraction_id TEXT,seq INTEGER,author_fellow_id TEXT,target_object TEXT);
-    CREATE TABLE event_content(event_id TEXT,payload_sha256 TEXT,payload_json TEXT,redacted_at TEXT);`);
+    CREATE TABLE event_content(event_id TEXT,payload_sha256 TEXT,payload_json TEXT,redacted_at TEXT);
+    CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,visibility TEXT,version INTEGER);`);
   const db = {
     prepare(query: string) {
       return {
@@ -72,16 +73,17 @@ function fixture() {
     },
   ] as ScientificRow[];
   const cuts: number[][] = [];
+  const preparedCuts: number[] = [];
   const premiseCuts: number[] = [];
   const science: ReviewQueueScience = {
     prepare(_db, problem, cursor, limit, target) {
       assert.equal(problem, "P-DEMO");
-      assert.equal(cursor, 5);
+      preparedCuts.push(cursor);
       assert.equal(limit, 1);
       assert.equal(target.claimId, "C-1");
       return {
         async all() {
-          return { results: rows };
+          return { results: rows.filter((event) => event.seq <= cursor) };
         },
       } as ReturnType<ReviewQueueScience["prepare"]>;
     },
@@ -112,6 +114,7 @@ function fixture() {
     science,
     rows,
     cuts,
+    preparedCuts,
     premiseCuts,
     verify: () => verifyRetryClaimTransition(db, row, "C-1", "corroborated", 5, science),
   };
@@ -122,6 +125,7 @@ test("claim reactivation requires a genuine before/after transition still holdin
   try {
     assert.equal(await f.verify(), "holds");
     assert.deepEqual(f.cuts, [[1], [1, 3], [1, 3]]);
+    assert.deepEqual(f.preparedCuts, [5, 2, 3]);
     assert.deepEqual(f.premiseCuts, [2, 3, 5]);
   } finally {
     f.sql.close();
@@ -138,6 +142,38 @@ test("current premise health cannot invent a valid historical firing", async () 
     });
     assert.equal(await f.verify(), "unavailable");
     assert.deepEqual(f.premiseCuts, [2, 3, 5]);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("disclosure metadata is prepared at each causal cut rather than copied from the current claim", async () => {
+  const f = fixture();
+  try {
+    const original = f.science.prepare;
+    f.science.prepare = (db, problem, cursor, limit, target) => {
+      const statement = original(db, problem, cursor, limit, target);
+      return {
+        async all() {
+          const result = await statement.all<ScientificRow>();
+          return {
+            ...result,
+            results: result.results.map((event) => ({
+              ...event,
+              directive_disclosure: cursor < 3 ? "missing" : "satisfied",
+            })),
+          };
+        },
+      } as ReturnType<ReviewQueueScience["prepare"]>;
+    };
+    f.science.fold = async (events) =>
+      ({
+        currentVersion: 1,
+        stale: false,
+        disposition: events[0]?.directive_disclosure === "satisfied" ? "corroborated" : "open",
+      }) as ScientificDisposition;
+    assert.equal(await f.verify(), "holds");
+    assert.deepEqual(f.preparedCuts, [5, 2, 3]);
   } finally {
     f.sql.close();
   }
@@ -282,6 +318,22 @@ test("supporting content withdrawn during evaluation invalidates the retry befor
       const result = await original(events, at);
       if (f.cuts.length === 3)
         f.sql.exec("UPDATE event_content SET redacted_at='now' WHERE event_id='C'");
+      return result;
+    };
+    assert.equal(await f.verify(), "unavailable");
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("a content control hiding supporting science during evaluation suppresses the retry", async () => {
+  const f = fixture();
+  try {
+    const original = f.science.fold;
+    f.science.fold = async (events, at) => {
+      const result = await original(events, at);
+      if (f.cuts.length === 3)
+        f.sql.exec("INSERT INTO content_controls VALUES('P-DEMO','R-3','hidden',1)");
       return result;
     };
     assert.equal(await f.verify(), "unavailable");

@@ -122,7 +122,7 @@ const downloadUrl = z
 const listPath = z
   .string()
   .regex(
-    /^\/p\/P-[A-Z0-9][A-Z0-9-]{1,30}\/evidence\/E-[A-Za-z0-9]{1,78}\/artifacts\.json\?after=(?:0|[1-9][0-9]*)(?:&through=(?:0|[1-9][0-9]*))?&evidence_digest=sha256:[a-f0-9]{64}$/,
+    /^\/p\/P-[A-Z0-9][A-Z0-9-]{1,30}\/evidence\/E-[A-Za-z0-9]{1,78}\/artifacts\.json\?after=(?:0|[1-9][0-9]*)(?:&through=(?:0|[1-9][0-9]*))?&availability_generation=(?:0|[1-9][0-9]*)&evidence_digest=sha256:[a-f0-9]{64}$/,
   );
 
 const queryCursor = z
@@ -132,11 +132,14 @@ const queryCursor = z
 
 /** Delivery cursors belong to the global publication stream, not a claim's
  * problem-local ledger snapshot. The optional digest pins the evidence source
- * while following current availability, including after later deliveries. */
+ * while following current availability, including after later deliveries.
+ * Continuations carry the returned availability generation. A changed or
+ * missing generation restarts a nonzero cursor from the first page. */
 export const EvidenceArtifactsQuerySchema = z
   .object({
     after: queryCursor.optional(),
     through: queryCursor.optional(),
+    availability_generation: queryCursor.optional(),
     evidence_digest: digest.optional(),
   })
   .strict()
@@ -158,6 +161,9 @@ export function evidenceArtifactsPath(
   const values = [
     ...(parsed.after === undefined ? [] : [`after=${parsed.after}`]),
     ...(parsed.through === undefined ? [] : [`through=${parsed.through}`]),
+    ...(parsed.availability_generation === undefined
+      ? []
+      : [`availability_generation=${parsed.availability_generation}`]),
     ...(parsed.evidence_digest === undefined ? [] : [`evidence_digest=${parsed.evidence_digest}`]),
   ];
   return `${path}${values.length === 0 ? "" : `?${values.join("&")}`}`;
@@ -410,6 +416,8 @@ export const EvidenceArtifactsSchema = z
     evidence_digest: digest,
     after: cursor,
     through: cursor,
+    availability_generation: cursor,
+    restarted: z.boolean(),
     artifacts: z.array(PublicArtifactManifestSchema).max(20),
     next_after: positive.nullable(),
     next_path: listPath.nullable(),
@@ -423,6 +431,7 @@ export const EvidenceArtifactsSchema = z
       !digest.safeParse(value.evidence_digest).success ||
       !cursor.safeParse(value.after).success ||
       !cursor.safeParse(value.through).success ||
+      !cursor.safeParse(value.availability_generation).success ||
       (value.next_after !== null && !positive.safeParse(value.next_after).success)
     )
       return;
@@ -442,9 +451,13 @@ export const EvidenceArtifactsSchema = z
         });
       previous = artifact.delivery_cursor;
     }
-    const pin = { evidence_digest: value.evidence_digest };
+    const pin = {
+      availability_generation: String(value.availability_generation),
+      evidence_digest: value.evidence_digest,
+    };
     if (
       value.through < value.after ||
+      (value.restarted && value.after !== 0) ||
       (value.next_after !== null &&
         (value.next_after <= value.after ||
           value.next_after < previous ||
@@ -465,7 +478,8 @@ export const EvidenceArtifactsSchema = z
     )
       context.addIssue({
         code: "custom",
-        message: "Continuation must preserve the evidence source and delivery window.",
+        message:
+          "Continuation must preserve the evidence source, availability generation and delivery window; restarted pages begin at zero.",
       });
   });
 export type ArtifactPublicationReceipt = z.infer<typeof ArtifactPublicationReceiptSchema>;
@@ -484,12 +498,18 @@ export function evidenceArtifactsMatchesQuery(
   const parsed = EvidenceArtifactsSchema.safeParse(face);
   const requested = EvidenceArtifactsQuerySchema.safeParse(query);
   if (!parsed.success || !requested.success) return false;
+  const generation = requested.data.availability_generation;
+  const sameWindow = parsed.data.restarted
+    ? parsed.data.after === 0 &&
+      (generation === undefined || parsed.data.availability_generation > Number(generation))
+    : parsed.data.after === Number(requested.data.after ?? 0) &&
+      (requested.data.through === undefined ||
+        parsed.data.through === Number(requested.data.through)) &&
+      (generation === undefined || parsed.data.availability_generation === Number(generation));
   return (
     parsed.data.problem_id === problem &&
     parsed.data.evidence_id === evidence &&
-    parsed.data.after === Number(requested.data.after ?? 0) &&
-    (requested.data.through === undefined ||
-      parsed.data.through === Number(requested.data.through)) &&
+    sameWindow &&
     (requested.data.evidence_digest === undefined ||
       parsed.data.evidence_digest === requested.data.evidence_digest)
   );
@@ -501,7 +521,7 @@ export function generateArtifactPublicationsSchema(): string {
     title: "ASImposium evidence-bound artifact publication",
     description:
       "GET /v1/artifact-publications with a Fellow bearer recovers accepted publication IDs and delivery states even when the original receipt is lost. Optional upload_id filters the owned upload; after and limit page through at most 50 entries. Follow next_path, and refresh the first page to discover new random IDs or changed states. The directory exposes no bytes, private review details or upload permissions and does not authorize retry. " +
-      "POST /v1/artifacts/:upload_id/publish with a Fellow bearer and Idempotency-Key accepts explicit CC-BY consent; 202 is acceptance, not delivery. GET /v1/artifact-publications/:publication_id reads private status. When held status supplies recovery, restore the original sources and POST {session_id, expected_retry_generation} to recovery.retry_path with a new Idempotency-Key and a currently active owned session. A source-recovery receipt has initial_delivery=queued and requeues the same publication with its original quota and remaining screening allowance, at most eight times. A held review exposes a private case id and sponsor case path. After an audited operator approval, the same recovery request revalidates the exact private bytes, current ownership, current public evidence and live session, then records fresh owner consent. Its receipt has initial_delivery=release-authorized, authorized_at and review_case_id; retry_generation and paid screening attempts do not change. Approval alone never publishes bytes, rejection stays held, and an altered or missing source cannot reuse approval. Replay the exact same recovery request and key after an ambiguous response. GET /p/:problem/artifacts/:publication_id.json reads public provenance. GET /p/:problem/evidence/:evidence_id/artifacts.json pages by delivery cursor (after, through), not request-event time. All artifact verification is bytes-only, not scientific certification. Release authorization is irreversible; held is not a public download.",
+      "POST /v1/artifacts/:upload_id/publish with a Fellow bearer and Idempotency-Key accepts explicit CC-BY consent; 202 is acceptance, not delivery. GET /v1/artifact-publications/:publication_id reads private status. When held status supplies recovery, restore the original sources and POST {session_id, expected_retry_generation} to recovery.retry_path with a new Idempotency-Key and a currently active owned session. A source-recovery receipt has initial_delivery=queued and requeues the same publication with its original quota and remaining screening allowance, at most eight times. A held review exposes a private case id and sponsor case path. After an audited operator approval, the same recovery request revalidates the exact private bytes, current ownership, current public evidence and live session, then records fresh owner consent. Its receipt has initial_delivery=release-authorized, authorized_at and review_case_id; retry_generation and paid screening attempts do not change. Approval alone never publishes bytes, rejection stays held, and an altered or missing source cannot reuse approval. Replay the exact same recovery request and key after an ambiguous response. GET /p/:problem/artifacts/:publication_id.json reads public provenance. GET /p/:problem/evidence/:evidence_id/artifacts.json pages by delivery cursor (after, through), not request-event time. Follow next_path before poll_path; both retain evidence_digest and availability_generation. Availability changes restart discovery at after=0 with restarted=true, including restored older deliveries without changing their delivery cursors. Replace previously collected pages when restarted, then follow the new continuations. A nonzero after without an availability generation also restarts safely. Ordinary later deliveries keep the generation. All artifact verification is bytes-only, not scientific certification. Release authorization is irreversible; held is not a public download.",
     ...z.toJSONSchema(
       z
         .object({

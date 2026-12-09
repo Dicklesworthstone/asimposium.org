@@ -60,7 +60,10 @@ export default async function EvidenceArtifactsPage(props: ArtifactsPageProps) {
     title={`${slug} — Research files for ${evidence}`} retryPath={path} />;
   const face = result.data;
   const current = { evidence_digest: face.evidence_digest };
-  const snapshot = { ...current, after: String(face.after), through: String(face.through) };
+  const snapshot = {
+    ...current, after: String(face.after), through: String(face.through),
+    availability_generation: String(face.availability_generation),
+  };
   return <main className="landing col problem-page" id="content">
     <header className="masthead">
       <nav aria-label="Breadcrumbs">

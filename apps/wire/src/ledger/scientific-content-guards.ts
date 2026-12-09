@@ -8,6 +8,8 @@ export interface GuardedScientificIdentity {
   /** Exact, digest-verified source bytes captured by admission, never logged. */
   readonly payloadJson?: string;
   readonly problemId?: string;
+  /** Internal witness for an unresolved adverse review retained as history. */
+  readonly allowWithdrawnReview?: true;
   readonly groundingWitnesses?: readonly GroundingWitness[];
 }
 const IDENTITIES_PER_STATEMENT = 16; // Four parameters each, below D1's 100.
@@ -39,6 +41,7 @@ export function prepareScientificContentGuards(
       typeof candidate.payloadDigest !== "string" ||
       !/^[a-f0-9]{64}$/.test(candidate.payloadDigest) ||
       (candidate.payloadJson !== undefined && typeof candidate.payloadJson !== "string") ||
+      (candidate.allowWithdrawnReview !== undefined && candidate.allowWithdrawnReview !== true) ||
       (candidate.problemId !== undefined &&
         (typeof candidate.problemId !== "string" || candidate.problemId.length > 160))
     )
@@ -65,6 +68,10 @@ export function prepareScientificContentGuards(
       eventId: candidate.eventId,
       payloadDigest: candidate.payloadDigest,
       ...(payloadJson !== undefined ? { payloadJson } : {}),
+      ...(candidate.allowWithdrawnReview === true &&
+      (prior === undefined || prior.allowWithdrawnReview === true)
+        ? { allowWithdrawnReview: true as const }
+        : {}),
       ...((prior?.problemId ?? candidate.problemId) !== undefined
         ? { problemId: prior?.problemId ?? candidate.problemId }
         : {}),
@@ -85,8 +92,8 @@ export function prepareScientificContentGuards(
     const chunk = rows.slice(offset, offset + IDENTITIES_PER_STATEMENT);
     statements.push(
       db
-        .prepare(`WITH expected(event_id,digest,body,problem_id) AS (
-      VALUES ${chunk.map(() => "(?,?,?,?)").join(",")}
+        .prepare(`WITH expected(event_id,digest,body,problem_id,retained_review) AS (
+      VALUES ${chunk.map((row) => `(?,?,?,?,${row.allowWithdrawnReview === true ? 1 : 0})`).join(",")}
     ) SELECT CASE WHEN NOT EXISTS (
       SELECT 1 FROM expected w WHERE NOT EXISTS (
         SELECT 1 FROM events e JOIN event_content c ON c.event_id = e.id
@@ -96,7 +103,8 @@ export function prepareScientificContentGuards(
           AND (w.body IS NULL OR c.payload_json = w.body)
           AND (w.problem_id IS NULL OR e.problem_id = w.problem_id)
           AND NOT ${eventContentHiddenSql("e")}
-          AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals retired WHERE retired.source_event_id = e.id)
+          AND ((w.retained_review = 1 AND e.type = 'review.created' AND e.object_kind = 'review')
+            OR NOT EXISTS (SELECT 1 FROM scientific_withdrawals retired WHERE retired.source_event_id = e.id))
       )
     ) THEN 1 ELSE json_extract('[]', '$[SCIENTIFIC_REFERENCE_CHANGED') END`)
         .bind(

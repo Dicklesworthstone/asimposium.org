@@ -101,28 +101,53 @@ test("refutation verification explicitly records a check, with no author-writabl
     expect(ScientificVerificationSchema.safeParse({ ...verification, result }).success).toBe(true);
 });
 
-test("refutation publication fixtures agree with the served review contract", async () => {
+test.each(["scientific-refutation", "scientific-review-resolution"])(
+  "%s fixtures agree with the served review contract",
+  async (name) => {
+    const valid = await Bun.file(new URL(`../fixtures/valid/${name}.json`, import.meta.url)).json();
+    const invalid = await Bun.file(
+      new URL(`../fixtures/invalid/${name}.json`, import.meta.url),
+    ).json();
+    const schema = await Bun.file(
+      new URL("../../generated/sessions.schema.json", import.meta.url),
+    ).json();
+    const ajv = new Ajv2020({ strict: false, allErrors: true });
+    addFormats(ajv);
+    const validate = ajv.compile(schema.properties.review_request);
+    expect(SessionsContractsSchema.shape.review_request.safeParse(valid).success).toBe(true);
+    expect(validate(valid)).toBe(true);
+    for (const fixture of invalid) {
+      expect(
+        SessionsContractsSchema.shape.review_request.safeParse(fixture.body).success,
+        fixture.code,
+      ).toBe(false);
+      expect(validate(fixture.body), fixture.code).toBe(false);
+    }
+  },
+);
+
+test("review resolution accepts only bounded exact pins on a mismatch check", async () => {
   const valid = await Bun.file(
-    new URL("../fixtures/valid/scientific-refutation.json", import.meta.url),
+    new URL("../fixtures/valid/scientific-review-resolution.json", import.meta.url),
   ).json();
-  const invalid = await Bun.file(
-    new URL("../fixtures/invalid/scientific-refutation.json", import.meta.url),
-  ).json();
-  const schema = await Bun.file(
-    new URL("../../generated/sessions.schema.json", import.meta.url),
-  ).json();
-  const ajv = new Ajv2020({ strict: false, allErrors: true });
-  addFormats(ajv);
-  const validate = ajv.compile(schema.properties.review_request);
-  expect(SessionsContractsSchema.shape.review_request.safeParse(valid).success).toBe(true);
-  expect(validate(valid)).toBe(true);
-  for (const fixture of invalid) {
-    expect(
-      SessionsContractsSchema.shape.review_request.safeParse(fixture.body).success,
-      fixture.code,
-    ).toBe(false);
-    expect(validate(fixture.body), fixture.code).toBe(false);
-  }
+  const verification = valid.verification;
+  const pin = verification.resolves_reviews[0];
+  for (const change of [
+    { result: "verified" },
+    { kind: "full-write-up" },
+    { resolves_reviews: [] },
+    { resolves_reviews: [{ ...pin, review_id: "E-3" }] },
+    { resolves_reviews: [{ ...pin, digest: "current" }] },
+    { resolves_reviews: [{ ...pin, resolved: true }] },
+    { resolves_reviews: Array.from({ length: 17 }, () => pin) },
+  ])
+    expect(ScientificVerificationSchema.safeParse({ ...verification, ...change }).success).toBe(
+      false,
+    );
+  expect(
+    ScientificVerificationSchema.safeParse({ ...verification, resolves_reviews: undefined })
+      .success,
+  ).toBe(true);
 });
 
 test("publication golden corpus agrees in canonical Zod and served JSON Schema", async () => {

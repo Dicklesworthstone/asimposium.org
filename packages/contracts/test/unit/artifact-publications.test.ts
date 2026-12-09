@@ -429,16 +429,22 @@ test("bounded evidence pages carry delivery cutoffs and canonical continuation p
     evidence_digest: digest,
     after: 0,
     through: 3,
+    availability_generation: 2,
+    restarted: false,
     artifacts: [manifest],
     next_after: null,
     next_path: null,
-    poll_path: `${path}?after=3&evidence_digest=${digest}`,
+    poll_path: `${path}?after=3&availability_generation=2&evidence_digest=${digest}`,
   };
   assert.deepEqual(EvidenceArtifactsSchema.parse(page), page);
   for (const change of [
     { artifacts: Array(21).fill(manifest) },
     { after: -1 },
     { through: 1.5 },
+    { availability_generation: -1 },
+    { availability_generation: 1.5 },
+    { availability_generation: 3 },
+    { restarted: "true" },
     { poll_path: "https://evil.test" },
     { next_path: `${path}?token=secret` },
     { evidence_event_id: "other-event" },
@@ -446,7 +452,10 @@ test("bounded evidence pages carry delivery cutoffs and canonical continuation p
     { problem_id: "P-OTHER" },
     { through: 2 },
     { after: 3 },
-    { next_after: 2, next_path: `${path}?after=2&through=3&evidence_digest=${digest}` },
+    {
+      next_after: 2,
+      next_path: `${path}?after=2&through=3&availability_generation=2&evidence_digest=${digest}`,
+    },
     { artifacts: [manifest, manifest] },
   ])
     assert.equal(EvidenceArtifactsSchema.safeParse({ ...page, ...change }).success, false);
@@ -459,11 +468,58 @@ test("bounded evidence pages carry delivery cutoffs and canonical continuation p
   assert.equal(evidenceArtifactsMatchesQuery(page, "P-DEMO", "E-1", { after: "1" }), false);
   assert.equal(evidenceArtifactsMatchesQuery(page, "P-DEMO", "E-1", { through: "4" }), false);
   assert.equal(
+    evidenceArtifactsMatchesQuery(page, "P-DEMO", "E-1", { availability_generation: "1" }),
+    false,
+  );
+  assert.equal(
     evidenceArtifactsMatchesQuery(page, "P-DEMO", "E-1", {
       evidence_digest: `sha256:${"c".repeat(64)}`,
     }),
     false,
   );
+});
+test("availability restarts retain exact evidence identity and explicitly replace old delivery windows", () => {
+  const page = JSON.parse(
+    readFileSync(
+      new URL("../fixtures/valid/evidence-artifacts-restored.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(EvidenceArtifactsSchema.parse(page), page);
+  const query = {
+    after: "3",
+    through: "3",
+    availability_generation: "1",
+    evidence_digest: page.evidence_digest,
+  };
+  assert.equal(evidenceArtifactsMatchesQuery(page, "P-DEMO", "E-1", query), true);
+  assert.equal(
+    evidenceArtifactsMatchesQuery(page, "P-DEMO", "E-1", {
+      after: "3",
+      evidence_digest: page.evidence_digest,
+    }),
+    true,
+  );
+  for (const availability_generation of ["2", "3"])
+    assert.equal(
+      evidenceArtifactsMatchesQuery(page, "P-DEMO", "E-1", { ...query, availability_generation }),
+      false,
+    );
+  assert.equal(
+    evidenceArtifactsMatchesQuery(page, "P-DEMO", "E-1", {
+      ...query,
+      evidence_digest: `sha256:${"c".repeat(64)}`,
+    }),
+    false,
+  );
+  assert.equal(evidenceArtifactsMatchesQuery(page, "P-OTHER", "E-1", query), false);
+  const invalid = JSON.parse(
+    readFileSync(
+      new URL("../fixtures/invalid/evidence-artifacts-restored.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.equal(EvidenceArtifactsSchema.safeParse(invalid).success, false);
 });
 test("discovery links bind one evidence publication without asserting available files", () => {
   const input = {
@@ -517,8 +573,13 @@ test("discovery links bind one evidence publication without asserting available 
 });
 test("artifact queries reject alternate cursor spelling, out-of-range numbers and private authority", () => {
   assert.deepEqual(
-    EvidenceArtifactsQuerySchema.parse({ after: "0", through: "5", evidence_digest: digest }),
-    { after: "0", through: "5", evidence_digest: digest },
+    EvidenceArtifactsQuerySchema.parse({
+      after: "0",
+      through: "5",
+      availability_generation: "2",
+      evidence_digest: digest,
+    }),
+    { after: "0", through: "5", availability_generation: "2", evidence_digest: digest },
   );
   for (const query of [
     { after: "-1" },
@@ -528,6 +589,10 @@ test("artifact queries reject alternate cursor spelling, out-of-range numbers an
     { after: "2\n" },
     { after: "9007199254740992" },
     { after: "5", through: "4" },
+    { availability_generation: "01" },
+    { availability_generation: "-1" },
+    { availability_generation: "1.0" },
+    { availability_generation: "9007199254740992" },
     { evidence_digest: hash },
     { evidence_digest: `sha256:${"A".repeat(64)}` },
     { token: "secret" },

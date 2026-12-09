@@ -7,6 +7,7 @@ import {
   VISIBLE_INBOX_NOTICE_SQL,
 } from "../../src/inbox/follow-access.ts";
 import { ledgerNoticeActions } from "../../src/inbox/ledger-notice-actions.ts";
+import { installEmptyDirectiveDisclosureTables } from "../support/directive-disclosure-read.ts";
 
 // Shipped trigger and visibility SQL on SQLite. The mounted HTTP/D1 journey
 // lives in citations-real-bindings.mjs; these tests do not replace that gate.
@@ -18,7 +19,7 @@ function fixture(run: (db: Database) => void) {
       CREATE TABLE problems (id TEXT PRIMARY KEY, status TEXT NOT NULL, public_seq INTEGER NOT NULL);
       CREATE TABLE events (id TEXT PRIMARY KEY, problem_id TEXT, seq INTEGER, type TEXT,
         object_kind TEXT, object_id TEXT, object_version INTEGER, payload_sha256 TEXT,
-        actor_fellow_id TEXT, created_at TEXT);
+        actor_fellow_id TEXT, created_at TEXT, actor_sponsor_id TEXT);
       CREATE TABLE event_content (event_id TEXT, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT);
       CREATE TABLE content_controls (problem_id TEXT,target_ref TEXT,version INTEGER,visibility TEXT);
       CREATE TABLE scientific_withdrawals (event_id TEXT,problem_id TEXT,seq INTEGER,event_sha256 TEXT,
@@ -37,6 +38,7 @@ function fixture(run: (db: Database) => void) {
     ]) {
       db.exec(readFileSync(new URL(`../../../../db/migrations/${name}`, import.meta.url), "utf8"));
     }
+    installEmptyDirectiveDisclosureTables(db);
     run(db);
   } finally {
     db.close();
@@ -59,7 +61,7 @@ function publication(
   });
   const digest = createHash("sha256").update(payload).digest("hex");
   db.query("UPDATE problems SET public_seq = ? WHERE id = ?").run(seq, problem);
-  db.query("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?)").run(
+  db.query("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,NULL)").run(
     id,
     problem,
     seq,

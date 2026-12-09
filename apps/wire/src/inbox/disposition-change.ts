@@ -3,6 +3,7 @@ import { directiveDisclosureCompleteSql } from "../directives/disclosure-store.t
 import { sha256Hex } from "../krater/krater.ts";
 import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { DEPENDENCY_SOURCE_BYTES } from "../ledger/claim-dependency-closure.ts";
+import { prepareDisclosureDeadEndRetries } from "../ledger/dead-end-disclosure-retries.ts";
 import { displayClaimDisposition, reviewStateFromRecordedReviews } from "../ledger/dispositions";
 import {
   readScientificDispositions,
@@ -442,6 +443,14 @@ export async function deliverDispositionChanges(
           log("unchanged", { claim_id: claimId, ...computed });
           continue;
         }
+        const retries = await prepareDisclosureDeadEndRetries(
+          db,
+          job,
+          target,
+          beforeState,
+          afterState,
+          job.dependent_after_seq,
+        );
         // Author of the claim plus every Fellow who reviewed it before this
         // event, excluding the actor, bounded. Already delivered causal notices
         // are a durable continuation cursor, so the recipient limit never drops
@@ -541,7 +550,29 @@ export async function deliverDispositionChanges(
               ),
           ),
         );
-        const progress = hasMore ? [] : [advanceTarget(db, job, target, now, standingChanged)];
+        // Disclosure jobs do not traverse dependent claims. Their existing
+        // source cursor instead drains negative-publication retry candidates;
+        // both that page and the reviewer page must finish before completion.
+        const progress =
+          job.type === "directive.disclosure-recorded"
+            ? [
+                db
+                  .prepare(`UPDATE disposition_change_deliveries
+              SET direct_complete = CASE WHEN ? THEN 1 ELSE direct_complete END,
+                dependent_after_seq = max(dependent_after_seq, ?),
+                standing_changed = max(standing_changed, ?), updated_at = max(updated_at, ?)
+              WHERE event_id = ? AND state = 'pending'`)
+                  .bind(
+                    !hasMore && !retries.hasMore ? 1 : 0,
+                    retries.afterSourceSeq,
+                    standingChanged ? 1 : 0,
+                    now,
+                    job.event_id,
+                  ),
+              ]
+            : hasMore
+              ? []
+              : [advanceTarget(db, job, target, now, standingChanged)];
         // A new private instruction can invalidate coverage without changing
         // the public cursor used by either fold. Never commit a strong-standing
         // notice after that race; leave its job pending for a fresh computation.
@@ -564,10 +595,13 @@ export async function deliverDispositionChanges(
                   ),
               ]
             : [];
-        const batch = [...guards, ...statements, ...progress];
+        const batch = [...guards, ...retries.statements, ...statements, ...progress];
         const written = checkedD1Batch(await db.batch(batch), batch.length);
         const notices = written
-          .slice(guards.length, guards.length + statements.length)
+          .slice(
+            guards.length + retries.statements.length,
+            guards.length + retries.statements.length + statements.length,
+          )
           .reduce((total, row) => total + (row.meta.changes ?? 0), 0);
         if (standingChanged) result.changed++;
         else result.unchanged++;
@@ -580,7 +614,7 @@ export async function deliverDispositionChanges(
           notices,
           ...computed,
         });
-        if (hasMore) {
+        if (hasMore || retries.hasMore) {
           // The page cursor stays before this claim until its recipient page is
           // complete. Already written notices are the replay-safe recipient cursor.
           continuation = true;

@@ -319,6 +319,25 @@ export function retryEventMatches(
         payload.outcome === "closed-by"
       );
     case "claim-reaches":
+      if (row.event_type === "directive.disclosure-recorded") {
+        const target = payload.target;
+        return (
+          trigger.reaches === "strongly-supported" &&
+          row.object_kind === "directive-disclosure" &&
+          row.object_id === row.event_id &&
+          payload.kind === "directive-disclosure" &&
+          payload.revision === row.object_version &&
+          payload.sponsor_id === row.sponsor_id &&
+          (payload.decision === "no-undisclosed" || payload.decision === "disclose") &&
+          target !== null &&
+          typeof target === "object" &&
+          !Array.isArray(target) &&
+          "problem_id" in target &&
+          target.problem_id === row.problem_id &&
+          "claim_id" in target &&
+          target.claim_id === trigger.claim_id
+        );
+      }
       if (row.event_type === "claim.revised")
         return (
           row.object_kind === "claim" &&

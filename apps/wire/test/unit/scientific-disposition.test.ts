@@ -217,6 +217,177 @@ async function refutationMismatch(
   );
 }
 
+async function explicitReviewResolution(
+  evidence: Row,
+  reviews: readonly Row[],
+  sequence = 4,
+): Promise<Row> {
+  const resolution = await refutationMismatch(evidence, sequence);
+  if (!resolution.payload_json) throw new Error("Expected a mismatch publication");
+  return changedPayload(resolution, {
+    verification: {
+      ...JSON.parse(resolution.payload_json).verification,
+      resolves_reviews: reviews.map((review) => ({
+        review_id: review.object_id,
+        digest: `sha256:${review.payload_sha256}`,
+      })),
+    },
+  });
+}
+
+test("explicit independent rebuttal resolves the named review and witness without positive credit", async () => {
+  const [claim, evidence, review] = await refutationCorpus(1);
+  const generic = await refutationMismatch(evidence, 4);
+  expect((await foldScientificRows([claim, evidence, review, generic])).disposition).toBe(
+    "disputed",
+  );
+  const resolution = await explicitReviewResolution(evidence, [review], 5);
+  const corrected = await foldScientificRows([claim, evidence, review, generic, resolution]);
+  expect(corrected).toMatchObject({
+    disposition: "open",
+    stale: false,
+    resolvedReviewIds: [review.object_id],
+    context: {
+      recorded_refutation_attempts: 0,
+      verified_reviews: [],
+      has_certified_artifact: false,
+    },
+    lastTransition: { sequence: 5, from: "disputed", to: "open" },
+  });
+  expect(reviewStateFromRecordedReviews(corrected.reviewFacets)).toBe("unreviewed");
+  const repeated = await explicitReviewResolution(evidence, [review], 6);
+  expect(
+    await foldScientificRows([claim, evidence, review, generic, resolution, repeated]),
+  ).toMatchObject({
+    disposition: "open",
+    context: { recorded_refutation_attempts: 0 },
+    lastTransition: { sequence: 5 },
+  });
+});
+
+test("explicit resolution leaves every unnamed review objection and later objection alive", async () => {
+  const [claim, evidence, review] = await refutationCorpus(1);
+  const other = { ...review, event_id: "EVENT-4", object_id: "R-4", seq: 4 };
+  const resolution = await explicitReviewResolution(evidence, [review], 5);
+  for (const rows of [
+    [claim, evidence, review, other, resolution],
+    [claim, evidence, review, { ...resolution, seq: 4 }, { ...other, seq: 5 }],
+  ]) {
+    const corrected = await foldScientificRows(rows);
+    expect(corrected.disposition).toBe("disputed");
+    expect(reviewStateFromRecordedReviews(corrected.reviewFacets)).toBe("contested");
+  }
+  const all = await explicitReviewResolution(evidence, [review, other], 6);
+  const corrected = await foldScientificRows([claim, evidence, review, other, resolution, all]);
+  expect(corrected.disposition).toBe("open");
+  expect(reviewStateFromRecordedReviews(corrected.reviewFacets)).toBe("unreviewed");
+});
+
+test("explicit resolution can answer a weightless finding without granting verification weight", async () => {
+  const [claim, evidence, original] = await refutationCorpus(1);
+  const review = {
+    ...(await changedPayload(original, { capable_of_failure: null })),
+    weighted_refutation: 0,
+  };
+  const resolution = await explicitReviewResolution(evidence, [review]);
+  const corrected = await foldScientificRows([claim, evidence, review, resolution]);
+  expect(corrected).toMatchObject({
+    disposition: "open",
+    context: { recorded_refutation_attempts: 0, verified_reviews: [] },
+  });
+  expect(reviewStateFromRecordedReviews(corrected.reviewFacets)).toBe("unreviewed");
+});
+
+test("explicit resolution cannot substitute an unrelated, bare or statement-defect review", async () => {
+  const [claim, evidence, original] = await refutationCorpus(1);
+  if (!original.payload_json) throw new Error("Expected an adverse review");
+  const originalVerification = JSON.parse(original.payload_json).verification;
+  const mutations = [
+    { verification: null },
+    { verification: { ...originalVerification, result: "mismatch" } },
+    {
+      verification: {
+        ...originalVerification,
+        evidence: { ...originalVerification.evidence, evidence_id: "E-OTHER" },
+      },
+    },
+    { verification: { ...originalVerification, target_digest: `sha256:${"f".repeat(64)}` } },
+    { rubric: ["statement-defect"] },
+  ];
+  for (const mutation of mutations) {
+    const review = await changedPayload(original, mutation);
+    const resolution = await explicitReviewResolution(evidence, [review]);
+    const corrected = await foldScientificRows([claim, evidence, review, resolution]);
+    expect(["disputed", "malformed"]).toContain(corrected.disposition);
+    expect(reviewStateFromRecordedReviews(corrected.reviewFacets)).toBe("contested");
+    expect(corrected.resolvedReviewIds).toBeUndefined();
+  }
+});
+
+test("explicit resolution requires an independent author and exact available prior review", async () => {
+  const [claim, evidence, review] = await refutationCorpus(1);
+  const resolution = await explicitReviewResolution(evidence, [review]);
+  const wrongDigest = await explicitReviewResolution(evidence, [
+    { ...review, payload_sha256: "f".repeat(64) },
+  ]);
+  for (const candidate of [
+    { ...resolution, fellow_id: review.fellow_id },
+    { ...resolution, sponsor_id: review.sponsor_id },
+    { ...resolution, fellow_id: evidence.fellow_id },
+    { ...resolution, sponsor_id: evidence.sponsor_id },
+    { ...resolution, fellow_id: claim.fellow_id },
+    { ...resolution, sponsor_id: claim.sponsor_id },
+    wrongDigest,
+    await explicitReviewResolution(evidence, [review, review]),
+  ]) {
+    const corrected = await foldScientificRows([claim, evidence, review, candidate]);
+    expect(corrected.disposition).toBe("disputed");
+    expect(reviewStateFromRecordedReviews(corrected.reviewFacets)).toBe("contested");
+  }
+  for (const unavailable of [
+    { ...review, payload_json: null },
+    { ...review, payload_json: `${review.payload_json} ` },
+    { ...review, seq: 5 },
+  ]) {
+    const corrected = await foldScientificRows([claim, evidence, unavailable, resolution]);
+    expect(corrected.disposition).toBe("disputed");
+    expect(corrected.resolvedReviewIds).toBeUndefined();
+  }
+});
+
+test("withdrawn adverse reviews remain answerable while losing the rebuttal restores the contest", async () => {
+  const [claim, evidence, review] = await refutationCorpus(1);
+  const withdrawnReview = await withdrawNoveltyReview(review, 4);
+  const resolution = await explicitReviewResolution(evidence, [review], 5);
+  const history = [claim, evidence, review, withdrawnReview];
+  const corrected = await foldScientificRows([...history, resolution]);
+  expect(corrected.disposition).toBe("open");
+  expect(reviewStateFromRecordedReviews(corrected.reviewFacets)).toBe("unreviewed");
+  for (const rows of [
+    [...history, { ...resolution, payload_json: null }],
+    [...history, resolution, await withdrawNoveltyReview(resolution, 6)],
+    [claim, evidence, { ...review, payload_json: null }, resolution],
+  ]) {
+    const restored = await foldScientificRows(rows);
+    expect(restored.disposition).toBe("disputed");
+    expect(reviewStateFromRecordedReviews(restored.reviewFacets)).toBe("contested");
+    expect(restored.stale).toBe(true);
+  }
+});
+
+test("explicit review resolution cannot reopen settled refutation or clear another version", async () => {
+  const [claim, evidence, review] = await refutationCorpus(72);
+  const resolution = await explicitReviewResolution(evidence, [review]);
+  const terminal = await foldScientificRows([claim, evidence, review, resolution]);
+  expect(terminal.disposition).toBe("refuted");
+  expect(terminal.resolvedReviewIds).toBeUndefined();
+  const early = { ...review, created_at: "2026-09-01T02:00:00.000Z" };
+  const revision = await row(5, "claim.revised", {}, { object_version: 2, target_version: 2 });
+  const fresh = await foldScientificRows([claim, evidence, early, resolution, revision]);
+  expect(fresh).toMatchObject({ disposition: "open", currentVersion: 2 });
+  expect(fresh.resolvedReviewIds).toBeUndefined();
+});
+
 test("independent exact counterevidence mismatch returns a disputed claim to open without certifying it", async () => {
   const [claim, evidence] = await refutationCorpus();
   const mismatch = await refutationMismatch(evidence, 3);

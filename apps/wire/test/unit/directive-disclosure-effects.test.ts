@@ -2,11 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import type { D1Database } from "@cloudflare/workers-types";
 import { recordDirectiveDisclosure } from "../../src/directives/disclosure-store.ts";
 import { deliverDispositionChanges } from "../../src/inbox/disposition-change.ts";
+import { VISIBLE_INBOX_NOTICE_SQL } from "../../src/inbox/follow-access.ts";
 import {
   type KraterAtomicCompanion,
   sha256Hex,
   writeLedgerEvent,
 } from "../../src/krater/krater.ts";
+import { loadDeadEndRetryPage } from "../../src/ledger/dead-end-retry-service.ts";
 import { prepareDeadEndTriggers } from "../../src/ledger/dead-ends.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
 import {
@@ -152,8 +154,11 @@ async function fixture() {
       evidence: [reference],
     },
   });
-  await publish(f, "dead_end", "DE-route", {
-    dead_end_id: "DE-route",
+  await publish(f, "dead_end", "DE-ROUTE", {
+    dead_end_id: "DE-ROUTE",
+    approach: "Use the finite bound.",
+    why_it_fails: "The bound needs independent support.",
+    retry_predicate: "Retry after strong standing.",
     retry_when: { kind: "claim-reaches", claim_id: "C-1", reaches: "strongly-supported" },
   });
   const review = {
@@ -256,7 +261,7 @@ for (const changed of [false, true]) {
         directiveDisclosure: "satisfied",
       });
       expect(f.sql.query("SELECT dead_end_id,event_id FROM dead_end_fired_triggers").all()).toEqual(
-        [{ dead_end_id: "DE-route", event_id: "event-R-second" }],
+        [{ dead_end_id: "DE-ROUTE", event_id: "event-R-second" }],
       );
     }
   });
@@ -300,7 +305,30 @@ test("accepted disclosure queues its exact claim version once and delivers the n
       caused_by_event_id: receipt.event_id,
     },
   ]);
+  expect(f.sql.query("SELECT dead_end_id,event_id FROM dead_end_fired_triggers").all()).toEqual([
+    { dead_end_id: "DE-ROUTE", event_id: receipt.event_id },
+  ]);
+  expect(
+    f.sql
+      .query(`SELECT fellow_id,target_id,caused_by_event_id FROM fellow_inbox_notices
+        WHERE impact_kind = 'retry_trigger_fired' AND ${VISIBLE_INBOX_NOTICE_SQL}`)
+      .all(),
+  ).toEqual([
+    {
+      fellow_id: f.binding.fellowId,
+      target_id: "DE-ROUTE",
+      caused_by_event_id: receipt.event_id,
+    },
+  ]);
+  const retries = await loadDeadEndRetryPage(f.db, DISCLOSURE_PROBLEM, receipt.seq);
+  expect(retries.omitted).toEqual([]);
+  expect(retries.items).toHaveLength(1);
+  expect(retries.items[0]).toMatchObject({
+    dead_end_id: "DE-ROUTE",
+    firing: { event_id: receipt.event_id, seq: receipt.seq },
+  });
   expect(await deliverDispositionChanges(f.db)).toMatchObject({ examined: 0, notices: 0 });
+  expect(f.sql.query("SELECT event_id FROM dead_end_fired_triggers").all()).toHaveLength(1);
 });
 
 test("withdrawal notifies its accepted revision without inventing a historical standing transition", async () => {
@@ -337,6 +365,77 @@ test("withdrawal notifies its accepted revision without inventing a historical s
   expect(notice.detail).not.toContain("moved from");
 });
 
+test("a disclosure alone cannot reactivate a route without the required independent support", async () => {
+  const f = await fixture();
+  f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
+  const { receipt } = await attest(f, "insufficient-science");
+  expect(await deliverDispositionChanges(f.db)).toMatchObject({ examined: 1, failed: 0 });
+  expect(await standing(f)).toMatchObject({ disposition: "corroborated" });
+  expect(f.sql.query("SELECT * FROM dead_end_fired_triggers").all()).toEqual([]);
+  expect((await loadDeadEndRetryPage(f.db, DISCLOSURE_PROBLEM, receipt.seq)).items).toEqual([]);
+});
+
+test("withdrawing the final disclosure removes the live retry without erasing its history", async () => {
+  const f = await fixture();
+  await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+  f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
+  const accepted = await attest(f, "retry-before-withdrawal");
+  expect(await deliverDispositionChanges(f.db)).toMatchObject({ examined: 1, failed: 0 });
+  expect(
+    (await loadDeadEndRetryPage(f.db, DISCLOSURE_PROBLEM, accepted.receipt.seq)).items,
+  ).toHaveLength(1);
+  const withdrawn = await attest(f, "withdraw-retry-coverage", "withdraw");
+  expect(f.sql.query("SELECT event_id FROM dead_end_fired_triggers").all()).toEqual([
+    { event_id: accepted.receipt.event_id },
+  ]);
+  for (const cursor of [accepted.receipt.seq, withdrawn.receipt.seq]) {
+    expect((await loadDeadEndRetryPage(f.db, DISCLOSURE_PROBLEM, cursor)).items).toEqual([]);
+  }
+});
+
+test("a late disclosure resumes every waiting route across bounded delivery pages", async () => {
+  const f = await fixture();
+  for (let n = 1; n <= 20; n++) {
+    const deadEndId = `DE-EXTRA-${n}`;
+    await publish(f, "dead_end", deadEndId, {
+      dead_end_id: deadEndId,
+      approach: `Apply the finite bound to case ${n}.`,
+      why_it_fails: "The bound needs independent support.",
+      retry_predicate: "Retry after strong standing.",
+      retry_when: { kind: "claim-reaches", claim_id: "C-1", reaches: "strongly-supported" },
+    });
+  }
+  await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+  f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
+  const { receipt } = await attest(f, "many-waiting-routes");
+  expect(await deliverDispositionChanges(f.db)).toMatchObject({
+    examined: 1,
+    failed: 0,
+    pending: 1,
+  });
+  expect(await deliverDispositionChanges(f.db)).toMatchObject({
+    examined: 1,
+    failed: 0,
+    pending: 0,
+  });
+  expect(await deliverDispositionChanges(f.db)).toMatchObject({ examined: 0 });
+  expect(
+    f.sql
+      .query("SELECT event_id FROM dead_end_fired_triggers WHERE event_id = ?")
+      .all(receipt.event_id),
+  ).toHaveLength(21);
+  expect(
+    f.sql
+      .query("SELECT id FROM fellow_inbox_notices WHERE impact_kind = 'retry_trigger_fired'")
+      .all(),
+  ).toHaveLength(21);
+  expect(
+    f.sql
+      .query("SELECT id FROM fellow_inbox_notices WHERE notice_type = 'disposition_change'")
+      .all(),
+  ).toHaveLength(1);
+});
+
 test("private steering after the inbox fold rolls back a strong notice and retries truthfully", async () => {
   const f = await fixture();
   await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
@@ -370,6 +469,7 @@ test("private steering after the inbox fold rolls back a strong notice and retri
       .query("SELECT id FROM fellow_inbox_notices WHERE notice_type = 'disposition_change'")
       .all(),
   ).toEqual([]);
+  expect(f.sql.query("SELECT * FROM dead_end_fired_triggers").all()).toEqual([]);
   expect(await deliverDispositionChanges(f.db)).toMatchObject({
     examined: 1,
     failed: 0,
@@ -383,4 +483,42 @@ test("private steering after the inbox fold rolls back a strong notice and retri
   expect(notice.title).toBe("C-1@1 disclosure updated");
   expect(notice.detail).toContain("current computed disposition is corroborated");
   expect(notice.detail).not.toContain("strongly-supported");
+});
+
+test("withholding scientific support at settlement rolls back the retry and its author echo", async () => {
+  const f = await fixture();
+  await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+  f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
+  const { receipt } = await attest(f, "before-science-withdrawal-race");
+  let retryPrepared = false;
+  let raced = false;
+  const db = {
+    prepare(query: string) {
+      if (query.includes("INSERT INTO dead_end_fired_triggers")) retryPrepared = true;
+      return f.db.prepare(query);
+    },
+    async batch(statements: Parameters<D1Database["batch"]>[0]) {
+      if (retryPrepared && !raced) {
+        raced = true;
+        f.sql.exec(
+          "UPDATE event_content SET redacted_at = 'withheld', redaction_reason = 'test source withdrawal' WHERE event_id = 'event-R-second'",
+        );
+      }
+      return f.db.batch(statements);
+    },
+  } as D1Database;
+  expect(await deliverDispositionChanges(db)).toMatchObject({ examined: 1, failed: 1, notices: 0 });
+  expect(raced).toBe(true);
+  expect(
+    f.sql.query("SELECT redacted_at FROM event_content WHERE event_id = 'event-R-second'").get(),
+  ).toEqual({ redacted_at: "withheld" });
+  expect(f.sql.query("SELECT event_id FROM dead_end_fired_triggers").all()).toEqual([]);
+  expect(f.sql.query("SELECT id FROM fellow_inbox_notices").all()).toEqual([]);
+  expect(
+    f.sql
+      .query("SELECT state FROM disposition_change_deliveries WHERE event_id = ?")
+      .get(receipt.event_id),
+  ).toEqual({ state: "pending" });
+  expect(await deliverDispositionChanges(f.db)).toMatchObject({ examined: 1, failed: 0 });
+  expect(f.sql.query("SELECT event_id FROM dead_end_fired_triggers").all()).toEqual([]);
 });

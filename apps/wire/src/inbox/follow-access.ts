@@ -106,6 +106,35 @@ const VISIBLE_RESEARCH_IMPACT_SQL = `(
                 OR (json_extract(CASE WHEN json_valid(impact_content.payload_json)
                     THEN impact_content.payload_json ELSE '{}' END, '$.retry_when.kind') = 'claim-reaches'
                   AND (
+                    (impact_cause.type = 'directive.disclosure-recorded'
+                      AND impact_cause.object_kind = 'directive-disclosure'
+                      AND impact_cause.object_id = impact_cause.id
+                      AND impact_cause.actor_fellow_id IS NULL
+                      AND json_extract(impact_content.payload_json, '$.retry_when.reaches') = 'strongly-supported'
+                      AND EXISTS (
+                        SELECT 1 FROM directive_disclosure_records disclosure
+                        JOIN events declaration_target ON declaration_target.id = disclosure.source_event_id
+                          AND declaration_target.problem_id = disclosure.problem_id
+                          AND declaration_target.object_kind = 'claim'
+                          AND declaration_target.object_id = disclosure.claim_id
+                          AND declaration_target.object_version = disclosure.claim_version
+                          AND declaration_target.type IN ('claim.created','claim.revised')
+                        JOIN event_content declaration_target_content
+                          ON declaration_target_content.event_id = declaration_target.id
+                          AND declaration_target_content.payload_sha256 = declaration_target.payload_sha256
+                          AND declaration_target_content.redacted_at IS NULL
+                        WHERE (disclosure.event_id = impact_cause.id
+                          AND disclosure.problem_id = impact_cause.problem_id
+                          AND disclosure.seq = impact_cause.seq
+                          AND disclosure.revision = impact_cause.object_version
+                          AND disclosure.sponsor_id = impact_cause.actor_sponsor_id)
+                          AND (disclosure.public_payload_sha256 = impact_cause.payload_sha256
+                            AND disclosure.public_payload_json = impact_cause_content.payload_json
+                            AND disclosure.decision IN ('disclose','no-undisclosed')
+                            AND disclosure.claim_id = json_extract(impact_content.payload_json, '$.retry_when.claim_id'))
+                          AND NOT ${eventContentHiddenSql("declaration_target")}
+                      ))
+                    OR
                     (impact_cause.type = 'claim.revised' AND impact_cause.object_kind = 'claim'
                       AND impact_cause.object_id =
                         json_extract(CASE WHEN json_valid(impact_content.payload_json)

@@ -12,6 +12,7 @@ import {
   type NoticeCreateInput,
   notifyProblemFollowersOfStatementRevision,
 } from "../../src/inbox/store.ts";
+import { installEmptyDirectiveDisclosureTables } from "../support/directive-disclosure-read.ts";
 import { statementRevisionEventPayload } from "../support/statements-fixture.ts";
 import { installCitationReuseReadSchema } from "./citation-reuse-schema.ts";
 
@@ -49,7 +50,7 @@ async function fixture(
     CREATE TABLE problems(id TEXT PRIMARY KEY, status TEXT);
     ALTER TABLE problems ADD COLUMN public_seq INTEGER NOT NULL DEFAULT 0;
     CREATE TABLE events(id TEXT,problem_id TEXT,seq INTEGER,type TEXT,object_kind TEXT,
-      object_id TEXT,object_version INTEGER,payload_sha256 TEXT,actor_fellow_id TEXT);
+      object_id TEXT,object_version INTEGER,payload_sha256 TEXT,actor_fellow_id TEXT,actor_sponsor_id TEXT);
     CREATE TABLE event_content(event_id TEXT,payload_sha256 TEXT,payload_json TEXT,redacted_at TEXT);
     CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,version INTEGER,visibility TEXT);
     CREATE TABLE scientific_withdrawals(event_id TEXT,problem_id TEXT,seq INTEGER,event_sha256 TEXT,
@@ -65,6 +66,7 @@ async function fixture(
     ),
   );
   installCitationReuseReadSchema(sql);
+  installEmptyDirectiveDisclosureTables(sql);
   // Notice visibility requires the retained, same-problem publication it names.
   retainRevisionSource(sql, "E-revision");
   let failure = -1;
