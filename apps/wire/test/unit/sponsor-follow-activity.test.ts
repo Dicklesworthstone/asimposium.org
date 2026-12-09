@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   REVIEW_QUEUE_BOUNDARY,
   REVIEW_QUEUE_SCHEMA_ID,
@@ -7,7 +8,10 @@ import {
 } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
 import { readSponsorFollowActivity } from "../../src/inbox/sponsor-follow-activity.ts";
-import { readPublicEventTail } from "../../src/ledger/event-tail-read.ts";
+import {
+  RECENT_RESEARCH_ACTIVITY_SELECT,
+  readRecentPublicResearchActivity,
+} from "../../src/ledger/event-tail-read.ts";
 
 function fixture(count = 0) {
   const sql = new Database(":memory:");
@@ -22,6 +26,12 @@ function fixture(count = 0) {
     CREATE TABLE workshop_objects (body TEXT);
     INSERT INTO problems VALUES ('P-DEMO', 0, 'active', 0);
     INSERT INTO workshop_objects VALUES ('PRIVATE-WORKSHOP-CANARY');`);
+  sql.exec(
+    readFileSync(
+      new URL("../../../../db/migrations/0178_sponsor_follow_activity.sql", import.meta.url),
+      "utf8",
+    ),
+  );
   const queries: string[] = [];
   const db = {
     prepare(query: string) {
@@ -82,6 +92,109 @@ function queue(cursor: number, count = 0) {
 }
 
 describe("follow activity reuses public sources without private work products", () => {
+  test("process-only traffic cannot crowd the last scientific publication out of a follow", async () => {
+    const f = fixture(121);
+    try {
+      f.sql.exec("UPDATE events SET object_kind='session',type='session.heartbeat' WHERE seq>1");
+      const result = await readSponsorFollowActivity(
+        f.db,
+        { problem_id: "P-DEMO", followed_at: 1000, cursor: 121 },
+        { recent: readRecentPublicResearchActivity, reviews: async () => queue(121) },
+      );
+      expect(result.events.map((entry) => entry.seq)).toEqual([1]);
+      expect(result.events[0]?.event?.object_url).toBe("/p/P-DEMO/claims/C-1@1.json?through=121");
+      expect(result.omitted).not.toContain("older_events_outside_recent_window");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("the bounded candidate read uses the research index before decoding public envelopes", async () => {
+    const f = fixture(121);
+    try {
+      f.sql.exec("UPDATE events SET object_kind='session',type='session.heartbeat' WHERE seq>1");
+      const plan = f.sql
+        .query("EXPLAIN QUERY PLAN " + RECENT_RESEARCH_ACTIVITY_SELECT)
+        .all(121, "P-DEMO", 41) as { detail: string }[];
+      expect(plan.some((step) => step.detail.includes("events_research_activity_order"))).toBe(
+        true,
+      );
+      const source = await readRecentPublicResearchActivity(f.db, "P-DEMO", 121, 40);
+      expect(source?.events.map((entry) => entry.seq)).toEqual([1]);
+      expect(source?.hasMore).toBe(false);
+      expect(source?.incomplete).toBe(false);
+      // The only temporary sort permitted is the outer, bounded envelope set.
+      const selectedSort = plan.findIndex((step) => step.detail === "MATERIALIZE selected");
+      const outerScan = plan.findIndex((step) => step.detail.includes("SCAN selected"));
+      expect(
+        plan
+          .slice(selectedSort, outerScan)
+          .some((step) => step.detail.includes("USE TEMP B-TREE FOR ORDER BY")),
+      ).toBe(false);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("exact hidden sources stay omitted behind process traffic and historical cuts stay pinned", async () => {
+    const f = fixture(100);
+    try {
+      f.sql.exec(`UPDATE events SET object_kind='session',type='session.heartbeat' WHERE seq BETWEEN 4 AND 99;
+        INSERT INTO content_controls VALUES('P-DEMO','C-3@1','hidden',1);`);
+      const result = await readSponsorFollowActivity(
+        f.db,
+        { problem_id: "P-DEMO", followed_at: 1000, cursor: 99 },
+        { recent: readRecentPublicResearchActivity, reviews: async () => queue(99) },
+      );
+      expect(result.events.map((entry) => entry.seq)).toEqual([2, 1]);
+      expect(result.events.every((entry) => entry.event?.object_url?.endsWith("through=99"))).toBe(
+        true,
+      );
+      expect(result.omitted).toContain("event_content_unavailable");
+      expect(JSON.stringify(result)).not.toContain("C-100");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("withdrawals and resolved obligations remain visible research updates", async () => {
+    const f = fixture(45);
+    try {
+      f.sql.exec(`UPDATE events SET type='object.retracted',object_kind='retraction',object_id='R-1' WHERE seq=2;
+        UPDATE events SET type='gap.closed-by',object_kind='gap',object_id='G-1' WHERE seq=3;
+        UPDATE events SET type='session.heartbeat',object_kind='session' WHERE seq>3;`);
+      const result = await readSponsorFollowActivity(
+        f.db,
+        { problem_id: "P-DEMO", followed_at: 1000, cursor: 45 },
+        { recent: readRecentPublicResearchActivity, reviews: async () => queue(45) },
+      );
+      expect(result.events.map((entry) => entry.event?.type)).toEqual([
+        "gap.closed-by",
+        "object.retracted",
+        "claim.created",
+      ]);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("syntheses and post-publication statement rounds do not replace research in the preview", async () => {
+    const f = fixture(5);
+    try {
+      f.sql.exec(`UPDATE events SET object_kind='synthesis',type='synthesis.created' WHERE seq=5;
+        UPDATE events SET object_kind='problem',type='problem.statement-revised' WHERE seq=4;
+        UPDATE events SET object_kind='question',type='question.leased' WHERE seq=3;`);
+      const result = await readSponsorFollowActivity(
+        f.db,
+        { problem_id: "P-DEMO", followed_at: 1000, cursor: 5 },
+        { recent: readRecentPublicResearchActivity, reviews: async () => queue(5) },
+      );
+      expect(result.events.map((entry) => entry.seq)).toEqual([2, 1]);
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("statement-drifted claims cannot become sponsor review handoffs or consume the preview bound", async () => {
     const f = fixture(4);
     try {
@@ -94,7 +207,7 @@ describe("follow activity reuses public sources without private work products", 
           followed_at: 1000,
           cursor: 4,
         },
-        { tail: readPublicEventTail, reviews: async () => page },
+        { recent: readRecentPublicResearchActivity, reviews: async () => page },
       );
       expect(result.reviews.map((claim) => claim.claim_id)).toEqual(["C-3", "C-4"]);
       expect(result.omitted).toEqual(["reviews_statement_drift"]);
@@ -115,7 +228,7 @@ describe("follow activity reuses public sources without private work products", 
           cursor: 50,
         },
         {
-          tail: readPublicEventTail,
+          recent: readRecentPublicResearchActivity,
           reviews: async (_db, query, snapshot) => {
             seen.push([query, snapshot]);
             return queue(50, 3);
@@ -157,7 +270,7 @@ describe("follow activity reuses public sources without private work products", 
           followed_at: 1000,
           cursor: 5,
         },
-        { tail: readPublicEventTail, reviews: async () => queue(5) },
+        { recent: readRecentPublicResearchActivity, reviews: async () => queue(5) },
       );
       expect(result.events.map((item) => item.seq)).toEqual([2, 1]);
       expect(result.omitted).toContain("event_content_unavailable");
@@ -176,7 +289,7 @@ describe("follow activity reuses public sources without private work products", 
         cursor: null,
       },
       {
-        tail: async () => {
+        recent: async () => {
           calls.push("tail");
           return null;
         },
@@ -204,7 +317,7 @@ describe("follow activity reuses public sources without private work products", 
           cursor: 2,
         },
         {
-          tail: readPublicEventTail,
+          recent: readRecentPublicResearchActivity,
           reviews: async () => {
             throw new Error("unavailable");
           },
@@ -230,7 +343,7 @@ describe("follow activity reuses public sources without private work products", 
             cursor: 2,
           },
           {
-            tail: readPublicEventTail,
+            recent: readRecentPublicResearchActivity,
             reviews: async () => ({ ...queue(2), problem: "P-OTHER" }),
           },
         ),
@@ -252,7 +365,7 @@ describe("follow activity reuses public sources without private work products", 
           cursor: 2,
         },
         {
-          tail: readPublicEventTail,
+          recent: readRecentPublicResearchActivity,
           reviews: async () => {
             throw new Error("hidden");
           },

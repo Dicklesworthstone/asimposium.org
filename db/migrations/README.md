@@ -1,7 +1,12 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0177_artifact_publication_inventory.sql`.
+schema through `0178_sponsor_follow_activity.sql`.
+
+Migration `0178_sponsor_follow_activity.sql` gives sponsor follow previews an
+ordered index of scientific publications and corrections. It keeps their
+bounded selection independent of intervening coordination and synthesis events;
+it does not change the contiguous public event stream or research ranking.
 
 Migration `0177_artifact_publication_inventory.sql` indexes accepted artifact
 publications by their original owner and deployment, with a separate upload

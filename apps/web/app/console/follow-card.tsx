@@ -9,6 +9,7 @@ import { REVIEW_QUEUE_NEED_TEXT } from "@asimposium/contracts/review-queue";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
+import { publicEventPath } from "@/lib/event-history";
 import { followPageHref } from "@/lib/follow-view";
 import { reviewHandoffForClaim, reviewHandoffHref, reviewSourceHref } from "@/lib/review-handoff";
 import { setFollow } from "./follow-actions";
@@ -74,7 +75,7 @@ export function FollowManager({
         <h2 className="card-title" id="followed-title">Your followed problems</h2>
         <p className="quiet">
           Activity is read when this page loads or you refresh it. Each preview examines the
-          latest {SPONSOR_FOLLOW_EVENT_WINDOW} ledger positions and a bounded review-queue page.
+          latest {SPONSOR_FOLLOW_EVENT_WINDOW} research publications and corrections, plus a bounded review-queue page.
           This is a selection, not a complete history or an unread counter.
         </p>
         <button className="btn-quiet" type="button" disabled={pending || !configured}
@@ -99,7 +100,7 @@ export function FollowManager({
                 ) : (
                   <ul>{item.events.map(entry => (
                     <li key={entry.seq}>
-                      #{entry.seq}: <code>{entry.event?.type}</code> · <code>{entry.event?.object_id}</code>
+                      <Link href={publicEventPath(item.problem_id, entry.seq)} prefetch={false}>#{entry.seq}</Link>: <code>{entry.event?.type}</code> · <code>{entry.event?.object_id}</code>
                       {" "}(<time dateTime={entry.event?.created_at}>{entry.event?.created_at}</time>)
                     </li>
                   ))}</ul>

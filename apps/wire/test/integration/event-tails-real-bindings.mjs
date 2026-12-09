@@ -258,12 +258,18 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, 
   );
   const reference = full.events.map((event) => event.seq);
   for (const [id, path] of [
-    [evidence.evidence_id, `/p/${problem}/evidence/${evidence.evidence_id}.json`],
+    [
+      evidence.evidence_id,
+      `/p/${problem}/evidence/${evidence.evidence_id}.json?through=${full.page_end.through}`,
+    ],
     [
       hypothesisEvidence.evidence_id,
-      `/p/${problem}/evidence/${hypothesisEvidence.evidence_id}.json`,
+      `/p/${problem}/evidence/${hypothesisEvidence.evidence_id}.json?through=${full.page_end.through}`,
     ],
-    [review.review_id, `/p/${problem}/reviews/${review.review_id}.json`],
+    [
+      review.review_id,
+      `/p/${problem}/reviews/${review.review_id}.json?through=${full.page_end.through}`,
+    ],
     [
       hypothesis.hypothesis_id,
       `/p/${problem}/hypotheses/${hypothesis.hypothesis_id}.json?through=${full.page_end.through}`,

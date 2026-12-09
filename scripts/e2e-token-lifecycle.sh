@@ -220,6 +220,7 @@ readonly -a EXPECTED_MIGRATIONS=(
   "0175_exact_dependency_visibility_admission.sql"
   "0176_withdrawn_claim_norm_reservations.sql"
   "0177_artifact_publication_inventory.sql"
+  "0178_sponsor_follow_activity.sql"
 )
 
 if [[ -z "${TMPDIR:-}" || "${TMPDIR}" == "/tmp" ]]; then

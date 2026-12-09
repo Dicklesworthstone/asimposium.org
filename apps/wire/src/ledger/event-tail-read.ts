@@ -163,13 +163,14 @@ const CAUSAL_STATE_SQL = `CASE
  * every public tail, feed and wait (Fable §9.1 L2): no envelope leaks. */
 export const PROBLEM_NOT_HIDDEN_SQL = `NOT ${hiddenByContentControlSql("problems.id", "'problem'")}`;
 
-export const EVENT_TAIL_SELECT = `
+const EVENT_TAIL_CUT = `
 WITH cut AS (
   SELECT id, public_seq, unlisted, COALESCE(?, public_seq) AS through
   FROM problems WHERE id = ? AND status != 'private-draft'
     AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}
-)
-SELECT p.id AS problem_id, p.public_seq, p.through, p.unlisted, e.seq,
+)`;
+
+const EVENT_ENVELOPE_COLUMNS = `SELECT p.id AS problem_id, p.public_seq, p.through, p.unlisted, e.seq,
   CASE WHEN length(CAST(e.id AS BLOB)) <= 128 THEN e.id END AS id,
   CASE WHEN length(CAST(e.type AS BLOB)) <= 96 THEN e.type END AS type,
   CASE WHEN length(CAST(e.object_kind AS BLOB)) <= 32 THEN e.object_kind END AS object_kind,
@@ -186,11 +187,63 @@ SELECT p.id AS problem_id, p.public_seq, p.through, p.unlisted, e.seq,
   CASE WHEN ${availableContentSql("e", "c")} THEN 1 ELSE 0 END AS content_available,
   ${CAUSAL_STATE_SQL} AS causal_state,
   CASE WHEN (${CAUSAL_STATE_SQL}) = 'recorded'
-    THEN json_extract(c.payload_json, '$.caused_by') END AS causal_json
+    THEN json_extract(c.payload_json, '$.caused_by') END AS causal_json`;
+
+export const EVENT_TAIL_SELECT = `${EVENT_TAIL_CUT}
+${EVENT_ENVELOPE_COLUMNS}
 FROM cut p LEFT JOIN events e
   ON e.problem_id = p.id AND e.seq > ? AND e.seq <= p.through AND e.seq <= p.public_seq
 LEFT JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
 ORDER BY e.seq ASC LIMIT ?`;
+
+// A research preview is not the contiguous event stream or a ranking signal.
+// Select scientific publications and corrections before applying its budget;
+// coordination, syntheses and repeated statement rounds cannot displace them.
+// Keep this census aligned with the partial index in migration 0178.
+export const PUBLIC_RESEARCH_ACTIVITY_TYPES = [
+  "claim.created",
+  "claim.revised",
+  "claim.reanchored",
+  "hypothesis.created",
+  "hypothesis.killed",
+  "hypothesis.deferred",
+  "hypothesis.resumed",
+  "hypothesis.narrowed",
+  "hypothesis.superseded",
+  "evidence.created",
+  "review.created",
+  "citation.recorded",
+  "citation.corrected",
+  "dead_end.recorded",
+  "question.asked",
+  "question.answered",
+  "question.withdrawn",
+  "conflict.normalized",
+  "conflict.resolved",
+  "object.retracted",
+  "gap.filed",
+  "gap.closed-by",
+  "gap.withdrawn",
+  "relation.asserted",
+  "relation.disputed",
+  "problem.admitted",
+  "problem.published",
+  "problem.resolved",
+  "problem.retired",
+] as const;
+
+export const RECENT_RESEARCH_ACTIVITY_SELECT = `${EVENT_TAIL_CUT},
+selected AS MATERIALIZED (
+  SELECT e.seq FROM events e JOIN cut p ON e.problem_id = p.id
+  WHERE e.seq <= p.through AND e.seq <= p.public_seq
+    AND e.type IN (${PUBLIC_RESEARCH_ACTIVITY_TYPES.map((type) => `'${type}'`).join(", ")})
+  ORDER BY e.seq DESC LIMIT ?
+)
+${EVENT_ENVELOPE_COLUMNS}
+FROM cut p LEFT JOIN selected ON 1 = 1
+LEFT JOIN events e ON e.problem_id = p.id AND e.seq = selected.seq
+LEFT JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
+ORDER BY e.seq DESC`;
 
 function safeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -434,5 +487,79 @@ export async function readPublicEventTail(
       },
       omitted: EVENT_TAIL_OMISSIONS,
     },
+  };
+}
+
+/** Bounded newest-first research metadata using the same public envelope,
+ * source controls and captured cut as the full event stream. There is no
+ * contiguous cursor here: callers retain the ordinary tail for full history. */
+export async function readRecentPublicResearchActivity(
+  db: EventTailDatabase,
+  problemId: string,
+  through: number,
+  limit: number,
+): Promise<{
+  problemId: string;
+  through: number;
+  events: PublicEventEnvelope[];
+  hasMore: boolean;
+  incomplete: boolean;
+} | null> {
+  if (
+    !EVENT_TAIL_PROBLEM_PATTERN.test(problemId) ||
+    !safeInteger(through) ||
+    !safeInteger(limit) ||
+    limit < 1 ||
+    limit > EVENT_TAIL_MAX_EVENTS
+  )
+    throw new EventTailReadError("CURSOR_INVALID");
+  const rows = eventTailRows(
+    await db
+      .prepare(RECENT_RESEARCH_ACTIVITY_SELECT)
+      .bind(through, problemId, limit + 1)
+      .all<TailRow>(),
+  );
+  const first = rows[0];
+  if (first === undefined) return null;
+  if (
+    first.problem_id !== problemId ||
+    first.through !== through ||
+    !safeInteger(first.public_seq) ||
+    through > first.public_seq ||
+    (first.unlisted !== 0 && first.unlisted !== 1)
+  )
+    throw new EventTailReadError("EVENT_TAIL_UNAVAILABLE");
+  const selected = rows.filter((row) => row.seq !== null);
+  let previous = through + 1;
+  if (selected.length > limit + 1) throw new EventTailReadError("EVENT_TAIL_UNAVAILABLE");
+  for (const row of selected) {
+    if (
+      row.problem_id !== problemId ||
+      row.through !== through ||
+      row.public_seq !== first.public_seq ||
+      row.unlisted !== first.unlisted ||
+      !safeInteger(row.seq) ||
+      row.seq < 1 ||
+      row.seq > through ||
+      row.seq >= previous
+    )
+      throw new EventTailReadError("EVENT_TAIL_UNAVAILABLE");
+    previous = row.seq;
+  }
+  const events: PublicEventEnvelope[] = [];
+  let bytes = 0;
+  for (const row of selected.slice(0, limit)) {
+    const event = publicEnvelope(row, through);
+    const size = new TextEncoder().encode(JSON.stringify(event)).byteLength;
+    if (bytes + size > EVENT_TAIL_MAX_BYTES - 16 * 1024) break;
+    events.push(event);
+    bytes += size;
+  }
+  return {
+    problemId,
+    through,
+    events,
+    hasMore: selected.length > limit,
+    incomplete: events.length < Math.min(limit, selected.length),
   };
 }

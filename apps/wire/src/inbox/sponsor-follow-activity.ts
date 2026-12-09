@@ -5,15 +5,15 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { loadReviewQueue } from "../discovery/review-queue-service.ts";
-import { readPublicEventTail } from "../ledger/event-tail-read.ts";
+import { readRecentPublicResearchActivity } from "../ledger/event-tail-read.ts";
 import type { SponsorFollowRow } from "./sponsor-follows.ts";
 
 export interface SponsorFollowActivityReaders {
-  tail: typeof readPublicEventTail;
+  recent: typeof readRecentPublicResearchActivity;
   reviews: typeof loadReviewQueue;
 }
 const readers: SponsorFollowActivityReaders = {
-  tail: readPublicEventTail,
+  recent: readRecentPublicResearchActivity,
   reviews: loadReviewQueue,
 };
 
@@ -38,7 +38,6 @@ export async function readSponsorFollowActivity(
 ): Promise<SponsorFollowItem> {
   if (row.cursor === null) return unavailableSponsorFollow(row);
   const cursor = row.cursor;
-  const since = Math.max(0, cursor - SPONSOR_FOLLOW_EVENT_WINDOW);
   const item: SponsorFollowItem = {
     problem_id: row.problem_id,
     followed_at: row.followed_at,
@@ -47,8 +46,8 @@ export async function readSponsorFollowActivity(
     reviews: [],
     omitted: [],
   };
-  const [tail, queue] = await Promise.allSettled([
-    source.tail(db, row.problem_id, { since, through: cursor, limit: SPONSOR_FOLLOW_EVENT_WINDOW }),
+  const [recent, queue] = await Promise.allSettled([
+    source.recent(db, row.problem_id, cursor, SPONSOR_FOLLOW_EVENT_WINDOW),
     source.reviews(
       db,
       { problem: row.problem_id },
@@ -59,24 +58,17 @@ export async function readSponsorFollowActivity(
       },
     ),
   ]);
-  if (tail.status === "fulfilled" && tail.value !== null) {
-    const page = tail.value.page;
-    if (
-      page.page_end.problem_id !== row.problem_id ||
-      page.page_end.through !== cursor ||
-      page.page_end.since !== since
-    )
+  if (recent.status === "fulfilled" && recent.value !== null) {
+    const page = recent.value;
+    if (page.problemId !== row.problem_id || page.through !== cursor)
       throw new Error("SPONSOR_FOLLOW_ACTIVITY_SCOPE");
     const material = page.events.filter(
-      (entry) =>
-        entry.event !== null &&
-        entry.body_omitted === "separate_object_face" &&
-        entry.event.type !== "question.leased",
+      (entry) => entry.event !== null && entry.body_omitted === "separate_object_face",
     );
-    item.events = SponsorFollowItemSchema.shape.events.parse(material.slice(-5).reverse());
-    if (since > 0) item.omitted.push("older_events_outside_recent_window");
+    item.events = SponsorFollowItemSchema.shape.events.parse(material.slice(0, 5));
+    if (page.hasMore) item.omitted.push("older_events_outside_recent_window");
     if (material.length > 5) item.omitted.push("material_event_limit");
-    if (page.page_end.has_more) item.omitted.push("recent_event_page_incomplete");
+    if (page.incomplete) item.omitted.push("recent_event_page_incomplete");
     if (page.events.some((entry) => entry.body_omitted === "content_unavailable"))
       item.omitted.push("event_content_unavailable");
   } else item.omitted.push("material_activity_unavailable");

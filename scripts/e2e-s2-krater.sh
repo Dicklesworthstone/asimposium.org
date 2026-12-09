@@ -425,6 +425,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0175_exact_dependency_visibility_admission.sql
   db/migrations/0176_withdrawn_claim_norm_reservations.sql
   db/migrations/0177_artifact_publication_inventory.sql
+  db/migrations/0178_sponsor_follow_activity.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -462,6 +463,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/problem-boundaries.ts
   packages/contracts/src/schema.ts
   packages/contracts/src/screening.ts
+  packages/contracts/src/screening-schema.ts
   packages/contracts/src/scientific-provenance.ts
   packages/contracts/src/sessions.ts
   packages/contracts/src/review-feedback.ts
@@ -794,6 +796,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/generated/problem.schema.json
   packages/contracts/generated/error-dictionary.schema.json
   packages/contracts/generated/screening.schema.json
+  packages/contracts/generated/screening.examples.json
   packages/contracts/generated/sessions.schema.json
   packages/contracts/generated/internal-health.schema.json
   packages/contracts/generated/rubrics.schema.json
@@ -1182,6 +1185,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0175_exact_dependency_visibility_admission.sql
   0176_withdrawn_claim_norm_reservations.sql
   0177_artifact_publication_inventory.sql
+  0178_sponsor_follow_activity.sql
 )
 
 
