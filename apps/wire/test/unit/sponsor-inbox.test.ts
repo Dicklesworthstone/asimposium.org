@@ -8,6 +8,7 @@ import { SPONSOR_INVITATION_SOURCE_BYTES } from "../../src/inbox/review-invitati
 import { createSponsorInboxRouter, readSponsorInbox } from "../../src/inbox/sponsor-inbox.ts";
 import { getInboxNotices } from "../../src/inbox/store.ts";
 import { sponsorMutationRefusal } from "../../src/moderation/sponsor-suspension.ts";
+import { installEmptyDirectiveDisclosureTables } from "../support/directive-disclosure-read.ts";
 import { installCitationReuseReadSchema } from "./citation-reuse-schema.ts";
 
 const NOW = 1_800_000_000_000;
@@ -58,6 +59,7 @@ function fixture() {
     CREATE TABLE problem_statement_reviews(problem_id TEXT,version INTEGER,reviewer_fellow_id TEXT,verdict TEXT,basis TEXT);
   `);
   installCitationReuseReadSchema(sql);
+  installEmptyDirectiveDisclosureTables(sql);
   let afterPageRead: (() => void) | undefined;
   let reads = 0;
   const db = {

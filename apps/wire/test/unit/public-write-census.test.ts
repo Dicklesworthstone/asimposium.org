@@ -157,6 +157,7 @@ const CLOSE_DRAFT_PAYLOAD_TEXT = [
   "payload.verification.compilation.toolchain",
   "payload.verification.coverage[]",
   "payload.verification.evidence.evidence_id",
+  "payload.verification.resolves_reviews[].review_id",
   "payload.verification.statement_comparison.declaration",
   "payload.verification.statement_comparison.explanation",
   "payload.verification.statement_comparison.statement",
@@ -853,5 +854,182 @@ describe("P7 public-write census (kqz5)", () => {
     expect(withPlant.filter((route) => CENSUS[route] === undefined)).toEqual([
       "POST /v1/sessions/:id/new-public-thing",
     ]);
+  });
+
+  // 0qrf / Rule A7: every paid public-candidate screening call site across
+  // apps/wire/src/ must remain registered with its pre-provider atomic quota
+  // reservation, and the reservation must precede the screening invocation.
+  const SCREEN_CANDIDATE_GATES: Readonly<
+    Record<
+      string,
+      readonly {
+        readonly executor: string;
+        readonly reserveToken: string;
+        readonly screenToken: string;
+      }[]
+    >
+  > = {
+    "src/commentary/service.ts": [
+      {
+        executor: "src/commentary/service.ts",
+        reserveToken: "this.reserveAttempt(",
+        screenToken: "screenPublicCandidate(",
+      },
+    ],
+    "src/directives/protocol-conflicts.ts": [
+      {
+        executor: "src/directives/protocol-conflicts.ts",
+        reserveToken: "options.reserve(",
+        screenToken: "screenPublicCandidate(",
+      },
+      {
+        executor: "src/directives/protocol-conflict-router.ts",
+        reserveToken: "checkAndReserveQuota(",
+        screenToken: "screenPromotionWithWorkersAI(",
+      },
+    ],
+    "src/ledger/scientific-withdrawals.ts": [
+      {
+        executor: "src/ledger/scientific-withdrawals.ts",
+        reserveToken: "options.reserve(",
+        screenToken: "screenPublicCandidate(",
+      },
+      {
+        executor: "src/sessions/scientific-withdrawal-router.ts",
+        reserveToken: "checkAndReserveQuota(",
+        screenToken: "screenPromotionWithWorkersAI(",
+      },
+    ],
+    "src/problems/nkz2-router.ts": [
+      {
+        executor: "src/problems/synthesis-drafts.ts",
+        reserveToken: "checkAndReserveQuota(",
+        screenToken: "screening.screen(",
+      },
+    ],
+    "src/problems/router.ts": [
+      {
+        executor: "src/directives/disclosure-store.ts",
+        reserveToken: "checkAndReserveQuota(",
+        screenToken: "options.screen(",
+      },
+      {
+        executor: "src/problems/lifecycle-ledger.ts",
+        reserveToken: "checkAndReserveQuota(",
+        screenToken: "screening.screen(",
+      },
+    ],
+    "src/sessions/router-core.ts": [
+      {
+        executor: "src/sessions/router-core.ts",
+        reserveToken: "reservePublicWriteCapacity(",
+        screenToken: "await screenPublicIngress(",
+      },
+    ],
+    "src/krater/artifact-publication-runtime.ts": [
+      {
+        executor: "src/krater/artifact-publication-runtime.ts",
+        reserveToken: "checkAndReserveQuota(",
+        screenToken: "new WorkersAIScreeningProvider(",
+      },
+    ],
+  };
+
+  function screenQuotaProblems(files: ReadonlyMap<string, string>): string[] {
+    const problems: string[] = [];
+    for (const [rel, text] of files) {
+      if (rel !== "src/screening/public-candidate.ts" && /\bscreenPublicCandidate\(/.test(text)) {
+        if (SCREEN_CANDIDATE_GATES[rel] === undefined)
+          problems.push(`${rel}: unclassified screenPublicCandidate call site`);
+      }
+      if (
+        !rel.startsWith("src/screening/") &&
+        /\bnew WorkersAIScreeningProvider\(/.test(text) &&
+        SCREEN_CANDIDATE_GATES[rel] === undefined
+      ) {
+        problems.push(`${rel}: unclassified WorkersAIScreeningProvider call site`);
+      }
+      if (
+        rel !== "src/screening/workers-ai.ts" &&
+        /\bscreenPromotionWithWorkersAI\(/.test(text) &&
+        ![
+          "src/commentary/service.ts",
+          "src/directives/protocol-conflict-router.ts",
+          "src/problems/nkz2-router.ts",
+          "src/problems/router.ts",
+          "src/sessions/router-core.ts",
+          "src/sessions/scientific-withdrawal-router.ts",
+        ].includes(rel)
+      ) {
+        problems.push(`${rel}: unclassified screenPromotionWithWorkersAI call site`);
+      }
+    }
+    for (const [owner, checks] of Object.entries(SCREEN_CANDIDATE_GATES)) {
+      if (!files.has(owner)) problems.push(`${owner}: stale SCREEN_CANDIDATE_GATES entry`);
+      for (const check of checks) {
+        const text = files.get(check.executor);
+        if (text === undefined) {
+          problems.push(`${owner}: missing executor ${check.executor}`);
+          continue;
+        }
+        const reserveAt = text.indexOf(check.reserveToken);
+        const screenAt = text.indexOf(check.screenToken);
+        if (reserveAt === -1)
+          problems.push(`${check.executor}: missing quota token ${check.reserveToken}`);
+        else if (screenAt === -1)
+          problems.push(`${check.executor}: missing screen token ${check.screenToken}`);
+        else if (reserveAt >= screenAt)
+          problems.push(`${check.executor}: ${check.screenToken} precedes ${check.reserveToken}`);
+      }
+    }
+    const routerCore = files.get("src/sessions/router-core.ts") ?? "";
+    const ingressCalls = [...routerCore.matchAll(/await screenPublicIngress\(/g)];
+    for (const match of ingressCalls) {
+      const start = Math.max(0, (match.index ?? 0) - 4500);
+      const preceding = routerCore.slice(start, match.index ?? 0);
+      if (
+        !preceding.includes("reservePublicWriteCapacity(") &&
+        !preceding.includes("checkAndReserveQuotaBatch(")
+      ) {
+        problems.push(
+          `src/sessions/router-core.ts@${match.index}: await screenPublicIngress lacks preceding quota reservation`,
+        );
+      }
+    }
+    if (ingressCalls.length === 0)
+      problems.push("src/sessions/router-core.ts: no await screenPublicIngress calls found");
+    return problems;
+  }
+
+  test("every public screening entry point reserves quota before calling the screener (0qrf)", () => {
+    const fileMap = new Map(
+      sourceFiles(SRC).map((full) => [
+        full.slice(WIRE.length + 1).replaceAll("\\", "/"),
+        readFileSync(full, "utf8"),
+      ]),
+    );
+    expect(screenQuotaProblems(fileMap)).toEqual([]);
+  });
+
+  test("PLANTED: an unregistered or un-metered screenPublicCandidate call fails the quota census (0qrf)", () => {
+    const fileMap = new Map(
+      sourceFiles(SRC).map((full) => [
+        full.slice(WIRE.length + 1).replaceAll("\\", "/"),
+        readFileSync(full, "utf8"),
+      ]),
+    );
+    const withUnregistered = new Map(fileMap);
+    withUnregistered.set("src/example/bypass.ts", "await screenPublicCandidate(s, env, input);");
+    expect(screenQuotaProblems(withUnregistered)).toContain(
+      "src/example/bypass.ts: unclassified screenPublicCandidate call site",
+    );
+    const withInverted = new Map(fileMap);
+    withInverted.set(
+      "src/commentary/service.ts",
+      "await screenPublicCandidate(s, env, input); await this.reserveAttempt(x);",
+    );
+    expect(screenQuotaProblems(withInverted)).toContain(
+      "src/commentary/service.ts: screenPublicCandidate( precedes this.reserveAttempt(",
+    );
   });
 });

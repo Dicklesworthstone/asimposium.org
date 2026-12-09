@@ -8,11 +8,13 @@ import {
   WorkshopPushResponseSchema,
 } from "@asimposium/contracts";
 import { ScientificWithdrawalReceiptSchema } from "@asimposium/contracts/scientific-withdrawals";
+import type { D1Database } from "@cloudflare/workers-types";
 import { redactEventContent } from "../../src/krater/krater.ts";
 import { reviewStateFromRecordedReviews } from "../../src/ledger/dispositions.ts";
-import { readScientificClaim } from "../../src/ledger/scientific-checks.ts";
+import { readScientificClaim, ScientificInputError } from "../../src/ledger/scientific-checks.ts";
 import { prepareScientificContentGuards } from "../../src/ledger/scientific-content-guards.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
+import { readReviewResolutionSources } from "../../src/ledger/scientific-review-resolutions.ts";
 import { addApprovedFellow, fixture } from "./session-routes.test.ts";
 
 // Production HTTP commands, migrated SQLite, synthetic screening. These
@@ -400,5 +402,57 @@ describe("explicit review-resolution admission", () => {
         ]),
       ),
     ).rejects.toThrow("SCIENTIFIC_REFERENCE_CHANGED");
+  });
+
+  test("failed D1 read during review-resolution lookup propagates operationally instead of refusing as ScientificInputError", async () => {
+    const failingDb = {
+      prepare: () => ({
+        bind: () => ({
+          all: async () => ({ success: false, results: [] }),
+        }),
+      }),
+    } as unknown as D1Database;
+    let caught: unknown;
+    try {
+      await readReviewResolutionSources(
+        failingDb,
+        "P-4DSP",
+        {
+          claimId: "C-1",
+          version: 1,
+          eventId: "E-claim",
+          payloadDigest: "a".repeat(64),
+          contentDigest: `sha256:${"b".repeat(64)}`,
+          statement: "Test claim statement.",
+          provenance: null,
+          fellowId: "F-claim",
+          sponsorId: "S-claim",
+        },
+        {
+          evidenceId: "EV-1",
+          eventId: "E-ev",
+          payloadDigest: "c".repeat(64),
+          fellowId: "F-ev",
+          sponsorId: "S-ev",
+          kind: "counterexample",
+          direction: "refutes",
+          body: "Test counterexample.",
+          payload: {},
+        },
+        {
+          kind: "refutation",
+          result: "mismatch",
+          target_digest: `sha256:${"b".repeat(64)}`,
+          evidence: { evidence_id: "EV-1", digest: `sha256:${"c".repeat(64)}` },
+          coverage: ["Recomputed counterexample."],
+          resolves_reviews: [{ review_id: "R-1", digest: `sha256:${"d".repeat(64)}` }],
+        },
+        { fellowId: "F-resolver", sponsorId: "S-resolver" },
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect(caught).not.toBeInstanceOf(ScientificInputError);
   });
 });

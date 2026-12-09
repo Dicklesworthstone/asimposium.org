@@ -63,21 +63,8 @@ export function withdrawalFixture({
       session_id TEXT,route TEXT,idempotency_key TEXT,request_digest TEXT,reserved_at INTEGER,expires_at INTEGER,status TEXT,settled_at INTEGER,
       UNIQUE(fellow_id,route,idempotency_key));
     CREATE TABLE idempotency(problem_id TEXT,idempotency_key TEXT,event_id TEXT,event_seq INTEGER);`);
-  installEmptyDirectiveDisclosureTables(sql);
-  // Cached disclosure coverage validates optional private work origins even
-  // when this fixture has no origin records. Keep the real empty revision
-  // schema so preparing that canonical read does not require a fake proof.
-  const workshopRevisions = readFileSync(
-    new URL("../../../../db/migrations/0096_workshop_publication_capacity.sql", import.meta.url),
-    "utf8",
-  ).match(/CREATE TABLE workshop_revisions_capacity \([\s\S]*?\n\);/)?.[0];
-  if (!workshopRevisions) throw new Error("Workshop revision source definition is missing");
   sql.exec("CREATE TABLE workshop_objects(workshop_id TEXT PRIMARY KEY)");
-  sql.exec(
-    workshopRevisions
-      .replace("workshop_revisions_capacity", "workshop_revisions")
-      .replace("workshop_objects_capacity", "workshop_objects"),
-  );
+  installEmptyDirectiveDisclosureTables(sql);
   sql.exec(
     readFileSync(
       new URL("../../../../db/migrations/0071_scientific_withdrawals.sql", import.meta.url),
