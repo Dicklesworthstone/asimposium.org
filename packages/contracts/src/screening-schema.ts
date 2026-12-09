@@ -1,17 +1,14 @@
 import { z } from "zod";
-import * as screeningArtifact from "../generated/screening.schema.json" with { type: "json" };
+import examples from "../generated/screening.examples.json" with { type: "json" };
 import { ScreeningSchemaDocumentSchema } from "./screening.ts";
 
 let schemaText: string | undefined;
 
-/** Reuse the runtime contract while retaining the artifact's validated examples.
- * Selecting only the JSON namespace's examples lets browser builds omit the
- * duplicate schema object. The public registry and later reads share one text. */
+/** Reuse the runtime contract and its generated, validated example corpus.
+ * JSON modules have a default export; a small examples-only artifact avoids
+ * bundling the duplicate schema. The registry and later reads share one text. */
 export function generateScreeningSchema(): string {
   if (schemaText === undefined) {
-    // JSON artifacts have opaque declarations; their corpus is independently
-    // checked against the generator and the exact served bytes.
-    const examples = (screeningArtifact as unknown as { readonly examples: unknown }).examples;
     if (!Array.isArray(examples)) throw new TypeError("Screening schema examples are missing");
     schemaText = `${JSON.stringify(
       {

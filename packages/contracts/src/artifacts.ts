@@ -1175,6 +1175,10 @@ export function generatedArtifacts(): readonly GeneratedArtifact[] {
     { relativePath: SCREENING_JSON_SCHEMA_ARTIFACT, content: generatedScreeningJsonSchema() },
     { relativePath: SCREENING_TYPES_ARTIFACT, content: generatedScreeningTypes() },
     {
+      relativePath: "generated/screening.examples.json",
+      content: formatJson(embeddedExamplesFor("screening").examples),
+    },
+    {
       relativePath: S2_COST_RECEIPT_JSON_SCHEMA_ARTIFACT,
       content: generatedS2CostReceiptJsonSchema(),
     },
