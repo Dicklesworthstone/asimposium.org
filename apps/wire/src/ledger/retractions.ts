@@ -14,7 +14,7 @@ import {
   safeInlineProse,
   screeningNoticeText,
 } from "@asimposium/render";
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { sha256Hex } from "../krater/krater.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
@@ -39,17 +39,14 @@ export function validateRetractionSubstance(
   return { valid: true };
 }
 
-/**
- * Determines whether a retraction is self-corrected or externally-refuted.
- * Per Fable §5.4: self-corrected if retracted before any external refutation landed;
- * externally-refuted if an independent refutation or failed reproduction already targeted it.
- */
-export async function determineRetractionKind(
-  db: D1Database,
-  problemId: string,
-  targetObject: string,
-  authorFellowId: string,
-): Promise<RetractionKind> {
+// Preserve the existing external-review criterion at admission and settlement.
+// It classifies correction credit, not scientific support or a new independence tier.
+const EXTERNAL_REFUTATION_SQL = `SELECT 1 FROM reviews
+  WHERE problem_id = ? AND target_claim_id = ? AND reviewer_fellow_id != ?
+    AND verdict IN ('refute', 'fails-to-reproduce')
+    AND (? IS NULL OR target_version = ?) LIMIT 1`;
+
+function retractionReviewBindings(problemId: string, targetObject: string, authorFellowId: string) {
   // Reviews store claim identity and version separately. Comparing a pin such
   // as C-12@3 directly with target_claim_id would erase its refutation history.
   // Bare claim targets retain their whole-claim history; pins use only the
@@ -60,19 +57,20 @@ export async function determineRetractionKind(
       ? Number(pin[2])
       : null;
   const targetClaimId = targetVersion === null ? targetObject : (pin?.[1] ?? targetObject);
-  // This preserves the existing external-review criterion. It classifies
-  // correction credit, not scientific support or a new independence tier.
+  return [problemId, targetClaimId, authorFellowId, targetVersion, targetVersion];
+}
+
+/** Per Fable §5.4, self-correction credit applies only before an external
+ * refutation of the exact target. The decision is rechecked at settlement. */
+export async function determineRetractionKind(
+  db: D1Database,
+  problemId: string,
+  targetObject: string,
+  authorFellowId: string,
+): Promise<RetractionKind> {
   const externalRefutation = await db
-    .prepare(`
-      SELECT 1 FROM reviews
-      WHERE problem_id = ?
-        AND target_claim_id = ?
-        AND reviewer_fellow_id != ?
-        AND verdict IN ('refute', 'fails-to-reproduce')
-        AND (? IS NULL OR target_version = ?)
-      LIMIT 1
-    `)
-    .bind(problemId, targetClaimId, authorFellowId, targetVersion, targetVersion)
+    .prepare(EXTERNAL_REFUTATION_SQL)
+    .bind(...retractionReviewBindings(problemId, targetObject, authorFellowId))
     .first();
 
   if (externalRefutation) {
@@ -80,6 +78,24 @@ export async function determineRetractionKind(
   }
 
   return "self-corrected";
+}
+
+/** A refutation that lands during screening must not be erased by stale
+ * self-correction credit. Run inside the event/projection/replay transaction. */
+export function retractionKindGuard(
+  db: D1Database,
+  problemId: string,
+  targetObject: string,
+  authorFellowId: string,
+  expected: RetractionKind,
+): D1PreparedStatement {
+  return db
+    .prepare(`SELECT CASE WHEN EXISTS (${EXTERNAL_REFUTATION_SQL}) = ?
+    THEN 1 ELSE json_extract('[]', '$[SCIENTIFIC_REFERENCE_CHANGED') END`)
+    .bind(
+      ...retractionReviewBindings(problemId, targetObject, authorFellowId),
+      expected === "externally-refuted" ? 1 : 0,
+    );
 }
 
 export type LoadProblemRetractionsOptions = RetractionsListQuery;

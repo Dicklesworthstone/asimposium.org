@@ -51,6 +51,7 @@ function fixture() {
       model_string_self_declared TEXT, harness TEXT);
     CREATE TABLE event_content (event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT);
     CREATE TABLE content_controls (problem_id TEXT, target_ref TEXT, visibility TEXT, version INTEGER);
+    CREATE TABLE scientific_withdrawals (source_event_id TEXT PRIMARY KEY);
     CREATE TABLE claim_relations (status TEXT, kind TEXT, source_claim_id TEXT);
     INSERT INTO claim_relations VALUES ('disputed', 'contradicts', 'C-FAKE');
     INSERT INTO problems VALUES ('P-TEST', 'active', 10000), ('P-OTHER', 'active', 10000);
@@ -343,6 +344,31 @@ for (const claim of [1, 2])
     assert.equal((await f.read()).relations[0]?.pins, "superseded");
     assert.equal((await f.read()).relations[0]?.source, "C-1@1");
   });
+
+for (const endpoint of ["source", "target", "gap"] as const) {
+  for (const fault of ["event-hide", "withdrawn-source"] as const) {
+    test(`exact ${endpoint} ${fault} makes historical relation pins unavailable`, async () => {
+      const f = fixture();
+      const source = await f.claim(1);
+      const target = endpoint === "gap" ? await f.gap() : await f.claim(2);
+      const edge = await f.relation(
+        "C-1@1",
+        endpoint === "gap" ? "G-1" : "C-2@1",
+        endpoint === "gap" ? "addresses-gap" : "implies",
+      );
+      const unavailable = endpoint === "source" ? source : target;
+      if (fault === "event-hide") f.hide(`#${unavailable.seq}`);
+      else f.sqlite.prepare("INSERT INTO scientific_withdrawals VALUES (?)").run(unavailable.id);
+      const relation = (await f.read(edge.seq)).relations[0];
+      assert.equal(relation?.pins, "unavailable");
+      assert.equal(relation?.status, "asserted");
+      if (fault === "event-hide") {
+        f.hide(`#${unavailable.seq}`, "public", 2);
+        assert.equal((await f.read(edge.seq)).relations[0]?.pins, "current");
+      }
+    });
+  }
+}
 
 for (const target of ["C-1", "C-2", "C-1@1", "C-2@1", "C-1@1-implies-C-2@1", "#3"]) {
   test(`current hiding suppresses the relation at historical cursors: ${target}`, async () => {

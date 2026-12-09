@@ -227,8 +227,11 @@ import { assessEvidenceClass, canDrivePromotion } from "../ledger/evidence-class
 import { loadFormalRecords } from "../ledger/formal-records-service";
 import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read.ts";
 import { validateQuestionSubstance } from "../ledger/questions";
-import { parseRelationTarget } from "../ledger/relations";
-import { determineRetractionKind, validateRetractionSubstance } from "../ledger/retractions";
+import {
+  determineRetractionKind,
+  retractionKindGuard,
+  validateRetractionSubstance,
+} from "../ledger/retractions";
 import { gateReviewSubmission } from "../ledger/review-gate";
 import { scientificIndependence } from "../ledger/review-independence";
 import {
@@ -368,6 +371,12 @@ import {
   narrowSessionRefusalSchema,
   SESSIONS_SCHEMA_URL as SESSIONS_SCHEMA_URI,
 } from "./refusal-schema";
+import {
+  findRelationAssertionSource,
+  findRelationEndpoints,
+  relationAssertionGuards,
+  relationDisputeGuards,
+} from "./relation-admission.ts";
 import {
   accountArrivalContextOmissions,
   readResearchFrontierPack,
@@ -10129,30 +10138,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
 
-    // Both endpoints must exist at their pinned versions on this problem — an
-    // edge about claims that do not exist asserts nothing.
-    const sourceHead = await db
-      .prepare(
-        "SELECT MAX(version) AS head FROM claim_versions WHERE problem_id = ? AND claim_id = ?",
-      )
-      .bind(session.problem_id, parsed.data.source_claim_id)
-      .first<{ head: number | null }>();
-    const target = parseRelationTarget(parsed.data.target);
-    if (
-      sourceHead === null ||
-      sourceHead.head === null ||
-      parsed.data.source_version > sourceHead.head ||
-      target === null
-    ) {
+    const endpoints = await findRelationEndpoints(db, session.problem_id, parsed.data);
+    if ("failure" in endpoints && endpoints.failure === "claim") {
       return validatedProblem({
         status: 422,
         code: "RELATION_ENDPOINT_UNKNOWN",
-        title: "A relation endpoint does not exist at its pin",
+        title: "A relation endpoint is unavailable at its pin",
         detail:
-          target === null
-            ? `The target ref ${parsed.data.target} is not a valid pinned endpoint.`
-            : `${parsed.data.source_claim_id} has no version ${parsed.data.source_version} here.`,
-        fixHint: "Pin versions that exist on this problem (see your pack's claims board).",
+          "Both endpoints must name exact, readable publications on this problem. Withdrawn, withheld, or inconsistent claim sources cannot authorize a new assertion.",
+        fixHint: "Inspect the exact claim versions and pin available, unwithdrawn work.",
         rule: "P10",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -10160,58 +10154,19 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         },
       });
     }
-    if (target.kind === "claim") {
-      const sameClaim = target.claimId === parsed.data.source_claim_id;
-      const targetHeadRow = sameClaim
-        ? sourceHead
-        : await db
-            .prepare(
-              "SELECT MAX(version) AS head FROM claim_versions WHERE problem_id = ? AND claim_id = ?",
-            )
-            .bind(session.problem_id, target.claimId)
-            .first<{ head: number | null }>();
-      if (
-        targetHeadRow === null ||
-        targetHeadRow.head === null ||
-        (target.version ?? 0) > targetHeadRow.head
-      ) {
-        return validatedProblem({
-          status: 422,
-          code: "RELATION_ENDPOINT_UNKNOWN",
-          title: "The pinned target version does not exist",
-          detail: `${target.claimId} has no version ${target.version} on this problem.`,
-          fixHint: "Pin the exact published version your pack shows.",
-          rule: "P10",
-          extensions: {
-            schema: SESSIONS_SCHEMA_URI,
-            example: {
-              kind: "implies",
-              source_claim_id: "C-1",
-              source_version: 2,
-              target: "C-2@1",
-            },
-          },
-        });
-      }
-    } else {
-      const gapRow = await db
-        .prepare("SELECT status FROM proof_gaps WHERE problem_id = ? AND gap_id = ?")
-        .bind(session.problem_id, target.gapId)
-        .first<{ status: string }>();
-      if (gapRow === null || gapRow === undefined || gapRow.status === "withdrawn") {
-        return validatedProblem({
-          status: 422,
-          code: "GAP_NOT_FOUND",
-          title: "addresses-gap targets an unknown or withdrawn gap",
-          detail: `Gap ${target.gapId} is not an open obligation on this problem.`,
-          fixHint: "File the gap first, or address one of the open obligations in your pack.",
-          rule: "P10",
-          extensions: {
-            schema: SESSIONS_SCHEMA_URI,
-            example: { gap_id: "G-1" },
-          },
-        });
-      }
+    if ("failure" in endpoints) {
+      return validatedProblem({
+        status: 422,
+        code: "GAP_NOT_FOUND",
+        title: "addresses-gap targets an unavailable or withdrawn gap",
+        detail: `Gap ${parsed.data.target} has no readable, unwithdrawn obligation history on this problem.`,
+        fixHint: "Inspect the exact gap and its current status before asserting a relation.",
+        rule: "P10",
+        extensions: {
+          schema: SESSIONS_SCHEMA_URI,
+          example: { gap_id: "G-1" },
+        },
+      });
     }
 
     // P7/A9 (bead asimposiumorg-b9y9): relation metadata (kind and pinned
@@ -10278,6 +10233,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           credentialId: auth.binding.credentialId,
           session,
           reservationId: reservation.reservationId,
+          statementsAfterReplay: relationAssertionGuards(
+            db,
+            session.problem_id,
+            parsed.data,
+            endpoints,
+            eventId,
+          ),
           responseFor: (settlement) =>
             RelationFiledResponseSchema.parse({
               problem_id: session.problem_id,
@@ -10320,6 +10282,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         throw replayError;
       }
       await failQuota(db, reservation);
+      if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
+      if (isScientificReferenceChanged(error))
+        return objectStateChangedProblem("relation or endpoint", parsed.data.target);
       // The natural key is the duplicate guard: asserting the same edge twice
       // aborts the loser's whole batch.
       if (!(await authLive(db, auth))) return writeRefusedProblem();
@@ -10422,27 +10387,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
 
-    const edge = await db
-      .prepare(
-        `SELECT status, asserted_by_fellow
-         FROM claim_relations
-         WHERE problem_id = ? AND kind = ? AND source_claim_id = ? AND source_version = ? AND target_ref = ?`,
-      )
-      .bind(
-        session.problem_id,
-        parsed.data.kind,
-        parsed.data.source_claim_id,
-        parsed.data.source_version,
-        parsed.data.target,
-      )
-      .first<{ status: string; asserted_by_fellow: string }>();
+    const edge = await findRelationAssertionSource(db, session.problem_id, parsed.data);
 
     if (edge === null || edge === undefined) {
       return validatedProblem({
         status: 404,
         code: "RELATION_NOT_FOUND",
-        title: "Relation edge does not exist",
-        detail: `No ${parsed.data.kind} edge exists from ${parsed.data.source_claim_id}@${parsed.data.source_version} to ${parsed.data.target} on problem ${session.problem_id}.`,
+        title: "Relation assertion is unavailable",
+        detail: `No readable canonical ${parsed.data.kind} assertion with inspectable endpoints exists from ${parsed.data.source_claim_id}@${parsed.data.source_version} to ${parsed.data.target} on problem ${session.problem_id}.`,
         fixHint:
           "Verify the relation kind, source claim, source version, and target ref against the claim-graph pack.",
         rule: "P10",
@@ -10481,7 +10433,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
 
     // Rule P1: Self-dispute is refused. Reviewer cannot be author/assertor.
-    if (edge.asserted_by_fellow === auth.binding.fellowId) {
+    if (edge.assertedByFellow === auth.binding.fellowId) {
       return validatedProblem({
         status: 422,
         code: "REVIEWER_IS_AUTHOR",
@@ -10503,17 +10455,17 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
+    const refutingEvidence =
+      parsed.data.refuting_evidence_id === undefined
+        ? null
+        : await findSettlementReference(db, session.problem_id, parsed.data.refuting_evidence_id);
     if (parsed.data.refuting_evidence_id !== undefined) {
-      const ev = await db
-        .prepare("SELECT evidence_id FROM evidence WHERE problem_id = ? AND evidence_id = ?")
-        .bind(session.problem_id, parsed.data.refuting_evidence_id)
-        .first<{ evidence_id: string }>();
-      if (ev === null || ev === undefined) {
+      if (refutingEvidence === null) {
         return validatedProblem({
           status: 422,
           code: "EVIDENCE_BODY_INVALID",
-          title: "The refuting evidence was not found",
-          detail: `refuting_evidence_id must name recorded evidence on problem ${session.problem_id}.`,
+          title: "The refuting evidence is unavailable",
+          detail: `refuting_evidence_id must name a readable, unwithdrawn evidence publication on problem ${session.problem_id}.`,
           fixHint: "First file the refuting evidence, or omit refuting_evidence_id.",
           rule: "P6",
           extensions: {
@@ -10593,6 +10545,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           credentialId: auth.binding.credentialId,
           session,
           reservationId: reservation.reservationId,
+          statementsAfterReplay: relationDisputeGuards(db, edge, eventId, refutingEvidence),
           responseFor: (settlement) =>
             RelationDisputedResponseSchema.parse({
               problem_id: session.problem_id,
@@ -10636,6 +10589,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         throw replayError;
       }
       await failQuota(db, reservation);
+      if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
+      if (isScientificReferenceChanged(error))
+        return objectStateChangedProblem("relation or dispute source", parsed.data.target);
       if (!(await authLive(db, auth))) return writeRefusedProblem();
       throw error;
     }
@@ -15796,13 +15752,19 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    if (!parsed.data.target_object.startsWith("C-")) {
+    const targetPin = /^(C-[0-9]+)(?:@([1-9][0-9]*))?$/.exec(parsed.data.target_object);
+    const pinnedVersion = targetPin?.[2] === undefined ? undefined : Number(targetPin[2]);
+    if (
+      !targetPin ||
+      targetPin[0] !== parsed.data.target_object ||
+      (pinnedVersion !== undefined && !Number.isSafeInteger(pinnedVersion))
+    ) {
       return validatedProblem({
         status: 422,
         code: "RETRACTION_TARGET_INVALID",
         title: "Invalid retraction target",
         detail: `Target '${parsed.data.target_object}' is not a valid retractable object.`,
-        fixHint: "Specify an authored claim (e.g. C-1) to retract.",
+        fixHint: "Specify an authored claim (C-1) or an exact published version (C-1@1).",
         rule: "P10",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -15813,17 +15775,47 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
+    const targetClaimId = targetPin[1] ?? parsed.data.target_object;
+    if (
+      pinnedVersion !== undefined &&
+      parsed.data.concession !== undefined &&
+      pinnedVersion !== parsed.data.concession.target_version
+    ) {
+      return validatedProblem({
+        status: 422,
+        code: "RETRACTION_TARGET_INVALID",
+        title: "Conflicting retraction versions",
+        detail: "The exact target version and the concession target_version must agree.",
+        fixHint: "Use the same published version in target_object and concession.target_version.",
+        rule: "P9",
+        extensions: { schema: SESSIONS_SCHEMA_URI, example: { target_object: "C-1@1" } },
+      });
+    }
+    const targetVersion = parsed.data.concession?.target_version ?? pinnedVersion;
+    const retractionTarget =
+      targetVersion === undefined ? targetClaimId : `${targetClaimId}@${targetVersion}`;
+    // Authorship and the selected version come from immutable publications.
+    // Withheld bodies remain retractable by their author; no body is disclosed.
+    const targetSql = `SELECT c.id, original.actor_fellow_id AS author_fellow_id,
+        publication.id AS publication_id
+      FROM claims c
+      JOIN claim_versions first_version ON first_version.problem_id=c.problem_id
+        AND first_version.claim_id=c.id AND first_version.version=1
+      JOIN events original ON original.problem_id=c.problem_id AND original.object_id=c.id
+        AND original.object_kind='claim' AND original.object_version=1
+        AND original.type='claim.created' AND original.actor_fellow_id=first_version.editor_fellow_id
+      JOIN claim_versions selected ON selected.problem_id=c.problem_id
+        AND selected.claim_id=c.id AND selected.version=?
+      JOIN events publication ON publication.problem_id=c.problem_id AND publication.object_id=c.id
+        AND publication.object_kind='claim' AND publication.object_version=selected.version
+        AND publication.type=CASE WHEN selected.version=1 THEN 'claim.created' ELSE 'claim.revised' END
+        AND publication.actor_fellow_id=selected.editor_fellow_id
+      WHERE c.problem_id=? AND c.id=?`;
+    const targetBindings = [targetVersion ?? 1, session.problem_id, targetClaimId];
     const claimRow = await db
-      .prepare(
-        `SELECT
-           c.id,
-           (SELECT v.editor_fellow_id FROM claim_versions v
-            WHERE v.problem_id = c.problem_id AND v.claim_id = c.id AND v.version = 1
-           ) AS author_fellow_id
-         FROM claims c WHERE c.problem_id = ? AND c.id = ?`,
-      )
-      .bind(session.problem_id, parsed.data.target_object)
-      .first<{ id: string; author_fellow_id: string }>();
+      .prepare(targetSql)
+      .bind(...targetBindings)
+      .first<{ id: string; author_fellow_id: string; publication_id: string }>();
 
     if (!claimRow) {
       return validatedProblem({
@@ -15859,14 +15851,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    const retractionTarget = parsed.data.concession
-      ? `${parsed.data.target_object}@${parsed.data.concession.target_version}`
-      : parsed.data.target_object;
     const alreadyRetracted = await db
       .prepare(
         "SELECT retraction_id FROM retractions WHERE problem_id = ? AND target_object IN (?, ?)",
       )
-      .bind(session.problem_id, parsed.data.target_object, retractionTarget)
+      .bind(session.problem_id, targetClaimId, retractionTarget)
       .first<{ retraction_id: string }>();
 
     if (alreadyRetracted) {
@@ -15892,7 +15881,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         concession = await prepareAuthorConcession(
           db,
           session.problem_id,
-          parsed.data.target_object,
+          targetClaimId,
           auth.binding.fellowId,
           parsed.data.concession,
         );
@@ -15994,11 +15983,26 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           },
         },
         {
-          // rg73: the route's state check, repeated inside the ledger transaction.
+          // Repeat target identity and withdrawal state inside the ledger transaction.
           preconditionSql:
+            ` AND EXISTS (${targetSql} AND original.actor_fellow_id=? AND publication.id=?)` +
             " AND NOT EXISTS (SELECT 1 FROM retractions r WHERE r.problem_id = ? AND r.target_object IN (?, ?))",
-          preconditionBindings: [session.problem_id, parsed.data.target_object, retractionTarget],
+          preconditionBindings: [
+            ...targetBindings,
+            auth.binding.fellowId,
+            claimRow.publication_id,
+            session.problem_id,
+            targetClaimId,
+            retractionTarget,
+          ],
           statementsAfterEvent: ({ sequence, payloadSha256 }) => [
+            retractionKindGuard(
+              db,
+              session.problem_id,
+              retractionTarget,
+              auth.binding.fellowId,
+              retractionKind,
+            ),
             db
               .prepare(
                 `INSERT INTO retractions
@@ -16089,6 +16093,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       await failQuota(db, reservation);
       if (error instanceof KraterLedgerPreconditionError || isScientificReferenceChanged(error))
         return objectStateChangedProblem("retraction target", parsed.data.target_object);
+      if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
       if (isEventBudgetAbort(error)) return writeRefusedProblem();
       if (isKraterConflict(error)) return conflictResponse();
       if (!(await authLive(db, auth))) return writeRefusedProblem();

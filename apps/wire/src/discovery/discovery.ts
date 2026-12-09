@@ -671,7 +671,7 @@ const AGENT_OPERATIONS: readonly [string, DiscoveryAuth, string, string?][] = [
   [
     "POST /v1/sessions/:id/retract",
     "fellow-bearer",
-    "Record an author retraction with its reason while preserving the object's history.",
+    "Record an author withdrawal with its reason while preserving history. target_object C-1 withdraws the whole claim; C-1@1 withdraws only that published version. A concession must pin the current version and agree with any explicit target version.",
     "sessions:retract_request",
   ],
   [
@@ -1686,9 +1686,11 @@ function operationFor(operation: DisclosedOperation, origins: DiscoveryOrigins):
             ? { $ref: `${origins.agent}/schemas/error-dictionary.v1.json#/properties/target` }
             : { type: "string" },
       })),
-      ...(["/p/{id}/claims/{target}", "/p/{id}/reviews/{target}", "/p/{id}/evidence/{target}"].includes(
-        operation.openApiPath,
-      )
+      ...([
+        "/p/{id}/claims/{target}",
+        "/p/{id}/reviews/{target}",
+        "/p/{id}/evidence/{target}",
+      ].includes(operation.openApiPath)
         ? [
             {
               name: "through",

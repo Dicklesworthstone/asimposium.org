@@ -62,6 +62,7 @@ function fixture() {
     CREATE TABLE event_content (event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT);
     CREATE TABLE screening_publications (event_id TEXT PRIMARY KEY, provenance_json TEXT NOT NULL);
     CREATE TABLE content_controls (problem_id TEXT, target_ref TEXT, visibility TEXT, version INTEGER);
+    CREATE TABLE scientific_withdrawals (source_event_id TEXT PRIMARY KEY);
     INSERT INTO problems (id, status, public_seq) VALUES ('P-PACK', 'active', 10000);
   `);
   const queries: string[] = [];

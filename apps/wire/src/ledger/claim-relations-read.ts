@@ -1,6 +1,10 @@
 import type { ScreeningPublicationNotice } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
+import {
+  checkedD1Rows,
+  eventContentHiddenSql,
+  hiddenByContentControlSql,
+} from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import {
   type ClaimRelationKindName,
@@ -108,9 +112,13 @@ metadata AS MATERIALIZED (
     EXISTS (SELECT 1 FROM events e JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
       AND c.redacted_at IS NULL WHERE e.problem_id = a.problem_id AND e.object_kind = 'claim'
       AND e.object_id || '@' || e.object_version = a.source_ref AND e.type IN ('claim.created', 'claim.revised')
+      AND NOT ${eventContentHiddenSql("e")}
+      AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals retired WHERE retired.source_event_id = e.id)
       AND e.seq < a.seq) AS source_available,
     EXISTS (SELECT 1 FROM events e JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
       AND c.redacted_at IS NULL WHERE e.problem_id = a.problem_id AND e.seq < a.seq
+      AND NOT ${eventContentHiddenSql("e")}
+      AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals retired WHERE retired.source_event_id = e.id)
       AND ((e.object_kind = 'claim' AND e.type IN ('claim.created', 'claim.revised')
         AND e.object_id || '@' || e.object_version = a.target_ref)
         OR (e.object_kind = 'gap' AND e.type = 'gap.filed' AND e.object_id = a.target_ref))) AS target_available
