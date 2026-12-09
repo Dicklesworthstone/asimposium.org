@@ -526,9 +526,13 @@ test("scientific withdrawal retains original work and removes promotion eligibil
     expect(conditional.status).toBe(200);
     expect(await conditional.text()).toBe("");
     f.sql.query("INSERT INTO content_controls VALUES(?,?,1,'hidden')").run(PROBLEM, HYPOTHESIS);
-    const hidden = await f.request("json", {
-      headers: { "if-none-match": pinned.headers.get("etag") ?? "" },
-    }, "?through=2");
+    const hidden = await f.request(
+      "json",
+      {
+        headers: { "if-none-match": pinned.headers.get("etag") ?? "" },
+      },
+      "?through=2",
+    );
     expect(hidden.status).toBe(404);
     expect(await hidden.text()).not.toContain(f.payload.body_md);
   } finally {

@@ -1057,7 +1057,9 @@ test("focused public records retain current controls, immutable bodies, privacy 
     for (const target of [record.id, `${record.id}@1`, `#${record === f.review ? 42 : 43}`]) {
       control(f, target);
       expect((await f.read(path, { headers: { "If-None-Match": etag } })).status).toBe(404);
-      expect((await f.read(`${path}?through=43`, { headers: { "If-None-Match": etag } })).status).toBe(404);
+      expect(
+        (await f.read(`${path}?through=43`, { headers: { "If-None-Match": etag } })).status,
+      ).toBe(404);
       const head = await f.read(path, { method: "HEAD" });
       expect(head.status).toBe(404);
       expect(await head.text()).toBe("");

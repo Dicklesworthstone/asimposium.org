@@ -370,11 +370,15 @@ async function readEventDelta(
     if (since === undefined && start > 0) {
       section.omitted.push({
         reason: "history_window",
-        detail: `complete orientation-event history before #${start + 1}; read ${eventTailPath(problem, "json", {
-          since: 0,
-          through: start,
-          limit: ORIENTATION_EVENT_SCAN_LIMIT,
-        })}`,
+        detail: `complete orientation-event history before #${start + 1}; read ${eventTailPath(
+          problem,
+          "json",
+          {
+            since: 0,
+            through: start,
+            limit: ORIENTATION_EVENT_SCAN_LIMIT,
+          },
+        )}`,
       });
     }
     if (unclassified) {
