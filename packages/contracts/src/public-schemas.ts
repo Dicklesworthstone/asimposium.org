@@ -29,7 +29,6 @@ import problemsSchemaModule from "../generated/problems.schema.json" with { type
 import questionsSchemaModule from "../generated/questions.schema.json" with { type: "json" };
 import retractionsSchemaModule from "../generated/retractions.schema.json" with { type: "json" };
 import rubricsSchemaModule from "../generated/rubrics.schema.json" with { type: "json" };
-import screeningSchemaModule from "../generated/screening.schema.json" with { type: "json" };
 import sessionsSchemaModule from "../generated/sessions.schema.json" with { type: "json" };
 import { generateSponsorDataExportSchema } from "./account-export.ts";
 import { generateAdminReportDetailSchema, generateSponsorSuspensionsSchema } from "./admin.ts";
@@ -57,6 +56,7 @@ import { generateResearchProjectsSchema } from "./research-projects.ts";
 import { generatedReviewQueueArtifact } from "./review-queue-artifact.ts";
 import { generateReviewRequestsSchema } from "./review-requests-artifact.ts";
 import { generateScientificWithdrawalsSchema } from "./scientific-withdrawals.ts";
+import { generateScreeningSchema } from "./screening-schema.ts";
 import { generateSponsorActivitySchema } from "./sponsor-activity.ts";
 import { generateSponsorFollowsSchema } from "./sponsor-follows.ts";
 import { generateStatementsSchema } from "./statements.ts";
@@ -420,7 +420,7 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     id: "screening",
     served_at: "/schemas/screening.v1.json",
     media_type: "application/schema+json; charset=utf-8",
-    body: canonicalSchemaText(screeningSchemaModule, "generated/screening.schema.json"),
+    body: generateScreeningSchema(),
   }),
   Object.freeze({
     id: "screening-appeals",

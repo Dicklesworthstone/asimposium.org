@@ -195,7 +195,7 @@ function scientificTargetAvailableSql(): string {
       AND target_version.version = ${version} AND target_event.seq < e.seq
       AND target_event.seq <= p.public_seq
       AND target_content.redacted_at IS NULL AND target_content.payload_json IS NOT NULL
-      AND NOT ${hiddenByContentControlSql("target_version.problem_id", "target_version.claim_id")}
+      AND NOT ${eventContentHiddenSql("target_event")}
   )`;
   return `(e.type NOT IN ('evidence.created', 'review.created')
     OR (e.type = 'evidence.created' AND e.object_kind = 'evidence' AND EXISTS (
@@ -225,7 +225,7 @@ function scientificTargetAvailableSql(): string {
                 AND target_event.seq < e.seq AND target_event.seq <= p.public_seq
                 AND target_content.redacted_at IS NULL
                 AND length(CAST(target_content.payload_json AS BLOB)) BETWEEN 1 AND ${MAX_PUBLICATION_HISTORY_BODY_BYTES}
-                AND NOT ${hiddenByContentControlSql("target_hypothesis.problem_id", "target_hypothesis.hypothesis_id")}
+                AND NOT ${eventContentHiddenSql("target_event")}
             )))
     ))
     OR (e.type = 'review.created' AND e.object_kind = 'review' AND EXISTS (
@@ -244,8 +244,7 @@ function visibleHistoryWhere(seqCeiling: string): string {
   return `p.status <> 'private-draft' AND e.seq <= p.public_seq AND e.seq <= ${seqCeiling}
     AND c.redacted_at IS NULL AND c.payload_json IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals w WHERE w.source_event_id = e.id)
-    AND NOT ${hiddenByContentControlSql("e.problem_id", "'problem'")}
-    AND NOT ${hiddenByContentControlSql("e.problem_id", "e.object_id")}
+    AND NOT ${eventContentHiddenSql("e")}
     AND ${scientificTargetAvailableSql()}`;
 }
 const historyFrom = `FROM events e

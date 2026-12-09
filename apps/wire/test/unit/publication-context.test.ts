@@ -15,6 +15,7 @@ import {
   writeLedgerEvent,
 } from "../../src/krater/krater";
 import { assessEvidenceClass } from "../../src/ledger/evidence-class";
+import { withdrawScientificInput } from "../../src/ledger/scientific-withdrawals";
 import { operatorQuarantineCase } from "../../src/moderation/operator-http";
 import { decideScreeningCase } from "../../src/moderation/store";
 import type { ScreenedPublication } from "../../src/screening/ingress";
@@ -41,6 +42,7 @@ import {
   SPONSOR,
 } from "../support/publication-context";
 import { syntheticScreeningObservation } from "../support/screening";
+import { SESSION as WITHDRAWAL_SESSION, withdrawalFixture } from "./scientific-withdrawal-fixture";
 
 const classification = (decision = "pass", category = "benign-context") => ({
   response: JSON.stringify({
@@ -193,18 +195,26 @@ async function scientificHistory(
             ],
     },
   );
-  const visibility = (value: "hidden" | "visible", version = 1) => {
+  const visibility = (value: "hidden" | "visible", version = 1, targetRef = targetId) => {
     f.sql
       .query(`INSERT INTO content_controls
       (control_id,problem_id,target_kind,target_ref,visibility,source,reason_category,actor,reason,version,created_at)
       VALUES(?,?,?,?,?,'operator','privacy','operator-context','Target visibility change.',?,?)`)
-      .run(`CC-TARGET-${version}`, PROBLEM, targetKind, targetId, value, version, NOW());
+      .run(
+        `CC-TARGET-${targetRef}-${version}`,
+        PROBLEM,
+        targetKind,
+        targetRef,
+        value,
+        version,
+        NOW(),
+      );
   };
   return { target, targetId, child, canary, visibility };
 }
 
 for (const kind of ["evidence-hypothesis", "evidence-claim", "review-claim"] as const)
-  for (const change of ["hidden", "redacted"] as const)
+  for (const change of ["hidden", "hidden-version", "hidden-event", "redacted"] as const)
     test(`${kind} target ${change} removes dependent history, refuses retained case access and aborts its stale screen`, async () => {
       const f = await fixture();
       try {
@@ -235,8 +245,15 @@ for (const kind of ["evidence-hypothesis", "evidence-claim", "review-claim"] as 
 
         const candidate = f.input("Publication pinned before target visibility changed");
         const screened = publication(await f.screen(candidate));
-        if (change === "hidden") source.visibility("hidden");
-        else await redactEventContent(f.db, source.target.eventId, "privacy", NOW());
+        const targetRef =
+          change === "hidden-version"
+            ? `${source.targetId}@1`
+            : change === "hidden-event"
+              ? `#${source.target.seq}`
+              : source.targetId;
+        if (change === "redacted")
+          await redactEventContent(f.db, source.target.eventId, "privacy", NOW());
+        else source.visibility("hidden", 1, targetRef);
 
         const current = await readPublicationContext(f.db, candidate);
         assert.equal(current.visiblePublicationCount, 0);
@@ -271,8 +288,14 @@ for (const kind of ["evidence-hypothesis", "evidence-claim", "review-claim"] as 
         await assert.rejects(f.write(candidate, screened), isScreeningContextStaleError);
         assert.deepEqual(f.state(), before);
 
-        if (change === "hidden") {
-          source.visibility("visible", 2);
+        if (change !== "redacted") {
+          if (targetRef !== source.targetId) {
+            source.visibility("visible");
+            const stillHidden = await readPublicationContext(f.db, candidate);
+            assert.equal(stillHidden.visiblePublicationCount, 0);
+            assert.ok(!JSON.stringify(stillHidden).includes(source.canary));
+          }
+          source.visibility("visible", 2, targetRef);
           const restored = await readPublicationContext(f.db, candidate);
           assert.equal(restored.visiblePublicationCount, 1);
           assert.ok(JSON.stringify(restored).includes(source.canary));
@@ -287,6 +310,86 @@ for (const kind of ["evidence-hypothesis", "evidence-claim", "review-claim"] as 
         f.sql.close();
       }
     });
+
+for (const selector of ["version", "event"] as const)
+  test(`pre-existing ${selector} history controls exclude bytes and allow a fresh screened publication`, async () => {
+    const f = await fixture();
+    try {
+      const canary = `EXACT-${selector}-HISTORY-CANARY`;
+      const old = await f.write(f.input(canary));
+      const target = selector === "version" ? `H-${old.eventId}@1` : `#${old.seq}`;
+      f.visible(target, "hidden");
+      f.visible(`H-${old.eventId}`, "visible");
+      const candidate = f.input("Publication after an independent content control");
+      const current = await readPublicationContext(f.db, candidate);
+      assert.equal(current.visiblePublicationCount, 0);
+      assert.equal(current.sameFellowHead?.eventId, old.eventId);
+      assert.ok(!JSON.stringify(current).includes(canary));
+      let providerBody = "";
+      const screened = publication(
+        await screenPublicCandidate(
+          (input) =>
+            screenPromotionWithWorkersAI(
+              {
+                async run(_model, request) {
+                  providerBody =
+                    request.messages.find((message) => message.role === "user")?.content ?? "";
+                  return classification();
+                },
+              },
+              input,
+            ),
+          { DB: f.db } as Env,
+          candidate,
+          { sponsorId: SPONSOR, route: "hypotheses" },
+        ),
+      );
+      assert.ok(providerBody.includes(candidate.statement));
+      assert.ok(!providerBody.includes(canary));
+      await f.write(candidate, screened);
+      const beforeRestore = publication(
+        await f.screen(f.input("Pending before exact restoration")),
+      );
+      f.visible(target, "visible", 2);
+      const restored = await readPublicationContext(f.db, candidate);
+      assert.equal(restored.visiblePublicationCount, 2);
+      assert.ok(JSON.stringify(restored).includes(canary));
+      const before = f.state();
+      await assert.rejects(
+        f.write(f.input("Pending before exact restoration"), beforeRestore),
+        isScreeningContextStaleError,
+      );
+      assert.deepEqual(f.state(), before);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+for (const kind of ["review", "evidence"] as const)
+  test(`scientifically withdrawn ${kind} bodies remain excluded from new screening context`, async () => {
+    const f = withdrawalFixture();
+    try {
+      const canary = `WITHDRAWN-${kind}-CONTEXT-CANARY`;
+      const source = f.source(kind, undefined, { body_md: canary });
+      const input = { problemId: "P-DEMO", fellowId: f.actor.fellowId, kind: "hypotheses" };
+      const before = await readPublicationContext(f.db, input);
+      assert.ok(JSON.stringify(before).includes(canary));
+      await withdrawScientificInput(
+        f.options,
+        f.actor,
+        WITHDRAWAL_SESSION,
+        kind,
+        source.id,
+        source.request,
+        "context-withdrawal",
+      );
+      const after = await readPublicationContext(f.db, input);
+      assert.ok(!after.recentPublications.some((item) => item.eventId === source.event.id));
+      assert.ok(!JSON.stringify(after).includes(canary));
+    } finally {
+      f.close();
+    }
+  });
 
 test("historical claim review context keeps its exact target when a later version is redacted", async () => {
   const f = await fixture();
