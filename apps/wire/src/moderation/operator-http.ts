@@ -18,6 +18,7 @@ import {
   type AdminQuarantineDecisionRequest,
   AdminQuarantineDecisionResponseSchema,
   type AdminQuarantineItem,
+  AdminQuarantineItemSchema,
   AdminQuarantineQueueResponseSchema,
   type AdminReportResolutionRequest,
   AdminReportResolutionResponseSchema,
@@ -96,7 +97,7 @@ function oneOf<T extends string>(values: readonly T[], value: string, fallback: 
 
 function queueItem(row: ScreeningCaseRow): AdminQuarantineItem {
   const category = ScreeningCoarseCategorySchema.safeParse(row.coarse_category);
-  return {
+  const item: AdminQuarantineItem = {
     id: row.case_id,
     target_id: `${row.problem_id}/${row.route}`.slice(0, 128),
     created_at: row.created_at,
@@ -111,6 +112,17 @@ function queueItem(row: ScreeningCaseRow): AdminQuarantineItem {
     reviewer_state: "pending-operator-review",
     appeal_status: "none",
   };
+  if (
+    row.route === "artifact-publications" &&
+    row.decision_path === "artifact-screening-interrupted"
+  )
+    return AdminQuarantineItemSchema.parse({
+      ...item,
+      coarse_category: row.coarse_category,
+      decision_path: row.decision_path,
+      provider_status: row.provider_status,
+    });
+  return item;
 }
 
 export async function operatorQuarantineQueue(db: D1Database): Promise<Response> {

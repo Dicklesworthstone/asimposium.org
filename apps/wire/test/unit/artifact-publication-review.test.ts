@@ -13,9 +13,14 @@ import {
 import {
   deliverArtifactPublication,
   drainArtifactPublications,
+  PUBLICATION_LEASE_MS,
 } from "../../src/krater/artifact-publication-outbox.ts";
 import { retryArtifactPublication } from "../../src/krater/artifact-publication-retry.ts";
-import { artifactPublicationReviewReceiptValid } from "../../src/krater/artifact-publication-review.ts";
+import {
+  artifactPublicationReviewReceiptValid,
+  openArtifactPublicationReview,
+  reconcileArtifactPublicationReviews,
+} from "../../src/krater/artifact-publication-review.ts";
 import {
   publicationHash,
   publicationStatus,
@@ -106,6 +111,210 @@ function control(f: Fixture, target = f.targetId, visibility = "hidden") {
     FROM content_controls WHERE problem_id=? AND target_ref=?`)
     .run(f.problem, target, visibility, f.problem, target);
 }
+
+async function interruptScreens(f: Fixture, lostLease = false) {
+  let calls = 0;
+  const drainer = {
+    ...f.drainer,
+    screen: async (...args: Parameters<typeof f.drainer.screen>) => {
+      await f.drainer.screen(...args);
+      if (++calls === 3 && lostLease) f.advance(PUBLICATION_LEASE_MS + 1);
+      throw new Error("screen response lost after dispatch");
+    },
+  };
+  for (let n = 0; n < 3; n++) {
+    assert.equal(
+      await deliverArtifactPublication(drainer, f.id),
+      n < 2 ? "retry" : lostLease ? "lost" : "held",
+    );
+    f.advance(3_600_000);
+  }
+  assert.equal(f.screens(), 3);
+  assert.equal((await job(f)).last_screen_json, null);
+}
+
+for (const lostLease of [false, true]) {
+  test(`exhausted ${lostLease ? "crashed lease" : "lost result"} reaches review, fresh consent and delivery without a fourth screen`, async () => {
+    const f = await queued();
+    await interruptScreens(f, lostLease);
+    assert.equal((await job(f)).review_case_id, null);
+    await assert.rejects(() => retry(f), /CONFLICT/);
+
+    // The scheduled reconciler repairs already stranded work, including a
+    // third paid dispatch whose Worker died before it could persist its hold.
+    await drainArtifactPublications(f.drainer);
+    await drainArtifactPublications(f.drainer);
+    const held = await job(f);
+    assert.equal(held.state, "held");
+    assert.equal(held.last_screen_json, null);
+    assert.equal(held.screen_attempts, 3);
+    assert.ok(held.review_case_id);
+    assert.equal(f.count("screening_cases"), 1);
+    assert.equal(f.count("artifact_publication_reviews"), 1);
+    const pending = ArtifactPublicationStatusSchema.parse(publicationStatus(held));
+    assert.equal(pending.delivery, "held");
+    if (pending.delivery !== "held") throw new Error("expected held status");
+    assert.equal(pending.review?.state, "pending");
+    assert.equal(pending.recovery, null);
+    await assert.rejects(() => retry(f), /CONFLICT/);
+
+    const response = await operatorQuarantineCase(f.db, held.review_case_id);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    const detail = (await response.json()) as {
+      item: Record<string, string>;
+      outcome: string;
+      candidate: { statement: string };
+    };
+    assert.equal(detail.item.decision_path, "artifact-screening-interrupted");
+    for (const field of [
+      "coarse_category",
+      "provider_status",
+      "model_version",
+      "policy_version",
+      "configuration_digest",
+    ])
+      assert.equal(detail.item[field], "not-recorded");
+    assert.equal(detail.outcome, "provider-unavailable");
+    assert.equal(await publicationHash(detail.candidate.statement), held.screening_sha256);
+    const queue = await operatorQuarantineQueue(f.db);
+    assert.equal(queue.status, 200);
+    assert.ok(!(await queue.text()).includes("theorem example"));
+    const witness = f.sql
+      .query("SELECT observation_json FROM artifact_publication_reviews")
+      .get() as { observation_json: string };
+    const observation = JSON.parse(witness.observation_json);
+    assert.equal(observation.version, "artifact-publication-interruption-v1");
+    assert.equal(observation.result, "not-recorded");
+    assert.equal(observation.screen_attempts, 3);
+    assert.equal(observation.decision, undefined);
+    assert.equal(observation.provider_status, undefined);
+    assert.equal(observation.configuration_digest, undefined);
+    assert.throws(
+      () => f.sql.query("UPDATE artifact_publication_jobs SET screen_attempts=0").run(),
+      /STATE_CONFLICT/,
+    );
+
+    await approve(f);
+    await drainArtifactPublications(f.drainer);
+    assert.equal((await job(f)).state, "held");
+    assert.equal(f.publicStore.writes(), 0);
+    const approved = ArtifactPublicationStatusSchema.parse(publicationStatus(await job(f)));
+    assert.equal(approved.delivery, "held");
+    if (approved.delivery !== "held") throw new Error("expected held status");
+    assert.equal(approved.review?.state, "approved");
+    assert.ok(approved.recovery);
+
+    f.sql
+      .query("UPDATE sessions SET closed_at=? WHERE session_id=?")
+      .run(new Date(f.clock()).toISOString(), f.session);
+    await assert.rejects(() => retry(f), /NOT_ALLOWED/);
+    const session = `S-${"B".repeat(26)}`;
+    f.sql
+      .query("INSERT INTO sessions VALUES(?,?,?,?,?,NULL)")
+      .run(
+        session,
+        f.actor.fellowId,
+        f.problem,
+        new Date(f.clock() - 1000).toISOString(),
+        new Date(f.clock() + 100000).toISOString(),
+      );
+    const accepted = ArtifactPublicationRetryReceiptSchema.parse(
+      await retry(f, "recovered-owner-consent", 0, session),
+    );
+    assert.equal(accepted.initial_delivery, "release-authorized");
+    assert.equal(accepted.publication_id, f.id);
+    assert.equal(accepted.retry_generation, 0);
+    const authorized = await job(f);
+    assert.equal(authorized.last_screen_json, null);
+    assert.equal(authorized.screen_attempts, 3);
+    assert.equal(await artifactPublicationReviewReceiptValid(f.db, authorized), true);
+    assert.deepEqual(
+      f.sql.query("SELECT prior_last_screen_json FROM artifact_publication_review_releases").get(),
+      { prior_last_screen_json: "null" },
+    );
+    assert.equal(f.publicStore.writes(), 0);
+    assert.deepEqual(await retry(f, "recovered-owner-consent", 0, session), accepted);
+    assert.equal(await deliverArtifactPublication(f.drainer, f.id), "published");
+    assert.equal((await job(f)).last_screen_json, null);
+    assert.equal((await job(f)).screen_attempts, 3);
+    assert.equal(f.screens(), 3);
+    assert.equal(f.publicStore.writes(), 1);
+    assert.equal(f.count("artifact_publication_review_releases"), 1);
+    assert.equal(f.count("artifact_publications"), 1);
+    assert.equal(f.count("artifact_publication_jobs"), 1);
+    assert.equal(f.count("events"), 3);
+    assert.equal(f.reservations(), 1);
+  });
+}
+
+test("interrupted review waits for exhausted budget and the original live private bytes and evidence", async () => {
+  const f = await queued();
+  assert.equal(
+    await openArtifactPublicationReview(f.db, f.drainer.privateBucket, f.id, f.clock()),
+    false,
+  );
+  await interruptScreens(f);
+  const key = `cas/sha256/${f.digest}`;
+  const stored = f.privateStore.data.get(key);
+  assert.ok(stored);
+  f.privateStore.data.delete(key);
+  await drainArtifactPublications(f.drainer);
+  assert.equal(f.count("screening_cases"), 0);
+  f.privateStore.data.set(key, stored);
+  control(f);
+  f.advance(3_600_000);
+  await drainArtifactPublications(f.drainer);
+  assert.equal(f.count("screening_cases"), 0);
+  control(f, f.targetId, "visible");
+  f.advance(3_600_000);
+  await drainArtifactPublications(f.drainer);
+  assert.equal(f.count("screening_cases"), 1);
+  assert.equal(f.screens(), 3);
+  assert.equal(f.publicStore.writes(), 0);
+});
+
+test("interrupted review registration refuses invented provider metadata and recovers the same case", async () => {
+  const f = await queued();
+  await interruptScreens(f);
+  f.hooks.beforeRun = (sql) => {
+    if (!sql.startsWith("INSERT INTO artifact_publication_reviews")) return;
+    f.hooks.beforeRun = undefined;
+    f.sql.query("UPDATE screening_cases SET provider_status='ok'").run();
+  };
+  await drainArtifactPublications(f.drainer);
+  assert.equal(f.count("artifact_publication_reviews"), 0);
+  assert.equal(f.count("screening_cases"), 1);
+  f.sql.query("UPDATE screening_cases SET provider_status='not-recorded'").run();
+  f.advance(60_000);
+  await drainArtifactPublications(f.drainer);
+  assert.equal(f.count("artifact_publication_reviews"), 1);
+  assert.equal(f.count("screening_cases"), 1);
+  assert.equal(f.screens(), 3);
+  assert.equal(f.publicStore.writes(), 0);
+});
+
+test("reconciliation cannot turn an unexhausted operational hold into manual screening authority", async () => {
+  const f = await queued();
+  f.sql
+    .query(
+      "UPDATE artifact_publication_jobs SET state='held', failure_code='dependency-unavailable'",
+    )
+    .run();
+  await reconcileArtifactPublicationReviews(
+    f.db,
+    f.drainer.privateBucket,
+    f.drainer.artifactOrigin,
+    f.clock(),
+    4,
+  );
+  assert.equal(
+    await openArtifactPublicationReview(f.db, f.drainer.privateBucket, f.id, f.clock()),
+    false,
+  );
+  assert.equal(f.count("screening_cases"), 0);
+  assert.equal(f.screens(), 0);
+});
 
 for (const decision of ["quarantine", "reject", "allow-with-warning"] as const) {
   test(`${decision} artifact hold exposes exact private operator material and requires fresh owner release`, async () => {
@@ -227,22 +436,29 @@ test("operator consent retains generation eight after all source recoveries", as
   );
 });
 
-test("model-only released case stays unavailable and cannot masquerade as operator approval", async () => {
-  const f = await queued(),
-    caseId = await hold(f);
-  f.sql
-    .query(
-      "UPDATE screening_cases SET state='released',decided_at=?,decided_by='platform:model',decision_reason=? WHERE case_id=?",
-    )
-    .run(new Date().toISOString(), "A model-only decision is not operator review.", caseId);
-  const status = ArtifactPublicationStatusSchema.parse(publicationStatus(await job(f)));
-  assert.equal(status.delivery, "held");
-  if (status.delivery !== "held") throw new Error("expected held");
-  assert.equal(status.review?.state, "unavailable");
-  assert.equal(status.recovery, null);
-  await assert.rejects(() => retry(f), /CONFLICT/);
-  assert.equal(f.publicStore.writes(), 0);
-});
+for (const interrupted of [false, true]) {
+  test(`${interrupted ? "interrupted" : "screened"} model-only released case cannot masquerade as operator approval`, async () => {
+    const f = await queued();
+    if (interrupted) {
+      await interruptScreens(f);
+      await drainArtifactPublications(f.drainer);
+    } else await hold(f);
+    const caseId = (await job(f)).review_case_id;
+    assert.ok(caseId);
+    f.sql
+      .query(
+        "UPDATE screening_cases SET state='released',decided_at=?,decided_by='platform:model',decision_reason=? WHERE case_id=?",
+      )
+      .run(new Date().toISOString(), "A model-only decision is not operator review.", caseId);
+    const status = ArtifactPublicationStatusSchema.parse(publicationStatus(await job(f)));
+    assert.equal(status.delivery, "held");
+    if (status.delivery !== "held") throw new Error("expected held");
+    assert.equal(status.review?.state, "unavailable");
+    assert.equal(status.recovery, null);
+    await assert.rejects(() => retry(f), /CONFLICT/);
+    assert.equal(f.publicStore.writes(), 0);
+  });
+}
 
 for (const state of ["rejected", "superseded"] as const) {
   test(`${state} artifact case cannot release bytes`, async () => {
@@ -402,25 +618,31 @@ for (const change of [
   });
 }
 
-for (const change of ["source", "session", "revoke", "privacy"] as const) {
-  test(`commit-time ${change} race atomically refuses reviewed release and its consent receipt`, async () => {
-    const f = await queued();
-    await hold(f);
-    await approve(f);
-    f.hooks.beforeRun = (sql) => {
-      if (!sql.startsWith("INSERT INTO artifact_publication_review_releases")) return;
-      f.hooks.beforeRun = undefined;
-      if (change === "source")
-        f.sql.query("UPDATE event_content SET payload_json='{}' WHERE event_id='EV-1'").run();
-      if (change === "session") f.sql.query("UPDATE sessions SET closed_at='closed'").run();
-      if (change === "revoke") f.sql.query("UPDATE fellow_tokens SET revoked_at=?").run(f.clock());
-      if (change === "privacy") f.sql.query("UPDATE problems SET status='private-draft'").run();
-    };
-    await assert.rejects(() => retry(f));
-    assert.equal((await job(f)).state, "held");
-    assert.equal(f.count("artifact_publication_review_releases"), 0);
-    assert.equal(f.publicStore.writes(), 0);
-  });
+for (const interrupted of [false, true]) {
+  for (const change of ["source", "session", "revoke", "privacy"] as const) {
+    test(`commit-time ${change} race refuses ${interrupted ? "interrupted" : "screened"} reviewed release and its consent receipt`, async () => {
+      const f = await queued();
+      if (interrupted) {
+        await interruptScreens(f);
+        await drainArtifactPublications(f.drainer);
+      } else await hold(f);
+      await approve(f);
+      f.hooks.beforeRun = (sql) => {
+        if (!sql.startsWith("INSERT INTO artifact_publication_review_releases")) return;
+        f.hooks.beforeRun = undefined;
+        if (change === "source")
+          f.sql.query("UPDATE event_content SET payload_json='{}' WHERE event_id='EV-1'").run();
+        if (change === "session") f.sql.query("UPDATE sessions SET closed_at='closed'").run();
+        if (change === "revoke")
+          f.sql.query("UPDATE fellow_tokens SET revoked_at=?").run(f.clock());
+        if (change === "privacy") f.sql.query("UPDATE problems SET status='private-draft'").run();
+      };
+      await assert.rejects(() => retry(f));
+      assert.equal((await job(f)).state, "held");
+      assert.equal(f.count("artifact_publication_review_releases"), 0);
+      assert.equal(f.publicStore.writes(), 0);
+    });
+  }
 }
 
 test("a crash before case registration is repaired once without another screen", async () => {

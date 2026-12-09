@@ -1,7 +1,13 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0178_sponsor_follow_activity.sql`.
+schema through `0179_artifact_interrupted_screening_review.sql`.
+
+Migration `0179_artifact_interrupted_screening_review.sql` lets exhausted
+artifact screening with no recorded result enter operator review. Its guards
+preserve the missing provider observation and three-attempt budget; delivery
+still requires audited approval and fresh owner consent for the exact original
+publication. It replaces three guards without rewriting tables or history.
 
 Migration `0178_sponsor_follow_activity.sql` gives sponsor follow previews an
 ordered index of scientific publications and corrections. It keeps their

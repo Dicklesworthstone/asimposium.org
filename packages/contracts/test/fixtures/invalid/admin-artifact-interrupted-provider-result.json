@@ -1,0 +1,15 @@
+{
+  "id": "QC-0123456789ABCDEFGHJKMNPQRS",
+  "target_id": "P-DEMO/artifact-publications",
+  "created_at": "2026-09-21T12:00:00Z",
+  "coarse_category": "not-recorded",
+  "decision_path": "artifact-screening-interrupted",
+  "provider_status": "ok",
+  "input_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "context_frontier_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "model_version": "not-recorded",
+  "policy_version": "not-recorded",
+  "configuration_digest": "not-recorded",
+  "reviewer_state": "pending-operator-review",
+  "appeal_status": "none"
+}

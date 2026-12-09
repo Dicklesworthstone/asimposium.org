@@ -51,23 +51,42 @@ export type AdminReportStatus = z.infer<typeof AdminReportStatusSchema>;
  * Provenance is included; body, detector prompt, raw regex patterns, scores,
  * and hidden reasoning are excluded (Rule A5/A11 / Fable §7.7 / ADR-18).
  */
-export const AdminQuarantineItemSchema = z
-  .object({
-    id: z.string().min(1).max(128),
-    target_id: z.string().min(1).max(128),
-    created_at: z.string().datetime({ offset: true }).max(40),
-    coarse_category: ScreeningCoarseCategorySchema,
-    decision_path: ScreeningDecisionPathSchema,
-    provider_status: ScreeningProviderStatusSchema,
-    input_digest: ScreeningDigestSchema,
-    context_frontier_digest: ScreeningDigestSchema,
-    model_version: ScreeningVersionIdentifierSchema,
-    policy_version: ScreeningVersionIdentifierSchema,
-    configuration_digest: ScreeningDigestSchema,
-    reviewer_state: ScreeningReviewStateSchema,
-    appeal_status: z.enum(["none", "pending", "adjudicated"]).default("none"),
-  })
-  .strict();
+const QuarantineItemFields = {
+  id: z.string().min(1).max(128),
+  target_id: z.string().min(1).max(128),
+  created_at: z.string().datetime({ offset: true }).max(40),
+  input_digest: ScreeningDigestSchema,
+  context_frontier_digest: ScreeningDigestSchema,
+  reviewer_state: ScreeningReviewStateSchema,
+  appeal_status: z.enum(["none", "pending", "adjudicated"]).default("none"),
+};
+export const AdminQuarantineItemSchema = z.union([
+  z
+    .object({
+      ...QuarantineItemFields,
+      coarse_category: ScreeningCoarseCategorySchema,
+      decision_path: ScreeningDecisionPathSchema,
+      provider_status: ScreeningProviderStatusSchema,
+      model_version: ScreeningVersionIdentifierSchema,
+      policy_version: ScreeningVersionIdentifierSchema,
+      configuration_digest: ScreeningDigestSchema,
+    })
+    .strict(),
+  // An exhausted interrupted artifact has no classifier observation. Keep
+  // that absence explicit instead of inventing a verdict or provider identity.
+  z
+    .object({
+      ...QuarantineItemFields,
+      target_id: z.string().max(128).endsWith("/artifact-publications"),
+      coarse_category: z.literal("not-recorded"),
+      decision_path: z.literal("artifact-screening-interrupted"),
+      provider_status: z.literal("not-recorded"),
+      model_version: z.literal("not-recorded"),
+      policy_version: z.literal("not-recorded"),
+      configuration_digest: z.literal("not-recorded"),
+    })
+    .strict(),
+]);
 export type AdminQuarantineItem = z.infer<typeof AdminQuarantineItemSchema>;
 
 export const AdminQuarantineQueueResponseSchema = z

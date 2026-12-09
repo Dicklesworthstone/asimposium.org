@@ -144,6 +144,33 @@ describe("W8.8c Admin Contracts & Protections", () => {
     expect(AdminQuarantineDecisionRequestSchema.safeParse(invalidDecision).success).toBe(false);
   });
 
+  test("interrupted artifact review records absent provider provenance explicitly", async () => {
+    const interrupted = await Bun.file(
+      new URL("../fixtures/valid/admin-artifact-interrupted-review.json", import.meta.url),
+    ).json();
+    expect(AdminQuarantineItemSchema.safeParse(interrupted).success).toBe(true);
+    const inventedResult = await Bun.file(
+      new URL(
+        "../fixtures/invalid/admin-artifact-interrupted-provider-result.json",
+        import.meta.url,
+      ),
+    ).json();
+    expect(AdminQuarantineItemSchema.safeParse(inventedResult).success).toBe(false);
+    for (const invented of [
+      { coarse_category: "benign-context" },
+      { provider_status: "ok" },
+      { model_version: "classifier-v1" },
+      { policy_version: "policy-v1" },
+      { configuration_digest: "0".repeat(64) },
+      { decision_path: "provider-error-fail-closed" },
+      { target_id: "P-DEMO/claims" },
+      { decision: "pass" },
+    ])
+      expect(AdminQuarantineItemSchema.safeParse({ ...interrupted, ...invented }).success).toBe(
+        false,
+      );
+  });
+
   test("AdminContentControlRequest accepts hide/restore/ban with mandatory reason", () => {
     const validHide = {
       target_id: "P-4DSP",

@@ -18,6 +18,7 @@ import {
 } from "./artifact-publication-store.ts";
 
 const VERSION = "artifact-publication-operator-review-v1";
+const INTERRUPTION_VERSION = "artifact-publication-interruption-v1";
 const sha = /^sha256:[a-f0-9]{64}$/;
 const label = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const candidate = (content: PublicationBytes) =>
@@ -40,15 +41,47 @@ async function reviewInputDigest(job: PublicationJob, context: string) {
   );
 }
 
+async function interruptionObservation(job: PublicationJob): Promise<string | null> {
+  if (job.last_screen_json !== null || job.screen_attempts !== 3) return null;
+  // This is a platform custody witness, not a provider result. It records only
+  // the exhausted durable budget and exact bytes that a human must review.
+  return JSON.stringify({
+    version: INTERRUPTION_VERSION,
+    publication_id: job.publication_id,
+    artifact_sha256: job.sha256,
+    screening_sha256: job.screening_sha256,
+    evidence_sha256: job.evidence_sha256,
+    context_digest: `sha256:${await publicationScreenContext(job)}`,
+    screen_attempts: 3,
+    result: "not-recorded",
+  });
+}
+
 async function heldObservation(job: PublicationJob) {
   if (
     job.state !== "held" ||
     !["screening-held", "dependency-unavailable"].includes(job.failure_code ?? "") ||
-    job.last_screen_json === null ||
     job.released_at !== null ||
-    job.screen_receipt_json !== null
+    job.screen_receipt_json !== null ||
+    job.lease_token !== null ||
+    job.lease_until !== null
   )
     return null;
+  if (job.last_screen_json === null) {
+    const json =
+      job.failure_code === "dependency-unavailable" ? await interruptionObservation(job) : null;
+    return json === null
+      ? null
+      : {
+          json,
+          provider_status: "not-recorded" as const,
+          decision: "not-recorded" as const,
+          coarse_category: "not-recorded",
+          model_version: "not-recorded",
+          policy_version: "not-recorded",
+          configuration_digest: "not-recorded",
+        };
+  }
   try {
     const r = JSON.parse(job.last_screen_json);
     if (
@@ -80,7 +113,7 @@ async function heldObservation(job: PublicationJob) {
       ].includes(r.coarse_category)
     )
       return null;
-    return r as {
+    const observation = r as {
       provider_status: "ok" | "error" | "timeout";
       decision: "pass" | "allow-with-warning" | "quarantine" | "reject";
       coarse_category: string;
@@ -88,6 +121,7 @@ async function heldObservation(job: PublicationJob) {
       policy_version: string;
       configuration_digest: string;
     };
+    return { ...observation, json: job.last_screen_json };
   } catch {
     return null;
   }
@@ -131,6 +165,8 @@ export async function openArtifactPublicationReview(
     contextDigest: context,
     candidate: { kind: "artifact-publication", statement: content.screeningBody, falsifier: null },
     coarseCategory: observation.coarse_category,
+    logCategory:
+      observation.provider_status === "not-recorded" ? "provider-unavailable" : undefined,
     outcome:
       observation.provider_status !== "ok"
         ? "provider-unavailable"
@@ -138,15 +174,20 @@ export async function openArtifactPublicationReview(
           ? "allow-with-warning"
           : "quarantine",
     decisionPath:
-      observation.provider_status === "ok"
-        ? "provider-contextual-hold"
-        : observation.provider_status === "timeout"
-          ? "provider-timeout-fail-closed"
-          : "provider-error-fail-closed",
+      observation.provider_status === "not-recorded"
+        ? "artifact-screening-interrupted"
+        : observation.provider_status === "ok"
+          ? "provider-contextual-hold"
+          : observation.provider_status === "timeout"
+            ? "provider-timeout-fail-closed"
+            : "provider-error-fail-closed",
     providerStatus: observation.provider_status,
     modelVersion: observation.model_version,
     policyVersion: observation.policy_version,
-    configurationDigest: observation.configuration_digest.slice(7),
+    configurationDigest:
+      observation.provider_status === "not-recorded"
+        ? "not-recorded"
+        : observation.configuration_digest.slice(7),
   });
   const result = await db
     .prepare(`INSERT INTO artifact_publication_reviews
@@ -160,7 +201,7 @@ export async function openArtifactPublicationReview(
       inputDigest,
       context,
       candidateDigest,
-      job.last_screen_json,
+      observation.json,
       now,
       opened.caseId,
       candidateJson,
@@ -189,7 +230,8 @@ export async function reconcileArtifactPublicationReviews(
     LEFT JOIN artifact_publication_reviews r USING(publication_id)
     LEFT JOIN artifact_publication_review_attempts a USING(publication_id)
     WHERE b.artifact_origin=? AND j.state='held' AND r.publication_id IS NULL
-      AND j.failure_code IN ('screening-held','dependency-unavailable') AND j.last_screen_json IS NOT NULL
+      AND j.failure_code IN ('screening-held','dependency-unavailable')
+      AND (j.last_screen_json IS NOT NULL OR (j.screen_attempts=3 AND j.failure_code='dependency-unavailable'))
       AND COALESCE(a.next_attempt_at,0)<=?
     ORDER BY COALESCE(a.next_attempt_at,0),j.updated_at,j.publication_id LIMIT ?`)
     .bind(origin, now, limit)
@@ -259,7 +301,7 @@ async function readDecision(db: D1Database, job: PublicationJob): Promise<Review
   if (!d) return null;
   if (
     d.contextual_input_json !== null ||
-    d.observation_json !== job.last_screen_json ||
+    d.observation_json !== (job.last_screen_json ?? (await interruptionObservation(job))) ||
     d.context_digest !== (await publicationScreenContext(job)) ||
     d.input_digest !== (await reviewInputDigest(job, d.context_digest)) ||
     d.candidate_digest !== (await publicationHash(d.candidate_json))
@@ -352,7 +394,9 @@ export async function authorizeArtifactPublicationReview(input: {
     held_at: job.updated_at,
     prior_attempts: job.attempts,
     prior_screen_attempts: job.screen_attempts,
-    prior_last_screen_json: job.last_screen_json,
+    // The immutable SQL snapshot stores the absence as JSON null; the job
+    // retains SQL NULL and never gains a fabricated classifier observation.
+    prior_last_screen_json: job.last_screen_json ?? "null",
     target_event_id: input.pin.evidence.target_event_id,
     target_sha256: input.pin.evidence.target_sha256,
     case_id: d.case_id,

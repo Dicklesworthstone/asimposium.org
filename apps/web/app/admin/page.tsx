@@ -406,8 +406,9 @@ function HeldCandidate({ detail }: { detail: AdminQuarantineCaseDetail | undefin
         <code>{isSponsorAuthored ? detail.sponsor_id : detail.fellow_id}</code>
       </summary>
       <p className="quiet">
-        Inert text. A release lets the author resubmit exactly this candidate in the evaluated
-        context. A changed candidate or public context is screened afresh.
+        {detail.item.decision_path === "artifact-screening-interrupted"
+          ? "Three screening attempts ended without a recorded result. Review the exact retained artifact below; no classifier verdict or provenance was recorded. Approval still requires the owner to renew publication consent from a current session."
+          : "Inert text. A release lets the author resubmit exactly this candidate in the evaluated context. A changed candidate or public context is screened afresh."}
       </p>
       <p>
         <Link
