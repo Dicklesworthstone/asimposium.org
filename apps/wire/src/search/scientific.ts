@@ -85,7 +85,7 @@ async function resolveEvidenceOrReview(
   const pinned = await db
     .prepare(
       `SELECT t.${claimColumn} AS claim_id, t.${versionColumn} AS version,
-              p.public_seq AS cursor, p.unlisted
+              t.source_seq, COALESCE(?, p.public_seq) AS cursor, p.public_seq, p.unlisted
        FROM ${table} t
        JOIN problems p ON p.id = t.problem_id
          AND p.status <> 'private-draft' AND p.unlisted = 0
@@ -94,12 +94,25 @@ async function resolveEvidenceOrReview(
        WHERE t.problem_id = ? AND t.${idColumn} = ?
        LIMIT 1`,
     )
-    .bind(target.problemId, target.id)
-    .first<{ claim_id: string; version: number | null; cursor: number; unlisted: number }>();
-  if (!pinned || pinned.unlisted === 1) return null;
+    .bind(target.through ?? null, target.problemId, target.id)
+    .first<{
+      claim_id: string;
+      version: number | null;
+      source_seq: number;
+      cursor: number;
+      public_seq: number;
+      unlisted: number;
+    }>();
+  if (
+    !pinned ||
+    pinned.unlisted === 1 ||
+    pinned.cursor < pinned.source_seq ||
+    pinned.cursor > pinned.public_seq
+  )
+    return null;
 
   if (isEvidence && pinned.version === null) {
-    const item = await loadHypothesisEvidenceItem(db, target.problemId, target.id);
+    const item = await loadHypothesisEvidenceItem(db, target.problemId, target.id, pinned.cursor);
     if (item === null || item.unlisted || item.face.content === null) return null;
     const withdrawn = item.face.withdrawn ? " (withdrawn)" : "";
     return buildScientificItem(target, {

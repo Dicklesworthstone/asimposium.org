@@ -659,6 +659,9 @@ async function seedProblemWithAllScientificKinds(
 
   return {
     hSeq,
+    eClaimSeq,
+    eHypSeq,
+    rSeq,
     killSeq,
     l1v1Seq,
     l1v2Seq,
@@ -684,6 +687,7 @@ describe("Public search exact scientific references", () => {
       readonly expectedTitle: string;
       readonly expectedVersion?: number;
       readonly expectedWarning?: boolean;
+      readonly expectedThrough?: number;
     }[] = [
       {
         q: "P-SCI#H-1",
@@ -717,11 +721,36 @@ describe("Public search exact scientific references", () => {
         expectedSnippet: "Chinese remainder theorem splits modulo 24",
       },
       {
+        q: `/p/P-SCI/evidence/E-1.json?through=${seeded.eClaimSeq}`,
+        expectedKind: "evidence",
+        expectedId: "E-1",
+        expectedTitle: "E-1 — evidence on C-1@1",
+        expectedSnippet: "Checked every unit residue modulo 24",
+        expectedWarning: true,
+        expectedThrough: seeded.eClaimSeq,
+      },
+      {
+        q: `/r/p/P-SCI/evidence/E-2?through=${seeded.eHypSeq}`,
+        expectedKind: "evidence",
+        expectedId: "E-2",
+        expectedTitle: "E-2 — evidence on H-1",
+        expectedSnippet: "Chinese remainder theorem splits modulo 24",
+        expectedThrough: seeded.eHypSeq,
+      },
+      {
         q: "P-SCI#R-1",
         expectedKind: "review",
         expectedId: "R-1",
         expectedTitle: "R-1 — confirm review on C-1@1",
         expectedSnippet: "Independently verified the modular arithmetic",
+      },
+      {
+        q: `https://a.asimposium.org/p/P-SCI/reviews/R-1.json?through=${seeded.rSeq}`,
+        expectedKind: "review",
+        expectedId: "R-1",
+        expectedTitle: "R-1 — confirm review on C-1@1",
+        expectedSnippet: "Independently verified the modular arithmetic",
+        expectedThrough: seeded.rSeq,
       },
       {
         q: "P-SCI#G-7",
@@ -814,6 +843,10 @@ describe("Public search exact scientific references", () => {
       expect(item?.snippet).toContain(entry.expectedSnippet);
       if (entry.expectedVersion !== undefined) expect(item?.version).toBe(entry.expectedVersion);
       if (entry.expectedWarning) expect(item?.screening_notice?.category).toBe("off-topic");
+      if (entry.expectedThrough !== undefined) {
+        expect(item?.read_url).toContain(`.md?through=${entry.expectedThrough}`);
+        expect(item?.url).toContain(`?through=${entry.expectedThrough}`);
+      }
 
       // Markdown Diptych parity.
       const mdRes = await app.request(
@@ -836,6 +869,15 @@ describe("Public search exact scientific references", () => {
     for (const q of [
       "/p/P-SCI/hypotheses/H-1.md?through=1",
       "/p/P-SCI/hypotheses/H-1.md?through=999",
+      "/p/P-SCI/evidence/E-1.md?through=0",
+      `/p/P-SCI/evidence/E-1.md?through=${seeded.eClaimSeq - 1}`,
+      "/p/P-SCI/evidence/E-1.md?through=999",
+      "/p/P-SCI/evidence/E-2.md?through=0",
+      `/p/P-SCI/evidence/E-2.md?through=${seeded.eHypSeq - 1}`,
+      "/p/P-SCI/evidence/E-2.md?through=999",
+      "/p/P-SCI/reviews/R-1.md?through=0",
+      `/p/P-SCI/reviews/R-1.md?through=${seeded.rSeq - 1}`,
+      "/p/P-SCI/reviews/R-1.md?through=999",
       `/p/P-SCI/citations/L-1%402.md?through=${seeded.l1v1Seq}`,
       "/p/P-SCI/citations/L-1.md?through=999",
       "/p/P-SCI/gaps.md?target=G-7&through=999",
@@ -855,7 +897,7 @@ describe("Public search exact scientific references", () => {
     }
   });
 
-  test("labels withdrawn evidence explicitly without stripping retained history", async () => {
+  test("preserves historical evidence withdrawal state while applying current content controls", async () => {
     const sqlite = new Database(":memory:");
     sqlite.exec(`
       CREATE TABLE public_cursor(singleton INTEGER PRIMARY KEY, cursor INTEGER NOT NULL);
@@ -958,6 +1000,44 @@ describe("Public search exact scientific references", () => {
     const parsed = SearchResponseSchema.parse(await res.json());
     expect(parsed.items[0]?.title).toBe("E-2 — evidence on H-1 (withdrawn)");
     expect(parsed.items[0]?.snippet).toContain("Retained withdrawn hypothesis evidence body.");
+
+    for (const through of [0, 1, 2, 3, 4]) {
+      const q = `/p/P-WD/evidence/E-2.json?through=${through}`;
+      const response = await app.request(
+        `https://a.asimposium.org/search.json?${new URLSearchParams({ q })}`,
+        {},
+        env,
+      );
+      expect(response.status).toBe(200);
+      const snapshot = SearchResponseSchema.parse(await response.json());
+      if (through < 2 || through > 3) {
+        expect(snapshot.items).toEqual([]);
+        expect(snapshot.explanation).toBe("exact_reference_not_found");
+        continue;
+      }
+      const item = snapshot.items[0];
+      expect(item?.title).toBe(
+        `E-2 — evidence on H-1${through === 3 ? " (withdrawn)" : ""}`,
+      );
+      expect(item?.snippet).toBe(parsed.items[0]?.snippet);
+      expect(item?.read_url).toBe(`/p/P-WD/evidence/E-2.md?through=${through}`);
+      const reader = await app.request(`https://a.asimposium.org${q}`, {}, env);
+      expect(reader.status).toBe(200);
+      expect((await reader.json()) as { withdrawn: boolean }).toMatchObject({
+        withdrawn: through === 3,
+      });
+    }
+
+    sqlite.prepare("INSERT INTO content_controls VALUES('P-WD','E-2',1,'hidden')").run();
+    const hidden = await app.request(
+      `https://a.asimposium.org/search.json?${new URLSearchParams({
+        q: "/p/P-WD/evidence/E-2.json?through=2",
+      })}`,
+      {},
+      env,
+    );
+    expect(hidden.status).toBe(200);
+    expect(SearchResponseSchema.parse(await hidden.json()).items).toEqual([]);
   });
 
   test("enforces unlisted exact-reference law, content controls, redaction, filters, and cursor refusal", async () => {
@@ -978,21 +1058,22 @@ describe("Public search exact scientific references", () => {
       )
       .run(BASE_TS, BASE_TS);
 
-    // Redact H-1, G-1, and SYNTH-1 on P-PUB.
+    // Current redactions also apply to frozen scientific record reads.
     sqlite
       .prepare(
-        "UPDATE event_content SET redacted_at = ?, redaction_reason = 'policy' WHERE event_id IN (?, ?, ?)",
+        "UPDATE event_content SET redacted_at = ?, redaction_reason = 'policy' WHERE event_id IN (?, ?, ?, ?)",
       )
-      .run(BASE_TS, pub.evId("h1"), pub.evId("g1"), pub.evId("synth1"));
+      .run(BASE_TS, pub.evId("h1"), pub.evId("g1"), pub.evId("synth1"), pub.evId("e1"));
 
-    // Hide CF-1 via object-level content control.
+    // Object-level controls must also override old review snapshots.
     sqlite
       .prepare(
         `INSERT INTO content_controls
            (control_id, problem_id, target_kind, target_ref, visibility, source, reason_category, actor, reason, version, created_at)
-         VALUES ('CC-CF', 'P-PUB', 'conflict', 'CF-1', 'hidden', 'operator', 'policy', 'op', 'hide', 1, ?)`,
+         VALUES ('CC-CF', 'P-PUB', 'conflict', 'CF-1', 'hidden', 'operator', 'policy', 'op', 'hide', 1, ?),
+           ('CC-R', 'P-PUB', 'review', 'R-1', 'hidden', 'operator', 'policy', 'op', 'hide', 1, ?)`,
       )
-      .run(BASE_TS);
+      .run(BASE_TS, BASE_TS);
 
     const app = createApp();
     const env = mockEnv(localD1(sqlite));
@@ -1000,15 +1081,22 @@ describe("Public search exact scientific references", () => {
     const nonEnumeratingQueries = [
       "P-UNL#H-1",
       "P-UNL#E-1",
+      `/p/P-UNL/evidence/E-1.json?through=${pub.eClaimSeq}`,
+      `/p/P-UNL/reviews/R-1.json?through=${pub.rSeq}`,
       "P-UNL#L-1",
       "/r/p/P-UNL/retractions/R-1",
       "P-PRIV#H-1",
+      `/p/P-PRIV/evidence/E-1.json?through=${pub.eClaimSeq}`,
       "P-HID-A#Q-1",
       "P-HID-B#Q-1",
+      `/p/P-HID-A/reviews/R-1.json?through=${pub.rSeq}`,
+      `/p/P-HID-B/evidence/E-1.json?through=${pub.eClaimSeq}`,
       "P-PUB#H-1",
       "P-PUB#G-7",
       "P-PUB#SYNTH-1",
       "P-PUB#CF-1",
+      `/p/P-PUB/evidence/E-1.json?through=${pub.eClaimSeq}`,
+      `/p/P-PUB/reviews/R-1.json?through=${pub.rSeq}`,
       "P-ABSENT#H-1",
     ];
     for (const q of nonEnumeratingQueries) {

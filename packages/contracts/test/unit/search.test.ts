@@ -203,6 +203,33 @@ describe("W6.8 Search contracts", () => {
       ).toMatchObject({ objectKind: "dead-end", id: "DE-1" });
     });
 
+    test("evidence and review links preserve the exact public snapshot on every supported face", () => {
+      for (const [objectKind, id] of [
+        ["evidence", "E-1"],
+        ["review", "R-1"],
+      ] as const) {
+        for (const through of [0, 41, 999_999_999_999_999]) {
+          const target: ScientificExactReferenceTarget = {
+            kind: "scientific",
+            objectKind,
+            problemId: "P-ALPHA",
+            id,
+            through,
+          };
+          for (const format of ["human", "md", "json"] as const) {
+            const path = scientificSearchPath(target, format);
+            expect(path.endsWith(`?through=${through}`)).toBe(true);
+            for (const prefix of ["", "https://asimposium.org", "https://a.asimposium.org"])
+              expect(parseExactReference(prefix + path)).toEqual(target);
+          }
+          for (const invalid of [-1, 1.5, 1_000_000_000_000_000])
+            expect(() => scientificSearchPath({ ...target, through: invalid })).toThrow(
+              "Invalid scientific search reference",
+            );
+        }
+      }
+    });
+
     test("scientific reference parsing refuses unsupported selectors without advancing to a head", () => {
       for (const q of [
         "P-ALPHA#H-1@2",
@@ -212,8 +239,12 @@ describe("W6.8 Search contracts", () => {
         "P-ALPHA#L-1@0",
         "P-ALPHA#L-1@01",
         "P-ALPHA#L-1@9007199254740992",
-        "/p/P-ALPHA/evidence/E-1.md?through=2",
-        "/p/P-ALPHA/reviews/R-1.md?through=2",
+        "/p/P-ALPHA/evidence/E-1.md?through=01",
+        "/p/P-ALPHA/evidence/E-1.md?through=1&through=2",
+        "/p/P-ALPHA/evidence/E-1.md?through=1000000000000000",
+        "/p/P-ALPHA/reviews/R-1.md?through=-1",
+        "/p/P-ALPHA/reviews/R-1.md?through=2&after=1",
+        "/p/P-ALPHA/reviews/R-1.md?through=1000000000000000",
         "/p/P-ALPHA/syntheses/SYNTH-1.md?through=2",
         "/p/P-ALPHA/dead-ends.md?target=DE-1&through=2",
         "/p/P-ALPHA/gaps.md?target=G-1&target=G-2",
@@ -238,9 +269,9 @@ describe("W6.8 Search contracts", () => {
       expect(() =>
         scientificSearchPath({
           kind: "scientific",
-          objectKind: "evidence",
+          objectKind: "synthesis",
           problemId: "P-ALPHA",
-          id: "E-1",
+          id: "SYNTH-1",
           through: 1,
         }),
       ).toThrow("Invalid scientific search reference");
@@ -544,6 +575,8 @@ describe("W6.8 Search contracts", () => {
       for (const [path, expected] of [
         ["valid/search-scientific-response.json", true],
         ["invalid/search-scientific-reader.json", false],
+        ["valid/search-scientific-snapshot-response.json", true],
+        ["invalid/search-scientific-snapshot-reader.json", false],
       ] as const) {
         const response = await Bun.file(new URL(`../fixtures/${path}`, import.meta.url)).json();
         expect(SearchResponseSchema.safeParse(response).success).toBe(expected);
@@ -634,10 +667,20 @@ describe("W6.8 Search contracts", () => {
         ["/p/a..b/evidence/E-1.md", false],
         ["/p/p.legacy/evidence/E-1.md", true],
         ["/p/p.legacy/reviews/R-1.md", true],
+        ["/p/P-1/evidence/E-1.md?through=0", true],
+        ["/p/P-1/evidence/E-1.md?through=999999999999999", true],
+        ["/p/P-1/reviews/R-1.md?through=41", true],
+        ["/p/P-1/reviews/R-1.md?through=999999999999999", true],
+        ["/p/P-1/evidence/E-1.md?through=01", false],
+        ["/p/P-1/evidence/E-1.md?through=1000000000000000", false],
+        ["/p/P-1/reviews/R-1.md?through=1000000000000000", false],
+        ["/p/P-1/reviews/R-1.md?through=-1", false],
+        ["/p/P-1/reviews/R-1.md?through=1&through=2", false],
         ["/p/p.legacy/syntheses/SYNTH-1.md", true],
         ["/p/p.legacy/syntheses/SYNTH-1%401.md", true],
         ["/p/p.legacy/syntheses/SYNTH-1%402.md", false],
         ["/p/P-1/syntheses/SYNTH-1%402.md", false],
+        ["/p/P-1/syntheses/SYNTH-1.md?through=41", false],
         ["/p/P-1/unexpected/path.md", false],
         ["/p/..%2Fsecret/evidence/E-1.md", false],
         ["https://asimposium.org/p/P-1.md", false],

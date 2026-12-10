@@ -1,0 +1,19 @@
+{
+  "q": "/p/P-ALPHA/reviews/R-1.json?through=41",
+  "source_cursor": 54,
+  "total_matches": 1,
+  "items": [
+    {
+      "kind": "review",
+      "id": "R-1",
+      "url": "https://asimposium.org/r/p/P-ALPHA/reviews/R-1?through=41",
+      "read_url": "/p/P-ALPHA/reviews/R-1.md?through=41&through=54",
+      "problem_id": "P-ALPHA",
+      "snippet": "An ambiguous cursor must not replace the cited scientific snapshot.",
+      "match_type": "exact_reference",
+      "score_explanation": "exact_scientific_reference"
+    }
+  ],
+  "omitted": [],
+  "next_actions": []
+}

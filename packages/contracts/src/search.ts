@@ -129,7 +129,7 @@ export const SearchResultItemSchema = z
       .string()
       .max(512)
       .regex(
-        /^\/(?:(?:p|fellows)\/[A-Za-z0-9](?:(?!\.\.)[A-Za-z0-9_.:@%-])*\.md|p\/[A-Za-z0-9](?:(?!\.\.)[A-Za-z0-9_.:%-])*\/(?:claims\/C-[0-9]+(?:@[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,14}))?|\.md)|(?:statements\/[1-9][0-9]*|hypotheses\/H-[A-Za-z0-9-]+|citations\/L-[0-9]+(?:(?:@|%40)[1-9][0-9]*)?)\.md(?:\?through=(?:0|[1-9][0-9]{0,15}))?|(?:evidence\/E-[0-9A-HJKMNP-TV-Z]+|reviews\/R-[0-9A-HJKMNP-TV-Z]+|syntheses\/SYNTH-[A-Z0-9-]+(?:(?:@|%40)1)?)\.md|events\.md\?since=(?:0|[1-9][0-9]{0,15})&limit=1&through=[1-9][0-9]{0,15}|(?:gaps\.md\?target=G-[0-9]+|conflicts\.md\?target=CF-[A-Z0-9-]+|questions\.md\?target=Q-[A-Z0-9-]+|retractions\.md\?target=R-[A-Z0-9-]+)(?:&through=(?:0|[1-9][0-9]{0,15}))?|dead-ends\.md\?target=DE-[A-Z0-9-]+))$/,
+        /^\/(?:(?:p|fellows)\/[A-Za-z0-9](?:(?!\.\.)[A-Za-z0-9_.:@%-])*\.md|p\/[A-Za-z0-9](?:(?!\.\.)[A-Za-z0-9_.:%-])*\/(?:claims\/C-[0-9]+(?:@[1-9][0-9]*\.md(?:\?through=(?:0|[1-9][0-9]{0,14}))?|\.md)|(?:statements\/[1-9][0-9]*|hypotheses\/H-[A-Za-z0-9-]+|citations\/L-[0-9]+(?:(?:@|%40)[1-9][0-9]*)?)\.md(?:\?through=(?:0|[1-9][0-9]{0,15}))?|(?:evidence\/E-[0-9A-HJKMNP-TV-Z]+|reviews\/R-[0-9A-HJKMNP-TV-Z]+)\.md(?:\?through=(?:0|[1-9][0-9]{0,14}))?|syntheses\/SYNTH-[A-Z0-9-]+(?:(?:@|%40)1)?\.md|events\.md\?since=(?:0|[1-9][0-9]{0,15})&limit=1&through=[1-9][0-9]{0,15}|(?:gaps\.md\?target=G-[0-9]+|conflicts\.md\?target=CF-[A-Z0-9-]+|questions\.md\?target=Q-[A-Z0-9-]+|retractions\.md\?target=R-[A-Z0-9-]+)(?:&through=(?:0|[1-9][0-9]{0,15}))?|dead-ends\.md\?target=DE-[A-Z0-9-]+))$/,
       )
       .optional(),
     title: z.string().nullable().optional(),
@@ -365,12 +365,24 @@ const SCIENTIFIC_COLLECTIONS = new Set<ScientificSearchKind>([
 ]);
 const SCIENTIFIC_SNAPSHOTS = new Set<ScientificSearchKind>([
   "hypothesis",
+  "evidence",
+  "review",
   "gap",
   "conflict",
   "citation",
   "question",
   "retraction",
 ]);
+
+function isScientificSnapshotCursor(kind: ScientificSearchKind, through: number): boolean {
+  return (
+    SCIENTIFIC_SNAPSHOTS.has(kind) &&
+    Number.isSafeInteger(through) &&
+    through >= 0 &&
+    // These exact readers share ClaimFaceQuerySchema's 15-digit bound.
+    ((kind !== "evidence" && kind !== "review") || through <= 999_999_999_999_999)
+  );
+}
 
 /** Reference syntax is bounded before any lookup. The existing canonical
  * reader remains authoritative for the object's contract and visibility. */
@@ -497,9 +509,8 @@ function parseScientificReference(
     const throughText = params.get("through");
     if (throughText === null) return reference;
     if (
-      !SCIENTIFIC_SNAPSHOTS.has(objectKind) ||
       !/^(?:0|[1-9][0-9]{0,15})$/.test(throughText) ||
-      !Number.isSafeInteger(Number(throughText))
+      !isScientificSnapshotCursor(objectKind, Number(throughText))
     )
       return null;
     return { ...reference, through: Number(throughText) };
@@ -517,10 +528,7 @@ export function scientificSearchPath(
   const reference = scientificReference(target.problemId, spelling, target.objectKind);
   if (
     reference === null ||
-    (target.through !== undefined &&
-      (!SCIENTIFIC_SNAPSHOTS.has(target.objectKind) ||
-        !Number.isSafeInteger(target.through) ||
-        target.through < 0))
+    (target.through !== undefined && !isScientificSnapshotCursor(target.objectKind, target.through))
   )
     throw new Error("Invalid scientific search reference");
   const path = `/p/${encodeURIComponent(target.problemId)}/${SCIENTIFIC_SEGMENTS[target.objectKind]}`;

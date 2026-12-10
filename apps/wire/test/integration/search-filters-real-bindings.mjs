@@ -469,6 +469,36 @@ async function searchFiltersJourney({
   const claimEvItem = JSON.parse(
     claimEvFace.items.find((item) => item.id === claimEvidence.evidence_id).body,
   );
+  const hypEvFaceRes = await read(`/p/${active}/evidence/${hypEvidence.evidence_id}.json`);
+  assert.equal(hypEvFaceRes.status, 200);
+  const hypEvFace = await hypEvFaceRes.json();
+  const reviewFaceRes = await read(`/p/${active}/reviews/${review.review_id}.json`);
+  assert.equal(reviewFaceRes.status, 200);
+  const reviewFace = await reviewFaceRes.json();
+  const reviewItem = JSON.parse(reviewFace.items.find((item) => item.id === review.review_id).body);
+  const scientificSnapshots = [
+    {
+      kind: "evidence",
+      segment: "evidence",
+      id: claimEvidence.evidence_id,
+      seq: claimEvItem.seq,
+      event: claimEvItem.event,
+    },
+    {
+      kind: "evidence",
+      segment: "evidence",
+      id: hypEvidence.evidence_id,
+      seq: hypEvFace.publication.seq,
+      event: hypEvFace.publication.event_id,
+    },
+    {
+      kind: "review",
+      segment: "reviews",
+      id: review.review_id,
+      seq: reviewItem.seq,
+      event: reviewItem.event,
+    },
+  ];
   const retraction = await call(
     `/v1/sessions/${session.session_id}/evidence/${claimEvidence.evidence_id}/retract`,
     {
@@ -479,6 +509,28 @@ async function searchFiltersJourney({
       reason: "Replacing initial enumeration with a general inductive proof.",
     },
     author,
+    200,
+  );
+  await call(
+    `/v1/sessions/${session.session_id}/evidence/${hypEvidence.evidence_id}/retract`,
+    {
+      source_event_id: hypEvFace.publication.event_id,
+      source_digest: `sha256:${hypEvFace.publication.payload_sha256}`,
+      reason: "Withdrawing the exploratory note while checking the leaf argument's assumptions.",
+    },
+    author,
+    200,
+  );
+  await call(
+    `/v1/sessions/${reviewSession.session_id}/reviews/${review.review_id}/retract`,
+    {
+      source_event_id: reviewItem.event,
+      source_digest: reviewItem.content_digest.startsWith("sha256:")
+        ? reviewItem.content_digest
+        : `sha256:${reviewItem.content_digest}`,
+      reason: "Withdrawing this confirmation until the independent domain check is complete.",
+    },
+    reviewer,
     200,
   );
   // Real citation on the unlisted problem for non-enumeration proof on Workerd/D1.
@@ -652,14 +704,69 @@ async function searchFiltersJourney({
     assert.equal(item.match_type, "exact_reference");
     assert.equal(item.score_explanation, "exact_scientific_reference");
     assert.ok(item.snippet.includes(expectedText), `snippet mismatch for ${refQuery}`);
-    if (expectedId === claimEvidence.evidence_id) {
-      assert.ok(item.title?.includes("(withdrawn)"), "withdrawn evidence must be labeled");
+    if (scientificSnapshots.some((snapshot) => snapshot.id === expectedId)) {
+      assert.ok(item.title?.includes("(withdrawn)"), "withdrawn scientific inputs must be labeled");
     }
     const mdRes = await read(path({ q: refQuery, kind: expectedKind }, "md"));
     assert.equal(mdRes.status, 200);
     assert.ok((await mdRes.text()).includes(item.read_url));
     const readerRes = await read(item.read_url);
     assert.equal(readerRes.status, 200, `canonical read_url 200 failed for ${item.read_url}`);
+  }
+
+  // Copy the actual event-tail object URL into search after later withdrawals.
+  // Both search faces and the returned reader must retain the cited scientific cut.
+  const latestHeadRes = await read(`/p/${active}/events.json?since=0&limit=1`);
+  assert.equal(latestHeadRes.status, 200);
+  const latestCursor = (await latestHeadRes.json()).page_end.through;
+  for (const snapshot of scientificSnapshots) {
+    const tailRes = await read(
+      `/p/${active}/events.json?since=${snapshot.seq - 1}&limit=1&through=${snapshot.seq}`,
+    );
+    assert.equal(tailRes.status, 200);
+    const tail = await tailRes.json();
+    assert.equal(tail.events[0].event.id, snapshot.event);
+    const objectUrl = tail.events[0].event.object_url;
+    assert.equal(
+      objectUrl,
+      `/p/${active}/${snapshot.segment}/${snapshot.id}.json?through=${snapshot.seq}`,
+    );
+    const reference = `https://a.asimposium.org${objectUrl}`;
+    const found = await search({ q: reference, kind: snapshot.kind, status: "retired" });
+    assert.equal(found.items.length, 1, `event snapshot must resolve: ${objectUrl}`);
+    const item = found.items[0];
+    assert.equal(item.id, snapshot.id);
+    assert.equal(item.read_url, objectUrl.replace(".json?", ".md?"));
+    assert.equal(item.url, `https://asimposium.org/r${objectUrl.replace(".json?", "?")}`);
+    assert.ok(!item.title.includes("(withdrawn)"), "a later withdrawal must not rewrite this cut");
+    const markdownRes = await read(path({ q: reference, kind: snapshot.kind }, "md"));
+    assert.equal(markdownRes.status, 200);
+    assert.ok((await markdownRes.text()).includes(item.read_url));
+    const readerRes = await read(item.read_url);
+    assert.equal(readerRes.status, 200);
+    const pinnedRes = await read(objectUrl);
+    assert.equal(pinnedRes.status, 200);
+    const pinnedFace = await pinnedRes.json();
+    assert.equal(pinnedFace.cursor, snapshot.seq);
+    if (snapshot.id === hypEvidence.evidence_id) {
+      assert.equal(pinnedFace.withdrawn, false);
+    } else {
+      const pinnedItem = JSON.parse(pinnedFace.items.find((entry) => entry.id === snapshot.id).body);
+      assert.equal(pinnedItem.scientific_status.withdrawal, "not-recorded");
+    }
+    assert.equal(
+      (await search({ q: reference, status: "active" })).items.length,
+      0,
+      "current discovery filters still apply to historical scientific references",
+    );
+    for (const through of [0, snapshot.seq - 1, latestCursor + 1]) {
+      const absent = await search({
+        q: `/p/${active}/${snapshot.segment}/${snapshot.id}.json?through=${through}`,
+        kind: snapshot.kind,
+      });
+      assert.equal(absent.items.length, 0);
+      assert.equal(absent.explanation, "exact_reference_not_found");
+    }
   }
   // Unlisted exact scientific citation stays non-enumerating; mismatched filter & cursor fail closed.
   const unlistedRes = await search({ q: `${unlisted}#${unlistedCitation.citation_id}` });
@@ -691,6 +798,7 @@ async function searchFiltersJourney({
       stage: "search-scientific-exact-verified",
       kinds: 10,
       checked: scientificChecks.length,
+      historical_snapshots_checked: scientificSnapshots.length,
     }),
   );
 
@@ -701,6 +809,7 @@ async function searchFiltersJourney({
     undiscoverable_problems_checked: 2,
     result_readers_checked: 7,
     scientific_exact_readers_checked: scientificChecks.length,
+    scientific_snapshot_readers_checked: scientificSnapshots.length,
   };
 }
 
