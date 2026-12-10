@@ -120,6 +120,35 @@ await runLocalWorkerJourney(
         author,
         201,
       );
+      const rejectMissingLease = async (object) => {
+        const before = await call(`/v1/sessions/${authorSession}`, undefined, author);
+        const beforeLeases = LeaseListResponseSchema.parse(
+          await call(`/v1/sessions/${authorSession}/leases`, undefined, author),
+        );
+        const refusal = await call(
+          `/v1/sessions/${authorSession}/leases`,
+          {
+            object,
+            objective: "Investigate the exact cited scientific object.",
+            deliverable: "A checked result about that object.",
+          },
+          author,
+          404,
+          `packs-missing-lease-${object}`,
+        );
+        assert.equal(refusal.code, "LEASE_TARGET_NOT_FOUND");
+        const after = await call(`/v1/sessions/${authorSession}`, undefined, author);
+        assert.equal(after.public_cursor, before.public_cursor);
+        assert.deepEqual(
+          LeaseListResponseSchema.parse(
+            await call(`/v1/sessions/${authorSession}/leases`, undefined, author),
+          ),
+          beforeLeases,
+          "an ordinal-looking reference cannot reserve a different scientific object",
+        );
+      };
+      assert.notEqual(firstHypothesis.hypothesis_id, "H-1");
+      await rejectMissingLease("H-1");
       const acquired = LeaseAcquireResponseSchema.parse(
         await call(
           `/v1/sessions/${authorSession}/leases`,
@@ -133,6 +162,8 @@ await runLocalWorkerJourney(
           201,
         ),
       ).lease;
+      assert.equal(acquired.object, firstHypothesis.hypothesis_id);
+      assert.equal(acquired.object_id, firstHypothesis.hypothesis_id);
       const listedLeases = LeaseListResponseSchema.parse(
         await call(`/v1/sessions/${authorSession}/leases`, undefined, author),
       );
@@ -255,6 +286,8 @@ await runLocalWorkerJourney(
         author,
         201,
       );
+      assert.notEqual(frontierGap.gap_id, "G-1");
+      await rejectMissingLease("G-1");
       const claimLease = LeaseAcquireResponseSchema.parse(
         await call(
           `/v1/sessions/${authorSession}/leases`,

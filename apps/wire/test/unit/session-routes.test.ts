@@ -7684,6 +7684,66 @@ describe("session protocol routes", () => {
     expect(await snapshot()).toEqual(after);
   });
 
+  test("lease acquisition resolves exact scientific identities, never collection ordinals", async () => {
+    let leaseScreens = 0;
+    const f = await ledgerPackFixture({
+      screenPromotion: async (input) => {
+        if (input.kind === "lease-acquire") leaseScreens++;
+        return { decision: "pass", coarse_category: "benign-context", provider_status: "ok" };
+      },
+    });
+    // The first gap follows a claim event; the first hypothesis has an opaque
+    // identity. Neither collection's first item is named G-1 or H-1.
+    expect(f.gap.gap_id).not.toBe("G-1");
+    expect(f.hypothesis.hypothesis_id).not.toBe("H-1");
+    const snapshot = async () => ({
+      cursor: await f.db.prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'").first(),
+      events: await f.db.prepare("SELECT COUNT(*) AS n FROM events").first(),
+      leases: await f.db.prepare("SELECT COUNT(*) AS n FROM leases").first(),
+      replays: await f.db
+        .prepare("SELECT COUNT(*) AS n FROM session_write_replays WHERE scope = 'acquire_lease'")
+        .first(),
+    });
+    const before = await snapshot();
+    const acquire = (object: string, key: string) =>
+      f.call(`${f.path}/leases`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": key },
+        body: JSON.stringify({
+          object,
+          objective: "Inspect the exact referenced work product",
+          deliverable: "A scoped follow-up with the source identity",
+        }),
+      });
+    for (const [index, reference] of ["G-1", "H-1", "G-0", "H-9007199254740993"].entries()) {
+      const response = await acquire(reference, `lease-unknown-identity-${index}`);
+      expect(response.status, await response.clone().text()).toBe(404);
+      expect(ProblemDocumentSchema.parse(await response.json()).code).toBe(
+        "LEASE_TARGET_NOT_FOUND",
+      );
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(await snapshot()).toEqual(before);
+    }
+    expect(leaseScreens).toBe(0);
+
+    for (const [index, reference] of [f.gap.gap_id, String(f.hypothesis.hypothesis_id)].entries()) {
+      const response = await acquire(reference, `lease-exact-identity-${index}`);
+      expect(response.status, await response.clone().text()).toBe(201);
+      const accepted = LeaseAcquireResponseSchema.parse(await response.json());
+      expect(accepted.lease.object).toBe(reference);
+      expect(accepted.lease.object_id).toBe(reference);
+      const replay = await acquire(reference, `lease-exact-identity-${index}`);
+      expect(replay.status, await replay.clone().text()).toBe(200);
+      expect(LeaseAcquireResponseSchema.parse(await replay.json())).toEqual(accepted);
+      const duplicate = await acquire(reference, `lease-already-held-${index}`);
+      expect(duplicate.status, await duplicate.clone().text()).toBe(409);
+      expect(ProblemDocumentSchema.parse(await duplicate.json()).code).toBe("LEASE_ALREADY_EXISTS");
+    }
+    // Killed hypotheses remain addressable for coordination about their
+    // recorded elimination; an identity repair does not invent lifecycle policy.
+    expect(leaseScreens).toBe(2);
+  });
+
   test("lease acquisition screens objective/deliverable before publication and replays without rescreening", async () => {
     let hold = true;
     let screens = 0;
@@ -19802,13 +19862,13 @@ describe("committed promotion outbox nudge", () => {
         return response;
       };
 
-      // Fellow A acquires parallel-safe lease on H-1
+      // Fellow A acquires a parallel-safe lease on the returned hypothesis ID.
       const acqA = await post(
         f.call,
         `${f.path}/leases`,
         {
-          object: "H-1",
-          objective: "Replicate hypothesis H-1 route",
+          object: f.hypothesis.hypothesis_id,
+          objective: "Replicate the recorded hypothesis route",
           deliverable: "Verification script",
           parallel_safe: true,
         },
@@ -19816,7 +19876,7 @@ describe("committed promotion outbox nudge", () => {
       );
       expect(LeaseAcquireResponseSchema.parse(await acqA.json()).lease.parallel_safe).toBe(true);
 
-      // Fellow B also acquires parallel-safe lease on H-1 -> 201 permitted!
+      // Fellow B also acquires a parallel-safe lease on the same route.
       const fellowB = await addApprovedFellow(f, {
         suffix: "fellow-b-par",
         scopes: ["promote", "review"],
@@ -19834,8 +19894,8 @@ describe("committed promotion outbox nudge", () => {
         fellowB.call,
         `${pathB}/leases`,
         {
-          object: "H-1",
-          objective: "Independent replication of H-1 by Fellow B",
+          object: f.hypothesis.hypothesis_id,
+          objective: "Independent replication of the recorded route by Fellow B",
           deliverable: "Independent check",
           parallel_safe: true,
         },
@@ -19843,7 +19903,7 @@ describe("committed promotion outbox nudge", () => {
       );
       expect(LeaseAcquireResponseSchema.parse(await acqB.json()).lease.parallel_safe).toBe(true);
 
-      // But a third fellow trying to acquire exclusive lease on H-1 is refused (409 LEASED)
+      // A third fellow trying to acquire an exclusive lease is refused (409 LEASED).
       const fellowC = await addApprovedFellow(f, {
         suffix: "fellow-c-excl",
         scopes: ["promote", "review"],
@@ -19861,8 +19921,8 @@ describe("committed promotion outbox nudge", () => {
         fellowC.call,
         `${pathC}/leases`,
         {
-          object: "H-1",
-          objective: "Exclusive takeover of parallel H-1",
+          object: f.hypothesis.hypothesis_id,
+          objective: "Exclusive takeover of the route under parallel investigation",
           deliverable: "None",
           parallel_safe: false,
         },
@@ -19879,9 +19939,9 @@ describe("committed promotion outbox nudge", () => {
         method: "POST",
         headers: { "content-type": "application/json", "idempotency-key": "recover-gap-lease" },
         body: JSON.stringify({
-          object: "G-1",
-          objective: "Fill gap G-1",
-          deliverable: "Lemma closing G-1",
+          object: f.gap.gap_id,
+          objective: "Fill the recorded proof gap",
+          deliverable: "A lemma closing the recorded proof gap",
         }),
       });
       expect(acquire.status, await acquire.clone().text()).toBe(201);
@@ -19941,13 +20001,13 @@ describe("committed promotion outbox nudge", () => {
         return response;
       };
 
-      // Fellow acquires lease on G-1 (proof gap)
+      // Fellow acquires a lease on the gap's exact filing sequence.
       const acq = await post(
         `${f.path}/leases`,
         {
-          object: "G-1",
-          objective: "Fill gap G-1",
-          deliverable: "Lemma closing G-1",
+          object: f.gap.gap_id,
+          objective: "Fill the recorded proof gap",
+          deliverable: "A lemma closing the recorded proof gap",
           parallel_safe: false,
         },
         201,
@@ -19975,7 +20035,11 @@ describe("committed promotion outbox nudge", () => {
       expect(updatedExp - Date.now()).toBeGreaterThan(7100 * 1000);
 
       // Close session with handback
-      const closeRes = await post(`${f.path}/close`, { handback: "Finished work on G-1" }, 201);
+      const closeRes = await post(
+        `${f.path}/close`,
+        { handback: `Finished work on ${f.gap.gap_id}` },
+        201,
+      );
       expect(closeRes.status).toBe(201);
 
       // Verify lease status in DB is released
@@ -20017,8 +20081,8 @@ describe("committed promotion outbox nudge", () => {
         f.call,
         `${f.path}/leases`,
         {
-          object: "G-1",
-          objective: "Work on G-1",
+          object: f.gap.gap_id,
+          objective: "Work on the recorded proof gap",
           deliverable: "Deliverable 2",
           parallel_safe: true,
         },
@@ -20031,7 +20095,7 @@ describe("committed promotion outbox nudge", () => {
       const listJson = LeaseListResponseSchema.parse(await listRes.json());
       expect(listJson.leases).toHaveLength(2);
       expect(listJson.leases.some((l) => l.object === "C-1")).toBe(true);
-      expect(listJson.leases.some((l) => l.object === "G-1")).toBe(true);
+      expect(listJson.leases.some((l) => l.object === f.gap.gap_id)).toBe(true);
 
       // Release C-1 via POST
       const relPost = await post(
@@ -20045,14 +20109,14 @@ describe("committed promotion outbox nudge", () => {
       expect(relBody.status).toBe("released");
       expect(relBody.object).toBe("C-1");
 
-      // Now list again -> only G-1 remains active
+      // Now list again: only the gap remains active.
       const listAfter = LeaseListResponseSchema.parse(
         await (await f.call(`${f.path}/leases`)).json(),
       );
       expect(listAfter.leases).toHaveLength(1);
-      expect(listAfter.leases[0]?.object).toBe("G-1");
+      expect(listAfter.leases[0]?.object).toBe(f.gap.gap_id);
 
-      // Non-holder attempts to release G-1 -> 403 LEASE_NOT_HOLDER
+      // A non-holder cannot release the gap lease (403 LEASE_NOT_HOLDER).
       const fellowB = await addApprovedFellow(f, { suffix: "fellow-b-rel", scopes: ["promote"] });
       const openB = await post(
         fellowB.call,
@@ -20063,7 +20127,7 @@ describe("committed promotion outbox nudge", () => {
       const sessionB = SessionOpenResponseSchema.parse(await openB.json());
       const pathB = `/v1/sessions/${sessionB.session_id}`;
 
-      const unauthRel = await fellowB.call(`${pathB}/leases/G-1/release`, {
+      const unauthRel = await fellowB.call(`${pathB}/leases/${f.gap.gap_id}/release`, {
         method: "POST",
         headers: { "content-type": "application/json", "idempotency-key": "unauth-rel-1" },
         body: JSON.stringify({}),
@@ -20071,15 +20135,15 @@ describe("committed promotion outbox nudge", () => {
       expect(unauthRel.status).toBe(403);
       expect(((await unauthRel.json()) as { code: string }).code).toBe("LEASE_NOT_HOLDER");
 
-      // Holder releases G-1 via DELETE
-      const relDel = await f.call(`${f.path}/leases/G-1`, {
+      // The holder releases the exact gap lease via DELETE.
+      const relDel = await f.call(`${f.path}/leases/${f.gap.gap_id}`, {
         method: "DELETE",
         headers: { "idempotency-key": "rel-del-g1" },
       });
       expect(relDel.status).toBe(200);
       const delBody = LeaseReleaseResponseSchema.parse(await relDel.json());
       expect(delBody.status).toBe("released");
-      expect(delBody.object).toBe("G-1");
+      expect(delBody.object).toBe(f.gap.gap_id);
 
       // List now empty
       const listEmpty = LeaseListResponseSchema.parse(

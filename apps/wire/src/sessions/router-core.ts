@@ -2589,10 +2589,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     | undefined
   > {
     const trimmed = rawRef.trim();
-    const prefixMatch = /^([CHGQ])-(\d+)$/i.exec(trimmed);
-    if (prefixMatch?.[1] && prefixMatch[2]) {
+    // Hypothesis IDs are opaque strings (including all-numeric spellings),
+    // so only sequence-based object kinds accept numeric short references.
+    const prefixMatch = /^([CGQ])-(\d+)$/i.exec(trimmed);
+    const seqNum = prefixMatch?.[2] ? Number(prefixMatch[2]) : Number.NaN;
+    if (prefixMatch?.[1] && Number.isSafeInteger(seqNum) && seqNum > 0) {
       const typeLetter = prefixMatch[1].toUpperCase();
-      const seqNum = Number.parseInt(prefixMatch[2], 10);
       if (typeLetter === "C") {
         const targetId = `C-${seqNum}`;
         const row = await db
@@ -2606,33 +2608,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             canonicalRef: row.id,
           };
         }
-      } else if (typeLetter === "H") {
-        const targetId = `H-${seqNum}`;
-        const row = await db
-          .prepare(
-            "SELECT hypothesis_id FROM hypotheses WHERE problem_id = ? AND (hypothesis_id = ? OR hypothesis_id = ?)",
-          )
-          .bind(problemId, trimmed, targetId)
-          .first<{ hypothesis_id: string }>();
-        const hypId =
-          row?.hypothesis_id ??
-          (seqNum > 0
-            ? (
-                await db
-                  .prepare(
-                    "SELECT hypothesis_id FROM hypotheses WHERE problem_id = ? ORDER BY created_at ASC LIMIT 1 OFFSET ?",
-                  )
-                  .bind(problemId, seqNum - 1)
-                  .first<{ hypothesis_id: string }>()
-              )?.hypothesis_id
-            : undefined);
-        if (hypId) {
-          return {
-            kind: "hypothesis",
-            objectId: hypId,
-            canonicalRef: targetId,
-          };
-        }
       } else if (typeLetter === "G") {
         const targetId = `G-${seqNum}`;
         const row = await db
@@ -2641,23 +2616,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           )
           .bind(problemId, trimmed, targetId)
           .first<{ gap_id: string }>();
-        const gapId =
-          row?.gap_id ??
-          (seqNum > 0
-            ? (
-                await db
-                  .prepare(
-                    "SELECT gap_id FROM proof_gaps WHERE problem_id = ? ORDER BY created_at ASC LIMIT 1 OFFSET ?",
-                  )
-                  .bind(problemId, seqNum - 1)
-                  .first<{ gap_id: string }>()
-              )?.gap_id
-            : undefined);
-        if (gapId) {
+        // G-n names its filing's ledger sequence, not the nth gap. Other
+        // event kinds occupy sequence numbers, so ordinal lookup misroutes.
+        if (row) {
           return {
             kind: "proof_gap",
-            objectId: gapId,
-            canonicalRef: targetId,
+            objectId: row.gap_id,
+            canonicalRef: row.gap_id,
           };
         }
       } else if (typeLetter === "Q") {
