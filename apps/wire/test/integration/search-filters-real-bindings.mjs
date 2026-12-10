@@ -751,7 +751,9 @@ async function searchFiltersJourney({
     if (snapshot.id === hypEvidence.evidence_id) {
       assert.equal(pinnedFace.withdrawn, false);
     } else {
-      const pinnedItem = JSON.parse(pinnedFace.items.find((entry) => entry.id === snapshot.id).body);
+      const pinnedItem = JSON.parse(
+        pinnedFace.items.find((entry) => entry.id === snapshot.id).body,
+      );
       assert.equal(pinnedItem.scientific_status.withdrawal, "not-recorded");
     }
     assert.equal(

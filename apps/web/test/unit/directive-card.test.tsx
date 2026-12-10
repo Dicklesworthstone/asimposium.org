@@ -22,7 +22,7 @@ afterAll(() => {
 type ManagerProps = Parameters<typeof card.DirectiveManager>[0];
 
 function managerProps(fellows: readonly SponsorFellowSummary[]): ManagerProps {
-  return { fellows, directives: [], configured: true };
+  return { sponsorId: "usr_1234567890abcdef", fellows, directives: [], configured: true };
 }
 
 function fellow(id: string): SponsorFellowSummary {

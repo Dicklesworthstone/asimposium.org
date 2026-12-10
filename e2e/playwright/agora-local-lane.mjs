@@ -3599,7 +3599,68 @@ async function main() {
       const directiveCard = sponsorPage.locator('section[aria-labelledby="directives-title"]');
       await directiveCard.locator("select").first().selectOption({ label: "agora-lane-author" });
       await directiveCard.locator("textarea").fill(DIRECTIVE_TEXT);
+
+      // Forward the actual server action through Next and the signed Worker
+      // write, then lose only its reply. No success response or database is
+      // fabricated: the retry must recover the same durable inbox delivery.
+      const loseDirectiveReply = async (mode, button, input, draft) => {
+        const forwarded = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        let intercepted = false;
+        const actionUrl = `${agora.origin}/console`;
+        const handler = async (route) => {
+          const request = route.request();
+          if (intercepted || request.method() !== "POST" ||
+              !(await request.headerValue("next-action"))) {
+            await route.continue();
+            return;
+          }
+          intercepted = true;
+          try {
+            const response = await route.fetch({ timeout: 20_000 });
+            forwarded.resolve(response.status());
+            await release.promise;
+            await route.abort("failed");
+          } catch (error) {
+            forwarded.reject(error);
+            await route.abort("failed").catch(() => undefined);
+          }
+        };
+        let timer;
+        await sponsorPage.route(actionUrl, handler);
+        try {
+          await button.click();
+          const forwardedStatus = await Promise.race([
+            forwarded.promise,
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error("directive reply was not intercepted")), 20_000);
+            }),
+          ]);
+          record(`directive ${mode}: the interrupted request reached the real server`,
+            forwardedStatus === 200, forwardedStatus);
+          record(`directive ${mode}: pending delivery pins the recipient, text, verb and mode`,
+            await directiveCard.locator("select, input, textarea, button").evaluateAll(
+              (controls) => controls.length > 0 && controls.every((control) => control.disabled),
+            ));
+        } finally {
+          clearTimeout(timer);
+          release.resolve();
+          await sponsorPage.unroute(actionUrl, handler);
+        }
+        await directiveCard.getByRole("status").filter({ hasText: "could not be confirmed" })
+          .waitFor({ timeout: 20_000 });
+        record(`directive ${mode}: a lost reply preserves the exact draft for retry`,
+          (await input.inputValue()) === draft);
+        record(`directive ${mode}: uncertainty does not claim that the write failed`,
+          (await directiveCard.getByRole("status").innerText()).includes("earlier send may already"));
+      };
+
+      await loseDirectiveReply("form",
+        directiveCard.getByRole("button", { name: "Deliver directive" }),
+        directiveCard.locator("textarea"), DIRECTIVE_TEXT);
       await directiveCard.getByRole("button", { name: "Deliver directive" }).click();
+      await directiveCard.getByRole("status").filter({ hasText: "delivered to the Fellow inbox" })
+        .waitFor({ timeout: 20_000 });
       const status = await directiveCard
         .getByRole("status")
         .textContent({ timeout: 20_000 })
@@ -3622,6 +3683,22 @@ async function main() {
         "directive: another sponsor's Fellow never receives it",
         !JSON.stringify(await inbox(reviewerToken)).includes(DIRECTIVE_TEXT),
       );
+      const paletteText = "Keep the modulo 8 boundary explicit (lane palette 7Q4).";
+      const paletteCommand = `focus ${fellowId} ${paletteText}`;
+      await directiveCard.getByRole("button", { name: "Command palette", exact: true }).click();
+      await directiveCard.locator(".palette-input").fill(paletteCommand);
+      await loseDirectiveReply("palette",
+        directiveCard.getByRole("button", { name: "Send command", exact: true }),
+        directiveCard.locator(".palette-input"), paletteCommand);
+      await directiveCard.getByRole("button", { name: "Send command", exact: true }).click();
+      await directiveCard.getByRole("status").filter({ hasText: "directive delivered to Fellow" })
+        .waitFor({ timeout: 20_000 });
+      record("directive palette: retry recovers one delivery and clears only the submitted command",
+        (await inbox(authorToken)).filter((item) =>
+          item.type === "sponsor_directive" && JSON.stringify(item).includes(paletteText)).length === 1 &&
+          (await directiveCard.locator(".palette-input").inputValue()) === "");
+      record("directive palette: another sponsor's Fellow never receives it",
+        !JSON.stringify(await inbox(reviewerToken)).includes(paletteText));
       const sponsorInboxPath = `/console/inbox/${encodeURIComponent(fellowId)}`;
       record(
         "sponsor inbox: the console links to the Fellow's private notices",

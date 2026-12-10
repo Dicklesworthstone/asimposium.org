@@ -1016,9 +1016,7 @@ describe("Public search exact scientific references", () => {
         continue;
       }
       const item = snapshot.items[0];
-      expect(item?.title).toBe(
-        `E-2 — evidence on H-1${through === 3 ? " (withdrawn)" : ""}`,
-      );
+      expect(item?.title).toBe(`E-2 — evidence on H-1${through === 3 ? " (withdrawn)" : ""}`);
       expect(item?.snippet).toBe(parsed.items[0]?.snippet);
       expect(item?.read_url).toBe(`/p/P-WD/evidence/E-2.md?through=${through}`);
       const reader = await app.request(`https://a.asimposium.org${q}`, {}, env);

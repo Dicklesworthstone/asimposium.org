@@ -86,10 +86,12 @@ export function ProblemWorkRequest({
 }
 
 export function DirectiveManager({
+  sponsorId,
   fellows,
   directives,
   configured,
 }: {
+  readonly sponsorId: string;
   readonly fellows: readonly SponsorFellowSummary[];
   readonly directives: readonly SponsorDirectiveReceipt[];
   readonly configured: boolean;
@@ -106,6 +108,9 @@ export function DirectiveManager({
     NonNullable<Extract<DirectorExecutionResult, { ok: false }>["handoff"]> | null
   >(null);
   const attemptKeys = useRef(new Map<string, string>());
+  // Pin the submitted command before React paints its pending state. A late
+  // receipt must not clear a newer draft or switch its recipient or input mode.
+  const inFlight = useRef(false);
   const [pending, startTransition] = useTransition();
   const router = useRouter();
 
@@ -146,7 +151,9 @@ export function DirectiveManager({
         <button
           type="button"
           className={inputMode === "form" ? "btn-active" : "btn-quiet"}
+          disabled={pending}
           onClick={() => {
+            if (inFlight.current) return;
             setInputMode("form");
             setMessage(null);
             setHandoff(null);
@@ -158,7 +165,9 @@ export function DirectiveManager({
         <button
           type="button"
           className={inputMode === "palette" ? "btn-active" : "btn-quiet"}
+          disabled={pending}
           onClick={() => {
+            if (inFlight.current) return;
             setInputMode("palette");
             setMessage(null);
             setHandoff(null);
@@ -190,6 +199,7 @@ export function DirectiveManager({
                 value={fellowId}
                 disabled={pending || eligible.length === 0}
                 onChange={(event) => {
+                  if (inFlight.current) return;
                   const next = event.target.value;
                   if (!eligible.some((fellow) => fellow.fellow_id === next)) return;
                   setFellowId(next);
@@ -210,7 +220,9 @@ export function DirectiveManager({
               Directive
               <select
                 value={verb}
+                disabled={pending}
                 onChange={(event) => {
+                  if (inFlight.current) return;
                   const next = event.target.value;
                   if (next === "focus" || next === "forbid" || next === "unfocus") setVerb(next);
                 }}
@@ -239,7 +251,10 @@ export function DirectiveManager({
                 value={text}
                 maxLength={500}
                 rows={3}
-                onChange={(event) => setText(event.target.value)}
+                disabled={pending}
+                onChange={(event) => {
+                  if (!inFlight.current) setText(event.target.value);
+                }}
                 style={{ width: "100%" }}
               />
             </label>
@@ -250,7 +265,7 @@ export function DirectiveManager({
               type="button"
               disabled={pending || fellowId === "" || (verb !== "unfocus" && text.trim() === "")}
               onClick={() => {
-                if (!eligible.some((fellow) => fellow.fellow_id === fellowId)) return;
+                if (inFlight.current || !eligible.some((fellow) => fellow.fellow_id === fellowId)) return;
                 setMessage(null);
                 setHandoff(null);
                 const request = {
@@ -260,16 +275,29 @@ export function DirectiveManager({
                 } as const;
                 const signature = `form:${JSON.stringify(request)}`;
                 const idempotencyKey = keyForAttempt(signature);
+                inFlight.current = true;
                 startTransition(async () => {
-                  const result = await issueSponsorDirective(request, idempotencyKey);
-                  if (!result.ok) {
-                    setMessage(result.message);
-                    return;
+                  try {
+                    const result = await issueSponsorDirective(request, idempotencyKey, sponsorId);
+                    if (!result.ok) {
+                      setMessage(result.message);
+                      return;
+                    }
+                    attemptKeys.current.delete(signature);
+                    setMessage("Directive delivered to the Fellow inbox.");
+                    if (verb !== "unfocus") setText("");
+                    try {
+                      router.refresh();
+                    } catch {
+                      // The matching receipt remains authoritative.
+                    }
+                  } catch {
+                    setMessage(
+                      "Delivery could not be confirmed. Your directive draft is kept. Retry unchanged to recover its receipt; an earlier send may already have reached the Fellow.",
+                    );
+                  } finally {
+                    inFlight.current = false;
                   }
-                  attemptKeys.current.delete(signature);
-                  setMessage("Directive delivered to the Fellow inbox.");
-                  if (verb !== "unfocus") setText("");
-                  router.refresh();
                 });
               }}
             >
@@ -288,7 +316,9 @@ export function DirectiveManager({
               maxLength={2048}
               disabled={pending}
               placeholder="focus FEL-1234 Investigate lemma 3.1"
-              onChange={(e) => setPaletteCommand(e.target.value)}
+              onChange={(e) => {
+                if (!inFlight.current) setPaletteCommand(e.target.value);
+              }}
               style={{ width: "100%", marginTop: "0.25rem", fontFamily: "monospace" }}
             />
           </label>
@@ -367,22 +397,35 @@ export function DirectiveManager({
               type="button"
               disabled={pending || paletteParse === null || !paletteParse.ok}
               onClick={() => {
-                if (!paletteParse || !paletteParse.ok) return;
+                if (inFlight.current || !paletteParse || !paletteParse.ok) return;
                 setMessage(null);
                 setHandoff(null);
                 const signature = `palette:${formatDirectorCommand(paletteParse.command)}`;
                 const idempotencyKey = keyForAttempt(signature);
+                inFlight.current = true;
                 startTransition(async () => {
-                  const result = await executeDirectorCommand(paletteCommand, idempotencyKey);
-                  if (!result.ok) {
+                  try {
+                    const result = await executeDirectorCommand(paletteCommand, idempotencyKey, sponsorId);
+                    if (!result.ok) {
+                      setMessage(result.message);
+                      setHandoff(result.handoff ?? null);
+                      return;
+                    }
+                    attemptKeys.current.delete(signature);
                     setMessage(result.message);
-                    setHandoff(result.handoff ?? null);
-                    return;
+                    setPaletteCommand("");
+                    try {
+                      router.refresh();
+                    } catch {
+                      // The matching receipt remains authoritative.
+                    }
+                  } catch {
+                    setMessage(
+                      "The command outcome could not be confirmed. Your command is kept. Retry unchanged to recover its receipt; an earlier send may already have taken effect.",
+                    );
+                  } finally {
+                    inFlight.current = false;
                   }
-                  attemptKeys.current.delete(signature);
-                  setMessage(result.message);
-                  setPaletteCommand("");
-                  router.refresh();
                 });
               }}
             >

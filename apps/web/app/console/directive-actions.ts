@@ -63,10 +63,14 @@ export type DirectorExecutionResult =
 export async function issueSponsorDirective(
   request: SponsorDirectiveRequest,
   idempotencyKey: string,
+  expectedSponsorId: string,
 ): Promise<DirectiveActionResult> {
   const session = await auth();
   if (!session?.user || !isCanonicalSponsorId(session.user.id)) {
     return { ok: false, message: "Sign in again before issuing a directive." };
+  }
+  if (session.user.id !== expectedSponsorId) {
+    return { ok: false, message: "Your signed-in account changed. Reload the console before issuing a directive." };
   }
   return deliverDirective(session.user.id, request, idempotencyKey);
 }
@@ -155,6 +159,7 @@ export async function requestProblemWork(
 export async function executeDirectorCommand(
   rawInput: string,
   idempotencyKey: string,
+  expectedSponsorId: string,
 ): Promise<DirectorExecutionResult> {
   if (typeof rawInput !== "string" || rawInput.length > 2048) {
     return {
@@ -181,6 +186,9 @@ export async function executeDirectorCommand(
   const session = await auth();
   if (!session?.user || !isCanonicalSponsorId(session.user.id)) {
     return { ok: false, message: "Sign in again before issuing a directive." };
+  }
+  if (session.user.id !== expectedSponsorId) {
+    return { ok: false, message: "Your signed-in account changed. Reload the console before issuing a directive." };
   }
 
   const cmd = parseResult.command;

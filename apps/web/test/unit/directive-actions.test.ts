@@ -146,7 +146,7 @@ describe("issueSponsorDirective server action", () => {
       text: "Investigate lemma 3.1",
     };
 
-    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY);
+    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
     expect(res).toEqual({
       ok: false,
       message: "Sign in again before issuing a directive.",
@@ -164,12 +164,30 @@ describe("issueSponsorDirective server action", () => {
       text: "Investigate lemma 3.1",
     };
 
-    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY);
+    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
     expect(res).toEqual({
       ok: false,
       message: "Sign in again before issuing a directive.",
     });
     expect(capture.lastStoaCallArgs).toBeNull();
+  });
+
+  test("a retained directive cannot move to a different signed-in account", async () => {
+    currentAuthSponsorId = "usr_fedcba0987654321";
+    capture.lastStoaCallArgs = null;
+    stoaCallResult = { ok: true, data: VALID_RECEIPT };
+    const request: SponsorDirectiveRequest = {
+      fellow_id: VALID_FELLOW_ID,
+      verb: "focus",
+      text: "Investigate lemma 3.1",
+    };
+
+    const result = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
+    expect(result).toEqual({
+      ok: false,
+      message: "Your signed-in account changed. Reload the console before issuing a directive.",
+    });
+    expect(getLastStoaCallArgs()).toBeNull();
   });
 
   test("rejects when directive request is invalid (focus without text)", async () => {
@@ -181,7 +199,7 @@ describe("issueSponsorDirective server action", () => {
       verb: "focus" as const,
     } as unknown as SponsorDirectiveRequest;
 
-    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY);
+    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
     expect(res).toEqual({
       ok: false,
       message: "The directive draft is invalid.",
@@ -199,7 +217,7 @@ describe("issueSponsorDirective server action", () => {
       text: "should not be here",
     } as unknown as SponsorDirectiveRequest;
 
-    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY);
+    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
     expect(res).toEqual({
       ok: false,
       message: "The directive draft is invalid.",
@@ -219,7 +237,7 @@ describe("issueSponsorDirective server action", () => {
 
     // Test invalid keys: empty, with spaces, too long (>160)
     for (const badKey of ["", "has spaces", "x".repeat(161), "invalid@chars!"]) {
-      const res = await issueSponsorDirective(request, badKey);
+      const res = await issueSponsorDirective(request, badKey, VALID_SPONSOR_ID);
       expect(res).toEqual({
         ok: false,
         message: "The directive draft is invalid.",
@@ -239,7 +257,7 @@ describe("issueSponsorDirective server action", () => {
       text: "Investigate lemma 3.1",
     };
 
-    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY);
+    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
     expect(res).toEqual({
       ok: false,
       message: "Directive delivery is not configured on this deployment.",
@@ -264,7 +282,7 @@ describe("issueSponsorDirective server action", () => {
       text: "Do not expand this proof path",
     };
 
-    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY);
+    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
     expect(res).toEqual({
       ok: false,
       message:
@@ -282,7 +300,7 @@ describe("issueSponsorDirective server action", () => {
       verb: "unfocus",
     };
 
-    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY);
+    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
     expect(res).toEqual({
       ok: false,
       message:
@@ -301,7 +319,7 @@ describe("issueSponsorDirective server action", () => {
       text: "Investigate lemma 3.1",
     };
 
-    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY);
+    const res = await issueSponsorDirective(request, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
     expect(res).toEqual({
       ok: true,
       receipt: VALID_RECEIPT,
@@ -318,14 +336,14 @@ describe("issueSponsorDirective server action", () => {
     stoaCallResult = { ok: true, data: { ...VALID_RECEIPT, fellow_id: "FEL-87654321" } };
     const result = await issueSponsorDirective({
       fellow_id: VALID_FELLOW_ID, verb: "focus", text: VALID_RECEIPT.text!,
-    }, VALID_IDEMPOTENCY_KEY);
+    }, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.message).toContain("did not match");
   });
 
   describe("executeDirectorCommand", () => {
     test("rejects invalid syntax with supported verbs list", async () => {
-      const res = await executeDirectorCommand("unsupported-verb FEL-1234", VALID_IDEMPOTENCY_KEY);
+      const res = await executeDirectorCommand("unsupported-verb FEL-1234", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
       expect(res.ok).toBe(false);
       if (!res.ok) {
         expect(res.code).toBe("UNKNOWN_DIRECTOR_VERB");
@@ -336,10 +354,45 @@ describe("issueSponsorDirective server action", () => {
 
     test("rejects when unauthenticated", async () => {
       currentAuthSponsorId = null;
-      const res = await executeDirectorCommand("focus FEL-1234 Investigate lemma 3.1", VALID_IDEMPOTENCY_KEY);
+      const res = await executeDirectorCommand("focus FEL-1234 Investigate lemma 3.1", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
       expect(res.ok).toBe(false);
       if (!res.ok) {
         expect(res.message).toBe("Sign in again before issuing a directive.");
+      }
+    });
+
+    test("a stale palette cannot use another account's directive, governance or operator authority", async () => {
+      currentAuthSponsorId = "usr_fedcba0987654321";
+      currentAuthIssuedAt = Math.floor(Date.now() / 1000);
+      capture.lastStoaCallArgs = null;
+      writerCapCalls.length = 0;
+      hideCalls.length = 0;
+      operatorCalls.length = 0;
+      revalidatedPaths.length = 0;
+      try {
+        for (const isOperator of [false, true]) {
+          operatorAllowed = isOperator;
+          for (const command of [
+            `focus ${VALID_FELLOW_ID} Investigate lemma 3.1`,
+            `assign ${VALID_FELLOW_ID} P-SP4D as critic`,
+            "cap P-SP4D 12",
+            "hide P-SP4D private moderation context",
+            `pause ${VALID_FELLOW_ID}`,
+          ]) {
+            const result = await executeDirectorCommand(command, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
+            expect(result).toEqual({
+              ok: false,
+              message: "Your signed-in account changed. Reload the console before issuing a directive.",
+            });
+          }
+        }
+        expect(getLastStoaCallArgs()).toBeNull();
+        expect(writerCapCalls).toHaveLength(0);
+        expect(hideCalls).toHaveLength(0);
+        expect(operatorCalls).toHaveLength(0);
+        expect(revalidatedPaths).toHaveLength(0);
+      } finally {
+        operatorAllowed = false;
       }
     });
 
@@ -350,6 +403,7 @@ describe("issueSponsorDirective server action", () => {
       const res = await executeDirectorCommand(
         `focus ${VALID_FELLOW_ID} Investigate lemma 3.1`,
         VALID_IDEMPOTENCY_KEY,
+        VALID_SPONSOR_ID,
       );
       expect(res.ok).toBe(true);
       if (res.ok) {
@@ -365,6 +419,7 @@ describe("issueSponsorDirective server action", () => {
       const res = await executeDirectorCommand(
         `unfocus ${VALID_FELLOW_ID}`,
         VALID_IDEMPOTENCY_KEY,
+        VALID_SPONSOR_ID,
       );
       expect(res.ok).toBe(true);
       if (res.ok) {
@@ -484,6 +539,7 @@ describe("issueSponsorDirective server action", () => {
       const res = await executeDirectorCommand(
         `assign ${VALID_FELLOW_ID} P-SP4D as critic`,
         VALID_IDEMPOTENCY_KEY,
+        VALID_SPONSOR_ID,
       );
       expect(res.ok).toBe(true);
       if (res.ok) {
@@ -503,7 +559,7 @@ describe("issueSponsorDirective server action", () => {
       currentAuthSponsorId = VALID_SPONSOR_ID;
       stoaCallResult = { ok: false, reason: "refused", status: 403 };
       const result = await executeDirectorCommand(
-        `assign ${VALID_FELLOW_ID} P-OTHER as worker`, VALID_IDEMPOTENCY_KEY,
+        `assign ${VALID_FELLOW_ID} P-OTHER as worker`, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID,
       );
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.message).toContain("Stoa refused");
@@ -516,6 +572,7 @@ describe("issueSponsorDirective server action", () => {
       const res = await executeDirectorCommand(
         `transfer ${VALID_FELLOW_ID} usr_sponsor_bob`,
         VALID_IDEMPOTENCY_KEY,
+        VALID_SPONSOR_ID,
       );
       expect(res.ok).toBe(false);
       if (!res.ok) {
@@ -534,6 +591,7 @@ describe("issueSponsorDirective server action", () => {
       const res = await executeDirectorCommand(
         "cap P-SP4D 12",
         VALID_IDEMPOTENCY_KEY,
+        VALID_SPONSOR_ID,
       );
       expect(res.ok).toBe(true);
       if (res.ok) {
@@ -552,7 +610,7 @@ describe("issueSponsorDirective server action", () => {
         { ok: false, reason: "refused", status: 403 },
       ] as const) {
         writerCapResult = failure;
-        const result = await executeDirectorCommand("cap P-SP4D 12", VALID_IDEMPOTENCY_KEY);
+        const result = await executeDirectorCommand("cap P-SP4D 12", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
         expect(result.ok).toBe(false);
       }
     });
@@ -561,7 +619,7 @@ describe("issueSponsorDirective server action", () => {
       currentAuthSponsorId = VALID_SPONSOR_ID;
       for (const receipt of [{ ...writerCap, id: "P-OTHER" }, { ...writerCap, writer_cap: 8 }]) {
         writerCapResult = { ok: true, data: receipt };
-        const result = await executeDirectorCommand("cap P-SP4D 12", VALID_IDEMPOTENCY_KEY);
+        const result = await executeDirectorCommand("cap P-SP4D 12", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
         expect(result.ok).toBe(false);
         if (!result.ok) expect(result.message).toContain("did not match");
       }
@@ -577,7 +635,7 @@ describe("issueSponsorDirective server action", () => {
         [`revoke ${VALID_FELLOW_ID}`, "#fellows-title"],
         ["publish P-SP4D", "#problems-title"],
       ]) {
-        const result = await executeDirectorCommand(command!, VALID_IDEMPOTENCY_KEY);
+        const result = await executeDirectorCommand(command!, VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID);
         expect(result.ok).toBe(false);
         if (!result.ok) {
           expect(result.code).toBe("DIRECTOR_CONFIRMATION_REQUIRED");
@@ -597,7 +655,7 @@ describe("issueSponsorDirective server action", () => {
       operatorCalls.length = 0;
       revalidatedPaths.length = 0;
       const result = await executeDirectorCommand(
-        "hide P-SP4D private moderation context", VALID_IDEMPOTENCY_KEY,
+        "hide P-SP4D private moderation context", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID,
       );
       expect(result.ok).toBe(true);
       if (result.ok) {
@@ -631,7 +689,7 @@ describe("issueSponsorDirective server action", () => {
         for (const time of [undefined, now - 2000, now + 2000, Number.NaN]) {
           currentAuthIssuedAt = time;
           const result = await executeDirectorCommand(
-            "hide P-SP4D private moderation context", VALID_IDEMPOTENCY_KEY,
+            "hide P-SP4D private moderation context", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID,
           );
           expect(result.ok).toBe(false);
           if (!result.ok) expect(result.code).toBe("STEP_UP_REQUIRED");
@@ -653,7 +711,7 @@ describe("issueSponsorDirective server action", () => {
       hideCalls.length = 0;
       revalidatedPaths.length = 0;
       const result = await executeDirectorCommand(
-        "hide P-SP4D private operator reason", VALID_IDEMPOTENCY_KEY,
+        "hide P-SP4D private operator reason", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID,
       );
       expect(result.ok).toBe(true);
       expect(hideCalls).toHaveLength(0);
@@ -669,7 +727,7 @@ describe("issueSponsorDirective server action", () => {
       ]]);
       expect(revalidatedPaths).toEqual([["/", "layout"]]);
       operatorCalls.length = 0;
-      expect((await executeDirectorCommand("hide P-SP4D short", VALID_IDEMPOTENCY_KEY)).ok)
+      expect((await executeDirectorCommand("hide P-SP4D short", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID)).ok)
         .toBe(false);
       expect(operatorCalls).toHaveLength(0);
       operatorAllowed = false;
@@ -689,13 +747,13 @@ describe("issueSponsorDirective server action", () => {
       ] as const) {
         hideResult = failure;
         expect((await executeDirectorCommand(
-          "hide P-SP4D private moderation context", VALID_IDEMPOTENCY_KEY,
+          "hide P-SP4D private moderation context", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID,
         )).ok).toBe(false);
       }
       operatorAllowed = true;
       operatorResult = { ok: true, data: { ...operatorReceipt, action: "restore" } };
       expect((await executeDirectorCommand(
-        "hide P-SP4D private moderation context", VALID_IDEMPOTENCY_KEY,
+        "hide P-SP4D private moderation context", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID,
       )).ok).toBe(false);
       expect(revalidatedPaths).toHaveLength(0);
       operatorAllowed = false;
@@ -713,7 +771,7 @@ describe("issueSponsorDirective server action", () => {
         [`assign ${VALID_FELLOW_ID} P-SP4D`, "invalid key"],
         [null as unknown as string, VALID_IDEMPOTENCY_KEY],
       ]) {
-        expect((await executeDirectorCommand(command!, key!)).ok).toBe(false);
+        expect((await executeDirectorCommand(command!, key!, VALID_SPONSOR_ID)).ok).toBe(false);
       }
       expect(getLastStoaCallArgs()).toBeNull();
       expect(writerCapCalls).toHaveLength(0);

@@ -684,6 +684,8 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
             public ledger content.
           </p>
           <DirectiveManager
+            key={sponsorId ?? "unconfigured"}
+            sponsorId={sponsorId ?? ""}
             fellows={fellows}
             directives={directives}
             configured={configured && writesConfigured}
