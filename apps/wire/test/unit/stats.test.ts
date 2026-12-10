@@ -620,6 +620,39 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
     }
   });
 
+  test("a partial event history (events without content controls) falls back to the inventory count", async () => {
+    const sql = new Database(":memory:");
+    try {
+      sql.exec(`
+        CREATE TABLE problems (
+          id TEXT PRIMARY KEY,
+          public_seq INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active',
+          unlisted INTEGER NOT NULL DEFAULT 0,
+          sponsor_id TEXT
+        );
+        CREATE TABLE claims (
+          problem_id TEXT NOT NULL,
+          id TEXT NOT NULL,
+          statement TEXT NOT NULL,
+          PRIMARY KEY (problem_id, id)
+        );
+        CREATE TABLE events (id TEXT PRIMARY KEY, problem_id TEXT NOT NULL, seq INTEGER NOT NULL);
+
+        INSERT INTO problems VALUES ('P-PH', 1, '2026-11-20T00:00:00.000Z', '2026-11-20T01:00:00.000Z', 'active', 0, 'usr_a');
+        INSERT INTO claims VALUES ('P-PH', 'C-1', 'A claim from a partially migrated store');
+      `);
+
+      const stats = await loadPlatformStats(sqliteAsD1(sql));
+      expect(stats.quality.claims_total).toBe(1);
+      expect(stats.quality.claims_by_disposition).toEqual({ unassessed: 1 });
+    } finally {
+      sql.close();
+    }
+  });
+
   test("legacy review and retraction projections alone cannot establish standing or independent coverage", async () => {
     const sql = new Database(":memory:");
     try {

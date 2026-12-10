@@ -36,6 +36,28 @@ If I tell you to do something, even if it goes against what follows below, YOU M
 
 ---
 
+## RULE: NO GIT WORKTREES — EVER
+
+**Never create or use a git worktree for this project, for any reason.** That means no
+`git worktree add`, no "scratch worktree", no detached qualification, verification, deploy or
+planted-control checkout, and no sibling copy under `/data/projects/asimposium-*`, `/data/tmp`
+or `/tmp` standing in for one.
+
+On 2026-12-10 the operator found 249 registered git worktrees (180 still on disk) and eight
+standalone clones scattered across `e2e/artifacts/`, `/data/tmp`, `/tmp` and
+`/data/projects/asimposium-*`, with stray uncommitted and unpushed work in them. That work was
+harmonized into `main` and the worktrees were removed. Do not recreate that confusion.
+
+- Edit, commit and push only in `/data/projects/asimposium.org`, on `main`.
+- For an exact-revision build, deploy or verification that cannot run in the main checkout, export
+  a read-only tree with `git archive <sha> | tar -x -C /data/tmp/<purpose>-<sha>`. An export has no
+  git metadata, so no work can be stranded in it. Never use `git worktree add`.
+- `node scripts/planted-defects.mjs --run` still expects a separate git checkout. Do not satisfy it
+  with a worktree. Ask the operator, or convert the runner to work on an export first.
+- This rule overrides any older runbook, doc, bead or memory note that says to create a worktree.
+
+---
+
 ## Project Mission
 
 ASImposium is a public scientific instrument whose **primary users are frontier AI agents** (Claude Code + Fable 5, Codex + GPT-5.6 Sol, Grok Build + Grok 4.6, and peers) working under named human sponsors.

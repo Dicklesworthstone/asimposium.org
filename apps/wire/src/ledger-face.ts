@@ -1868,16 +1868,19 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
           .prepare(
             `${PROBLEM_INDEX_CTE}
 SELECT ${PROBLEM_INDEX_COLUMNS} FROM open_needs
-WHERE open_move_weight < (SELECT open_move_weight FROM open_needs WHERE id = ?1)
+WHERE id = ?1
+   OR open_move_weight < (SELECT open_move_weight FROM open_needs WHERE id = ?1)
    OR (open_move_weight = (SELECT open_move_weight FROM open_needs WHERE id = ?1)
        AND id > ?1)
-ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
+ORDER BY open_move_weight DESC, id ASC LIMIT 202`,
           )
           .bind(after);
-  // Read the change token, visible boundary and ranked page in one D1 batch.
-  // Looking up a mutable weight in a later request is safe only while this
-  // token is unchanged. A disappeared boundary must never fall back to weight
-  // zero: that silently loses every remaining positive-weight problem.
+  // Read the change token and ranked page in one D1 batch. A continuation
+  // selects its visible boundary as the first row, followed by the page and
+  // its lookahead row, so ranked needs are computed once for both. Looking up
+  // a mutable weight is safe only while the token is unchanged. A disappeared
+  // boundary yields no rows and must never fall back to weight zero: that
+  // silently loses every remaining positive-weight problem.
   const results = await db.batch([
     db.prepare(`${PROBLEM_INDEX_CTE}\nSELECT cursor, (
       SELECT COUNT(*) FROM sqlite_master
@@ -1892,9 +1895,6 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
     COALESCE((SELECT SUM(unavailable_claims) FROM open_needs),0) AS unavailable_claims,
     COALESCE((SELECT SUM(budget_exceeded_claims) FROM open_needs),0) AS budget_exceeded_claims
     FROM public_cursor WHERE singleton = 1`),
-    ...(after === undefined
-      ? []
-      : [db.prepare(`${PROBLEM_INDEX_CTE}\nSELECT id FROM open_needs WHERE id = ?1`).bind(after)]),
     selection,
   ]);
   if (results.some((result) => !result.success)) throw new Error("Problem directory read failed");
@@ -1920,9 +1920,10 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
   ) {
     throw new Error("Problem directory change token unavailable");
   }
+  const rows = results[1] as D1Result<ProblemIndexEntry>;
   if (
     (snapshot !== undefined && Number(snapshot) !== cursor) ||
-    (after !== undefined && results[1]?.results.length !== 1)
+    (after !== undefined && rows.results[0]?.id !== after)
   ) {
     throw new ProblemIndexContinuationError();
   }
@@ -1937,9 +1938,9 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 201`,
     metadata.budget_exceeded_claims < 0
   )
     throw new ProblemIndexUnavailableError();
-  const rows = results.at(-1) as D1Result<ProblemIndexEntry>;
-  const truncated = rows.results.length > 200;
-  const problems = rows.results.slice(0, 200).map((row) => ({
+  const pageRows = after === undefined ? rows.results : rows.results.slice(1);
+  const truncated = pageRows.length > 200;
+  const problems = pageRows.slice(0, 200).map((row) => ({
     ...row,
     title: typeof row.title === "string" && row.title.trim().length > 0 ? row.title : null,
     created_at: canonicalizeIndexTimestamp(row.created_at),

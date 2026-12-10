@@ -88,9 +88,11 @@ async function measureClaimStandings(db: D1Database, tables: ReadonlySet<string>
     awaitingIndependence: 0,
     buckets: {} as Record<string, number>,
   };
-  // A legacy projection can measure its inventory, but cannot establish
-  // standing from review rows without the digest-bound event history.
-  if (!tables.has("events") && !tables.has("event_content") && !tables.has("content_controls")) {
+  // A legacy or partially migrated projection can measure its inventory, but
+  // cannot establish standing from review rows without the digest-bound event
+  // history and its content controls. The standing query below reads all
+  // three tables, so any one missing must take this inventory-only path.
+  if (!tables.has("events") || !tables.has("event_content") || !tables.has("content_controls")) {
     result.total = await scalarInt(
       db,
       `SELECT COUNT(*) AS value FROM claims
@@ -270,8 +272,10 @@ export async function loadPlatformStats(
           AND publication.seq <= p.public_seq ORDER BY publication.seq LIMIT 1)`
     : "p.created_at";
   const activeFellowClause = fellowCols.has("status") ? "f.status = 'active'" : "1=1";
+  // measurePublicOutcomes reads all three tables; a partial history keeps the
+  // legacy aggregate path rather than failing on a missing table.
   const hasEventOutcomes =
-    tables.has("events") || tables.has("event_content") || tables.has("content_controls");
+    tables.has("events") && tables.has("event_content") && tables.has("content_controls");
   const hasReportNote = reportCols.has("note");
   const hasReportProblemId = reportCols.has("problem_id");
   const falseSolvedPredicate = hasReportNote
