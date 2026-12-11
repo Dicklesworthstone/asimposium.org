@@ -430,6 +430,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0180_directive_disclosure_work_origins.sql
   db/migrations/0181_artifact_availability_generations.sql
   db/migrations/0182_directive_disclosure_retry_notices.sql
+  db/migrations/0183_artifact_publication_availability.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -1198,6 +1199,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0180_directive_disclosure_work_origins.sql
   0181_artifact_availability_generations.sql
   0182_directive_disclosure_retry_notices.sql
+  0183_artifact_publication_availability.sql
 )
 
 

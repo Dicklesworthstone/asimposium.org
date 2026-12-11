@@ -175,11 +175,16 @@ test("available move guidance agrees with mounted POSTs, published schemas and a
       throw new Error(`Missing canonical move contract: ${template.move}`);
     const contract = definition[1];
     const document = JSON.parse(schema.body);
-    // POST /v1/sessions/:id/review accepts either a direct review_request or a
-    // saved workshop review publication (review_submission union); the move
-    // template teaches the direct arm and must still validate against both.
+    // Review, evidence and hypothesis POSTs accept either the direct request or
+    // a saved workshop publication (the *_submission union); the move template
+    // teaches the direct arm and must still validate against both.
+    const submissionUnion: Record<string, string> = {
+      review_request: "review_submission",
+      evidence_request: "evidence_submission",
+      hypothesis_request: "hypothesis_submission",
+    };
     const expectedOpenApiProperty =
-      family === "sessions" && property === "review_request" ? "review_submission" : property;
+      family === "sessions" ? (submissionUnion[property] ?? property) : property;
     expect(operation?.requestBody.content["application/json"].schema.$ref, template.move).toBe(
       `${origin}/schemas/${family}.v1.json#/properties/${expectedOpenApiProperty}`,
     );

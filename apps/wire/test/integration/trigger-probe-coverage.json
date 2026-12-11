@@ -246,6 +246,7 @@
     "artifact_part_immutable_update": "f5b7f2e29a724b6e5424084d6d6d44d96c755246a3d3e0164cb2476efcdfae94",
     "artifact_publication_audit_no_delete": "0c80405d567dae522e72b08d4e530e014d0220d1f5f35331af0a2278f4272013",
     "artifact_publication_audit_no_update": "583625ba3fb0ca324e7bf9703a307fea844c1552ad0d54ff8dbd4d5041f0d548",
+    "artifact_publication_availability_identity": "ad95cb0618700c894d1127bec19a13acaf9a78b73984eea5128ebb5d6426c613",
     "artifact_publication_job_no_delete": "38f479693965271457264e0f7bc6bcef5d7d7a4fafe3be5e97054ecfc5adf944",
     "artifact_publication_job_transition": "5cf3e693c69fbdf6fe3f3b4601a2b85808d9ae272929fb50fb2466810f54db93",
     "artifact_publication_published_guard": "7cc0a30a94650cde2259cb9ce230f5baca89d81a64a10f2423d3301d0df3993f",
