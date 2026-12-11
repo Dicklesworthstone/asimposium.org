@@ -4,6 +4,7 @@ import { ReviewFeedbackSchema } from "../../src/review-feedback.ts";
 import {
   EvidenceRequestSchema,
   EvidenceResponseSchema,
+  EvidenceSubmissionSchema,
   GapClosedResponseSchema,
   GapFiledResponseSchema,
   GapFileRequestSchema,
@@ -14,6 +15,7 @@ import {
   HypothesisLifecycleResponseSchema,
   HypothesisRequestSchema,
   HypothesisResponseSchema,
+  HypothesisSubmissionSchema,
   PackProfileSchema,
   PackResponseSchema,
   PackSinceQuerySchema,
@@ -317,6 +319,37 @@ test("typed hypothesis, evidence and dead-end drafts use the ordinary write cont
   expect(
     submit({ ...selection, retry_predicate: "Replacing a selected payload is not a publication." }),
   ).toBe(false);
+});
+
+test("saved hypothesis and evidence selections agree with generated schemas and reject content overrides", async () => {
+  const ajv = new Ajv2020({ strict: false, validateFormats: false });
+  ajv.addSchema((await fixture(GENERATED_SESSIONS_SCHEMA)) as object, "sessions");
+  for (const [kind, schema] of [
+    ["hypothesis", HypothesisSubmissionSchema],
+    ["evidence", EvidenceSubmissionSchema],
+  ] as const) {
+    const selection = (await fixture(
+      new URL(`../fixtures/valid/${kind}-submission-saved.json`, import.meta.url),
+    )) as Record<string, unknown>;
+    const mixed = await fixture(
+      new URL(`../fixtures/invalid/${kind}-submission-saved.json`, import.meta.url),
+    );
+    const draft = (await fixture(
+      new URL(`../fixtures/valid/workshop-${kind}-publication.json`, import.meta.url),
+    )) as { publication: { payload: Record<string, unknown> } };
+    const validate = ajv.compile({ $ref: `sessions#/properties/${kind}_submission` });
+    for (const [value, valid] of [
+      [selection, true],
+      [draft.publication.payload, true],
+      [mixed, false],
+      [{ ...selection, expected_workshop_version: 0 }, false],
+      [{ ...selection, body_md: "Unsaved scientific content." }, false],
+      [{ ...selection, fellow_id: "fellow-other" }, false],
+    ] as const) {
+      expect(schema.safeParse(value).success).toBe(valid);
+      expect(validate(value), JSON.stringify(validate.errors)).toBe(valid);
+    }
+  }
 });
 
 test("saved review drafts, selections and receipts preserve strict scientific boundaries", async () => {

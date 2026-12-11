@@ -20,6 +20,7 @@ import {
   type EvidenceRequest,
   EvidenceRequestSchema,
   EvidenceResponseSchema,
+  EvidenceSubmissionSchema,
   FullPackQuerySchema,
   GapClosedResponseSchema,
   GapFiledResponseSchema,
@@ -34,6 +35,7 @@ import {
   type HypothesisRequest,
   HypothesisRequestSchema,
   HypothesisResponseSchema,
+  HypothesisSubmissionSchema,
   LeaseAcquireRequestSchema,
   LeaseAcquireResponseSchema,
   LeaseChallengeRequestSchema,
@@ -7215,6 +7217,50 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
   }
 
+  async function resolveWorkshopResearchPublication(
+    db: Env["DB"],
+    session: SessionRow,
+    fellowId: string,
+    request: { readonly workshop_id: string; readonly expected_workshop_version?: number },
+    kind: "hypothesis" | "evidence",
+  ) {
+    const row = await readOwnedWorkshopPublication(db, session, fellowId, request);
+    if (row instanceof Response) return row;
+    try {
+      const publication = WorkshopPublicationDraftSchema.parse(
+        JSON.parse(row.publication_json ?? "null"),
+      );
+      const intent =
+        row.ledger_intent_json === null
+          ? null
+          : LedgerIntentSchema.parse(JSON.parse(row.ledger_intent_json));
+      if (
+        !("object_kind" in publication) ||
+        publication.object_kind !== kind ||
+        !workshopPublicationTypes(publication).includes(row.type) ||
+        row.revision_json !== null ||
+        row.source_type !== row.type ||
+        row.source_version !== row.current_version ||
+        row.publication_json !== row.source_publication_json ||
+        row.revision_json !== row.source_revision_json ||
+        row.ledger_intent_json !== row.source_ledger_intent_json ||
+        (intent !== null && (intent.kind !== "create" || intent.target_kind !== kind))
+      )
+        return workshopPublicationProblem("invalid", request.workshop_id, row.current_version);
+      return {
+        data: publication.payload,
+        workshopPublication: {
+          workshopId: row.workshop_id,
+          version: row.current_version,
+          publicationDigest: await sha256Hex(row.publication_json!),
+          publicationJson: row.publication_json!,
+        } satisfies WorkshopPublicationSource,
+      };
+    } catch {
+      return workshopPublicationProblem("invalid", request.workshop_id, row.current_version);
+    }
+  }
+
   async function resolveWorkshopClaimRevision(
     db: Env["DB"],
     session: SessionRow,
@@ -11416,6 +11462,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     /** Internal reservation-derived identity; never accepted from request JSON. */
     readonly stableEventId?: string;
     readonly data: HypothesisRequest;
+    readonly workshopPublication?: WorkshopPublicationSource;
+    readonly statementContext?: ClientStatementContext;
     readonly cleanupOnFailure?: () => Promise<void>;
   }
 
@@ -11760,7 +11808,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               ...workshopSource,
               expectedVersion: workshopSource.version,
               eventId: prepared.command.input.eventId,
-              kind: prepared.scope === "review" ? "review" : "dead-end",
+              kind:
+                prepared.scope === "hypotheses"
+                  ? "hypothesis"
+                  : prepared.scope === "evidence"
+                    ? "evidence"
+                    : prepared.scope === "review"
+                      ? "review"
+                      : "dead-end",
             },
           ],
     );
@@ -11865,12 +11920,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         return writeRefusedProblem();
       if (!(await simpleCreateAuthorityIsLive(input, prepared.scope))) return writeRefusedProblem();
       if (workshopSource !== undefined) {
-        const current = await (prepared.scope === "review"
-          ? resolveWorkshopReviewPublication
-          : resolveWorkshopDeadEndPublication)(db, session, auth.binding.fellowId, {
+        const selection = {
           workshop_id: workshopSource.workshopId,
           expected_workshop_version: workshopSource.version,
-        });
+        };
+        const current =
+          prepared.scope === "hypotheses" || prepared.scope === "evidence"
+            ? await resolveWorkshopResearchPublication(
+                db,
+                session,
+                auth.binding.fellowId,
+                selection,
+                prepared.scope === "hypotheses" ? "hypothesis" : "evidence",
+              )
+            : await (prepared.scope === "review"
+                ? resolveWorkshopReviewPublication
+                : resolveWorkshopDeadEndPublication)(db, session, auth.binding.fellowId, selection);
         if (current instanceof Response) return current;
         if (
           isSessionCloseWorkshopChanged(error) ||
@@ -12352,6 +12417,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       return writeRefusedProblem();
     }
 
+    if (input.statementContext !== undefined) {
+      const contextRefusal = await clientStatementContextConflict(
+        db,
+        session.problem_id,
+        input.statementContext,
+      );
+      if (contextRefusal) {
+        await cleanupOnFailure();
+        return contextRefusal;
+      }
+    }
+
     // P7/A9 (bead asimposiumorg-b9y9): the hypothesis route, mechanism, and
     // body are public text screened at the centralized boundary before any
     // commit effect; the falsifier is screened both as a component and as
@@ -12372,6 +12449,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       scope: "hypotheses",
       claimToken,
       screeningInput,
+      statementContext: input.statementContext,
       responseFor: () =>
         HypothesisResponseSchema.parse({ hypothesis_id: hypothesisId, status: "open" }),
       command: {
@@ -12447,7 +12525,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
     if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
-    const parsed = HypothesisRequestSchema.safeParse(rawBody);
+    const parsed = HypothesisSubmissionSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
         status: 422,
@@ -12455,7 +12533,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         title: "The hypothesis does not match the contract",
         detail: "The JSON body does not match the hypothesis contract.",
         fixHint:
-          "Send {route, mechanism, falsifier, expected_evidence?, discriminating_predictions?, origin, body_md}. The falsifier is mandatory (P3 for hypotheses).",
+          "Send {route, mechanism, falsifier, expected_evidence?, discriminating_predictions?, origin, body_md}, or select {workshop_id, expected_workshop_version?}. The saved hypothesis must contain its own falsifier (P3).",
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -12487,6 +12565,28 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
     const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
+
+    if ("workshop_id" in parsed.data) {
+      const selected = await resolveWorkshopResearchPublication(
+        db,
+        session,
+        auth.binding.fellowId,
+        parsed.data,
+        "hypothesis",
+      );
+      if (selected instanceof Response) return selected;
+      return executeHypothesisCreate({
+        c,
+        auth,
+        db,
+        key,
+        digest,
+        session,
+        ...selected,
+        data: HypothesisRequestSchema.parse(selected.data),
+        statementContext: publicationStatementContext(c, parsed.data, session.opened_public_cursor),
+      });
+    }
 
     return executeHypothesisCreate({
       c,
@@ -13132,6 +13232,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     /** Internal reservation-derived identity; never accepted from request JSON. */
     readonly stableEventId?: string;
     readonly data: EvidenceRequest;
+    readonly workshopPublication?: WorkshopPublicationSource;
+    readonly statementContext?: ClientStatementContext;
     readonly cleanupOnFailure?: () => Promise<void>;
   }
 
@@ -13163,6 +13265,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!(await simpleCreatePreflight(input, "evidence"))) {
       await cleanupOnFailure();
       return writeRefusedProblem();
+    }
+
+    if (input.statementContext !== undefined) {
+      const contextRefusal = await clientStatementContextConflict(
+        db,
+        session.problem_id,
+        input.statementContext,
+      );
+      if (contextRefusal) {
+        await cleanupOnFailure();
+        return contextRefusal;
+      }
     }
 
     const targetExists =
@@ -13540,6 +13654,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       scope: "evidence",
       claimToken,
       screeningInput,
+      statementContext: input.statementContext,
       ...(targetGuard === undefined ? {} : { targetGuard }),
       responseFor: () =>
         EvidenceResponseSchema.parse({
@@ -13606,17 +13721,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
     if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
-    const parsed = EvidenceRequestSchema.safeParse(rawBody);
+    const parsed = EvidenceSubmissionSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
         status: 422,
         code: "EVIDENCE_BODY_INVALID",
         title: "The evidence does not match the contract",
         detail: "The JSON body does not match the evidence contract.",
-        fixHint: "Send {bears_on_kind, bears_on_id, direction, kind, source, mode, body_md, ...}.",
+        fixHint:
+          "Send {bears_on_kind, bears_on_id, direction, kind, source, mode, body_md, ...}, or select {workshop_id, expected_workshop_version?} for an exact saved evidence draft.",
         rule: "A5",
         extensions: {
-          ...requestFieldHints(EvidenceRequestSchema, rawBody),
+          ...requestFieldHints(EvidenceSubmissionSchema, rawBody),
           schema: SESSIONS_SCHEMA_URI,
           example: {
             bears_on_kind: "claim",
@@ -13653,6 +13769,28 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
     const session = await openAuthSession(db, sessionId, auth);
     if (session instanceof Response) return session;
+
+    if ("workshop_id" in parsed.data) {
+      const selected = await resolveWorkshopResearchPublication(
+        db,
+        session,
+        auth.binding.fellowId,
+        parsed.data,
+        "evidence",
+      );
+      if (selected instanceof Response) return selected;
+      return executeEvidenceCreate({
+        c,
+        auth,
+        db,
+        key,
+        digest,
+        session,
+        ...selected,
+        data: EvidenceRequestSchema.parse(selected.data),
+        statementContext: publicationStatementContext(c, parsed.data, session.opened_public_cursor),
+      });
+    }
 
     return executeEvidenceCreate({
       c,

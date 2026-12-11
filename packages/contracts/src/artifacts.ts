@@ -206,8 +206,10 @@ import {
   type ClaimRevision,
   type CursorResponse,
   type DirectClaimRequest,
+  type EvidenceSubmission,
   type FullPackPage,
   type FullPackQuery,
+  type HypothesisSubmission,
   type NextAction,
   type PackBudget,
   type PackItem,
@@ -646,6 +648,8 @@ function generatedSessionsTypes(): string {
     "ClaimRevision",
     "CursorResponse",
     "DirectClaimRequest",
+    "EvidenceSubmission",
+    "HypothesisSubmission",
     "NextAction",
     "PackBudget",
     "PackItem",
@@ -697,6 +701,8 @@ function generatedSessionsTypes(): string {
     ClaimRevision: ClaimRevision;
     CursorResponse: CursorResponse;
     DirectClaimRequest: DirectClaimRequest;
+    EvidenceSubmission: EvidenceSubmission;
+    HypothesisSubmission: HypothesisSubmission;
     NextAction: NextAction;
     PackBudget: PackBudget;
     PackItem: PackItem;

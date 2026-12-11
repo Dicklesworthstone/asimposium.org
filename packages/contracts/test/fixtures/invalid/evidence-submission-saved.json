@@ -1,0 +1,7 @@
+{
+  "workshop_id": "W-abcdefghijklmnopqrstuvwxyz",
+  "expected_workshop_version": 3,
+  "bears_on_kind": "claim",
+  "bears_on_id": "C-2",
+  "bears_on_version": 1
+}

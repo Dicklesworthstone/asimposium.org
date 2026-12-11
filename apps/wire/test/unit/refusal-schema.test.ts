@@ -18,6 +18,13 @@ test("every mapped session route resolves to a served slice", () => {
   expect(sessionRequestSchemaUrl("POST", "/v1/sessions/S-1/workshop")).toBe(
     "https://a.asimposium.org/schemas/sessions.v1/workshop_push_request.json",
   );
+  for (const [route, property] of [
+    ["hypotheses", "hypothesis_submission"],
+    ["evidence", "evidence_submission"],
+  ])
+    expect(sessionRequestSchemaUrl("POST", `/v1/sessions/S-1/${route}`)).toBe(
+      `https://a.asimposium.org/schemas/sessions.v1/${property}.json`,
+    );
   expect(sessionRequestSchemaUrl("GET", "/v1/sessions/S-1/promote")).toBeUndefined();
   expect(sessionRequestSchemaUrl("POST", "/v1/sessions/S-1/promote/extra")).toBeUndefined();
   for (const route of ["review", "reviews", "evidence"]) {
@@ -144,6 +151,28 @@ test("ambiguous or unrelated recovery examples retain the generic route schema",
     }).request(path, { method: "POST" });
     const problem = (await response.json()) as Record<string, unknown>;
     expect(problem.schema).toBe(`https://a.asimposium.org/schemas/sessions.v1/${property}.json`);
+  }
+});
+
+test("saved research publication refusals teach both session submission forms", async () => {
+  const app = new Hono();
+  app.use("/v1/sessions/*", narrowSessionRefusalSchema);
+  for (const route of ["hypotheses", "evidence"])
+    app.post(`/v1/sessions/:id/${route}`, () =>
+      Response.json(
+        { status: 422, code: "SCHEMA_INVALID", schema: SESSIONS_SCHEMA_URL },
+        { status: 422, headers: { "content-type": "application/problem+json" } },
+      ),
+    );
+  for (const [route, shape] of [
+    ["hypotheses", "hypothesis_submission"],
+    ["evidence", "evidence_submission"],
+  ]) {
+    const response = await app.request(`/v1/sessions/S-1/${route}`, { method: "POST" });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      schema: `https://a.asimposium.org/schemas/sessions.v1/${shape}.json`,
+    });
   }
 });
 

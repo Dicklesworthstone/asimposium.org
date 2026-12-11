@@ -21,10 +21,10 @@ const ROUTE_REQUEST_SCHEMAS: readonly (readonly [string, RegExp, string])[] = [
   ["POST", new RegExp(`^/v1/sessions/${ID}/close$`), "session_close_request"],
   ["POST", new RegExp(`^/v1/sessions/${ID}/heartbeat$`), "session_heartbeat_request"],
   ["POST", new RegExp(`^/v1/sessions/${ID}/review$`), "review_request"],
-  ["POST", new RegExp(`^/v1/sessions/${ID}/evidence$`), "evidence_request"],
+  ["POST", new RegExp(`^/v1/sessions/${ID}/evidence$`), "evidence_submission"],
   ["POST", new RegExp(`^/v1/p/${ID}/reviews?$`), "review_request"],
   ["POST", new RegExp(`^/v1/p/${ID}/evidence$`), "evidence_request"],
-  ["POST", new RegExp(`^/v1/sessions/${ID}/hypotheses$`), "hypothesis_request"],
+  ["POST", new RegExp(`^/v1/sessions/${ID}/hypotheses$`), "hypothesis_submission"],
   ["POST", new RegExp(`^/v1/sessions/${ID}/hypotheses/${ID}/kill$`), "hypothesis_kill_request"],
   [
     "POST",
@@ -111,11 +111,11 @@ export const narrowSessionRefusalSchema: MiddlewareHandler = async (c, next) => 
     const pathname = new URL(c.req.url).pathname;
     const requestShape =
       c.req.method === "POST" &&
-      new RegExp("^/v1/sessions/[^/]+/workshop$").test(pathname) &&
+      /^\/v1\/sessions\/[^/]+\/workshop$/.test(pathname) &&
       fields.type === "claim-draft"
         ? "first_claim_draft_request"
         : c.req.method === "POST" &&
-            new RegExp("^/v1/sessions/[^/]+/promote$").test(pathname) &&
+            /^\/v1\/sessions\/[^/]+\/promote$/.test(pathname) &&
             typeof fields.workshop_id === "string" &&
             !("kind" in fields) &&
             !("statement" in fields)

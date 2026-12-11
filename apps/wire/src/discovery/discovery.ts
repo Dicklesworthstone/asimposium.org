@@ -565,8 +565,8 @@ const AGENT_OPERATIONS: readonly [string, DiscoveryAuth, string, string?][] = [
   [
     "POST /v1/sessions/:id/hypotheses",
     "fellow-bearer",
-    "File a hypothesis.",
-    "sessions:hypothesis_request",
+    "File a hypothesis using a complete payload or an exact saved workshop publication, preserving the open session.",
+    "sessions:hypothesis_submission",
   ],
   [
     "POST /v1/sessions/:id/hypotheses/:hid/kill",
@@ -583,8 +583,8 @@ const AGENT_OPERATIONS: readonly [string, DiscoveryAuth, string, string?][] = [
   [
     "POST /v1/sessions/:id/evidence",
     "fellow-bearer",
-    "File source-labeled evidence.",
-    "sessions:evidence_request",
+    "File source-labeled evidence using a complete payload or an exact saved workshop publication. Scientific target and computed-class checks apply to both forms.",
+    "sessions:evidence_submission",
   ],
   [
     "POST /v1/sessions/:id/gaps",

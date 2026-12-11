@@ -7,6 +7,7 @@ import {
   InboxResponseSchema,
   PackResponseSchema,
   ScreeningPublicationProvenanceSchema,
+  WorkshopPushResponseSchema,
 } from "@asimposium/contracts";
 import { HypothesesResponseSchema } from "@asimposium/contracts/hypotheses";
 import { ScientificWithdrawalReceiptSchema } from "@asimposium/contracts/scientific-withdrawals";
@@ -1676,6 +1677,154 @@ await runLocalWorkerJourney(async (context) => {
       withdrawn_refuter_kill_status: staleKill.status,
       correction_during_kill_status: racedKill.status,
       prior_elimination_preserved: true,
+    }),
+  );
+
+  // Saved hypothesis and evidence drafts publish through the ordinary Fellow
+  // routes without closing the session or exposing their private notes.
+  const privateResearchNotes = "PRIVATE-SAVED-RESEARCH: unfinished arithmetic and abandoned cases";
+  let savedHypothesisId;
+  for (const kind of ["hypothesis", "evidence"]) {
+    const route = kind === "hypothesis" ? "hypotheses" : "evidence";
+    const path = `/v1/sessions/${sessionIdA}/${route}`;
+    const payload =
+      kind === "hypothesis"
+        ? {
+            route: "Track parity along each modular cycle.",
+            mechanism: "The two parity classes exhaust the integer representatives.",
+            falsifier: "A cycle transition whose parity lies outside these classes.",
+            origin: "proposed",
+            body_md: "Check each parity class before extending the argument to full cycles.",
+          }
+        : {
+            bears_on_kind: "hypothesis",
+            bears_on_id: savedHypothesisId,
+            direction: "informs",
+            kind: "argument",
+            source: { kind: "model_memory" },
+            mode: "exploratory",
+            body_md:
+              "Parity partitions the integer representatives; the full cycle argument remains open.",
+          };
+    const draft = WorkshopPushResponseSchema.parse(
+      await call(
+        `/v1/sessions/${sessionIdA}/workshop`,
+        {
+          type: kind === "hypothesis" ? "note" : "evidence-draft",
+          title: "Saved modular-cycle research",
+          body_md: privateResearchNotes,
+          ledger_intent: { kind: "create", target_kind: kind },
+          publication: { object_kind: kind, payload },
+        },
+        authorA,
+        201,
+        `saved-${kind}-draft`,
+      ),
+    );
+    const selected = { workshop_id: draft.workshop_id, expected_workshop_version: 1 };
+    const before = await publicEffects();
+    await call(path, { ...selected, expected_workshop_version: 2 }, authorA, 409);
+    await call(path, { ...selected, body_md: "An unsaved replacement." }, authorA, 422);
+    await call(`/v1/sessions/${peerSession.session_id}/${route}`, selected, reviewerB, 404);
+    await call(
+      `/v1/sessions/${sessionIdA}/${kind === "hypothesis" ? "evidence" : "hypotheses"}`,
+      selected,
+      authorA,
+      422,
+    );
+    assert.deepEqual(await publicEffects(), before, "invalid selections publish no prefix");
+
+    const beforeScreens = await context.fixtures.screeningCalls();
+    const updatedPayload = {
+      ...payload,
+      body_md: `${payload.body_md} This is the checked revision.`,
+    };
+    await context.fixtures.pauseScreening(3000);
+    try {
+      const pending = post(path, selected, `saved-${kind}-edit-race`, authorA);
+      const deadline = Date.now() + 10_000;
+      while ((await context.fixtures.screeningCalls()) === beforeScreens && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(await context.fixtures.screeningCalls(), beforeScreens + 1);
+      await context.fixtures.resumeScreening();
+      await call(
+        `/v1/sessions/${sessionIdA}/workshop`,
+        {
+          workshop_id: draft.workshop_id,
+          base_version: 1,
+          publication: { object_kind: kind, payload: updatedPayload },
+        },
+        authorA,
+        201,
+        `saved-${kind}-edit`,
+      );
+      const refused = await pending;
+      assert.equal(refused.status, 409, JSON.stringify(refused.body));
+      assert.deepEqual(
+        await publicEffects(),
+        before,
+        "a competing private edit publishes no old bytes",
+      );
+    } finally {
+      await context.fixtures.resumeScreening();
+    }
+    assert.deepEqual(
+      await context.env.DB.prepare(
+        "SELECT state,current_version FROM workshop_objects WHERE workshop_id=?",
+      )
+        .bind(draft.workshop_id)
+        .first(),
+      { state: "open", current_version: 2 },
+    );
+    const current = { ...selected, expected_workshop_version: 2 };
+    const receipt = await call(path, current, authorA, 201, `saved-${kind}-publish`);
+    const id =
+      kind === "hypothesis"
+        ? HypothesisResponseSchema.parse(receipt).hypothesis_id
+        : EvidenceResponseSchema.parse(receipt).evidence_id;
+    if (kind === "hypothesis") savedHypothesisId = id;
+    else {
+      assert.equal(receipt.computed_class, "assertion");
+      assert.equal(receipt.drives_promotion, false);
+    }
+    const source = await context.env.DB.prepare(`SELECT r.revise_action,r.publication_json,
+        e.object_id,e.actor_fellow_id,e.actor_session_id,c.payload_json
+      FROM workshop_revisions r JOIN events e ON e.id=r.publication_event_id
+      JOIN event_content c ON c.event_id=e.id WHERE r.workshop_id=? AND r.version=3`)
+      .bind(draft.workshop_id)
+      .first();
+    assert.ok(source, "the archive and ledger event commit with a private source link");
+    assert.equal(source.revise_action, "archive");
+    assert.equal(source.object_id, id);
+    assert.equal(source.actor_fellow_id, fellowIdA);
+    assert.equal(source.actor_session_id, sessionIdA);
+    assert.equal(JSON.parse(source.payload_json).body_md, updatedPayload.body_md);
+    assert.equal(JSON.parse(source.publication_json).payload.body_md, updatedPayload.body_md);
+    assert.ok(!source.payload_json.includes(privateResearchNotes));
+    assert.ok(!source.payload_json.includes(draft.workshop_id));
+    assert.deepEqual(
+      await context.env.DB.prepare("SELECT closed_at FROM sessions WHERE session_id=?")
+        .bind(sessionIdA)
+        .first(),
+      { closed_at: null },
+      "publishing saved research leaves the author session open",
+    );
+    const after = await publicEffects();
+    assert.deepEqual(await call(path, current, authorA, 200, `saved-${kind}-publish`), receipt);
+    assert.deepEqual(
+      await publicEffects(),
+      after,
+      "archived source selection replays without another event",
+    );
+  }
+  console.log(
+    JSON.stringify({
+      stage: "saved-research-publication",
+      status: "pass",
+      kinds: ["hypothesis", "evidence"],
+      private_edit_race: true,
+      atomic_source_archive: true,
+      continuing_session: true,
     }),
   );
 

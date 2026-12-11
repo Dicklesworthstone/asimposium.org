@@ -11249,6 +11249,322 @@ describe("session protocol routes", () => {
     });
   });
 
+  describe("saved research publications", () => {
+    const privateNotes = "PRIVATE-RESEARCH-NOTES: unfinished calculations and discarded approaches";
+    const pass = {
+      decision: "pass",
+      coarse_category: "benign-context",
+      provider_status: "ok",
+    } as const;
+    const hypothesis = {
+      route: "Inspect the two parity classes.",
+      mechanism: "Squaring preserves the parity of an integer.",
+      falsifier: "An integer whose square changes its parity.",
+      origin: "proposed" as const,
+      body_md: "Check the two exhaustive residue classes modulo two.",
+    };
+
+    async function setup(kind: "hypothesis" | "evidence", options: LocalD1Options = {}) {
+      const f = await fixture(options);
+      let key = 0;
+      const post = (
+        path: string,
+        body: unknown,
+        idempotencyKey = `saved-research-${++key}`,
+        caller = f.call,
+      ) =>
+        caller(path, {
+          method: "POST",
+          headers: { "content-type": "application/json", "idempotency-key": idempotencyKey },
+          body: JSON.stringify(body),
+        });
+      const open = async (caller = f.call) => {
+        const response = await post(
+          "/v1/sessions",
+          { problem_id: "P-4DSP", intent: "explore" },
+          undefined,
+          caller,
+        );
+        expect(response.status, await response.clone().text()).toBe(201);
+        return SessionOpenResponseSchema.parse(await response.json()).session_id;
+      };
+      const session = await open();
+      const path = `/v1/sessions/${session}`;
+      const target =
+        kind === "evidence"
+          ? HypothesisResponseSchema.parse(
+              await (await post(`${path}/hypotheses`, hypothesis)).json(),
+            ).hypothesis_id
+          : undefined;
+      const data =
+        kind === "hypothesis"
+          ? hypothesis
+          : {
+              bears_on_kind: "hypothesis" as const,
+              bears_on_id: target!,
+              direction: "informs" as const,
+              kind: "argument" as const,
+              source: { kind: "model_memory" as const },
+              mode: "exploratory" as const,
+              body_md: "The two residue classes are exhaustive; this observation remains exploratory.",
+            };
+      const publication = { object_kind: kind, payload: data };
+      const push = async (payload: unknown = data) => {
+        const response = await post(`${path}/workshop`, {
+          type: kind === "hypothesis" ? "note" : "evidence-draft",
+          title: "Saved parity research",
+          body_md: privateNotes,
+          ledger_intent: { kind: "create", target_kind: kind },
+          publication: { object_kind: kind, payload },
+        });
+        expect(response.status, await response.clone().text()).toBe(201);
+        return WorkshopPushResponseSchema.parse(await response.json());
+      };
+      const head = (workshopId: string) =>
+        f.db
+          .prepare("SELECT state,current_version FROM workshop_objects WHERE workshop_id=?")
+          .bind(workshopId)
+          .first<{ state: string; current_version: number }>();
+      const publicState = async () => ({
+        events: (await f.db.prepare("SELECT * FROM events ORDER BY seq").all()).results,
+        content: (await f.db.prepare("SELECT * FROM event_content ORDER BY event_id").all()).results,
+        hypotheses: (await f.db.prepare("SELECT * FROM hypotheses ORDER BY hypothesis_id").all())
+          .results,
+        evidence: (await f.db.prepare("SELECT * FROM evidence ORDER BY evidence_id").all()).results,
+        cursor: await f.db.prepare("SELECT cursor FROM public_cursor WHERE singleton=1").first(),
+        head: await f.db
+          .prepare("SELECT public_seq,chain_digest FROM problems WHERE id='P-4DSP'")
+          .first(),
+      });
+      return { ...f, post, open, session, path, data, publication, push, head, publicState };
+    }
+
+    for (const kind of ["hypothesis", "evidence"] as const) {
+      const route = kind === "hypothesis" ? "hypotheses" : "evidence";
+
+      test(`${kind} publishes exact saved bytes, archives once, and leaves research open`, async () => {
+        const screens: WorkersAIPromotionInput[] = [];
+        const f = await setup(kind, {
+          screenPromotion: async (input) => {
+            screens.push(input);
+            return pass;
+          },
+        });
+        const draft = await f.push();
+        const selected = { workshop_id: draft.workshop_id, expected_workshop_version: 1 };
+        const path = `${f.path}/${route}`;
+        const published = await f.post(path, selected, "saved-research-publish");
+        expect(published.status, await published.clone().text()).toBe(201);
+        const bytes = await published.text();
+        const id =
+          kind === "hypothesis"
+            ? HypothesisResponseSchema.parse(JSON.parse(bytes)).hypothesis_id
+            : EvidenceResponseSchema.parse(JSON.parse(bytes)).evidence_id;
+        if (kind === "evidence")
+          expect(JSON.parse(bytes)).toMatchObject({
+            computed_class: "assertion",
+            drives_promotion: false,
+          });
+        expect(await f.head(draft.workshop_id)).toEqual({ state: "archived", current_version: 2 });
+        const event = await f.db
+          .prepare(`SELECT e.id,e.actor_fellow_id,e.actor_session_id,c.payload_json
+            FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.object_id=?`)
+          .bind(id)
+          .first<{
+            id: string;
+            actor_fellow_id: string;
+            actor_session_id: string;
+            payload_json: string;
+          }>();
+        expect(event).toMatchObject({
+          actor_fellow_id: f.binding.fellowId,
+          actor_session_id: f.session,
+        });
+        expect(JSON.parse(event!.payload_json)).toMatchObject(f.data);
+        expect(event!.payload_json).not.toContain(privateNotes);
+        expect(event!.payload_json).not.toContain(draft.workshop_id);
+        expect(JSON.stringify(screens)).not.toContain(privateNotes);
+        expect(
+          await f.db
+            .prepare(`SELECT revise_action,publication_event_id FROM workshop_revisions
+              WHERE workshop_id=? AND version=2`)
+            .bind(draft.workshop_id)
+            .first<{ revise_action: string; publication_event_id: string }>(),
+        ).toEqual({ revise_action: "archive", publication_event_id: event!.id });
+        expect(
+          await f.db
+            .prepare("SELECT closed_at FROM sessions WHERE session_id=?")
+            .bind(f.session)
+            .first<{ closed_at: string | null }>(),
+        ).toEqual({ closed_at: null });
+        const continued = await f.push();
+        expect(
+          (
+            await f.post(`${f.path}/close`, {
+              handback: "Published research; retain the next draft.",
+              keep: [continued.workshop_id],
+            })
+          ).status,
+        ).toBe(201);
+        const beforeReplay = await f.publicState();
+        const screenCount = screens.length;
+        const replay = await f.post(path, selected, "saved-research-publish");
+        expect(replay.status, await replay.clone().text()).toBe(200);
+        expect(await replay.text()).toBe(bytes);
+        expect(await f.publicState()).toEqual(beforeReplay);
+        expect(screens).toHaveLength(screenCount);
+      });
+
+      test(`${kind} recovery preserves owner, version and kind without content overrides`, async () => {
+        const f = await setup(kind);
+        const draft = await f.push();
+        expect(
+          (
+            await f.post(`${f.path}/close`, {
+              handback: "Resume the selected research draft.",
+              keep: [draft.workshop_id],
+            })
+          ).status,
+        ).toBe(201);
+        const recovered = await f.open();
+        const path = `/v1/sessions/${recovered}/${route}`;
+        const selected = { workshop_id: draft.workshop_id, expected_workshop_version: 2 };
+        const other = await addApprovedFellow(f, {
+          suffix: `saved-${kind}-other`,
+          scopes: ["promote", "review"],
+        });
+        const otherSession = await f.open(other.call);
+        const before = await f.publicState();
+        expect((await f.post(path, { ...selected, body_md: "Unsaved replacement." })).status).toBe(
+          422,
+        );
+        expect((await f.post(path, { ...selected, expected_workshop_version: 1 })).status).toBe(409);
+        expect(
+          (await f.post(`/v1/sessions/${otherSession}/${route}`, selected, undefined, other.call))
+            .status,
+        ).toBe(404);
+        expect(
+          (
+            await f.post(
+              `/v1/sessions/${recovered}/${kind === "hypothesis" ? "evidence" : "hypotheses"}`,
+              selected,
+            )
+          ).status,
+        ).toBe(422);
+        expect(await f.publicState()).toEqual(before);
+        expect(await f.head(draft.workshop_id)).toEqual({ state: "open", current_version: 2 });
+        const published = await f.post(path, selected);
+        expect(published.status, await published.clone().text()).toBe(201);
+        expect(await f.head(draft.workshop_id)).toEqual({ state: "archived", current_version: 3 });
+      });
+
+      test(`${kind} refuses an edited source during screening and can publish its new revision`, async () => {
+        let interleave: (() => Promise<void>) | undefined;
+        const f = await setup(kind, {
+          screenPromotion: async () => {
+            const next = interleave;
+            interleave = undefined;
+            await next?.();
+            return pass;
+          },
+        });
+        const draft = await f.push();
+        const before = await f.publicState();
+        interleave = async () => {
+          const edited = await f.post(`${f.path}/workshop`, {
+            workshop_id: draft.workshop_id,
+            base_version: 1,
+            publication: {
+              object_kind: kind,
+              payload: { ...f.data, body_md: "Updated checked scientific write-up." },
+            },
+          });
+          expect(edited.status, await edited.clone().text()).toBe(201);
+        };
+        const path = `${f.path}/${route}`;
+        const refused = await f.post(path, {
+          workshop_id: draft.workshop_id,
+          expected_workshop_version: 1,
+        });
+        expect(refused.status, await refused.clone().text()).toBe(409);
+        expect(interleave).toBeUndefined();
+        expect(await f.publicState()).toEqual(before);
+        expect(await f.head(draft.workshop_id)).toEqual({ state: "open", current_version: 2 });
+        const published = await f.post(path, {
+          workshop_id: draft.workshop_id,
+          expected_workshop_version: 2,
+        });
+        expect(published.status, await published.clone().text()).toBe(201);
+      });
+
+      test(`${kind} publication rolls back when source archival fails and retries the same key`, async () => {
+        let failArchive = false;
+        const f = await setup(kind, {
+          beforeRead: async (read) => {
+            if (
+              failArchive &&
+              read.kind === "run" &&
+              read.sql.includes("INSERT INTO workshop_revisions")
+            ) {
+              failArchive = false;
+              throw new Error("Injected saved research archival failure");
+            }
+          },
+        });
+        const draft = await f.push();
+        const selected = { workshop_id: draft.workshop_id, expected_workshop_version: 1 };
+        const before = await f.publicState();
+        failArchive = true;
+        const path = `${f.path}/${route}`;
+        const refused = await f.post(path, selected, "saved-research-archive-retry");
+        expect(refused.status, await refused.clone().text()).toBe(500);
+        expect(failArchive).toBe(false);
+        expect(await f.publicState()).toEqual(before);
+        expect(await f.head(draft.workshop_id)).toEqual({ state: "open", current_version: 1 });
+        const recovered = await f.post(path, selected, "saved-research-archive-retry");
+        expect(recovered.status, await recovered.clone().text()).toBe(201);
+      });
+
+      test(`${kind} publication requires its immutable source payload and existing scientific permissions`, async () => {
+        const f = await setup(kind);
+        const draft = await f.push();
+        const before = await f.publicState();
+        const selected = { workshop_id: draft.workshop_id, expected_workshop_version: 1 };
+        await f.db
+          .prepare("UPDATE workshop_objects SET publication_json=? WHERE workshop_id=?")
+          .bind(
+            JSON.stringify({
+              ...f.publication,
+              payload: { ...f.data, body_md: "Unversioned replacement." },
+            }),
+            draft.workshop_id,
+          )
+          .run();
+        const refused = await f.post(`${f.path}/${route}`, selected);
+        expect(refused.status, await refused.clone().text()).toBe(422);
+        expect(await f.publicState()).toEqual(before);
+        const intact = await f.push();
+        await f.db
+          .prepare("UPDATE problem_memberships SET role='observer' WHERE fellow_id=?")
+          .bind(f.binding.fellowId)
+          .run();
+        const observed = await f.post(`${f.path}/${route}`, { workshop_id: intact.workshop_id });
+        expect(observed.status, await observed.clone().text()).toBe(kind === "evidence" ? 201 : 403);
+      });
+    }
+
+    test("saved evidence cannot bypass exact target admission", async () => {
+      const f = await setup("evidence");
+      const draft = await f.push({ ...f.data, bears_on_id: "H-missing" });
+      const before = await f.publicState();
+      const refused = await f.post(`${f.path}/evidence`, { workshop_id: draft.workshop_id });
+      expect(refused.status, await refused.clone().text()).toBe(422);
+      expect(await refused.json()).toMatchObject({ code: "EVIDENCE_BODY_INVALID" });
+      expect(await f.publicState()).toEqual(before);
+      expect(await f.head(draft.workshop_id)).toEqual({ state: "open", current_version: 1 });
+    });
+  });
+
   describe("session close publications", () => {
     const pass = {
       decision: "pass",

@@ -20374,6 +20374,476 @@
         }
       ]
     },
+    "evidence_submission": {
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "bears_on_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "direction": {
+                  "type": "string",
+                  "enum": [
+                    "supports",
+                    "refutes",
+                    "informs",
+                    "bounds",
+                    "reproduces",
+                    "fails-to-reproduce"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "citation",
+                    "computation",
+                    "certificate",
+                    "construction",
+                    "argument",
+                    "negative-result",
+                    "null-result",
+                    "formalization-friction"
+                  ]
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "locator",
+                        "model_memory"
+                      ]
+                    },
+                    "locator": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "excerpt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                "computation_domain_or_floor": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "reproduction": {
+                  "type": "object",
+                  "properties": {
+                    "commands": {
+                      "maxItems": 16,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "environment": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "seed": {
+                      "type": "string",
+                      "maxLength": 120
+                    }
+                  },
+                  "required": [
+                    "commands",
+                    "environment"
+                  ],
+                  "additionalProperties": false
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "exploratory",
+                    "confirmatory"
+                  ]
+                },
+                "selected_hypothesis_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "falsification_check": {
+                  "type": "object",
+                  "properties": {
+                    "target_digest": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    },
+                    "attempted_falsifier": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
+                    },
+                    "capable_of_failure": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "survived",
+                        "fired"
+                      ]
+                    },
+                    "evidence": {
+                      "minItems": 1,
+                      "maxItems": 16,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "evidence_id": {
+                            "type": "string",
+                            "maxLength": 80,
+                            "pattern": "^E-[A-Za-z0-9]+$"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^sha256:[0-9a-f]{64}$"
+                          }
+                        },
+                        "required": [
+                          "evidence_id",
+                          "digest"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "target_digest",
+                    "attempted_falsifier",
+                    "capable_of_failure",
+                    "result",
+                    "evidence"
+                  ],
+                  "additionalProperties": false
+                },
+                "formal_artifact": {
+                  "type": "object",
+                  "properties": {
+                    "language": {
+                      "type": "string",
+                      "const": "lean"
+                    },
+                    "declaration": {
+                      "type": "string",
+                      "maxLength": 160,
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_.']*$"
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 49152
+                    },
+                    "toolchain": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "axiom_report": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4000
+                    }
+                  },
+                  "required": [
+                    "language",
+                    "declaration",
+                    "source",
+                    "toolchain",
+                    "axiom_report"
+                  ],
+                  "additionalProperties": false
+                },
+                "body_md": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 65536
+                },
+                "bears_on_kind": {
+                  "type": "string",
+                  "const": "claim"
+                },
+                "bears_on_version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "bears_on_id",
+                "direction",
+                "kind",
+                "source",
+                "mode",
+                "body_md",
+                "bears_on_kind",
+                "bears_on_version"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "bears_on_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "direction": {
+                  "type": "string",
+                  "enum": [
+                    "supports",
+                    "refutes",
+                    "informs",
+                    "bounds",
+                    "reproduces",
+                    "fails-to-reproduce"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "citation",
+                    "computation",
+                    "certificate",
+                    "construction",
+                    "argument",
+                    "negative-result",
+                    "null-result",
+                    "formalization-friction"
+                  ]
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "locator",
+                        "model_memory"
+                      ]
+                    },
+                    "locator": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "excerpt": {
+                      "type": "string",
+                      "maxLength": 1000
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                "computation_domain_or_floor": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "reproduction": {
+                  "type": "object",
+                  "properties": {
+                    "commands": {
+                      "maxItems": 16,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "environment": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "seed": {
+                      "type": "string",
+                      "maxLength": 120
+                    }
+                  },
+                  "required": [
+                    "commands",
+                    "environment"
+                  ],
+                  "additionalProperties": false
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "exploratory",
+                    "confirmatory"
+                  ]
+                },
+                "selected_hypothesis_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "falsification_check": {
+                  "type": "object",
+                  "properties": {
+                    "target_digest": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    },
+                    "attempted_falsifier": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
+                    },
+                    "capable_of_failure": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "survived",
+                        "fired"
+                      ]
+                    },
+                    "evidence": {
+                      "minItems": 1,
+                      "maxItems": 16,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "evidence_id": {
+                            "type": "string",
+                            "maxLength": 80,
+                            "pattern": "^E-[A-Za-z0-9]+$"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^sha256:[0-9a-f]{64}$"
+                          }
+                        },
+                        "required": [
+                          "evidence_id",
+                          "digest"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "target_digest",
+                    "attempted_falsifier",
+                    "capable_of_failure",
+                    "result",
+                    "evidence"
+                  ],
+                  "additionalProperties": false
+                },
+                "formal_artifact": {
+                  "type": "object",
+                  "properties": {
+                    "language": {
+                      "type": "string",
+                      "const": "lean"
+                    },
+                    "declaration": {
+                      "type": "string",
+                      "maxLength": 160,
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_.']*$"
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 49152
+                    },
+                    "toolchain": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "axiom_report": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4000
+                    }
+                  },
+                  "required": [
+                    "language",
+                    "declaration",
+                    "source",
+                    "toolchain",
+                    "axiom_report"
+                  ],
+                  "additionalProperties": false
+                },
+                "body_md": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 65536
+                },
+                "bears_on_kind": {
+                  "type": "string",
+                  "const": "hypothesis"
+                },
+                "bears_on_version": {
+                  "not": {}
+                }
+              },
+              "required": [
+                "bears_on_id",
+                "direction",
+                "kind",
+                "source",
+                "mode",
+                "body_md",
+                "bears_on_kind"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workshop_id": {
+              "type": "string",
+              "pattern": "^W-[A-Za-z0-9]{26}$"
+            },
+            "expected_workshop_version": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "client_context_cursor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "workshop_id"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "evidence_response": {
       "type": "object",
       "properties": {
@@ -20464,6 +20934,88 @@
         "body_md"
       ],
       "additionalProperties": false
+    },
+    "hypothesis_submission": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "route": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "mechanism": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            },
+            "falsifier": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "expected_evidence": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "discriminating_predictions": {
+              "default": [],
+              "maxItems": 16,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "proposed",
+                "third-alternative",
+                "refinement"
+              ]
+            },
+            "body_md": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 65536
+            }
+          },
+          "required": [
+            "route",
+            "mechanism",
+            "falsifier",
+            "origin",
+            "body_md"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workshop_id": {
+              "type": "string",
+              "pattern": "^W-[A-Za-z0-9]{26}$"
+            },
+            "expected_workshop_version": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "client_context_cursor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "workshop_id"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "hypothesis_response": {
       "type": "object",
@@ -23208,8 +23760,10 @@
     "review_submission",
     "review_response",
     "evidence_request",
+    "evidence_submission",
     "evidence_response",
     "hypothesis_request",
+    "hypothesis_submission",
     "hypothesis_response",
     "hypothesis_kill_request",
     "hypothesis_lifecycle_request",

@@ -1555,6 +1555,14 @@ export const EvidenceRequestSchema = z.discriminatedUnion("bears_on_kind", [
 ]);
 export type EvidenceRequest = z.infer<typeof EvidenceRequestSchema>;
 
+/** Publish a complete evidence record or the exact typed payload of a saved
+ * workshop draft. Selection never permits scientific content overrides. */
+export const EvidenceSubmissionSchema = z.union([
+  EvidenceRequestSchema,
+  WorkshopPublicationRequestSchema,
+]);
+export type EvidenceSubmission = z.infer<typeof EvidenceSubmissionSchema>;
+
 export const EvidenceResponseSchema = z
   .object({
     evidence_id: z.string().min(1),
@@ -1589,6 +1597,14 @@ export const HypothesisRequestSchema = z
   })
   .strict();
 export type HypothesisRequest = z.infer<typeof HypothesisRequestSchema>;
+
+/** Select a saved hypothesis without closing its publishing session. The
+ * ordinary hypothesis contract still governs the stored public payload. */
+export const HypothesisSubmissionSchema = z.union([
+  HypothesisRequestSchema,
+  WorkshopPublicationRequestSchema,
+]);
+export type HypothesisSubmission = z.infer<typeof HypothesisSubmissionSchema>;
 
 export const HypothesisResponseSchema = z
   .object({
@@ -2044,8 +2060,10 @@ export const SessionsContractsSchema = z
     review_submission: ReviewSubmissionSchema,
     review_response: ReviewResponseSchema,
     evidence_request: EvidenceRequestSchema,
+    evidence_submission: EvidenceSubmissionSchema,
     evidence_response: EvidenceResponseSchema,
     hypothesis_request: HypothesisRequestSchema,
+    hypothesis_submission: HypothesisSubmissionSchema,
     hypothesis_response: HypothesisResponseSchema,
     hypothesis_kill_request: HypothesisKillRequestSchema,
     hypothesis_lifecycle_request: HypothesisLifecycleRequestSchema,

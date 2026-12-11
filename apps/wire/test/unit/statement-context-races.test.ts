@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  HypothesisResponseSchema,
   ProblemDocumentSchema,
   ProblemGovernanceEventSchema,
   PromoteResponseSchema,
@@ -236,6 +237,87 @@ const claim = {
 };
 
 describe("statement context race", () => {
+  for (const kind of ["hypothesis", "evidence"] as const) {
+    for (const point of ["after-admission", "before-screening", "before-commit"] as const) {
+      test(`saved ${kind} refuses ${point}, retains its source, and resumes at a fresh cursor`, async () => {
+        const f = await statementRaceFixture();
+        const hypothesis = {
+          route: "Inspect both parity classes.",
+          mechanism: "Squaring preserves both residues modulo two.",
+          falsifier: "An integer whose square changes parity.",
+          origin: "proposed",
+          body_md: "Check the two exhaustive residue cases.",
+        };
+        const target =
+          kind === "evidence"
+            ? HypothesisResponseSchema.parse(
+                await (await f.post(`${f.path}/hypotheses`, hypothesis)).json(),
+              ).hypothesis_id
+            : undefined;
+        const saved = await f.post(`${f.path}/workshop`, {
+          type: kind === "hypothesis" ? "note" : "evidence-draft",
+          title: "Saved statement-context research",
+          body_md: "Private calculations never enter the publication.",
+          ledger_intent: { kind: "create", target_kind: kind },
+          publication: {
+            object_kind: kind,
+            payload:
+              kind === "hypothesis"
+                ? hypothesis
+                : {
+                    bears_on_kind: "hypothesis",
+                    bears_on_id: target,
+                    direction: "informs",
+                    kind: "argument",
+                    source: { kind: "model_memory" },
+                    mode: "exploratory",
+                    body_md: "The bounded domain is covered by the two parity classes.",
+                  },
+          },
+        });
+        expect(saved.status, await saved.clone().text()).toBe(201);
+        const draft = WorkshopPushResponseSchema.parse(await saved.json());
+        const route = kind === "hypothesis" ? "hypotheses" : "evidence";
+        const path = `${f.path}/${route}`;
+        const selected = {
+          workshop_id: draft.workshop_id,
+          expected_workshop_version: 1,
+          client_context_cursor: 0,
+        };
+        f.arm(point);
+        await f.expectRefusal(await f.post(path, selected));
+        expect(
+          await f.db
+            .prepare("SELECT state,current_version FROM workshop_objects WHERE workshop_id=?")
+            .bind(draft.workshop_id)
+            .first<{ state: string; current_version: number }>(),
+        ).toEqual({ state: "open", current_version: 1 });
+        expect(
+          await f.db
+            .prepare("SELECT COUNT(*) AS n FROM events WHERE type=?")
+            .bind(`${kind}.created`)
+            .first<{ n: number }>(),
+        ).toEqual({ n: 0 });
+        const recoveredBody = { ...selected, client_context_cursor: f.revisionSequence() };
+        const recovered = await f.post(path, recoveredBody, "saved-research-fresh-context");
+        expect(recovered.status, await recovered.clone().text()).toBe(201);
+        const bytes = await recovered.text();
+        expect(
+          await f.db
+            .prepare("SELECT state,current_version FROM workshop_objects WHERE workshop_id=?")
+            .bind(draft.workshop_id)
+            .first<{ state: string; current_version: number }>(),
+        ).toEqual({ state: "archived", current_version: 2 });
+        await f.appendStatement();
+        const screens = f.screenings();
+        const replay = await f.post(path, recoveredBody, "saved-research-fresh-context");
+        expect(replay.status).toBe(200);
+        expect(await replay.text()).toBe(bytes);
+        expect(f.screenings()).toBe(screens);
+      });
+    }
+  }
+
   for (const point of ["after-admission", "before-screening", "before-commit"] as const) {
     test(`promotion refuses ${point}, rolls back, and recovers using a fresh cursor`, async () => {
       const f = await statementRaceFixture();

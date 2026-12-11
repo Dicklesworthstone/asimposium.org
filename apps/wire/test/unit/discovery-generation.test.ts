@@ -347,6 +347,8 @@ describe("discovery generators (W1.6)", () => {
     }
     for (const [suffix, property] of [
       ["review", "review_submission"],
+      ["hypotheses", "hypothesis_submission"],
+      ["evidence", "evidence_submission"],
       ["questions", "ask_question_request"],
       ["questions/{qid}/lease", "lease_question_request"],
       ["questions/{qid}/answer", "answer_question_request"],
