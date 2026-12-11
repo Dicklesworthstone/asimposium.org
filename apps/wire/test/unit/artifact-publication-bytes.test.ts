@@ -16,6 +16,7 @@ import {
   publicArtifactKey,
   putPublicArtifact,
   readPublicationBytes,
+  verifyPublicArtifact,
 } from "../../src/krater/artifact-publication-bytes.ts";
 
 const enc = new TextEncoder();
@@ -248,6 +249,30 @@ test("deduplicated delivery verifies prior bytes without overwriting them", asyn
     Array.from({ length: 8 }, () => putPublicArtifact(f.publicStore.bucket, f.content)),
   );
   assert.equal(f.publicStore.writes(), 1);
+});
+test("published-byte audit distinguishes missing keys, corruption and storage outages", async () => {
+  const f = await stored();
+  const expected = {
+    sha256: f.sha256,
+    size_bytes: textBytes.length,
+    content_type: "text/plain; charset=utf-8",
+  };
+  assert.equal(await verifyPublicArtifact(f.publicStore.bucket, expected), "missing");
+  await putPublicArtifact(f.publicStore.bucket, f.content);
+  assert.equal(await verifyPublicArtifact(f.publicStore.bucket, expected), "available");
+  f.publicStore.objects.get(`sha256/${f.sha256}`)!.httpMetadata.contentDisposition = "inline";
+  assert.equal(await verifyPublicArtifact(f.publicStore.bucket, expected), "corrupt");
+  f.publicStore.objects.get(`sha256/${f.sha256}`)!.bytes = enc.encode("short");
+  assert.equal(await verifyPublicArtifact(f.publicStore.bucket, expected), "corrupt");
+  const outage = {
+    async get() {
+      throw new Error("storage unavailable");
+    },
+  } as unknown as R2Bucket;
+  assert.equal(await verifyPublicArtifact(outage, expected), "unavailable");
+  const stalled = { get: () => new Promise(() => {}) } as unknown as R2Bucket;
+  assert.equal(await verifyPublicArtifact(stalled, expected, 5), "unavailable");
+  assert.equal(f.publicStore.writes(), 1, "audits never write bytes");
 });
 test("pre-existing corruption and unsafe metadata fail closed without repair overwrites", async () => {
   for (const corrupt of ["body", "type", "disposition", "cache"] as const) {

@@ -9,15 +9,15 @@ import {
 export const PUBLIC_ARTIFACT_CACHE_CONTROL = "public, max-age=31536000, immutable";
 export const PUBLIC_ARTIFACT_STORAGE_TIMEOUT_MS = 15_000;
 export class ArtifactPublicationStorageError extends Error {
-  constructor() {
+  constructor(readonly reason: "missing" | "corrupt" | "unavailable" = "unavailable") {
     super("ARTIFACT_PUBLICATION_STORAGE_UNAVAILABLE");
   }
 }
 export interface PublicationBytes extends PublicationInspection {
   readonly bytes: Uint8Array;
 }
-const unavailable = (): never => {
-  throw new ArtifactPublicationStorageError();
+const unavailable = (reason: "missing" | "corrupt" | "unavailable" = "unavailable"): never => {
+  throw new ArtifactPublicationStorageError(reason);
 };
 const validDigest = (value: string): boolean =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -81,10 +81,10 @@ async function readExact(
       )
       .catch(() => undefined);
     const object = await Promise.race([pending, deadline]);
-    if (!object) return unavailable();
+    if (!object) return unavailable("missing");
     if (object.size !== size) {
       void object.body.cancel().catch(() => undefined);
-      return unavailable();
+      return unavailable("corrupt");
     }
     const activeReader = object.body.getReader();
     reader = activeReader;
@@ -94,18 +94,19 @@ async function readExact(
       const next = await Promise.race([activeReader.read(), deadline]);
       if (next.done) break;
       if (!(next.value instanceof Uint8Array) || next.value.length > size - offset)
-        return unavailable();
+        return unavailable("corrupt");
       bytes.set(next.value, offset);
       offset += next.value.length;
     }
-    if (offset !== size) return unavailable();
+    if (offset !== size) return unavailable("corrupt");
     return { bytes, object };
-  } catch {
+  } catch (error) {
     try {
       void reader?.cancel().catch(() => undefined);
     } catch {
       /* best effort */
     }
+    if (error instanceof ArtifactPublicationStorageError) throw error;
     return unavailable();
   } finally {
     if (timer !== undefined) clearTimeout(timer);
@@ -136,6 +137,41 @@ export async function readPublicationBytes(
     timeoutMs,
   );
   return { bytes, ...(await inspectArtifactForPublication(bytes, input.encoding, input.sha256)) };
+}
+
+/** An outage is never evidence that a key is missing. Only a completed R2
+ * lookup returning null permits create-only recovery; existing conflicting
+ * bytes or unsafe delivery metadata must not be overwritten. */
+export async function verifyPublicArtifact(
+  bucket: R2Bucket,
+  expected: {
+    readonly sha256: string;
+    readonly size_bytes: number;
+    readonly content_type: string;
+  },
+  timeoutMs = PUBLIC_ARTIFACT_STORAGE_TIMEOUT_MS,
+): Promise<"available" | "missing" | "corrupt" | "unavailable"> {
+  try {
+    if (
+      !validDigest(expected.sha256) ||
+      !["text/plain; charset=utf-8", "application/gzip"].includes(expected.content_type)
+    )
+      return "unavailable";
+    const observed = await readExact(
+      bucket,
+      publicArtifactKey(expected.sha256),
+      expected.size_bytes,
+      timeoutMs,
+    );
+    return (await artifactSha256(observed.bytes)) === expected.sha256 &&
+      observed.object.httpMetadata?.contentType === expected.content_type &&
+      observed.object.httpMetadata?.contentDisposition === "attachment" &&
+      observed.object.httpMetadata?.cacheControl === PUBLIC_ARTIFACT_CACHE_CONTROL
+      ? "available"
+      : "corrupt";
+  } catch (error) {
+    return error instanceof ArtifactPublicationStorageError ? error.reason : "unavailable";
+  }
 }
 
 /** Call ONLY after the release-authorized state commits. A timed-out R2 PUT

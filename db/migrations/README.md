@@ -1,7 +1,14 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0182_directive_disclosure_retry_notices.sql`.
+schema through `0183_artifact_publication_availability.sql`.
+
+Migration `0183_artifact_publication_availability.sql` tracks the last verified
+availability of each shared public artifact storage key separately from its
+historical publication receipts. Bounded reconciliation can restore a missing
+copy from verified private bytes under an existing release and current source
+visibility. Availability transitions wake artifact pollers without rewriting
+scientific events or delivery cursors. Apply before the matching Worker.
 
 Migration `0182_directive_disclosure_retry_notices.sql` extends original-author
 retry notices to accepted, exact-target sponsor disclosures. The existing

@@ -37,6 +37,7 @@ import {
   deliverArtifactPublication,
   publicationScreenContext,
 } from "../../src/krater/artifact-publication-outbox.ts";
+import { reconcilePublishedArtifacts } from "../../src/krater/artifact-publication-reconcile.ts";
 import { artifactPublicationFetch } from "../../src/krater/artifact-publication-runtime.ts";
 import { artifactFetch } from "../../src/krater/artifact-runtime.ts";
 import { reconcileArtifactStaging } from "../../src/krater/artifact-staging-retention.ts";
@@ -2198,6 +2199,63 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     const obj = await this.env.PUBLIC_ARTIFACTS.get(`sha256/${sha256}`);
     if (!obj) return null;
     return new Uint8Array(await obj.arrayBuffer());
+  }
+
+  /** Isolated native-test storage fault, never a production recovery route.
+   * Limit it to small, already-published fixture bytes in this local bucket. */
+  async publishedArtifactFault(
+    publicationId: string,
+    mode: "missing" | "corrupt" | "restore",
+  ): Promise<void> {
+    if (
+      !/^AP-[a-f0-9]{32}$/.test(publicationId) ||
+      !["missing", "corrupt", "restore"].includes(mode)
+    )
+      throw new Error("Invalid published artifact fixture");
+    const row = await this.env.DB.prepare(`SELECT b.sha256,b.size_bytes,b.content_type
+      FROM artifact_publications b JOIN artifact_publication_jobs j USING(publication_id)
+      WHERE b.publication_id = ? AND j.state = 'published' AND b.size_bytes <= 65536`)
+      .bind(publicationId)
+      .first<{ sha256: string; size_bytes: number; content_type: string }>();
+    if (!row) throw new Error("Fixture requires a small delivered artifact");
+    const key = `sha256/${row.sha256}`;
+    if (mode === "missing") {
+      await this.env.PUBLIC_ARTIFACTS.delete(key);
+      return;
+    }
+    const object =
+      mode === "restore"
+        ? await this.env.ARTIFACTS.get(`cas/sha256/${row.sha256}`)
+        : await this.env.PUBLIC_ARTIFACTS.get(key);
+    if (!object || object.size !== row.size_bytes)
+      throw new Error("Fixture requires the original-sized bytes");
+    const bytes = new Uint8Array(await object.arrayBuffer());
+    if (mode === "corrupt") bytes[0]! ^= 1;
+    else {
+      const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("");
+      if (digest !== row.sha256) throw new Error("Fixture private source changed");
+    }
+    await this.env.PUBLIC_ARTIFACTS.put(key, bytes, {
+      httpMetadata: {
+        contentType: row.content_type,
+        contentDisposition: "attachment",
+        cacheControl: "public, max-age=31536000, immutable",
+      },
+    });
+  }
+
+  /** Real D1/R2 reconciliation with a controlled scheduler clock. */
+  artifactAvailabilityTick(now: number) {
+    if (!Number.isSafeInteger(now) || now <= 0) throw new Error("Invalid artifact audit clock");
+    return reconcilePublishedArtifacts({
+      db: this.env.DB,
+      privateBucket: this.env.ARTIFACTS,
+      publicBucket: this.env.PUBLIC_ARTIFACTS,
+      artifactOrigin: "https://artifacts-staging.asimposium.org",
+      clock: () => now,
+    });
   }
 
   async setArtifactSourceVisibility(

@@ -76,9 +76,18 @@ async function resolvePublicArtifactManifest(
     .prepare(`SELECT p.unlisted,
       (SELECT s.provenance_json FROM screening_publications s WHERE s.event_id = ?)
         AS evidence_screening_provenance
-      FROM problems p WHERE p.id = ?
+      FROM problems p JOIN artifact_publication_availability availability
+        ON availability.artifact_origin = ? AND availability.sha256 = ?
+          AND availability.state = 'available'
+      WHERE p.id = ?
       AND ${PUBLICATION_LIVE_PIN_SQL}`)
-    .bind(row.evidence_event_id, problem, ...publicationPinBindings(row, pin))
+    .bind(
+      row.evidence_event_id,
+      row.artifact_origin,
+      row.sha256,
+      problem,
+      ...publicationPinBindings(row, pin),
+    )
     .first<{ unlisted: number; evidence_screening_provenance: string | null }>();
   if (!current || ![0, 1].includes(current.unlisted)) return notFound();
   // This notice belongs to the pinned evidence publication, not the separately
@@ -114,7 +123,7 @@ async function readEvidenceArtifactsPage(
   if (evidenceDigest !== undefined && evidenceDigest !== `sha256:${source.evidence_sha256}`)
     return notFound();
   const head = await db
-    .prepare(`SELECT cursor, COALESCE((SELECT generation FROM artifact_availability_generations
+    .prepare(`SELECT cursor, artifact_storage_generation + COALESCE((SELECT generation FROM artifact_availability_generations
       WHERE problem_id = ?), 0) AS availability_generation
       FROM public_cursor WHERE singleton = 1`)
     .bind(problem)
@@ -183,6 +192,9 @@ async function readEvidenceArtifactsPage(
     SELECT json_group_array(b.publication_id) FROM json_each(?) pinned
     JOIN artifact_publications b ON b.publication_id = json_extract(pinned.value,'$.publication_id')
     JOIN artifact_publication_jobs j ON j.publication_id = b.publication_id AND j.state = 'published'
+    JOIN artifact_publication_availability availability
+      ON availability.artifact_origin = b.artifact_origin AND availability.sha256 = b.sha256
+        AND availability.state = 'available'
     JOIN events e ON e.id = b.event_id AND e.payload_sha256 = b.event_sha256
       AND e.problem_id = b.problem_id AND e.object_id = b.publication_id
       AND e.type = 'artifact.publication-requested' AND e.object_kind = 'artifact' AND e.object_version = 1
@@ -196,6 +208,7 @@ async function readEvidenceArtifactsPage(
   )`
     } AS publication_ids,
     (SELECT p.unlisted FROM problems p WHERE p.id = v.problem_id) AS unlisted,
+    (SELECT artifact_storage_generation FROM public_cursor WHERE singleton = 1) +
     COALESCE((SELECT generation FROM artifact_availability_generations
       WHERE problem_id = v.problem_id), 0) AS availability_generation
     FROM artifact_publication_evidence v

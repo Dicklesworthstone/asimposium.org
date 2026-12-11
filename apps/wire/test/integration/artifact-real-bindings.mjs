@@ -1635,6 +1635,87 @@ try {
     }),
   );
 
+  // A delivered receipt must not hide later R2 loss. Recovery preserves the
+  // original publication and cannot recreate a currently hidden source.
+  const deliveredHistory = async () => ({
+    publication: await fixtures.snapshotRows("artifact_publications", "publication_id", pubId),
+    job: await fixtures.snapshotRows("artifact_publication_jobs", "publication_id", pubId),
+    audit: await fixtures.snapshotRows("artifact_publication_audit", "publication_id", pubId),
+  });
+  const beforeStorageLoss = await deliveredHistory();
+  let auditClock = Date.now();
+  const makeStorageAuditDue = () =>
+    fixtures.execRaw(
+      "UPDATE artifact_publication_availability SET next_check_at = ? WHERE sha256 = ?",
+      [auditClock, textSha256],
+    );
+  await fixtures.publishedArtifactFault(pubId, "missing");
+  await fixtures.setArtifactSourceVisibility(problemId, pubId, "hidden");
+  await makeStorageAuditDue();
+  assert.equal((await fixtures.artifactAvailabilityTick(auditClock)).unavailable, 1);
+  assert.equal(
+    await fixtures.readPublicCas(textSha256),
+    null,
+    "hidden sources cannot recreate bytes",
+  );
+  await call(pubReceipt.manifest_path, undefined, undefined, 404);
+  await call(`/v1/artifact-publications/${pubId}`, undefined, authorTokenA, 503);
+  const missingArtifacts = EvidenceArtifactsSchema.parse((await call(pinnedArtifactList)).data);
+  assert.deepEqual(missingArtifacts.artifacts, []);
+  await fixtures.setArtifactSourceVisibility(problemId, pubId, "visible");
+  auditClock += 300_000;
+  assert.equal((await fixtures.artifactAvailabilityTick(auditClock)).repaired, 1);
+  assert.deepEqual(Buffer.from(await fixtures.readPublicCas(textSha256)), Buffer.from(textBytes));
+  const recoveredArtifacts = EvidenceArtifactsSchema.parse(
+    (await call(missingArtifacts.poll_path)).data,
+  );
+  assert.equal(recoveredArtifacts.restarted, true);
+  assert.deepEqual(recoveredArtifacts.artifacts, [publicManifest]);
+  assert.deepEqual(
+    PublicArtifactManifestSchema.parse((await call(pubReceipt.manifest_path)).data),
+    publicManifest,
+  );
+  ArtifactPublicationStatusSchema.parse(
+    (await call(`/v1/artifact-publications/${pubId}`, undefined, authorTokenA)).data,
+  );
+  assert.deepEqual(await deliveredHistory(), beforeStorageLoss);
+
+  await fixtures.publishedArtifactFault(pubId, "corrupt");
+  const corruptPublicBytes = Buffer.from(await fixtures.readPublicCas(textSha256));
+  auditClock++;
+  await makeStorageAuditDue();
+  assert.equal((await fixtures.artifactAvailabilityTick(auditClock)).unavailable, 1);
+  assert.deepEqual(
+    Buffer.from(await fixtures.readPublicCas(textSha256)),
+    corruptPublicBytes,
+    "reconciliation must not clobber an existing conflicting object",
+  );
+  await call(pubReceipt.manifest_path, undefined, undefined, 404);
+  await call(`/v1/artifact-publications/${pubId}`, undefined, authorTokenA, 503);
+  const corruptArtifacts = EvidenceArtifactsSchema.parse((await call(pinnedArtifactList)).data);
+  assert.deepEqual(corruptArtifacts.artifacts, []);
+  // Simulate an operator restoring the exact fixture bytes. The production
+  // reconciler only observes this existing copy; it has no overwrite path.
+  await fixtures.publishedArtifactFault(pubId, "restore");
+  auditClock += 300_000;
+  assert.equal((await fixtures.artifactAvailabilityTick(auditClock)).available, 1);
+  const availableAgain = EvidenceArtifactsSchema.parse(
+    (await call(corruptArtifacts.poll_path)).data,
+  );
+  assert.equal(availableAgain.restarted, true);
+  assert.deepEqual(availableAgain.artifacts, [publicManifest]);
+  assert.deepEqual(await deliveredHistory(), beforeStorageLoss);
+  console.log(
+    JSON.stringify({
+      stage: "artifact-published-storage-recovery",
+      pass: true,
+      hidden_source_not_republished: true,
+      missing_copy_restored_exactly: true,
+      corrupt_copy_not_overwritten: true,
+      original_delivery_and_screening_unchanged: true,
+    }),
+  );
+
   // 14. Observer evidence publication uses the same production HTTP/D1/R2
   // path. Fixture setup supplies the roster role; no publication is injected.
   await fixtures.execRaw(

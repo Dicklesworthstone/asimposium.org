@@ -111,7 +111,8 @@ async function screenReceipt(job: PublicationJob, result: PublicationScreenResul
   });
 }
 
-async function releaseReceiptValid(db: D1Database, job: PublicationJob): Promise<boolean> {
+/** Validates an already committed release; it never grants new publication consent. */
+export async function releaseReceiptValid(db: D1Database, job: PublicationJob): Promise<boolean> {
   if (job.screen_receipt_json === null) return false;
   try {
     const r = JSON.parse(job.screen_receipt_json);

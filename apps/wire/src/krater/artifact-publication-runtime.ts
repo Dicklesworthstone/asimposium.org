@@ -37,6 +37,7 @@ import {
   readEvidenceArtifactsWithMetadata,
   readPublicArtifactManifest,
 } from "./artifact-publication-read.ts";
+import { reconcilePublishedArtifacts } from "./artifact-publication-reconcile.ts";
 import { retryArtifactPublication } from "./artifact-publication-retry.ts";
 import { PUBLICATION_SCREEN_BYTES, screenBoundArtifact } from "./artifact-publication-screen.ts";
 import {
@@ -44,6 +45,7 @@ import {
   type PublicationCommandOptions,
   publicationHash,
   publicationStatus,
+  publicationStorageAvailable,
   readPublicationJob,
   requestArtifactPublication,
 } from "./artifact-publication-store.ts";
@@ -155,6 +157,8 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
         // The shared owner-read gate rechecks grant, panic, lifecycle, membership
         // and problem visibility. Knowing an AP id is never private-read authority.
         await readArtifactManifest(env.DB, actor, job.upload_id, Date.now());
+        if (job.state === "published" && !(await publicationStorageAvailable(env.DB, id)))
+          throw new PublicationHttpError("UNAVAILABLE");
         return ArtifactPublicationStatusSchema.parse(publicationStatus(job));
       }),
     manifest: (problem, id) =>
@@ -288,5 +292,34 @@ export async function reconcileArtifactPublications(env: ArtifactRuntimeEnv) {
         },
       );
     },
+  });
+}
+
+/** Storage integrity has no dependency on the screening provider. Run it even
+ * when delivery is held or unavailable; GET/HEAD never cause storage writes. */
+export async function reconcileArtifactAvailability(env: ArtifactRuntimeEnv) {
+  const artifactOrigin = artifactPublicationOrigin(env.STOA_ORIGIN);
+  if (artifactOrigin === undefined) {
+    if (
+      typeof env.STOA_ORIGIN === "string" &&
+      isTrustedStoaOrigin(env.STOA_ORIGIN) &&
+      new URL(env.STOA_ORIGIN).protocol === "http:"
+    )
+      return {
+        available: 0,
+        repaired: 0,
+        unavailable: 0,
+        lost: 0,
+        idle: 0,
+        failed: 0,
+        skipped: "local-no-public-origin" as const,
+      };
+    throw new Error("ARTIFACT_PUBLICATION_ORIGIN_UNAVAILABLE");
+  }
+  return reconcilePublishedArtifacts({
+    db: env.DB,
+    privateBucket: env.ARTIFACTS,
+    publicBucket: env.PUBLIC_ARTIFACTS,
+    artifactOrigin,
   });
 }

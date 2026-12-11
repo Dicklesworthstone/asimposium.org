@@ -219,6 +219,20 @@ export async function readPublicationJob(
     .bind(id)
     .first<PublicationJob>();
 }
+
+/** Last verified storage observation, kept separately from immutable delivery. */
+export async function publicationStorageAvailable(db: D1Database, id: string): Promise<boolean> {
+  return (
+    (await db
+      .prepare(`SELECT 1 FROM artifact_publications b
+        JOIN artifact_publication_availability a
+          ON a.artifact_origin = b.artifact_origin AND a.sha256 = b.sha256
+        WHERE b.publication_id = ? AND a.state = 'available'`)
+      .bind(id)
+      .first()) !== null
+  );
+}
+
 export async function readPublicationEvidence(
   db: D1Database,
   problem: string,

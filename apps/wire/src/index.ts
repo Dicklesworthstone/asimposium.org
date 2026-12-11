@@ -18,6 +18,7 @@ import { deliverDispositionChanges } from "./inbox/disposition-change";
 import { deliverInboxEvents } from "./inbox/event-delivery";
 import {
   artifactPublicationFetch,
+  reconcileArtifactAvailability,
   reconcileArtifactPublications,
 } from "./krater/artifact-publication-runtime";
 import { artifactFetch } from "./krater/artifact-runtime";
@@ -113,6 +114,7 @@ export default {
       outbox,
       inbox,
       artifacts,
+      artifactAvailability,
       herald,
       checkpoints,
       journal,
@@ -131,6 +133,7 @@ export default {
       Promise.resolve().then(() => requestKraterOutbox(env, "/nudge")),
       Promise.resolve().then(() => deliverInboxEvents(env.DB)),
       Promise.resolve().then(() => reconcileArtifactPublications(env)),
+      Promise.resolve().then(() => reconcileArtifactAvailability(env)),
       Promise.resolve().then(() => deliverHeraldRooms(env.DB, env.HERALD_ROOMS)),
       checkpointTask,
       // A point-in-time D1 restore rolls deletion_journal back; the signed R2
@@ -171,6 +174,14 @@ export default {
     }
     if (artifacts.status === "fulfilled") {
       console.info(JSON.stringify({ stage: "artifact-publication-delivery", ...artifacts.value }));
+    }
+    if (artifactAvailability.status === "fulfilled") {
+      console.info(
+        JSON.stringify({
+          stage: "artifact-publication-availability",
+          ...artifactAvailability.value,
+        }),
+      );
     }
     if (artifactStaging.status === "fulfilled") {
       console.info(
@@ -252,6 +263,13 @@ export default {
     }
     if (artifacts.status === "rejected" || artifacts.value.retry > 0 || artifacts.value.lost > 0) {
       throw new Error("ARTIFACT_PUBLICATION_DELIVERY_INCOMPLETE");
+    }
+    if (
+      artifactAvailability.status === "rejected" ||
+      artifactAvailability.value.failed > 0 ||
+      artifactAvailability.value.lost > 0
+    ) {
+      throw new Error("ARTIFACT_PUBLICATION_AUDIT_INCOMPLETE");
     }
     if (
       artifactStaging.status === "rejected" ||

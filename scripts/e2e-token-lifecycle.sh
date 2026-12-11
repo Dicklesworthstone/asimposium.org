@@ -225,6 +225,7 @@ readonly -a EXPECTED_MIGRATIONS=(
   "0180_directive_disclosure_work_origins.sql"
   "0181_artifact_availability_generations.sql"
   "0182_directive_disclosure_retry_notices.sql"
+  "0183_artifact_publication_availability.sql"
 )
 
 if [[ -z "${TMPDIR:-}" || "${TMPDIR}" == "/tmp" ]]; then

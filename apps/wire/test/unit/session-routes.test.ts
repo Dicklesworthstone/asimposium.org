@@ -9625,9 +9625,9 @@ describe("session protocol routes", () => {
         publication: initial.publication,
         ledger_intent: ledgerIntent,
       });
-      expect(
-        await f.db.prepare("SELECT COUNT(*) AS n FROM events").first<{ n: number }>(),
-      ).toEqual({ n: 0 });
+      expect(await f.db.prepare("SELECT COUNT(*) AS n FROM events").first<{ n: number }>()).toEqual(
+        { n: 0 },
+      );
     });
   });
 
@@ -11306,7 +11306,8 @@ describe("session protocol routes", () => {
               kind: "argument" as const,
               source: { kind: "model_memory" as const },
               mode: "exploratory" as const,
-              body_md: "The two residue classes are exhaustive; this observation remains exploratory.",
+              body_md:
+                "The two residue classes are exhaustive; this observation remains exploratory.",
             };
       const publication = { object_kind: kind, payload: data };
       const push = async (payload: unknown = data) => {
@@ -11327,7 +11328,8 @@ describe("session protocol routes", () => {
           .first<{ state: string; current_version: number }>();
       const publicState = async () => ({
         events: (await f.db.prepare("SELECT * FROM events ORDER BY seq").all()).results,
-        content: (await f.db.prepare("SELECT * FROM event_content ORDER BY event_id").all()).results,
+        content: (await f.db.prepare("SELECT * FROM event_content ORDER BY event_id").all())
+          .results,
         hypotheses: (await f.db.prepare("SELECT * FROM hypotheses ORDER BY hypothesis_id").all())
           .results,
         evidence: (await f.db.prepare("SELECT * FROM evidence ORDER BY evidence_id").all()).results,
@@ -11438,7 +11440,9 @@ describe("session protocol routes", () => {
         expect((await f.post(path, { ...selected, body_md: "Unsaved replacement." })).status).toBe(
           422,
         );
-        expect((await f.post(path, { ...selected, expected_workshop_version: 1 })).status).toBe(409);
+        expect((await f.post(path, { ...selected, expected_workshop_version: 1 })).status).toBe(
+          409,
+        );
         expect(
           (await f.post(`/v1/sessions/${otherSession}/${route}`, selected, undefined, other.call))
             .status,
@@ -11549,7 +11553,9 @@ describe("session protocol routes", () => {
           .bind(f.binding.fellowId)
           .run();
         const observed = await f.post(`${f.path}/${route}`, { workshop_id: intact.workshop_id });
-        expect(observed.status, await observed.clone().text()).toBe(kind === "evidence" ? 201 : 403);
+        expect(observed.status, await observed.clone().text()).toBe(
+          kind === "evidence" ? 201 : 403,
+        );
       });
     }
 
