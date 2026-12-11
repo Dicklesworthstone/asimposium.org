@@ -8,18 +8,22 @@
  *       Every plant's `find` snippet still matches its file exactly once in
  *       this checkout (run by scripts/suite/planted-defects.test.ts), so plants
  *       cannot silently rot.
- *   node scripts/planted-defects.mjs --run <git-worktree> [--only <id,...>]
- *       In a CLEAN git worktree of this repo (with its own `bun install`),
- *       apply each plant, run its lane, REQUIRE a non-zero exit, and write the
- *       original bytes back. Never run against the primary working tree: the
- *       runner refuses a dirty tree and never creates or removes directories.
+ *   node scripts/planted-defects.mjs --run <export-dir> --revision <sha> [--only <id,...>]
+ *       In an export of <sha> (`git archive <sha> | tar -x -C <export-dir>`,
+ *       then `bun install` there), apply each plant, run its lane, REQUIRE a
+ *       non-zero exit, and write the original bytes back. The export must match
+ *       <sha> byte for byte before and after (untracked files such as
+ *       node_modules are ignored). Never run against the primary working tree,
+ *       and never use a git worktree (AGENTS.md). A target that is its own git
+ *       checkout is verified with `git status` instead; fixtures use that. The
+ *       runner never creates or removes directories.
  *
  * Exit: 0 every plant caught; 1 a plant survived, was inconclusive (timeout,
  * kill, build error), had no passing control, or a restore failed or could not
  * be verified; 2 usage.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -2254,10 +2258,97 @@ function git(worktree, args) {
   return spawnSync("git", ["-C", worktree, ...args], { encoding: "utf8" });
 }
 
-function run(worktree, only) {
-  const status = git(worktree, ["status", "--porcelain", "--untracked-files=no"]);
-  if (status.status !== 0 || status.stdout.trim() !== "") {
-    console.error("refusing: the worktree is not a clean git checkout");
+/**
+ * Compare an exported tree (`git archive <rev> | tar -x`) with `revision` in
+ * `repository`: every tracked blob must exist with the same bytes, executable
+ * bit and symlink target. Untracked files (node_modules, build output) are
+ * ignored, like `git status --untracked-files=no` for a checkout.
+ */
+export function exportDrift(repository, revision, dir) {
+  const listing = spawnSync(
+    "git",
+    ["-C", repository, "ls-tree", "-r", "-z", "--full-tree", revision],
+    {
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+    },
+  );
+  if (listing.status !== 0) return { error: `cannot read revision ${revision}` };
+  const drift = [];
+  const files = [];
+  for (const line of listing.stdout.split("\0")) {
+    if (line === "") continue;
+    const tab = line.indexOf("\t");
+    const [mode, type, sha] = line.slice(0, tab).split(" ");
+    const path = line.slice(tab + 1);
+    // Submodule entries are not materialized by `git archive`.
+    if (type !== "blob") continue;
+    const full = resolve(dir, path);
+    let stat;
+    try {
+      stat = lstatSync(full);
+    } catch {
+      drift.push(path);
+      continue;
+    }
+    if (mode === "120000") {
+      const blob = git(repository, ["cat-file", "blob", sha]);
+      if (!stat.isSymbolicLink() || blob.status !== 0 || readlinkSync(full) !== blob.stdout) {
+        drift.push(path);
+      }
+      continue;
+    }
+    if (!stat.isFile() || ((stat.mode & 0o100) !== 0) !== (mode === "100755")) {
+      drift.push(path);
+      continue;
+    }
+    files.push({ path, sha });
+  }
+  if (files.length > 0) {
+    const hashed = spawnSync("git", ["hash-object", "--no-filters", "--stdin-paths"], {
+      cwd: dir,
+      input: `${files.map((file) => file.path).join("\n")}\n`,
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+    });
+    if (hashed.status !== 0) return { error: "cannot hash the exported files" };
+    const shas = hashed.stdout.trim().split("\n");
+    if (shas.length !== files.length) return { error: "cannot hash the exported files" };
+    files.forEach((file, index) => {
+      if (shas[index] !== file.sha) drift.push(file.path);
+    });
+  }
+  return { drift };
+}
+
+/**
+ * The target is either a git checkout (its own top level; used by fixtures) or
+ * an export of `revision` from `repository`. This project forbids worktrees,
+ * so a real plant run uses an export.
+ */
+function targetState(target, source) {
+  if (source.kind === "git") {
+    const status = git(target, ["status", "--porcelain", "--untracked-files=no"]);
+    if (status.status !== 0) return { unavailable: "git status failed" };
+    return { dirty: status.stdout.trim() === "" ? [] : status.stdout.trim().split("\n") };
+  }
+  const result = exportDrift(source.repository, source.revision, target);
+  if (result.error !== undefined) return { unavailable: result.error };
+  return { dirty: result.drift };
+}
+
+function describeDrift(paths) {
+  return `${paths.length} path(s) differ, first: ${paths.slice(0, 3).join(", ")}`;
+}
+
+function run(worktree, only, source = { kind: "git" }) {
+  const before = targetState(worktree, source);
+  if (before.unavailable !== undefined || before.dirty.length > 0) {
+    console.error(
+      source.kind === "git"
+        ? "refusing: the worktree is not a clean git checkout"
+        : `refusing: the export does not match ${source.revision} (${before.unavailable ?? describeDrift(before.dirty)})`,
+    );
     return 2;
   }
   const problems = checkPlants(worktree, only ?? undefined);
@@ -2297,13 +2388,17 @@ function run(worktree, only) {
     if (verdict !== "caught") notCaught += 1;
     console.log(JSON.stringify({ plant: plant.id, bead: plant.bead, verdict, exit: run.status }));
   }
-  const after = git(worktree, ["status", "--porcelain", "--untracked-files=no"]);
-  if (after.status !== 0) {
-    console.error("restore verification unavailable: git status failed");
+  const after = targetState(worktree, source);
+  if (after.unavailable !== undefined) {
+    console.error(`restore verification unavailable: ${after.unavailable}`);
     return 1;
   }
-  if (after.stdout.trim() !== "") {
-    console.error("restore failed: the worktree is dirty after the run");
+  if (after.dirty.length > 0) {
+    console.error(
+      source.kind === "git"
+        ? "restore failed: the worktree is dirty after the run"
+        : `restore failed: the export differs from ${source.revision} after the run (${describeDrift(after.dirty)})`,
+    );
     return 1;
   }
   return notCaught === 0 ? 0 : 1;
@@ -2318,23 +2413,51 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.exit(problems.length === 0 ? 0 : 1);
   }
   if (args[0] === "--run" && args[1]) {
-    const onlyIndex = args.indexOf("--only");
-    const only = onlyIndex > -1 ? (args[onlyIndex + 1] ?? "").split(",") : null;
-    let worktree;
+    const option = (name) => {
+      const index = args.indexOf(name);
+      return index > -1 ? (args[index + 1] ?? "") : undefined;
+    };
+    const onlyOption = option("--only");
+    const only = onlyOption === undefined ? null : onlyOption.split(",");
+    let target;
     try {
-      worktree = realpathSync(resolve(args[1]));
+      target = realpathSync(resolve(args[1]));
     } catch {
-      console.error("refusing: pass an existing separate git worktree");
+      console.error("refusing: pass an existing export directory");
       process.exit(2);
     }
-    if (worktree === realpathSync(root)) {
-      console.error("refusing: pass a separate git worktree, never the primary checkout");
+    if (target === realpathSync(root)) {
+      console.error("refusing: pass a separate export, never the primary checkout");
       process.exit(2);
     }
-    process.exit(run(worktree, only));
+    const toplevel = git(target, ["rev-parse", "--show-toplevel"]);
+    const ownCheckout = toplevel.status === 0 && realpathSync(toplevel.stdout.trim()) === target;
+    let source = { kind: "git" };
+    if (!ownCheckout) {
+      const revisionOption = option("--revision");
+      if (!revisionOption) {
+        console.error(
+          "refusing: an export needs --revision <sha> (create it with git archive <sha> | tar -x -C <dir>)",
+        );
+        process.exit(2);
+      }
+      const repository = resolve(option("--repository") || root);
+      const revision = git(repository, [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `${revisionOption}^{commit}`,
+      ]);
+      if (revision.status !== 0) {
+        console.error(`refusing: ${revisionOption} is not a commit in ${repository}`);
+        process.exit(2);
+      }
+      source = { kind: "export", repository, revision: revision.stdout.trim() };
+    }
+    process.exit(run(target, only, source));
   }
   console.error(
-    "usage: node scripts/planted-defects.mjs --check | --run <git-worktree> [--only id,...]",
+    "usage: node scripts/planted-defects.mjs --check | --run <export-dir> --revision <sha> [--repository <path>] [--only id,...]",
   );
   process.exit(2);
 }

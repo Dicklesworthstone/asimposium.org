@@ -167,6 +167,122 @@ exec "$ASIMP_REAL_GIT" "$@"
   40_000,
 );
 
+test.each(["clean", "drifted", "dirty"] as const)(
+  "runner verifies an exported tree against its revision without a worktree: %s",
+  (mode) => {
+    // Orchestration fixture: a tiny repository, exported with git archive the
+    // way AGENTS.md prescribes. Its Bun assertion detects the planted source.
+    const plant = PLANTS.find((item) => item.id === "honors-prefilter-admits-weaker-dispositions");
+    const realGit = Bun.which("git");
+    if (!plant || !realGit) throw new Error("Missing export fixture prerequisite");
+    const proof = plant.command.at(-1);
+    if (!proof) throw new Error("Missing export fixture proof");
+    const scratch = mkdtempSync(join(tmpdir(), "asimp-plant-export-"));
+    const repository = join(scratch, "repository");
+    const exported = join(scratch, "export");
+    const original = `${plant.find}\n`;
+    for (const [file, text] of [
+      [plant.file, original],
+      ["state.txt", "original\n"],
+      [
+        proof,
+        `import { expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+test("the export fixture detects its changed source", () => {
+  const text = readFileSync(resolve(process.cwd(), ${JSON.stringify(plant.file)}), "utf8");
+  if (text !== ${JSON.stringify(original)} && process.env.ASIMP_EXPORT_MODE === "dirty") {
+    writeFileSync(resolve(process.cwd(), "state.txt"), "changed\\n");
+  }
+  expect(text).toBe(${JSON.stringify(original)});
+});\n`,
+      ],
+    ] as const) {
+      mkdirSync(dirname(join(repository, file)), { recursive: true });
+      writeFileSync(join(repository, file), text);
+    }
+    const git = (args: readonly string[]) => {
+      const result = spawnSync(realGit, ["-C", repository, ...args], { encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    git(["init", "--initial-branch=main"]);
+    git(["add", "."]);
+    git([
+      "-c",
+      "user.name=ASImposium fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-m",
+      "Seed export fixture",
+    ]);
+    const revision = git(["rev-parse", "HEAD"]);
+    mkdirSync(exported);
+    const archive = spawnSync(
+      "bash",
+      ["-c", `"$0" -C "$1" archive "$2" | tar -x -C "$3"`, realGit, repository, revision, exported],
+      { encoding: "utf8" },
+    );
+    expect(archive.status, archive.stderr).toBe(0);
+    expect(existsSync(join(exported, ".git"))).toBe(false);
+    if (mode === "drifted") writeFileSync(join(exported, "state.txt"), "edited by hand\n");
+
+    const result = spawnSync(
+      process.execPath,
+      [
+        join(ROOT, "scripts/planted-defects.mjs"),
+        "--run",
+        exported,
+        "--revision",
+        revision,
+        "--repository",
+        repository,
+        "--only",
+        plant.id,
+      ],
+      { env: { ...process.env, ASIMP_EXPORT_MODE: mode }, encoding: "utf8", timeout: 30_000 },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.signal).toBeNull();
+    if (mode === "drifted") {
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(`the export does not match ${revision}`);
+      expect(result.stderr).toContain("state.txt");
+      expect(result.stdout).not.toContain('"verdict"');
+      return;
+    }
+    expect(result.stdout).toContain('"pass":true');
+    expect(result.stdout).toContain('"verdict":"caught"');
+    expect(result.status, result.stderr).toBe(mode === "clean" ? 0 : 1);
+    if (mode === "dirty") expect(result.stderr).toContain("restore failed: the export differs");
+    expect(readFileSync(join(exported, plant.file), "utf8")).toBe(original);
+    expect(readFileSync(join(exported, "state.txt"), "utf8")).toBe(
+      mode === "dirty" ? "changed\n" : "original\n",
+    );
+  },
+  40_000,
+);
+
+test("an export run without a revision is refused before any mutation", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "asimp-plant-export-"));
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(ROOT, "scripts/planted-defects.mjs"),
+      "--run",
+      scratch,
+      "--only",
+      "PLANTED-not-a-real-id",
+    ],
+    { cwd: ROOT, encoding: "utf8", timeout: 5_000 },
+  );
+  expect(result.status).toBe(2);
+  expect(result.stderr).toContain("an export needs --revision");
+});
+
 test("only an assertion or test failure counts as caught", () => {
   const run = (status: number | null, output: string, signal: string | null = null) =>
     classifyPlantRun({ status, signal, output });

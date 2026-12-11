@@ -52,8 +52,9 @@ harmonized into `main` and the worktrees were removed. Do not recreate that conf
 - For an exact-revision build, deploy or verification that cannot run in the main checkout, export
   a read-only tree with `git archive <sha> | tar -x -C /data/tmp/<purpose>-<sha>`. An export has no
   git metadata, so no work can be stranded in it. Never use `git worktree add`.
-- `node scripts/planted-defects.mjs --run` still expects a separate git checkout. Do not satisfy it
-  with a worktree. Ask the operator, or convert the runner to work on an export first.
+- Planted-defect controls run in such an export:
+  `node scripts/planted-defects.mjs --run /data/tmp/plants-<sha> --revision <sha>`, after `bun install` in
+  the export. The runner verifies the export byte for byte against `<sha>` before and after.
 - This rule overrides any older runbook, doc, bead or memory note that says to create a worktree.
 
 ---
