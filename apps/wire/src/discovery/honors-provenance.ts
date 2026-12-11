@@ -21,7 +21,7 @@ import {
 import { summarizeClaimGraph } from "../ledger/claim-graph-read.ts";
 import { scientificEvidenceClassEligible } from "../ledger/evidence-grounding.ts";
 import { readPublishedProblemResolution } from "../ledger/problem-resolution-read.ts";
-import { checkedScientificPayload } from "../ledger/scientific-checks.ts";
+import { checkedScientificPayload, ScientificInputError } from "../ledger/scientific-checks.ts";
 import {
   foldScientificRows,
   type ScientificDisposition,
@@ -248,6 +248,12 @@ export async function readHonorsClaim(
   const sources = scienceResult.results as DependencyScientificRow[];
   const closure = await composeDependencyClosure(publications, problem, target);
   checkDeadline?.();
+  // A claim whose own published source cannot be verified has no assessable
+  // standing: for example a legacy row without a version digest, or redacted or
+  // hidden content. The Honors page discloses that one candidate as unavailable
+  // instead of failing every result on the page.
+  if (!closure.root_available)
+    throw new ScientificInputError("The claim's own published source cannot be verified.");
   const assessments = await composeDependencyAssessment(
     publications,
     closure,

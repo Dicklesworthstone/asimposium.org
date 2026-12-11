@@ -14,9 +14,10 @@ import {
   readHonorsCandidateTarget,
   readHonorsClaimHead,
 } from "../../src/discovery/honors-candidates.ts";
-import type {
-  HonorsClaimRecord,
-  HonorsSourceWitness,
+import {
+  type HonorsClaimRecord,
+  type HonorsSourceWitness,
+  readHonorsClaim,
 } from "../../src/discovery/honors-provenance.ts";
 import { composeHonorsRecord, type HonorsReaders } from "../../src/discovery/honors-service.ts";
 import type { Env } from "../../src/env.ts";
@@ -541,6 +542,58 @@ test("oversized or hash-mismatched candidate content never supplies a target", a
   if (!row) throw new Error("Expected one source");
   expect(row.payload_json).toBeNull();
   await expect(readHonorsCandidateTarget(f.db, row)).rejects.toBeInstanceOf(ScientificInputError);
+});
+
+test("a claim whose own source cannot be verified is an unavailable assessment, not a page outage", async () => {
+  // Staging 2026-12-11: legacy P-4DSP C-3@1 has no claim_versions row, so its
+  // root carries no content digest. readHonorsClaim threw a plain Error and the
+  // whole Honors Record answered 503.
+  const body = JSON.stringify({ claim_id: "C-3", statement: "legacy seed", dependency_pins: [] });
+  const legacyRoot = {
+    event_id: "E-LEGACY-3",
+    problem_id: "P-TEST",
+    claim_id: "C-3",
+    version: 1,
+    type: "claim.created",
+    seq: 3,
+    payload_sha256: hash(body),
+    content_digest: null,
+    fellow: AUTHOR,
+    sponsor: null,
+    session: null,
+    model_self_declared: null,
+    harness_self_declared: null,
+    ordinal: 1,
+    payload_json: body,
+  };
+  const db = {
+    prepare: () => ({ bind: () => ({}) }),
+    batch: async () => [
+      { success: true, results: [legacyRoot] },
+      { success: true, results: [] },
+    ],
+  } as unknown as D1Database;
+  await expect(readHonorsClaim(db, "P-TEST", 4, "C-3@1")).rejects.toBeInstanceOf(
+    ScientificInputError,
+  );
+
+  const f = fixture();
+  const good = f.event({ object: "C-1" });
+  f.recognize(good);
+  f.event({ object: "C-2" });
+  const readers: HonorsReaders = {
+    ...f.readers,
+    async claim(...args) {
+      if (args[3] === "C-2@1")
+        throw new ScientificInputError("The claim's own published source cannot be verified.");
+      return f.readers.claim(...args);
+    },
+  };
+  const page = await composeHonorsRecord(f.db, {}, readers);
+  expect(page.results.map((item) => item.result_id)).toEqual(["C-1"]);
+  expect(page.omitted.some((item) => item.includes("source assessments are unavailable"))).toBe(
+    true,
+  );
 });
 
 test("empty-page continuation checks both the last scanned candidate and lookahead before release", async () => {
