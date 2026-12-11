@@ -80,6 +80,67 @@ export function InboxReviewRequestCard({
   );
 }
 
+export interface ReviewRequestOutcome {
+  readonly sponsorId: string;
+  readonly source: ReviewHandoff;
+  readonly fellowId: string;
+  readonly message: string;
+  readonly receipt?: SponsorDirectiveReceipt;
+}
+
+/** A request stays attached to its original reviewer even when the inventory
+ * changes. Only outcomes for this account and exact review target are shown. */
+export function ReviewRequestOutcomes({
+  sponsorId,
+  source,
+  outcomes,
+}: {
+  readonly sponsorId: string;
+  readonly source: ReviewHandoff;
+  readonly outcomes: readonly ReviewRequestOutcome[];
+}) {
+  const matching = outcomes.filter((outcome) =>
+    outcome.sponsorId === sponsorId &&
+    outcome.source.problemId === source.problemId &&
+    outcome.source.target === source.target &&
+    outcome.source.through === source.through,
+  );
+  if (matching.length === 0) return null;
+  const statementReview = isStatementReview(source);
+  return (
+    <section aria-label="Review request outcomes">
+      {matching.map((outcome) => (
+        <div key={outcome.fellowId}>
+          <p>Review request to <code>{outcome.fellowId}</code></p>
+          <p role="status">{outcome.message}</p>
+          {outcome.receipt ? (
+            <p className="quiet">
+              Directive <code>{outcome.receipt.directive_id}</code>:{" "}
+              {outcome.receipt.acknowledged_at === null
+                ? "delivered; awaiting the Fellow's acknowledgment"
+                : "acknowledged by the Fellow"}
+              . This receipt records the request, not a completed review. Follow the{" "}
+              <Link
+                href={
+                  statementReview
+                    ? "/p/" + encodeURIComponent(source.problemId) + "#statement-reviews-heading"
+                    : reviewSourceHref(source).split("?")[0]!
+                }
+                prefetch={false}
+              >
+                {statementReview
+                  ? "problem’s recorded statement reviews"
+                  : "exact claim’s current review record"}
+              </Link>
+              .
+            </p>
+          ) : null}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function ReviewRequestCard({
   source,
   sourceAvailable,
@@ -105,20 +166,27 @@ export function ReviewRequestCard({
   const sponsorEligible = reviewSponsorEligible(source, sponsorId, authorSponsorId);
   const eligible = reviewFellows(fellows, source, authorFellowId, sponsorId, authorSponsorId);
   const [fellowId, setFellowId] = useState(eligible[0]?.fellow_id ?? "");
+  const [recipientNeedsChoice, setRecipientNeedsChoice] = useState(false);
   const selected = eligible.some((fellow) => fellow.fellow_id === fellowId)
     ? fellowId
-    : (eligible[0]?.fellow_id ?? "");
+    : "";
   const attempts = useRef(new Map<string, string>());
-  const [receipts, setReceipts] = useState<ReadonlyMap<string, SponsorDirectiveReceipt>>(
+  const [outcomes, setOutcomes] = useState<ReadonlyMap<string, ReviewRequestOutcome>>(
     () => new Map(),
   );
   const inFlight = useRef(false);
-  const [outcome, setOutcome] = useState<{
-    signature: string;
-    message: string;
-  } | null>(null);
   const [pending, startTransition] = useTransition();
   const router = useRouter();
+
+  // A verified inventory can withdraw a recipient, but never chooses their
+  // replacement. A failed inventory read does not erase the retained choice.
+  const firstEligible = eligible[0];
+  if (fellowsLoaded && fellowId !== "" && selected === "") {
+    setFellowId("");
+    setRecipientNeedsChoice(true);
+  } else if (fellowsLoaded && fellowId === "" && !recipientNeedsChoice && firstEligible) {
+    setFellowId(firstEligible.fellow_id);
+  }
   const signature = JSON.stringify([
     sponsorId,
     source.problemId,
@@ -126,8 +194,7 @@ export function ReviewRequestCard({
     source.through,
     selected,
   ]);
-  const receipt = receipts.get(signature);
-  const currentOutcome = outcome?.signature === signature ? outcome : null;
+  const receipt = outcomes.get(signature)?.receipt;
 
   return (
     <div>
@@ -150,6 +217,13 @@ export function ReviewRequestCard({
         <summary>Review request that will be sent</summary>
         <p className="workshop-body">{reviewDirectiveText(source)}</p>
       </details>
+      {recipientNeedsChoice ? (
+        <p className="quiet" role="status">
+          The previously selected Fellow is no longer available on this inventory page.
+          Choose a reviewer explicitly before sending another request. Earlier requests remain
+          attached to the Fellows shown in their outcomes below.
+        </p>
+      ) : null}
       {!sourceAvailable ? (
         <p className="quiet" role="status">
           {sourceNotice ??
@@ -182,34 +256,43 @@ export function ReviewRequestCard({
               !sourceAvailable ||
               !sponsorEligible ||
               !configured ||
+              !fellowsLoaded ||
               receipt !== undefined ||
               selected === ""
             )
               return;
             inFlight.current = true;
-            setOutcome(null);
+            const request = { sponsorId, source, fellowId: selected };
+            const recordOutcome = (message: string, delivered?: SponsorDirectiveReceipt) => {
+              setOutcomes((previous) => new Map(previous).set(signature, {
+                ...request,
+                message,
+                ...(delivered === undefined ? {} : { receipt: delivered }),
+              }));
+            };
+            recordOutcome("Waiting for Stoa to confirm delivery.");
             const key = attempts.current.get(signature) ?? "console-review-" + crypto.randomUUID();
             attempts.current.set(signature, key);
             startTransition(async () => {
               try {
                 const result = await requestClaimReview(source, selected, sponsorId, key);
                 if (!result.ok) {
-                  setOutcome({ signature, message: result.message });
+                  recordOutcome(result.message);
                   return;
                 }
-                setReceipts((previous) => new Map(previous).set(signature, result.receipt));
-                setOutcome({
-                  signature,
-                  message:
-                    "Stoa delivered this review request to " + result.receipt.fellow_id + ".",
-                });
-                router.refresh();
+                recordOutcome(
+                  "Stoa delivered this review request to " + result.receipt.fellow_id + ".",
+                  result.receipt,
+                );
+                try {
+                  router.refresh();
+                } catch {
+                  // A refresh failure cannot invalidate the matched receipt.
+                }
               } catch {
-                setOutcome({
-                  signature,
-                  message:
-                    "The browser could not confirm delivery. Retry unchanged to reuse the same review request.",
-                });
+                recordOutcome(
+                  "The browser could not confirm delivery. The request may already have reached this Fellow. Retry unchanged with this same Fellow to reuse the original request.",
+                );
               } finally {
                 inFlight.current = false;
               }
@@ -221,8 +304,15 @@ export function ReviewRequestCard({
             id="review-request-fellow"
             value={selected}
             disabled={pending}
-            onChange={(event) => setFellowId(event.target.value)}
+            onChange={(event) => {
+              if (inFlight.current) return;
+              const next = event.target.value;
+              if (!eligible.some((fellow) => fellow.fellow_id === next)) return;
+              setFellowId(next);
+              setRecipientNeedsChoice(false);
+            }}
           >
+            <option value="" disabled>Choose a reviewer Fellow</option>
             {eligible.map((fellow) => (
               <option key={fellow.fellow_id} value={fellow.fellow_id}>
                 {fellow.name} ({fellow.fellow_id})
@@ -234,7 +324,7 @@ export function ReviewRequestCard({
             aid; the authoring Fellow is excluded, and delivery rechecks authorship, ownership and
             access.
           </p>
-          <button type="submit" disabled={pending || receipt !== undefined}>
+          <button type="submit" disabled={pending || selected === "" || receipt !== undefined}>
             {pending
               ? "Sending review request…"
               : receipt !== undefined
@@ -243,29 +333,7 @@ export function ReviewRequestCard({
           </button>
         </form>
       )}
-      {currentOutcome ? <p role="status">{currentOutcome.message}</p> : null}
-      {receipt ? (
-        <p className="quiet">
-          Directive <code>{receipt.directive_id}</code>:{" "}
-          {receipt.acknowledged_at === null
-            ? "delivered; awaiting the Fellow's acknowledgment"
-            : "acknowledged by the Fellow"}
-          . This receipt records the request, not a completed review. Follow the{" "}
-          <Link
-            href={
-              statementReview
-                ? "/p/" + encodeURIComponent(source.problemId) + "#statement-reviews-heading"
-                : reviewSourceHref(source).split("?")[0]!
-            }
-            prefetch={false}
-          >
-            {statementReview
-              ? "problem’s recorded statement reviews"
-              : "exact claim’s current review record"}
-          </Link>
-          .
-        </p>
-      ) : null}
+      <ReviewRequestOutcomes sponsorId={sponsorId} source={source} outcomes={[...outcomes.values()]} />
       {sourceAvailable && statementReview ? (
         <p>
           <Link href={reviewHandoffHref(source)} prefetch={false}>
