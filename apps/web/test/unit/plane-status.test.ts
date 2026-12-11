@@ -134,6 +134,23 @@ describe("evidence-bound research readiness", () => {
     }
   });
 
+  test("an empty build revision from a git-less CLI deployment is not a mismatch", async () => {
+    // Production 2026-12-11: `vercel deploy` from a git archive export defines
+    // VERCEL_GIT_COMMIT_SHA as "", and Agora reported build_revision_mismatch
+    // although Agora and Stoa ran the same revision.
+    const receipt = readinessFixture(readinessNow);
+    const status = await resolvePlaneStatus({
+      environment: {
+        ...readinessEnvironment,
+        ASIMPOSIUM_SOURCE_REVISION: receipt.revision,
+        VERCEL_GIT_COMMIT_SHA: "",
+      },
+      fetchImpl: readinessFetch(await readyCapabilities(receipt)),
+      now: () => readinessNow,
+    });
+    expect(status.ledger).toMatchObject({ research_writes: "ready", product_readiness: "ready" });
+  });
+
   test("PLANTED: stale, future, mixed, partial, duplicate, canary-only, and endpoint-only evidence fails closed", async () => {
     const receipt = readinessFixture(readinessNow);
     const mixed = structuredClone(receipt);

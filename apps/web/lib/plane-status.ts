@@ -388,8 +388,11 @@ async function probeCapabilities(
     }
     const revision = ReadinessRevisionSchema.safeParse(environment.ASIMPOSIUM_SOURCE_REVISION);
     if (!revision.success) return unavailable("reachable", "revision_unavailable");
+    // A CLI deployment from a git archive export has this system variable
+    // defined but empty: no build revision to compare, same as absent.
     if (
       environment.VERCEL_GIT_COMMIT_SHA !== undefined &&
+      environment.VERCEL_GIT_COMMIT_SHA !== "" &&
       environment.VERCEL_GIT_COMMIT_SHA !== revision.data
     ) {
       return unavailable("reachable", "build_revision_mismatch");
