@@ -718,6 +718,48 @@ describe("pure table/property tests: checkAndReserveQuota", () => {
   });
 });
 
+describe("shared sponsor accounting is a mandatory admission dependency", () => {
+  const now = 1_700_000_000_000;
+  const principal = {
+    fellowId: "fel_missing_accounting",
+    problemId: "P-MISSING-ACCOUNTING",
+    sponsorId: "spn_missing_accounting",
+    sessionId: "ses_missing_accounting",
+    now,
+  };
+
+  test("a missing commentary table cannot authorize a single or batch promotion", async () => {
+    const db = testDb();
+    // Reproduce an incomplete migration rather than mocking a policy result.
+    await db.prepare("DROP TABLE sponsor_commentary_attempt_reservations").run();
+
+    await expect(
+      getRemainingBudget(db, { ...principal, sponsorLimit: 60 }),
+    ).rejects.toThrow("sponsor_commentary_attempt_reservations");
+    await expect(
+      checkAndReserveQuota(db, {
+        ...principal,
+        route: "promote",
+        idempotencyKey: "missing-single",
+        requestDigest: "digest-single",
+      }),
+    ).rejects.toThrow("sponsor_commentary_attempt_reservations");
+    await expect(
+      checkAndReserveQuotaBatch(db, {
+        ...principal,
+        members: [
+          { route: "promote", idempotencyKey: "missing-batch", requestDigest: "digest-batch" },
+        ],
+      }),
+    ).rejects.toThrow("sponsor_commentary_attempt_reservations");
+
+    const attempts = await db
+      .prepare("SELECT COUNT(*) AS count FROM public_write_attempt_reservations")
+      .first<{ count: number }>();
+    expect(attempts?.count).toBe(0);
+  });
+});
+
 describe("atomic batch screening admission", () => {
   const now = 1_700_000_000_000;
   const principal = {
