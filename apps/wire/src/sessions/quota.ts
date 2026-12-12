@@ -70,13 +70,6 @@ export type QuotaBatchCheckResult =
       readonly budget: RateLimitBudget;
     };
 
-function isMissingCommentaryAttemptsTable(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    error.message.includes("no such table: sponsor_commentary_attempt_reservations")
-  );
-}
-
 /**
  * Parse and validate configured sponsor promotion rate limit (Rule A5 / 0qrf).
  * - undefined, null, or blank string: returns `DEFAULT_SPONSOR_PROMOTION_RATE_LIMIT_PER_HOUR` (60/hr)
@@ -186,7 +179,9 @@ async function quotaRetryDelay(
           .first<{ available_at: number | null }>();
         return row?.available_at ?? params.now + PROMOTION_RATE_LIMIT_WINDOW_MS;
       } catch (error) {
-        if (!isMissingCommentaryAttemptsTable(error)) throw error;
+        // Missing shared sponsor accounting is a migration failure, not a
+        // reason to grant quota from an incomplete attempt history.
+        throw error;
       }
     }
     const row = await db
@@ -381,30 +376,7 @@ export async function checkAndReserveQuota(
         )
         .run();
       insertedChanges = insertResult.meta?.changes ?? 1;
-    } catch (innerError) {
-      if (!isMissingCommentaryAttemptsTable(innerError)) throw innerError;
-      await db
-        .prepare(
-          `INSERT INTO public_write_attempt_reservations (
-             reservation_id, fellow_id, problem_id, sponsor_id, session_id,
-             route, idempotency_key, request_digest, reserved_at, expires_at, sponsor_limit, status
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved')`,
-        )
-        .bind(
-          reservationId,
-          params.fellowId,
-          params.problemId,
-          params.sponsorId,
-          params.sessionId,
-          params.route,
-          params.idempotencyKey,
-          params.requestDigest,
-          now,
-          expiresAt,
-          sponsorLimit,
-        )
-        .run();
-    }
+
     if (insertedChanges === 0) {
       // Distinguish a concurrent same-key in-flight retry on the final sponsor slot
       // (Retry-After: 1) from a new request exceeding the shared hourly sponsor budget.
@@ -616,25 +588,21 @@ export async function checkAndReserveQuotaBatch(
   ];
   const windowStart = now - PROMOTION_RATE_LIMIT_WINDOW_MS;
   try {
-    try {
-      const guardedBatch = [
-        ...batchStatements,
-        db
-          .prepare(
-            `SELECT CASE WHEN (
-               (SELECT COUNT(*) FROM public_write_attempt_reservations
-                 WHERE sponsor_id = ? AND reserved_at > ?) +
-               (SELECT COUNT(*) FROM sponsor_commentary_attempt_reservations
-                 WHERE sponsor_id = ? AND reserved_at > ?)
-             ) <= ? THEN 1 ELSE json_extract('[]', '$[SPONSOR_PROMOTION_RATE_LIMIT_EXCEEDED]') END`,
-          )
-          .bind(params.sponsorId, windowStart, params.sponsorId, windowStart, sponsorLimit),
-      ];
-      checkedD1Batch(await db.batch(guardedBatch), guardedBatch.length);
-    } catch (innerError) {
-      if (!isMissingCommentaryAttemptsTable(innerError)) throw innerError;
-      checkedD1Batch(await db.batch(batchStatements), batchStatements.length);
-    }
+    const guardedBatch = [
+      ...batchStatements,
+      db
+        .prepare(
+          `SELECT CASE WHEN (
+             (SELECT COUNT(*) FROM public_write_attempt_reservations
+               WHERE sponsor_id = ? AND reserved_at > ?) +
+             (SELECT COUNT(*) FROM sponsor_commentary_attempt_reservations
+               WHERE sponsor_id = ? AND reserved_at > ?)
+           ) <= ? THEN 1 ELSE json_extract('[]', '$[SPONSOR_PROMOTION_RATE_LIMIT_EXCEEDED]') END`,
+        )
+        .bind(params.sponsorId, windowStart, params.sponsorId, windowStart, sponsorLimit),
+    ];
+    // Never degrade to an unguarded batch on missing sponsor accounting.
+    checkedD1Batch(await db.batch(guardedBatch), guardedBatch.length);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (message.includes("SPONSOR_PROMOTION_RATE_LIMIT_EXCEEDED")) {
@@ -829,17 +797,9 @@ export async function getRemainingBudget(
               .first<{ attempt_count: number }>();
             return sponsorAttempts?.attempt_count ?? 0;
           } catch (error) {
-            if (!isMissingCommentaryAttemptsTable(error)) throw error;
-            const sponsorAttempts = await db
-              .prepare(
-                `SELECT COUNT(*) AS attempt_count
-                   FROM public_write_attempt_reservations
-                  WHERE sponsor_id = ?
-                    AND reserved_at > ?`,
-              )
-              .bind(params.sponsorId, windowStart)
-              .first<{ attempt_count: number }>();
-            return sponsorAttempts?.attempt_count ?? 0;
+            // A missing commentary table must not make sponsor capacity
+            // appear available to otherwise valid promotion requests.
+            throw error;
           }
         })()
       : Promise.resolve(0),
