@@ -342,7 +342,7 @@ export async function checkAndReserveQuota(
 
   try {
     let insertedChanges = 1;
-    try {
+    {
       const insertResult = await db
         .prepare(
           `INSERT INTO public_write_attempt_reservations (
@@ -376,7 +376,7 @@ export async function checkAndReserveQuota(
         )
         .run();
       insertedChanges = insertResult.meta?.changes ?? 1;
-
+    }
     if (insertedChanges === 0) {
       // Distinguish a concurrent same-key in-flight retry on the final sponsor slot
       // (Retry-After: 1) from a new request exceeding the shared hourly sponsor budget.
