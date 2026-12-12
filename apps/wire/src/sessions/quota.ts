@@ -150,8 +150,7 @@ async function quotaRetryDelay(
     if (dimension === "sponsor") {
       const sponsorId = params.sponsorId ?? "";
       const windowStart = params.now - PROMOTION_RATE_LIMIT_WINDOW_MS;
-      try {
-        const row = await db
+      const row = await db
           .prepare(`WITH sponsor_attempts AS (
             SELECT reserved_at, reservation_id FROM public_write_attempt_reservations
              WHERE sponsor_id = ? AND reserved_at > ?
@@ -177,12 +176,9 @@ async function quotaRetryDelay(
             capacity,
           )
           .first<{ available_at: number | null }>();
-        return row?.available_at ?? params.now + PROMOTION_RATE_LIMIT_WINDOW_MS;
-      } catch (error) {
-        // Missing shared sponsor accounting is a migration failure, not a
-        // reason to grant quota from an incomplete attempt history.
-        throw error;
-      }
+      // A missing commentary table is a migration error; never infer
+      // sponsor capacity from only the public-write attempt history.
+      return row?.available_at ?? params.now + PROMOTION_RATE_LIMIT_WINDOW_MS;
     }
     const row = await db
       .prepare(`SELECT CASE WHEN COUNT(*) + ? <= ? THEN ? ELSE (
@@ -341,9 +337,7 @@ export async function checkAndReserveQuota(
   const windowStart = now - PROMOTION_RATE_LIMIT_WINDOW_MS;
 
   try {
-    let insertedChanges = 1;
-    {
-      const insertResult = await db
+    const insertResult = await db
         .prepare(
           `INSERT INTO public_write_attempt_reservations (
              reservation_id, fellow_id, problem_id, sponsor_id, session_id,
@@ -375,8 +369,7 @@ export async function checkAndReserveQuota(
           sponsorLimit,
         )
         .run();
-      insertedChanges = insertResult.meta?.changes ?? 1;
-    }
+    const insertedChanges = insertResult.meta?.changes ?? 1;
     if (insertedChanges === 0) {
       // Distinguish a concurrent same-key in-flight retry on the final sponsor slot
       // (Retry-After: 1) from a new request exceeding the shared hourly sponsor budget.
@@ -784,8 +777,7 @@ export async function getRemainingBudget(
       : Promise.resolve(0),
     sponsorLimit !== null && params.sponsorId && sponsorLimit > 0
       ? (async () => {
-          try {
-            const sponsorAttempts = await db
+          const sponsorAttempts = await db
               .prepare(
                 `SELECT
                    (SELECT COUNT(*) FROM public_write_attempt_reservations
@@ -795,12 +787,9 @@ export async function getRemainingBudget(
               )
               .bind(params.sponsorId, windowStart, params.sponsorId, windowStart)
               .first<{ attempt_count: number }>();
-            return sponsorAttempts?.attempt_count ?? 0;
-          } catch (error) {
-            // A missing commentary table must not make sponsor capacity
-            // appear available to otherwise valid promotion requests.
-            throw error;
-          }
+          // Missing shared sponsor accounting must fail the read, not
+          // manufacture remaining capacity from an incomplete history.
+          return sponsorAttempts?.attempt_count ?? 0;
         })()
       : Promise.resolve(0),
   ]);
