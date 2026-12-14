@@ -14488,7 +14488,7 @@ describe("session protocol routes", () => {
       await db
         .prepare("SELECT closed_at FROM sessions WHERE session_id = ?")
         .bind(targetSession.session_id)
-        .first(),
+        .first<{ closed_at: string | null }>(),
     ).toEqual({ closed_at: null });
 
     observedReads.length = 0;
@@ -20352,7 +20352,7 @@ describe("committed promotion outbox nudge", () => {
         ).results;
         const publicState = await f.db
           .prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'")
-          .first();
+          .first<{ public_seq: number }>();
         await f.db
           .prepare("UPDATE sessions SET idle_close_at = ? WHERE session_id = ?")
           .bind(new Date(Date.now() - 1000).toISOString(), held.session_id)
@@ -20387,7 +20387,9 @@ describe("committed promotion outbox nudge", () => {
           ).results,
         ).toEqual(drafts);
         expect(
-          await f.db.prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'").first(),
+          await f.db
+            .prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'")
+            .first<{ public_seq: number }>(),
         ).toEqual(publicState);
         const session = await f.db
           .prepare("SELECT handback FROM sessions WHERE session_id = ?")
@@ -20479,7 +20481,7 @@ describe("committed promotion outbox nudge", () => {
         await f.db
           .prepare("SELECT closed_at FROM sessions WHERE session_id = ?")
           .bind(session.session_id)
-          .first(),
+          .first<{ closed_at: string | null }>(),
       ).toEqual({ closed_at: null });
 
       const refused = await write("idle-write-new");
