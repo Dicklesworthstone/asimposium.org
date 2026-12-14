@@ -359,6 +359,10 @@ import {
   sessionPackProvenanceReference,
   snapshotSessionProvenance,
 } from "./provenance";
+import {
+  PublishedWorkshopReferenceError,
+  resolvePublishedWorkshopEvidenceReferences,
+} from "./published-workshop-evidence.ts";
 import { findQuestionLeaseSource, QUESTION_LEASE_STATE_SQL } from "./question-leases.ts";
 import { readQuestionPack } from "./questions-pack.ts";
 import {
@@ -13267,12 +13271,53 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     readonly stableEventId?: string;
     readonly data: EvidenceRequest;
     readonly workshopPublication?: WorkshopPublicationSource;
+    readonly publishedReferenceIdentities?: readonly ScientificContentIdentity[];
     readonly statementContext?: ClientStatementContext;
     readonly cleanupOnFailure?: () => Promise<void>;
   }
 
   async function executeEvidenceCreate(input: EvidenceExecutionInput): Promise<Response> {
+    if (input.workshopPublication !== undefined || isSponsorWorkshopCreate(input.auth)) {
+      try {
+        const resolved = await resolvePublishedWorkshopEvidenceReferences(input.db, {
+          problemId: input.session.problem_id,
+          fellowId: input.auth.binding.fellowId,
+          data: input.data,
+        });
+        input = {
+          ...input,
+          data: resolved.data,
+          publishedReferenceIdentities: [
+            ...(input.publishedReferenceIdentities ?? []),
+            ...resolved.identities,
+          ],
+        };
+      } catch (error) {
+        if (error instanceof PublishedWorkshopReferenceError)
+          return savedEvidenceReferenceProblem();
+        throw error;
+      }
+    }
     return executePreparedSimpleCreate(input, await prepareEvidenceCreate(input));
+  }
+
+  function savedEvidenceReferenceProblem(): Response {
+    return privateNoStore(
+      validatedProblem({
+        status: 422,
+        code: "EVIDENCE_BODY_INVALID",
+        title: "A linked workshop revision has no matching public publication",
+        detail:
+          "Every linked source must be an exact owned claim or hypothesis revision with its original publication receipt. No evidence was published.",
+        fixHint:
+          "Publish the linked claim or hypothesis revisions first, then retry this saved evidence. For a new claim pin public version 1; for a replacement pin base_version + 1. If a linked private revision changed before publication, ask the Fellow to review and update its saved reference. To publish unfinished linked drafts together, include them in the Fellow's session close.",
+        rule: "P9",
+        extensions: {
+          schema: SESSIONS_SCHEMA_URI,
+          example: { workshop_id: "W-abcdefghijklmnopqrstuvwxyz", expected_workshop_version: 1 },
+        },
+      }),
+    );
   }
 
   interface PendingClaimCreate {
@@ -13460,7 +13505,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         "The exact evidence target is no longer publicly available.",
       );
     }
-    const scientificIdentities: ScientificContentIdentity[] = [];
+    const scientificIdentities: ScientificContentIdentity[] = [
+      ...(input.publishedReferenceIdentities ?? []),
+    ];
     let formalArtifactDigest: string | null = null;
     try {
       if (data.bears_on_kind === "claim") {
@@ -19242,6 +19289,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           const evidenceInput: EvidenceExecutionInput = {
             ...common,
             data: EvidenceRequestSchema.parse(evidenceData),
+            publishedReferenceIdentities: publication.publishedReferenceIdentities,
           };
           input = evidenceInput;
           // The pending close pins the event identity before screening. Use
@@ -19651,6 +19699,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           if (contextRefusal) return contextRefusal;
         }
       }
+      if (error instanceof PublishedWorkshopReferenceError) return savedEvidenceReferenceProblem();
       if (error instanceof SessionClosePublicationError)
         return closePublicationProblem(
           error.code === "CHANGED" || pending !== undefined
@@ -19689,6 +19738,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               pending.publications,
             );
           } catch (sourceError) {
+            if (sourceError instanceof PublishedWorkshopReferenceError)
+              return savedEvidenceReferenceProblem();
             if (sourceError instanceof SessionClosePublicationError)
               return closePublicationProblem("changed");
             throw sourceError;

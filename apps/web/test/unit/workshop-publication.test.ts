@@ -126,11 +126,39 @@ test("linked evidence previews distinguish workshop revisions from resulting pub
   data.selected_hypothesis_id = "workshop:W-ABCDEFGHIJKLMNOPQRSTUVWXYZ@3";
   const html = renderToStaticMarkup(createElement(WorkshopPublicationPreview, { object }));
   expect(html).toContain("linked to other private drafts");
+  expect(html).toContain("Publish those drafts first, then promote");
   expect(html).toContain("publish the linked drafts together");
   expect(html).toContain("claim from draft W-abcdefghijklmnopqrstuvwxyz, workshop revision 2");
   expect(html).toContain("resulting claim version 1");
   expect(html).toContain("Hypothesis from draft W-ABCDEFGHIJKLMNOPQRSTUVWXYZ, workshop revision 3");
   expect(html).not.toContain("workshop:W-");
+  expect(html).not.toContain(object.body_md);
+});
+
+test("linked evidence provides exact private revision links for sponsor recovery", async () => {
+  const object = await fixture("evidence");
+  if (
+    !object.publication ||
+    !("object_kind" in object.publication) ||
+    object.publication.object_kind !== "evidence"
+  )
+    throw new Error("Expected evidence fixture");
+  object.publication.payload.bears_on_id = "workshop:W-abcdefghijklmnopqrstuvwxyz@2";
+  object.publication.payload.selected_hypothesis_id = "workshop:W-ABCDEFGHIJKLMNOPQRSTUVWXYZ@3";
+  const html = renderToStaticMarkup(
+    createElement(WorkshopPublicationPreview, {
+      object,
+      workshop: { fellowId: "fellow-01JXYZ", problemId: "P-4DSP" },
+    }),
+  );
+  expect(html).toContain(
+    'href="/console/workshop/fellow-01JXYZ/P-4DSP/W-abcdefghijklmnopqrstuvwxyz?version=2"',
+  );
+  expect(html).toContain(
+    'href="/console/workshop/fellow-01JXYZ/P-4DSP/W-ABCDEFGHIJKLMNOPQRSTUVWXYZ?version=3"',
+  );
+  expect(html.match(/href=/g)).toHaveLength(2);
+  expect(html).toContain("matched to its recorded publication");
   expect(html).not.toContain(object.body_md);
 });
 

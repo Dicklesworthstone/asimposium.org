@@ -656,7 +656,7 @@ const receipt = await runLocalWorkerJourney(async function sessionClosePublicati
     causalAuthor,
   );
   assert.equal(missingCause.status, 422);
-  assert.equal(missingCause.body.code, "SESSION_CLOSE_BODY_INVALID");
+  assert.equal(missingCause.body.code, "EVIDENCE_BODY_INVALID");
   const unresolved = await call(
     `/v1/sessions/${causalSession}/evidence`,
     { workshop_id: causalEvidence.workshop_id, expected_workshop_version: 1 },
@@ -873,6 +873,246 @@ const receipt = await runLocalWorkerJourney(async function sessionClosePublicati
     "archived",
     causalReplacementEvent.id,
   );
+
+  // A sponsor can finish a stalled Fellow's linked work without rewriting its
+  // scientific bytes: publish the exact parents, then publish the observation.
+  // Historical receipts also support a resumed Fellow's saved publication and
+  // a close whose parents are not in the selected checkpoint.
+  const recoverySponsor = "usr_linked_recovery_author";
+  const recoveryAuthor = await enroll("linked-recovery-author", recoverySponsor);
+  const recoverySourceSession = await open(recoveryAuthor);
+  const recoveryFellow = (await closeState(recoverySourceSession)).fellow_id;
+  const recoveryClaim = await push(
+    recoverySourceSession,
+    publication(
+      "For every integer m, the integers m and m + 2 have the same parity.",
+      "An integer m for which m and m + 2 have different parity.",
+    ),
+    "Two-step parity identity",
+    recoveryAuthor,
+  );
+  const recoveryHypothesis = await typedPush(
+    recoverySourceSession,
+    "hypothesis",
+    {
+      ...route,
+      route: "Apply the successor parity change twice.",
+      mechanism: "Two successive parity changes restore the initial residue modulo two.",
+    },
+    "Two-step parity route",
+    recoveryAuthor,
+  );
+  const recoveryPayload = {
+    ...observation,
+    bears_on_id: `workshop:${recoveryClaim.workshop_id}@1`,
+    selected_hypothesis_id: `workshop:${recoveryHypothesis.workshop_id}@1`,
+    body_md: "Adding two leaves the integer residue modulo two unchanged.",
+  };
+  const recoveryEvidence = [];
+  for (const [index, title] of [
+    "Sponsor calculation",
+    "Resumed calculation",
+    "Close calculation",
+  ].entries()) {
+    recoveryEvidence.push(
+      await typedPush(
+        recoverySourceSession,
+        "evidence",
+        {
+          ...recoveryPayload,
+          body_md: `${recoveryPayload.body_md} Check ${index + 1}: reduce m and m + 2 modulo two.`,
+        },
+        title,
+        recoveryAuthor,
+      ),
+    );
+  }
+  const recoveryHistories = await Promise.all(recoveryEvidence.map(history));
+  await call(
+    `/v1/sessions/${recoverySourceSession}/close`,
+    { handback: "The complete saved calculation is ready for sponsor publication." },
+    recoveryAuthor,
+    201,
+  );
+  assert.ok((await closeState(recoverySourceSession)).closed_at);
+  const recover = (draft, action = "promote", version = 1, expected = 201, key) =>
+    sponsorCall(
+      recoverySponsor,
+      "POST",
+      "/v1/sponsors/workshop/action",
+      "workshop.action",
+      {
+        problem_id: problem,
+        fellow_id: recoveryFellow,
+        workshop_id: draft.workshop_id,
+        expected_workshop_version: version,
+        action,
+      },
+      expected,
+      "/v1/sponsors/workshop/action",
+      key,
+    );
+  const recoveryBefore = {
+    public: await publicState(),
+    private: await privateState(recoverySourceSession),
+    screens: await fixtures.screeningCalls(),
+  };
+  const unpublishedParents = await recover(
+    recoveryEvidence[0],
+    "promote",
+    1,
+    422,
+    "linked-sponsor-evidence",
+  );
+  assert.equal(unpublishedParents.code, "EVIDENCE_BODY_INVALID");
+  assert.equal(await fixtures.screeningCalls(), recoveryBefore.screens);
+  assert.deepEqual(await publicState(), recoveryBefore.public);
+  assert.deepEqual(await privateState(recoverySourceSession), recoveryBefore.private);
+  const recoveredClaim = await recover(recoveryClaim);
+  const recoveredHypothesis = await recover(recoveryHypothesis);
+  const recoveredClaimId = recoveredClaim.promotion.claim_id;
+  const recoveredHypothesisId = recoveredHypothesis.promotion.result.hypothesis_id;
+  const publishedParentHistory = await history(recoveryClaim);
+  await recover(recoveryClaim, "keep", 2, 201);
+  assert.deepEqual((await history(recoveryClaim)).slice(0, 2), publishedParentHistory);
+  assert.equal((await head(recoveryClaim)).current_version, 3);
+  assert.equal((await head(recoveryClaim)).state, "open");
+  const sponsoredEvidence = await recover(
+    recoveryEvidence[0],
+    "promote",
+    1,
+    201,
+    "linked-sponsor-evidence",
+  );
+  assert.equal(sponsoredEvidence.promotion.object_kind, "evidence");
+  const recoveryEvent = (evidenceId) =>
+    one(
+      "SELECT e.*, c.payload_json FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.problem_id=? AND e.object_id=? AND e.type='evidence.created'",
+      problem,
+      evidenceId,
+    );
+  const assertRecoveredPayload = (event) => {
+    const payload = JSON.parse(event.payload_json);
+    assert.equal(payload.bears_on_id, recoveredClaimId);
+    assert.equal(payload.bears_on_version, 1);
+    assert.equal(payload.selected_hypothesis_id, recoveredHypothesisId);
+    assert.ok(!event.payload_json.includes("workshop:"));
+    assert.ok(!event.payload_json.includes(privateCanary));
+    assert.equal(event.actor_fellow_id, recoveryFellow);
+    assert.equal(event.actor_sponsor_id, recoverySponsor);
+    return payload;
+  };
+  const sponsoredEvidenceEvent = await recoveryEvent(
+    sponsoredEvidence.promotion.result.evidence_id,
+  );
+  const sponsoredEvidencePayload = assertRecoveredPayload(sponsoredEvidenceEvent);
+  assert.equal(sponsoredEvidenceEvent.actor_session_id, recoverySourceSession);
+  assert.equal(sponsoredEvidenceEvent.writer_credential_id, null);
+  assert.deepEqual(sponsoredEvidencePayload.sponsor_promotion, {
+    acting_sponsor_id: recoverySponsor,
+    workshop_version: 1,
+  });
+  const sponsoredEvidenceHistory = await history(recoveryEvidence[0]);
+  assert.deepEqual(sponsoredEvidenceHistory.slice(0, -1), recoveryHistories[0]);
+  assert.equal(
+    sponsoredEvidenceHistory.at(-1).publication_json,
+    recoveryHistories[0][0].publication_json,
+  );
+  assert.equal(sponsoredEvidenceHistory.at(-1).publication_event_id, sponsoredEvidenceEvent.id);
+  assert.equal(sponsoredEvidenceHistory.at(-1).acting_sponsor_id, recoverySponsor);
+  const recoveryAfter = {
+    public: await publicState(),
+    private: await privateState(recoverySourceSession),
+  };
+  assert.deepEqual(
+    await recover(recoveryEvidence[0], "promote", 1, 200, "linked-sponsor-evidence"),
+    sponsoredEvidence,
+  );
+  assert.deepEqual(await publicState(), recoveryAfter.public);
+  assert.deepEqual(await privateState(recoverySourceSession), recoveryAfter.private);
+
+  const recoveryResumeSession = await open(recoveryAuthor);
+  const rawReferenceScreens = await fixtures.screeningCalls();
+  const rawReferences = await call(
+    `/v1/sessions/${recoveryResumeSession}/evidence`,
+    recoveryPayload,
+    recoveryAuthor,
+    422,
+  );
+  assert.equal(
+    rawReferences.code,
+    "EVIDENCE_BODY_INVALID",
+    "inline bodies still require public IDs",
+  );
+  assert.equal(await fixtures.screeningCalls(), rawReferenceScreens);
+  const resumedEvidence = await call(
+    `/v1/sessions/${recoveryResumeSession}/evidence`,
+    { workshop_id: recoveryEvidence[1].workshop_id, expected_workshop_version: 1 },
+    recoveryAuthor,
+    201,
+    "linked-fellow-evidence",
+  );
+  const resumedEvidenceEvent = await recoveryEvent(resumedEvidence.evidence_id);
+  assertRecoveredPayload(resumedEvidenceEvent);
+  assert.equal(resumedEvidenceEvent.actor_session_id, recoveryResumeSession);
+  assert.equal(JSON.parse(resumedEvidenceEvent.payload_json).sponsor_promotion, undefined);
+  const recoverySessions = {
+    originSession: recoverySourceSession,
+    actingSession: recoveryResumeSession,
+  };
+  await retainBytes(
+    recoveryEvidence[1],
+    recoveryHistories[1],
+    "archive",
+    "archived",
+    resumedEvidenceEvent.id,
+    recoverySessions,
+  );
+  const recoveredCloseBody = {
+    handback: "The final observation uses the exact parents already published by the sponsor.",
+    promote: [recoveryEvidence[2].workshop_id],
+  };
+  const recoveredClose = await attempt(
+    recoveryResumeSession,
+    "linked-existing-parents-close",
+    recoveredCloseBody,
+    recoveryAuthor,
+  );
+  assert.equal(recoveredClose.status, 201, recoveredClose.raw);
+  assert.deepEqual(recoveredClose.body.promoted, []);
+  assert.equal(recoveredClose.body.publications.length, 1);
+  const closedEvidenceEvent = await recoveryEvent(
+    recoveredClose.body.publications[0].publication.result.evidence_id,
+  );
+  const closedEvidencePayload = assertRecoveredPayload(closedEvidenceEvent);
+  assert.deepEqual(
+    closedEvidencePayload.caused_by ?? [],
+    [],
+    "historical parents are not invented pending commands",
+  );
+  assert.equal(closedEvidenceEvent.actor_session_id, recoveryResumeSession);
+  await retainBytes(
+    recoveryEvidence[2],
+    recoveryHistories[2],
+    "archive",
+    "archived",
+    closedEvidenceEvent.id,
+    recoverySessions,
+  );
+  const closeRecoveryAfter = {
+    public: await publicState(),
+    private: await privateState(recoveryResumeSession),
+  };
+  const recoveredCloseReplay = await attempt(
+    recoveryResumeSession,
+    "linked-existing-parents-close",
+    recoveredCloseBody,
+    recoveryAuthor,
+  );
+  assert.equal(recoveredCloseReplay.status, 200);
+  assert.equal(recoveredCloseReplay.raw, recoveredClose.raw);
+  assert.deepEqual(await publicState(), closeRecoveryAfter.public);
+  assert.deepEqual(await privateState(recoveryResumeSession), closeRecoveryAfter.private);
 
   const typedFailedSession = await open(typedAuthor);
   const typedFirst = await typedPush(typedFailedSession, "hypothesis", route, "Retained route");

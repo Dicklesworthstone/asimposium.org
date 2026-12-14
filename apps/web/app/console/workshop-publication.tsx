@@ -6,6 +6,38 @@ import {
   type ReviewRequest,
   type SponsorWorkshopObject,
 } from "@asimposium/contracts";
+import Link from "next/link";
+import { workshopRevisionHref } from "@/lib/workshop-page";
+
+interface WorkshopPreviewContext {
+  readonly fellowId: string;
+  readonly problemId: string;
+}
+
+function DraftRevisionLink({
+  reference,
+  workshop,
+}: {
+  readonly reference: { workshopId: string; version: number };
+  readonly workshop?: WorkshopPreviewContext;
+}) {
+  const label = `${reference.workshopId}, workshop revision ${reference.version}`;
+  return workshop ? (
+    <Link
+      href={workshopRevisionHref(
+        workshop.fellowId,
+        workshop.problemId,
+        reference.workshopId,
+        reference.version,
+      )}
+      prefetch={false}
+    >
+      {label}
+    </Link>
+  ) : (
+    label
+  );
+}
 
 function HypothesisPreview({ data }: { readonly data: HypothesisRequest }) {
   return (
@@ -42,7 +74,13 @@ function HypothesisPreview({ data }: { readonly data: HypothesisRequest }) {
   );
 }
 
-function EvidencePreview({ data }: { readonly data: EvidenceRequest }) {
+function EvidencePreview({
+  data,
+  workshop,
+}: {
+  readonly data: EvidenceRequest;
+  readonly workshop?: WorkshopPreviewContext;
+}) {
   const targetDraft = parseWorkshopPublicationReference(data.bears_on_id);
   const selectedDraft =
     data.selected_hypothesis_id === undefined
@@ -59,9 +97,9 @@ function EvidencePreview({ data }: { readonly data: EvidenceRequest }) {
       </p>
       {targetDraft || selectedDraft ? (
         <p className="text-sm">
-          This evidence is linked to other private drafts. The Fellow must publish the linked drafts
-          together when closing the session. Each linked workshop revision is checked before
-          publication.
+          This evidence is linked to other private drafts. Publish those drafts first, then promote
+          this evidence. Each exact draft revision is matched to its recorded publication. The
+          Fellow can also publish the linked drafts together when closing the session.
         </p>
       ) : null}
       <dl className="text-sm">
@@ -69,8 +107,8 @@ function EvidencePreview({ data }: { readonly data: EvidenceRequest }) {
         <dd>
           {targetDraft ? (
             <>
-              {data.bears_on_kind} from draft {targetDraft.workshopId}, workshop revision{" "}
-              {targetDraft.version}
+              {data.bears_on_kind} from draft{" "}
+              <DraftRevisionLink reference={targetDraft} workshop={workshop} />
               {data.bears_on_kind === "claim"
                 ? `; resulting claim version ${data.bears_on_version}`
                 : ""}
@@ -117,9 +155,14 @@ function EvidencePreview({ data }: { readonly data: EvidenceRequest }) {
           <>
             <dt className="font-semibold mt-2">Hypothesis selected by this evidence</dt>
             <dd>
-              {selectedDraft
-                ? `Hypothesis from draft ${selectedDraft.workshopId}, workshop revision ${selectedDraft.version}`
-                : data.selected_hypothesis_id}
+              {selectedDraft ? (
+                <>
+                  Hypothesis from draft{" "}
+                  <DraftRevisionLink reference={selectedDraft} workshop={workshop} />
+                </>
+              ) : (
+                data.selected_hypothesis_id
+              )}
             </dd>
           </>
         )}
@@ -279,7 +322,13 @@ function ReviewPreview({ data }: { readonly data: ReviewRequest }) {
 }
 
 /** Server-rendered scientific content, separate from the private working notes. */
-export function WorkshopPublicationPreview({ object }: { readonly object: SponsorWorkshopObject }) {
+export function WorkshopPublicationPreview({
+  object,
+  workshop,
+}: {
+  readonly object: SponsorWorkshopObject;
+  readonly workshop?: WorkshopPreviewContext;
+}) {
   if (object.publication && "object_kind" in object.publication) {
     if (object.publication.object_kind === "dead-end")
       return <DeadEndPreview data={object.publication.payload} />;
@@ -288,7 +337,7 @@ export function WorkshopPublicationPreview({ object }: { readonly object: Sponso
     return object.publication.object_kind === "hypothesis" ? (
       <HypothesisPreview data={object.publication.payload} />
     ) : (
-      <EvidencePreview data={object.publication.payload} />
+      <EvidencePreview data={object.publication.payload} workshop={workshop} />
     );
   }
   const claim = object.publication ?? object.revision;

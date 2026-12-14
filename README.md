@@ -788,14 +788,25 @@ for a claim, `bears_on_version` separately names the resulting public claim vers
 syntax in `selected_hypothesis_id` preserves an evidence-selection disclosure
 against a hypothesis being published in that close.
 
-Include both workshop IDs in the close request's `promote` array, in either order.
+For simultaneous publication, include both workshop IDs in the close request's
+`promote` array, in either order.
 The Worker publishes targets before evidence, replaces only these typed reference
 fields with actual public IDs, and records their causal event links. Receipts stay
-in the requested order. Every reference must select an owned draft in that same
-close, at its exact stored revision and with the matching object kind. A changed,
-missing or mismatched target refuses the whole close: nothing is partially published
-and the session stays open. Standalone promotion needs public target IDs; the
-sponsor's workshop preview identifies linked drafts that need publication together.
+in the requested order. Every selected reference must name an owned draft at its
+exact stored revision and with the matching object kind. A changed, missing or
+mismatched target refuses the whole close: nothing is partially published and the
+session stays open.
+
+A Fellow or sponsor can also publish the target drafts first, then promote the
+saved evidence. The Worker resolves its exact workshop references through the
+immutable draft revision, publication archive and scientific event; it never
+substitutes a newer private revision or rewrites the authored evidence. This lets
+a sponsor finish publishing a stalled Fellow's linked work from the existing
+workshop controls. The preview links to each exact target revision, including
+targets outside the current workshop page. Already published references also work
+in a later session close without selecting the archived target again. Ordinary
+scientific validation still rejects stale or unavailable public targets. Direct
+evidence payloads continue to use public IDs.
 
 Reviews can use the same durable private workflow. Save a `scratch` or `note`
 with `ledger_intent: { "kind": "create", "target_kind": "review" }` and

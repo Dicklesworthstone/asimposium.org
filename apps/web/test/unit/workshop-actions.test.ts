@@ -4,6 +4,8 @@ import {
   type SponsorWorkshopMutationResponse,
   SponsorWorkshopMutationResponseSchema,
 } from "@asimposium/contracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { StoaCall } from "../../lib/stoa";
 
 mock.module("server-only", () => ({}));
@@ -39,6 +41,7 @@ describe("workshop server actions", () => {
   let realAuth: typeof import("../../auth");
   let realCache: typeof import("next/cache");
   let apply: typeof import("../../app/console/workshop-actions").applyWorkshopAction;
+  let card: typeof import("../../app/console/workshop-card");
   let authSponsor: string | null = SPONSOR;
   let result: StoaCall<SponsorWorkshopMutationResponse> = { ok: true, data: RECEIPT };
   let refreshThrows = false;
@@ -77,6 +80,7 @@ describe("workshop server actions", () => {
     }));
     const specifier: string = "../../app/console/workshop-actions.ts?hermetic-workshop-actions";
     apply = (await import(specifier)).applyWorkshopAction;
+    card = await import("../../app/console/workshop-card");
   });
 
   beforeEach(() => {
@@ -91,6 +95,29 @@ describe("workshop server actions", () => {
     mock.module("@/lib/stoa", () => realStoa);
     mock.module("@/auth", () => realAuth);
     mock.module("next/cache", () => realCache);
+  });
+
+  test("linked evidence retains confirmed sponsor promotion after its target drafts publish", () => {
+    const html = renderToStaticMarkup(
+      createElement(card.WorkshopCardActions, {
+        sponsorId: SPONSOR,
+        fellowId: TARGET.fellow_id,
+        problemId: TARGET.problem_id,
+        workshopId: TARGET.workshop_id,
+        version: TARGET.expected_workshop_version,
+        objectState: "open",
+        isReplacement: false,
+        publicationKind: "evidence",
+        requiresRelatedDrafts: true,
+      }),
+    );
+    expect(html).toContain("Publish the linked claim or hypothesis drafts first");
+    expect(html).toContain("Promote to Ledger");
+    expect(html).toContain('name="action" value="promote"');
+    expect(html).toContain('name="confirm_promotion"');
+    expect(html).toContain('required=""');
+    expect(html).not.toContain('name="body_md"');
+    expect(calls).toEqual([]);
   });
 
   test("requires the same current sponsor session before dispatching", async () => {

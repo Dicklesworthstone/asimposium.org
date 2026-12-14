@@ -66,10 +66,12 @@ export function WorkshopCardActions({
     <div className="workshop-card-actions mt-3 border-t pt-3">
       {objectState === "open" && requiresRelatedDrafts ? (
         <p className="quiet text-sm">
-          Publish this evidence together with its linked drafts. Ask the Fellow to include them in
-          its session close, or request a revision using already published targets below.
+          Publish the linked claim or hypothesis drafts first, then promote this evidence. The
+          stored draft references must match their published revisions. The Fellow can also publish
+          the linked drafts together when closing its session.
         </p>
-      ) : objectState === "open" ? (
+      ) : null}
+      {objectState === "open" ? (
         <form key={`promote-${version}`} action={formAction} className="col gap-2">
           <input type="hidden" name="action" value="promote" />
           <label className="flex items-start gap-2 text-sm">

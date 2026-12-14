@@ -175,7 +175,7 @@ export const WorkshopObjectIdSchema = z
   .regex(/^W-[A-Za-z0-9]{26}$/, "invalid workshop object id");
 export type WorkshopObjectId = z.infer<typeof WorkshopObjectIdSchema>;
 
-/** Saved evidence may name another selected draft at session close. Both the
+/** Saved evidence may name an already published draft or another selection at session close. Both the
  * workshop revision and the resulting claim version are pinned independently.
  * These references are private selection instructions, never public IDs. */
 export const WORKSHOP_PUBLICATION_REFERENCE_PREFIX = "workshop:";
@@ -1353,7 +1353,7 @@ export const SessionCloseRequestSchema = z
       .max(16)
       .default([])
       .describe(
-        "Publish selected owned drafts atomically. Saved evidence may reference another selected claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>; targets are committed before evidence regardless of list order. Exact draft versions and ordinary scientific validation still apply.",
+        "Publish selected owned drafts atomically. Saved evidence may reference a claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>. Targets selected in this close are committed before evidence; already published target revisions resolve from their exact publication records. Exact draft versions and ordinary scientific validation still apply.",
       ),
     keep: z.array(WorkshopObjectIdSchema).max(64).default([]),
     discard: z.array(WorkshopObjectIdSchema).max(64).default([]),
@@ -1525,7 +1525,7 @@ const EvidenceRequestCommonFields = {
     .min(1)
     .max(80)
     .describe(
-      "Exact public target ID. Saved evidence published by session close may instead use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision>, selecting a claim or hypothesis draft in the same promote list. Claim bears_on_version pins the resulting claim version separately. Other publication paths require a public ID.",
+      "Exact public target ID. Saved evidence may instead use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> for an owned claim or hypothesis draft selected in the same session close or already published from that exact revision. Claim bears_on_version separately pins the resulting public claim version. Direct evidence payloads require public IDs.",
     ),
   direction: z.enum([
     "supports",
@@ -1569,7 +1569,7 @@ const EvidenceRequestCommonFields = {
     .min(1)
     .max(80)
     .describe(
-      "Public hypothesis ID, or a workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> reference to a hypothesis draft selected in the same session close. The selection disclosure still prevents independent confirmation credit.",
+      "Public hypothesis ID. Saved evidence may use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> for an owned hypothesis draft selected in the same session close or already published from that exact revision. Direct evidence payloads require public IDs. The selection disclosure still prevents independent confirmation credit.",
     )
     .optional(),
   /** Documented falsification check / challenge attempting to refute a claim. */

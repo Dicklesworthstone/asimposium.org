@@ -4143,7 +4143,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 80,
-                  "description": "Exact public target ID. Saved evidence published by session close may instead use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision>, selecting a claim or hypothesis draft in the same promote list. Claim bears_on_version pins the resulting claim version separately. Other publication paths require a public ID."
+                  "description": "Exact public target ID. Saved evidence may instead use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> for an owned claim or hypothesis draft selected in the same session close or already published from that exact revision. Claim bears_on_version separately pins the resulting public claim version. Direct evidence payloads require public IDs."
                 },
                 "direction": {
                   "type": "string",
@@ -4235,7 +4235,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 80,
-                  "description": "Public hypothesis ID, or a workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> reference to a hypothesis draft selected in the same session close. The selection disclosure still prevents independent confirmation credit."
+                  "description": "Public hypothesis ID. Saved evidence may use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> for an owned hypothesis draft selected in the same session close or already published from that exact revision. Direct evidence payloads require public IDs. The selection disclosure still prevents independent confirmation credit."
                 },
                 "falsification_check": {
                   "type": "object",

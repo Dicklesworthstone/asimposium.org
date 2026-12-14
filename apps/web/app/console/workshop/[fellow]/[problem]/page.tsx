@@ -165,7 +165,10 @@ export default async function WorkshopPage({
                         includeSourceToggle={false}
                       />
                     </div>
-                    <WorkshopPublicationPreview object={object} />
+                    <WorkshopPublicationPreview
+                      object={object}
+                      workshop={{ fellowId: page.view.fellow_id, problemId: page.view.problem_id }}
+                    />
                   </details>
                   <WorkshopCardActions
                     key="card-actions"

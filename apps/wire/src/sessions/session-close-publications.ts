@@ -17,7 +17,9 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import { planBatchCommit } from "../krater/batch.ts";
 import { checkedD1Rows } from "../krater/public-content.ts";
+import type { ScientificContentIdentity } from "../ledger/scientific-checks.ts";
 import { sha256Hex } from "../split/policy.ts";
+import { resolvePublishedWorkshopEvidenceReferences } from "./published-workshop-evidence.ts";
 import { workshopRevisionSessionMatchesSql } from "./session-close-workshop.ts";
 
 export class SessionClosePublicationError extends Error {
@@ -61,6 +63,7 @@ export type SessionClosePublication =
       readonly pin: SessionClosePublicationPin;
       readonly publicationJson: string;
       readonly data: EvidenceRequest;
+      readonly publishedReferenceIdentities?: readonly ScientificContentIdentity[];
     }
   | {
       readonly kind: "dead-end";
@@ -198,7 +201,7 @@ export async function readSessionClosePublications(
     throw new SessionClosePublicationError("NOT_FOUND");
   }
   const byId = new Map(publicationRows.map((row) => [row.workshop_id, row]));
-  return Promise.all(
+  const publications = await Promise.all(
     input.promote.map(async (workshopId): Promise<SessionClosePublication> => {
       const row = byId.get(workshopId);
       if (!row) throw new SessionClosePublicationError("NOT_FOUND");
@@ -292,6 +295,23 @@ export async function readSessionClosePublications(
           workshop_id: workshopId,
           expected_workshop_version: row.current_version,
         }),
+      };
+    }),
+  );
+  const pendingWorkshopIds = new Set(input.promote);
+  return Promise.all(
+    publications.map(async (publication): Promise<SessionClosePublication> => {
+      if (publication.kind !== "evidence") return publication;
+      const resolved = await resolvePublishedWorkshopEvidenceReferences(db, {
+        problemId: input.problemId,
+        fellowId: input.fellowId,
+        data: publication.data,
+        pendingWorkshopIds,
+      });
+      return {
+        ...publication,
+        data: resolved.data,
+        publishedReferenceIdentities: resolved.identities,
       };
     }),
   );
