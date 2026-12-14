@@ -305,24 +305,44 @@ function publicObjectUrl(problemId: string, row: TailRow, through: number): stri
   return null;
 }
 
-function publicEnvelope(row: TailRow, through: number): PublicEventEnvelope {
-  const base = { record: "event" as const, problem_id: row.problem_id, seq: row.seq as number };
+/** Shared disclosure gate for public tails and omission-aware archives. An
+ * unknown/private producer cannot become public merely because its payload
+ * is withheld. This checks immutable identity only, never content authority. */
+export function hasDisclosedPublicEventIdentity(
+  row: Pick<
+    TailRow,
+    "id" | "type" | "object_kind" | "object_id" | "object_version" | "created_at" | "payload_sha256"
+  >,
+): row is {
+  id: string;
+  type: string;
+  object_kind: string;
+  object_id: string;
+  object_version: number;
+  created_at: string;
+  payload_sha256: string;
+} {
   const types =
     row.object_kind === null || !Object.hasOwn(PUBLIC_TYPES, row.object_kind)
       ? undefined
       : PUBLIC_TYPES[row.object_kind];
-  if (
-    !types?.includes(row.type ?? "") ||
-    !safeId(row.id) ||
-    !safeObjectId(row.object_id) ||
-    !safeInteger(row.object_version) ||
-    row.object_version < 1 ||
-    typeof row.created_at !== "string" ||
-    !Number.isFinite(Date.parse(row.created_at)) ||
-    new Date(row.created_at).toISOString() !== row.created_at ||
-    typeof row.payload_sha256 !== "string" ||
-    !/^[0-9a-f]{64}$/.test(row.payload_sha256)
-  ) {
+  return (
+    types?.includes(row.type ?? "") === true &&
+    safeId(row.id) &&
+    safeObjectId(row.object_id) &&
+    safeInteger(row.object_version) &&
+    row.object_version >= 1 &&
+    typeof row.created_at === "string" &&
+    Number.isFinite(Date.parse(row.created_at)) &&
+    new Date(row.created_at).toISOString() === row.created_at &&
+    typeof row.payload_sha256 === "string" &&
+    /^[0-9a-f]{64}$/.test(row.payload_sha256)
+  );
+}
+
+function publicEnvelope(row: TailRow, through: number): PublicEventEnvelope {
+  const base = { record: "event" as const, problem_id: row.problem_id, seq: row.seq as number };
+  if (!hasDisclosedPublicEventIdentity(row)) {
     return { ...base, event: null, body_omitted: "undisclosed_event" };
   }
   const screeningNotice =

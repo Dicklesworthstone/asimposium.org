@@ -8,6 +8,7 @@ import {
   ReviewRequestSchema,
 } from "@asimposium/contracts";
 import { EventTailResponseSchema, eventTailPath } from "@asimposium/contracts/event-tail";
+import { verifyPublicProblemExportChain } from "../../src/krater/export.ts";
 import { assertWorkingMovesEquivalent } from "../support/working-move-equivalence.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
@@ -743,8 +744,35 @@ await runLocalWorkerJourney(
     assert.equal((await rawPublic(evidenceJson, cachedEvidence)).status, 404);
     assert.equal((await rawPublic(`${evidencePath}.md`)).status, 404);
     const withheldArchive = await rawPublic(evidencePreview.export_url);
-    assert.equal(withheldArchive.status, 409);
-    assert.equal((await withheldArchive.json()).code, "PUBLIC_EXPORT_CONTENT_WITHHELD");
+    assert.equal(withheldArchive.status, 200);
+    assert.equal(
+      withheldArchive.headers.get("x-asimposium-export-format"),
+      "asimposium.problem-export.v6",
+    );
+    const withheldHistory = gunzipSync(Buffer.from(await withheldArchive.arrayBuffer())).toString(
+      "utf8",
+    );
+    assert.ok(!withheldHistory.includes("EXACT_LARGE_EVIDENCE"));
+    assert.ok(!withheldHistory.includes("END_OF_EVIDENCE"));
+    const withheldEvent = withheldHistory
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find((record) => record.seq === archived.seq);
+    assert.deepEqual(withheldEvent, {
+      seq: archived.seq,
+      payload_sha256: archived.payload_sha256,
+      row_digest: archived.row_digest,
+      chain_digest: archived.chain_digest,
+      chain_version: 2,
+      payload_json: null,
+      payload_omission: "content_controlled",
+    });
+    const withheldVerification = await verifyPublicProblemExportChain(withheldHistory);
+    assert.equal(withheldVerification.intact, true);
+    assert.equal(withheldVerification.payloadCommitmentRecomputed, false);
+    assert.equal(withheldVerification.envelopeCommitmentRecomputed, false);
+    assert.equal(withheldVerification.authenticated, false);
     console.log(JSON.stringify({ stage: "large-evidence-exact-face", status: "pass" }));
 
     const fellow = await rawPublic("/a/exact-item-reader-20.md");

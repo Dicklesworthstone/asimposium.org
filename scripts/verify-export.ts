@@ -38,6 +38,7 @@ import { verifyCheckpointSignature } from "../apps/wire/src/krater/checkpoint-si
 import {
   EXPORT_FORMAT,
   type PUBLIC_EXPORT_FORMAT,
+  type PUBLIC_EXPORT_OMISSION_FORMAT,
   type PUBLIC_EXPORT_V4_FORMAT,
   type PublicProblemExportVerification,
   parseProblemExport,
@@ -67,9 +68,14 @@ export interface ExportVerification
   readonly format?:
     | typeof EXPORT_FORMAT
     | typeof PUBLIC_EXPORT_V4_FORMAT
-    | typeof PUBLIC_EXPORT_FORMAT;
+    | typeof PUBLIC_EXPORT_FORMAT
+    | typeof PUBLIC_EXPORT_OMISSION_FORMAT;
   readonly chainLinkageValid?: boolean;
+  readonly envelopeCommitmentRecomputed?: boolean;
   readonly payloadCommitmentRecomputed?: boolean;
+  readonly payloadOmissionCount?: number;
+  readonly payloadOmissionReasons?: readonly "content_controlled"[];
+  readonly omissionAuthority?: "not-authenticated-by-event-chain";
   readonly checkpointSignaturesValid?: boolean | null;
   readonly problem: string | null;
   readonly checkpoints: number;
@@ -108,11 +114,9 @@ export async function verifyExportOffline(input: {
   const chain = publicChain?.intact
     ? publicChain
     : await verifyProblemExportChain(publicExport?.chainNdjson ?? input.ndjson);
-  // Every accepted v3/v4/v5 event must carry payload_json, and the common
-  // verifier rehashes those bytes before its envelope and chain links. Public
-  // content-control refusals produce no archive; digest-only/redacted records
-  // cannot pass this grammar. chain.intact therefore establishes full payload
-  // coverage here, independently of whether any signing key is trusted.
+  // Full v3/v4/v5 records recompute every payload/envelope. Sparse v6 records
+  // preserve linkage only; valid checkpoint signatures cannot turn withheld
+  // bytes or the stated reason for omission into verified content.
   if (!chain.intact) failures.push(`chain: ${chain.detail}`);
   if (publicChain !== null && !publicChain.intact && chain.intact)
     failures.push(`public export: ${publicChain.detail}`);
@@ -122,6 +126,15 @@ export async function verifyExportOffline(input: {
   }
   const problem = parsed.header.problem;
   const format = publicExport?.format ?? EXPORT_FORMAT;
+  const coverage = publicChain?.intact
+    ? {
+        envelopeCommitmentRecomputed: publicChain.envelopeCommitmentRecomputed,
+        payloadCommitmentRecomputed: publicChain.payloadCommitmentRecomputed,
+        payloadOmissionCount: publicChain.payloadOmissionCount,
+        payloadOmissionReasons: publicChain.payloadOmissionReasons,
+        omissionAuthority: publicChain.omissionAuthority,
+      }
+    : { envelopeCommitmentRecomputed: chain.intact, payloadCommitmentRecomputed: chain.intact };
   const context: PublicContextIntegrity = publicChain?.intact
     ? {
         publicationContextSha256: publicChain.publicationContextSha256,
@@ -151,7 +164,7 @@ export async function verifyExportOffline(input: {
           : 0,
       authenticated: false,
       chainLinkageValid: chain.intact,
-      payloadCommitmentRecomputed: chain.intact,
+      ...coverage,
       ...(publicChain?.intact
         ? {
             checkpointSignaturesValid: publicChain.checkpointSignaturesValid,
@@ -258,7 +271,7 @@ export async function verifyExportOffline(input: {
     checkpoints: parsed.header.checkpoints.length,
     signed,
     chainLinkageValid: chain.intact,
-    payloadCommitmentRecomputed: chain.intact,
+    ...coverage,
     checkpointSignaturesValid: invalidSignature ? false : signedRoots.size === 0 ? null : true,
     checkpointSignatureCount: signedRoots.size,
     signedThrough: trustedThrough,

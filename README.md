@@ -979,8 +979,11 @@ A self-certified `disposition: "proved"` is refused at the validator with `422 S
 
 ## Verifying downloaded ledger exports
 
-The source Worker serves public downloads at `/p/<id>/export.jsonl.gz` in
-`asimposium.problem-export.v5` format. Each download carries the latest available
+The source Worker serves complete public downloads at `/p/<id>/export.jsonl.gz` in
+`asimposium.problem-export.v5` format. Histories with explicitly controlled public
+content use `asimposium.problem-export.v6`, retaining the original sequence and
+hash commitments while omitting the controlled payload and its identifying envelope.
+Each download carries the latest available
 checkpoint signature for each configured verification key, bounded to its captured
 event cursor. This is source behavior; it does not establish a deployed revision.
 
@@ -999,8 +1002,22 @@ downloadable; strict authentication returns a nonzero status until a trusted
 signature covers the final event. A terminal signature authenticates the original
 event chain only: titles, export timestamps and publication-warning context remain
 unsigned. The warning companion reports `export-self-consistency-only` even when
-the event chain is authenticated. Missing or redacted payloads cannot silently
-become a fully verified archive.
+the event chain is authenticated.
+
+For v6, each controlled event has `payload_json: null` and
+`payload_omission: "content_controlled"`, plus its sequence and original payload,
+row and chain digests. It carries no event, actor, object, session or credential
+identifiers. The verifier reports `payloadOmissionCount` and sets both
+`payloadCommitmentRecomputed` and `envelopeCommitmentRecomputed` to `false`.
+A trusted terminal signature can still authenticate the original chain, but it
+cannot authenticate the publisher's later reason for withholding content. The
+header explicitly declares
+`payload_omission_authority: "not-authenticated-by-event-chain"`.
+
+V6 remains a public historical record, with every sequence accounted for. It is
+not a complete backup, and the v3 restore parser rejects its sparse records.
+Missing or digest-detached storage, corrupt visible payloads, undisclosed event
+identities, and whole-problem withholding still prevent a successful export.
 
 The existing three-file invocation remains available for v3/v4 downloads and for
 checking against separately retained checkpoints. Freshness requires an independent

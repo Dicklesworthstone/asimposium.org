@@ -3,10 +3,12 @@ import { EVENT_TAIL_PROBLEM_PATTERN } from "../../../../packages/contracts/src/e
 import { MAX_EXPORT_PAYLOAD_JSON_BYTES } from "../krater/export.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { hasDisclosedPublicEventIdentity } from "./event-tail-read.ts";
 
 /** Every exported publication obeys current problem, object, version and
  * event controls. A historical archive cannot restore withheld bytes. */
 const HIDDEN_EVENT_SQL = eventContentHiddenSql("e");
+const WITHHELD_PAYLOAD_SQL = `(c.redacted_at IS NOT NULL OR ${HIDDEN_EVENT_SQL})`;
 /** Whole-problem moderation applies to every payload, including non-claim events.
  * Keep this in each consuming SELECT, not a racy authorization preflight. */
 const HIDDEN_PROBLEM_SQL = hiddenByContentControlSql("p.id", "'problem'");
@@ -34,6 +36,13 @@ export interface PublicExportEventRef {
   readonly problemId: string;
   readonly seq: number;
   readonly payloadSha256: string;
+  /** The complete reader provides these immutable fields. Legacy callers
+   * lacking them may export full payloads but cannot disclose a withheld cut. */
+  readonly type?: string;
+  readonly objectKind?: string;
+  readonly objectId?: string;
+  readonly objectVersion?: number;
+  readonly createdAt?: string;
 }
 
 export interface PublicExportPayloadSnapshot {
@@ -42,6 +51,21 @@ export interface PublicExportPayloadSnapshot {
   /** Publication receipts cannot be updated or deleted. A changed count at
    * final validation detects a receipt inserted after the captured content. */
   readonly publicationReceiptCount: number;
+  /** Internal identity set for final visibility revalidation. These IDs are
+   * never included in the sparse public omission records. */
+  readonly payloadOmissions: ReadonlySet<string>;
+}
+
+function disclosedIdentity(event: PublicExportEventRef): boolean {
+  return hasDisclosedPublicEventIdentity({
+    id: event.eventId,
+    type: event.type ?? null,
+    object_kind: event.objectKind ?? null,
+    object_id: event.objectId ?? null,
+    object_version: event.objectVersion ?? null,
+    created_at: event.createdAt ?? null,
+    payload_sha256: event.payloadSha256,
+  });
 }
 
 /** Never include payloads, private state, identifiers or database errors in diagnostics. */
@@ -173,6 +197,7 @@ export async function readPublicExportPayloadSnapshot(
   cut: PublicExportCut,
   events: readonly PublicExportEventRef[],
   signal?: AbortSignal,
+  options: { readonly allowWithheld?: boolean } = {},
 ): Promise<PublicExportPayloadSnapshot> {
   validateCut(cut);
   if (
@@ -183,6 +208,7 @@ export async function readPublicExportPayloadSnapshot(
     throw new PublicExportUnavailableError();
   }
   const payloads = new Map<string, string>();
+  const payloadOmissions = new Set<string>();
   const notices: ScreeningExportContext["notices"] = [];
   let publicationReceiptCount = 0;
   let bytes = 0;
@@ -191,17 +217,20 @@ export async function readPublicExportPayloadSnapshot(
     const chunk = events.slice(offset, offset + PAYLOAD_CHUNK);
     const rows = await db
       .prepare(`SELECT e.id AS event_id, e.seq,
-      e.payload_sha256, c.payload_json, s.provenance_json AS screening_provenance
+      e.payload_sha256,
+      CASE WHEN ${WITHHELD_PAYLOAD_SQL} THEN 1 ELSE 0 END AS payload_withheld,
+      CASE WHEN ${WITHHELD_PAYLOAD_SQL} THEN NULL ELSE c.payload_json END AS payload_json,
+      CASE WHEN ${WITHHELD_PAYLOAD_SQL} THEN NULL ELSE s.provenance_json END AS screening_provenance
       FROM problems p JOIN events e ON e.problem_id = p.id
       JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
       LEFT JOIN screening_publications s ON s.event_id = e.id
       WHERE p.id = ? AND p.status != 'private-draft' AND typeof(p.public_seq) = 'integer'
         AND p.public_seq BETWEEN ? AND 9007199254740991
         AND NOT ${HIDDEN_PROBLEM_SQL}
-        AND e.seq > 0 AND e.seq <= ? AND c.redacted_at IS NULL
-        AND NOT ${HIDDEN_EVENT_SQL}
-        AND typeof(c.payload_json) = 'text' AND length(c.payload_json) <= ?
-        AND length(CAST(c.payload_json AS BLOB)) <= ?
+        AND e.seq > 0 AND e.seq <= ?
+        AND (${WITHHELD_PAYLOAD_SQL} OR (
+          typeof(c.payload_json) = 'text' AND length(c.payload_json) <= ?
+          AND length(CAST(c.payload_json AS BLOB)) <= ?))
         AND e.id IN (${chunk.map(() => "?").join(", ")}) ORDER BY e.seq`)
       .bind(
         cut.problemId,
@@ -215,7 +244,8 @@ export async function readPublicExportPayloadSnapshot(
         event_id: string;
         seq: number;
         payload_sha256: string;
-        payload_json: string;
+        payload_json: string | null;
+        payload_withheld: number;
         screening_provenance: string | null;
       }>();
     const payloadRows = exportRows(rows);
@@ -227,6 +257,16 @@ export async function readPublicExportPayloadSnapshot(
         row.event_id !== event.eventId ||
         row.seq !== event.seq ||
         row.payload_sha256 !== event.payloadSha256 ||
+        ![0, 1].includes(row.payload_withheld)
+      )
+        throw new PublicExportUnavailableError();
+      if (row.payload_withheld === 1) {
+        if (!options.allowWithheld || !disclosedIdentity(event) || row.payload_json !== null)
+          throw new PublicExportUnavailableError();
+        payloadOmissions.add(event.eventId);
+        continue;
+      }
+      if (
         typeof row.payload_json !== "string" ||
         row.payload_json.length > MAX_EXPORT_PAYLOAD_JSON_BYTES
       )
@@ -259,8 +299,12 @@ export async function readPublicExportPayloadSnapshot(
       payloads.set(event.eventId, row.payload_json);
     }
   }
+  // A formerly refused archive must not newly disclose an unknown/private
+  // producer elsewhere in the cut. The canonical tail's census is shared.
+  if (payloadOmissions.size > 0 && events.some((event) => !disclosedIdentity(event)))
+    throw new PublicExportUnavailableError();
   signal?.throwIfAborted();
-  return { payloads, notices, publicationReceiptCount };
+  return { payloads, notices, publicationReceiptCount, payloadOmissions };
 }
 
 /** Legacy v3 callers must explicitly refuse warning-bearing work. Public v4
@@ -283,12 +327,16 @@ export async function readPublicExportPayloads(
 export async function revalidatePublicExportCut(
   db: PublicExportDatabase,
   cut: PublicExportCut,
-  snapshot?: Pick<PublicExportPayloadSnapshot, "notices" | "publicationReceiptCount">,
+  snapshot?: Pick<PublicExportPayloadSnapshot, "notices" | "publicationReceiptCount"> &
+    Partial<Pick<PublicExportPayloadSnapshot, "payloadOmissions">>,
 ): Promise<{ unlisted: boolean }> {
   validateCut(cut);
   const result = await db
     .prepare(`SELECT p.unlisted, COUNT(e.id) AS event_count,
     COUNT(c.event_id) AS content_count, COUNT(s.event_id) AS publication_receipt_count,
+    COALESCE(json_group_array(e.id) FILTER (WHERE e.id IS NOT NULL
+      AND original.event_id IS NOT NULL
+      AND (original.redacted_at IS NOT NULL OR ${HIDDEN_EVENT_SQL})), '[]') AS withheld_event_ids,
     SUM(CASE WHEN s.event_id IS NOT NULL AND COALESCE(
       json_extract(s.provenance_json, '$.outcome') = 'pass'
       AND json_extract(s.provenance_json, '$.public_action.action') = 'published'
@@ -297,11 +345,13 @@ export async function revalidatePublicExportCut(
       THEN 1 ELSE 0 END) AS notice_required
     FROM problems p
     LEFT JOIN events e ON e.problem_id = p.id AND e.seq > 0 AND e.seq <= ?
+    LEFT JOIN event_content original ON original.event_id = e.id
+      AND original.payload_sha256 = e.payload_sha256
     LEFT JOIN event_content c ON c.event_id = e.id
       AND c.payload_sha256 = e.payload_sha256 AND c.redacted_at IS NULL
       AND NOT ${HIDDEN_EVENT_SQL}
       AND typeof(c.payload_json) = 'text'
-    LEFT JOIN screening_publications s ON s.event_id = e.id
+    LEFT JOIN screening_publications s ON s.event_id = e.id AND c.event_id IS NOT NULL
     WHERE p.id = ? AND p.status != 'private-draft' AND typeof(p.public_seq) = 'integer'
         AND p.public_seq BETWEEN ? AND 9007199254740991
         AND NOT ${HIDDEN_PROBLEM_SQL}
@@ -313,6 +363,7 @@ export async function revalidatePublicExportCut(
       content_count: number;
       publication_receipt_count: number;
       notice_required: number;
+      withheld_event_ids: string;
     }>();
   const rows = exportRows(result);
   const row = rows[0];
@@ -320,11 +371,25 @@ export async function revalidatePublicExportCut(
     rows.length !== 1 ||
     !row ||
     row.event_count !== cut.through ||
-    row.content_count !== cut.through ||
+    row.content_count + (snapshot?.payloadOmissions?.size ?? 0) !== cut.through ||
     (row.unlisted !== 0 && row.unlisted !== 1)
   ) {
     throw new PublicExportUnavailableError();
   }
+  let withheld: unknown;
+  try {
+    withheld = JSON.parse(row.withheld_event_ids);
+  } catch {
+    throw new PublicExportUnavailableError();
+  }
+  const expected = snapshot?.payloadOmissions ?? new Set<string>();
+  if (
+    !Array.isArray(withheld) ||
+    withheld.length !== expected.size ||
+    new Set(withheld).size !== withheld.length ||
+    withheld.some((id) => typeof id !== "string" || !expected.has(id))
+  )
+    throw new PublicExportUnavailableError();
   if (snapshot === undefined) {
     if (row.notice_required > 0) throw new PublicExportNoticeRequiredError();
   } else if (

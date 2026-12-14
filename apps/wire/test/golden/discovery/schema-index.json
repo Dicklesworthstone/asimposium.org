@@ -372,7 +372,7 @@
       "id": "ledger",
       "url": "https://a.asimposium.org/schemas/ledger.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 185718,
+      "body_bytes": 186859,
       "slice_url_template": "https://a.asimposium.org/schemas/ledger.v1/{property}.json",
       "slices": [
         "problem_index_entry",
@@ -386,6 +386,8 @@
         "claim_citation_csl",
         "checkpoint_signatures_response",
         "export_checkpoint_bundle",
+        "export_payload_omission",
+        "export_payload_omission_authority",
         "claim_dependency_pins",
         "problem_event_tail_response",
         "problem_event_tail_control",

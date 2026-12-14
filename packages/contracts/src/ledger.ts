@@ -1007,6 +1007,29 @@ export const ExportCheckpointBundleSchema = z
   });
 export type ExportCheckpointBundle = z.infer<typeof ExportCheckpointBundleSchema>;
 
+/** A public v6 export may retain a previously public event's commitments when
+ * its payload is controlled. No actor, object, session or credential metadata
+ * is disclosed by this record. The original checkpoint authenticates the hash
+ * linkage, not the reason for withholding or the unavailable envelope/body. */
+export const ExportPayloadOmissionSchema = z
+  .object({
+    seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    payload_sha256: Hex64Schema,
+    row_digest: Hex64Schema,
+    chain_digest: Hex64Schema,
+    chain_version: z.literal(2),
+    payload_json: z.null(),
+    payload_omission: z.literal("content_controlled"),
+  })
+  .strict();
+export type ExportPayloadOmission = z.infer<typeof ExportPayloadOmissionSchema>;
+
+/** The v6 header makes the limits of the original checkpoint explicit: it
+ * authenticates the retained commitments, never an assertion of who removed
+ * their content or why. */
+export const ExportPayloadOmissionAuthoritySchema = z.literal("not-authenticated-by-event-chain");
+export type ExportPayloadOmissionAuthority = z.infer<typeof ExportPayloadOmissionAuthoritySchema>;
+
 /** The exact bytes a checkpoint signature covers. */
 export function checkpointSignatureMessage(input: {
   readonly problemId: string;
@@ -1036,6 +1059,8 @@ export const LedgerContractsSchema = z
     claim_citation_csl: ClaimCitationCslSchema.optional(),
     checkpoint_signatures_response: CheckpointSignaturesResponseSchema.optional(),
     export_checkpoint_bundle: ExportCheckpointBundleSchema.optional(),
+    export_payload_omission: ExportPayloadOmissionSchema.optional(),
+    export_payload_omission_authority: ExportPayloadOmissionAuthoritySchema.optional(),
     claim_dependency_pins: ClaimDependencyPinsSchema.optional(),
     problem_event_tail_response: ProblemEventTailResponseSchema.optional(),
     problem_event_tail_control: ProblemEventTailControlSchema.optional(),
