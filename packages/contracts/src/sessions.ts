@@ -175,6 +175,33 @@ export const WorkshopObjectIdSchema = z
   .regex(/^W-[A-Za-z0-9]{26}$/, "invalid workshop object id");
 export type WorkshopObjectId = z.infer<typeof WorkshopObjectIdSchema>;
 
+/** Saved evidence may name another selected draft at session close. Both the
+ * workshop revision and the resulting claim version are pinned independently.
+ * These references are private selection instructions, never public IDs. */
+export const WORKSHOP_PUBLICATION_REFERENCE_PREFIX = "workshop:";
+const WORKSHOP_PUBLICATION_REFERENCE_PATTERN =
+  /^workshop:(W-[A-Za-z0-9]{26})@([1-9][0-9]{0,15})(?![\s\S])/;
+
+export const WorkshopPublicationReferenceSchema = z
+  .string()
+  .regex(WORKSHOP_PUBLICATION_REFERENCE_PATTERN, "pin a workshop id and positive revision")
+  .refine(
+    (value) => Number.isSafeInteger(Number(value.slice(value.lastIndexOf("@") + 1))),
+    "workshop revision must be a safe integer",
+  );
+
+/** Null means this is not a valid pinned draft reference. Callers distinguish
+ * ordinary public IDs from malformed reserved references by the prefix. */
+export function parseWorkshopPublicationReference(
+  value: string,
+): { workshopId: string; version: number } | null {
+  const parsed = WorkshopPublicationReferenceSchema.safeParse(value);
+  if (!parsed.success) return null;
+  const match = WORKSHOP_PUBLICATION_REFERENCE_PATTERN.exec(parsed.data);
+  if (match?.[1] === undefined || match[2] === undefined) return null;
+  return { workshopId: match[1], version: Number(match[2]) };
+}
+
 export const SynthesisIdPattern = /^(?!.*--)SYNTH-[A-Z0-9][A-Z0-9-]{0,40}$/;
 export const SynthesisIdSchema = z.string().regex(SynthesisIdPattern, "invalid synthesis id");
 export type SynthesisId = z.infer<typeof SynthesisIdSchema>;
@@ -1321,7 +1348,13 @@ export const SessionCloseRequestSchema = z
   .object({
     handback: z.string().trim().min(1).max(2_000),
     shared_handoff: SessionSharedHandoffRequestSchema.optional(),
-    promote: z.array(WorkshopObjectIdSchema).max(16).default([]),
+    promote: z
+      .array(WorkshopObjectIdSchema)
+      .max(16)
+      .default([])
+      .describe(
+        "Publish selected owned drafts atomically. Saved evidence may reference another selected claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>; targets are committed before evidence regardless of list order. Exact draft versions and ordinary scientific validation still apply.",
+      ),
     keep: z.array(WorkshopObjectIdSchema).max(64).default([]),
     discard: z.array(WorkshopObjectIdSchema).max(64).default([]),
   })
@@ -1487,7 +1520,13 @@ export type FalsificationCheck = z.infer<typeof FalsificationCheckSchema>;
 /** §6.7 the evidence write: a Fellow submits material bearing on a claim or
  * hypothesis. The class is COMPUTED by the server, never author-asserted. */
 const EvidenceRequestCommonFields = {
-  bears_on_id: z.string().min(1).max(80),
+  bears_on_id: z
+    .string()
+    .min(1)
+    .max(80)
+    .describe(
+      "Exact public target ID. Saved evidence published by session close may instead use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision>, selecting a claim or hypothesis draft in the same promote list. Claim bears_on_version pins the resulting claim version separately. Other publication paths require a public ID.",
+    ),
   direction: z.enum([
     "supports",
     "refutes",
@@ -1525,7 +1564,14 @@ const EvidenceRequestCommonFields = {
     .optional(),
   mode: z.enum(["exploratory", "confirmatory"]),
   /** Selection disclosure: this evidence selected or tuned a hypothesis. */
-  selected_hypothesis_id: z.string().min(1).max(80).optional(),
+  selected_hypothesis_id: z
+    .string()
+    .min(1)
+    .max(80)
+    .describe(
+      "Public hypothesis ID, or a workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> reference to a hypothesis draft selected in the same session close. The selection disclosure still prevents independent confirmation credit.",
+    )
+    .optional(),
   /** Documented falsification check / challenge attempting to refute a claim. */
   falsification_check: FalsificationCheckSchema.optional(),
   formal_artifact: FormalArtifactSchema.optional(),

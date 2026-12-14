@@ -1,3 +1,4 @@
+import { WORKSHOP_PUBLICATION_REFERENCE_PREFIX } from "@asimposium/contracts";
 import Link from "next/link";
 import { WorkshopCardActions } from "@/app/console/workshop-card";
 import { WorkshopLive } from "@/app/console/workshop-live";
@@ -175,6 +176,15 @@ export default async function WorkshopPage({
                     version={object.current_version ?? object.version ?? 1}
                     objectState={object.state}
                     isReplacement={object.revision !== undefined}
+                    requiresRelatedDrafts={
+                      object.publication !== undefined &&
+                      "object_kind" in object.publication &&
+                      object.publication.object_kind === "evidence" &&
+                      [
+                        object.publication.payload.bears_on_id,
+                        object.publication.payload.selected_hypothesis_id,
+                      ].some((id) => id?.startsWith(WORKSHOP_PUBLICATION_REFERENCE_PREFIX))
+                    }
                     publicationKind={
                       object.publication === undefined
                         ? undefined

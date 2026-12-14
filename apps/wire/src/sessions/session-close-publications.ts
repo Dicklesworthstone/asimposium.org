@@ -6,13 +6,16 @@ import {
   type EvidenceRequest,
   type HypothesisRequest,
   LedgerIntentSchema,
+  parseWorkshopPublicationReference,
   type RecordDeadEndRequest,
   type ReviewRequest,
   SessionCloseResponseSchema,
+  WORKSHOP_PUBLICATION_REFERENCE_PREFIX,
   WorkshopObjectIdSchema,
   WorkshopPublicationDraftSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
+import { planBatchCommit } from "../krater/batch.ts";
 import { checkedD1Rows } from "../krater/public-content.ts";
 import { sha256Hex } from "../split/policy.ts";
 import { workshopRevisionSessionMatchesSql } from "./session-close-workshop.ts";
@@ -71,6 +74,65 @@ export type SessionClosePublication =
       readonly publicationJson: string;
       readonly data: ReviewRequest;
     };
+
+export interface SessionClosePublicationPlanMember {
+  readonly publication: SessionClosePublication;
+  /** The receipt and durable source pin retain the caller's selection order. */
+  readonly selectionIndex: number;
+  readonly causedByWorkshopIds: readonly string[];
+}
+
+/** Resolve only typed evidence links to exact, selected private revisions.
+ * The source payload remains immutable; public IDs are supplied later by the
+ * ordinary pending-claim/hypothesis preparation and transaction resolver. */
+export function planSessionClosePublications(
+  publications: readonly SessionClosePublication[],
+): readonly SessionClosePublicationPlanMember[] {
+  const byId = new Map(
+    publications.map((publication) => [publication.pin.workshopId, publication]),
+  );
+  const members = publications.map((publication, selectionIndex) => {
+    const parents = new Set<string>();
+    if (publication.kind === "evidence") {
+      for (const field of ["bears_on_id", "selected_hypothesis_id"] as const) {
+        const value = publication.data[field];
+        if (value === undefined || !value.startsWith(WORKSHOP_PUBLICATION_REFERENCE_PREFIX))
+          continue;
+        const reference = parseWorkshopPublicationReference(value);
+        const target = reference === null ? undefined : byId.get(reference.workshopId);
+        if (reference === null || target === undefined)
+          throw new SessionClosePublicationError("INVALID_PUBLICATION");
+        if (target.pin.version !== reference.version)
+          throw new SessionClosePublicationError("CHANGED");
+        const matches =
+          field === "selected_hypothesis_id" || publication.data.bears_on_kind === "hypothesis"
+            ? target.kind === "hypothesis"
+            : (target.kind === "create" && publication.data.bears_on_version === 1) ||
+              (target.kind === "revise" &&
+                publication.data.bears_on_version === target.data.base_version + 1);
+        if (!matches) throw new SessionClosePublicationError("INVALID_PUBLICATION");
+        parents.add(reference.workshopId);
+      }
+    }
+    return { publication, selectionIndex, causedByWorkshopIds: [...parents] };
+  });
+  const tempId = (workshopId: string) => `tmp:${workshopId}`;
+  const plan = planBatchCommit(
+    members.map((member) => ({
+      tempId: tempId(member.publication.pin.workshopId),
+      causedBy: member.causedByWorkshopIds.map(tempId),
+    })),
+  );
+  if (!plan.ok) throw new SessionClosePublicationError("INVALID_PUBLICATION");
+  const byTempId = new Map(
+    members.map((member) => [tempId(member.publication.pin.workshopId), member]),
+  );
+  return plan.commitOrder.map((id) => {
+    const member = byTempId.get(id);
+    if (member === undefined) throw new Error("Session close planner returned an unknown draft");
+    return member;
+  });
+}
 
 interface PublicationRow {
   workshop_id: string;

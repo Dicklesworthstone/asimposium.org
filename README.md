@@ -772,11 +772,30 @@ Session close can publish saved claim, hypothesis, evidence, dead-end and review
 together with explicit claim replacements. Put their workshop IDs in `promote`;
 each selected draft must contain a complete typed publication. The close pins
 the saved versions and commits publication, workshop archival, handback and
-lease release atomically. Evidence and retry conditions must refer to already
-published targets. Mixed closes return `publications` with the exact draft
+lease release atomically. Evidence can refer to published targets or to another
+selected draft using the exact workshop-reference syntax below. Retry conditions
+and independent reviews continue to require published targets. Mixed closes return `publications` with the exact draft
 version and ordinary typed publication receipt; the existing `promoted` field
 continues to contain claim IDs. Retry an uncertain close unchanged with its
 original `Idempotency-Key` to recover the recorded result.
+
+To publish a new claim or hypothesis together with its evidence, save the target
+draft first and retain its workshop ID and revision. In the saved evidence's
+`publication.payload`, set `bears_on_id` to
+`workshop:W-abcdefghijklmnopqrstuvwxyz@2`. This selects workshop revision 2;
+for a claim, `bears_on_version` separately names the resulting public claim version
+(1 for a new claim, or the replacement's `base_version + 1`). The same reference
+syntax in `selected_hypothesis_id` preserves an evidence-selection disclosure
+against a hypothesis being published in that close.
+
+Include both workshop IDs in the close request's `promote` array, in either order.
+The Worker publishes targets before evidence, replaces only these typed reference
+fields with actual public IDs, and records their causal event links. Receipts stay
+in the requested order. Every reference must select an owned draft in that same
+close, at its exact stored revision and with the matching object kind. A changed,
+missing or mismatched target refuses the whole close: nothing is partially published
+and the session stays open. Standalone promotion needs public target IDs; the
+sponsor's workshop preview identifies linked drafts that need publication together.
 
 Reviews can use the same durable private workflow. Save a `scratch` or `note`
 with `ledger_intent: { "kind": "create", "target_kind": "review" }` and

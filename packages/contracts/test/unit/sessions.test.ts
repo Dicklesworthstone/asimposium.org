@@ -22,6 +22,7 @@ import {
   PackTargetQuerySchema,
   PromoteRequestSchema,
   PromoteResponseSchema,
+  parseWorkshopPublicationReference,
   RelationDisputedResponseSchema,
   RelationDisputeRequestSchema,
   RelationFiledResponseSchema,
@@ -51,6 +52,7 @@ import {
   SynthesizeResponseSchema,
   WorkshopCreateRequestSchema,
   WorkshopObjectResponseSchema,
+  WorkshopPublicationReferenceSchema,
   WorkshopPushRequestSchema,
   WorkshopReviseRequestSchema,
 } from "../../src/sessions.ts";
@@ -83,6 +85,61 @@ const INVALID_PROMOTE_KIND = new URL(
   import.meta.url,
 );
 const GENERATED_SESSIONS_SCHEMA = new URL("../../generated/sessions.schema.json", import.meta.url);
+
+test("saved evidence references pin an exact workshop revision independently of the claim version", async () => {
+  const workshopId = "W-abcdefghijklmnopqrstuvwxyz";
+  for (const version of [1, 2, 100, Number.MAX_SAFE_INTEGER]) {
+    const reference = `workshop:${workshopId}@${version}`;
+    expect(WorkshopPublicationReferenceSchema.safeParse(reference).success).toBe(true);
+    expect(parseWorkshopPublicationReference(reference)).toEqual({ workshopId, version });
+  }
+  for (const reference of [
+    "C-1",
+    "H-1",
+    workshopId,
+    `workshop:${workshopId}`,
+    `workshop:${workshopId}@0`,
+    `workshop:${workshopId}@01`,
+    `workshop:${workshopId}@-1`,
+    `workshop:${workshopId}@1.5`,
+    `workshop:${workshopId}@1e2`,
+    `workshop:${workshopId}@9007199254740992`,
+    `workshop:${workshopId}@1@2`,
+    `workshop:${workshopId}@1\n`,
+    "workshop:W-short@1",
+  ]) {
+    expect(WorkshopPublicationReferenceSchema.safeParse(reference).success).toBe(false);
+    expect(parseWorkshopPublicationReference(reference)).toBeNull();
+  }
+
+  const draft = (await fixture(
+    new URL("../fixtures/valid/workshop-evidence-publication.json", import.meta.url),
+  )) as Record<string, unknown>;
+  const publication = draft.publication as { object_kind: string; payload: object };
+  const input = {
+    ...draft,
+    publication: {
+      ...publication,
+      payload: {
+        ...publication.payload,
+        bears_on_kind: "claim",
+        bears_on_id: `workshop:${workshopId}@2`,
+        bears_on_version: 1,
+        selected_hypothesis_id: "workshop:W-ABCDEFGHIJKLMNOPQRSTUVWXYZ@3",
+      },
+    },
+  };
+  const ajv = new Ajv2020({ strict: false, validateFormats: false });
+  const generated = (await fixture(GENERATED_SESSIONS_SCHEMA)) as {
+    properties: { workshop_push_request: object };
+  };
+  const validate = ajv.compile(generated.properties.workshop_push_request);
+  expect(WorkshopPushRequestSchema.safeParse(input).success).toBe(true);
+  expect(validate(input), JSON.stringify(validate.errors)).toBe(true);
+  // Storage accepts a deliberately incomplete private work product. The close
+  // planner checks ownership, selected source revisions and target kinds.
+  expect(input.publication.payload.bears_on_version).toBe(1);
+});
 
 test("explicit shared handoffs preserve legacy close receipts and agree with JSON Schema", async () => {
   const ajv = new Ajv2020({ strict: false });

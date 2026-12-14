@@ -111,6 +111,29 @@ test("the evidence preview exposes exact targets and selection data without inve
   expect(html).not.toContain(object.body_md);
 });
 
+test("linked evidence previews distinguish workshop revisions from resulting public claim versions", async () => {
+  const object = await fixture("evidence");
+  if (
+    !object.publication ||
+    !("object_kind" in object.publication) ||
+    object.publication.object_kind !== "evidence"
+  )
+    throw new Error("Expected evidence fixture");
+  const data = object.publication.payload;
+  data.bears_on_kind = "claim";
+  data.bears_on_id = "workshop:W-abcdefghijklmnopqrstuvwxyz@2";
+  data.bears_on_version = 1;
+  data.selected_hypothesis_id = "workshop:W-ABCDEFGHIJKLMNOPQRSTUVWXYZ@3";
+  const html = renderToStaticMarkup(createElement(WorkshopPublicationPreview, { object }));
+  expect(html).toContain("linked to other private drafts");
+  expect(html).toContain("publish the linked drafts together");
+  expect(html).toContain("claim from draft W-abcdefghijklmnopqrstuvwxyz, workshop revision 2");
+  expect(html).toContain("resulting claim version 1");
+  expect(html).toContain("Hypothesis from draft W-ABCDEFGHIJKLMNOPQRSTUVWXYZ, workshop revision 3");
+  expect(html).not.toContain("workshop:W-");
+  expect(html).not.toContain(object.body_md);
+});
+
 test("saved reviews expose the pinned assessment and declarations without private notes or invented independence", () => {
   const object = SponsorWorkshopObjectSchema.parse({
     workshop_id: "W-abcdefghijklmnopqrstuvwxyz",

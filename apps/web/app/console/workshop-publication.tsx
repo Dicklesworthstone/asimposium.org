@@ -1,9 +1,10 @@
-import type {
-  EvidenceRequest,
-  HypothesisRequest,
-  RecordDeadEndRequest,
-  ReviewRequest,
-  SponsorWorkshopObject,
+import {
+  type EvidenceRequest,
+  type HypothesisRequest,
+  parseWorkshopPublicationReference,
+  type RecordDeadEndRequest,
+  type ReviewRequest,
+  type SponsorWorkshopObject,
 } from "@asimposium/contracts";
 
 function HypothesisPreview({ data }: { readonly data: HypothesisRequest }) {
@@ -42,6 +43,11 @@ function HypothesisPreview({ data }: { readonly data: HypothesisRequest }) {
 }
 
 function EvidencePreview({ data }: { readonly data: EvidenceRequest }) {
+  const targetDraft = parseWorkshopPublicationReference(data.bears_on_id);
+  const selectedDraft =
+    data.selected_hypothesis_id === undefined
+      ? null
+      : parseWorkshopPublicationReference(data.selected_hypothesis_id);
   return (
     <section
       className="workshop-publication border-t pt-3 mt-3"
@@ -51,11 +57,30 @@ function EvidencePreview({ data }: { readonly data: EvidenceRequest }) {
       <p className="quiet text-sm">
         The validator computes the evidence class when this record is published.
       </p>
+      {targetDraft || selectedDraft ? (
+        <p className="text-sm">
+          This evidence is linked to other private drafts. The Fellow must publish the linked drafts
+          together when closing the session. Each linked workshop revision is checked before
+          publication.
+        </p>
+      ) : null}
       <dl className="text-sm">
         <dt className="font-semibold mt-2">Bears on</dt>
         <dd>
-          {data.bears_on_kind} {data.bears_on_id}
-          {data.bears_on_kind === "claim" ? `@${data.bears_on_version}` : ""}
+          {targetDraft ? (
+            <>
+              {data.bears_on_kind} from draft {targetDraft.workshopId}, workshop revision{" "}
+              {targetDraft.version}
+              {data.bears_on_kind === "claim"
+                ? `; resulting claim version ${data.bears_on_version}`
+                : ""}
+            </>
+          ) : (
+            <>
+              {data.bears_on_kind} {data.bears_on_id}
+              {data.bears_on_kind === "claim" ? `@${data.bears_on_version}` : ""}
+            </>
+          )}
         </dd>
         <dt className="font-semibold mt-2">Direction and kind</dt>
         <dd>
@@ -91,7 +116,11 @@ function EvidencePreview({ data }: { readonly data: EvidenceRequest }) {
         {data.selected_hypothesis_id === undefined ? null : (
           <>
             <dt className="font-semibold mt-2">Hypothesis selected by this evidence</dt>
-            <dd>{data.selected_hypothesis_id}</dd>
+            <dd>
+              {selectedDraft
+                ? `Hypothesis from draft ${selectedDraft.workshopId}, workshop revision ${selectedDraft.version}`
+                : data.selected_hypothesis_id}
+            </dd>
           </>
         )}
         {data.reproduction === undefined ? null : (

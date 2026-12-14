@@ -458,7 +458,7 @@ const receipt = await runLocalWorkerJourney(async function sessionClosePublicati
   // publication quota and its later retained-work recovery controls.
   const typedSponsor = "usr_close_typed_author";
   const typedAuthor = await enroll("close-typed-author", typedSponsor);
-  const typedPush = async (session, kind, payload, title) =>
+  const typedPush = async (session, kind, payload, title, token = typedAuthor) =>
     WorkshopPushResponseSchema.parse(
       await call(
         `/v1/sessions/${session}/workshop`,
@@ -474,7 +474,7 @@ const receipt = await runLocalWorkerJourney(async function sessionClosePublicati
           ledger_intent: { kind: "create", target_kind: kind },
           publication: { object_kind: kind, payload },
         },
-        typedAuthor,
+        token,
         201,
       ),
     );
@@ -605,6 +605,274 @@ const receipt = await runLocalWorkerJourney(async function sessionClosePublicati
   assert.equal(await fixtures.screeningCalls(), typedScreens);
   assert.deepEqual(await publicState(), typedAfter.public);
   assert.deepEqual(await privateState(typedSession), typedAfter.private);
+
+  // A new claim, its selected hypothesis and its evidence publish as one
+  // checkpoint, even when the caller lists the evidence first. These local
+  // references pin private revisions, not provisional public claim numbers.
+  const causalAuthor = await enroll("close-causal-author", "usr_close_causal_author");
+  const causalSession = await open(causalAuthor);
+  const causalClaim = await push(
+    causalSession,
+    publication(
+      "Among every two consecutive integers, exactly one integer is even.",
+      "Two consecutive integers that are both odd or both even.",
+    ),
+    "Consecutive integer parity",
+    causalAuthor,
+  );
+  const causalHypothesis = await typedPush(
+    causalSession,
+    "hypothesis",
+    {
+      ...route,
+      route: "Split consecutive integers into their two parity cases.",
+      mechanism: "The successor of either parity belongs to the opposite parity.",
+    },
+    "Consecutive parity route",
+    causalAuthor,
+  );
+  const causalEvidence = await typedPush(
+    causalSession,
+    "evidence",
+    {
+      ...observation,
+      bears_on_id: `workshop:${causalClaim.workshop_id}@1`,
+      selected_hypothesis_id: `workshop:${causalHypothesis.workshop_id}@1`,
+      body_md: "For m = 2k the successor is odd; for m = 2k + 1 the successor is even.",
+    },
+    "Consecutive parity calculation",
+    causalAuthor,
+  );
+  const causalRequest = {
+    handback: "The parity route and its exact claim calculation are ready for review.",
+    promote: [causalEvidence.workshop_id, causalClaim.workshop_id, causalHypothesis.workshop_id],
+  };
+  const causalBefore = { public: await publicState(), private: await privateState(causalSession) };
+  const causalScreens = await fixtures.screeningCalls();
+  const missingCause = await attempt(
+    causalSession,
+    "close-causal-checkpoint",
+    { ...causalRequest, promote: [causalEvidence.workshop_id] },
+    causalAuthor,
+  );
+  assert.equal(missingCause.status, 422);
+  assert.equal(missingCause.body.code, "SESSION_CLOSE_BODY_INVALID");
+  const unresolved = await call(
+    `/v1/sessions/${causalSession}/evidence`,
+    { workshop_id: causalEvidence.workshop_id, expected_workshop_version: 1 },
+    causalAuthor,
+    422,
+  );
+  assert.equal(unresolved.code, "EVIDENCE_BODY_INVALID");
+  assert.equal(await fixtures.screeningCalls(), causalScreens);
+  assert.deepEqual(await publicState(), causalBefore.public);
+  assert.deepEqual(await privateState(causalSession), causalBefore.private);
+  const causalDrafts = [causalEvidence, causalClaim, causalHypothesis];
+  const causalHistories = await Promise.all(causalDrafts.map(history));
+  const causal = await attempt(
+    causalSession,
+    "close-causal-checkpoint",
+    causalRequest,
+    causalAuthor,
+  );
+  assert.equal(causal.status, 201, causal.raw);
+  assert.equal(await fixtures.screeningCalls(), causalScreens + 3);
+  const causalEvents = await rows(
+    "SELECT e.*, c.payload_json FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.problem_id=? AND e.seq>? ORDER BY e.seq",
+    problem,
+    causalBefore.public.head.public_seq,
+  );
+  assert.deepEqual(
+    causalEvents.map((event) => event.type),
+    ["claim.created", "hypothesis.created", "evidence.created"],
+  );
+  const [causalClaimEvent, causalHypothesisEvent, causalEvidenceEvent] = causalEvents;
+  const causalPayload = JSON.parse(causalEvidenceEvent.payload_json);
+  assert.equal(causalPayload.bears_on_id, causalClaimEvent.object_id);
+  assert.notEqual(causalPayload.bears_on_id, "C-1", "the CAS resolver replaces its provisional ID");
+  assert.equal(causalPayload.bears_on_version, 1);
+  assert.equal(causalPayload.selected_hypothesis_id, causalHypothesisEvent.object_id);
+  assert.deepEqual(
+    causalPayload.caused_by,
+    [causalClaimEvent, causalHypothesisEvent].map((event) => ({
+      scope: "problem",
+      scope_id: problem,
+      event_id: event.id,
+      seq: event.seq,
+    })),
+  );
+  assert.deepEqual(causal.body.promoted, [causalClaimEvent.object_id]);
+  assert.deepEqual(
+    causal.body.publications.map((entry) => entry.workshop_id),
+    causalRequest.promote,
+    "receipts keep the caller's selection order after causal commit ordering",
+  );
+  const causalSelectedEvents = [causalEvidenceEvent, causalClaimEvent, causalHypothesisEvent];
+  for (const [index, event] of causalSelectedEvents.entries()) {
+    assert.equal(causal.body.publications[index].publication.seq, event.seq);
+    assert.ok(!event.payload_json.includes("workshop:"));
+    assert.ok(!event.payload_json.includes(privateCanary));
+    await retainBytes(causalDrafts[index], causalHistories[index], "archive", "archived", event.id);
+  }
+  assert.equal(
+    causal.body.publications[0].publication.result.evidence_id,
+    causalEvidenceEvent.object_id,
+  );
+  const causalAfter = { public: await publicState(), private: await privateState(causalSession) };
+  const causalReplay = await attempt(
+    causalSession,
+    "close-causal-checkpoint",
+    causalRequest,
+    causalAuthor,
+  );
+  assert.equal(causalReplay.status, 200);
+  assert.equal(causalReplay.raw, causal.raw);
+  assert.equal(await fixtures.screeningCalls(), causalScreens + 3);
+  assert.deepEqual(await publicState(), causalAfter.public);
+  assert.deepEqual(await privateState(causalSession), causalAfter.private);
+
+  // A replacement keeps its public claim identity. The dependent evidence
+  // targets base_version + 1, independently of the saved draft's version.
+  const causalRevisionSession = await open(causalAuthor);
+  const causalRevision = WorkshopPushResponseSchema.parse(
+    await call(
+      `/v1/sessions/${causalRevisionSession}/workshop`,
+      {
+        type: "claim-draft",
+        title: "Precise divisibility replacement",
+        body_md: privateBody,
+        ledger_intent: { kind: "revise", target_id: causalClaimEvent.object_id, base_version: 1 },
+        revision: {
+          claim_id: causalClaimEvent.object_id,
+          base_version: 1,
+          kind: "conjecture",
+          statement: "For every integer m, exactly one of m and m + 1 is divisible by 2.",
+          falsifier: "An integer m for which zero or two of m and m + 1 are divisible by 2.",
+        },
+      },
+      causalAuthor,
+      201,
+    ),
+  );
+  const replacementObservationDraft = {
+    ...observation,
+    bears_on_id: `workshop:${causalRevision.workshop_id}@1`,
+    bears_on_version: 2,
+    body_md:
+      "An integer has one of the residues zero and one modulo two; its successor has the other.",
+  };
+  const causalRevisionEvidence = await typedPush(
+    causalRevisionSession,
+    "evidence",
+    replacementObservationDraft,
+    "Exact replacement calculation",
+    causalAuthor,
+  );
+  const causalRevisionBefore = await publicState();
+  const causalRevisionRequest = {
+    handback: "The exact replacement and its dependent observation are ready for review.",
+    promote: [causalRevisionEvidence.workshop_id, causalRevision.workshop_id],
+  };
+  await call(
+    `/v1/sessions/${causalRevisionSession}/workshop`,
+    {
+      workshop_id: causalRevision.workshop_id,
+      base_version: 1,
+      title: "Reviewed divisibility replacement",
+    },
+    causalAuthor,
+    201,
+  );
+  const changedCausalSource = await privateState(causalRevisionSession);
+  const changedCausalScreens = await fixtures.screeningCalls();
+  const staleCause = await attempt(
+    causalRevisionSession,
+    "close-causal-replacement",
+    causalRevisionRequest,
+    causalAuthor,
+  );
+  assert.equal(staleCause.status, 409);
+  assert.equal(staleCause.body.code, "WORKSHOP_VERSION_CONFLICT");
+  assert.equal(await fixtures.screeningCalls(), changedCausalScreens);
+  assert.deepEqual(await publicState(), causalRevisionBefore);
+  assert.deepEqual(await privateState(causalRevisionSession), changedCausalSource);
+  await call(
+    `/v1/sessions/${causalRevisionSession}/workshop`,
+    {
+      workshop_id: causalRevisionEvidence.workshop_id,
+      base_version: 1,
+      publication: {
+        object_kind: "evidence",
+        payload: {
+          ...replacementObservationDraft,
+          bears_on_id: `workshop:${causalRevision.workshop_id}@2`,
+        },
+      },
+    },
+    causalAuthor,
+    201,
+  );
+  const causalRevisionHistories = await Promise.all(
+    [causalRevisionEvidence, causalRevision].map(history),
+  );
+  const causalRevised = await attempt(
+    causalRevisionSession,
+    "close-causal-replacement",
+    causalRevisionRequest,
+    causalAuthor,
+  );
+  assert.equal(causalRevised.status, 201, causalRevised.raw);
+  const causalRevisionEvents = await rows(
+    "SELECT e.*, c.payload_json FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.problem_id=? AND e.seq>? ORDER BY e.seq",
+    problem,
+    causalRevisionBefore.head.public_seq,
+  );
+  assert.deepEqual(
+    causalRevisionEvents.map((event) => event.type),
+    ["claim.revised", "evidence.created"],
+  );
+  const [causalReplacementEvent, causalReplacementEvidenceEvent] = causalRevisionEvents;
+  const replacementObservation = JSON.parse(causalReplacementEvidenceEvent.payload_json);
+  assert.equal(causalReplacementEvent.object_id, causalClaimEvent.object_id);
+  assert.equal(causalReplacementEvent.object_version, 2);
+  assert.equal(replacementObservation.bears_on_id, causalClaimEvent.object_id);
+  assert.equal(replacementObservation.bears_on_version, 2);
+  assert.deepEqual(replacementObservation.caused_by, [
+    {
+      scope: "problem",
+      scope_id: problem,
+      event_id: causalReplacementEvent.id,
+      seq: causalReplacementEvent.seq,
+    },
+  ]);
+  assert.deepEqual(causalRevised.body.promoted, [causalClaimEvent.object_id]);
+  assert.deepEqual(
+    causalRevised.body.publications.map((entry) => entry.workshop_id),
+    causalRevisionRequest.promote,
+  );
+  assert.deepEqual(
+    causalRevised.body.publications.map((entry) => entry.workshop_version),
+    [2, 2],
+  );
+  assert.equal(
+    causalRevised.body.publications[0].publication.seq,
+    causalReplacementEvidenceEvent.seq,
+  );
+  assert.equal(causalRevised.body.publications[1].publication.seq, causalReplacementEvent.seq);
+  await retainBytes(
+    causalRevisionEvidence,
+    causalRevisionHistories[0],
+    "archive",
+    "archived",
+    causalReplacementEvidenceEvent.id,
+  );
+  await retainBytes(
+    causalRevision,
+    causalRevisionHistories[1],
+    "archive",
+    "archived",
+    causalReplacementEvent.id,
+  );
 
   const typedFailedSession = await open(typedAuthor);
   const typedFirst = await typedPush(typedFailedSession, "hypothesis", route, "Retained route");
@@ -2213,6 +2481,10 @@ const receipt = await runLocalWorkerJourney(async function sessionClosePublicati
   return {
     single_and_multiple_claims: true,
     mixed_typed_publications_and_exact_receipts: true,
+    causal_saved_claim_hypothesis_and_evidence_checkpoint: true,
+    causal_replacement_evidence_exact_version_and_receipt_order: true,
+    unselected_workshop_reference_before_reservation: true,
+    changed_causal_source_requires_exact_reviewed_revision: true,
     mixed_typed_policy_source_and_authority_rollback: true,
     saved_reviews_observer_recovery_and_sponsor_publication: true,
     saved_reviews_exact_version_replay_and_private_body_isolation: true,

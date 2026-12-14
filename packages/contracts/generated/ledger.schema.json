@@ -4142,7 +4142,8 @@
                 "bears_on_id": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 80
+                  "maxLength": 80,
+                  "description": "Exact public target ID. Saved evidence published by session close may instead use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision>, selecting a claim or hypothesis draft in the same promote list. Claim bears_on_version pins the resulting claim version separately. Other publication paths require a public ID."
                 },
                 "direction": {
                   "type": "string",
@@ -4233,7 +4234,8 @@
                 "selected_hypothesis_id": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 80
+                  "maxLength": 80,
+                  "description": "Public hypothesis ID, or a workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> reference to a hypothesis draft selected in the same session close. The selection disclosure still prevents independent confirmation credit."
                 },
                 "falsification_check": {
                   "type": "object",

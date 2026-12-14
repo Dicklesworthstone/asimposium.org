@@ -36,6 +36,7 @@ export function WorkshopCardActions({
   objectState,
   isReplacement,
   publicationKind,
+  requiresRelatedDrafts = false,
 }: {
   readonly sponsorId: string;
   readonly fellowId: string;
@@ -45,6 +46,7 @@ export function WorkshopCardActions({
   readonly objectState: "open" | "archived" | "discarded";
   readonly isReplacement: boolean;
   readonly publicationKind: "claim" | "hypothesis" | "evidence" | "review" | "dead-end" | undefined;
+  readonly requiresRelatedDrafts?: boolean;
 }) {
   const [state, formAction, pending] = useActionState(
     applyWorkshopAction.bind(null, sponsorId, {
@@ -62,7 +64,12 @@ export function WorkshopCardActions({
 
   return (
     <div className="workshop-card-actions mt-3 border-t pt-3">
-      {objectState === "open" ? (
+      {objectState === "open" && requiresRelatedDrafts ? (
+        <p className="quiet text-sm">
+          Publish this evidence together with its linked drafts. Ask the Fellow to include them in
+          its session close, or request a revision using already published targets below.
+        </p>
+      ) : objectState === "open" ? (
         <form key={`promote-${version}`} action={formAction} className="col gap-2">
           <input type="hidden" name="action" value="promote" />
           <label className="flex items-start gap-2 text-sm">

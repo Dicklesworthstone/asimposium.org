@@ -61,6 +61,7 @@ import {
   ProblemStatementReviewResponseSchema,
   PromoteRequestSchema,
   PromoteResponseSchema,
+  parseWorkshopPublicationReference,
   type RateLimitBudget,
   type RecordCitationRequest,
   RecordCitationRequestSchema,
@@ -389,6 +390,7 @@ import { statementInvitationPackActions } from "./review-invitation-pack.ts";
 import {
   assertSessionClosePublicationPins,
   parseSessionCloseReplayState,
+  planSessionClosePublications,
   readSessionClosePublications,
   SessionClosePublicationError,
   type SessionCloseReplayState,
@@ -18885,7 +18887,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             ? "Read your current workshop and remove unavailable ids before retrying."
             : kind === "changed"
               ? "Read the current workshop revisions and retry the intended close with a new Idempotency-Key."
-              : "Save the typed research payload in the draft's publication field or an explicit claim replacement in its revision field, then close with owned, distinct workshop ids. Evidence and retry conditions must name already published targets.",
+              : "Save typed research or an explicit claim replacement, then close with owned, distinct workshop ids. Evidence may name published targets or an exact workshop:W-<id>@<revision> selected in this close; pin claim version 1 for a new claim or base_version + 1 for a replacement. Other references must name published targets.",
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -18974,6 +18976,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const preparedMembers: {
       readonly input: SimpleCreateInput;
       readonly prepared: PreparedSimpleCreate;
+      readonly selectionIndex: number;
+      readonly causedByWorkshopIds: readonly string[];
     }[] = [];
     const settleFailed = async () => {
       for (const reservation of reservations) await failQuota(db, reservation);
@@ -19030,6 +19034,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         promote: data.promote,
       });
       if (pending) assertSessionClosePublicationPins(publications, pending.publications);
+      const publicationPlan = planSessionClosePublications(publications);
       // Missing keep/discard selections must also fail before consuming a new
       // invocation key. The full captured transition plan is prepared below.
       await prepareSessionCloseWorkshopActions(db, {
@@ -19101,7 +19106,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const revisedClaims = new Set<string>();
       const normalizedDeadEnds = new Set<string>();
       const supersededDeadEnds = new Set<string>();
-      for (const [index, publication] of publications.entries()) {
+      const pendingClaims = new Map<string, PendingClaimCreate>();
+      const pendingHypotheses = new Set<string>();
+      const hypothesisIds = new Map<string, string>();
+      const eventIds = new Map(owner.publications.map((pin) => [pin.workshopId, pin.eventId]));
+      for (const member of publicationPlan) {
+        const { publication, selectionIndex: index } = member;
         const pin = owner.publications[index];
         if (!pin) throw new Error("Pending close has no publication identity");
         const common = {
@@ -19164,14 +19174,53 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         } else if (publication.kind === "hypothesis") {
           const hypothesisInput: HypothesisExecutionInput = { ...common, data: publication.data };
           input = hypothesisInput;
-          prepared = await prepareHypothesisCreate(hypothesisInput, `H-${pin.eventId.slice(2)}`);
+          const hypothesisId = `H-${pin.eventId.slice(2)}`;
+          prepared = await prepareHypothesisCreate(hypothesisInput, hypothesisId);
+          if (!(prepared instanceof Response)) {
+            hypothesisIds.set(pin.workshopId, hypothesisId);
+            pendingHypotheses.add(hypothesisId);
+          }
         } else if (publication.kind === "evidence") {
-          const evidenceInput: EvidenceExecutionInput = { ...common, data: publication.data };
+          const evidenceData = { ...publication.data };
+          const claimReference =
+            evidenceData.bears_on_kind === "claim"
+              ? parseWorkshopPublicationReference(evidenceData.bears_on_id)
+              : null;
+          const pendingClaim =
+            claimReference === null ? undefined : pendingClaims.get(claimReference.workshopId);
+          if (claimReference !== null && pendingClaim === undefined)
+            throw new Error("Session close evidence has no prepared claim predecessor");
+          for (const field of ["bears_on_id", "selected_hypothesis_id"] as const) {
+            const value = evidenceData[field];
+            const reference = value === undefined ? null : parseWorkshopPublicationReference(value);
+            if (
+              reference !== null &&
+              (field === "selected_hypothesis_id" || evidenceData.bears_on_kind === "hypothesis")
+            ) {
+              const hypothesisId = hypothesisIds.get(reference.workshopId);
+              if (hypothesisId === undefined)
+                throw new Error("Session close evidence has no prepared hypothesis predecessor");
+              evidenceData[field] = hypothesisId;
+            }
+          }
+          // As in the ordinary atomic batch, this provisional value only
+          // satisfies the public shape. The CAS resolver binds the exact
+          // preceding claim event and minted claim ID on every attempt.
+          if (pendingClaim !== undefined) evidenceData.bears_on_id = "C-1";
+          const evidenceInput: EvidenceExecutionInput = {
+            ...common,
+            data: EvidenceRequestSchema.parse(evidenceData),
+          };
           input = evidenceInput;
           // The pending close pins the event identity before screening. Use
           // that identity for the evidence object too, so retries cannot mint
           // a different object for the same retained publication.
-          prepared = await prepareEvidenceCreate(evidenceInput, new Set(), undefined, pin.eventId);
+          prepared = await prepareEvidenceCreate(
+            evidenceInput,
+            pendingHypotheses,
+            pendingClaim,
+            pin.eventId,
+          );
         } else if (publication.kind === "review") {
           const reviewInput: ReviewExecutionInput = { ...common, data: publication.data };
           input = reviewInput;
@@ -19216,6 +19265,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           );
         }
         if (content) normalized.add(content.candidateHash);
+        if (publication.kind === "create" && prepared.claimContent && prepared.claimData) {
+          pendingClaims.set(pin.workshopId, {
+            tempId: `workshop:${pin.workshopId}@${pin.version}`,
+            eventId: prepared.command.input.eventId,
+            content: prepared.claimContent,
+            data: prepared.claimData,
+          });
+        } else if (publication.kind === "revise" && prepared.revisionContent) {
+          pendingClaims.set(pin.workshopId, {
+            tempId: `workshop:${pin.workshopId}@${pin.version}`,
+            eventId: prepared.command.input.eventId,
+            content: prepared.revisionContent,
+            data: publication.data,
+            revision: publication.data,
+          });
+        }
         if (prepared.deadEndNormHash !== undefined) {
           const duplicate = normalizedDeadEnds.has(prepared.deadEndNormHash);
           const predecessor = prepared.deadEndData?.supersedes_dead_end_id;
@@ -19243,7 +19308,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           normalizedDeadEnds.add(prepared.deadEndNormHash);
           if (predecessor !== undefined) supersededDeadEnds.add(predecessor);
         }
-        preparedMembers.push({ input, prepared });
+        preparedMembers.push({
+          input,
+          prepared,
+          selectionIndex: index,
+          causedByWorkshopIds: member.causedByWorkshopIds,
+        });
       }
       // Capture selected versions and the shared private-feed cursor before
       // paid screening. Rebinding its timestamp later never refreshes them.
@@ -19358,7 +19428,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             undefined,
             (sequence, value) => publicationReceipts.set(sequence, value),
           ),
-          causedByEventIds: [],
+          causedByEventIds: item.causedByWorkshopIds.map((workshopId) => {
+            const eventId = eventIds.get(workshopId);
+            if (eventId === undefined) throw new Error("Session close cause has no event identity");
+            return eventId;
+          }),
         });
       }
 
@@ -19371,18 +19445,30 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           input: { ...command.input, createdAt: closedAt },
         })),
         async (settlements) => {
+          const bySelection = new Map(
+            settlements.map((settlement, index) => {
+              const member = preparedMembers[index];
+              if (member === undefined) throw new Error("Session close settlement has no source");
+              return [member.selectionIndex, settlement];
+            }),
+          );
+          const selectedSettlements = publications.map((_, index) => {
+            const settlement = bySelection.get(index);
+            if (settlement === undefined) throw new Error("Session close source has no settlement");
+            return settlement;
+          });
           const body = SessionCloseResponseSchema.parse({
             session_id: sessionId,
             closed_at: closedAt,
             ...(sharedHandoff ? { shared_handoff: sharedHandoff.receipt } : {}),
-            promoted: settlements.flatMap((settlement, index) =>
+            promoted: selectedSettlements.flatMap((settlement, index) =>
               publications[index]?.kind === "create" || publications[index]?.kind === "revise"
                 ? [settlement.claimId]
                 : [],
             ),
             ...(publications.some(({ kind }) => kind !== "create" && kind !== "revise")
               ? {
-                  publications: settlements.map((settlement, index) => {
+                  publications: selectedSettlements.map((settlement, index) => {
                     const publication = publications[index]!;
                     const result = publicationReceipts.get(settlement.sequence);
                     if (result === undefined)
