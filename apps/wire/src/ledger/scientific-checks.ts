@@ -15,8 +15,9 @@ import { sha256Hex } from "../krater/krater.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import {
   ClaimDependencyAdmissionError,
+  type ClaimDependencyAncestryNode,
   ClaimDependencyCycleError,
-  requireLiveClaimDependencyClosure,
+  readLiveClaimDependencyClosure,
 } from "./claim-dependency-preflight.ts";
 import { scanFormalArtifact } from "./evidence-class.ts";
 import {
@@ -231,14 +232,18 @@ export async function findScientificClaim(
   };
 }
 
-/** Resolve the requested heads once, before paid screening. A withheld head
+/** Resolve the requested heads once, before paid screening, with their
+ * verified ancestry for pending-publication composition. A withheld head
  * refuses admission; it must never fall back to an older public version. */
-export async function resolveClaimDependencies(
+export async function resolveClaimDependencyAdmission(
   db: D1Database,
   problemId: string,
   claimIds: readonly string[],
   revisedClaimId?: string,
-): Promise<ClaimDependencyPin[]> {
+): Promise<{
+  pins: ClaimDependencyPin[];
+  ancestry: readonly ClaimDependencyAncestryNode[];
+}> {
   const pins = await Promise.all(
     claimIds.map(async (claimId) => {
       const head = await db
@@ -263,14 +268,29 @@ export async function resolveClaimDependencies(
   if (!parsed.success)
     throw new ScientificInputError("A dependency has an invalid publication identity.");
   try {
-    await requireLiveClaimDependencyClosure(db, problemId, parsed.data, revisedClaimId);
+    const ancestry = await readLiveClaimDependencyClosure(
+      db,
+      problemId,
+      parsed.data,
+      revisedClaimId,
+    );
+    return { pins: parsed.data, ancestry };
   } catch (error) {
     if (error instanceof ClaimDependencyCycleError) throw error;
     if (error instanceof ClaimDependencyAdmissionError)
       throw new ScientificInputError(error.message);
     throw error;
   }
-  return parsed.data;
+}
+
+/** Ordinary publication callers retain only the direct premise pins. */
+export async function resolveClaimDependencies(
+  db: D1Database,
+  problemId: string,
+  claimIds: readonly string[],
+  revisedClaimId?: string,
+): Promise<ClaimDependencyPin[]> {
+  return (await resolveClaimDependencyAdmission(db, problemId, claimIds, revisedClaimId)).pins;
 }
 
 export async function readScientificEvidence(

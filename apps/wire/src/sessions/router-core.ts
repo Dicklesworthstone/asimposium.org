@@ -5,6 +5,7 @@ import {
   AskQuestionResponseSchema,
   type BatchMemberResult,
   type BatchWriteMember,
+  type ClaimDependencyPin,
   ClaimPublicationDraftSchema,
   ClaimReanchorRequestSchema,
   ClaimReanchorResponseSchema,
@@ -242,7 +243,7 @@ import {
   isScientificReferenceChanged,
   readScientificClaim,
   readScientificProvenance,
-  resolveClaimDependencies,
+  resolveClaimDependencyAdmission,
   resolveScientificReferences,
   SCIENTIFIC_INDEPENDENCE_POLICY,
   type ScientificClaim,
@@ -339,6 +340,13 @@ import {
 } from "./ledger-pack";
 import { readOrientationPack } from "./orientation-pack.ts";
 import {
+  type PendingClaimDependency,
+  PendingClaimDependencyError,
+  type PendingClaimDependencyPlan,
+  preparePendingClaimDependencies,
+  resolvePendingClaimDependencies,
+} from "./pending-claim-dependencies.ts";
+import {
   type PrivateProblemPackSection,
   privateProblemPackStillCurrent,
   readPrivateProblemPack,
@@ -361,6 +369,7 @@ import {
 } from "./provenance";
 import {
   PublishedWorkshopReferenceError,
+  resolvePublishedWorkshopClaimReferences,
   resolvePublishedWorkshopEvidenceReferences,
 } from "./published-workshop-evidence.ts";
 import { findQuestionLeaseSource, QUESTION_LEASE_STATE_SQL } from "./question-leases.ts";
@@ -6963,6 +6972,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     readonly session: SessionRow;
     readonly ownedWorkshop: { readonly workshop_id: string; readonly current_version: number };
     readonly data: DirectClaimRequest;
+    readonly expectedDependencyPins?: readonly ClaimDependencyPin[];
+    readonly publishedDependencyIdentities?: readonly ScientificContentIdentity[];
     readonly cleanupOnFailure?: () => Promise<void>;
     readonly checkSessionStillOpen?: boolean;
     readonly expectedStatementVersion?: number;
@@ -7424,11 +7435,55 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     return reservation.withdrawals;
   }
 
+  async function resolveSavedClaimDependencies<
+    T extends {
+      readonly db: Env["DB"];
+      readonly session: SessionRow;
+      readonly auth: { readonly binding: { readonly fellowId: string } };
+      readonly data: DirectClaimRequest | ClaimRevision;
+      readonly pendingDependencies?: ReadonlyMap<string, PendingClaimDependency>;
+      readonly expectedDependencyPins?: readonly ClaimDependencyPin[];
+      readonly publishedDependencyIdentities?: readonly ScientificContentIdentity[];
+    },
+  >(input: T): Promise<T | Response> {
+    try {
+      const pendingWorkshopIds = new Set(
+        [...(input.pendingDependencies?.keys() ?? [])]
+          .map((reference) => parseWorkshopPublicationReference(reference)?.workshopId)
+          .filter((id): id is string => id !== undefined),
+      );
+      const resolved = await resolvePublishedWorkshopClaimReferences(input.db, {
+        problemId: input.session.problem_id,
+        fellowId: input.auth.binding.fellowId,
+        data: input.data,
+        pendingWorkshopIds,
+      });
+      return {
+        ...input,
+        data: resolved.data,
+        expectedDependencyPins: [
+          ...(input.expectedDependencyPins ?? []),
+          ...resolved.dependencyPins,
+        ],
+        publishedDependencyIdentities: [
+          ...(input.publishedDependencyIdentities ?? []),
+          ...resolved.references,
+        ],
+      };
+    } catch (error) {
+      if (error instanceof PublishedWorkshopReferenceError) return dependencyUnavailableProblem();
+      throw error;
+    }
+  }
+
   async function prepareClaimContent(input: {
     readonly db: Env["DB"];
     readonly problemId: string;
     readonly fellowId: string;
     readonly data: DirectClaimRequest;
+    readonly pendingDependencies?: ReadonlyMap<string, PendingClaimDependency>;
+    readonly expectedDependencyPins?: readonly ClaimDependencyPin[];
+    readonly publishedDependencyIdentities?: readonly ScientificContentIdentity[];
   }) {
     const { db, problemId, fellowId, data } = input;
     if (CONJECTURE_CLASS_KINDS.has(data.kind) && data.falsifier === undefined) {
@@ -7454,7 +7509,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const normWithdrawals = await prepareClaimNorm(db, problemId, candidateHash);
     if (normWithdrawals instanceof Response) return normWithdrawals;
 
-    const resolvedDeps = [...new Set(data.depends_on ?? [])];
+    const dependencyReferences = [...new Set(data.depends_on ?? [])];
+    const resolvedDeps = dependencyReferences.filter(
+      (reference) => !input.pendingDependencies?.has(reference),
+    );
     if (resolvedDeps.length > 0) {
       const found = await db
         .prepare(
@@ -7501,11 +7559,27 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    let dependencyPins: Awaited<ReturnType<typeof resolveClaimDependencies>>;
+    let dependencyPins: ClaimDependencyPin[];
+    let dependencyPlan: PendingClaimDependencyPlan;
     try {
-      dependencyPins = await resolveClaimDependencies(db, problemId, resolvedDeps);
+      const admission = await resolveClaimDependencyAdmission(db, problemId, resolvedDeps);
+      dependencyPins = admission.pins;
+      if (
+        input.expectedDependencyPins?.some(
+          (expected) =>
+            !dependencyPins.some((pin) => canonicalJson(pin) === canonicalJson(expected)),
+        )
+      )
+        return dependencyUnavailableProblem();
+      dependencyPlan = preparePendingClaimDependencies({
+        references: dependencyReferences,
+        publishedPins: dependencyPins,
+        publishedAncestry: admission.ancestry,
+        pendingClaims: input.pendingDependencies,
+      });
     } catch (error) {
-      if (error instanceof ScientificInputError) return dependencyUnavailableProblem();
+      if (error instanceof ScientificInputError || error instanceof PendingClaimDependencyError)
+        return dependencyUnavailableProblem();
       throw error;
     }
 
@@ -7537,6 +7611,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       normWithdrawals,
       resolvedDeps,
       dependencyPins,
+      dependencyPlan,
+      publishedDependencyIdentities: input.publishedDependencyIdentities ?? [],
       versionMint,
       screeningInput,
     };
@@ -7613,6 +7689,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         workshopPublication: resolved.workshopPublication,
       };
     }
+    if (input.workshopPublication !== undefined || input.auth.kind === "sponsor") {
+      const resolved = await resolveSavedClaimDependencies(input);
+      if (resolved instanceof Response) return resolved;
+      input = resolved;
+    }
     const { c, auth, db, key, digest, session, ownedWorkshop, data } = input;
     const statementContext =
       input.statementContext ?? publicationStatementContext(c, data, session.opened_public_cursor);
@@ -7681,6 +7762,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       problemId: session.problem_id,
       fellowId: auth.binding.fellowId,
       data,
+      expectedDependencyPins: input.expectedDependencyPins,
+      publishedDependencyIdentities: input.publishedDependencyIdentities,
     });
     if (claimContent instanceof Response) {
       await cleanupOnFailure();
@@ -7804,13 +7887,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 statementContext,
                 settlement.eventId,
               ),
-              ...scientificContentGuards(
-                db,
-                dependencyPins.map((pin) => ({
+              ...scientificContentGuards(db, [
+                ...claimContent.publishedDependencyIdentities,
+                ...dependencyPins.map((pin) => ({
                   eventId: pin.event_id,
                   payloadDigest: pin.payload_digest,
                 })),
-              ),
+              ]),
               ...claimNormReservationGuards(
                 db,
                 session.problem_id,
@@ -8320,6 +8403,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     readonly digest: string;
     readonly session: SessionRow;
     readonly data: ClaimRevision;
+    readonly pendingDependencies?: ReadonlyMap<string, PendingClaimDependency>;
+    readonly expectedDependencyPins?: readonly ClaimDependencyPin[];
+    readonly publishedDependencyIdentities?: readonly ScientificContentIdentity[];
     /** Stable batch publication identity; never request-supplied. */
     readonly stableEventId?: string;
     /** A mutable workshop head must still name the exact replacement screened below. */
@@ -8493,8 +8579,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           example: { depends_on: [] },
         },
       });
-    const resolvedDeps = [...new Set(data.depends_on ?? [])];
-    if (resolvedDeps.includes(data.claim_id)) {
+    const dependencyReferences = [...new Set(data.depends_on ?? [])];
+    const resolvedDeps = dependencyReferences.filter(
+      (reference) => !input.pendingDependencies?.has(reference),
+    );
+    if (dependencyReferences.includes(data.claim_id)) {
       return validatedProblem({
         status: 422,
         code: "CYCLE_IN_DEPENDENCIES",
@@ -8555,17 +8644,38 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    let dependencyPins: Awaited<ReturnType<typeof resolveClaimDependencies>>;
+    let dependencyPins: ClaimDependencyPin[];
+    let dependencyPlan: PendingClaimDependencyPlan;
     try {
-      dependencyPins = await resolveClaimDependencies(
+      const admission = await resolveClaimDependencyAdmission(
         db,
         session.problem_id,
         resolvedDeps,
         data.claim_id,
       );
+      dependencyPins = admission.pins;
+      if (
+        input.expectedDependencyPins?.some(
+          (expected) =>
+            !dependencyPins.some((pin) => canonicalJson(pin) === canonicalJson(expected)),
+        )
+      )
+        return dependencyUnavailableProblem();
+      dependencyPlan = preparePendingClaimDependencies({
+        references: dependencyReferences,
+        publishedPins: dependencyPins,
+        publishedAncestry: admission.ancestry,
+        pendingClaims: input.pendingDependencies,
+        revisedClaimId: data.claim_id,
+      });
     } catch (error) {
-      if (error instanceof ClaimDependencyCycleError) return dependencyCycleProblem();
-      if (error instanceof ScientificInputError) return dependencyUnavailableProblem();
+      if (
+        error instanceof ClaimDependencyCycleError ||
+        (error instanceof PendingClaimDependencyError && error.reason === "cycle")
+      )
+        return dependencyCycleProblem();
+      if (error instanceof ScientificInputError || error instanceof PendingClaimDependencyError)
+        return dependencyUnavailableProblem();
       throw error;
     }
 
@@ -8591,6 +8701,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       normWithdrawals,
       resolvedDeps,
       dependencyPins,
+      dependencyPlan,
+      publishedDependencyIdentities: input.publishedDependencyIdentities ?? [],
       versionMint,
       screeningInput,
       dependencyCycleProblem,
@@ -8603,6 +8715,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   >;
 
   async function executeClaimRevision(input: ClaimRevisionExecutionInput): Promise<Response> {
+    if (input.workshopSource !== undefined) {
+      const resolved = await resolveSavedClaimDependencies(input);
+      if (resolved instanceof Response) return resolved;
+      input = resolved;
+    }
     const { c, auth, db, key, digest, session, data } = input;
     const statementContext =
       input.statementContext ?? publicationStatementContext(c, data, session.opened_public_cursor);
@@ -8782,13 +8899,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 settlement.claimId,
                 content.normWithdrawals,
               ),
-              ...scientificContentGuards(
-                db,
-                dependencyPins.map((pin) => ({
+              ...scientificContentGuards(db, [
+                ...content.publishedDependencyIdentities,
+                ...dependencyPins.map((pin) => ({
                   eventId: pin.event_id,
                   payloadDigest: pin.payload_digest,
                 })),
-              ),
+              ]),
               ...screeningPublicationStatements(
                 db,
                 screening,
@@ -11515,6 +11632,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     /** Internal reservation-derived identity; never accepted from request JSON. */
     readonly stableEventId?: string;
     readonly data: DirectClaimRequest;
+    readonly pendingDependencies?: ReadonlyMap<string, PendingClaimDependency>;
+    readonly expectedDependencyPins?: readonly ClaimDependencyPin[];
+    readonly publishedDependencyIdentities?: readonly ScientificContentIdentity[];
+    readonly savedClaimReferences?: boolean;
     readonly cleanupOnFailure?: () => Promise<void>;
     readonly expectedStatementVersion?: number;
     readonly sessionOpenedPublicCursor?: number | null;
@@ -11559,6 +11680,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     readonly targetGuard?: SimpleCreateTargetGuard;
     readonly claimContent?: PreparedClaimContent;
     readonly claimData?: DirectClaimRequest;
+    readonly claimInput?: ClaimCreateExecutionInput;
     readonly revisionInput?: FellowClaimRevisionExecutionInput;
     readonly revisionContent?: PreparedClaimRevisionContent;
     /** Reference-free admission view when retry_when targets a pending claim. */
@@ -12046,6 +12168,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   async function prepareClaimRevisionCreate(
     input: FellowClaimRevisionExecutionInput,
   ): Promise<PreparedSimpleCreate | Response> {
+    if (input.workshopSource !== undefined) {
+      const resolved = await resolveSavedClaimDependencies(input);
+      if (resolved instanceof Response) return resolved;
+      input = resolved;
+    }
     const { c, auth, db, session, data } = input;
     const statementContext =
       input.statementContext ?? publicationStatementContext(c, data, session.opened_public_cursor);
@@ -12136,8 +12263,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         credentialId: auth.binding.credentialId,
       },
     };
-    const projectionFor = (timestamp: string) => {
-      const projection = claimRevisionProjection(db, { ...seed, createdAt: timestamp });
+    const projectionFor = (timestamp: string, resolvedContent = content) => {
+      const projection = claimRevisionProjection(db, {
+        ...seed,
+        dependencyPins: resolvedContent.dependencyPins,
+        createdAt: timestamp,
+      });
       return {
         ...projection,
         preconditionSql: `${projection.preconditionSql ?? ""} AND EXISTS (${sql})`,
@@ -12153,14 +12284,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             settlement.objectId,
             content.normWithdrawals,
           ),
-          ...scientificContentGuards(
-            db,
-            content.dependencyPins.map((pin) => ({
+          ...scientificContentGuards(db, [
+            ...resolvedContent.publishedDependencyIdentities,
+            ...resolvedContent.dependencyPins.map((pin) => ({
               eventId: pin.event_id,
               payloadDigest: pin.payload_digest,
             })),
-          ),
-          ...content.resolvedDeps.map((dependency) =>
+          ]),
+          ...resolvedContent.resolvedDeps.map((dependency) =>
             db
               .prepare(
                 `INSERT INTO claim_deps (problem_id, claim_id, depends_on_claim_id, created_at)
@@ -12210,10 +12341,21 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           attribution: seed.attribution,
         },
         projection: projectionFor(createdAt),
-        resolveForAttempt: ({ input: current }) => ({
-          input: current,
-          projection: projectionFor(current.createdAt),
-        }),
+        resolveForAttempt: ({ input: current, preceding }) => {
+          const dependencyPins = resolvePendingClaimDependencies(content.dependencyPlan, preceding);
+          const resolvedContent = {
+            ...content,
+            dependencyPins,
+            resolvedDeps: dependencyPins.map((pin) => pin.claim_id),
+          };
+          return {
+            input: {
+              ...current,
+              payloadJson: canonicalRevisionPayload({ ...seed, dependencyPins }),
+            },
+            projection: projectionFor(current.createdAt, resolvedContent),
+          };
+        },
       },
     };
   }
@@ -12221,6 +12363,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   async function prepareClaimCreate(
     input: ClaimCreateExecutionInput,
   ): Promise<PreparedSimpleCreate | Response> {
+    if (input.savedClaimReferences === true || input.workshopPublication !== undefined) {
+      const resolved = await resolveSavedClaimDependencies(input);
+      if (resolved instanceof Response) return resolved;
+      input = resolved;
+    }
     const { c, auth, db, session, data } = input;
     const statementContext = publicationStatementContext(c, data, input.sessionOpenedPublicCursor);
     if (!(await simpleCreatePreflight(input, "promote"))) return writeRefusedProblem();
@@ -12284,6 +12431,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       problemId: session.problem_id,
       fellowId: auth.binding.fellowId,
       data,
+      pendingDependencies: input.pendingDependencies,
+      expectedDependencyPins: input.expectedDependencyPins,
+      publishedDependencyIdentities: input.publishedDependencyIdentities,
     });
     if (content instanceof Response) return content;
     const eventId = input.stableEventId ?? mintId("E");
@@ -12348,17 +12498,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         credentialId: auth.binding.credentialId,
       },
     };
-    const payloadFor = (claimId: string) =>
+    const payloadFor = (claimId: string, dependencyPins = content.dependencyPins) =>
       canonicalClaimPayload({
         claimId,
         kind: data.kind,
         falsifier: data.falsifier ?? null,
         statement: data.statement,
         scientificProvenance: data.scientific_provenance,
-        dependencyPins: content.dependencyPins,
+        dependencyPins,
       });
-    const projectionFor = (claimId: string, timestamp: string) => {
-      const projection = claimCreationProjection(db, { ...seed, claimId, createdAt: timestamp });
+    const projectionFor = (claimId: string, timestamp: string, resolvedContent = content) => {
+      const projection = claimCreationProjection(db, {
+        ...seed,
+        claimId,
+        dependencyPins: resolvedContent.dependencyPins,
+        createdAt: timestamp,
+      });
       return {
         ...projection,
         preconditionSql: ` AND EXISTS (${sql})`,
@@ -12374,14 +12529,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             settlement.objectId,
             content.normWithdrawals,
           ),
-          ...scientificContentGuards(
-            db,
-            content.dependencyPins.map((pin) => ({
+          ...scientificContentGuards(db, [
+            ...resolvedContent.publishedDependencyIdentities,
+            ...resolvedContent.dependencyPins.map((pin) => ({
               eventId: pin.event_id,
               payloadDigest: pin.payload_digest,
             })),
-          ),
-          ...claimVersionStatements(db, session.problem_id, data, content, settlement),
+          ]),
+          ...claimVersionStatements(db, session.problem_id, data, resolvedContent, settlement),
           db
             .prepare(`UPDATE problems SET status = 'active' WHERE id = ? AND status = 'dormant'
             AND EXISTS (SELECT 1 FROM events WHERE id = ? AND problem_id = ? AND seq = ?)`)
@@ -12397,6 +12552,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       targetGuard,
       claimContent: content,
       claimData: data,
+      claimInput: input,
       responseFor: async ({ sequence, objectId }, context) =>
         PromoteResponseSchema.parse({
           claim_id: objectId,
@@ -12427,14 +12583,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           attribution: seed.attribution!,
         },
         projection: projectionFor(seed.claimId, createdAt),
-        resolveForAttempt: ({ sequence, input: current }) => ({
-          input: {
-            ...current,
-            objectId: `C-${sequence}`,
-            payloadJson: payloadFor(`C-${sequence}`),
-          },
-          projection: projectionFor(`C-${sequence}`, current.createdAt),
-        }),
+        resolveForAttempt: ({ sequence, input: current, preceding }) => {
+          const dependencyPins = resolvePendingClaimDependencies(content.dependencyPlan, preceding);
+          const resolvedContent = {
+            ...content,
+            dependencyPins,
+            resolvedDeps: dependencyPins.map((pin) => pin.claim_id),
+          };
+          return {
+            input: {
+              ...current,
+              objectId: `C-${sequence}`,
+              payloadJson: payloadFor(`C-${sequence}`, dependencyPins),
+            },
+            projection: projectionFor(`C-${sequence}`, current.createdAt, resolvedContent),
+          };
+        },
       },
     };
   }
@@ -13324,12 +13488,44 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     readonly tempId: string;
     readonly eventId: string;
     readonly content: PreparedClaimContent;
+    readonly dependency: PendingClaimDependency;
     readonly data: Pick<
       DirectClaimRequest,
       "kind" | "statement" | "falsifier" | "scientific_provenance"
     >;
     /** A pending replacement keeps its existing claim identity and mints @n+1. */
     readonly revision?: ClaimRevision;
+  }
+
+  function preparedClaimDependency(
+    prepared: PreparedSimpleCreate,
+    content: PreparedClaimContent,
+    revision?: ClaimRevision,
+  ): PendingClaimDependency {
+    return {
+      eventId: prepared.command.input.eventId,
+      ...(revision === undefined ? {} : { claimId: revision.claim_id }),
+      version: content.versionMint.version,
+      contentDigest: content.versionMint.contentDigest,
+      // Final resolved pins/causes are checked again from actual prospective
+      // bytes by the CAS resolver and the ordinary settlement admission guard.
+      sourceBytes: new TextEncoder().encode(prepared.command.input.payloadJson).length,
+      ancestry: content.dependencyPlan.ancestry,
+    };
+  }
+
+  function pendingDependencyMap(
+    claims: ReadonlyMap<string, PendingClaimCreate>,
+    workshopAliases?: ReadonlyMap<string, string>,
+  ) {
+    const dependencies = new Map(
+      [...claims.values()].map((claim) => [claim.tempId, claim.dependency]),
+    );
+    for (const [reference, tempId] of workshopAliases ?? []) {
+      const claim = claims.get(tempId);
+      if (claim !== undefined) dependencies.set(reference, claim.dependency);
+    }
+    return dependencies;
   }
 
   async function prepareEvidenceCreate(
@@ -19228,6 +19424,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           const revisionInput: FellowClaimRevisionExecutionInput = {
             ...common,
             data: publication.data,
+            pendingDependencies: pendingDependencyMap(pendingClaims),
+            expectedDependencyPins: publication.expectedDependencyPins,
+            publishedDependencyIdentities: publication.publishedReferenceIdentities,
             workshopSource: {
               workshop_id: pin.workshopId,
               current_version: pin.version,
@@ -19241,8 +19440,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         } else if (publication.kind === "create") {
           const claimInput: ClaimCreateExecutionInput = {
             ...common,
+            savedClaimReferences: true,
             sessionOpenedPublicCursor: session.opened_public_cursor,
             data: publication.data,
+            pendingDependencies: pendingDependencyMap(pendingClaims),
+            expectedDependencyPins: publication.expectedDependencyPins,
+            publishedDependencyIdentities: publication.publishedReferenceIdentities,
             ownedWorkshop: {
               workshop_id: pin.workshopId,
               current_version: pin.version,
@@ -19350,6 +19553,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             tempId: `workshop:${pin.workshopId}@${pin.version}`,
             eventId: prepared.command.input.eventId,
             content: prepared.claimContent,
+            dependency: preparedClaimDependency(prepared, prepared.claimContent),
             data: prepared.claimData,
           });
         } else if (publication.kind === "revise" && prepared.revisionContent) {
@@ -19357,6 +19561,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             tempId: `workshop:${pin.workshopId}@${pin.version}`,
             eventId: prepared.command.input.eventId,
             content: prepared.revisionContent,
+            dependency: preparedClaimDependency(
+              prepared,
+              prepared.revisionContent,
+              publication.data,
+            ),
             data: publication.data,
             revision: publication.data,
           });
@@ -19685,6 +19894,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         throw replayError;
       }
       await settleFailed();
+      if (error instanceof PendingClaimDependencyError) return dependencyUnavailableProblem();
       if (error instanceof SessionSharedHandoffError) return sharedHandoffProblem(false);
       if (isSessionSharedHandoffChanged(error)) return sharedHandoffProblem(true);
       if (isReplayConflict(error) || isKraterConflict(error)) return conflictResponse();
@@ -19758,6 +19968,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               problemId: session.problem_id,
               fellowId: principal,
               data: prepared.claimData,
+              pendingDependencies: prepared.claimInput?.pendingDependencies,
+              expectedDependencyPins: prepared.claimInput?.expectedDependencyPins,
+              publishedDependencyIdentities: prepared.claimInput?.publishedDependencyIdentities,
             });
             if (content instanceof Response) return content;
           }
@@ -22061,11 +22274,21 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
 
     const byTemp = new Map(resolvedMembers.map((member) => [member.tempId, member]));
+    const selectedWorkshopClaims = new Map(publications.map((pin) => [pin.workshopId, pin]));
+    const workshopDependencyAliases = new Map(
+      publications
+        .filter(
+          (pin) =>
+            workshopPromotions.get(pin.tempId)?.workshopPublication !== undefined ||
+            workshopRevisions.has(pin.tempId),
+        )
+        .map((pin) => [`workshop:${pin.workshopId}@${pin.version}`, pin.tempId]),
+    );
     const causes = new Map<string, string[]>();
     const hypothesisIds = new Map<string, string>();
     const deadEndIds = new Map<string, string>();
     const stableEventIds = new Map<string, string>();
-    for (const member of members) {
+    for (const member of resolvedMembers) {
       // A held or failed attempt must keep the same resolved candidate bytes:
       // operator decisions bind those bytes. The durable opaque reservation
       // gives temporary objects a stable identity without exposing the key.
@@ -22085,6 +22308,53 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const parents = new Set(member.caused_by ?? member.causedBy ?? []);
       // Typed reference fields imply a causal edge, even when the client
       // omitted causedBy. Scientific prose is never rewritten as an ID.
+      if (
+        (member.action === "claim" || member.action === "promote" || member.action === "revise") &&
+        Array.isArray(member.data.depends_on)
+      ) {
+        for (const dependency of member.data.depends_on) {
+          if (typeof dependency !== "string") continue;
+          let dependencyTempId: string;
+          if (dependency.startsWith("tmp:")) dependencyTempId = dependency;
+          else if (
+            dependency.startsWith("workshop:") &&
+            (workshopPromotions.get(member.tempId)?.workshopPublication !== undefined ||
+              workshopRevisions.has(member.tempId))
+          ) {
+            const reference = parseWorkshopPublicationReference(dependency);
+            if (reference === null)
+              return workshopPublicationProblem(
+                "invalid",
+                String(member.data.workshop_id ?? "W-draft"),
+              );
+            const selected = selectedWorkshopClaims.get(reference.workshopId);
+            // Unselected sources may have a prior exact archive receipt. A
+            // selected source must match this invocation's immutable pin.
+            if (selected === undefined) continue;
+            if (reference.version !== selected.version)
+              return workshopPublicationProblem("changed", reference.workshopId, selected.version);
+            if (!workshopDependencyAliases.has(dependency))
+              return workshopPublicationProblem("invalid", reference.workshopId, selected.version);
+            dependencyTempId = selected.tempId;
+          } else continue;
+          const target = byTemp.get(dependencyTempId);
+          if (
+            target === undefined ||
+            (target.action !== "claim" && target.action !== "promote" && target.action !== "revise")
+          )
+            return validatedProblem({
+              status: 422,
+              code: "BATCH_DANGLING_CAUSAL_REF",
+              title: "A claim dependency must target a claim publication",
+              detail: `Member ${member.tempId} has no matching claim creation or revision for its temporary dependency.`,
+              fixHint:
+                "Use a claim, promote or revise member's tempId in depends_on, or an existing published claim ID.",
+              rule: "P10",
+              extensions: { schema: BATCH_SCHEMA_URI, example: { depends_on: ["tmp:lemma"] } },
+            });
+          parents.add(dependencyTempId);
+        }
+      }
       if (member.action === "evidence") {
         for (const field of ["bears_on_id", "selected_hypothesis_id"] as const) {
           const value = member.data[field];
@@ -22224,7 +22494,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             title: "Invalid claim batch member",
             detail: `Member ${tempId} does not match the ordinary claim contract.`,
             fixHint:
-              "Supply kind, statement, a falsifier for conjecture-class claims, and only published depends_on references.",
+              "Supply kind, statement, a falsifier for conjecture-class claims, and published claim IDs or claim-member tempIds in depends_on.",
             rule: "A5",
             extensions: {
               schema: SESSIONS_SCHEMA_URI,
@@ -22245,6 +22515,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           session,
           stableEventId,
           data: parsed.data,
+          pendingDependencies: pendingDependencyMap(
+            pendingClaims,
+            workshop?.workshopPublication === undefined ? undefined : workshopDependencyAliases,
+          ),
           ownedWorkshop: workshop?.ownedWorkshop,
           workshopPublication: workshop?.workshopPublication,
           sessionOpenedPublicCursor:
@@ -22275,6 +22549,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             tempId,
             eventId: prepared.command.input.eventId,
             content: prepared.claimContent,
+            dependency: preparedClaimDependency(prepared, prepared.claimContent),
             data: prepared.claimData,
           });
         }
@@ -22307,7 +22582,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             title: "Invalid revision batch member",
             detail: `Member ${tempId} does not match the ordinary direct revision contract.`,
             fixHint:
-              "Supply an existing claim_id, its current base_version, kind, replacement statement, falsifier and published dependencies.",
+              "Supply an existing claim_id, its current base_version, kind, replacement statement, falsifier and published claim IDs or claim-member tempIds in depends_on.",
             rule: "P9",
             extensions: {
               schema: SESSIONS_SCHEMA_URI,
@@ -22348,6 +22623,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           session,
           stableEventId,
           data: parsed.data,
+          pendingDependencies: pendingDependencyMap(
+            pendingClaims,
+            workshopRevisions.has(tempId) ? workshopDependencyAliases : undefined,
+          ),
           statementContext: publicationStatementContext(
             c,
             parsed.data,
@@ -22388,6 +22667,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             tempId,
             eventId: prepared.command.input.eventId,
             content: prepared.revisionContent,
+            dependency: preparedClaimDependency(prepared, prepared.revisionContent, parsed.data),
             data: parsed.data,
             revision: parsed.data,
           });
@@ -22820,6 +23100,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         const completed = await replay();
         if (completed) return completed;
         await settleFailed();
+        if (error instanceof PendingClaimDependencyError) return dependencyUnavailableProblem();
         for (const { prepared } of preparedMembers) {
           if (prepared.statementContext === undefined) continue;
           const contextRefusal = await clientStatementContextConflict(
@@ -22876,6 +23157,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               problemId,
               fellowId: principal,
               data: prepared.claimData,
+              pendingDependencies: prepared.claimInput?.pendingDependencies,
+              expectedDependencyPins: prepared.claimInput?.expectedDependencyPins,
+              publishedDependencyIdentities: prepared.claimInput?.publishedDependencyIdentities,
             });
             if (currentContent instanceof Response) return currentContent;
           }

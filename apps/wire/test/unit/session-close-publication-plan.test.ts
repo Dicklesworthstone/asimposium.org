@@ -147,3 +147,81 @@ test("evidence drafts cannot become each other's scientific target", () => {
   const dependent = { ...evidence(reference(observation)), pin: pin("dependent") };
   refused([dependent, observation], "INVALID_PUBLICATION");
 });
+
+test("close orders an entire claim DAG before its evidence and preserves selected receipt order", () => {
+  const lemma = claim();
+  const theorem = {
+    ...claim(),
+    pin: pin("theorem"),
+    data: {
+      ...claim().data,
+      statement: "Every odd square is one modulo eight.",
+      depends_on: [reference(lemma)],
+    },
+  };
+  const consequence = {
+    ...claim(),
+    pin: pin("consequence"),
+    data: {
+      ...claim().data,
+      statement: "Two odd squares sum to two modulo eight.",
+      depends_on: [reference(theorem), reference(lemma)],
+    },
+  };
+  const observation = evidence(reference(consequence));
+  const publications = [observation, consequence, theorem, lemma];
+  const before = JSON.stringify(publications);
+  const plan = planSessionClosePublications(publications);
+  expect(plan.map((member) => member.selectionIndex)).toEqual([3, 2, 1, 0]);
+  expect(plan[2]?.causedByWorkshopIds).toEqual([theorem.pin.workshopId, lemma.pin.workshopId]);
+  expect(JSON.stringify(publications)).toBe(before);
+});
+
+test("revisions can be both claim dependency parents and dependents", () => {
+  const parent = revision();
+  const child = {
+    ...revision(),
+    pin: pin("childRevision"),
+    data: {
+      ...revision().data,
+      claim_id: "C-8",
+      base_version: 2,
+      depends_on: [reference(parent)],
+    },
+  };
+  const plan = planSessionClosePublications([child, parent]);
+  expect(plan.map((member) => member.selectionIndex)).toEqual([1, 0]);
+  expect(plan[1]?.causedByWorkshopIds).toEqual([parent.pin.workshopId]);
+});
+
+test("claim dependencies refuse missing, changed and non-claim workshop references", () => {
+  const parent = claim();
+  const route = hypothesis();
+  const child = (dependency: string) => ({
+    ...claim(),
+    pin: pin("child"),
+    data: {
+      ...claim().data,
+      depends_on: [dependency],
+    },
+  });
+  refused([child(reference(parent))], "INVALID_PUBLICATION");
+  refused([child(reference(parent, 2)), parent], "CHANGED");
+  refused([child(reference(route)), route], "INVALID_PUBLICATION");
+});
+
+test("claim dependency self-references and multi-claim cycles refuse before preparation", () => {
+  const first = claim();
+  const second = { ...claim(), pin: pin("second") };
+  refused(
+    [{ ...first, data: { ...first.data, depends_on: [reference(first)] } }],
+    "INVALID_PUBLICATION",
+  );
+  refused(
+    [
+      { ...first, data: { ...first.data, depends_on: [reference(second)] } },
+      { ...second, data: { ...second.data, depends_on: [reference(first)] } },
+    ],
+    "INVALID_PUBLICATION",
+  );
+});

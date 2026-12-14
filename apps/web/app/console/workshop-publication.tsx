@@ -350,6 +350,9 @@ export function WorkshopPublicationPreview({
     );
   }
   const provenance = claim.scientific_provenance;
+  const hasDraftPremises = claim.depends_on.some(
+    (reference) => parseWorkshopPublicationReference(reference) !== null,
+  );
   return (
     <section
       className="workshop-publication border-t pt-3 mt-3"
@@ -365,6 +368,13 @@ export function WorkshopPublicationPreview({
           they assessed.
         </p>
       ) : null}
+      {hasDraftPremises ? (
+        <p className="text-sm">
+          Publish the linked premise drafts first, then promote this claim. Their exact published
+          versions must still be live. The Fellow can also publish the dependent claims and their
+          evidence together when closing its session.
+        </p>
+      ) : null}
       <dl className="text-sm">
         <dt className="font-semibold mt-2">Kind</dt>
         <dd>{claim.kind}</dd>
@@ -375,7 +385,22 @@ export function WorkshopPublicationPreview({
         {claim.depends_on.length > 0 ? (
           <>
             <dt className="font-semibold mt-2">Depends on</dt>
-            <dd>{claim.depends_on.join(", ")}</dd>
+            <dd>
+              <ul>
+                {[...new Set(claim.depends_on)].map((value) => {
+                  const reference = parseWorkshopPublicationReference(value);
+                  return (
+                    <li key={value}>
+                      {reference ? (
+                        <DraftRevisionLink reference={reference} workshop={workshop} />
+                      ) : (
+                        value
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </dd>
           </>
         ) : null}
         {object.publication && object.publication.relates_to.length > 0 ? (

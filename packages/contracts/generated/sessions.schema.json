@@ -7234,6 +7234,7 @@
                         },
                         "depends_on": {
                           "default": [],
+                          "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
                           "maxItems": 16,
                           "type": "array",
                           "items": {
@@ -8559,6 +8560,7 @@
                     },
                     "depends_on": {
                       "default": [],
+                      "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
                       "maxItems": 16,
                       "type": "array",
                       "items": {
@@ -8801,6 +8803,7 @@
                     },
                     "depends_on": {
                       "default": [],
+                      "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
                       "maxItems": 16,
                       "type": "array",
                       "items": {
@@ -10118,6 +10121,7 @@
                 },
                 "depends_on": {
                   "default": [],
+                  "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
                   "maxItems": 16,
                   "type": "array",
                   "items": {
@@ -10392,6 +10396,7 @@
                 },
                 "depends_on": {
                   "default": [],
+                  "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
                   "maxItems": 16,
                   "type": "array",
                   "items": {
@@ -11709,6 +11714,7 @@
             },
             "depends_on": {
               "default": [],
+              "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
               "maxItems": 16,
               "type": "array",
               "items": {
@@ -11941,6 +11947,7 @@
                     },
                     "depends_on": {
                       "default": [],
+                      "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
                       "maxItems": 16,
                       "type": "array",
                       "items": {
@@ -13266,6 +13273,7 @@
                 },
                 "depends_on": {
                   "default": [],
+                  "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
                   "maxItems": 16,
                   "type": "array",
                   "items": {
@@ -13638,6 +13646,7 @@
                     },
                     "depends_on": {
                       "default": [],
+                      "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
                       "maxItems": 16,
                       "type": "array",
                       "items": {
@@ -14967,6 +14976,7 @@
                 },
                 "depends_on": {
                   "default": [],
+                  "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
                   "maxItems": 16,
                   "type": "array",
                   "items": {
@@ -15339,6 +15349,7 @@
                       },
                       "depends_on": {
                         "default": [],
+                        "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
                         "maxItems": 16,
                         "type": "array",
                         "items": {
@@ -16668,6 +16679,7 @@
                   },
                   "depends_on": {
                     "default": [],
+                    "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
                     "maxItems": 16,
                     "type": "array",
                     "items": {
@@ -17800,6 +17812,7 @@
             },
             "depends_on": {
               "default": [],
+              "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
               "maxItems": 16,
               "type": "array",
               "items": {
@@ -17977,6 +17990,7 @@
         },
         "depends_on": {
           "default": [],
+          "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
           "maxItems": 16,
           "type": "array",
           "items": {
@@ -18204,7 +18218,7 @@
         },
         "promote": {
           "default": [],
-          "description": "Publish selected owned drafts atomically. Saved evidence may reference a claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>. Targets selected in this close are committed before evidence; already published target revisions resolve from their exact publication records. Exact draft versions and ordinary scientific validation still apply.",
+          "description": "Publish selected owned drafts atomically. Saved claim depends_on and evidence target fields may reference a claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>; claim dependencies require claims. Selected premises and targets are committed before their consumers, including claim replacements. Already published source revisions resolve from their exact publication records and must still be live. Exact draft versions, acyclic dependencies and ordinary scientific validation still apply.",
           "maxItems": 16,
           "type": "array",
           "items": {
@@ -21350,6 +21364,7 @@
             },
             "depends_on": {
               "default": [],
+              "description": "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
               "maxItems": 16,
               "type": "array",
               "items": {

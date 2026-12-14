@@ -1,4 +1,5 @@
 import {
+  type ClaimDependencyPin,
   ClaimPublicationDraftSchema,
   ClaimRevisionSchema,
   type EvidenceRequest,
@@ -13,6 +14,7 @@ import { canonicalJson } from "../krater/krater.ts";
 import { eventContentHiddenSql } from "../krater/public-content.ts";
 import {
   checkedScientificPayload,
+  readScientificClaim,
   type ScientificContentIdentity,
   ScientificInputError,
 } from "../ledger/scientific-checks.ts";
@@ -249,5 +251,84 @@ export async function resolvePublishedWorkshopEvidenceReferences(
   return {
     data: EvidenceRequestSchema.parse(data),
     identities: [...resolved.values()].map((value) => value.identity),
+  };
+}
+
+/** Recover only typed dependency fields of an owned saved claim. Callers must
+ * compare these exact pins with ordinary current-head admission before paid
+ * screening; a newer published parent never replaces the saved source pin.
+ * Pending selected drafts stay with the causal planner. */
+export async function resolvePublishedWorkshopClaimReferences<
+  T extends { readonly depends_on?: readonly string[] },
+>(
+  db: D1Database,
+  input: {
+    readonly problemId: string;
+    readonly fellowId: string;
+    readonly data: T;
+    readonly pendingWorkshopIds?: ReadonlySet<string>;
+  },
+): Promise<{
+  readonly data: T;
+  readonly dependencyPins: readonly ClaimDependencyPin[];
+  readonly references: readonly ScientificContentIdentity[];
+}> {
+  const dependencies = input.data.depends_on ?? [];
+  if (dependencies.length > 16) unavailable();
+  const resolved = new Map<
+    string,
+    { readonly pin: ClaimDependencyPin; readonly identity: ScientificContentIdentity }
+  >();
+  const dependsOn: string[] = [];
+  for (const value of dependencies) {
+    if (!value.startsWith(WORKSHOP_PUBLICATION_REFERENCE_PREFIX)) {
+      dependsOn.push(value);
+      continue;
+    }
+    const reference = parseWorkshopPublicationReference(value);
+    if (reference === null) unavailable();
+    if (input.pendingWorkshopIds?.has(reference.workshopId)) {
+      dependsOn.push(value);
+      continue;
+    }
+    let publication = resolved.get(value);
+    if (publication === undefined) {
+      const receipt = await readPublishedSource(db, input.problemId, input.fellowId, reference);
+      if (receipt.kind !== "claim") unavailable();
+      try {
+        const claim = await readScientificClaim(db, input.problemId, receipt.id, receipt.version);
+        if (
+          claim.eventId !== receipt.identity.eventId ||
+          claim.payloadDigest !== receipt.identity.payloadDigest
+        )
+          unavailable();
+        publication = {
+          pin: {
+            claim_id: claim.claimId,
+            version: claim.version,
+            content_digest: claim.contentDigest,
+            event_id: claim.eventId,
+            payload_digest: claim.payloadDigest,
+          },
+          identity: receipt.identity,
+        };
+        resolved.set(value, publication);
+      } catch (error) {
+        if (error instanceof ScientificInputError) unavailable();
+        throw error;
+      }
+    }
+    dependsOn.push(publication.pin.claim_id);
+  }
+  // Distinct authored references cannot silently collapse to one claim: this
+  // would discard which exact version the Fellow selected as its premise.
+  if (new Set(dependsOn).size !== new Set(dependencies).size) unavailable();
+  return {
+    data: {
+      ...input.data,
+      ...(input.data.depends_on === undefined ? {} : { depends_on: dependsOn }),
+    },
+    dependencyPins: [...resolved.values()].map((value) => value.pin),
+    references: [...resolved.values()].map((value) => value.identity),
   };
 }

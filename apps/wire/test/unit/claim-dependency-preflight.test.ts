@@ -7,11 +7,13 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import {
   ClaimDependencyAdmissionError,
   ClaimDependencyCycleError,
+  readLiveClaimDependencyClosure,
   requireLiveClaimDependencyClosure,
 } from "../../src/ledger/claim-dependency-preflight";
 import {
   readScientificClaim,
   resolveClaimDependencies,
+  resolveClaimDependencyAdmission,
   ScientificInputError,
 } from "../../src/ledger/scientific-checks";
 
@@ -156,7 +158,14 @@ const refused = (result: Promise<void>) => assert.rejects(result, ClaimDependenc
 test("empty dependencies require no database work", async () => {
   const f = fixture();
   await f.check([]);
+  assert.deepEqual(await readLiveClaimDependencyClosure(f.d1, "P-TEST", []), []);
+  assert.deepEqual(await resolveClaimDependencyAdmission(f.d1, "P-TEST", []), {
+    pins: [],
+    ancestry: [],
+  });
+  assert.deepEqual(await resolveClaimDependencies(f.d1, "P-TEST", []), []);
   assert.equal(f.reads(), 0);
+  assert.deepEqual(f.batches, []);
 });
 
 test("live roots with shared ancestry are checked in one captured-cut batch", async () => {
@@ -164,6 +173,73 @@ test("live roots with shared ancestry are checked in one captured-cut batch", as
     { root, middle } = f.chain();
   await f.check([root, middle]);
   assert.deepEqual(f.batches, [2]);
+});
+
+test("verified ancestry summaries retain exact identities and UTF-8 source bytes", async () => {
+  const f = fixture();
+  f.claim(1);
+  const leaf = f.claim(1, [], { version: 2, padding: "é🙂" });
+  const root = f.claim(2, [leaf]);
+  const ancestry = await readLiveClaimDependencyClosure(f.d1, "P-TEST", [root]);
+  const expected = f.db
+    .prepare(`SELECT e.id AS eventId, e.object_id AS claimId, e.object_version AS version,
+      e.payload_sha256 AS payloadDigest, length(CAST(c.payload_json AS BLOB)) AS sourceBytes
+      FROM events e JOIN event_content c ON c.event_id=e.id
+      WHERE e.id IN (?, ?) ORDER BY e.id`)
+    .all(leaf.event_id, root.event_id);
+  assert.deepEqual(
+    [...ancestry].sort((a, b) => a.eventId.localeCompare(b.eventId)),
+    expected,
+  );
+  const characters = f.db
+    .prepare("SELECT length(payload_json) AS n FROM event_content WHERE event_id=?")
+    .get(leaf.event_id) as { n: number };
+  const leafNode = ancestry.find((node) => node.eventId === leaf.event_id);
+  assert.ok(leafNode);
+  assert.ok(leafNode.sourceBytes > characters.n);
+  assert.deepEqual(f.batches, [1]);
+});
+
+test("shared direct roots and diamond ancestors appear once in the reusable summary", async () => {
+  const f = fixture();
+  const leaf = f.claim(1, [], { padding: "é".repeat(1000) });
+  const left = f.claim(2, [leaf]);
+  const right = f.claim(3, [leaf]);
+  const root = f.claim(4, [left, right]);
+  const ancestry = await readLiveClaimDependencyClosure(f.d1, "P-TEST", [root, right]);
+  assert.deepEqual(
+    ancestry.map((node) => node.eventId).sort(),
+    [leaf.event_id, left.event_id, right.event_id, root.event_id].sort(),
+  );
+  const total = f.db
+    .prepare("SELECT sum(length(CAST(payload_json AS BLOB))) AS n FROM event_content")
+    .get() as { n: number };
+  assert.equal(
+    ancestry.reduce((sum, node) => sum + node.sourceBytes, 0),
+    total.n,
+  );
+  assert.deepEqual(f.batches, [2]);
+});
+
+test("dependency admission returns direct pins plus verified ancestry and preserves refusals", async () => {
+  const f = fixture();
+  const { root, middle, leaf } = f.chain();
+  const admission = await resolveClaimDependencyAdmission(f.d1, "P-TEST", ["C-3", "C-2"]);
+  assert.deepEqual(admission.pins, [root, middle]);
+  assert.deepEqual(
+    admission.ancestry.map((node) => node.eventId).sort(),
+    [root.event_id, middle.event_id, leaf.event_id].sort(),
+  );
+  assert.deepEqual(f.batches, [2]);
+  await assert.rejects(
+    resolveClaimDependencyAdmission(f.d1, "P-TEST", ["C-3"], "C-1"),
+    ClaimDependencyCycleError,
+  );
+  f.withdraw("C-1");
+  await assert.rejects(
+    resolveClaimDependencyAdmission(f.d1, "P-TEST", ["C-3"]),
+    ScientificInputError,
+  );
 });
 
 test("revision cycle preflight follows the exact current premise publication", async () => {

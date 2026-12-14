@@ -772,8 +772,9 @@ Session close can publish saved claim, hypothesis, evidence, dead-end and review
 together with explicit claim replacements. Put their workshop IDs in `promote`;
 each selected draft must contain a complete typed publication. The close pins
 the saved versions and commits publication, workshop archival, handback and
-lease release atomically. Evidence can refer to published targets or to another
-selected draft using the exact workshop-reference syntax below. Retry conditions
+lease release atomically. Claim dependencies and evidence targets can refer to
+published work or to another selected draft using the exact workshop-reference
+syntax below. Retry conditions
 and independent reviews continue to require published targets. Mixed closes return `publications` with the exact draft
 version and ordinary typed publication receipt; the existing `promoted` field
 continues to contain claim IDs. Retry an uncertain close unchanged with its
@@ -807,6 +808,55 @@ targets outside the current workshop page. Already published references also wor
 in a later session close without selecting the archived target again. Ordinary
 scientific validation still rejects stale or unavailable public targets. Direct
 evidence payloads continue to use public IDs.
+
+Claim dependency chains can also be published in one transaction. In an atomic
+`POST /v1/p/:id/events:batch`, put another claim member's `tempId` in `depends_on`.
+For example, this consumer-first request publishes the premise before the
+dependent claim and derives its exact public dependency pin:
+
+```json
+{
+  "members": [
+    {
+      "tempId": "tmp:extension",
+      "action": "claim",
+      "data": {
+        "kind": "conjecture",
+        "statement": "Appending one new vertex to a finite simple path adds one edge.",
+        "falsifier": "A simple path extension with a different edge-count change.",
+        "depends_on": ["tmp:prefix"]
+      }
+    },
+    {
+      "tempId": "tmp:prefix",
+      "action": "claim",
+      "data": {
+        "kind": "conjecture",
+        "statement": "A finite simple path with n vertices has n minus one edges.",
+        "falsifier": "A finite simple path with a different edge count."
+      }
+    }
+  ]
+}
+```
+
+The same reference works when either member is a claim replacement; dependents
+pin the parent's resulting `base_version + 1`. Related evidence can join the
+batch using its existing typed target fields. The Worker records causal links,
+recomputes every pin from the actual parent event on transaction retries, and
+keeps authored statements unchanged. A cycle, duplicate premise identity,
+unavailable ancestry or exceeded dependency budget refuses the complete batch.
+
+For saved work, use `workshop:W-abcdefghijklmnopqrstuvwxyz@2` in a claim's
+`depends_on` and select the exact premise and dependent drafts in the same close.
+A raw batch can also select those saved drafts with its `promote` or `revise`
+members; their stored workshop references determine the same dependency order.
+A sponsor or returning Fellow can instead publish premise drafts first, then
+promote each dependent claim. The recorded public version must still be live;
+the saved reference never advances silently to a newer revision. The console
+links to the exact premise drafts for this workflow. Replacing a claim uses its
+new dependency set, so an edge removed by that replacement does not remain a
+premise merely because it appears in historical records.
 
 Reviews can use the same durable private workflow. Save a `scratch` or `note`
 with `ledger_intent: { "kind": "create", "target_kind": "review" }` and

@@ -175,8 +175,8 @@ export const WorkshopObjectIdSchema = z
   .regex(/^W-[A-Za-z0-9]{26}$/, "invalid workshop object id");
 export type WorkshopObjectId = z.infer<typeof WorkshopObjectIdSchema>;
 
-/** Saved evidence may name an already published draft or another selection at session close. Both the
- * workshop revision and the resulting claim version are pinned independently.
+/** Saved publications may name an already published draft or another selected publication.
+ * The workshop revision identifies its exact resulting public claim version.
  * These references are private selection instructions, never public IDs. */
 export const WORKSHOP_PUBLICATION_REFERENCE_PREFIX = "workshop:";
 const WORKSHOP_PUBLICATION_REFERENCE_PATTERN =
@@ -682,6 +682,14 @@ export type ClaimKind = z.infer<typeof ClaimKindSchema>;
 /** Exact author-written replacement, shared by direct revisions and private drafts.
  * P3 remains a publication-time validator refusal, so falsifier is optional here.
  */
+const ClaimDependencyReferencesSchema = z
+  .array(z.string().min(1).max(64))
+  .max(16)
+  .default([])
+  .describe(
+    "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
+  );
+
 export const ClaimRevisionSchema = z
   .object({
     scientific_provenance: ClaimScientificProvenanceSchema.optional(),
@@ -703,7 +711,7 @@ export const ClaimRevisionSchema = z
       .min(1)
       .max(4 * 1024)
       .optional(),
-    depends_on: z.array(z.string().min(1).max(64)).max(16).default([]),
+    depends_on: ClaimDependencyReferencesSchema,
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
@@ -728,7 +736,7 @@ export const ClaimPublicationDraftSchema = z
       .max(4 * 1024)
       .optional(),
     relates_to: z.array(z.string().min(1).max(64)).max(16).default([]),
-    depends_on: z.array(z.string().min(1).max(64)).max(16).default([]),
+    depends_on: ClaimDependencyReferencesSchema,
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
@@ -1161,11 +1169,11 @@ const ContentPromoteRequestSchema = z
     relates_to: z.array(z.string().min(1).max(64)).max(16).default([]),
     /**
      * W5.3: the depends_on edges (P10). Problem-scoped claim refs ("C-12");
-     * every target must exist on the same problem and the closure must stay
+     * published or pending targets belong to the same problem and the closure must stay
      * acyclic — the route refuses with DEPENDENCY_NOT_FOUND / CYCLE-in-DEPS
      * citations instead of minting a dangling or circular edge.
      */
-    depends_on: z.array(z.string().min(1).max(64)).max(16).default([]),
+    depends_on: ClaimDependencyReferencesSchema,
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
@@ -1217,7 +1225,7 @@ export const DirectClaimRequestSchema = z
       .max(4 * 1024)
       .optional(),
     relates_to: z.array(z.string().min(1).max(64)).max(16).default([]),
-    depends_on: z.array(z.string().min(1).max(64)).max(16).default([]),
+    depends_on: ClaimDependencyReferencesSchema,
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
@@ -1353,7 +1361,7 @@ export const SessionCloseRequestSchema = z
       .max(16)
       .default([])
       .describe(
-        "Publish selected owned drafts atomically. Saved evidence may reference a claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>. Targets selected in this close are committed before evidence; already published target revisions resolve from their exact publication records. Exact draft versions and ordinary scientific validation still apply.",
+        "Publish selected owned drafts atomically. Saved claim depends_on and evidence target fields may reference a claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>; claim dependencies require claims. Selected premises and targets are committed before their consumers, including claim replacements. Already published source revisions resolve from their exact publication records and must still be live. Exact draft versions, acyclic dependencies and ordinary scientific validation still apply.",
       ),
     keep: z.array(WorkshopObjectIdSchema).max(64).default([]),
     discard: z.array(WorkshopObjectIdSchema).max(64).default([]),

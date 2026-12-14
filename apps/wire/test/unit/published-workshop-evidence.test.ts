@@ -7,10 +7,12 @@ import {
   HypothesisRequestSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
+import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { canonicalJson, sha256Hex } from "../../src/krater/krater.ts";
 import { scientificContentGuards } from "../../src/ledger/scientific-checks.ts";
 import {
   PublishedWorkshopReferenceError,
+  resolvePublishedWorkshopClaimReferences,
   resolvePublishedWorkshopEvidenceReferences,
 } from "../../src/sessions/published-workshop-evidence.ts";
 
@@ -33,6 +35,7 @@ async function fixture(kind: "claim" | "revision" | "hypothesis" = "claim", spon
     CREATE TABLE problems(id TEXT PRIMARY KEY,status TEXT,public_seq INTEGER);
     CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,visibility TEXT,version INTEGER);
     CREATE TABLE scientific_withdrawals(source_event_id TEXT);
+    CREATE TABLE claim_versions(claim_id TEXT,problem_id TEXT,version INTEGER,content_digest TEXT,statement TEXT);
     INSERT INTO sessions VALUES('S-origin','P-1','fellow-author'),('S-source','P-1','fellow-author'),('S-publisher','P-1','fellow-author');
     INSERT INTO problems VALUES('P-1','open',10);`);
   const sourceVersion = kind === "revision" ? 5 : 1;
@@ -135,6 +138,14 @@ async function fixture(kind: "claim" | "revision" | "hypothesis" = "claim", spon
       digest,
     );
   sql.query("INSERT INTO event_content VALUES(?,?,?,NULL)").run("E-published", digest, payloadJson);
+  const contentDigest = await claimContentDigest(
+    { kind: claim.kind, statement: claim.statement, falsifier: claim.falsifier ?? null },
+    sha256Hex,
+  );
+  if (kind !== "hypothesis")
+    sql
+      .query("INSERT INTO claim_versions VALUES(?,?,?,?,?)")
+      .run("C-7", problemId, kind === "revision" ? 4 : 1, contentDigest, claim.statement);
   let reads = 0;
   const db = {
     prepare(text: string) {
@@ -171,12 +182,23 @@ async function fixture(kind: "claim" | "revision" | "hypothesis" = "claim", spon
     data,
     sourceVersion,
     payloadJson,
+    contentDigest,
     reads: () => reads,
     resolve: (evidence = data, pendingWorkshopIds?: ReadonlySet<string>) =>
       resolvePublishedWorkshopEvidenceReferences(db, {
         problemId,
         fellowId,
         data: evidence,
+        pendingWorkshopIds,
+      }),
+    resolveClaim: (
+      dependsOn: string[] = [data.bears_on_id],
+      pendingWorkshopIds?: ReadonlySet<string>,
+    ) =>
+      resolvePublishedWorkshopClaimReferences(db, {
+        problemId,
+        fellowId,
+        data: { ...claim, depends_on: dependsOn },
         pendingWorkshopIds,
       }),
   };
@@ -325,6 +347,129 @@ test("storage failure remains distinguishable from an unavailable reference", as
     await expect(
       resolvePublishedWorkshopEvidenceReferences(failed, { problemId, fellowId, data: f.data }),
     ).rejects.toThrow("storage unavailable");
+  } finally {
+    f.sql.close();
+  }
+});
+
+for (const kind of ["claim", "revision"] as const) {
+  test(`saved claim dependencies retain the exact archived ${kind} publication`, async () => {
+    const f = await fixture(kind, true);
+    try {
+      const saved = ClaimPublicationDraftSchema.parse({
+        kind: "definition",
+        statement: `The authored premise label is ${f.data.bears_on_id}.`,
+        depends_on: [f.data.bears_on_id, "C-9"],
+      });
+      const original = JSON.stringify(saved);
+      const result = await resolvePublishedWorkshopClaimReferences(f.db, {
+        problemId,
+        fellowId,
+        data: saved,
+      });
+      expect(result.data.depends_on).toEqual(["C-7", "C-9"]);
+      expect(result.data.statement).toBe(saved.statement);
+      expect(JSON.stringify(saved)).toBe(original);
+      expect(result.dependencyPins).toEqual([
+        {
+          claim_id: "C-7",
+          version: kind === "revision" ? 4 : 1,
+          content_digest: f.contentDigest,
+          event_id: "E-published",
+          payload_digest: await sha256Hex(f.payloadJson),
+        },
+      ]);
+      expect(result.references).toEqual([
+        {
+          eventId: "E-published",
+          payloadDigest: await sha256Hex(f.payloadJson),
+          payloadJson: f.payloadJson,
+          problemId,
+        },
+      ]);
+    } finally {
+      f.sql.close();
+    }
+  });
+}
+
+test("archived dependency pins never adopt a newer public claim version", async () => {
+  const f = await fixture();
+  try {
+    f.sql
+      .query("INSERT INTO claim_versions VALUES(?,?,?,?,?)")
+      .run("C-7", problemId, 2, `sha256:${"b".repeat(64)}`, "A later statement.");
+    const result = await f.resolveClaim();
+    // Ordinary current-head admission must compare this exact pin and refuse
+    // the stale source instead of silently selecting the new head.
+    expect(result.dependencyPins[0]?.version).toBe(1);
+    expect(result.dependencyPins[0]?.event_id).toBe("E-published");
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("saved claim aliases cannot discard an exact selected premise version", async () => {
+  const f = await fixture();
+  try {
+    await expect(f.resolveClaim(["C-7", f.data.bears_on_id])).rejects.toThrow(
+      PublishedWorkshopReferenceError,
+    );
+    const duplicate = await f.resolveClaim([f.data.bears_on_id, f.data.bears_on_id]);
+    expect(duplicate.dependencyPins).toHaveLength(1);
+    expect(duplicate.data.depends_on).toEqual(["C-7", "C-7"]);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("saved claim dependencies require a verified claim rather than a hypothesis receipt", async () => {
+  const f = await fixture("hypothesis");
+  try {
+    await expect(f.resolveClaim()).rejects.toThrow(PublishedWorkshopReferenceError);
+  } finally {
+    f.sql.close();
+  }
+});
+
+for (const mutation of [
+  "UPDATE claim_versions SET statement='Another statement'",
+  "UPDATE claim_versions SET content_digest='sha256:unavailable'",
+  "UPDATE claim_versions SET version=2",
+]) {
+  test(`saved claim dependency refuses an inconsistent scientific projection: ${mutation}`, async () => {
+    const f = await fixture();
+    try {
+      f.sql.exec(mutation);
+      await expect(f.resolveClaim()).rejects.toThrow(PublishedWorkshopReferenceError);
+    } finally {
+      f.sql.close();
+    }
+  });
+}
+
+test("selected saved claim parents keep their private revision pins without archive reads", async () => {
+  const f = await fixture();
+  try {
+    const result = await f.resolveClaim([f.data.bears_on_id, "C-9"], new Set([workshopId]));
+    expect(result.data.depends_on).toEqual([f.data.bears_on_id, "C-9"]);
+    expect(result.dependencyPins).toEqual([]);
+    expect(result.references).toEqual([]);
+    expect(f.reads()).toBe(0);
+    expect((await f.resolveClaim(["C-9"])).data.depends_on).toEqual(["C-9"]);
+    expect(f.reads()).toBe(0);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("saved claim reference resolution keeps the direct premise bound before reads", async () => {
+  const f = await fixture();
+  try {
+    await expect(f.resolveClaim(Array(17).fill(f.data.bears_on_id))).rejects.toThrow(
+      PublishedWorkshopReferenceError,
+    );
+    expect(f.reads()).toBe(0);
   } finally {
     f.sql.close();
   }

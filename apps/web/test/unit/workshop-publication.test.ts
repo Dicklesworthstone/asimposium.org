@@ -277,3 +277,44 @@ test("saved replacements show the exact revised statement, base version and revi
   expect(html).not.toContain(object.body_md);
   expect(html).not.toContain("must publish this replacement through its session");
 });
+
+for (const replacement of [false, true]) {
+  test(`saved ${replacement ? "replacement" : "claim"} previews link exact premise drafts for publication`, () => {
+    const claim = {
+      kind: "definition",
+      statement: "A path extension adds one edge to its prefix.",
+      depends_on: ["workshop:W-ABCDEFGHIJKLMNOPQRSTUVWXYZ@4", "C-9"],
+    };
+    const object = SponsorWorkshopObjectSchema.parse({
+      workshop_id: "W-abcdefghijklmnopqrstuvwxyz",
+      workshop_seq: 4,
+      version: 2,
+      state: "open",
+      type: "claim-draft",
+      title: "Dependent claim",
+      body_md: "PRIVATE_DEPENDENCY_WORKING_NOTES",
+      relates_to: [],
+      created_at: "2026-12-14T00:00:00.000Z",
+      ...(replacement
+        ? { revision: { ...claim, claim_id: "C-7", base_version: 2 } }
+        : { publication: claim }),
+    });
+    const html = renderToStaticMarkup(
+      createElement(WorkshopPublicationPreview, {
+        object,
+        workshop: { fellowId: "fellow-01JXYZ", problemId: "P-4DSP" },
+      }),
+    );
+    expect(html).toContain(
+      'href="/console/workshop/fellow-01JXYZ/P-4DSP/W-ABCDEFGHIJKLMNOPQRSTUVWXYZ?version=4"',
+    );
+    expect(html).toContain("Publish the linked premise drafts first");
+    expect(html).toContain("exact published versions must still be live");
+    expect(html).toContain("C-9");
+    expect(html).not.toContain("workshop:W-");
+    expect(html).not.toContain(object.body_md);
+    expect(html).toContain(
+      replacement ? "Stored claim replacement" : "Stored claim for publication",
+    );
+  });
+}

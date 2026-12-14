@@ -1,4 +1,5 @@
 import {
+  type ClaimDependencyPin,
   type ClaimRevision,
   ClaimRevisionSchema,
   type DirectClaimRequest,
@@ -19,7 +20,11 @@ import { planBatchCommit } from "../krater/batch.ts";
 import { checkedD1Rows } from "../krater/public-content.ts";
 import type { ScientificContentIdentity } from "../ledger/scientific-checks.ts";
 import { sha256Hex } from "../split/policy.ts";
-import { resolvePublishedWorkshopEvidenceReferences } from "./published-workshop-evidence.ts";
+import {
+  PublishedWorkshopReferenceError,
+  resolvePublishedWorkshopClaimReferences,
+  resolvePublishedWorkshopEvidenceReferences,
+} from "./published-workshop-evidence.ts";
 import { workshopRevisionSessionMatchesSql } from "./session-close-workshop.ts";
 
 export class SessionClosePublicationError extends Error {
@@ -45,12 +50,16 @@ export type SessionClosePublication =
       readonly pin: SessionClosePublicationPin;
       readonly publicationJson: string;
       readonly data: DirectClaimRequest;
+      readonly expectedDependencyPins?: readonly ClaimDependencyPin[];
+      readonly publishedReferenceIdentities?: readonly ScientificContentIdentity[];
     }
   | {
       readonly kind: "revise";
       readonly pin: SessionClosePublicationPin;
       readonly revisionJson: string;
       readonly data: ClaimRevision;
+      readonly expectedDependencyPins?: readonly ClaimDependencyPin[];
+      readonly publishedReferenceIdentities?: readonly ScientificContentIdentity[];
     }
   | {
       readonly kind: "hypothesis";
@@ -85,7 +94,7 @@ export interface SessionClosePublicationPlanMember {
   readonly causedByWorkshopIds: readonly string[];
 }
 
-/** Resolve only typed evidence links to exact, selected private revisions.
+/** Resolve typed scientific links to exact, selected private revisions.
  * The source payload remains immutable; public IDs are supplied later by the
  * ordinary pending-claim/hypothesis preparation and transaction resolver. */
 export function planSessionClosePublications(
@@ -96,6 +105,22 @@ export function planSessionClosePublications(
   );
   const members = publications.map((publication, selectionIndex) => {
     const parents = new Set<string>();
+    if (publication.kind === "create" || publication.kind === "revise") {
+      for (const value of publication.data.depends_on) {
+        if (!value.startsWith(WORKSHOP_PUBLICATION_REFERENCE_PREFIX)) continue;
+        const reference = parseWorkshopPublicationReference(value);
+        const target = reference === null ? undefined : byId.get(reference.workshopId);
+        if (
+          reference === null ||
+          target === undefined ||
+          (target.kind !== "create" && target.kind !== "revise")
+        )
+          throw new SessionClosePublicationError("INVALID_PUBLICATION");
+        if (target.pin.version !== reference.version)
+          throw new SessionClosePublicationError("CHANGED");
+        parents.add(reference.workshopId);
+      }
+    }
     if (publication.kind === "evidence") {
       for (const field of ["bears_on_id", "selected_hypothesis_id"] as const) {
         const value = publication.data[field];
@@ -301,6 +326,27 @@ export async function readSessionClosePublications(
   const pendingWorkshopIds = new Set(input.promote);
   return Promise.all(
     publications.map(async (publication): Promise<SessionClosePublication> => {
+      if (publication.kind === "create" || publication.kind === "revise") {
+        try {
+          const resolved = await resolvePublishedWorkshopClaimReferences(db, {
+            problemId: input.problemId,
+            fellowId: input.fellowId,
+            data: publication.data,
+            pendingWorkshopIds,
+          });
+          const references = {
+            expectedDependencyPins: resolved.dependencyPins,
+            publishedReferenceIdentities: resolved.references,
+          };
+          return publication.kind === "create"
+            ? { ...publication, ...references, data: DirectClaimRequestSchema.parse(resolved.data) }
+            : { ...publication, ...references, data: ClaimRevisionSchema.parse(resolved.data) };
+        } catch (error) {
+          if (error instanceof PublishedWorkshopReferenceError)
+            throw new SessionClosePublicationError("INVALID_PUBLICATION");
+          throw error;
+        }
+      }
       if (publication.kind !== "evidence") return publication;
       const resolved = await resolvePublishedWorkshopEvidenceReferences(db, {
         problemId: input.problemId,
