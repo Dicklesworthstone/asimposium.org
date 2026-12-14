@@ -1066,6 +1066,7 @@ interface SessionRow {
   readonly intent: string | null;
   readonly opened_at: string;
   readonly opened_public_cursor: number | null;
+  readonly idle_close_at: string;
   readonly closed_at: string | null;
   readonly handback: string | null;
   readonly provenance_json: string | null;
@@ -1075,6 +1076,7 @@ interface PackSessionRow {
   readonly session_id: string;
   readonly problem_id: string;
   readonly intent: string | null;
+  readonly idle_close_at: string;
   readonly closed_at: string | null;
   readonly provenance_json: string | null;
 }
@@ -2187,15 +2189,43 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
   const authenticate = (request: Request) => authenticateSessionFellow(request, options.service);
 
+  /** A deadline is enforced when the returning Fellow next uses the session,
+   * even if cron has not run. Reuse the guarded idle transaction so drafts,
+   * lease release and the single private notice retain their existing laws.
+   * Reread after maintenance: a concurrent heartbeat or explicit close may
+   * have won, and a stale snapshot cannot decide what the caller may do. */
+  async function recoverIdleSession<Row extends PackSessionRow>(
+    db: Env["DB"],
+    fellowId: string,
+    row: Row | null,
+    read: () => Promise<Row | null>,
+  ): Promise<Row | null> {
+    if (row === null || row.closed_at !== null || row.idle_close_at > new Date().toISOString())
+      return row;
+    await expireIdleSessions(db, { fellowId, sessionId: row.session_id });
+    const current = await read();
+    if (
+      current !== null &&
+      current.closed_at === null &&
+      current.idle_close_at <= new Date().toISOString()
+    )
+      throw new Error("Session idle recovery could not establish a current lifecycle");
+    return current;
+  }
+
   async function openSessionOf(
     db: Env["DB"],
     sessionId: string,
     fellowId: string,
   ): Promise<SessionRow | Response> {
-    const row = await db
-      .prepare("SELECT * FROM sessions WHERE session_id = ?")
-      .bind(sessionId)
-      .first<SessionRow>();
+    const read = () =>
+      db.prepare("SELECT * FROM sessions WHERE session_id = ?").bind(sessionId).first<SessionRow>();
+    const selected = await read();
+    // Ownership is checked before maintenance, including on a foreign ID.
+    const row =
+      selected?.fellow_id === fellowId
+        ? await recoverIdleSession(db, fellowId, selected, read)
+        : selected;
     if (row === null || row === undefined) {
       return validatedProblem({
         status: 404,
@@ -2519,12 +2549,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     sessionId: string,
     fellowId: string,
   ): Promise<PackSessionRow | Response> {
-    const row = await db
-      .prepare(
-        "SELECT session_id, problem_id, intent, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?",
-      )
-      .bind(sessionId, fellowId)
-      .first<PackSessionRow>();
+    const read = () =>
+      db
+        .prepare(
+          "SELECT session_id, problem_id, intent, idle_close_at, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?",
+        )
+        .bind(sessionId, fellowId)
+        .first<PackSessionRow>();
+    const row = await recoverIdleSession(db, fellowId, await read(), read);
     if (row === null || row === undefined) {
       const response = validatedProblem({
         status: 404,

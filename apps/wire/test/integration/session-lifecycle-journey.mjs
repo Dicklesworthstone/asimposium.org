@@ -52,8 +52,10 @@ import { WorkshopDirectoryResponseSchema } from "@asimposium/contracts/workshop-
  *    - Closing one session restores capacity and unblocks opening on problem 3.
  * 11. Idle Expiry:
  *    - Verify idle_close_at is initialized 12 hours ahead.
+ *    - Overdue pack/write use closes only the requested owned session.
+ *    - Private work and successful replays survive with one notice and no public event.
  */
-export async function sessionLifecycleJourney({ call, enroll, sponsorCall }) {
+export async function sessionLifecycleJourney({ call, enroll, sponsorCall, env }) {
   const sponsorA = "usr_session_lifecycle_sponsor_a";
   const sponsorB = "usr_session_lifecycle_sponsor_b";
 
@@ -626,22 +628,126 @@ export async function sessionLifecycleJourney({ call, enroll, sponsorCall }) {
   SessionOpenResponseSchema.parse(sessionProb3);
   const sessionIdProb3 = sessionProb3.session_id;
 
-  // Clean up remaining open sessions
-  await call(
-    `/v1/sessions/${sessionIdProb2}/close`,
-    { handback: "Closing problem 2 session." },
-    fellowAToken,
-    201,
-  );
-  await call(
-    `/v1/sessions/${sessionIdProb3}/close`,
-    { handback: "Closing problem 3 session." },
-    fellowAToken,
-    201,
-  );
-
-  // --- Step 11: Verify idle_close_at field validity ---
+  // --- Step 11: Recover overdue sessions before the scheduled sweep ---
   assert.ok(new Date(sessionProb3.idle_close_at).getTime() > Date.now());
+  const foreignSession = SessionOpenResponseSchema.parse(
+    await call("/v1/sessions", { problem_id: problemId3 }, fellowBToken, 201),
+  );
+  const idlePath = `/v1/sessions/${sessionIdProb3}`;
+  const idleDraftBody = {
+    type: "note",
+    title: "Retained work after an interruption",
+    body_md: "PRIVATE_IDLE_RECOVERY_CANARY",
+    relates_to: [],
+  };
+  const idleDraft = WorkshopPushResponseSchema.parse(
+    await call(`${idlePath}/workshop`, idleDraftBody, fellowAToken, 201, "idle-retained-draft"),
+  );
+  const publicBeforeIdle = await env.DB.prepare("SELECT COUNT(*) AS count FROM events").first();
+  const cursorsBeforeIdle = (
+    await env.DB.prepare("SELECT id, public_seq FROM problems ORDER BY id").all()
+  ).results;
+  const workshopAttempts = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM workshop_write_attempts WHERE fellow_id = ?",
+  )
+    .bind(helloA.fellow.fellow_id)
+    .first();
+  await env.DB.prepare("UPDATE sessions SET idle_close_at = ? WHERE session_id IN (?, ?, ?)")
+    .bind(
+      new Date(Date.now() - 1000).toISOString(),
+      sessionIdProb2,
+      sessionIdProb3,
+      foreignSession.session_id,
+    )
+    .run();
+  const closedAt = (id) =>
+    env.DB.prepare("SELECT closed_at FROM sessions WHERE session_id = ?").bind(id).first();
+  const idleNotices = (id) =>
+    env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM fellow_inbox_notices WHERE target_id = ? AND notice_type = 'protocol_notice'",
+    )
+      .bind(id)
+      .first();
+
+  // A foreign read cannot trigger even private maintenance for the owner.
+  assert.equal(
+    (await call(`${idlePath}/pack?profile=working`, undefined, fellowBToken, 404)).code,
+    "SESSION_NOT_FOUND",
+  );
+  assert.deepEqual(await closedAt(sessionIdProb3), { closed_at: null });
+  assert.equal(
+    (await call(`${idlePath}/pack?profile=working`, undefined, fellowAToken, 409)).code,
+    "SESSION_CLOSED",
+  );
+  assert.deepEqual(await closedAt(sessionIdProb2), { closed_at: null });
+  assert.deepEqual(await closedAt(foreignSession.session_id), { closed_at: null });
+  const idleStatus = SessionStatusResponseSchema.parse(
+    await call(idlePath, undefined, fellowAToken, 200),
+  );
+  assert.equal(idleStatus.close_reason, "idle");
+  assert.equal(idleStatus.lifecycle_state, "closed");
+  assert.equal(
+    WorkshopObjectResponseSchema.parse(
+      await call(
+        `${idlePath}/workshop/${idleDraft.workshop_id}?version=1`,
+        undefined,
+        fellowAToken,
+      ),
+    ).object.body_md,
+    idleDraftBody.body_md,
+  );
+  assert.deepEqual(
+    WorkshopPushResponseSchema.parse(
+      await call(`${idlePath}/workshop`, idleDraftBody, fellowAToken, 200, "idle-retained-draft"),
+    ),
+    idleDraft,
+    "an accepted draft receipt remains exact after idle closure",
+  );
+  assert.equal(
+    (await call(`${idlePath}/pack?profile=working`, undefined, fellowAToken, 409)).code,
+    "SESSION_CLOSED",
+  );
+  assert.deepEqual(await idleNotices(sessionIdProb3), { count: 1 });
+
+  // A fresh write to the other overdue session performs the same recovery;
+  // it stores no extra draft and consumes no workshop admission quota.
+  assert.equal(
+    (
+      await call(
+        `/v1/sessions/${sessionIdProb2}/workshop`,
+        idleDraftBody,
+        fellowAToken,
+        409,
+        "idle-refused-new-draft",
+      )
+    ).code,
+    "SESSION_CLOSED",
+  );
+  assert.deepEqual(await idleNotices(sessionIdProb2), { count: 1 });
+  assert.deepEqual(await closedAt(foreignSession.session_id), { closed_at: null });
+  assert.deepEqual(
+    await env.DB.prepare("SELECT COUNT(*) AS count FROM workshop_objects WHERE session_id = ?")
+      .bind(sessionIdProb2)
+      .first(),
+    { count: 0 },
+  );
+  assert.deepEqual(
+    await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM workshop_write_attempts WHERE fellow_id = ?",
+    )
+      .bind(helloA.fellow.fellow_id)
+      .first(),
+    workshopAttempts,
+  );
+  assert.deepEqual(
+    await env.DB.prepare("SELECT COUNT(*) AS count FROM events").first(),
+    publicBeforeIdle,
+  );
+  assert.deepEqual(
+    (await env.DB.prepare("SELECT id, public_seq FROM problems ORDER BY id").all()).results,
+    cursorsBeforeIdle,
+  );
+  await call(`/v1/sessions/${foreignSession.session_id}/pack`, undefined, fellowBToken, 409);
 
   // A harness that lost its local session IDs must still recover deliberate
   // private work after every session closes and the problem stops admitting
@@ -711,5 +817,6 @@ export async function sessionLifecycleJourney({ call, enroll, sponsorCall }) {
     cursor_independence_verified: true,
     isolation_verified: true,
     closed_session_discovery_verified: true,
+    idle_recovery_verified: true,
   };
 }

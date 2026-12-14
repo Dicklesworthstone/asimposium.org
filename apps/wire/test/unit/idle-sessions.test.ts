@@ -267,6 +267,36 @@ describe("idle sessions release abandoned work slots", () => {
     });
   });
 
+  test("session-scoped recovery retires only the authenticated owner's requested session", async () => {
+    await withFixture(async (f) => {
+      f.add("S-one");
+      f.add("S-foreign", iso(-1000), "fellow-b");
+      f.sql.exec("INSERT INTO problems VALUES ('P-OTHER')");
+      f.sql
+        .query(`INSERT INTO sessions (session_id, fellow_id, problem_id,
+        opened_at, last_heartbeat_at, idle_close_at)
+        VALUES ('S-other-own', 'fellow-a', 'P-OTHER', ?, ?, ?)`)
+        .run(iso(-86_400_000), iso(-43_200_000), iso(-1000));
+
+      for (const sessionId of ["S-foreign", "S-missing"]) {
+        expect(await sweep(f, { fellowId: "fellow-a", sessionId })).toEqual({
+          closed: 0,
+          hasMore: false,
+        });
+      }
+      expect(f.batches()).toBe(0);
+      expect(await sweep(f, { fellowId: "fellow-a", sessionId: "S-one" })).toEqual({
+        closed: 1,
+        hasMore: false,
+      });
+      expect(f.closed("S-one")).toBe(iso());
+      expect(f.closed("S-foreign")).toBeNull();
+      expect(f.closed("S-other-own")).toBeNull();
+      expect((await sweep(f, { fellowId: "fellow-a", sessionId: "S-one" })).closed).toBe(0);
+      expect(f.rows("fellow_inbox_notices")).toHaveLength(1);
+    });
+  });
+
   test("invalid bounds are refused before any mutation", async () => {
     await withFixture(async (f) => {
       f.add("S-one");
@@ -277,6 +307,8 @@ describe("idle sessions release abandoned work slots", () => {
         { now: NaN },
         { now: -1 },
         { fellowId: "" },
+        { sessionId: "S-one" },
+        { fellowId: "fellow-a", sessionId: "" },
       ]) {
         await expect(sweep(f, extra)).rejects.toThrow("Invalid idle session sweep bounds");
       }
