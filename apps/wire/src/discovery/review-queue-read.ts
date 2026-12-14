@@ -390,26 +390,57 @@ export async function readReviewQueue(
     if (outcome.kind === "omitted") omit(outcome.reason);
     else candidates.push(outcome.item);
   }
-  if (query.area !== undefined) {
-    // Area membership and current visibility can change while the scientific
-    // histories are evaluated. Recheck the entire bounded admission window,
-    // including its lookahead, before exposing counts or a continuation token.
-    const current = await readReviewAdmissions(db, query);
-    const identity = [
-      "problem_id",
-      "cursor",
-      "claim_id",
-      "admission_id",
-      "created_at",
-      "head_id",
-      "version",
-    ] as const;
-    if (
-      current.length !== rows.length ||
-      rows.some((row, index) => identity.some((key) => row[key] !== current[index]?.[key]))
-    ) {
-      throw new Error("REVIEW_QUEUE_SCOPE_CHANGED");
-    }
+  // Every queue can lose its current scope while the scientific histories are
+  // evaluated. Recheck the bounded admission window, including its lookahead,
+  // with the original cut and internal nomination/known-problem constraints.
+  const current = await readReviewAdmissions(db, query, snapshot);
+  const identity = [
+    "problem_id",
+    "cursor",
+    "claim_id",
+    "admission_id",
+    "created_at",
+    "head_id",
+    "version",
+  ] as const;
+  if (
+    current.length !== rows.length ||
+    rows.some((row, index) => identity.some((key) => row[key] !== current[index]?.[key]))
+  ) {
+    throw new Error("REVIEW_QUEUE_SCOPE_CHANGED");
+  }
+  // Ordinary admissions retain unavailable bodies for stable traversal. Their
+  // identity alone cannot detect a new hide or redaction at a captured cut.
+  // Recheck only selected metadata (at most eight rows) before releasing the
+  // already verified bytes, without repeating the scientific evaluation.
+  const selected = evaluated.flatMap((outcome, index) =>
+    outcome.kind === "candidate" ? [index] : [],
+  );
+  const currentMetadata =
+    selected.length === 0
+      ? []
+      : await db.batch(selected.map((index) => statements[index * 3] as D1PreparedStatement));
+  if (
+    currentMetadata.length !== selected.length ||
+    currentMetadata.some(
+      (part) =>
+        !part || (part as { success?: boolean }).success === false || !Array.isArray(part.results),
+    )
+  ) {
+    throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
+  }
+  if (
+    currentMetadata.some((part, index) => {
+      const before = snapshots[(selected[index] as number) * 3]?.results[0] as ReviewMetadata;
+      const after = part.results[0] as ReviewMetadata | undefined;
+      return (
+        part.results.length !== 1 ||
+        !after ||
+        Object.entries(before).some(([key, value]) => value !== after[key as keyof ReviewMetadata])
+      );
+    })
+  ) {
+    throw new Error("REVIEW_QUEUE_SCOPE_CHANGED");
   }
   const last = scanned.at(-1);
   const hasMore = rows.length > REVIEW_QUEUE_PAGE_SIZE;

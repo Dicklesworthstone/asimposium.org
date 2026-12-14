@@ -3,9 +3,13 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
+import {
+  type ReviewQueueQuery,
+  ReviewQueueResponseSchema,
+} from "@asimposium/contracts/review-queue";
 import { renderReviewQueueHtml, renderReviewQueueMarkdown } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import type { ReviewQueueSnapshot } from "../../src/discovery/review-queue-admissions";
 import {
   type ReviewAdmission,
   type ReviewMetadata,
@@ -279,6 +283,225 @@ for (const change of ["area", "unlisted", "cursor", "head", "hidden", "lookahead
     }
   });
 }
+
+for (const [scope, query] of [
+  ["global", {}],
+  ["problem", { problem: "P-MATH" }],
+] satisfies [string, ReviewQueueQuery][]) {
+  for (const change of [
+    "unlisted",
+    "cursor",
+    "head",
+    "status",
+    "admission",
+    "hidden",
+    "redacted",
+    "metadata",
+  ] as const) {
+    test(`${scope} queue withholds a page when ${change} changes during evaluation`, async () => {
+      const f = fixture();
+      try {
+        f.problem();
+        for (let seq = 1; seq <= 9; seq++) f.claim(`C-${seq}`, seq);
+        let changed = false;
+        await assert.rejects(
+          readReviewQueue(f.db, query, {
+            ...f.science,
+            async fold(rows, at) {
+              if (!changed) {
+                changed = true;
+                if (change === "unlisted") f.sql.exec("UPDATE problems SET unlisted=1");
+                if (change === "cursor") f.sql.exec("UPDATE problems SET public_seq=1001");
+                if (change === "head") f.claim("C-1", 10, { version: 2 });
+                if (change === "status") f.sql.exec("UPDATE problems SET status='retired'");
+                if (change === "admission")
+                  f.sql.exec("UPDATE problems SET admission_mode='archived-read-only'");
+                if (change === "hidden")
+                  f.sql.exec("INSERT INTO content_controls VALUES ('P-MATH', 'C-1', 'hidden', 1)");
+                if (change === "redacted")
+                  f.sql
+                    .prepare("UPDATE event_content SET redacted_at=? WHERE event_id=?")
+                    .run(instant(11), "EV-P-MATH-C-1-1");
+                if (change === "metadata")
+                  f.sql.exec(
+                    "UPDATE claim_versions SET statement='Updated formulation.' WHERE claim_id='C-1'",
+                  );
+              }
+              return f.science.fold(rows, at);
+            },
+          }),
+          /REVIEW_QUEUE_SCOPE_CHANGED/,
+        );
+        assert.equal(changed, true);
+      } finally {
+        f.sql.close();
+      }
+    });
+  }
+}
+
+for (const includeUnlisted of [false, true]) {
+  test(`captured queue retains its cut and exact nomination with includeUnlisted=${includeUnlisted}`, async () => {
+    const f = fixture();
+    try {
+      f.problem("P-MATH", "active", includeUnlisted ? 1 : 0);
+      f.claim("C-1", 1);
+      f.claim("C-2", 2);
+      const snapshot: ReviewQueueSnapshot = {
+        problemId: "P-MATH",
+        through: 2,
+        includeUnlisted,
+        nomination: {
+          reviewer: { fellowId: "F-REVIEWER", sponsorId: "SP-REVIEWER" },
+          excludeReviewed: false,
+        },
+        exactTarget: { claimId: "C-1", version: 1 },
+      };
+      let changed = false;
+      const page = ReviewQueueResponseSchema.parse(
+        await readReviewQueue(
+          f.db,
+          { problem: "P-MATH" },
+          {
+            ...f.science,
+            async fold(rows, at) {
+              if (!changed) {
+                changed = true;
+                f.claim("C-1", 3, { version: 2 });
+                f.claim("C-3", 4);
+                f.sql.exec("UPDATE problems SET public_seq=1001");
+              }
+              return f.science.fold(rows, at);
+            },
+          },
+          snapshot,
+        ),
+      );
+      assert.equal(changed, true);
+      assert.equal(page.scanned, 1);
+      assert.equal(page.next_after, null);
+      assert.deepEqual(
+        page.candidates.map(({ claim_id, version, cursor, read_url }) => ({
+          claim_id,
+          version,
+          cursor,
+          read_url,
+        })),
+        [
+          {
+            claim_id: "C-1",
+            version: 1,
+            cursor: 2,
+            read_url: "/p/P-MATH/claims/C-1@1.md?through=2",
+          },
+        ],
+      );
+      if (includeUnlisted)
+        assert.deepEqual((await readReviewQueue(f.db, {}, f.science)).candidates, []);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  for (const change of ["head-unavailable", "private", "hidden", "redacted"] as const) {
+    test(`captured queue rechecks ${change} with includeUnlisted=${includeUnlisted}`, async () => {
+      const f = fixture();
+      try {
+        f.problem("P-MATH", "active", includeUnlisted ? 1 : 0);
+        f.claim("C-1", 1);
+        await assert.rejects(
+          readReviewQueue(
+            f.db,
+            { problem: "P-MATH" },
+            {
+              ...f.science,
+              async fold(rows, at) {
+                if (change === "head-unavailable") f.sql.exec("UPDATE problems SET public_seq=0");
+                if (change === "private") f.sql.exec("UPDATE problems SET status='private-draft'");
+                if (change === "hidden")
+                  f.sql.exec(
+                    "INSERT INTO content_controls VALUES ('P-MATH', 'C-1@1', 'hidden', 1)",
+                  );
+                if (change === "redacted")
+                  f.sql.prepare("UPDATE event_content SET redacted_at=?").run(instant(2));
+                return f.science.fold(rows, at);
+              },
+            },
+            { problemId: "P-MATH", through: 1, includeUnlisted },
+          ),
+          /REVIEW_QUEUE_(SCOPE_CHANGED|SNAPSHOT_UNAVAILABLE)/,
+        );
+      } finally {
+        f.sql.close();
+      }
+    });
+  }
+}
+
+test("an unavailable final metadata read cannot release a previously evaluated candidate", async () => {
+  const f = fixture();
+  try {
+    f.problem();
+    f.claim("C-1", 1);
+    let evaluated = false;
+    const db = {
+      prepare: f.db.prepare,
+      batch: async (statements: Parameters<D1Database["batch"]>[0]) =>
+        evaluated
+          ? statements.map(() => ({ success: false, results: [] }))
+          : f.db.batch(statements),
+    } as D1Database;
+    await assert.rejects(
+      readReviewQueue(
+        db,
+        {},
+        {
+          ...f.science,
+          async fold(rows, at) {
+            evaluated = true;
+            return f.science.fold(rows, at);
+          },
+        },
+      ),
+      /REVIEW_QUEUE_SNAPSHOT_INVALID/,
+    );
+    assert.equal(evaluated, true);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("a stable page with no selected candidates needs no final metadata batch", async () => {
+  const f = fixture();
+  try {
+    f.problem();
+    f.claim("C-1", 1);
+    let batches = 0;
+    const db = {
+      prepare: f.db.prepare,
+      async batch(statements: Parameters<D1Database["batch"]>[0]) {
+        batches++;
+        return f.db.batch(statements);
+      },
+    } as D1Database;
+    const page = await readReviewQueue(
+      db,
+      {},
+      {
+        ...f.science,
+        async fold(rows, at) {
+          return { ...(await f.science.fold(rows, at)), currentVersion: null };
+        },
+      },
+    );
+    assert.deepEqual(page.candidates, []);
+    assert.deepEqual(page.omitted, [{ reason: "not_review_ready", count: 1 }]);
+    assert.equal(page.scanned, 1);
+    assert.equal(batches, 1);
+  } finally {
+    f.sql.close();
+  }
+});
 
 test("one public admission carries independent review and a separate falsification need", async () => {
   const f = fixture();
