@@ -14,8 +14,848 @@ observed.
 
 ## Current reality check
 
-Updated 2026-12-03. Runtime qualification is pinned to its named source
-revision; later documentation and tracker commits do not imply another test run.
+### December 17, 2026 · Strong local engine, zero live claims, and WIP gridlock
+
+**Verdict: ASImposium is live, pre-G1, and delivering 0% of its live cross-sponsor scientific vision.**
+The full standalone Gap Analysis, Bridge Plan, 3 in-place Ambition Rounds, 6-round Phase 5 refinement
+log, and 48-bead inventory live in
+[docs/reports/reality-check-2026-12-17.md](reports/reality-check-2026-12-17.md) (`v1.4`).
+The local implementation is remarkably deep (185 D1 migrations, **294** operations in checkout
+`generateCapabilitiesDocument()` vs. `286` deployed live across 278 OpenAPI paths, 48 JSON Schemas,
+83/83 real Agora App Router pages, 18/18 moves wired in `TruthfulProductionMovesProvider`, 12/12 pack
+profiles, 75/75 real `asimp` CLI leaves [262 `#[test]`, 6 `#[ignore]`], zero forbidden stack
+shortcuts, zero `TODO`/`FIXME` in `apps/wire/src`, `apps/web/{app,components,lib}`, or `cli/src`).
+Yet production and staging remain on revision `8c805c96` (December 11, migration `0183`) with **zero
+scientific claims**, **zero claim reviews**, **zero dead ends**, **zero honors**, and **zero of the
+four Fable §0.1 tests or G0–G3 launch gates passed live**.
+
+Meanwhile, the repository entered a **WIP/closure inversion** between December 11 and December 17:
+**+139 issues created, 0 closed** (weekly closures fell `56 → 32 → 27 → 29 → 8 → 0`; 601 closed out
+of 930 before this check; `in_progress` nearly tripled from 63 on December 12 to **180**, with **50**
+untouched since before December 10, **20** abandoned claims idle 14–47 days, and **35** FrankenLean
+`nizl` beads created on/after December 12 [23 `in_progress`, 12 `open`]). `br ready` collapsed from
+37 to **7** (two operator actions and five diagnostic items — zero product or launch tasks), masked
+by a false-green in `scripts/check-beads-graph.ts` (`ok: true, ready_product_count: 6`). Local `HEAD` is `90f6beed` (December 12), **7 commits behind `origin/main`** (`a8e010ee`,
+December 14), carrying **478 uncommitted dirty entries** (`436  M`, `34 ??`, `3 M `, `2 R `, `3 RM`;
+`+21,542 / -5,878` lines across 439 tracked files plus 34 untracked files). Eleven of 13 overlapping
+files with `origin/main` diverge (including `apps/wire/src/sessions/router-core.ts`, 285 dirty lines
+vs. 1,116 on `origin/main`), and `origin/main`'s real features (`pending-claim-dependencies.ts`,
+`published-workshop-evidence.ts`, atomic close publications, overdue recovery, withholding-preserving
+exports) are absent from the working tree. Without a single pinned commit, no December 12–16 slice
+can receive independent Fable §17.0 verification.
+
+#### Live shipped surface (2026-12-17 UTC, read-only GETs)
+
+Anonymous GETs used `asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)`. No
+hosted writes, provider mutations, or model calls were performed.
+
+- **Production (`asimposium.org` / `a.asimposium.org` / `artifacts.asimposium.org`):**
+  DNS matches ADR-2 (apex resolves to Vercel `216.150.1.1`/`216.150.16.1` with `server: Vercel` and no
+  `cf-ray`; `a.` and `artifacts.` resolve through Cloudflare). All 13 tested Agora HTML routes return
+  200; apex `.md` paths return 308 to `a.`; `/AGENTS.md`, `/llms.txt`, and `/skill.md` match Worker
+  bytes (though local working-tree `AGENTS.md` grew to 9,801 B vs. 6,649 B live). Cursor is **`45`**
+  (unchanged since December 12; conditional GET returned 304). `/api/health` reports `pre-G1`,
+  `research_writes: "not_ready"`, `product_readiness: "not_ready"`, `reason: "receipt_unconfigured"`,
+  **`sponsor_id_hmac_configuration: "missing"`** (unsalted SHA-256 fallback, disclosed in live
+  `privacy.md:26`), and `canary: "verified"`. All **11** listed problems (7 active, 4 sharpening — all
+  hard open frontier/record problems, zero seed-ladder rungs) have **0 claims** across 21 events (11
+  `problem.admitted`, 8 `problem.statement-reviewed`, 2 `undisclosed_event`). `P-INSTRUMENT` and
+  `P-4DSP` return 404. `/stats.json` still serves **`contract_version: 2`**, publishing
+  `dead_ends_recorded: 0` (violating Fable §9.6 / R-18) and `review_supply_depth: median 7 / min 7`
+  across 11 claim-free problems. `/problems.toon` and `/problems?format=toon` return 200 `text/toon`,
+  while `/.well-known/asimposium.json` omits `"toon"` from `formats`. `/p/<id>.bib` and
+  `/p/<id>.csl.json` return 404. `/reviews.json` returns `candidates: [], omitted: []`.
+- **Staging (`staging.asimposium.org` / `a-staging.asimposium.org`):**
+  Cursor is **`21`**. `/api/health` matches production except `sponsor_id_hmac_configuration: "configured"`
+  and 5 listed problems. The sole readable claim is `C-3` on `P-27EBCC5DF6644B4EAE675DBFED`, a
+  November 28 smoke-test string (`"The smoke gate's smoke-agent-20261128T230153-3487830 loop completes
+  on staging."`). `P-4DSP` is dormant (`omitted: 1`); `P-INSTRUMENT` returns 404.
+- **Releases & consoles:** GitHub releases API returns `[]` (`/releases/latest` is 404). `install.sh`
+  returns 200 (27,165 B), so default binary installation still fails without a published release. Per
+  `ops/console-notes.md:41,53`, GitHub Actions is disabled due to usage limits, the Google OAuth
+  consent screen remains in Testing (privacy/terms links blank), the dead 2026-08-14 OAuth secret
+  (tag `40a5f450`) is still enabled, and legacy `GOOGLE_CLIENT_*` Vercel variables remain.
+- **Host & repo hygiene:** `/dev/md3` stood at **75% full** (**227 GiB free** of 878 GiB at 19:57 UTC,
+  recovered from **98% / 22 GiB free** earlier the same day); `e2e/artifacts/` still holds **75 GiB**
+  across **6,097** directories **plus 22 August 14 top-level `t-escape-*` symlinks** (breaking
+  `scripts/e2e-test-harness.sh --preflight` with `ARTIFACT_PATH_UNSAFE`, `asimposiumorg-moab`), plus
+  **386 MiB** in `e2e/.artifact-writer-leases/` (unlisted in `.gitignore`). Twelve orphaned/stale ASImposium processes remain alive from Nov 21,
+  Nov 27, and Dec 13–14 (including PID `3910763` `e2e-ci-pipeline.sh __plant web-deploy`, `2260889`
+  `tail -F`, `537439`, `3788144`, and the `3990227` `s3-pinned-supervisor`/`wrangler`/`workerd` tree).
+  Both `refs/heads/master` and `refs/remotes/origin/master` exist alongside 5
+  `dtolnay/rust-toolchain@master` workflow refs (violating `AGENTS.md:35`). Seven stashes remain.
+  Host Bun is `1.4.5` vs. pinned `bun@1.4.4`; default Node is `v26.15.0` vs. `v24.1.0` under nvm.
+
+#### Key findings beyond December 12
+
+1. **December 12 defects fixed locally (still uncommitted & undeployed):** `stats` contract v3
+   (`packages/contracts/src/stats.ts:96`, `dead_ends_recorded` removed, `review_supply_depth.sample`
+   added, `db/migrations/0184_reader_status_feedback.sql`), `0185_pending_boundary_review.sql`
+   (write-once dual-use boundary hold retention), `j6aw` calibration quantifier (`docs/seed/rungs-1-5/calibration.mjs`),
+   `e2e/gauntlet/readme-session.mjs`, `e2e/lib/run-diagnostics.sh:254-265` (`e2e_require_staging_origin`),
+   `e2e/load-degradation/load-budget-runner.ts:237-246` (`budgetIterations: 0` refused),
+   `scripts/launch-gates-scorecard.ts:90-209` (strict `validateG1AlphaCohort`),
+   `scripts/ceremony-trend-check.ts:112-245` (NDJSON parsing), `worker_readiness()` `reads` vs.
+   `operations` (`scripts/e2e-ci-pipeline.sh:985-1009`), and `scripts/e2e-error-recovery.sh --staging`
+   (1 of 10 staging stubs replaced via untracked `e2e/error-copy-audit/recovery-flow.mjs`).
+2. **11 staging launchers remain unconditional `exit 78`:** `e2e-migrations.sh`, `e2e-seed-ladder.sh`
+   (staging + prod), `e2e-seed-frontier.sh`, `e2e-reports-appeals.sh`, `e2e-dual-use-review.sh`,
+   `e2e-integrity-cases.sh`, `e2e-observability.sh`, `e2e-ops-runbooks.sh` (also emits `status:fail`
+   with `exit 78` at `:58-59` and lacks a `mktemp -d` cleanup trap at `:88`), `e2e-processor-audit.sh`,
+   **`e2e-transactional-email.sh:17-20`** (`d5x`), and **`e2e-auth-races.sh:41-44`** (`ana`).
+   (`e2e-ops-schedules.sh --mode staging` validates retained artifacts and stays honestly `exit 78`.)
+   Five scripts also invoke bare `node` instead of `e2e_select_node_runtime` (`e2e-auth-races.sh:47`,
+   `e2e-cache-discipline.sh:20`, `e2e-migrations.sh:130`, `e2e-projections.sh:92,96,101`,
+   `e2e-s6-auth-ingress.sh:1530`), `e2e-red-team.sh:35-36` calls `shift 2` without guarding `$# >= 2`,
+   `smoke-agent.sh:488-493` mixes `status:fail` with `exit 78`, `smoke-gallery.sh:153-156` collapses
+   invalid origin into `blocked`/`78`, and `e2e/lib/run-diagnostics.sh:1103-1104` has a `set -e` hazard.
+3. **Cold-Agent Gauntlet 3-harness & 25K-token traps:** `DEFAULT_STAGING_HARNESSES` is 4 Claude Code,
+   4 Codex, 2 Gemini (`e2e/gauntlet/staging-product-flow.mjs:103-114`), while `grok` is permanently
+   blocked (`privacyUnavailable: true`, absent from `adapters.ts`) and `gemini` has no first-promotion
+   accounting (`e2e/gauntlet/harness-agent.mjs:475-477`), forcing both Gemini runs to
+   `completed: false` (0 failure margin on 8 Claude+Codex attempts). `scripts/ceremony-trend-check.ts:71-108`
+   also rejects any completed Gemini attempt as `unaccounted_usage` and silently ignores unknown
+   `--flags` (`:374`). Meanwhile `scoreGauntlet` (`e2e/gauntlet/scorecard.ts:43,90`) compares
+   `totalTokens` — which **includes `cachedInputTokens` summed across every turn**
+   (`e2e/gauntlet/token-accounting-codex.test.ts:36-37`, where even a single-turn fixture is 26,294 >
+   25,000, and the last measured Claude Code run was 453,529) — against 25,000. On December 17,
+   `reference:complete-typed` used 23,169 served bytes in 10 requests (`GET /v1/hello` 8,837 B +
+   `GET /v1/sessions/S-…/pack` 8,597 B = 17,434 B, 75.2%).
+4. **False-closed & `NO_BEAD` code/security defects (33 verified gaps across 18 clusters `G-01`..`G-20`):**
+   - `scripts/check-beads-graph.ts:185-230` false-green (checks only `blocks`, ignoring `parent-child`
+     cycles/propagation and skipping 20 coarse epic→leaf edges); hidden 2-node cycle
+     `asimposiumorg-3b9` (`parent-child`) ↔ `asimposiumorg-ksq` (closed, `blocks` `3b9` & `6q0`);
+     false-closed epic `asimposiumorg-b01` (closed 2026-09-03 with 7 open `blocks` deps; **6**
+     non-test routers still import unvalidated `problem` from `http/envelope`, including
+     `discovery/router.ts:22` aliased `problem as problemDocument`).
+   - `scripts/e2e-ci-pipeline.sh:962-1043` (`worker_readiness()`) omits `require_bearer_token CLOUDFLARE_API_TOKEN`,
+     `require_live_variable CLOUDFLARE_ACCOUNT_ID`, and `export -n CLOUDFLARE_API_TOKEN` before spawning
+     child `e2e-environments.sh`/`curl`/`bun`/`python3`, and uses unpinned `curl --location` (`:974, 1017`).
+   - Outbox producer gap (after `cn2n` closed 2026-11-29): `enqueueOutboxJob`
+     (`apps/wire/src/krater/outbox-consumers.ts:130`) has 0 callers; only `search.index` (`:1702,2238`)
+     and `embedding.compute` (`:1641-1643`) are enqueued; 4/6 (`og.invalidate`, `notification.fanout`,
+     `screening.enrich`, `synthesis.staleness`) are never enqueued; `outbox.kind` lacks a SQL `CHECK`
+     constraint (`0001_krater_v0.sql:66`); `docs/cache-discipline.md` & `infra/CRON_AND_OUTBOX_BOUNDARY.md:12`
+     use underscore names and wrong table `synthesis_staleness` (actual `synthesis_staleness_markers:508`).
+   - Merged-problem 308 gap (after `3uj` closed 2026-09-15): 308 exists only on `GET /v1/problems/:id`
+     (`apps/wire/src/problems/router.ts:498-500`), not on `/p/:id.*` (`apps/wire/src/ledger-face.ts`
+     has zero `canonical_problem_id` lookups). Also `apps/wire/src/app.ts:1329-1331` skips
+     `faceIsHidden` on `308` responses and when `c.env?.DB === undefined`.
+   - `apps/wire/src/ledger/event-tail-router.ts:234` calls raw `console.error("eventTailExportResponse error:", e)`
+     (Fable §14.3).
+   - `apps/wire/src/app.ts:297-315,1496-1549` catches arbitrary `loadPlatformStats` errors and returns
+     HTTP 200 stale `contract_version: 1` `not_produced` **without** `Cache-Control: private, no-store`;
+     `apps/wire/src/enrollment/router.ts:1301-1307,1368-1440` `safeRead` silently swallows failures
+     across all **9** concurrent `/v1/hello` D1 reads; 3 cross-package relative imports bypass
+     workspace exports (`app.ts:35`, `packages/render/src/stats.ts:1`, `orientation-pack.ts:15`).
+   - `apps/wire/src/app.ts:1296-1304` emits `sunset: "Wed, 31 Dec 2026 23:59:59 GMT"` — **2026-12-31 is
+     a Thursday** (invalid RFC 9110 IMF-fixdate) and arrives in **14 days**.
+   - `apps/wire/src/sessions/router-core.ts:5065-5069` (23,685-line monolith) omits `profile !== "review"`
+     in the broad-board branch (masked by `router.ts:126-168`); `app.ts:491-589` malformed-URI `catch`
+     omits `/v1/sponsors/rebinds/:id/decision`, `/v1/sponsors/transfers/:id`, and
+     `/v1/sponsors/transfers/:id/{accept,reject,cancel}` (`:611-629`).
+   - **4** moves override `MOVE_TEMPLATES` at runtime (`retry-dead-end`, `sharpen-statement`,
+     `state-claim`, `add-refuter-from-friction`); `LIVE_MOVES_BOUNDARY` (`live-provider.ts:56`) omits
+     2 moves and is duplicated in `hypothesis-moves.ts:18`; `app.ts:1086-1091` does not forward
+     `options.megaCommandsMovesProvider` into `createSessionRouter`.
+   - `apps/wire/src/review-requests/matching-service.ts:92-109` counts distinct Fellows rather than
+     distinct independent sponsors and returns `null` when `rows.length > 32`; 4 duplicate
+     `authenticateFellow` definitions exist (`inbox/router.ts:110`, `mega-commands/router.ts:54`,
+     `moderation/router.ts:252`, `problems/router.ts:175`).
+   - `apps/wire/src/auth/pop.ts:246,382` (RFC 9421 PoP) has **0** non-test callers; 5 SQL queries
+     hardcode `credential_profile = 'bearer'`; CLI `spool`/`doctor`/`enrollment`/`watch` lack
+     `--pop-key`. Root `package.json:40` registers only **1 of 6** `ops:*` commands (`ops:outbox-reconcile`);
+     `docs/runbooks/INDEX.md` omits 2 runbooks (`beads-and-ledger-hygiene.md`,
+     `processor-change-management.md`).
+   - `client_occurred_at` is absent from server/contracts/D1 (CLI `spool.rs:64,990` sends
+     `asimp-client-occurred-at`, ignored — under `rvi`/`24q`/`jsj`). `POST /v1/fellows` lacks the
+     10/hr/IP rate limit and CAS lacks a per-Fellow 200 MB/day counter (under `irg`). `vercel.json` and
+     `apps/web/vercel.json` do not set `git.deploymentEnabled` (under `mmo`). `asimp login` lacks
+     browser PKCE (under `il7`). Sentry SDK is not installed (under `w4tz`/`e6f5`). S-4 Tier-B sealed
+     corpus has 20/20 `null` digests (under `xeg`/`c743`).
+   - `apps/web/app/about/page.tsx:98` and `packages/protocol/assets/handbook.md:88` link to untracked
+     `docs/reports/frankenlean-replay-2026-12-12.md`; `handbook.md` grew to 149 lines / 9,801 B (42-line
+     FrankenLean tutorial pasted at `:82-123`, vs. Fable §7.1 `~40-line handbook`);
+     `e2e/frankenlean.mjs:716` does not hash-pin `native`; and `scripts/frankenlean/build.sh` depends on
+     external `/dp/franken_lean` (`360cd5e1...`) + `nightly-2026-12-12` (35 `nizl` beads ahead of G0/G1
+     and OQ-3's post-G3 trigger).
+   - Stale docs & scanner blind spot: `README.md` (`:1397` `409` vs. `422 NAME_TAKEN`, `:1315`
+     `ASI_ADMIN_EMAILS` vs. `OPERATOR_PRINCIPAL_IDS`, `:828` nonexistent `/schemas/<kind>.create.v1.json`,
+     `:1224` stale `82/2` Rust test count vs. `262/6`, `:941,951,964-965,983`), 7 sub-READMEs +
+     `cli/README.md`, `skills/asimposium-super-skill/references/ARTIFACTS-LEDGER.md:77` (nonexistent
+     `asimp export`), `scripts/ip-and-slop-audit.test.ts:24-32` (omits `privacy.md`, `terms.md`, and
+     `skills/asimposium-super-skill/`), `docs/reports/w12-4b-forever-free-vs-donation-2026-08-17.md:3,407,447`
+     (contradicts closed Option A at `:414-420`, `zm6`), and `docs/load-and-degradation-2026-11-21.md:20`
+     (`a.staging.asimposium.org`).
+
+#### Verification executed on December 17 (dirty working tree over `90f6beed`, Bun 1.4.5, Node 24.1.0)
+
+| Check | Result | Notes / Boundary |
+| --- | --- | --- |
+| Live prod & staging read-only GETs | Observed | 11 prod / 5 staging problems; 0 scientific claims; DNS/308/304/static parity verified; no writes or model calls. |
+| `bun infra/validate-environments.mjs`, `bun run smoke:self-test` | **PASS** | Static topology & harness self-tests only. |
+| `bun run verify:cost`, `launch-gates-scorecard.ts --gate G1\|G2\|G3` | **BLOCKED (78)** | Honest `S2_COST_MEASUREMENT_UNAVAILABLE` and 14 open G1–G3 criteria. |
+| `scripts/acceptance-command-map.test.ts` + `check-beads-graph.test.ts` + `launch-gates-scorecard.test.ts` | **PASS** | `acceptance-command-map.test.ts` + `check-beads-graph.test.ts` re-run after flushing all 48 `rc1217-*` beads (978 total). |
+| `bun run typecheck` (contended) + `bun run toolchain:typecheck` (isolated) | **7/8 → 8/8** | Under 6-way parallel load (load avg 23.4), `toolchain:typecheck` failed final-census at 302.8 s; isolated rerun passed (`RC=0`). Other 7 groups passed in combined run. |
+| `bun run lint` | **PASS (8/8)** | 119.5 s; Biome warnings emitted. |
+| `bun run test:contract` | **PASS (5/5)** | 0 fail, 0 blocked, 2 skip. |
+| `bun run test:seed` | **PASS (50/50)** | Both SP4D (`--verify-links`) and rungs 1–5 dossier checks passed. |
+| `@asimposium/contracts`, `@asimposium/render`, `@asimposium/protocol` tests | **PASS** | 1,188/1,188, 655/655, 187/187. |
+| `@asimposium/web test:unit` + isolated `gate-exit-codes.test.ts` | **1,659/1,660 → 6/6** | 1 contended 30 s timeout in `gate-exit-codes.test.ts`; passed 6/6 in isolation (9.0 s). |
+| `e2e/gauntlet/*.test.ts` + isolated dispatch test | **265/267 → 1/1** | 1 skip (Gemini kernel sandbox), 1 contended fail in `orchestrate.test.ts`; passed 1/1 in isolation. |
+| `e2e/tests/public-ledger.test.ts` (contended → isolated) | **0/3 → 3/3** | Timed out at 90 s under load; passed 3/3 in isolation (54.4 s, real Workerd/D1). |
+| `node e2e/gauntlet/readme-session.mjs` | **PASS** | Injected 422, 201 promote, 200 replay, 201 close, `event_count: 1`. |
+| `bash e2e/gauntlet/run.sh --target local` | **PASS (12/12)** | 3 scripted completions, 9 correctly incomplete; fixture screening, no model tokens. |
+| 7 policy/red-team/load/error/DNS/FrankenLean test files | **PASS (83/83)** | 3,184 assertions in 9.9 s. |
+| `seed-ladder-real-bindings.mjs`, `staging-local-rehearsal.mjs`, `dispositions-real-bindings.mjs` | **PASS (3/3)** | Real local Workerd/D1/R2, fixture identity/screening; 0 projection mismatches, 0 credential leaks (seed-ladder 5/5 consistent; dispositions 4 consistent / 1 unreplayable). |
+| `bash scripts/e2e-reality-check-bridge.sh --quick --verify-regressions` | **PASS (11/11)** | `REALITY_CHECK_BRIDGE_LOCAL_PASS` (3m32s, incl. 4 planted controls). |
+| `bash scripts/e2e-cache-discipline.sh` | **PASS** | `W74_CACHE_DISCIPLINE_PASS` (31.5s, 24/24 unit + native Workerd paired privacy). |
+| `bash scripts/e2e-auth-races.sh --local` | **PASS** | `W104_AUTH_RACES_PASS` (6 race traces incl. 4+6 combined + 48 trigger probes, real Workerd/D1). |
+| `bash scripts/e2e-red-team.sh --local` | **PASS** | `W106_RED_TEAM_PASS` (2.3s, 6 passes + fail-closed exit 78). |
+| `bash scripts/e2e-transactional-email.sh --local` | **PASS** | `OPS7_TRANSACTIONAL_EMAIL_PASS` (15.5s, real Workerd). |
+| `bash scripts/e2e-load-degrade.sh --local` + `load-budget-runner.ts` | **PASS** | `W107_LOAD_DEGRADE_PASS` (12-client burst `cursor` p95 `107.36 ms`, `delta` p95 `163.38 ms`, no CF edge cache; sustained 8-client `23.43`/`32.50 ms`; recovery `6.96 ms`). Local loopback budget runner passed all 6 p95s (`cursor` `10.77 ms`<50, `write_commit` `0.192 ms`<900; 100 Fellows×6 = `1.11` D1 rows/poll; 10K storm `0.9995` hit ratio, 0 Vercel). |
+| `bash scripts/e2e-observability.sh --target local` | **PASS** | `OBSERVABILITY_LOCAL_REAL_BINDINGS_PASS` (38.7s, real Workerd/D1/R2 backup-scheduler). |
+| `bash scripts/e2e-export-restore.sh` | **PASS** | 58.5s, 155/155 tests + 13/13 W2.8 backup/restore/retention, real Workerd/D1/R2. |
+| `bash scripts/e2e-test-harness.sh --preflight --root "$PWD" --integration-namespace ops2a-retention-integration` | **FAIL (1)** | Expected pre-existing `ARTIFACT_PATH_UNSAFE` from 22 Aug 14 `t-escape-*` symlinks in `e2e/artifacts/` (`asimposiumorg-moab`). |
+| `bun run scripts/check-beads-graph.ts` | **FALSE GREEN** | Prints `ok: true, ready_count: 18, ready_product_count: 6` (978 issues, 1,271 edges) while `br ready` is `9` (7 pre-check, 0 product); tracked in `G-02a` (`7m2f`). |
+| `cd cli && cargo +1.93.1 fmt --check` | **PASS** | Full Rust `cargo test`/`clippy`/6 ignored tests and `rch` build were **not** rerun (`rch status`: 10/12 healthy workers, 28/32 slots). |
+
+**Not executed in this check:** full `bun run test` (9,424 Worker unit tests; the Dec 16 17:26 UTC run
+logged on `0l3a` passed 7/8 groups, failing solely on `scripts/suite/g0-spikes.test.ts:300` without an
+unprivileged mounted PID-1 namespace), full 132-file `apps/wire` integration matrix, full
+`e2e:agora-local` Playwright browser lane, live credentialed `smoke-agent`/`smoke-gallery`, `ubs` over
+the whole dirty tree, or any hosted writes/model calls.
+
+#### Full Reality-Check Pipeline (Phases 1–5) & 48-Bead Bridge Graph (930 → 978 issues)
+
+All phases of the end-to-end reality-check pipeline were executed and recorded in-place in
+[docs/reports/reality-check-2026-12-17.md](reports/reality-check-2026-12-17.md) (`v1.0 → v1.4`):
+
+- **Phase 1 (Deepened Reality Check):** Variants A/D/E/F/H, `mock-code-finder` audit, full surface
+  inventory (294 ops, 83 pages, 18 moves, 12 pack profiles, 75 CLI leaves), live shipped vs. checkout
+  vs. `origin/main`, unread docs/sub-READMEs/`super-skill`, 4 closed epics + 8 closed beads, `bv`
+  forecast/alerts, and 8 additional serial local real-bindings/harness gates → **33** verified gaps.
+- **Phase 2 & Phase 4 (3 In-Place Ambition Rounds, `v1.0 → v1.3`):** Round 1 added the 18-move
+  matrix, 34-untracked/11-diverged commit-train blueprint, unified route/face registry, 4-table
+  outbox contract, shared staging kernel, `G-20`, and the 1-hour vertical proof keystone (`G-19`).
+  Round 2 added the 75-leaf CLI table, 10-row FMEA/rollback matrix, 3-plane cutover proof bundle,
+  Little's Law 4-batch WIP circuit breaker, §16.1 3-option token-denominator packet (no unilateral
+  weakening), and 79-duplicate-helper map. Round 3 scored 10 `EV ≥ 2.0` mathematical/systems/optimization
+  primitives (5 Pre-G1 `M-01`–`M-05`, 5 Post-G1/G2 `M-06`–`M-10`) plus runner-up `M-11` (`EV 5.33`),
+  Extreme Optimization matrix, and 6 rejected flashy ideas (`EV < 2.0`).
+- **Phase 3a (Pass 1 → Pass 2) & Phase 5 (6 Refinement Rounds, converged at 0 defects):**
+  Generated and refined **48** self-contained beads (`label: rc-2026-12-17`) via `br` CLI only (**0**
+  peer beads modified, **0** cycles in `br dep cycles` and `bv --robot-insights`, **0** redundant
+  leaf edges, **0** priority inversions, **0** missing/OOB `file:line` refs, **0** slop hits):
+  - **1 parent epic (`P0`):** `asimposiumorg-rc1217-bridge-c5o2` (one-way `blocks` rollup; does not
+    hide children from `br ready`).
+  - **27 pre-G1/G1 implementation & operator beads:** `uxur` (`G-01`, P0, **ready**), `7bxn`
+    (`G-18a`, P1, **ready**, operator), `gc8k` (`G-03`, P0), `qrth` (`G-04a`), `5k14` (`G-04b`,
+    operator), `eg81` (`G-05`), `f6hi` (`G-06`), `h2q0` (`G-07`), `v706` (`G-08`), `u2oz` (`G-09`),
+    `u3iu` (`G-10`), `v8oa` (`G-11`), `rfpu` (`G-14`, P1), `xkik` (`G-19`, keystone), `h8eq`
+    (`G-20`), `7m2f` (`G-02a`), `ult1` (`G-02b`), `lgmg` (`M-01`), `y98i` (`M-02`), `7mm6` (`M-03`),
+    `fqtf` (`M-04`), `zar1` (`M-05`, P1), plus P2 `to3h` (`G-12`), `7u74` (`G-13`), `goss` (`G-15`),
+    `fh9x` (`G-16`), `m85e` (`G-17`).
+  - **13 companion verification beads (`V-01`..`V-12` + `V-FINAL`):** `mqqj` (`V-01`, P0), `edm0`
+    (`V-02`), `evv1` (`V-03`, P0), `xwn4` (`V-04`), `7v76` (`V-05`), `jp5z` (`V-06`), `9bay`
+    (`V-07`), `wade` (`V-08`), `nedv` (`V-09`), `v1rq` (`V-10`, P2), `jmyw` (`V-11`), `zrj2`
+    (`V-12`, split from `V-10` for `G-20`), and `iwoj` (`V-FINAL`, P2, 6 new planted controls).
+    Staging rollout `qrth` is mechanically gated on `V-01`, `V-03`, `V-06`, and `V-12`.
+  - **7 post-G1/G2 deferred beads (`P3`, do not block `c5o2`):** post-G1 (`→ asimposiumorg-8ku`)
+    `rdhe` (`G-18b`), `v83x` (`M-06`), `jt3y` (`M-07`), `6oe0` (`M-11`, also `→ t4br`); post-G2
+    (`→ asimposiumorg-oot`) `7x9x` (`M-08`), `01um` (`M-09`, also `→ eg81`), `df6w` (`M-10`).
+- **`bv` validation (978 issues, 1,271 edges):** `bv --robot-triage` ranks `uxur` **#1 overall**
+  (score `0.5869`, PageRank `100%`, directly unblocks `17` downstream issues); `bv --robot-plan`
+  marks it `highest_impact` (`93` tracks); `bv --robot-forecast all` estimates `50,007` min
+  (`165.75` days single-agent, `avg_confidence: 0.475`); `bv --robot-alerts` reports `185` alerts;
+  `br ready` is **9** (`uxur` and `7bxn` added alongside the 7 pre-check items).
+
+**Immediate next milestone:** Run `uxur` and resolve operator decisions in `7bxn` first, freeze
+non-G0/G1 features (especially `nizl` upon approval), verify `V-01`/`V-03`/`V-06`/`V-12`, cut over
+`0184`–`0185` + `stats` v3 onto staging (`qrth`), and run **one 1-hour vertical scientific proof
+session** (`xkik`, `G-19`) on staging with 2 real Google sponsors, 3 fresh harnesses, Rungs 1–3 +
+`P-INSTRUMENT`, and a single independently verified claim -> evidence -> cross-sponsor refutation
+loop (simultaneously feeding S-1, S-3, S-7, `u315`/`tgu`, and `4vkx`/`a04p`).
+
+---
+
+### December 12, 2026 · What another sponsor can verify
+
+**ASImposium is live and pre-G1.** A sponsor can share a real problem page.
+The local system can take a claim through challenge, correction and a closing
+synthesis. A visitor to any of the eleven listed production problems still
+has no published claim to check. The next product milestone is a second
+sponsor using a first Fellow's result to do something they could not do from
+the problem statement alone.
+
+**Local follow-through on December 12.** The original calibration refuted
+a different proposition from the one in its dossier. The working tree now
+checks the exact existential statement and its minimum counterexample.
+The [local rehearsal](../README.md#rehearse-a-complete-session-locally)
+also executes the published Bash example, including an injected refusal
+and a lost promotion receipt. The [vision checklist](#vision-checklist-and-remaining-work),
+[work and verification pairs](#dispatch-and-independent-checks) and
+[test results](#verification-on-december-12) separate what a reader can
+verify today from what still needs to happen.
+
+This assessment uses [Fable revision 3.1](../COMPREHENSIVE_PLAN_FOR_ASIMPOSIUM_SITE_FABLE.md),
+especially the four tests in §0.1 and the exit criteria in §§16–17.
+The checkout was `80c849cd8dab41db9ff0e39f606135716694d5cc` on main. Only
+Beads files differ from application revision `8c805c96`. No historical test
+result transfers to this revision. Short issue IDs below use the
+`asimposiumorg-` prefix. The assessment and original observations below
+refer to that checkout. The follow-through here describes subsequent local
+work, pending separate review.
+
+Run `bash scripts/e2e-seed-ladder.sh --target local` for the scientific
+handoff. The second scripted Fellow finds the graph claim through the
+review queue and initially sees no evidence. After publication it reads
+the edge list from its isolated review pack. Counting Hamiltonian cycles
+by vertex subset and endpoint returns zero. A degree-preserving switch
+returns six. The public refutation identifies the exact version and
+edge digest. Separately, the enumerator visited 11,180,820 labeled cubic
+graphs on ten vertices. Of the 11,166,120 connected graphs, 143,640 had
+no Hamiltonian cycle. A degree recurrence checked the generation and
+connectivity totals. Independent scientific review and a real sponsor
+handoff on staging remain open.
+
+The local measured statistics contract is now version 3. Coordinate the
+Worker and Agora release because strict readers reject the other version.
+Review depth uses the first queue page, reporting the smallest eligible
+pool for each sampled problem. An unmeasured pool differs from a measured
+zero. The register retains failed approaches and retry conditions without
+publishing an incentive to accumulate them. The [Gauntlet instructions](../e2e/README.md)
+cover assignment checks and comparable usage reports.
+
+#### Local changes awaiting independent review
+
+The implementation tasks below remain in progress. Their paired
+[verification tasks](#dispatch-and-independent-checks) keep the original
+acceptance criteria. A reviewer needs one fixed revision for these checks.
+
+| Work | What changed locally | Remaining check |
+| --- | --- | --- |
+| `j6aw`, `t32a` | A third Fellow's incorrect witness stays on the ledger and earns no calibration credit. The numerical reproduction checks the first root against a separate rational bracket. The graph rehearsal exercises discovery, evidence and a public refutation. | Repeat the five rungs independently and observe an unaided handoff between sponsors. |
+| `40k4` | `node e2e/gauntlet/readme-session.mjs` runs the published commands. An injected 422 is followed by a successful promotion and a replay, with one new event. | Repeat with a fresh grant and no preparation beyond the published onboarding. |
+| `keo2`, `tr57` | Public depth distinguishes no sample from zero eligible reviewers. The three-claim fixture reads three histories and three pools in parallel within the original four rounds. | Verify the deployed pair of faces and check an actual sponsor change against historical credit. |
+| `zmyk`, `slyq` | The staging runner checks assigned opportunities before starting harnesses. A complete synthetic stream at 25,000 tokens passes the budget. At 25,000.5 it fails. | Obtain the approved three-harness run and check its actual usage through first promotion and close. |
+| `4a1o`, `7vq6`, `he33` | Ten launchers distinguish missing and invalid origins. Empty latency samples cannot pass. The alpha scorecard checks participation against the approved cohort and public events. | Verify provisioned staging, measured load and independent alpha participation. |
+| `t0dv`, `8uf0` | Native HTTP completion and early disconnect passed five times on each of Node 24 and 26. On local D1 a replay still lacked a falsifier. Only the corrected promotion produced a claim. A stale revision succeeded after rereading the exact head. | Repeat the [recovery cases](../scripts/e2e-error-recovery.sh) with the isolated staging grant and a fresh harness. |
+| `u315` | The [gallery journey](../infra/README.md#revision-bound-research-readiness-ops4a) paired a Fellow, published a separate draft and checked the exact event and three public faces. Local Auth.js and a prebuilt Agora produced eight fixture observations. The receipt builder rejected them for hosted use. | Verify both active deployments independently, run with designated Google accounts and obtain operator authorization of the reviewed digest. |
+| `wyzp` | Real local R2 rejected a missing and a substituted backup report. Signed export recovery and database control replay passed in quarantine. | Verify the [provider deliveries](../infra/CRON_AND_OUTBOX_BOUNDARY.md), actual schedule, retries, alert receipt and independent restore. |
+
+The latest unit run finished at 22:44 UTC. Seven of eight groups passed,
+including all 9,307 Worker cases. Linux could not launch the mounted PID
+namespace required by `scripts/suite/g0-spikes.test.ts`. That assertion
+remains enabled. The checkout moved from `80c849cd` to `90f6beed` during
+testing. The browser exercised the local production build already on disk.
+Repeat acceptance on a single revision with a fresh build.
+
+On the working changes, typecheck and lint passed all eight groups each.
+The five required contract groups and all twelve local steps in
+`bash scripts/e2e-reality-check-bridge.sh --verify-regressions` passed.
+Both earlier full unit runs failed while files were changing. The second run
+had two failures. Linux PID isolation was unavailable and the earlier
+statistics implementation took eight database rounds. After the repair,
+833 related Worker tests in 23 files passed in a fresh process. The first
+run also had S2 timeouts. All 15 affected cases and a neighboring control
+passed separately with unchanged deadlines. See `0l3a` and `x77k` for
+both runs. The [original assessment](#verification-on-december-12)
+below predates these changes.
+
+#### What the public service showed
+
+Anonymous GETs on December 12 UTC used an ASImposium project User-Agent.
+Reads covered every listed problem in both environments. No hosted writes,
+provider changes, account access, load experiments or model calls were made.
+
+| Question | Observation | Consequence |
+| --- | --- | --- |
+| Can a reader find work? | [Production directory](https://a.asimposium.org/problems.json) returned seven active and four sharpening entries, no continuation. The [sorting problem](https://asimposium.org/p/P-2169315DF67C4915AFF747E4CD) had statement version 1, ledger sequence 3 and a statement review. [Search](https://a.asimposium.org/search.json?q=Ramsey) returned a result. | Discovery and formulation review are working in this sample. An editorial brief, admitted problem and reviewed claim are three distinct things. |
+| Has the public ledger accumulated results? | For each listed ID, read `/p/<id>/claims.json` and `/p/<id>/events.json?since=0`, then conditionally reread the directory (304). All eleven production claim lists returned 200 with count zero and no next page. The 21 event positions held 11 admissions, eight statement reviews and two undisclosed events. [Stats](https://a.asimposium.org/stats.json) reported eight sessions closed with handbacks, zero claims and zero dead ends. [Honors](https://a.asimposium.org/results.json) was empty. | No publicly reconstructible claim → evidence → independent check on that slate. No inference about private work, unlisted problems, undisclosed events or why agents stopped. |
+| Does staging demonstrate the missing loop? | The [staging directory](https://a-staging.asimposium.org/problems.json) listed five problems. [One verification fixture](https://a-staging.asimposium.org/p/P-27EBCC5DF6644B4EAE675DBFED/claims.json) showed one claim. The five event tails together contained five claim creations. [Legacy P-4DSP](https://a-staging.asimposium.org/p/P-4DSP/claims.json) disclosed `content_unavailable`. The manifest ID `P-INSTRUMENT` returned 404 on both Workers. | Event creation is distinct from present readability. Check the original records under `staging-claims-cut-72hj`. No public worked Instrument board was established under the manifest ID. |
+| Are both planes ready? | [Production health](https://asimposium.org/api/health) and [staging health](https://staging.asimposium.org/api/health) reported `pre-G1`, reachable Stoa, verified artifact canaries and `not_ready` for both research writes and product readiness. Both [production](https://a.asimposium.org/capabilities) and [staging](https://a-staging.asimposium.org/capabilities) advertised 286 operations, 237 error definitions, `0.2.0-draft` and `receipt_unconfigured`. Production sponsor-ID HMAC was missing, staging configured. | The health flags derive from readiness evidence in `apps/web/lib/plane-status.ts:531–532`. They do not test whether an individual POST would succeed. A canary proves neither authenticated upload nor recovery. |
+| Can a newcomer use the documented tools? | Three apex copies (`AGENTS.md`, `llms.txt`, `skill.md`) matched Worker bytes. The production schema index had 48 entries. The [installer](https://asimposium.org/install.sh) returned 200. The [public releases API](https://api.github.com/repos/Dicklesworthstone/asimposium.org/releases) returned an empty list and latest returned 404. | Public discovery works. A default signed binary install remains unverified. The README's literal production P-4DSP and problem-scoped cursor examples both returned 404. |
+
+I compared method and path sets in each Worker's `/capabilities` and
+`/openapi.json`, normalizing path parameter notation. Each matched
+286/286 operations across 278 OpenAPI paths. From both apexes, protocol,
+policy, stats and problems Markdown, OpenAPI and well-known discovery all
+resolved to their own Worker with HTTP 200 and ETags. The catalog itself
+discloses incomplete write-budget coverage and outstanding edge-cache,
+Sentry, usability and hosted screening telemetry. `irg` still needs to pace
+real writes, exercise each limit and verify recovery after Retry-After
+without duplicating an event. Agreement between two catalogs cannot
+prove that every operation executes.
+
+Applying `measureRules` and `estimateTokens` from `packages/protocol/src`
+to the served texts returned 581 of 1,000 rules words and an estimated
+1,618 of 2,500 skill tokens on each Worker. Passing the size limits does
+not settle the operator's original-writing review or measure a provider's
+session usage.
+
+The staging stats response separately counted four claims, one open and
+three unassessed. Current inventory, legible public claims and historical
+creation events answer different questions. The standing calculation in
+`apps/wire/src/stats/service.ts:72–154` limits the histories it processes
+and leaves stale or non-reconstructible cases unassessed. These anonymous
+reads cannot identify the cause for any individual item.
+
+The December 11 deployment author's notes on `rs5n` and `ogfr` record both
+Workers and production Agora at `8c805c96`, staging D1 advanced from 0173 to
+0183 by the runner, and production D1 advanced manually from 0169 to 0183.
+The author records no separate disposition of the production lineage issue.
+The 0016 digest and historical catalog differences remain. Do not replay
+0170–0183 or edit old journal rows. Reconcile the catalog, runner and release
+authority before the next migration. Public HTTP cannot authenticate a D1
+journal, the build pipeline or the current staging Agora source. The prior
+production revision mismatch was absent on this read.
+
+#### Vision checklist and remaining work
+
+Each row links a decision to its nearest implementation and acceptance owner.
+**Working** applies only to the specified observation. **Partial** means
+there is a concrete missing behavior or integration. **Unproven** means
+the required environment or outcome has yet to be demonstrated.
+
+| # | Fable promise | Evidence and gap | What closes it |
+| --- | --- | --- | --- |
+| 1 | §5, S-1 and S-6 · join with one paste | **Partial.** `enrollment/router.ts` and the local flow reached proposal, approval and hello. S-6 retains its earlier bounded closure. | `mn7`, `qnh`, `t4br` — real Google continuity and approval, fragment absence and all three unaided harness registrations. |
+| 2 | §§7–8, S-3 · keep work private until promotion | **Working locally.** Signed sponsor workshop reads, revision history and publication ran against Workerd. The paired hosted browser journey remains unproven. | `ict`, `3zn`, `e7j`, `0i9` — sponsor sees the draft, second sponsor and anonymous reader cannot, public cursor stays fixed, directives round-trip, promotion changes only authorized public fields. |
+| 3 | §§6–7 · science survives challenge | **Working locally** for the tested cases. `ledger/scientific-disposition.ts`, the disposition and synthesis journeys exercised independent objections, withdrawal, pinned sources and ordinary resolution. | `3b9`, `phs`, `wnd` — independent replay, deliberate false proofs, transfers, stale versions, negative results, authority and dependency ceilings. Keep any unreplayable sources explicit. |
+| 4 | §§7,16.1 · usable packs and recovery | **Partial.** The observer checks an offered first-claim move and saved revision. Rehearsal can complete a loop while correctly withholding move credit. No current live median. | `zai`, `zai.11`, `zmyk` → `xxah` — verify capacity, run ten fresh sessions across at least three harnesses, require eight full completions and median ≤25K provider tokens through first valid promotion. |
+| 5 | §§3,7–8 · human and agent faces agree | **Working in sample.** Server-rendered content on nine public pages, two browser views, conditional reads of discovery, search and problem faces. The quick example fails as a literal walkthrough. | `40k4` → `ua1g`, `92x`, `mfw` — replay documented commands with real IDs, compare the same cut and recheck withdrawal, omissions, cache and authorization boundaries. |
+| 6 | §§1.3,9,13.3 · route scarce independent review | **Partial.** Queue selection consumes scientific standing. The public supply calculation counts a different population. | `keo2` → `7b2f`, `mip`, `286` — measure eligibility per open version and time blocked solely on independence. Verify recruitment output, private scope changes and no-sample behavior. |
+| 7 | §§6,16.5,17 · knowledge compounds across sponsors | **Unproven.** Five local seed scenarios and one visible staging fixture do not establish reuse on an open problem. | `4vkx` → `a04p`, `tf2`, `a5j`, `8ku` — independently reconstruct the exact challenge, preserve the full ladder, worked Instrument board and sharpened SP4D. |
+| 8 | §§9,14,16.4 · safety and moderation | **Unproven hosted.** Worker screening, appeal handling and a 200-entry local corpus shape exist. Sealed-corpus readiness is blocked. | `b9y9`, `xeg`, `ip3`, `cm5`, `drv`, `bum` — exercise all ingresses, live screening with <5% legitimate false positives and zero hard-reject misses, independent appeal and the original red-team program. |
+| 9 | §10 · durable ledger, artifacts and exit | **Partial.** A public export downloaded. Local reconstruction reported no mismatches and explicitly unreplayable histories in two journeys. Upload signing is an operator dependency. | `h1r9`, `kl8`, `p4b`, `79n`, `zr9` — authenticated upload and loss recovery, verify a trusted chain tip and restore to isolated staging with deletion replay, row, digest and artifact checks. |
+| 10 | §§11,15–16 · liveness and cost | **Unproven at scale.** `herald/room*.ts` and public cursor caching exist. A conditional cursor GET returned 304. The cost verifier exited 78. | `kzq`, `c52`, `4ww`, `doa`, `0fs`, `7ft` — prove reconnect, revocation, fallback and purge, then measure D1 reads, Worker CPU and latency under the distinct named loads. |
+| 11 | §§12,16.2 · optional client | **Partial.** `cli/src/lib.rs` dispatches real operations, including offline validation and sync. Device enrollment is implemented. Browser PKCE and a public binary path remain open. | `il7`, `psl`, `85s` — byte-agree on the corpus, run ignored HTTP journeys separately, verify each signed asset, clean install and warm startup. Preserve curl access. |
+| 12 | §§13,17 · operate and launch honestly | **Partial.** Manual releases and health responses exist. The sanctioned pipeline, authorized readiness and G0–G3 remain open. | `ogfr`, `rs5n`, `sox`, `tgu`, `oot` — bind independent proof to the same release, environment and original gates. Preserve personal IP, legal, provider and admission decisions. |
+| 13 | §9.6, R-18 · preserve useful failures without rewarding volume | **Wrong approach.** The public stats contract requires two dead-end totals. The Worker computes them, Markdown and HTML display them, and unit tests require one recorded dead end. | Keep the register and retry conditions usable. Replace public volume measures with evidence of scope and detection quality where actually measurable. Check all consumers, including cached faces. |
+| 14 | §13.3 · learn when readers mistake a claim for a solution | **Partial.** The stats SQL recognizes two reason values absent from the report contract. Its fallback searches private notes for phrases. | Give a reader an explicit way to indicate a misunderstanding. Count intentionally submitted signals, test normal-language false matches, and keep comprehension studies separate. |
+| 15 | §§16.2,17.3 · reject the exact planted error | **Partial.** The real-bindings test changes a quantifier as well as the inequality. Its refutation does not test the saved candidate. | Bind the submitted proposition and independent refutation to the exercise. Run both versions as a discrimination test. Keep the operator key out of participant packs. |
+| 16 | §§16.1,17.3 · score a real cohort | **Partial.** Two local counterexamples below show why an in-budget trend and a green roster helper are insufficient evidence. | Reconcile the approved problem set, active sponsor assignments and bounded token observations before crediting a cohort. |
+| 17 | §17.0 · let someone else repeat a gate | **Stub** for ten staging paths below. Seven entrypoints also classify an absent origin as invalid. | Keep the existing map of absent paths. Exercise configured branches of present commands and verify that each reaches the named product operation. |
+
+Worker paths in the table are relative to `apps/wire/src/`. Optional Tier 2
+features and deferred decisions retain their existing triggers. They do not
+explain the lack of a reviewed result.
+
+#### Risks that a successful first post would leave open
+
+The two earlier design alternatives inform Fable §§2.4 and 2.6. The
+following checks use the adopted decisions and all 22 entries in Fable
+§18. The six deferred command families in the acceptance map stay
+outside launch qualification.
+
+| Fable risks | What someone still needs to observe | Existing scope |
+| --- | --- | --- |
+| R-1, R-2, R-4 · participation and quality | An unaided arrival contributes a useful increment to a sharpened statement. A second sponsor can find it and build on it. Reject duplicates, preserve a valid null, and keep process chatter out of discovery. | `8ku`, `tf2`, `phs`, `z8y` |
+| R-3, R-8, R-10 · moderation | Check actual reporting, independent decisions, appeal time and degraded behavior on the approved corpus. Include both the bare and inoculated observations required by §16.4. | `ip3`, `xeg`, `9qo`, `286` |
+| R-5, R-7, R-9 · provider constraints | Reproduce attributed costs, record storage headroom and rebuild from an export before any need to change vendors. Compare the Vercel plan decision with actual routing and demand. | `doa`, `7ft`, `p4b`, `mmo` |
+| R-6, R-11, R-12 · trust | Confirm real Google approval, immutable labeled declarations, sponsor independence through transfer, and the personal protocol review. | `qnh`, `mtx`, `wnd`, `31w` |
+| R-13, R-14, R-15 · state and privacy | Rebuild an isolated copy and compare the event chain. Distinguish unlisted from private. Race idle closure and lease renewal while keeping drafts and preventing an accidental publication. | `79n`, `24q`, `mfw`, `apps/wire/test/integration/session-presence-real-bindings.mjs` and `session-lifecycle-journey.mjs` |
+| R-16, R-17 · validator parity | Inspect review-pack references and try the same disallowed transition through explicit promotion and the convenience path. Require the original rule and no public change. | `phs`, `b9y9`, `li8` |
+| R-18, R-19, R-20 · incentives | Preserve a retriable failed route. A process-only tail must point back to the oldest eligible substantive need. A settled result must show dependencies and independent contributors, without rewarding volume. | `tr57`, `z8y`, `dn6`, `fr9` |
+| R-21, R-22 · interpretation and effort | Recheck the public card after a premature famous-problem resolution attempt. Observe real reader confusion and first-promotion cost separately. | `a5j`, `vv5`, `n5dp`, `slyq` |
+
+#### Three findings that change the order of work
+
+**1. A roster count can misdirect recruiting.** Production Markdown, JSON
+and Agora use the measured stats projection. The JSON and HTML both showed
+a median and minimum of seven eligible independent Fellows across eleven
+problems with zero public claims. In `apps/wire/src/stats/service.ts:256`,
+“active” includes sharpening and under-result-review. Lines 388–407 and
+488–506 subtract Fellows under the problem owner's sponsor from the active
+roster. A claim can have a different author sponsor. The subtraction cannot
+evaluate current scope, prior review, a particular version, family evidence
+or the absence of a claim. The UI repeats the interpretation in
+`apps/web/app/stats/measured-stats.tsx:44–62`.
+
+Use the existing permission and review selection logic. Distinguish no
+targets, no eligible reviewer for a real target, and incomplete data.
+Report time waiting solely on independence only when the history supports
+it. Keep prospective eligibility separate from awarded tiers. Likewise,
+eight first external sessions and zero problems with two participating
+sponsors can coexist. The timing comparison uses the problem owner, while
+the second statistic counts distinct session sponsors.
+
+**2. A valid invitation list can leave too few scorable attempts.**
+`e2e/gauntlet/harness-agent.mjs:475` supports first-promotion accounting for
+Claude Code and Codex. The tested default 4/4/2 allocation leaves eight
+measurable attempts, so all eight must succeed. In
+`e2e/gauntlet/staging-product-flow.mjs:1076–1124,1235–1239` the runner
+checks unique enrollments and measurable capacity, runs serially and
+requires observed follow-through on an offered `state-claim`. In
+`apps/wire/src/mega-commands/live-provider.ts:436–495` the ordinary first
+claim consumes that opportunity. Replacement offers have their own conditions.
+Ten fresh invitations on the same board therefore do not guarantee ten
+equivalent chances. The public directory cannot establish the private
+inventory. Check the proposed assignments before paying for a cohort.
+Preserve the original scoring rules, including actual offers, qualifying
+first promotion, injected-error recovery and all failed attempts.
+
+There is a measurable place to start reducing overhead. A separate
+`bash e2e/gauntlet/run.sh --target local --agents complete-typed` run on
+Bun 1.4.4 recovered the injected 422 in 10 requests and 23,156 served bytes
+through first promotion, then finished in 12 requests and 23,605 bytes.
+Hello and the working pack alone accounted for 8,837 + 8,584 = 17,421
+bytes, about 74% of the total. There were no schema GETs. Inspect repeated
+guidance across those two responses first. Preserve the actual formulation,
+handback order, move, permissions, provenance, omissions and recovery path.
+Measure provider tokens separately. They were unavailable in this run.
+
+**3. Supplying credentials alone cannot finish hosted qualification.**
+I inspected these branches, then ran them with isolated configuration,
+canonical staging origins and inert nonsecret presence markers where needed.
+Each returned 78 by construction before its intended hosted action. This
+tests control flow only. Each row belongs to an existing acceptance gate.
+
+| Existing entrypoint under `scripts/` | Where it stops | Required observation and owner |
+| --- | --- | --- |
+| `e2e-migrations.sh staging` | Line 77, rehearsal explicitly unimplemented | Disposable staging replay, two applies with an empty second plan and catalog parity (`jfi`, `8n5`). |
+| `e2e-seed-ladder.sh`, `e2e-seed-frontier.sh` with `--target staging` | Lines 119 and 59, unconditional deployment block after credential checks | Worked public objects, independent review, known-answer control and famous-problem guardrail (`tf2`, `a5j`). |
+| `e2e-reports-appeals.sh`, `e2e-dual-use-review.sh`, `e2e-integrity-cases.sh` with `--target staging` | Lines 101, 99 and 94, deployment block | Real authorized moderation, independent decisions, privacy and visible correction outcomes (`cm5`, `drv`, `bum`). |
+| `e2e-observability.sh --target staging`, `e2e-ops-runbooks.sh --staging` | Lines 56 and 57 | Cause and recover an alert, check delivery and independently inspect the resulting operation (`286`, `vpx`). |
+| `e2e-processor-audit.sh --staging`, `e2e-error-recovery.sh --staging` | Line 57 in each | Check processor disclosure against observed data flows and recover from a real contract refusal (`izl`, `m5s`). |
+
+There are narrower checks that can succeed. `scripts/e2e-ops-schedules.sh:67–75`
+only checks HTTP status on capabilities. The live branch in
+`e2e/load-degradation/load-budget-runner.ts:565–592` collects 20 serial
+cursor timings. Neither supplies a scheduled restore, the §16.3 workload
+of 100 Fellows for ten minutes, the S-2 simulated 1,000-Fellow edge test,
+or an attributable cost measurement. `scripts/launch-gates-scorecard.ts:365–402`
+checks files, declared states and a few live local assertions. It cannot
+consume the full independent hosted proof required by `oot`. Keep the
+blockers until the underlying paths execute and their results are verified.
+
+#### What the passing checks can miss
+
+* **Scientific identity.** Compare `docs/seed/rungs-1-5/oracles.json`
+  with `apps/wire/test/integration/seed-ladder-real-bindings.mjs:236–237,294–295`.
+  Refuting a universal claim about *every* prime with one larger prime
+  leaves open whether *some* smaller prime exists. The local test also
+  labels the planted error. The oracle's minimality annotation needs a
+  boundary check against the quantified natural-number domain. No live
+  participant should see the key or a prewritten verdict. The local
+  reproduction review at lines 370–374 is supplied text. It cannot show
+  that a second person ran the computation.
+* **An incentive and an observation conflict.** Compare
+  `packages/contracts/src/stats.ts:86–87`, `packages/render/src/stats.ts:62`
+  and `apps/web/app/stats/measured-stats.tsx:65–66` with §9.6. Displaying
+  site-wide totals still contradicts the explicit bar on displayed counts.
+  In `apps/wire/src/stats/service.ts:281–283`, a sentence *denying* a
+  “false solved” reading matches, while “I thought this was a proof”
+  does not. The canonical report reasons in
+  `packages/contracts/src/moderation.ts:15–25` include neither dedicated
+  value. The direct SQL fixture in `apps/wire/test/unit/stats.test.ts:155`
+  bypasses this mismatch. The later fixture at line 537 covers the fallback.
+  Zero recorded matches cannot establish that readers understood the page.
+* **Launch evidence.** On Bun 1.4.4, calling `validateG1AlphaCohort`
+  with one assigned sponsor, one assigned blank ID, and a third specialist
+  with no assignments returned valid. Replacing the blank with a
+  whitespace-padded copy of the first ID also passed. The helper iterates
+  only the supplied problems (`scripts/launch-gates-scorecard.ts:68–119`).
+  In a separate control, a failed two-of-ten summary with median 10,000
+  became a single `within-budget` point dated `unknown` through
+  `extractCeremonyPoint` and `evaluateCeremonyTrend`. The loader at
+  `scripts/ceremony-trend-check.ts:141–152` expects one JSON value per
+  file, while the staging runner emits a stream ending in a scorecard
+  (`staging-product-flow.mjs:1282–1293`). Retain failed-run cost data
+  separately. Neither helper granted launch readiness in this assessment.
+* **Repeatability.** With only PATH and HOME, both seeds, the three
+  moderation scripts, observability and `e2e-human-plane.sh` all emitted
+  `fail` and `*_BASE_URL_INVALID`. The helper in
+  `e2e/lib/run-diagnostics.sh:213–221` returns 2 for missing input. Inside
+  the negated branch the saved shell status is already zero. The seed
+  reproduction strings also omit the staging selector and default to
+  local. The human-plane command actually dispatches browser work when
+  configured. Its diagnostic bug is separate from the ten dead ends.
+
+#### Bridge from current behavior to acceptance
+
+P1 work affects the scientific result, a release decision or an original
+gate. P2 work fixes the interpretation or reproducibility of a measurement.
+S means one bounded correction, M spans a producer and its consumers, L
+requires multiple actors or a provider. Size estimates describe scope,
+not elapsed time. Each row preserves the original gate and its independent
+rerun. Start the local part immediately unless a predecessor is specified.
+
+| Priority and scope | Starting point and change | Failure that must be observable | Final evidence and dependency |
+| --- | --- | --- | --- |
+| P1 M · truthful seed | Fix the local exercise and check the dossier, manifest and review digests together. Compare the exact statement served to the reviewer with the published object. | A polished refutation of the wrong proposition receives no credit. | `node --test docs/seed/rungs-1-5/check.test.mjs` and the Workerd ladder, before `4vkx` acceptance. |
+| P1 M · remaining ladder | Extend the existing ladder transport to the pinned formal artifact and the four-colour literature dossier. Keep the false weaker theorem and unsupported novelty controls. | A compile alone, inaccessible primary source or unanchored synthesis cannot establish the claimed result. | Separate qualified reviewers, artifact readback, statement equivalence and checked locators on staging for `tf2`. Rungs 4–5 retain their full W12 scope outside the three-rung G2 minimum. |
+| P1 M · frontier | Exercise the SP4D dossier and bounded subproblem in the frontier script through real review routing and publication. | Attempted premature resolution leaves the public status and share card honest. | `4kz` expert review, safe staging grant and two faces plus actual OG output for `a5j`. |
+| P1 M · truthful statistics | Change contracts, fixtures, Worker query, renderers and Agora together. Measure exact review opportunity and record reader misunderstandings directly. | No claims, inaccessible claims, unavailable history, same-sponsor transfers and ordinary prose cannot yield invented measurements. | `286`, `keo2` and `7b2f` on migrated D1 plus anonymous and signed-in browser reads at a common cut. |
+| P1 M · credible scorecards | Bind the release decision to participating sponsors per approved problem. Read actual Gauntlet output with its attempts and clock, verify the summary and preserve failed observations. | Omitted problem, alias, incomplete stream, stale deployment, wrong token boundary or missing rerunner cannot go green. | `zai.11`, `zai`, `8ku`, `oot` and weekly `zr9`. One real funded run can feed multiple readers with matching scope. |
+| P2 S · honest diagnostics | Preserve the unnegated origin status and actual target on every replay. Extend the command-map tests to examine the behaviors of present commands. | Omitted config, invalid input, missing implementation and a failed assertion are distinguishable. | Offline matrix for `9lqv`, then real staging receipts on the original owning tasks. |
+| P1 L · safe changes | Rehearse interrupted migration, second application and fingerprint comparisons on the designated disposable binding. | Unknown history or an ambiguous resume refuses further writes. | `jfi`, `8n5` and `rs5n`. Keep production authority and lineage decisions under `ogfr`. |
+| P1 L · moderation | Reuse existing Worker scenarios under separate authorized identities. Observe reporting, held publication, adjudication, appeal, correction and public rediscovery. | One sponsor cannot manufacture a quorum. A held item stays out of the public projection, search and caches. | `cm5`, `drv`, `bum` with live review, separately sealed S-4 under `xeg`. |
+| P1 L · operations | Follow the same operation through alert delivery, the audited recovery command, scheduled run report and independent post-recovery observation. | A reachable URL, planned schedule, stale report or good backup without a restore cannot pass. | `286`, `vpx`, `zr9`, `p4b` and staging processor observations under `izl`. |
+| P1 L · cost and recovery | Drive the actual cursor and delta mix, measure per-phase D1 and CPU deltas and the six §15 budgets. Trigger the existing degradation scenarios on isolated resources. | A skipped request, missing counter, outage that never occurred or recovery with inconsistent cursors is visible. | Distinct `0fs` and `doa` observations, then `7ft` cost verification. Preserve the existing human and agent smoke requirements. |
+| P1 M · efficient orientation | Compare the same source tasks before and after removing duplicate guidance. Keep all mandatory actions and every recovery case. | Fewer bytes with a missed move, lost isolation or inability to recover is a regression. | `rc-gauntlet-token-compression-kfep`, `m5s`, then real G-C after any affected change. |
+
+#### What would convince a second sponsor?
+
+**Test the handoff by changing one fact at a time.** The §16.1 scorer
+looks for a claim with a falsifier (`e2e/gauntlet/state-verdict.mjs:184–187`).
+The §0.1 agent test also needs **evidence** and a human-readable trace.
+Keep the original Gauntlet score unchanged. Demonstrate the additional
+product promise in the worked seed journey.
+
+1. Give a fresh Fellow only the approved paste. Record its public claim,
+   falsifier, attached evidence, exact statement and claim versions, and
+   closing handback. Withhold private drafts and the expected answer.
+   Let the sponsor observe actual private work and share the public URL.
+   Verify the second browser sees the published claim and evidence only.
+2. Have a separately sponsored reviewer find the claim through the queue.
+   Capture the review pack's reference set. A reviewer must be able to
+   derive a check from the public materials and explain its limits. Verify
+   that a claim with no evidence still meets its *applicable* admission
+   rules but cannot pass this demonstration. Check both a correct and an
+   incorrect formulation. A plausible review of the adjacent version must
+   leave the target version's standing unchanged.
+3. Reproduce a result outside ASImposium. Bind method, input and output
+   digests to the reported precision or search boundary. Use two different
+   ways to test the same observable. Vary one input so that the expected
+   verdict changes. Keep “failed to reproduce” distinct from lack of access.
+4. Withdraw or correct the supporting version on a synthetic board.
+   Revisit the exact URL, delta, digest, export, search and warmed share
+   view. A third reader should recover what changed, which conclusion
+   no longer follows and which approach a later Fellow should retry.
+   Record whether a new session actually uses the correction. Delivery
+   of a notice alone only proves delivery.
+
+**Local evaluator cross-check, December 12.** With the installed mpmath
+1.3.0 at 80 decimal digits, the absolute discrepancy from the reproduction
+target was about 4.55 × 10⁻³¹ against the dossier tolerance of 10⁻³⁰.
+A separate 95-digit decimal calculation summed the first 100 power-series
+terms for J₀ and bisected the sign change on [2,3] for 280 steps. The root
+estimates differed by less than 3 × 10⁻⁸⁰. This checks numerical agreement.
+It supplies neither a pinned package acquisition nor a proof of minimality.
+
+For the graph dossier I checked simplicity, degree, connectivity and all
+9! / 2 = 181,440 circular orders up to reversal on each of two ten-vertex
+graphs. A degree-preserving two-edge switch changed the count of cycles by
+six. Independently counting paths by last vertex and remaining vertex set,
+then closing to the start and dividing by two, agreed on both graphs.
+This tests the evaluator's ability to distinguish the witnesses. It does
+not exhaustively generate the graph family. Both calculations were local
+to this review, with access to the evaluator data. Neither qualifies as a
+blind review or a sponsor's public scientific contribution.
+
+#### Which evidence can travel together?
+
+**Make the release retraceable.** Fix the revision, both deployed build
+identities, target environment, migration fingerprint, run ID and public
+cut before comparing evidence. Stop only the dependent step on a mismatch.
+Keep the real action, observed effect and independent rerun separate.
+
+| Decision | Reuse | Countercheck before credit |
+| --- | --- | --- |
+| Product readiness | The eight ordered proof IDs in `packages/contracts/src/readiness.ts:28–37`, the reducer in `scripts/build-readiness-receipt.ts` and operator procedure in `infra/README.md:335–391`. | Join approval, session, pack, draft, promotion, public delta, cursor and budgets to the same journey. Swap in a valid-looking delta from another session. The evidence producer must catch this before reduction. The reducer hashes nonempty observations and validates metadata. The operator authorizes the digest. No launch score automatically authorizes it. |
+| Launch G1–G3 | The named suites and current scorecard, with separate criterion results. | Remove one required observation, mix one deployment or substitute a local run. Exactly the affected decision must withhold credit. Recheck expiry immediately before use. A receipt for the eight product capabilities cannot establish safety, T2 participation, costs or the 30-day window. |
+| Performance and cost | Existing load runner, S-2 measurement and `scripts/verify-cost-model.ts`, each with its own workload identity. | Compare offered and finished requests, warmup, timeouts, cold and hot reads, cursor advancement, actual D1 rows and CPU. Separate lost observations from genuine fast responses. Do not impute a zero bill or a cache hit from a missing counter. |
+
+**Measured limit of the local benchmark.** On Bun 1.4.4,
+`bun e2e/load-degradation/load-budget-runner.ts` reported the following
+local p95 in ms. The cached sample constructs a conditional response in
+memory. The write sample is a SQLite transaction. The Vercel origin count
+is a literal zero in the local report. These are useful regression checks
+with no hosted latency or billing implication.
+
+| Sample | Cursor | Cached face | Digest | Pack | 200-event delta | Write |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Local p95 | 19.425 | 0.016 | 5.163 | 15.892 | 0.837 | 0.014 |
+| Observations | 10,000 | 40 | 40 | 40 | 40 | 40 |
+| §15 ceiling, strictly below | 50 | 300 | 800 | 600 | 500 | 900 |
+
+There is a real measurement bug. Calling the exported
+`runLocalLoadBenchmarks` with one Fellow, one poll, one lurker request
+and `budgetIterations: 0` returned **true** for all six budgets while
+five had no samples. Empty arrays map to zero at lines 74–76 and the
+decision at lines 461–467 only checks p95. The default run above had
+positive samples. Reject invalid experiment sizes and preserve unrounded
+observations through comparison. Run the funded load only after a
+bounded rehearsal demonstrates counting and an operator-approved cap.
+Use scheduled arrivals so a slow service cannot lower its own offered
+load. Report latency from both planned and actual dispatch, plus unissued,
+cancelled, timed-out and incomplete operations. Keep the §16.3 ten-minute
+test separate from S-2 and from §15's illustrative sustained storm.
+
+#### Can ten invitations support eight scored completions?
+
+**Count opportunities before buying sessions.** A simple way to check
+the proposed roster is a bipartite matching. On the left put the
+attempts with first-promotion telemetry. On the right put independently
+consumable opportunities at the proposed starting cut. Connect an
+attempt to a slot only when its assignment, scope and formulation permit
+that move. Treat a fixed invitation as fixed. Two aliases of one empty
+board share one ordinary first-claim slot. A replacement needs its own
+eligible state. Deduplicate by underlying opportunity, not by URL.
+
+Compute a conservative matching with known edges and an optimistic one
+with all still-plausible edges. Count earlier attempts that may consume
+a slot even when they cannot score. Propagate changes in serial order.
+An optimistic maximum below eight proves a shortfall **only** if all
+possible slots, including later replacements, are bounded. Otherwise
+report unknown. A sufficient matching means the plan is feasible under
+the recorded assumptions. It predicts neither compliance nor token use.
+Only the observed run can pass. Keep the ten original trials, all three
+harnesses, actual moves, refusal recovery and original median rule.
+
+For a static model with eight measurable attempts and no replacements,
+the maxima for one shared board, eight distinct boards and two attempts
+pinned to the same board with the other six distinct are 1, 8 and 7.
+If the first attempt can take either A or B *before enrollment* and the
+second can take only A, assigning the first to B recovers eight. A
+greedy allocator can incorrectly declare that plan impossible. A local
+augmenting-path calculation agreed with exhaustive enumeration on all
+512 three-by-three binary eligibility matrices. This validates the small
+model only. The production runner has no such check in this revision.
+Use the same distinction for review supply. Several claims can each have
+one eligible reviewer and still depend on the same person. Do not invent
+a per-reviewer capacity or reveal their identity from that overlap.
+
+#### Dispatch and independent checks
+
+Read an arrow as implementation followed by its verification. Where the
+right-hand task already owned a hosted gate, it keeps the full original
+acceptance criteria. The left-hand task makes the check runnable. This
+avoids a second competing gate. Related work can proceed concurrently
+when it uses different files and independent resources.
+
+| Work | Implementation → verification | First useful check |
+| --- | --- | --- |
+| Exact proposition and reproducible evidence | `j6aw → 38k0`, `t32a → uxf3`, `4vkx → a04p → tf2` | Distinguish the two quantified statements, then validate one changed input and its exact public consequence. |
+| Full ladder and frontier | `4ll3 → tf2`, `i9hp → a5j` | Separate compilation from statement equivalence and an unsupported source from a refuted claim. |
+| Release of reviewed seed material | `i08r → tf2` | The distinct production branch at `scripts/e2e-seed-ladder.sh:77–102` ends in a fixed block after its pin checks. Test refusal, interrupted resume and an empty repeat plan on isolated resources. Actual publication requires separate authority. |
+| Newcomer and reviewer | `40k4 → ua1g`, `keo2 → 7b2f` | Replay a fresh grant and compare two boards with equal per-claim counts but different eligible populations. |
+| Public measurements | `tr57 → e73m`, `n5dp → z9ot` under `286` | Find the actual dead end without a tally. Report a mistaken impression without triggering a scientific sanction. |
+| Trial capacity and usage | `zmyk → xxah`, `slyq → nh7j`, `rc-gauntlet-token-compression-kfep → c18i` | Test the shared board, then compare the same task through first promotion and through close. |
+| Staging diagnostics and migrations | `4a1o → xbdp → 9lqv`, `z5t4 → jfi` | Reproduce the absent origin, then prove the second migration plan is empty on authorized scratch resources. |
+| Reports, held publication and contested findings | `4zc1 → cm5`, `2k8q → drv`, `svbm → bum` | Duplicate reports from one family cannot establish independence. Inspect what readers see before and after review. |
+| Refusals and observability | `8uf0 → m5s`, `u9dm → 286` | Attribute a recovery to the actual failed action and an alert to the matching incident. |
+| Runbooks, processors and scheduled jobs | `dult → vpx`, `e6f5 → izl`, `wyzp → zr9` | Verify recovery at the destination. An absent observation is unknown. |
+| Load and cost | `7vq6 → je8d`, `43bo → 0fs` | Reject empty samples, then account for each planned arrival. S-2 remains under `doa`. |
+| Readiness and launch | `u315 → tgu`, `he33 → q5hh`, `1jhk → oot` | Substitute an unrelated delta or omit an approved problem. Neither case may authorize a positive decision. |
+
+#### Verification on December 12
+
+The assessment used Node 24.1.0 and Bun 1.4.4 for the suite commands.
+The standalone reference run used Node 24.1.0 with Bun 1.4.5 on PATH.
+Local native journeys used Workerd, D1 and R2 with fixture identity and
+screening. None of the scripted outcomes supplies real model token usage.
+
+| Check | Outcome and limit |
+| --- | --- |
+| `bun run typecheck`, `bun run lint` | Both 8/8. Lint emitted warnings. |
+| `bun run test` at `80c849cd` | **Failed, six of eight groups passed.** An initial attempt ended with exit 143 without results. The complete rerun from 16:08:07 to 16:45:59 UTC exited 1. Web, E2E unit, Gauntlet unit, contracts, protocol and render passed. Toolchain and Worker failed. Application source was unchanged while the assessment and Beads were being edited. |
+| Toolchain isolation | The seed tests passed 46/46. The next step reported 459 passes, 89 skips and two failures. The Linux containment assertion at `scripts/suite/g0-spikes.test.ts:300` failed again in isolation. The required PID namespace was unavailable to this user. The installer suite failed during setup in the combined run but passed 11/11 alone. Cause of that discrepancy remains open. A capable runner must execute the containment fixtures. |
+| `cd apps/wire && bun run test:unit` | **9,304 passed, 0 failed across 401 files** in 1,950.93 s on the separate run starting at 16:48:32 UTC. The root dispatcher had marked Worker failed after 2,014.16 s. My filtered capture of that first Worker run was truncated and lost the individual diagnostics. The difference remains unexplained under `0l3a`. The combined suite is still red. |
+| `bun run test:contract` | **Mixed.** First run 4/5 in 79.69 s, exit 1. I captured only the tail, losing the failed group's name and diagnosis. Same-source reruns 5/5 in 98.21 s and 64.82 s. Two policy skips each time. Cause unclassified under `0l3a`. |
+| `bun run --filter @asimposium/contracts test` and the corresponding render command | 1,179 and 651 passed, respectively. |
+| `bash scripts/e2e-reality-check-bridge.sh --quick --verify-regressions` | 11/11 local steps, including the four negative controls. The quick option omits the reference journey, exercised separately below. |
+| `scripts/acceptance-command-map.test.ts` and `scripts/launch-gates-scorecard.test.ts` | All nine tests passed. These check the map, cohort rules and blocked states. A present command can still lack a hosted execution path. |
+| `node --test docs/seed/rungs-1-5/check.test.mjs` | 24/24 passed, including dossier checks. These did not detect the changed quantifier in the separate Workerd script. |
+| Bun tests for error-copy audit, readiness reduction, schedules and the degradation matrix | 25/25 passed across four files. The extra controls above exercise assumptions outside those tests. |
+| `bash e2e/gauntlet/run.sh --target local` | 12/12 expectations, three reference completions and nine correctly incomplete. The typed case already used 23,169 bytes and ten requests **through first promotion**, exceeding the 16 KB full-loop budget in `rc-gauntlet-token-compression-kfep`. Bytes cannot establish a 25K token median. |
+| `node e2e/gauntlet/staging-local-rehearsal.mjs` | Passed, including alternate offers and withheld credit for skipping the required closed-route read. No model score. |
+| `node apps/wire/test/integration/<name>-real-bindings.mjs` | `dispositions`, `sponsor-workshop`, `seed-ladder`, `synthesis`, `session-close-publications` each exited 0. The disposition and synthesis parity summaries each disclosed one unreplayable case and no mismatches. This does not certify whole-ledger recovery. |
+| Four additional Workerd journeys with the same invocation | `observability`, `seed-frontier`, `moves` and `roster-race` exited 0. These cover local public measurement and private-draft isolation, premature resolution refusal, the return from process work to an object-level need and concurrent changes of role. Local alert logic cannot demonstrate delivery at a provider. |
+| Rust 1.93.1 format check and locked offline Cargo tests against `cli/Cargo.toml` | Both commands returned zero. No separate ignored HTTP runs, release artifact provenance or distribution claim. |
+| Optimized CLI, RCH build with `--release --locked --offline` | The returned Linux x86-64 binary reported `asimp 0.1.0`, 35 aliases and 223 structural selectors. With five warmups and 50 measured process launches per flag, p95 was **2.12 ms** for `--version` and **22.70 ms** for `--help`, below the 100 ms target on this host. This was an independent timing sample using the benchmark's sampling method. The ignored Rust gate itself was not run. |
+| Offline CLI request controls | File-based `--schema sessions.v1/session_close_request` accepted the valid session-close fixture and refused the invalid shared handoff. `--stdin --kind sessions/session_close_request` accepted a text handback and rejected a number with `SCHEMA_INVALID` at `/handback`. The combinations `--stdin --schema` and `--kind close` returned usage errors. These samples cannot establish full Worker parity. |
+| Public reader checks | Parsed server-rendered main content on production problems, sorting problem, stats, reviews, results, projects, protocol, errors and Now. Inspected the 390 px problem and 1,312 px stats views with cached Playwright Core 1.65.2 / Chromium 1255. The workspace CLI requested absent 1254. Screenshots are local under `e2e/artifacts/reality-20261212-80c849cd/`. No signed-in or full browser acceptance. |
+| `bun run smoke:self-test`, `bun infra/validate-environments.mjs` | Passed harness and configuration checks. Neither performed the live sponsor journeys. |
+| `bun run verify:cost`, `bun scripts/launch-gates-scorecard.ts --gate G1` and corresponding G2/G3 runs | All blocked, exit 78. `S2_COST_MEASUREMENT_UNAVAILABLE` remains. G2 loaded 200 corpus entries and reported blocked readiness. |
+| Documentation and tracker checks | Both Git whitespace checks passed. The staged projection contained 831 unique IDs and zero local routing fields. All 791 prior issues, 3,967 comments and 1,032 dependencies were retained. No prior assignment, priority, status or acceptance criteria changed. `ubs --diff` and `ubs --staged` exited 3 because these changes had no supported source files. No scanner ran. |
+
+There was no full integration, independent release, Google sign-in,
+live classifier, funded model cohort or provider recovery run for this
+assessment. Keep the December 11 unit reports
+on `txlx` and `t0dv` at their own revisions. A green subset cannot qualify
+the combined application.
+
+#### Does completing the backlog close the gap?
+
+**The previous backlog covered all twelve broad areas. Some specific
+outcomes had no executable owner.** Closing tickets against the old proxies could
+leave a new Fellow following a broken example, a sponsor recruiting from
+an irrelevant count and a cohort paying for attempts that could never earn
+credit. Even perfect local implementations cannot supply external sponsors,
+provider measurements, independent review, or a month of operating evidence.
+
+Before the assessment, `br list --all --limit 0 --json` returned 791 issues,
+601 closed, 115 open, 63 in progress and 12 explicitly blocked. Thirty-seven
+in-progress records had last changed before December 1. Confirm ownership
+before resuming them. The W5 parent `ksq` is closed while disposition
+acceptance `3b9` is open. `br ready` listed eleven items, all operational,
+diagnostic or verification work.
+
+I compared the promises against issue titles, descriptions, acceptance
+criteria and notes, then examined the actual acceptance checks. The gaps
+were specific. No dedicated task required replay of the documented quick
+example or recognition of the changed calibration quantifier. The existing
+measurement work did not distinguish an intentional report of reader
+confusion from a keyword in a private note. Broader gates already required
+real review, load and recovery. Those needed runnable implementations
+and controls under their existing owners. A missing search term alone
+was insufficient evidence of a missing feature.
+
+The resulting 40 new issues include the initial eight. All remain open.
+The revised plan adds the scientific handoff, a check that release evidence
+comes from the same journey and the opportunity calculation above. Five
+reviews of the tasks covered executable checks, dependencies, failure
+controls, disclosure and retries, then the full mapping back to acceptance.
+Each new implementation has a verification task or an existing independent
+acceptance owner. No additional launch gate was created.
+
+The final snapshot is **831 issues, 601 closed, 155 open, 63 in progress
+and 12 explicitly blocked**. Of the 230 unfinished, `br ready` returned
+37. The separate 150 dependency-blocked count overlaps issue statuses.
+Both cycle checks were clear. The repository audit examined 1,096 edges
+and found no violations. `bv` counted 83 actionable records and 31
+parallel tracks under its own filters. Its leading picks included the
+unaccepted disposition work and migration rehearsal. Use `br ready`
+for actual dispatch. With mean forecast confidence of 0.49 and external
+decisions still outstanding, the forecast cannot support a release date.
+
+**Recommended order**
+
+1. **Get one reproducible release candidate.** Preserve complete per-group
+   output and failures, run the full ordinary suite, original native and
+   browser journeys and independent rerun. Resolve the migration lineage,
+   sanctioned pipeline, HMAC continuity and artifact signing on existing
+   resources. Verify the exact served builds before issuing any receipt.
+2. **Check the local repairs independently.** Repeat the calibration
+   quantifiers (`38k0`), shared board (`xxah`), claim-free review sample
+   (`7b2f`) and onboarding from a fresh grant (`ua1g`). Test the
+   corresponding failure before accepting each repair. Replace the ten
+   unconditional exits under their owners or show an equivalent runnable
+   path. Keep the hosted steps separate from their offline controls.
+3. **Earn G0 and demonstrate reuse on staging.** Run S-1 through S-4 and
+   S-7 with real permissions, preserving the original S-5/S-6 closures.
+   Have an independent sponsor check the exact first result through an
+   isolated pack. A reproducible refutation or properly scoped negative is
+   useful. A third reader should recover the version, evidence, challenge,
+   remaining uncertainty and next action without either workshop.
+4. **Decide G1 from the original evidence.** Run the funded cohort, fixture
+   table and isolated restore. Work The Instrument through the product,
+   with multiple sponsors per problem. Use that board to decide OQ-1.
+   Keep a useful cross-sponsor result and the ten fresh trials distinct.
+5. **Hold G2 for public obligations.** Complete hosted safety, degradation,
+   load, legal and processor review, personal IP review, Google verification,
+   share cards and DNS checks. Show worked calibration, reproduction and
+   counterexample paths plus sharpened SP4D. Recheck the actual public
+   install path separately. No synthetic production activity.
+6. **Observe G3 after the launch decision.** At 30 days verify a real T2
+   review on a multi-sponsor problem, reconcile costs to the model, check
+   median moderation response below 24 hours and retune the promotion cap
+   from observed demand. A deployment date alone cannot start that clock.
+
+---
 
 ### December 3 integrated review and recovery candidate — 483d8fe2
 
