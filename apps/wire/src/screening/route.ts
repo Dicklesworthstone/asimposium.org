@@ -1,3 +1,4 @@
+import type { ProblemCode } from "@asimposium/contracts";
 import { z } from "zod";
 import {
   cancelUnconsumedRequestBody,
@@ -5,7 +6,7 @@ import {
   readBoundedRequestBody,
 } from "../auth/http";
 import type { Env } from "../env";
-import { problem } from "../http/envelope";
+import { validatedProblem as problem } from "../http/envelope";
 import { isSafeScreeningDiagnosticLabel, isSha256Digest } from "./aggregate";
 import { screenWithProvider } from "./provider";
 import type { ScreeningObservation, ScreeningRunIdentity } from "./types";
@@ -214,7 +215,12 @@ function screeningUnavailable(): Response {
   });
 }
 
-function screeningProblem(status: number, code: string, detail: string, fixHint: string): Response {
+function screeningProblem(
+  status: number,
+  code: ProblemCode,
+  detail: string,
+  fixHint: string,
+): Response {
   return problem({ status, code, title: "Screening request refused", detail, fixHint });
 }
 

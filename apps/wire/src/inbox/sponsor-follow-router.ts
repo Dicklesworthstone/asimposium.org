@@ -1,4 +1,5 @@
 import {
+  type ProblemCode,
   parseUnambiguousJson,
   SPONSOR_FOLLOW_LIMIT,
   SPONSOR_FOLLOW_PAGE_SIZE,
@@ -11,7 +12,7 @@ import {
 import { Hono } from "hono";
 import type { DirectiveRouterOptions } from "../directives/router.ts";
 import type { Env } from "../env.ts";
-import { problem } from "../http/envelope.ts";
+import { validatedProblem as problem } from "../http/envelope.ts";
 import { readSponsorFollowActivity, unavailableSponsorFollow } from "./sponsor-follow-activity.ts";
 import {
   currentSponsorFollowRows,
@@ -26,7 +27,7 @@ function privateResponse(response: Response) {
   response.headers.set("x-content-type-options", "nosniff");
   return response;
 }
-function refusal(status: number, code: string, detail: string, hint: string) {
+function refusal(status: number, code: ProblemCode, detail: string, hint: string) {
   return privateResponse(
     problem({
       status,

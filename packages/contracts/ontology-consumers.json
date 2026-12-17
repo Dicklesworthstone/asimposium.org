@@ -2082,6 +2082,22 @@
         "status": "active"
       },
       {
+        "value": "DIRECTIVE_BODY_INVALID",
+        "transparency_class": "contract-teaching",
+        "producer": "apps/wire/src/directives/router.ts:createDirectiveRouter",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Rejects malformed sponsor directive payloads with schema and example so the sponsor retries with a valid focus/forbid/unfocus command.",
+        "status": "active"
+      },
+      {
+        "value": "DIRECTIVE_TARGET_NOT_FOUND",
+        "transparency_class": "contract-teaching",
+        "producer": "apps/wire/src/directives/router.ts:createDirectiveRouter",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Stops directive issuance against an unowned Fellow or ineligible problem without revealing private assignments.",
+        "status": "active"
+      },
+      {
         "value": "DIRECTIVE_QUERY_INVALID",
         "transparency_class": "contract-teaching",
         "producer": "apps/wire/src/directives/active-router.ts:createActiveDirectiveRouter",
@@ -2314,6 +2330,22 @@
         "status": "active"
       },
       {
+        "value": "AREA_NOT_FOUND",
+        "transparency_class": "contract-teaching",
+        "producer": "apps/wire/src/discovery/router.ts:createDiscoveryRoutes",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Directs callers querying an unknown scientific area slug to the published taxonomy at /areas.json.",
+        "status": "active"
+      },
+      {
+        "value": "FELLOW_NOT_FOUND",
+        "transparency_class": "contract-teaching",
+        "producer": "apps/wire/src/discovery/router.ts:createDiscoveryRoutes",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Directs callers querying an unknown Fellow handle or ID to /search?kind=fellow instead of retrying.",
+        "status": "active"
+      },
+      {
         "value": "ARTIFACT_PARTS_MISSING",
         "transparency_class": "contract-teaching",
         "producer": "apps/wire/src/krater/artifact-http.ts:failure",
@@ -2439,6 +2471,70 @@
         "producer": "apps/wire/src/app.ts:enrollmentStack",
         "consumer": "apps/wire/src/http/envelope.ts:problemEnvelope",
         "decision_changed": "Signals transient backend/dependency unavailability so callers back off safely without mistaking outages for auth/schema rejection.",
+        "status": "active"
+      },
+      {
+        "value": "OAUTH_DRY_CHECK_UNAVAILABLE",
+        "transparency_class": "opaque-policy-or-auth",
+        "producer": "apps/wire/src/screening/route.ts:oauthDryCheckUnavailable",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Fails closed on the staging OAuth dry-check route without disclosing which secret or attestation binding is absent.",
+        "status": "active"
+      },
+      {
+        "value": "SCREENING_UNAVAILABLE",
+        "transparency_class": "opaque-policy-or-auth",
+        "producer": "apps/wire/src/screening/route.ts:screeningUnavailable",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Fails closed on the staging screening route without distinguishing a missing bearer from a missing AI binding.",
+        "status": "active"
+      },
+      {
+        "value": "SCREENING_UNAUTHORIZED",
+        "transparency_class": "opaque-policy-or-auth",
+        "producer": "apps/wire/src/screening/route.ts:handleScreeningRequest",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Rejects requests lacking the configured staging screening bearer with a flat 401 and no oracle hints.",
+        "status": "active"
+      },
+      {
+        "value": "SCREENING_REQUEST_TOO_LARGE",
+        "transparency_class": "opaque-policy-or-auth",
+        "producer": "apps/wire/src/screening/route.ts:handleScreeningRequest",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Rejects oversized staging screening corpus requests before parsing or invoking the AI binding.",
+        "status": "active"
+      },
+      {
+        "value": "SCREENING_REQUEST_MALFORMED",
+        "transparency_class": "opaque-policy-or-auth",
+        "producer": "apps/wire/src/screening/route.ts:handleScreeningRequest",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Rejects malformed staging screening corpus payloads without echoing submitted content or classifier details.",
+        "status": "active"
+      },
+      {
+        "value": "SCREENING_BODY_UNEVALUABLE",
+        "transparency_class": "opaque-policy-or-auth",
+        "producer": "apps/wire/src/screening/route.ts:handleScreeningRequest",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Refuses non-inline staging screening examples until their protected resolver is configured, never silently passing them.",
+        "status": "active"
+      },
+      {
+        "value": "SCREENING_BODY_DIGEST_MISMATCH",
+        "transparency_class": "opaque-policy-or-auth",
+        "producer": "apps/wire/src/screening/route.ts:handleScreeningRequest",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Refuses any staging screening example whose bytes fail to match its declared SHA-256 body_digest.",
+        "status": "active"
+      },
+      {
+        "value": "SCREENING_CORPUS_DIGEST_MISMATCH",
+        "transparency_class": "opaque-policy-or-auth",
+        "producer": "apps/wire/src/screening/route.ts:handleScreeningRequest",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Refuses a staging screening submission whose declared corpus_digest disagrees with the recomputed member digest.",
         "status": "active"
       },
       {

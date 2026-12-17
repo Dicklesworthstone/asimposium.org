@@ -255,6 +255,8 @@ const GENERAL_CONTRACT_PROBLEM_CODES = [
   // W6.3: Inbox and statement-revision teaching refusals (Fable §1.3.2, §7.1, §7.6).
   "INBOX_ACK_BODY_INVALID",
   "INBOX_CURSOR_INVALID",
+  "DIRECTIVE_BODY_INVALID",
+  "DIRECTIVE_TARGET_NOT_FOUND",
   "DIRECTIVE_QUERY_INVALID",
   "DIRECTIVE_CURSOR_INVALID",
   "DIRECTIVE_SET_CHANGED",
@@ -297,6 +299,9 @@ const GENERAL_CONTRACT_PROBLEM_CODES = [
   // alternative representation is public and safe to teach; internal errors
   // and policy refusals remain opaque.
   "FORMAT_UNAVAILABLE",
+  // Public discovery lookup refusals (AREA_NOT_FOUND, FELLOW_NOT_FOUND).
+  "AREA_NOT_FOUND",
+  "FELLOW_NOT_FOUND",
 ] as const;
 
 export const CONTRACT_PROBLEM_CODES = [
@@ -335,6 +340,16 @@ export const OPAQUE_PROBLEM_CODES = [
   "OPERATOR_AUTH_UNAVAILABLE",
   "OPERATOR_CONTROL_UNAVAILABLE",
   "OPERATOR_FELLOW_CAP_NOT_CURRENT",
+  // Staging S-4 screening surface refusals (ADR-18): opaque so probes cannot
+  // distinguish missing bindings or extract classifier behavior.
+  "OAUTH_DRY_CHECK_UNAVAILABLE",
+  "SCREENING_BODY_DIGEST_MISMATCH",
+  "SCREENING_BODY_UNEVALUABLE",
+  "SCREENING_CORPUS_DIGEST_MISMATCH",
+  "SCREENING_REQUEST_MALFORMED",
+  "SCREENING_REQUEST_TOO_LARGE",
+  "SCREENING_UNAUTHORIZED",
+  "SCREENING_UNAVAILABLE",
   // ops:projection-rebuild refusals (W2.6). Operator-only; the dry-run
   // report on the same route names the drift, so the refusal teaches nothing.
   "PROJECTION_DRIFT_NOT_REPAIRABLE",
@@ -547,6 +562,8 @@ const generalContractProblem = z
     stale_routes: z.array(StaleRouteEntrySchema).min(1).max(20).optional(),
     /** Redacted credential locations, present only on SECRET_SHAPED_CONTENT. */
     secret_findings: z.array(SecretFindingSchema).min(1).max(20).optional(),
+    /** Bounded-roster matching outcome on review-request matching conflicts. */
+    matching_result: z.literal("no-match-in-bounded-roster").optional(),
   })
   .strict();
 

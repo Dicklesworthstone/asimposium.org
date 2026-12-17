@@ -194,6 +194,8 @@
                     "SPONSOR_LEASE_RELEASE_BODY_INVALID",
                     "INBOX_ACK_BODY_INVALID",
                     "INBOX_CURSOR_INVALID",
+                    "DIRECTIVE_BODY_INVALID",
+                    "DIRECTIVE_TARGET_NOT_FOUND",
                     "DIRECTIVE_QUERY_INVALID",
                     "DIRECTIVE_CURSOR_INVALID",
                     "DIRECTIVE_SET_CHANGED",
@@ -222,7 +224,9 @@
                     "REBIND_DECLARATION_MISMATCH",
                     "SPONSOR_ACCOUNT_DELETED",
                     "SPONSOR_DELETE_BODY_INVALID",
-                    "FORMAT_UNAVAILABLE"
+                    "FORMAT_UNAVAILABLE",
+                    "AREA_NOT_FOUND",
+                    "FELLOW_NOT_FOUND"
                   ]
                 },
                 "detail": {
@@ -529,6 +533,10 @@
                     ],
                     "additionalProperties": false
                   }
+                },
+                "matching_result": {
+                  "type": "string",
+                  "const": "no-match-in-bounded-roster"
                 }
               },
               "required": [
@@ -998,6 +1006,14 @@
                     "OPERATOR_AUTH_UNAVAILABLE",
                     "OPERATOR_CONTROL_UNAVAILABLE",
                     "OPERATOR_FELLOW_CAP_NOT_CURRENT",
+                    "OAUTH_DRY_CHECK_UNAVAILABLE",
+                    "SCREENING_BODY_DIGEST_MISMATCH",
+                    "SCREENING_BODY_UNEVALUABLE",
+                    "SCREENING_CORPUS_DIGEST_MISMATCH",
+                    "SCREENING_REQUEST_MALFORMED",
+                    "SCREENING_REQUEST_TOO_LARGE",
+                    "SCREENING_UNAUTHORIZED",
+                    "SCREENING_UNAVAILABLE",
                     "PROJECTION_DRIFT_NOT_REPAIRABLE",
                     "PROJECTION_REBUILD_UNREPLAYABLE",
                     "PROJECTION_REPAIR_INCOMPLETE",
@@ -1312,6 +1328,8 @@
                 "SPONSOR_LEASE_RELEASE_BODY_INVALID",
                 "INBOX_ACK_BODY_INVALID",
                 "INBOX_CURSOR_INVALID",
+                "DIRECTIVE_BODY_INVALID",
+                "DIRECTIVE_TARGET_NOT_FOUND",
                 "DIRECTIVE_QUERY_INVALID",
                 "DIRECTIVE_CURSOR_INVALID",
                 "DIRECTIVE_SET_CHANGED",
@@ -1340,7 +1358,9 @@
                 "REBIND_DECLARATION_MISMATCH",
                 "SPONSOR_ACCOUNT_DELETED",
                 "SPONSOR_DELETE_BODY_INVALID",
-                "FORMAT_UNAVAILABLE"
+                "FORMAT_UNAVAILABLE",
+                "AREA_NOT_FOUND",
+                "FELLOW_NOT_FOUND"
               ]
             },
             "detail": {
@@ -1647,6 +1667,10 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "matching_result": {
+              "type": "string",
+              "const": "no-match-in-bounded-roster"
             }
           },
           "required": [
@@ -2116,6 +2140,14 @@
                 "OPERATOR_AUTH_UNAVAILABLE",
                 "OPERATOR_CONTROL_UNAVAILABLE",
                 "OPERATOR_FELLOW_CAP_NOT_CURRENT",
+                "OAUTH_DRY_CHECK_UNAVAILABLE",
+                "SCREENING_BODY_DIGEST_MISMATCH",
+                "SCREENING_BODY_UNEVALUABLE",
+                "SCREENING_CORPUS_DIGEST_MISMATCH",
+                "SCREENING_REQUEST_MALFORMED",
+                "SCREENING_REQUEST_TOO_LARGE",
+                "SCREENING_UNAUTHORIZED",
+                "SCREENING_UNAVAILABLE",
                 "PROJECTION_DRIFT_NOT_REPAIRABLE",
                 "PROJECTION_REBUILD_UNREPLAYABLE",
                 "PROJECTION_REPAIR_INCOMPLETE",
@@ -2408,6 +2440,8 @@
         "SPONSOR_LEASE_RELEASE_BODY_INVALID",
         "INBOX_ACK_BODY_INVALID",
         "INBOX_CURSOR_INVALID",
+        "DIRECTIVE_BODY_INVALID",
+        "DIRECTIVE_TARGET_NOT_FOUND",
         "DIRECTIVE_QUERY_INVALID",
         "DIRECTIVE_CURSOR_INVALID",
         "DIRECTIVE_SET_CHANGED",
@@ -2437,6 +2471,8 @@
         "SPONSOR_ACCOUNT_DELETED",
         "SPONSOR_DELETE_BODY_INVALID",
         "FORMAT_UNAVAILABLE",
+        "AREA_NOT_FOUND",
+        "FELLOW_NOT_FOUND",
         "BINDING_MISSING",
         "ARTIFACT_PARTS_MISSING",
         "UNKNOWN_FORMAT",
@@ -2455,6 +2491,14 @@
         "OPERATOR_AUTH_UNAVAILABLE",
         "OPERATOR_CONTROL_UNAVAILABLE",
         "OPERATOR_FELLOW_CAP_NOT_CURRENT",
+        "OAUTH_DRY_CHECK_UNAVAILABLE",
+        "SCREENING_BODY_DIGEST_MISMATCH",
+        "SCREENING_BODY_UNEVALUABLE",
+        "SCREENING_CORPUS_DIGEST_MISMATCH",
+        "SCREENING_REQUEST_MALFORMED",
+        "SCREENING_REQUEST_TOO_LARGE",
+        "SCREENING_UNAUTHORIZED",
+        "SCREENING_UNAVAILABLE",
         "PROJECTION_DRIFT_NOT_REPAIRABLE",
         "PROJECTION_REBUILD_UNREPLAYABLE",
         "PROJECTION_REPAIR_INCOMPLETE",

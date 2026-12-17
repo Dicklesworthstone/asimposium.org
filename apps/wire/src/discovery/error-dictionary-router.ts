@@ -14,7 +14,7 @@ import {
 } from "@asimposium/render";
 import { type Context, Hono } from "hono";
 import type { Env } from "../env";
-import { problem } from "../http/envelope";
+import { validatedProblem as problem } from "../http/envelope";
 import { ifNoneMatchMatches, selectMediaFace } from "../http/representation";
 
 const media = {

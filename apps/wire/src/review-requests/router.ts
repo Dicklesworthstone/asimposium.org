@@ -20,7 +20,7 @@ import {
 import { wrongPrincipalProblem } from "../auth/refusal.ts";
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
-import { problem } from "../http/envelope.ts";
+import { validatedProblem as problem } from "../http/envelope.ts";
 import { reviewRequestReleaseRefusal } from "./access.ts";
 import { ReviewMatchNotFoundError } from "./matching.ts";
 import { REVIEW_REQUEST_PAGE_SIZE, ReviewRequestError } from "./model.ts";
@@ -126,12 +126,22 @@ function refusal(
             : "Refresh your invitation list. Respond using the current version, and never change a request under its existing Idempotency-Key.",
     ...(code === "match"
       ? {
+          rule: "A5" as const,
           extensions: {
             schema: REVIEW_REQUESTS_SCHEMA_ID,
+            example: guidance.create.example,
             matching_result: "no-match-in-bounded-roster",
           },
         }
-      : {}),
+      : code === "missing" || code === "conflict" || code === "replay"
+        ? {
+            rule: "A5" as const,
+            extensions: {
+              schema: REVIEW_REQUESTS_SCHEMA_ID,
+              example: { method: "GET", path: "/v1/p/P-DEMO/review-requests" },
+            },
+          }
+        : {}),
     headers: code === "unavailable" ? { "retry-after": "5" } : {},
   });
   return privateRefusal(response, method);

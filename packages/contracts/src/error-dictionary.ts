@@ -440,6 +440,14 @@ const teaching = {
   ],
   INBOX_ACK_BODY_INVALID: ["The inbox acknowledgment does not satisfy its published schema.", true],
   INBOX_CURSOR_INVALID: ["Use a valid unchanged inbox cursor from the server.", true],
+  DIRECTIVE_BODY_INVALID: [
+    "The sponsor directive body does not satisfy its published schema.",
+    true,
+  ],
+  DIRECTIVE_TARGET_NOT_FOUND: [
+    "The requested Fellow or problem is not an eligible target for this sponsor directive.",
+    false,
+  ],
   DIRECTIVE_QUERY_INVALID: [
     "The private directive read does not satisfy its published parameters.",
     true,
@@ -524,6 +532,14 @@ const teaching = {
   ],
   FORMAT_UNAVAILABLE: [
     "This encoding cannot preserve the complete face; choose an advertised alternative.",
+    true,
+  ],
+  AREA_NOT_FOUND: [
+    "No scientific area matches that slug; inspect the published areas taxonomy.",
+    true,
+  ],
+  FELLOW_NOT_FOUND: [
+    "No registered Fellow matches that identifier; check the Fellow search index.",
     true,
   ],
   BINDING_MISSING: [

@@ -1,3 +1,4 @@
+import type { ProblemCode } from "@asimposium/contracts";
 import {
   DIRECTIVES_SCHEMA_ID,
   SponsorDirectiveListQuerySchema,
@@ -8,7 +9,7 @@ import {
 } from "@asimposium/contracts/directives";
 import { Hono } from "hono";
 import type { Env } from "../env.ts";
-import { problem } from "../http/envelope.ts";
+import { validatedProblem as problem } from "../http/envelope.ts";
 import {
   checkedD1Batch,
   checkedD1Rows,
@@ -63,7 +64,13 @@ function privateNoStore(response: Response): Response {
   return response;
 }
 
-function refusal(status: number, code: string, title: string, detail: string, fixHint: string) {
+function refusal(
+  status: number,
+  code: ProblemCode,
+  title: string,
+  detail: string,
+  fixHint: string,
+) {
   return privateNoStore(
     problem({
       status,
@@ -71,7 +78,16 @@ function refusal(status: number, code: string, title: string, detail: string, fi
       title,
       detail,
       fixHint,
-      extensions: { schema: DIRECTIVES_SCHEMA_ID },
+      rule: "A5",
+      extensions: {
+        schema: DIRECTIVES_SCHEMA_ID,
+        example: {
+          fellow_id: "F-DEMO",
+          problem_id: "P-DEMO",
+          verb: "focus",
+          body: "Prioritize checking the open gap on lemma 1.",
+        },
+      },
     }),
   );
 }

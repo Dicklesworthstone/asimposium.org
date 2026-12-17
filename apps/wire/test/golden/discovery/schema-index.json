@@ -258,7 +258,7 @@
       "id": "error-dictionary",
       "url": "https://a.asimposium.org/schemas/error-dictionary.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 96436,
+      "body_bytes": 99054,
       "slice_url_template": "https://a.asimposium.org/schemas/error-dictionary.v1/{property}.json",
       "slices": [
         "entry",
@@ -449,7 +449,7 @@
       "id": "problem",
       "url": "https://a.asimposium.org/schemas/problem.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 82215,
+      "body_bytes": 84037,
       "slice_url_template": "https://a.asimposium.org/schemas/problem.v1/{property}.json",
       "slices": [
         "problem_document",

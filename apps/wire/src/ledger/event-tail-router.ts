@@ -230,8 +230,11 @@ export function createEventTailRoutes(
         Boolean(problem.unlisted),
         c.env.CHECKPOINT_VERIFY_KEYS,
       );
-    } catch (e) {
-      console.error("eventTailExportResponse error:", e);
+    } catch {
+      console.error("[wire] event tail export error", {
+        path: "/p/:id/export.jsonl.gz",
+        error: "unavailable",
+      });
       return refusal("unavailable", c.req.method);
     }
   });
