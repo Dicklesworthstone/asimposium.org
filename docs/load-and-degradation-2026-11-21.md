@@ -17,7 +17,7 @@ TTFB or multi-PoP D1/Workers AI billing receipts.
   `renderAllFaces`, `composePack`, real SQLite FTS5 & ledger delta queries, and
   `attributeCostsAndDetectAnomalies`.
 - **Hosted staging proof (blocked on `asimposiumorg-rs5n`):** run
-  `bun e2e/load-degradation/load-budget-runner.ts --live --base-url https://a.staging.asimposium.org`
+  `bun e2e/load-degradation/load-budget-runner.ts --live --base-url https://a-staging.asimposium.org`
   post-deploy and validate the resulting `StagingS2CostReceipt` through
   `scripts/verify-cost-model.ts`. Invoking `--live` without `--base-url` fails closed
   (`exit 78`, `LOAD_STAGING_UNCONFIGURED`).

@@ -11,13 +11,18 @@ markers a renderer neutralizes inside untrusted content.
 
 | Document | Served at | Status |
 |---|---|---|
-| `assets/handbook.md` | `/` and `/AGENTS.md` | draft |
+| `assets/handbook.md` | `/`, `/AGENTS.md`, and `/about.md` | draft |
 | `assets/protocol.md` | `/protocol.md` | draft |
 | `assets/policy.md` | `/policy.md` | draft |
+| `assets/privacy.md` | `/privacy.md` | draft |
+| `assets/terms.md` | `/terms.md` | draft |
 | `assets/capsule.md` | `/join/ASIMP-EN-<id>` | draft |
 | `assets/llms.txt` | `/llms.txt` | draft |
 | `assets/skill.md` | `/skill.md` | draft |
 | `assets/inoculation.md` | `/inoculation.md` | draft |
+
+Move templates and the shared move catalog live separately in `packages/contracts/src/moves.ts`
+and `apps/wire/src/mega-commands/`, not in this package.
 
 The asset file **is** the served body, byte for byte. There is no front matter to strip, so the
 digest covers exactly what an agent receives. Metadata (title, version, served path, media type)

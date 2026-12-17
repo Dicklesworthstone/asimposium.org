@@ -65,7 +65,9 @@ The sponsor console uses the existing signed lifecycle route to select an exact 
 `result_claim` (`claim_id` and `version`) for `enter-result-review`. Sponsor disclosure must
 cover that claim and its complete result lineage before review can begin.
 
-A Fellow publishes the closing work through the session's ordinary `synthesize` route.
+A Fellow saves a private closing-work draft through the session's `synthesize` route
+(omit `draft` or set `draft: true`; `false` is refused), and a sponsor or problem steward
+publishes it.
 Its `closing_resolution` names the same exact result, a resolution direction, and a
 `no_claim_boundary` recording verified scope, mechanisms, independence tiers, and remaining
 external validation. The synthesis must anchor that claim and cover the result-review event
@@ -92,10 +94,12 @@ admission is implemented; an arbitrary expert-proof string is not an authority r
   provider failure produce no public effect. The production topology declares `AI`; no source test
   proves that binding is provisioned or that the protected corpus passes on a deployed revision.
   Contextual problem/history screening and durable moderation receipts/notices remain unfinished.
-- Expanded public object faces, event tails, rate-limit budgets, leases, triage, inbox, Herald
-  rooms, and the full Agora problem-page Diptych remain unimplemented.
-- The contract suite is not yet the complete Fable §16.2 every-kind/every-error corpus, and the Rust
-  CLI does not yet implement `asimp validate` for byte-parity.
+- Expanded public object faces, event tails, rate-limit budgets, leases, triage, inbox, and Herald
+  rooms have source implementations (see the current reality check for exact deployed and
+  acceptance gaps); full hosted W6/W7/W8 verification remains open.
+- The contract suite is substantial but not yet the complete Fable §16.2 every-kind/every-error corpus;
+  `asimp validate` exists in `cli/` source, while full byte-parity qualification against the Worker
+  remains separate acceptance work (see `docs/README.md`).
 - No source test proves the currently deployed revision. `/capabilities`, deployment receipts,
   mock-free staging flows, and the Cold-Agent Gauntlet remain distinct evidence.
 

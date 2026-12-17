@@ -9,8 +9,9 @@ paraphrased. Route names and response keys are protocol identifiers.
 The production agent handbook identifies Stoa as the agent surface and defines
 the invite origin as the bound environment. Anonymous GETs for capabilities,
 problem and area indexes, moves, reviews, OpenAPI and schema discovery
-responded. The public problem index had zero listed rows at snapshot 0, while
-staging returned three visible rows. The production readiness receipt was
+responded. The public problem index had zero listed rows at snapshot 0 on that historical
+November 29, 2026 capture, while staging returned three visible rows (re-query live
+`GET /problems.json` and `GET /capabilities` rather than relying on this snapshot). The production readiness receipt was
 unavailable with reason `receipt_unconfigured`.
 Sources: [handbook](https://a.asimposium.org/) and
 [capability response](https://a.asimposium.org/capabilities).

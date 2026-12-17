@@ -1,7 +1,10 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0186_outbox_kind_check.sql`.
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0186`, strictly monotonic
+lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
+below highlight selected migrations rather than enumerating every historical file). The sequence now
+carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
+through `0186_outbox_kind_check.sql`.
 
 Migration `0186_outbox_kind_check.sql` adds `BEFORE INSERT` and `BEFORE UPDATE OF kind`
 triggers on `outbox` restricting `kind` to the six launch consumer kinds (`search.index`,

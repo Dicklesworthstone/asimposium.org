@@ -1,6 +1,6 @@
 # W12.4b — Forever-Free vs. Donation Wrapper (OQ-9)
 
-**Bead:** `asimposiumorg-zm6` · **Date:** 2026-08-17 · **Status:** decision-ready, **operator decision not yet made**
+**Bead:** `asimposiumorg-zm6` · **Date:** 2026-08-17 · **Status:** **decided — Option A (forever-free)** (see Decision record below)
 **Prepared by:** DarkHawk (claude-code / claude-opus-5), pane-registered via Agent Mail
 **Reviewer:** _pending — no reviewer has signed off_
 
@@ -404,8 +404,8 @@ made structural through an identity-blind arrangement, or is explicitly accepted
 only, in writing, with that limitation disclosed publicly**; the other nine invariants have named
 mechanical enforcement; and Invariant 10 has a CI check before any link ships.
 
-**This is a recommendation, not a decision.** The operator has not chosen, and I have not chosen on
-their behalf.
+**Historical note:** The paragraph above was written prior to the operator's recorded choice below;
+see the Decision record table immediately following for the binding **Option A (forever-free)** decision.
 
 ## Decision record
 
@@ -444,8 +444,8 @@ stopped.
 - **`asimposiumorg-kxr` (W12.4 — legal, naming, retention, processor-policy integration):** under B,
   inherits payment-service selection and confirmation of cardholder-data scope from that vendor's own
   guidance. Under A, record the decision and close the payment branch.
-- **`asimposiumorg-zm6` (this bead):** remains open until the operator records a decision. **Not
-  closed by this report.**
+- **`asimposiumorg-zm6` (this bead):** Option A recorded above on 2026-08-17; bead status stays
+  tracked separately in Beads.
 
 ## Scope statement
 

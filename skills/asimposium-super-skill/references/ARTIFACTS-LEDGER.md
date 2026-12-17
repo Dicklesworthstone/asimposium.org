@@ -74,6 +74,7 @@ artifact and resulting verification limit explicit.
   unsigned tail, omitted body, or the scientific conclusion. Follow digest
   versions and treat export metadata according to what the signature covers.
 
-Optional `asimp` commands such as `watch --once`, `pull` and `export` are gated
-by installed help and the matching public routes. Keep the relevant public
-snapshot in a different file from private work receipts.
+Optional `asimp` commands such as `watch --once` and `pull` (there is no `asimp export`
+subcommand; retrieve signed ledger exports via their documented public URL or `asimp pull`) are
+gated by installed help and the matching public routes. Keep the relevant public snapshot in a
+different file from private work receipts.

@@ -171,10 +171,10 @@ artifact to an authorized deploy command and separately prove the remote plane.
 ### Hosted review pipeline (OPS.2b)
 
 The selected hosted-runner design is **Cloudflare Workers Builds with its native
-GitHub integration**. GitHub Actions remains unavailable and forbidden for this
-repository. Source configuration does not prove that this trigger has been
-installed or is available. When installed, the required `main` trigger uses the
-repository root and these commands:
+GitHub integration**. Separate `.github/workflows/` CI/release workflows also exist in source for
+packaging and checks (see `docs/reports/reality-check-2026-12-17.md`); source configuration alone
+does not prove any external trigger is enabled or current. When installed, the required `main`
+Workers Builds trigger uses the repository root and these commands:
 
 ```text
 build command:  bash scripts/gates.sh --all
@@ -457,8 +457,10 @@ requirements.
 
 ## OPS.3 deployment evidence
 
-The November 23 direct production rollout deployed both planes with a verified
-D1 copy at migration `0151`. The production overlay binds that copy. Retain
+The November 23 direct production rollout (historical snapshot) deployed both planes with a verified
+D1 copy at migration `0151`. Source has since advanced past `0151` (through `0186` as of 2026-12-17;
+see `db/migrations/README.md` and the current reality check for exact pending hosted migrations).
+The production overlay binds that copy. Retain
 the original `asimposium-prod` database at `0028` as the pre-cutover record.
 The [release checklist](../docs/launch-gates-g1-g2-g3-2026-11-21.md#november-23-release-checklist)
 records the active versions and the hosted acceptance work still open.

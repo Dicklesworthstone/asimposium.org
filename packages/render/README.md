@@ -170,13 +170,12 @@ against a weak reader stays in the threat model, not hidden under it.
   cache behavior, or the Cold-Agent Gauntlet.
 - **The mounted digest is not full W6 Diptych.** Stoa currently serves the per-problem digest in
   Markdown and JSON in source, and Agora consumes the JSON for a bounded problem page.
-  Expanded object faces, event tails and TOON mega-reads remain absent. New discovery faces also
-  need to adopt this package's sanitization boundary (see the
-  [reality check](../../docs/README.md#reality-check-and-bridge-to-the-fable-plan--2026-09-04)).
-  These slices do not establish W6 completion or deployed parity.
-- **No markdown pipeline.** Nothing here parses or renders markdown to HTML. The GFM + math
-  pipeline with raw HTML disabled and KaTeX trust mode off (§14.3) does not exist yet; the html
-  fragment escapes untrusted bodies into `<pre><code>` rather than rendering them. The auxiliary
+  Expanded object faces, event tails, and opt-in TOON list rendering (`src/toon.ts`,
+  `src/claims-list.ts`) now exist in source alongside the shared Markdown/JSON/HTML renderers;
+  check the current reality check for exact deployed parity.
+- **Markdown fragment boundary.** The core `html-fragment` face (`src/faces/html.ts`) escapes
+  untrusted bodies into `<pre><code>` rather than running a full HTML parser; higher-level GFM/math
+  rendering helpers in this package disable raw HTML and keep KaTeX trust mode off (§14.3). The auxiliary
   Markdown-URL arm of the `active-html` detector recognizes inline links/images, autolinks,
   reference-style uses and document-start, blank-separated, or consecutive top-level reference
   definitions, code spans, and top-level fences. It is not a complete CommonMark block parser and
@@ -198,7 +197,8 @@ against a weak reader stays in the threat model, not hidden under it.
   exported structural diagnostic retains its historical whole-string NFKC view. Adversarial label
   and many-finding tests exercise Fable's planned 20,000-character `body_md` contract, but do not
   prove a time or RSS bound for unbounded input.
-- **No TOON**, per the section above.
+- **TOON is opt-in for uniform lists only** (implemented in `src/toon.ts`; JSON remains canonical
+  for structured machine reads and GFM for reading, per ADR-5).
 - The fingerprint is a drift checksum, not authentication, and not an ETag.
 - This package is not the validator. Scientific rules P1–P13 live in the Worker and
   `@asimposium/contracts`; refusals here are structural and about faces.

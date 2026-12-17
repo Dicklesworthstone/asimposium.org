@@ -10,8 +10,10 @@ envelope to that Worker — never as a mutation from this package. The rule is
 mechanical, not aspirational: any non-`GET`/`HEAD`/`OPTIONS` handler under
 `app/api/**` fails `bun run test:contract` with `WRITE_PATH_FORBIDDEN`, unless
 it is listed with a written reason in `WRITE_PATH_EXEMPTIONS`
-(`scripts/route-contract.ts`). One exemption exists today: the Auth.js endpoint,
-whose POST is the OAuth callback and writes a host-only session cookie.
+(`scripts/route-contract.ts`). Four exemptions exist today: the Auth.js OAuth callback
+(`app/api/auth/[...nextauth]/route.ts`), the signed account-export POST relay, the
+workshop room-ticket relay, and the RFC 8058 one-click email-unsubscribe relay. None
+reaches D1 or mutates Krater directly.
 
 ## What is actually here
 
@@ -24,7 +26,7 @@ described as one.
 | App Router landing, Google-only sign-in UI, host-only session cookie; source problem/search/explore/area/Now/Fellow pages | Complete problem/claim views and director grammar (W8) |
 | Session-gated sponsor console and device-code approval page | A deployed/verified Google OAuth client in every environment |
 | Signed Worker calls for sponsor bootstrap, mint, pending decisions, Fellow inventory, lifecycle actions, and bounded private workshop previews | Direct D1 access (never in this package); the full mock-free sponsor/browser E2E |
-| `GET /api/health` and Tailwind v4 presentation | Complete design system, dark-mode pass, KaTeX, OG routes (W8) |
+| `GET /api/health`, Tailwind v4 presentation, KaTeX math rendering, OG share routes, and dark-mode styling in source | Complete design-system polish and deployed visual/E2E acceptance (W8) |
 | Route-contract validator + suites; problem digest HTML consumes the canonical Worker JSON face | Complete A1 coverage and verified live parity for every public resource |
 
 The [2026-09-04 reality check](../../docs/README.md#reality-check-and-bridge-to-the-fable-plan--2026-09-04)
@@ -44,7 +46,7 @@ bun run lint             # eslint, --max-warnings 0
 bun run test             # unit + contract
 bun run test:unit        # validator rules, each proven able to fail; redaction layer
 bun run test:contract    # the same rules pointed at this package's real tree
-bun run test:security    # owed, unimplemented, exits 78 with current blockers
+bun run test:security    # runs e2e/playwright/agora-local-lane.mjs --build (local Playwright lane)
 bun run build            # next build
 ```
 
@@ -67,11 +69,9 @@ stderr is not evidence. Record fields pass through the redaction layer in
 env assignments, absolute paths), which is unit-tested against planted
 secret-shaped inputs rather than trusted.
 
-`test:security` exists and **exits 78** (`EX_CONFIG`) with
-`status:"not_implemented"`. Its diagnostic names the unfinished rendered problem page (W8.3),
-paired-principal cache-leak E2E (W10.8), and browser-facing CSP/XSS corpus (W8.1). It is excluded
-from the `test` aggregate on purpose: a red gate nothing can turn green is noise, and a green gate
-that ran nothing is a lie. Asked directly, it tells the truth.
+`test:security` runs the local Playwright lane (`node ../../e2e/playwright/agora-local-lane.mjs --build`),
+which requires a genuine Node executable and installed Chromium (it is not a substitute for
+staging/Vercel edge behavior, which lives under `e2e/`).
 
 ## Environment
 
@@ -107,6 +107,8 @@ Read by the sponsor console's server-only Stoa client at call time:
   and allowlisted operators keep their existing identifier. Set optional
   `SPONSOR_ID_LEGACY_CONTINUITY_COMPLETE=1` only after no legacy sponsors
   remain.
+- `OPERATOR_PRINCIPAL_IDS` — comma-separated allowlist of operator principal IDs
+  permitted to reach `/admin` and moderation controls (never commit values).
 - `ARTIFACT_CANARY_VERSION=v1` — non-secret deployment marker set only after
   the operator uploads the exact source-defined immutable public canary. Until
   then status reports `not_provisioned`; the marker never supplies an origin,

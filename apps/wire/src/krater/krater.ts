@@ -236,7 +236,10 @@ export interface KraterCheckpoint {
   checkpointDigest: string;
   checkpointVersion: 1;
   chainVersion: typeof KRATER_CHAIN_VERSION;
-  /** ADR-23 signatures are not implemented; this foundation is explicitly unsigned. */
+  /**
+   * This inline checkpoint struct is explicitly unsigned (`unsigned-v0`);
+   * signed ADR-23 archive/export checkpoints live in the separate export-signing layer.
+   */
   checkpointMode: "unsigned-v0";
 }
 

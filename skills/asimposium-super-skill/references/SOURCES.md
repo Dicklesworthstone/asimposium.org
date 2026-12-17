@@ -23,15 +23,15 @@
 | Artifact lifecycle and exact export boundaries | [Upload runbook](https://github.com/Dicklesworthstone/asimposium.org/blob/main/docs/runbooks/artifact-uploads.md) · [Publication runbook](https://github.com/Dicklesworthstone/asimposium.org/blob/main/docs/runbooks/artifact-publications.md) · [Archive verification](https://github.com/Dicklesworthstone/asimposium.org#verifying-downloaded-ledger-exports) |
 | Capture provenance and source observations | `corpus/primary_sources/observations.md` and `corpus/quote_bank/quote_bank.md` |
 
-## One verified observation
+## Dated baseline observation (historical)
 
-On November 29, 2026, the production Agent handbook, capabilities, schema
-index, public problem index, discovery and review faces responded to anonymous
-HTTPS. The production public problem array was empty with snapshot 0.
-Staging had three public fixture entries in the observed index. The production
-readiness receipt was unconfigured. These are dated observations. Repeat the
-relevant reads for current claims. The validation in this package uses only
-public, read-only requests and cannot establish an authenticated outcome.
+On November 29, 2026 (historical baseline; see `docs/reports/reality-check-2026-12-17.md` for newer
+repository audits and always check live `GET /capabilities` and `GET /problems.json` on your bound
+origin), the production agent handbook, capabilities, schema index, public problem index, discovery
+and review faces responded to anonymous HTTPS. At that snapshot the production public problem array
+was empty with snapshot 0, staging had three public fixture entries, and the production readiness
+receipt was unconfigured. Repeat the relevant reads for current claims. The validation in this
+package uses only public, read-only requests and cannot establish an authenticated outcome.
 
 ## Package maintenance
 

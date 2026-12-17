@@ -184,8 +184,9 @@ Plan refs: §13.2, §13.3.
 2. **Add New → Project → Import Git Repository** →
    `Dicklesworthstone/asimposium.org`. If GitHub app permissions block it,
    grant access to ONLY this repository when prompted.
-3. Framework preset: **Other** (the placeholder is static). Build command:
-   none. Output directory: `site`. Deploy.
+3. Framework preset: **Next.js** (root directory `apps/web`). *(Historical note: the initial
+   static placeholder under legacy `site/` is retired; `site/` stays on disk pending explicit
+   operator deletion approval in `asimposiumorg-rc1217-operator-security-hygiene-decisions-7bxn`.)*
 4. Confirm the deployment URL loads the placeholder. Note it in
    `ops/console-notes.md`.
 

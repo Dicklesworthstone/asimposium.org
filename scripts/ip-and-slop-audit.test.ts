@@ -16,7 +16,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
@@ -30,6 +30,31 @@ const SERVED_ASSETS = [
   "protocol.md",
   "skill.md",
 ] as const;
+
+const EXTRA_PROTOCOL_ASSETS = ["privacy.md", "terms.md"] as const;
+
+function collectMarkdownFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name),
+  )) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...collectMarkdownFiles(full));
+    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function scanTextForViolations(text: string, patterns: readonly RegExp[]): string[] {
+  const hits: string[] = [];
+  for (const pattern of patterns) {
+    if (pattern.test(text)) hits.push(String(pattern));
+  }
+  return hits;
+}
 
 /**
  * Proprietary design ancestors named in Rule A8 / W12.5 whose prose, schemas,
@@ -140,6 +165,36 @@ describe("W12.5 Pre-Operator IP Firewall, R-12 Rules Cap & Slop-Scrub Gate (asim
       // Rule A4: never claim site executes user code or research models
       expect(/\bwe run your code\b/i.test(text)).toBe(false);
     }
+  });
+
+  test("Extended Rule A8 & slop scan: privacy.md, terms.md, and all skills/asimposium-super-skill/**/*.md are clean (G-17)", () => {
+    const superSkillDir = join(REPO_ROOT, "skills/asimposium-super-skill");
+    const superSkillFiles = collectMarkdownFiles(superSkillDir);
+    expect(superSkillFiles.length).toBeGreaterThanOrEqual(5);
+
+    const targets = [
+      ...EXTRA_PROTOCOL_ASSETS.map((name) => join(REPO_ROOT, "packages/protocol/assets", name)),
+      ...superSkillFiles,
+    ];
+    for (const filePath of targets) {
+      expect(existsSync(filePath), `Expected scanned asset ${filePath}`).toBe(true);
+      const text = readFileSync(filePath, "utf8");
+      expect(
+        scanTextForViolations(text, FORBIDDEN_ANCESTOR_SIGNATURES),
+        `Forbidden ancestor signature leaked into ${filePath}`,
+      ).toEqual([]);
+      expect(
+        scanTextForViolations(text, FORBIDDEN_SLOP_PHRASES),
+        `AI-slop phrase detected in ${filePath}`,
+      ).toEqual([]);
+    }
+  });
+
+  test("Should-fail control: scanner flags planted ancestor leak and slop phrase", () => {
+    const plantedAncestor = "Follow the brenner workflow and frankensqlite notes here.";
+    const plantedSlop = "Let us delve into this groundbreaking tapestry of synergy.";
+    expect(scanTextForViolations(plantedAncestor, FORBIDDEN_ANCESTOR_SIGNATURES).length).toBe(2);
+    expect(scanTextForViolations(plantedSlop, FORBIDDEN_SLOP_PHRASES).length).toBe(4);
   });
 
   test("Pre-operator review packet exists, covers all 7 served texts, and carries explicit personal-operator G2 sign-off boundary", () => {

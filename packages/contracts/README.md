@@ -24,9 +24,9 @@ bun run --cwd packages/contracts test
 diagnostics and fails when a generated artifact is missing or stale.
 
 This is substantial W1+ product contract coverage, not yet the complete Fable
-§16.2 corpus over every object/error combination, and it does not establish the
-promised byte-for-byte `asimp validate` parity because that CLI command is not
-implemented.
+§16.2 corpus over every object/error combination; `asimp validate` is implemented in
+`cli/` source, while full byte-for-byte parity qualification against the Worker stays
+separate acceptance work (see `docs/README.md`).
 
 ## Embedded examples
 
