@@ -28,7 +28,9 @@ wasm=$(WITH_NATIVE=1 bash scripts/frankenlean/build.sh | tail -n 1)
 build=${wasm%/out/wasm32-wasip1/release/reader.wasm}
 bun scripts/frankenlean/main.ts pack --wasm "$wasm" --out reader.html
 bun scripts/frankenlean/main.ts check --wasm "$wasm" --capsule init-core.flnpack.gz --declaration Nat.mod_lt
-node e2e/frankenlean.mjs reader.html "$wasm" init-core.flnpack.gz "$build/native/release/reader"
+native_sha=$(sha256sum "$build/native/release/reader" | awk '{print $1}') # compare with independently recorded build.sh stderr digest
+ASIMPOSIUM_FRANKENLEAN_NATIVE_SHA256="$native_sha" \
+  node e2e/frankenlean.mjs reader.html "$wasm" init-core.flnpack.gz "$build/native/release/reader"
 ```
 
 Open `reader.html` offline, choose the sample from disk, then press **Check locally**. The server receives no capsule or result. The last command runs a separate local Workerd and Chromium exercise with fixture identity, screening and a seeded problem. Set `ASIMPOSIUM_CHROMIUM_EXECUTABLE` for a non-default local Chromium. Append the absolute path to a trusted Lean 4.36.0 compiler to include the [compiler controls](#the-first-exercise) described below.
@@ -198,7 +200,8 @@ The local reader extracts the premise directly from the sample. The [end-to-end 
 To include the review in the exercise, pass an absolute path to a separately trusted Lean 4.36.0 compiler as the fifth argument.
 
 ```bash
-node e2e/frankenlean.mjs reader.html "$wasm" init-core.flnpack.gz \
+ASIMPOSIUM_FRANKENLEAN_NATIVE_SHA256="$native_sha" \
+  node e2e/frankenlean.mjs reader.html "$wasm" init-core.flnpack.gz \
   "$build/native/release/reader" "$LEAN_436"
 ```
 

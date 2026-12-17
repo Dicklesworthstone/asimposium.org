@@ -1,8 +1,8 @@
 // Real, opt-in replay against a locally built reader and the pinned Init capsule.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -677,10 +677,50 @@ async function snapshots({ call, enroll, sponsorCall, reviseStatement, worker, o
   };
 }
 
-const [html, wasm, capsule, native, lean] = process.argv.slice(2);
+function parseCliArgs(argv) {
+  const positional = [];
+  let nativeSha256 = process.env.ASIMPOSIUM_FRANKENLEAN_NATIVE_SHA256;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--native-sha256") {
+      assert(i + 1 < argv.length, "--native-sha256 requires a 64-hex SHA-256 digest");
+      nativeSha256 = argv[i + 1];
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--")) {
+      assert.fail(`Unknown option: ${arg}`);
+    }
+    positional.push(arg);
+  }
+  return { positional, nativeSha256 };
+}
+
+function verifyPinnedNativeBinary(nativePath, expectedHex) {
+  assert(
+    typeof expectedHex === "string" && /^[0-9a-fA-F]{64}$/.test(expectedHex),
+    "Missing or invalid pinned digest for native-reader: supply --native-sha256 <64-hex> or ASIMPOSIUM_FRANKENLEAN_NATIVE_SHA256 (printed by WITH_NATIVE=1 bash scripts/frankenlean/build.sh)",
+  );
+  const entry = lstatSync(nativePath, { throwIfNoEntry: false });
+  assert(
+    entry && !entry.isSymbolicLink() && entry.isFile() && entry.size > 0,
+    "Expected native-reader to be an existing, nonempty regular file (symlinks are refused)",
+  );
+  const actual = createHash("sha256").update(readFileSync(nativePath)).digest();
+  const expected = Buffer.from(expectedHex.toLowerCase(), "hex");
+  assert(
+    timingSafeEqual(actual, expected),
+    `Native reader SHA-256 mismatch: expected ${expectedHex.toLowerCase()}, got ${actual.toString("hex")}`,
+  );
+}
+
+const { positional: cliPositional, nativeSha256: expectedNativeSha256 } = parseCliArgs(
+  process.argv.slice(2),
+);
+const [html, wasm, capsule, native, lean] = cliPositional;
 assert(
   html && wasm && capsule && native,
-  "Expected reader.html reader.wasm init-core.flnpack.gz native-reader [trusted-Lean-4.36.0]",
+  "Expected [--native-sha256 <64-hex>] reader.html reader.wasm init-core.flnpack.gz native-reader [trusted-Lean-4.36.0]",
 );
 // The first argument is an input. Fail before invoking Lean or populating a local ledger.
 const readerFile = statSync(html, { throwIfNoEntry: false });
@@ -688,6 +728,8 @@ assert(
   readerFile?.isFile() && readerFile.size > 0,
   "Expected an existing, nonempty reader HTML file. Build it first with bun scripts/frankenlean/main.ts pack --wasm reader.wasm --out reader.html",
 );
+// Verify the caller-supplied native binary digest before running any external process (G-16).
+verifyPinnedNativeBinary(native, expectedNativeSha256);
 const prelude = vendored("src/Init/Prelude.lean").toString();
 const compilation = lean ? comparePrelude(lean, prelude) : undefined;
 const refutations = compilation ? 3 : 2;

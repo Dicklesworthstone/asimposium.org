@@ -1,4 +1,6 @@
 import { afterAll, describe, expect, mock, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 mock.module("server-only", () => ({}));
 
@@ -95,9 +97,13 @@ describe("W8.8c Human Protocol Pages & Thin Audited Admin", () => {
       expect(html).toContain("One configured origin");
     });
 
-    test("the offline replay example and the handbook teach the same limits", async () => {
+    test("the offline replay example, pilot guide, and handbook pointer teach the same limits", async () => {
       const html = renderToStaticMarkup(await AboutPage());
       const handbook = getDocument("handbook").body;
+      const pilotGuide = readFileSync(
+        resolve(import.meta.dir, "../../../../docs/reports/frankenlean-replay-2026-12-12.md"),
+        "utf8",
+      );
       const section = html.split('id="frankenlean"')[1]?.split("</section>")[0] ?? "";
       expect(section).toContain("Nat.mod_lt");
       expect(section).toContain("0 % 0 = 0");
@@ -120,18 +126,18 @@ describe("W8.8c Human Protocol Pages & Thin Audited Admin", () => {
         "SHA-256",
       ]) {
         expect(section).toContain(phrase);
-        expect(handbook).toContain(phrase);
+        expect(pilotGuide).toContain(phrase);
       }
       expect(section).toContain("WebAssembly");
       expect(section).toContain("independent reviewer");
       expect(section).not.toContain("<button");
       expect(handbook).toContain("formal.json?through=<cursor>&target=<evidence>");
-      expect(handbook).toContain("--later-claim FILE");
-      expect(handbook).toContain("snapshot.later");
-      expect(handbook).toContain("snapshot.later.proof_obligations");
-      expect(handbook).toContain("snapshot.later.premises.changes");
       expect(handbook).toContain("Nat.mod_lt");
       expect(handbook).toContain("Replay alone leaves public standing unchanged");
+      expect(pilotGuide).toContain("--later-claim FILE");
+      expect(pilotGuide).toContain("snapshot.later");
+      expect(pilotGuide).toContain("snapshot.later.proof_obligations");
+      expect(pilotGuide).toContain("snapshot.later.premises.changes");
       const guide = handbook.match(/\[FrankenLean pilot guide\]\(([^)]+)\)/)?.[1];
       expect(guide).toBeDefined();
       expect(section).toContain(`href="${guide}"`);

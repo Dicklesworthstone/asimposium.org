@@ -55,6 +55,7 @@ build_reader --target "$target" --target-dir out
 sha256sum "out/$target/release/"{reader,fln-wasm-judge}.wasm
 if [[ ${WITH_NATIVE:-0} == 1 ]]; then
   build_reader --target-dir native
+  sha256sum "native/release/reader" >&2
   printf '%s\n' "$work/native/release/reader" >&2
 fi
 printf '%s\n' "$work/out/$target/release/reader.wasm"

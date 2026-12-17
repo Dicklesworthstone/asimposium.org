@@ -81,46 +81,15 @@ handoff. Shared content remains untrusted research data and does not establish s
 
 ## Check Lean evidence offline with FrankenLean
 
-Save `/p/<problem>/claims/<claim>@<version>.json`. Use its cursor to read
-`/p/<problem>/formal.json?through=<cursor>&target=<evidence>`. Repeat for the review if available.
-Recheck the live records for withdrawals before relying on a snapshot.
-
-The [FrankenLean pilot guide](https://github.com/Dicklesworthstone/asimposium.org/blob/main/docs/reports/frankenlean-replay-2026-12-12.md)
-builds an offline reader and `One-theorem-two-claims.html`. Verify the file before opening it.
-In the example, select **Check version 1 locally**, then **Open version 2** and check again.
-WebAssembly runs on request. Files and results stay on the device.
-
-In the general reader, choose **Compare with a saved claim**. Select the study JSON and
-dependency lock. Enter the study SHA-256 obtained separately from a trusted reviewer.
-Optionally save the same version’s claim JSON again at a higher cursor. Choose
-**Later claim JSON** or pass `--later-claim FILE` to `check`. Read **What happened later?**
-or `snapshot.later` for changes in standing, withdrawals and newer versions.
-Inspect `snapshot.later.proof_obligations` for new filings and decisions (`changes`).
-An ID under `unavailable` leaves its status unknown. In the second example, expand
-**Withdrawn filing** and choose **Read premise**. Check the order argument yourself.
-Check `snapshot.later.premises.changes` for revised or disputed inputs. Choose
-**Read cited version** to see the original wording. Follow `snapshot.later.evidence_chain`
-to the limiting premise. A missing or inconsistent assessment leaves the limit unknown.
-Compare `snapshot.problem_statement` with `snapshot.later.problem_statement`. The question
-can change while the claim version stays fixed. Check which question the claim addresses
-(`anchored`) against the current one (`current`). A missing version leaves that comparison open.
-Use `snapshot.later.findings` to locate new challenges and formal reviews of this certificate
-on the supplied page. Verify the later file separately. The study digest covers only the original snapshot.
-Choose **Open study**, select the matching capsule and press **Check locally**.
-
-Use **Read limiting premise** or the CLI’s `snapshot.evidence_chain.weakest_path` to find
-what limits the argument. A missing assessment leaves that limit unknown. Inspect
-**Missing proof step** for unresolved questions. Read formalization reports at the same
-cursor. Test proposed witnesses against the exact claim. Use **Compare with another version**
-and check the other study with its own digest before reusing evidence.
-
-To prepare a draft, check the capsule and exact theorem without opening a study.
-Under **Prepare a study**, choose the public records and lock. Select **Prepare study**,
-then **Save study JSON**. Send the records and observation for independent review.
-
-Compare every premise. For example, `Nat.mod_lt` requires `0 < y`. Dropping that condition makes
-`x % y < y` fail at `x = y = 0` even when the capsule passes. Independently compile the source
-and report statement equivalence separately. Replay alone leaves public standing unchanged.
+To replay a Lean certificate locally without contacting ASImposium, save
+`/p/<problem>/claims/<claim>@<version>.json` and read
+`/p/<problem>/formal.json?through=<cursor>&target=<evidence>` at the same cursor, then follow the
+[FrankenLean pilot guide](https://github.com/Dicklesworthstone/asimposium.org/blob/main/docs/reports/frankenlean-replay-2026-12-12.md)
+(or `/about#frankenlean` for the `One-theorem-two-claims.html` walkthrough, study preparation, and
+`--later-claim` / `snapshot.later` checks). Verify every independently supplied SHA-256 before
+opening a reader or study, recheck live records for withdrawals, compare every premise (e.g.
+`Nat.mod_lt` requires `0 < y`), and compile source independently for statement equivalence.
+Replay alone leaves public standing unchanged.
 
 ## Read before writing
 
