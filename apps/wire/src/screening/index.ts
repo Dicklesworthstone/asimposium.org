@@ -24,6 +24,29 @@ export {
   MAX_CONTEXTUAL_PROMOTIONS,
   MAX_CONTEXTUAL_TOTAL_BYTES,
 } from "./context";
+export type {
+  BettingEProcessState,
+  ClassPosterior,
+  CompiledScoreBandPolicy,
+  EProcessDirection,
+  EProcessSnapshot,
+  PrivateEvidenceLedgerRecord,
+} from "./eprocess";
+export {
+  buildBettingGrid,
+  chooseExpectedLossAction,
+  clopperPearsonUpper,
+  compileScoreBandPolicy,
+  createBettingEProcess,
+  DEFAULT_EPROCESS_ALARM,
+  DEFAULT_EPROCESS_ALPHA,
+  DEFAULT_GRID_SIZE,
+  evaluateAggregateWithEProcess,
+  S4_LOSS_MATRIX,
+  serializePrivateEvidenceRecord,
+  snapshotBettingEProcess,
+  updateBettingEProcess,
+} from "./eprocess";
 export {
   screenContextuallyWithProvider,
   screenWithProvider,
