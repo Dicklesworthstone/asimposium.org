@@ -614,6 +614,7 @@ test("the generated enrollment TypeScript face exports the exact public contract
     "FellowLifecycleStatus",
     "FellowToken",
     "HelloAssignment",
+    "HelloDegradedRead",
     "HelloOpenSession",
     "HelloInboxSummary",
     "HelloUnreadReview",

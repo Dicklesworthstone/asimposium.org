@@ -174,3 +174,11 @@ export function runStagingCohort(options: {
   readonly scorecard: GauntletScorecard | null;
   readonly attempts: readonly Record<string, unknown>[];
 }>;
+
+export function planCohortRoster(
+  attempts: readonly { readonly attemptIndex: number; readonly eligibleProblems: readonly string[] }[],
+  slotCapacities: Readonly<Record<string, number>>,
+): {
+  readonly assignments: readonly { readonly attemptIndex: number; readonly problemId: string }[];
+  readonly unmatched: readonly number[];
+};

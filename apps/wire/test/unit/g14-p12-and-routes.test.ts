@@ -8,7 +8,10 @@ import { fixture } from "../support/session-routes.ts";
 describe("G-14: P12 direct guard, unified isEnrollmentPath, hiddenFaceTarget, 308 guard", () => {
   test("direct router-core untargeted review pack excludes leases, claim heads, and prior handback (P12)", async () => {
     const f = await fixture();
-    const core = createCoreSessionRouter({ service: f.service });
+    const core = createCoreSessionRouter({
+      service: f.service,
+      replayProtector: f.replayProtector,
+    });
     const call = (router: typeof core, path: string, init: RequestInit = {}) =>
       router.fetch(
         new Request(`https://a.asimposium.org${path}`, {

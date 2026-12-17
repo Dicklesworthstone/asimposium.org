@@ -102,14 +102,7 @@ for (const [suite, prefix, blocked] of [
         const browser = [...staging, "--with-browser"];
         const stoa = "https://a-staging.asimposium.org";
         check(browser, 78, "blocked", "STAGING_AGORA_BASE_URL_MISSING", stoa);
-        check(
-          browser,
-          1,
-          "fail",
-          "STAGING_AGORA_BASE_URL_INVALID",
-          stoa,
-          "https://asimposium.org",
-        );
+        check(browser, 1, "fail", "STAGING_AGORA_BASE_URL_INVALID", stoa, "https://asimposium.org");
         check(
           browser,
           1,

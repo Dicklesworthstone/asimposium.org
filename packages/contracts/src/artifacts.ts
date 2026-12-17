@@ -52,6 +52,7 @@ import {
   type FellowRegistrationRequest,
   type FellowToken,
   type HelloAssignment,
+  type HelloDegradedRead,
   type HelloInboxSummary,
   type HelloOpenSession,
   type HelloUnreadReview,
@@ -404,6 +405,7 @@ function generatedEnrollmentTypes(): string {
     "FellowLifecycleStatus",
     "FellowToken",
     "HelloAssignment",
+    "HelloDegradedRead",
     "HelloOpenSession",
     "HelloInboxSummary",
     "HelloUnreadReview",
@@ -467,6 +469,7 @@ function generatedEnrollmentTypes(): string {
     FellowRegistrationRequest: FellowRegistrationRequest;
     FellowToken: FellowToken;
     HelloAssignment: HelloAssignment;
+    HelloDegradedRead: HelloDegradedRead;
     HelloOpenSession: HelloOpenSession;
     HelloInboxSummary: HelloInboxSummary;
     HelloUnreadReview: HelloUnreadReview;

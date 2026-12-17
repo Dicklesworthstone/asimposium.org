@@ -27,7 +27,7 @@ function makeBinding(eventBudget?: number): FellowCredentialBinding {
     grantedScopes: ["promote", "review"],
     grantedResources: eventBudget === undefined ? {} : { eventBudget },
     tokenIssuedAt: Date.now(),
-  } as FellowCredentialBinding;
+  } as unknown as FellowCredentialBinding;
 }
 
 describe("buildHelloResponse degraded[] disclosure (G-07 / h2q0)", () => {

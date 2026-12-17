@@ -51,7 +51,7 @@ function normalizeMountedPath(path: string): string {
   return path.replace(
     /(^|\/):([A-Za-z0-9_]+)(?:\{([^}]*)\})?/g,
     (_match, prefix, name, pattern) => {
-      const suffix = ["md", "json", "html"].find((face) => pattern?.endsWith(`\\.${face}$`));
+      const suffix = ["md", "json", "html", "bib"].find((face) => pattern?.endsWith(`\\.${face}$`));
       return `${prefix}<${name}>${suffix === undefined ? "" : `.${suffix}`}`;
     },
   );
@@ -75,6 +75,9 @@ function normalizeAdvertisedEntry(entry: string): `${string} ${string}` {
 
 function advertisementHasMount(key: string, mounted: ReadonlySet<string>): boolean {
   if (mounted.has(key)) return true;
+  // Hono RegExpRouter matches `.csl.json` onto `/p/:id{[^/]+\.json$}`, where
+  // `serveProblemDigest` dispatches `.csl.json` directly to `serveProblemCitation`.
+  if (key === "GET /p/<id>.csl.json" && mounted.has("GET /p/<id>.json")) return true;
   // Only these handlers split a face suffix from their final parameter. A
   // generic parameter match must not bless an invented session.json endpoint.
   const parameterRoute = key.replace(/(<[A-Za-z0-9_]+>)\.(md|json|html)$/, "$1");

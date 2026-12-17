@@ -371,6 +371,8 @@ const PUBLIC_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /problems.json": "Public problem index (JSON face).",
   "GET /p/:id.md": "Bounded per-problem digest pack (Markdown face).",
   "GET /p/:id.json": "Bounded per-problem digest pack (JSON face).",
+  "GET /p/:id.bib": "BibTeX citation for the current published problem statement.",
+  "GET /p/:id.csl.json": "CSL-JSON citation for the current published problem statement.",
   "GET /p/:id/full.md":
     "Cursor-paginated public ledger publications with typed content, explicit omissions and exact read links; never includes private workshop work.",
   "GET /p/:id/claims":
@@ -788,7 +790,7 @@ export interface DisclosedOperation {
 /** Normalize a Hono route pattern (`/:id{.+\.md$}` etc.) to OpenAPI `{param}`. */
 export function normalizeOpenApiPath(honoPath: string): string {
   const qualified = honoPath.replace(/\/:([A-Za-z0-9_]+)\{[^}]*\}/gu, (pattern, name: string) => {
-    const suffix = pattern.match(/\\\.(json|md|html)\$/u)?.[1];
+    const suffix = pattern.match(/\\\.(csl\\\.json|json|md|html|bib)\$/u)?.[1]?.replace("\\.", ".");
     return `/{${name}}${suffix === undefined ? "" : `.${suffix}`}`;
   });
   return qualified.replace(/\/:([A-Za-z0-9_]+)/gu, "/{$1}") || "/";

@@ -131,7 +131,9 @@ async function bearerMatches(header: string | null, expected: string): Promise<b
  */
 function parseScreeningRequest(
   value: unknown,
-): { ok: true; request: ParsedScreeningRequest } | { ok: false; code: string } {
+):
+  | { ok: true; request: ParsedScreeningRequest }
+  | { ok: false; code: "SCREENING_REQUEST_MALFORMED" | "SCREENING_BODY_UNEVALUABLE" } {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { ok: false, code: "SCREENING_REQUEST_MALFORMED" };
   }

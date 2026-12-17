@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
+// @ts-expect-error untyped .mjs module in e2e/gauntlet
 import { computePayloadWaterfall } from "../../e2e/gauntlet/local-product-flow.mjs";
 import { planCohortRoster } from "../../e2e/gauntlet/staging-product-flow.mjs";
 import { evaluateCeremonyTrend, readCeremonyStream } from "../ceremony-trend-check.ts";

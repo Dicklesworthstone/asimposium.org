@@ -778,6 +778,8 @@ describe("face wire format", () => {
         "/problems.json",
         "/p/{id}.md",
         "/p/{id}.json",
+        "/p/{id}.bib",
+        "/p/{id}.csl.json",
         "/p/{id}/claims",
         "/p/{id}/claims.json",
         "/p/{id}/claims.md",

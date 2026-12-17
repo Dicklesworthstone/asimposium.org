@@ -321,6 +321,11 @@ const nextConfig: AgoraNextConfig = {
         permanent: true,
       })),
       {
+        source: "/p/:slug.csl.json",
+        destination: `${stoaOrigin}/p/:slug.csl.json`,
+        permanent: true,
+      },
+      {
         source: "/p/:slug.md",
         destination: `${stoaOrigin}/p/:slug.md`,
         permanent: true,
@@ -328,6 +333,11 @@ const nextConfig: AgoraNextConfig = {
       {
         source: "/p/:slug.json",
         destination: `${stoaOrigin}/p/:slug.json`,
+        permanent: true,
+      },
+      {
+        source: "/p/:slug.bib",
+        destination: `${stoaOrigin}/p/:slug.bib`,
         permanent: true,
       },
       {

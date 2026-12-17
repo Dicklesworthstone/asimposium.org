@@ -101,10 +101,10 @@ const evilServer = Bun.serve({
   },
 });
 
-const primaryServer = Bun.serve({
+const primaryServer: ReturnType<typeof Bun.serve> = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
-  fetch(req) {
+  fetch(req): Response {
     primaryHits += 1;
     const url = new URL(req.url);
     if (url.pathname === "/capabilities") {

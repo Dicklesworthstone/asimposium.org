@@ -58,7 +58,10 @@
   },
   "overrides": [
     {
-      "includes": ["apps/wire/test/golden/discovery/*.json"],
+      "includes": [
+        "apps/wire/test/golden/discovery/*.json",
+        "packages/render/test/golden/working-pack.json"
+      ],
       "formatter": {
         "enabled": false
       }

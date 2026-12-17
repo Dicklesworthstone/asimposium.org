@@ -202,7 +202,7 @@ describe("Krater outbox producer-consumer bijection & SQL trigger (G-05 / eg81)"
           },
           {},
           {
-            statementsAfterEvent: () => [
+            statementsAfterIdempotencySettlement: () => [
               db.prepare("SELECT json_extract('[]', '$[ABORT_OUTBOX_TX]')"),
             ],
           },

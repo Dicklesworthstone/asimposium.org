@@ -292,7 +292,7 @@ describe("W6.6 Protocol Version Negotiation & Deprecation", () => {
     expect(res.headers.get("deprecation")).toBe("@1735689600");
     const sunset = res.headers.get("sunset");
     expect(sunset).toBe("Wed, 30 Jun 2027 23:59:59 GMT");
-    expect(new Date(sunset ?? "").toUTCString()).toBe(sunset);
+    expect(new Date(sunset ?? "").toUTCString()).toBe(sunset ?? "");
     expect(Date.parse(sunset ?? "")).toBeGreaterThan(Date.UTC(2026, 11, 31, 23, 59, 59));
     // Should-fail control: 2026-12-31 is Thursday, not Wednesday (invalid IMF-fixdate).
     const invalidHistoricalSunset = "Wed, 31 Dec 2026 23:59:59 GMT";

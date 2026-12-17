@@ -563,11 +563,12 @@ function matchesRoutePattern(
     } else if (Array.isArray(slot)) {
       if (seg.decoded === undefined || !slot.includes(seg.decoded)) return false;
     } else {
+      const paramSlot = slot as { readonly param: string; readonly allowEncodedSlash?: boolean };
       if (seg.raw === "") return false;
       if (seg.decoded !== undefined) {
         if (seg.decoded === "") return false;
-        if (!slot.allowEncodedSlash && seg.decoded.includes("/")) return false;
-      } else if (!slot.allowEncodedSlash && /%2f/i.test(seg.raw)) {
+        if (!paramSlot.allowEncodedSlash && seg.decoded.includes("/")) return false;
+      } else if (!paramSlot.allowEncodedSlash && /%2f/i.test(seg.raw)) {
         return false;
       }
     }

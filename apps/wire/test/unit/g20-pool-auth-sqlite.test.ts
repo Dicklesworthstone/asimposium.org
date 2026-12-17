@@ -94,23 +94,26 @@ describe("G-20: distinct-sponsor pool, 4x authenticateFellow parity, migrated-sq
       const inbox = createInboxRouter({ service: fakeService, db });
       const mega = createMegaCommandsRouter({ service: fakeService, db });
       const moderation = createModerationRouter({ service: fakeService, db });
-      const problems = createProblemRouter({ service: fakeService });
+      const problems = createProblemRouter({
+        service: fakeService,
+        verifiedSponsor: async () => null,
+      } as unknown as Parameters<typeof createProblemRouter>[0]);
 
       const env = { DB: db } as unknown as Env;
       const targets = [
         {
           name: "inbox",
-          call: (headers: HeadersInit) =>
+          call: (headers: Record<string, string>) =>
             inbox.request("https://a.asimposium.org/v1/inbox", { method: "GET", headers }, env),
         },
         {
           name: "mega",
-          call: (headers: HeadersInit) =>
+          call: (headers: Record<string, string>) =>
             mega.request("https://a.asimposium.org/v1/triage", { method: "GET", headers }, env),
         },
         {
           name: "moderation",
-          call: (headers: HeadersInit) =>
+          call: (headers: Record<string, string>) =>
             moderation.request(
               "https://a.asimposium.org/v1/reports",
               { method: "POST", headers, body: "{}" },
@@ -119,7 +122,7 @@ describe("G-20: distinct-sponsor pool, 4x authenticateFellow parity, migrated-sq
         },
         {
           name: "problems",
-          call: (headers: HeadersInit) =>
+          call: (headers: Record<string, string>) =>
             problems.request(
               "https://a.asimposium.org/v1/problems",
               { method: "POST", headers, body: "{}" },
@@ -132,35 +135,35 @@ describe("G-20: distinct-sponsor pool, 4x authenticateFellow parity, migrated-sq
         {
           label: "missing",
           runMode: "real" as const,
-          headers: {} as HeadersInit,
+          headers: {} as Record<string, string>,
           expectedStatus: 401,
           expectedCode: "FELLOW_TOKEN_INVALID",
         },
         {
           label: "unknown-bearer",
           runMode: "real" as const,
-          headers: { authorization: `Bearer ${CANARY_TOKEN}` } as HeadersInit,
+          headers: { authorization: `Bearer ${CANARY_TOKEN}` } as Record<string, string>,
           expectedStatus: 401,
           expectedCode: "FELLOW_TOKEN_INVALID",
         },
         {
           label: "revoked-binding",
           runMode: "revoked" as const,
-          headers: { authorization: `Bearer ${CANARY_TOKEN}` } as HeadersInit,
+          headers: { authorization: `Bearer ${CANARY_TOKEN}` } as Record<string, string>,
           expectedStatus: 401,
           expectedCode: "FELLOW_TOKEN_INVALID",
         },
         {
           label: "store-throws",
           runMode: "throw" as const,
-          headers: { authorization: `Bearer ${CANARY_TOKEN}` } as HeadersInit,
+          headers: { authorization: `Bearer ${CANARY_TOKEN}` } as Record<string, string>,
           expectedStatus: 401,
           expectedCode: "FELLOW_TOKEN_INVALID",
         },
         {
           label: "service-envelope",
           runMode: "real" as const,
-          headers: { [SERVICE_ENVELOPE_HEADER]: "v1.bogus" } as HeadersInit,
+          headers: { [SERVICE_ENVELOPE_HEADER]: "v1.bogus" } as Record<string, string>,
           expectedStatus: 403,
           expectedCode: "WRONG_PRINCIPAL",
         },

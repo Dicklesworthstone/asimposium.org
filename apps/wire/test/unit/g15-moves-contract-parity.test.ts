@@ -75,13 +75,14 @@ describe("G-15: moves template alignment, LIVE_MOVES_BOUNDARY, and provider wiri
       tpl,
     );
     expect(emitted).not.toBeNull();
-    expect(emitted?.contract.request.path).toBe(tpl.request.path);
+    const emittedRequest = emitted?.contract.request as { path?: string } | undefined;
+    expect(emittedRequest?.path).toBe(tpl.request.path);
     expect(emitted?.contract.target_contract).toBe(tpl.target_contract);
   });
 
   test("every declared runtime override resolves to a live file and matches observed selector overrides", () => {
     for (const [move, spec] of Object.entries(MOVE_RUNTIME_OVERRIDES)) {
-      expect(MOVE_KINDS).toContain(move);
+      expect(MOVE_KINDS as readonly string[]).toContain(move);
       expect(existsSync(resolve(REPO_ROOT, spec.source)), spec.source).toBe(true);
     }
 
