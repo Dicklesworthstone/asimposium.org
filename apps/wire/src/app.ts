@@ -479,259 +479,110 @@ function servePublicText(request: Request, id: DocumentId, format: "md" | "txt")
  * authoritative for GET/POST/HEAD semantics, while an unknown path never gets
  * far enough to consult deployment credentials or a D1 binding.
  */
-function isEnrollmentPath(pathname: string): boolean {
-  // Hono decodes path segments before matching. Decode each raw segment once
-  // so this ownership gate agrees with the router without turning an encoded
-  // slash inside a dynamic parameter into a new path separator.
-  let segments: string[];
-  try {
-    const rawSegments = pathname.split("/");
-    if (rawSegments.shift() !== "") return false;
-    segments = rawSegments.map((segment) => decodeURIComponent(segment));
-  } catch {
-    // A malformed dynamic value is still owned by the dynamic enrollment
-    // route, whose validator returns the route-specific safe refusal. Match
-    // only the two structural shapes here. Decode each required static slot
-    // independently so a valid encoded spelling such as `%6aoin` cannot be
-    // preempted merely because the separate dynamic slot is malformed.
-    const rawSegments = pathname.split("/");
-    if (rawSegments.shift() !== "") return false;
-    const staticSlotEquals = (raw: string | undefined, expected: string): boolean => {
-      if (raw === undefined) return false;
-      try {
-        return decodeURIComponent(raw) === expected;
-      } catch {
+type PathSegment = { readonly raw: string; readonly decoded: string | undefined };
+
+/**
+ * Split a pathname into raw segments and decode each slot independently once,
+ * matching Hono's per-segment decoding without turning `%2F` into a separator.
+ * A malformed percent-sequence yields `decoded: undefined` for that slot only
+ * so static slots still decode while the owning route refuses the bad param.
+ */
+function decodePathSegmentsSafe(pathname: string): readonly PathSegment[] | undefined {
+  const rawSegments = pathname.split("/");
+  if (rawSegments.shift() !== "") return undefined;
+  return rawSegments.map((raw) => {
+    try {
+      return { raw, decoded: decodeURIComponent(raw) };
+    } catch {
+      return { raw, decoded: undefined };
+    }
+  });
+}
+
+type RouteSlot =
+  | string
+  | readonly string[]
+  | { readonly param: string; readonly allowEncodedSlash?: boolean };
+
+/**
+ * Single declarative pattern table for dynamic paths mounted by Propylon.
+ * Normal and malformed-URI requests evaluate this exact table so the two
+ * branches cannot drift (G-14 / rfpu).
+ */
+const ENROLLMENT_ROUTE_PATTERNS: readonly (readonly RouteSlot[])[] = [
+  ["v1", "sponsors", "screening-cases", { param: "id" }],
+  ["v1", "operators", "screening-appeals", { param: "id" }],
+  ["v1", ["operators", "sponsors"], "problems", { param: "id" }, "slow-mode"],
+  ["join", { param: "id", allowEncodedSlash: true }],
+  ["rebind", { param: "id", allowEncodedSlash: true }],
+  ["v1", "sponsors", "rebinds", { param: "id" }, "decision"],
+  ["v1", "sponsors", "transfers", { param: "id", allowEncodedSlash: true }],
+  [
+    "v1",
+    "sponsors",
+    "transfers",
+    { param: "id", allowEncodedSlash: true },
+    ["accept", "reject", "cancel"],
+  ],
+  ["v1", "enrollments", { param: "id", allowEncodedSlash: true }, "decision"],
+  ["v1", "fellows", "after", { param: "cursor" }],
+  ["v1", "operators", ["quarantine", "reports"], { param: "id" }],
+  ["v1", "operators", "problems", { param: "id" }, "projections"],
+  ["v1", "operators", "problems", { param: "id" }, "projections", "repair"],
+  ["v1", "operators", "problems", { param: "id" }, "search-index"],
+  ["v1", "operators", "problems", { param: "id" }, "search-index", "rebuild"],
+  ["v1", "operators", "sponsors", { param: "id" }, ["fellow-cap", "suspension"]],
+  ["v1", "operators", "sponsors", { param: "id" }, "fellow-cap", "history"],
+  [
+    "v1",
+    "operators",
+    "sponsors",
+    { param: "id" },
+    "fellow-cap",
+    "history",
+    "after",
+    { param: "cursor" },
+  ],
+  ["v1", "sponsors", "problems", { param: "id" }, "syntheses", "drafts"],
+  ["v1", "sponsors", "problems", { param: "id" }, "syntheses", { param: "synthesisId" }, "publish"],
+  ["v1", "operators", "problems", { param: "id" }, "external-expert-reviews"],
+  ["v1", "operators", "problems", { param: "id" }, "external-expert-reviews", "revoke"],
+];
+
+function matchesRoutePattern(
+  segments: readonly PathSegment[],
+  pattern: readonly RouteSlot[],
+): boolean {
+  if (segments.length !== pattern.length) return false;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const slot = pattern[i];
+    const seg = segments[i];
+    if (slot === undefined || seg === undefined) return false;
+    if (typeof slot === "string") {
+      if (seg.decoded !== slot) return false;
+    } else if (Array.isArray(slot)) {
+      if (seg.decoded === undefined || !slot.includes(seg.decoded)) return false;
+    } else {
+      if (seg.raw === "") return false;
+      if (seg.decoded !== undefined) {
+        if (seg.decoded === "") return false;
+        if (!slot.allowEncodedSlash && seg.decoded.includes("/")) return false;
+      } else if (!slot.allowEncodedSlash && /%2f/i.test(seg.raw)) {
         return false;
       }
-    };
-    return (
-      (rawSegments.length === 4 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        ((staticSlotEquals(rawSegments[1], "sponsors") &&
-          staticSlotEquals(rawSegments[2], "screening-cases")) ||
-          (staticSlotEquals(rawSegments[1], "operators") &&
-            staticSlotEquals(rawSegments[2], "screening-appeals"))) &&
-        rawSegments[3] !== "") ||
-      (rawSegments.length === 5 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        (staticSlotEquals(rawSegments[1], "operators") ||
-          staticSlotEquals(rawSegments[1], "sponsors")) &&
-        staticSlotEquals(rawSegments[2], "problems") &&
-        rawSegments[3] !== "" &&
-        staticSlotEquals(rawSegments[4], "slow-mode")) ||
-      (rawSegments.length === 2 &&
-        (staticSlotEquals(rawSegments[0], "join") || staticSlotEquals(rawSegments[0], "rebind")) &&
-        rawSegments[1] !== "") ||
-      (rawSegments.length === 4 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        staticSlotEquals(rawSegments[1], "enrollments") &&
-        rawSegments[2] !== "" &&
-        staticSlotEquals(rawSegments[3], "decision")) ||
-      (rawSegments.length === 4 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        staticSlotEquals(rawSegments[1], "fellows") &&
-        staticSlotEquals(rawSegments[2], "after") &&
-        rawSegments[3] !== "") ||
-      (rawSegments.length === 5 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        staticSlotEquals(rawSegments[1], "operators") &&
-        staticSlotEquals(rawSegments[2], "sponsors") &&
-        rawSegments[3] !== "" &&
-        (staticSlotEquals(rawSegments[4], "fellow-cap") ||
-          staticSlotEquals(rawSegments[4], "suspension"))) ||
-      (rawSegments.length === 6 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        staticSlotEquals(rawSegments[1], "operators") &&
-        staticSlotEquals(rawSegments[2], "sponsors") &&
-        rawSegments[3] !== "" &&
-        staticSlotEquals(rawSegments[4], "fellow-cap") &&
-        staticSlotEquals(rawSegments[5], "history")) ||
-      (rawSegments.length === 8 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        staticSlotEquals(rawSegments[1], "operators") &&
-        staticSlotEquals(rawSegments[2], "sponsors") &&
-        rawSegments[3] !== "" &&
-        staticSlotEquals(rawSegments[4], "fellow-cap") &&
-        staticSlotEquals(rawSegments[5], "history") &&
-        staticSlotEquals(rawSegments[6], "after") &&
-        rawSegments[7] !== "") ||
-      (rawSegments.length === 4 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        staticSlotEquals(rawSegments[1], "operators") &&
-        (staticSlotEquals(rawSegments[2], "quarantine") ||
-          staticSlotEquals(rawSegments[2], "reports")) &&
-        rawSegments[3] !== "") ||
-      // W2.6 ops:projection-rebuild dry run and repair.
-      (rawSegments.length === 5 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        staticSlotEquals(rawSegments[1], "operators") &&
-        staticSlotEquals(rawSegments[2], "problems") &&
-        rawSegments[3] !== "" &&
-        staticSlotEquals(rawSegments[4], "projections")) ||
-      (rawSegments.length === 6 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        staticSlotEquals(rawSegments[1], "operators") &&
-        staticSlotEquals(rawSegments[2], "problems") &&
-        rawSegments[3] !== "" &&
-        staticSlotEquals(rawSegments[4], "projections") &&
-        staticSlotEquals(rawSegments[5], "repair")) ||
-      // Lexical-index check and rebuild from public claims (Rule A6).
-      (rawSegments.length === 5 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        staticSlotEquals(rawSegments[1], "operators") &&
-        staticSlotEquals(rawSegments[2], "problems") &&
-        rawSegments[3] !== "" &&
-        staticSlotEquals(rawSegments[4], "search-index")) ||
-      (rawSegments.length === 6 &&
-        staticSlotEquals(rawSegments[0], "v1") &&
-        staticSlotEquals(rawSegments[1], "operators") &&
-        staticSlotEquals(rawSegments[2], "problems") &&
-        rawSegments[3] !== "" &&
-        staticSlotEquals(rawSegments[4], "search-index") &&
-        staticSlotEquals(rawSegments[5], "rebuild"))
-    );
+    }
   }
-  const decodedPath = `/${segments.join("/")}`;
-  const finalSegment = segments[3];
-  const exactStaticPath =
-    segments.every((segment) => !segment.includes("/")) && EXACT_ENROLLMENT_PATHS.has(decodedPath);
-  return (
-    exactStaticPath ||
-    (segments.length === 4 &&
-      segments[0] === "v1" &&
-      ((segments[1] === "sponsors" && segments[2] === "screening-cases") ||
-        (segments[1] === "operators" && segments[2] === "screening-appeals")) &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/")) ||
-    (segments.length === 5 &&
-      segments[0] === "v1" &&
-      (segments[1] === "operators" || segments[1] === "sponsors") &&
-      segments[2] === "problems" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      segments[4] === "slow-mode") ||
-    (segments.length === 2 && segments[0] === "join" && segments[1] !== "") ||
-    (segments.length === 2 && segments[0] === "rebind" && segments[1] !== "") ||
-    (segments.length === 5 &&
-      segments[0] === "v1" &&
-      segments[1] === "sponsors" &&
-      segments[2] === "rebinds" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      segments[4] === "decision") ||
-    (segments.length === 4 &&
-      segments[0] === "v1" &&
-      segments[1] === "sponsors" &&
-      segments[2] === "transfers" &&
-      segments[3] !== "") ||
-    (segments.length === 5 &&
-      segments[0] === "v1" &&
-      segments[1] === "sponsors" &&
-      segments[2] === "transfers" &&
-      segments[3] !== "" &&
-      (segments[4] === "accept" || segments[4] === "reject" || segments[4] === "cancel")) ||
-    (segments.length === 4 &&
-      segments[0] === "v1" &&
-      segments[1] === "enrollments" &&
-      segments[2] !== "" &&
-      segments[3] === "decision") ||
-    (segments.length === 4 &&
-      segments[0] === "v1" &&
-      segments[1] === "fellows" &&
-      segments[2] === "after" &&
-      finalSegment !== undefined &&
-      finalSegment !== "" &&
-      !finalSegment.includes("/")) ||
-    // One held screening case, for the operator who must judge it.
-    (segments.length === 4 &&
-      segments[0] === "v1" &&
-      segments[1] === "operators" &&
-      (segments[2] === "quarantine" || segments[2] === "reports") &&
-      finalSegment !== undefined &&
-      finalSegment !== "" &&
-      !finalSegment.includes("/")) ||
-    (segments.length === 5 &&
-      segments[0] === "v1" &&
-      segments[1] === "operators" &&
-      segments[2] === "problems" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      segments[4] === "projections") ||
-    (segments.length === 6 &&
-      segments[0] === "v1" &&
-      segments[1] === "operators" &&
-      segments[2] === "problems" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      segments[4] === "projections" &&
-      segments[5] === "repair") ||
-    (segments.length === 5 &&
-      segments[0] === "v1" &&
-      segments[1] === "operators" &&
-      segments[2] === "problems" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      segments[4] === "search-index") ||
-    (segments.length === 6 &&
-      segments[0] === "v1" &&
-      segments[1] === "operators" &&
-      segments[2] === "problems" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      segments[4] === "search-index" &&
-      segments[5] === "rebuild") ||
-    (segments.length === 5 &&
-      segments[0] === "v1" &&
-      segments[1] === "operators" &&
-      segments[2] === "sponsors" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      (segments[4] === "fellow-cap" || segments[4] === "suspension")) ||
-    (segments.length === 6 &&
-      segments[0] === "v1" &&
-      segments[1] === "operators" &&
-      segments[2] === "sponsors" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      segments[4] === "fellow-cap" &&
-      segments[5] === "history") ||
-    (segments.length === 8 &&
-      segments[0] === "v1" &&
-      segments[1] === "operators" &&
-      segments[2] === "sponsors" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      segments[4] === "fellow-cap" &&
-      segments[5] === "history" &&
-      segments[6] === "after" &&
-      segments[7] !== "" &&
-      !segments[7]?.includes("/")) ||
-    (segments.length === 6 &&
-      segments[0] === "v1" &&
-      segments[1] === "sponsors" &&
-      segments[2] === "problems" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      segments[4] === "syntheses" &&
-      segments[5] === "drafts") ||
-    (segments.length === 7 &&
-      segments[0] === "v1" &&
-      segments[1] === "sponsors" &&
-      segments[2] === "problems" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      segments[4] === "syntheses" &&
-      segments[5] !== "" &&
-      !segments[5]?.includes("/") &&
-      segments[6] === "publish") ||
-    ((segments.length === 5 || (segments.length === 6 && segments[5] === "revoke")) &&
-      segments[0] === "v1" &&
-      segments[1] === "operators" &&
-      segments[2] === "problems" &&
-      segments[3] !== "" &&
-      !segments[3]?.includes("/") &&
-      segments[4] === "external-expert-reviews")
-  );
+  return true;
+}
+
+export function isEnrollmentPath(pathname: string): boolean {
+  const segments = decodePathSegmentsSafe(pathname);
+  if (segments === undefined) return false;
+  if (segments.every((seg) => seg.decoded !== undefined && !seg.decoded.includes("/"))) {
+    const decodedPath = `/${segments.map((seg) => seg.decoded as string).join("/")}`;
+    if (EXACT_ENROLLMENT_PATHS.has(decodedPath)) return true;
+  }
+  return ENROLLMENT_ROUTE_PATTERNS.some((pattern) => matchesRoutePattern(segments, pattern));
 }
 
 function isProblemPath(pathname: string): boolean {
@@ -1181,20 +1032,18 @@ export function isPublicResourceFace(pathname: string): boolean {
 }
 
 /** The problem (and claim, for a claim face) a public `/p/...` path addresses. */
-function hiddenFaceTarget(
+export function hiddenFaceTarget(
   pathname: string,
 ): { readonly problemId: string; readonly claimId?: string } | undefined {
-  // Match Hono's decoded segments without turning an encoded slash into a
-  // new route boundary. Invalid scopes remain the owning router's refusal.
-  let segments: string[];
-  try {
-    const rawSegments = pathname.split("/");
-    if (rawSegments.shift() !== "") return undefined;
-    segments = rawSegments.map((segment) => decodeURIComponent(segment));
-  } catch {
-    return undefined;
+  // Reuse the shared safe segment decoder so encoded slashes never become new
+  // route boundaries and invalid scopes remain the owning router's refusal.
+  const parsed = decodePathSegmentsSafe(pathname);
+  if (parsed === undefined) return undefined;
+  const segments: string[] = [];
+  for (const seg of parsed) {
+    if (seg.decoded === undefined || seg.decoded.includes("/")) return undefined;
+    segments.push(seg.decoded);
   }
-  if (segments.some((segment) => segment.includes("/"))) return undefined;
   const publicFace = segments[0] === "p";
   const problemSlot = publicFace
     ? 1
@@ -1207,7 +1056,9 @@ function hiddenFaceTarget(
   // Only a terminal public problem face carries its format on the ID slot.
   // A dotted legacy ID before /hypotheses, /claims, etc. stays intact.
   const problemId =
-    publicFace && segments.length === 2 ? segment.replace(/\.(?:md|json|html)$/, "") : segment;
+    publicFace && segments.length === 2
+      ? segment.replace(/\.(?:csl\.json|md|json|html|bib)$/, "")
+      : segment;
   if (
     !PublicLedgerProblemIdSchema.safeParse(problemId).success &&
     !ProblemIdSchema.safeParse(problemId).success
@@ -1328,24 +1179,38 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
     const target = hiddenFaceTarget(new URL(c.req.url).pathname);
     if (target === undefined) return next();
     await next();
-    // Only a face that would actually be served consults its control, so
-    // refusals and redirects stay free of any D1 read.
-    if (c.res.status !== 200 && c.res.status !== 304) return;
+    // Only a face that would actually be served (including 308 redirects, so
+    // a hidden merged problem cannot leak its canonical target via Location)
+    // consults its content control; 4xx/5xx refusals stay free of D1 reads.
+    if (c.res.status !== 200 && c.res.status !== 304 && c.res.status !== 308) return;
     const db = c.env?.DB;
-    if (db === undefined) return;
     let refusal: Response;
-    try {
-      if (!(await faceIsHidden(db, target.problemId, target.claimId))) return;
-      refusal = hiddenPublicFaceProblem();
-    } catch {
-      // Fail closed: a face whose moderation state cannot be read is not served.
+    if (db === undefined) {
+      // Fail closed when a 200/304/308 matched a protected problem face without
+      // a D1 binding to verify moderation state, unless a fixture explicitly
+      // injected an enrollment store without D1 on an authenticated route.
+      if (options.createEnrollmentStore !== undefined && !c.req.path.startsWith("/p/")) return;
       refusal = problem({
         status: 503,
         code: "INTERNAL_ERROR",
         title: "This face is temporarily unavailable",
-        detail: "Its moderation state could not be read, so it was not served.",
+        detail: "Its moderation state could not be verified, so it was not served.",
         fixHint: "Retry later.",
       });
+    } else {
+      try {
+        if (!(await faceIsHidden(db, target.problemId, target.claimId))) return;
+        refusal = hiddenPublicFaceProblem();
+      } catch {
+        // Fail closed: a face whose moderation state cannot be read is not served.
+        refusal = problem({
+          status: 503,
+          code: "INTERNAL_ERROR",
+          title: "This face is temporarily unavailable",
+          detail: "Its moderation state could not be read, so it was not served.",
+          fixHint: "Retry later.",
+        });
+      }
     }
     // Hono merges the old response's headers when replacing c.res. Keep
     // browser policies, but never attach the protected representation's

@@ -5110,6 +5110,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     if (
       profile !== "hello" &&
+      profile !== "review" &&
       profile !== "review-queue" &&
       profile !== "claim" &&
       targetParam === null
