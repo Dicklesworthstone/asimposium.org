@@ -16,7 +16,7 @@ import {
   type SessionProvenance,
   SessionProvenanceSchema,
 } from "@asimposium/contracts";
-import { byteLength, contentFingerprint, countNewlines, stableStringify } from "./canonical.ts";
+import { byteLength, contentFingerprint, stableStringify } from "./canonical.ts";
 import { codePointCountThroughLimit, ITEM_ID_PATTERN, MAX_BODY_CODE_POINTS } from "./prepare.ts";
 import { renderProjection } from "./render.ts";
 import {
@@ -996,12 +996,10 @@ function composePackWithSelectionEstimator(
   let anchorWidth = 1;
   // prepare refuses a projection with no items AND no omitted[] entry, so an
   // empty-omitted anchor borrows the same budget_exceeded marker the legacy
-  // envelope floor uses; its exact PRETTY-PRINTED byte cost is subtracted back
-  // out in quickEstimate. The array is embedded one object level down, adding
-  // two spaces to every continuation line beyond stableStringify(..., 2).
-  const substitutedOmission = stableStringify([omission("budget_exceeded")], 2);
-  const BUDGET_EXCEEDED_MARKER_BYTES =
-    byteLength(substitutedOmission) + 2 * countNewlines(substitutedOmission) - 2;
+  // envelope floor uses; its exact compact JSON byte cost is subtracted back
+  // out in quickEstimate (pack JSON faces use indent 0).
+  const substitutedOmission = stableStringify([omission("budget_exceeded")]);
+  const BUDGET_EXCEEDED_MARKER_BYTES = byteLength(substitutedOmission) - 2;
   const envelopeFloorTokensBySignature = new Map<string, number>();
   let anchorSubstitutedMarker = false;
   const ensureAnchor = (
@@ -1053,19 +1051,16 @@ function composePackWithSelectionEstimator(
     let estimate = Math.max(1, floor);
     if (estimate > budgetTokens) return estimate;
     ensureAnchor(signature, omitted, tokenSum);
-    // The json face is pretty-printed at indent 2 with a trailing newline:
-    // `"items": []` costs 2 bytes, while k>=1 elements cost their own
-    // indent-adjusted serialization plus '\n    ' (first) or ',\n    '
-    // (subsequent) separators and the '\n  ]' tail. includedItemBytes holds
-    // Σ R_j where R_j is the indent-adjusted element length; the rest is
-    // closed-form below.
+    // The pack json face is compact canonical JSON (indent 0, trailing newline):
+    // `"items":[]` costs 2 bytes, while k>=1 elements add their own compact
+    // serialization plus `k - 1` comma separators.
     let quickResult = -1;
     while (true) {
       const bytes =
         anchorBytes +
         (anchorSubstitutedMarker ? -BUDGET_EXCEEDED_MARKER_BYTES : 0) +
         includedItemBytes +
-        (items.length > 0 ? 6 * items.length + 2 : 0) +
+        (items.length > 0 ? items.length - 1 : 0) +
         (String(estimate).length - anchorWidth);
       const renderedEstimate = Math.max(floor, Math.ceil(bytes / 4));
       if (renderedEstimate > budgetTokens || renderedEstimate === estimate) {
@@ -1093,11 +1088,9 @@ function composePackWithSelectionEstimator(
       ...itemWithoutTokens,
       tokens: wholeItemTokenUpperBound(itemWithoutTokens, candidate.value.tokens),
     };
-    // R_j: the element's bytes as embedded at array depth (indent 4 applied
-    // to every internal newline) — the exact shape the pretty-printed face
-    // embeds.
-    const itemJson = stableStringify(preparedFaceItemObject(itemWithoutTokens, item.tokens), 2);
-    const candidateByteDelta = byteLength(itemJson) + 4 * countNewlines(itemJson);
+    // R_j: the element's exact compact JSON bytes as embedded in `"items":[...]`.
+    const itemJson = stableStringify(preparedFaceItemObject(itemWithoutTokens, item.tokens));
+    const candidateByteDelta = byteLength(itemJson);
     items.push(item);
     includedItemBytes += candidateByteDelta;
     includedDeltas.push(candidateByteDelta);

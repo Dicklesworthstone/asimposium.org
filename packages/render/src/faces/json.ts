@@ -56,5 +56,8 @@ export function renderJsonFace(prepared: PreparedProjection): string {
       ? {}
       : { promotion_budget: prepared.promotion_budget }),
   };
-  return `${stableStringify(body, 2)}\n`;
+  // Emit single-line canonical JSON for `pack` projections (Fable §16.1 / M-04):
+  // still recursively key-sorted via `stableStringify` with a trailing newline,
+  // avoiding indent whitespace overhead on every cached agent turn.
+  return `${stableStringify(body, prepared.kind === "pack" ? 0 : 2)}\n`;
 }
