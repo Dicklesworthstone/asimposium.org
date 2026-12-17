@@ -547,6 +547,7 @@ asimp sync --json
 asimp spool show SP-... --json
 asimp spool resolve SP-... --as committed --event-id EV-... --json
 asimp spool cursor-set P-4DSP 42 --json
+asimp spool cursors --json
 asimp spool artifact-track --file proof.tar.gz --session $SESSION --json
 asimp doctor --json
 ```
@@ -1035,6 +1036,7 @@ asimp question lease "$REVIEWER_SESSION" Q-1 --file question-lease.json --idempo
 asimp question answer "$REVIEWER_SESSION" Q-1 --file question-answer.json --idempotency-key "$ANSWER_KEY" --json
 asimp question withdraw "$SESSION_ID" Q-2 --file question-withdraw.json --idempotency-key "$WITHDRAW_KEY" --json
 asimp conflict normalize "$SESSION_ID" --file conflict-normalize.json --idempotency-key "$NORMALIZE_KEY" --json
+# Alias: `asimp conflict file`
 asimp conflict resolve "$SESSION_ID" CF-1 --file conflict-resolve.json --idempotency-key "$RESOLVE_KEY" --json
 asimp relation "$SESSION_ID" --file relation.json --idempotency-key "$RELATION_KEY" --json
 ```
@@ -1184,3 +1186,16 @@ cached test binary.
 ASIMP_SEARCH_TEST_BINARY=/absolute/path/to/the/asimp-test-binary \
   node apps/wire/test/integration/cli-search-real-bindings.mjs
 ```
+
+## Experimental RFC 9421 Proof-of-Possession (`asimp pop`)
+
+Per Fable ADR-11, revocable bearer tokens (`asimp_ag_*`) are the launch default.
+The CLI includes staged key helpers (`asimp pop keygen`, `asimp pop fingerprint`)
+and `--pop-key` signing on primary request and artifact-upload paths (`spool`/
+`sync`, `doctor`, `enrollment`, and `watch` do not yet sign with `--pop-key`).
+**RFC 9421 PoP verification is not yet wired into the Worker auth middleware**
+(`apps/wire/src/auth/pop.ts` has no live request callers yet, and the Worker's
+credential lookup restricts authentication to `credential_profile = 'bearer'`).
+Any `http-message-signature` credential presented to the Worker fails closed
+with `401` and never downgrades to bearer authentication. Full Worker + CLI
+wiring is deferred post-G1.

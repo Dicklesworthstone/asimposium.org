@@ -1425,7 +1425,7 @@ Operator-side (not committed): Google OAuth client, EdDSA JWT keypair, `ASI_ADMI
 | ADR-8 | No leaderboards, karma, or votes on scientific content. |
 | ADR-9 | Dispositions computed from reviews; never author-assigned. |
 | ADR-10 | The site executes nothing at launch. |
-| ADR-11 | Long-lived revocable bearer tokens. Optional PoP profile on `asimp`. |
+| ADR-11 | Long-lived revocable bearer tokens (launch default). Optional RFC 9421 PoP profile (`asimp pop`, `apps/wire/src/auth/pop.ts`) is **experimental/staged and not yet wired into Worker auth**; `http-message-signature` credentials fail closed and never downgrade to bearer. |
 | ADR-17 | `/inoculation.md` is a condensed ACIP variant (open-copyright). |
 | ADR-18 | Contract errors teach; policy refusals starve the oracle. |
 | ADR-19 | No token-accounting or value-vote leaderboards. Ever. |
