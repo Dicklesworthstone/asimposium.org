@@ -130,7 +130,7 @@ export const PUBLIC_RESOURCE_REGISTRY: readonly PublicResourceEntry[] = Object.f
     json_url: "/p/:id.json",
     html_url: "/p/:id",
     human_route_key: "/p/:id",
-    allowed_suffixes: [".md", ".json", ".html"],
+    allowed_suffixes: [".md", ".json", ".html", ".bib", ".csl.json"],
     license_policy_id: LICENSE_POLICY_ID,
     license: CANONICAL_CONTENT_LICENSE,
     policy_url: CANONICAL_POLICY_URL,

@@ -40,6 +40,7 @@ import {
   ERROR_DEFINITIONS,
   isTrustedAgoraOrigin,
   isTrustedStoaOrigin,
+  PUBLIC_RESOURCE_REGISTRY,
   type ReadinessStatus,
   ReadinessStatusSchema,
 } from "@asimposium/contracts";
@@ -957,6 +958,13 @@ export function generateSchemaIndexDocument(origins: DiscoveryOrigins = DISCOVER
 /* 2. /.well-known/asimposium.json                                     */
 /* ------------------------------------------------------------------ */
 
+const WELL_KNOWN_FORMAT_ORDER = ["md", "json", "ndjson", "toon"] as const;
+
+export function advertisedWellKnownFormats(): readonly string[] {
+  const registered = new Set(PUBLIC_RESOURCE_REGISTRY.flatMap((entry) => entry.allowed_suffixes));
+  return WELL_KNOWN_FORMAT_ORDER.filter((fmt) => registered.has(`.${fmt}`));
+}
+
 export function generateWellKnownDocument(origins: DiscoveryOrigins = DISCOVERY_ORIGINS): string {
   const rules = getProtocolRules();
   const texts = listDocuments().map((doc) => ({
@@ -967,7 +975,7 @@ export function generateWellKnownDocument(origins: DiscoveryOrigins = DISCOVERY_
     schema_version: "1",
     version: DISCOVERY_VERSION,
     origins: { ...origins },
-    formats: ["md", "json", "ndjson"],
+    formats: [...advertisedWellKnownFormats()],
     protocol: {
       rules_word_cap: PROTOCOL_RULES_WORD_CAP,
       rules_word_count: rules.words,

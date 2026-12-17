@@ -60,13 +60,13 @@ function refusal(
       status: 400,
       code: "UNKNOWN_FORMAT",
       title: "Unknown event tail format",
-      detail: "Supported event formats are json, ndjson, toon and sse.",
-      fixHint: "Use format=json, format=ndjson, format=toon, or format=sse.",
+      detail: "Supported event formats are json, ndjson, toon, md and sse.",
+      fixHint: "Use format=json, format=ndjson, format=toon, format=md, or format=sse.",
       rule: "A1",
       extensions: {
         schema: `${EVENT_TAIL_SCHEMA_ID}#/properties/query`,
         example: { method: "GET", path: "/p/P-DEMO/events?format=ndjson" },
-        allowed: ["json", "ndjson", "toon", "sse"],
+        allowed: ["json", "ndjson", "toon", "md", "sse"],
       },
       headers: { "cache-control": "private, no-store" },
     });
@@ -169,7 +169,13 @@ export function createEventTailRoutes(
     if (params.getAll("format").length > 1) return refusal("query", c.req.method);
     const format =
       params.get("format") ?? selectMediaFace(c.req.header("accept") ?? "", tailMedia, "json");
-    if (format !== "json" && format !== "ndjson" && format !== "toon" && format !== "sse")
+    if (
+      format !== "json" &&
+      format !== "ndjson" &&
+      format !== "toon" &&
+      format !== "md" &&
+      format !== "sse"
+    )
       return refusal("unknown_format", c.req.method);
     params.delete("format");
     return serveTail(c, format, params);

@@ -17,7 +17,9 @@ import type {
   SessionProvenance,
 } from "@asimposium/contracts";
 
-/** Faces this package can emit. `toon` is deliberately absent: see README. */
+/** General-purpose projection faces emitted by this package. Uniform-list `toon`
+ * encoders (e.g. `renderProblemsIndexToon`, `renderClaimsListToon`) live in this
+ * package as opt-in list formats per ADR-5 rather than general projection faces. */
 export type FaceFormat = "md" | "json" | "html-fragment";
 
 export const FACE_FORMATS: readonly FaceFormat[] = ["md", "json", "html-fragment"];

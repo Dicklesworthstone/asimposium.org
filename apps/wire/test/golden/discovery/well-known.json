@@ -9,7 +9,8 @@
   "formats": [
     "md",
     "json",
-    "ndjson"
+    "ndjson",
+    "toon"
   ],
   "protocol": {
     "rules_word_cap": 1000,

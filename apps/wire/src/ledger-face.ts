@@ -82,7 +82,13 @@ import {
   STRICT_HTML_CSP,
 } from "./http/envelope";
 import { ifNoneMatchMatches, selectMediaFace } from "./http/representation";
-import { bibtexForClaim, CitationInputError, citeKeyFor, cslForClaim } from "./krater/citation";
+import {
+  bibtexForClaim,
+  CitationInputError,
+  citationForStatement,
+  citeKeyFor,
+  cslForClaim,
+} from "./krater/citation";
 import { readEvents, sha256Hex } from "./krater/krater";
 import {
   checkedD1Rows,
@@ -111,6 +117,8 @@ import { ProofGapReadError } from "./ledger/proof-gaps-read.ts";
 import { handleQuestionsList } from "./ledger/questions-http.ts";
 import { handleRetractionsList } from "./ledger/retractions-http.ts";
 import { checkedScientificPayload, ScientificInputError } from "./ledger/scientific-checks";
+import { statementFaceResponse } from "./ledger/statements-face.ts";
+import { loadStatementVersion, StatementReadError } from "./ledger/statements-read.ts";
 import { legacyStatementRedirect } from "./ledger/statements-router.ts";
 import { handleSynthesesList } from "./ledger/syntheses-list-http.ts";
 import {
@@ -3107,7 +3115,11 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
 
   // W6.1 public problem digest faces.
   const serveProblemDigest = async (c: Context<{ Bindings: Env }>, format: "json" | "md") => {
-    const problemId = (c.req.param("id") ?? "").slice(0, -(format.length + 1));
+    const rawId = c.req.param("id") ?? "";
+    if (format === "json" && rawId.endsWith(".csl.json")) {
+      return serveProblemCitation(c, "csl.json");
+    }
+    const problemId = rawId.slice(0, -(format.length + 1));
     const statementRedirect = legacyStatementRedirect(c.req.raw, problemId, format);
     if (statementRedirect) return statementRedirect;
     const faces = await loadProblemFace(c.env.DB, problemId);
@@ -3124,6 +3136,58 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
     if (ifNoneMatchMatches(c.req.header("if-none-match"), etag)) return c.body(null, 304, headers);
     return new Response(c.req.method === "HEAD" ? null : body, { status: 200, headers });
   };
+  // Fable §10.5 problem-level citation exports (reusing statement BibTeX/CSL).
+  const serveProblemCitation = async (
+    c: Context<{ Bindings: Env }>,
+    format: "bib" | "csl.json",
+  ) => {
+    const problemId = (c.req.param("id") ?? "").slice(0, -(format.length + 1));
+    if (!PublicLedgerProblemIdSchema.safeParse(problemId).success) {
+      return problemNotFound(c.req.method);
+    }
+    const row = await c.env.DB.prepare(
+      `SELECT current_statement_version FROM problems
+       WHERE id = ? AND status != 'private-draft'
+         AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}`,
+    )
+      .bind(problemId)
+      .first<{ current_statement_version: number }>();
+    if (
+      !row ||
+      !Number.isSafeInteger(row.current_statement_version) ||
+      row.current_statement_version < 1
+    ) {
+      return problemNotFound(c.req.method);
+    }
+    try {
+      const result = await loadStatementVersion(
+        c.env.DB,
+        problemId,
+        row.current_statement_version,
+        {},
+      );
+      const citation = citationForStatement(
+        result.face,
+        result.publishedAt,
+        new Date().toISOString(),
+        format,
+      );
+      return await statementFaceResponse(
+        c.req.raw,
+        citation.body,
+        format,
+        result.face,
+        result.unlisted,
+        citation.filename,
+      );
+    } catch (error) {
+      if (error instanceof StatementReadError && error.code === "not-found") {
+        return problemNotFound(c.req.method);
+      }
+      throw error;
+    }
+  };
+  app.on(["GET", "HEAD"], "/p/:id{[^/]+\\.bib$}", (c) => serveProblemCitation(c, "bib"));
   app.on(["GET", "HEAD"], "/p/:id{[^/]+\\.json$}", (c) => serveProblemDigest(c, "json"));
   app.on(["GET", "HEAD"], "/p/:id{[^/]+\\.md$}", (c) => serveProblemDigest(c, "md"));
 

@@ -1074,21 +1074,26 @@ export function hiddenFaceTarget(
   return claim?.[1] === undefined ? { problemId } : { problemId, claimId: claim[1] };
 }
 
-async function faceIsHidden(
+async function inspectFaceControl(
   db: Env["DB"],
   problemId: string,
   claimId: string | undefined,
-): Promise<boolean> {
+): Promise<{ readonly hidden: boolean; readonly canonicalProblemId: string | null }> {
   const result = await db
     .prepare(
       `SELECT
            ${hiddenByContentControlSql("?1", "'problem'")} AS problem_hidden,
-           CASE WHEN ?2 IS NULL THEN 0 ELSE ${hiddenByContentControlSql("?1", "?2")} END AS claim_hidden`,
+           CASE WHEN ?2 IS NULL THEN 0 ELSE ${hiddenByContentControlSql("?1", "?2")} END AS claim_hidden,
+           (SELECT p.canonical_problem_id FROM problems p WHERE p.id = ?1 AND p.status <> 'private-draft') AS canonical_problem_id`,
     )
     .bind(problemId, claimId ?? null)
-    .all<{ problem_hidden: number; claim_hidden: number }>();
+    .all<{
+      problem_hidden: number;
+      claim_hidden: number;
+      canonical_problem_id: string | null;
+    }>();
   const row = result?.results?.[0];
-  // This final authority check also runs before returning 304. A failed D1
+  // This final authority check also runs before returning 304/308. A failed D1
   // result, absent schema or malformed row is unavailable moderation state,
   // never evidence that a previously readable representation remains public.
   if (
@@ -1100,7 +1105,88 @@ async function faceIsHidden(
     (row.claim_hidden !== 0 && row.claim_hidden !== 1)
   )
     throw new Error("PUBLIC_CONTENT_CONTROL_READ_UNAVAILABLE");
-  return row.problem_hidden === 1 || row.claim_hidden === 1;
+  return {
+    hidden: row.problem_hidden === 1 || row.claim_hidden === 1,
+    canonicalProblemId:
+      typeof row.canonical_problem_id === "string" && row.canonical_problem_id.length > 0
+        ? row.canonical_problem_id
+        : null,
+  };
+}
+
+const MAX_MERGE_REDIRECT_HOPS = 8;
+
+function isValidProblemId(id: string): boolean {
+  return PublicLedgerProblemIdSchema.safeParse(id).success || ProblemIdSchema.safeParse(id).success;
+}
+
+/**
+ * Resolve a merged problem's canonical target safely (bounded hop count,
+ * cycle guard, strict problem-ID syntax so open redirects are impossible).
+ */
+async function resolveCanonicalProblemId(
+  db: Env["DB"],
+  startId: string,
+  firstCanonical: string,
+): Promise<string | null> {
+  if (!isValidProblemId(firstCanonical)) return null;
+  const visited = new Set<string>([startId]);
+  let current = firstCanonical;
+  for (let hop = 0; hop < MAX_MERGE_REDIRECT_HOPS; hop += 1) {
+    if (visited.has(current) || !isValidProblemId(current)) return null;
+    visited.add(current);
+    const next = await db
+      .prepare(
+        `SELECT canonical_problem_id FROM problems
+         WHERE id = ? AND status <> 'private-draft'`,
+      )
+      .bind(current)
+      .first<{ canonical_problem_id: string | null }>();
+    if (!next) return null;
+    if (!next.canonical_problem_id) return current;
+    current = next.canonical_problem_id;
+  }
+  return null;
+}
+
+function buildCanonicalProblemLocation(
+  url: URL,
+  fromId: string,
+  toId: string,
+  existingStatus: number,
+  existingLocation: string | null,
+): string | null {
+  let candidate: string;
+  const existingPrefix = `/p/${fromId}`;
+  if (
+    existingStatus === 308 &&
+    existingLocation !== null &&
+    existingLocation.startsWith(existingPrefix) &&
+    !existingLocation.startsWith("//")
+  ) {
+    const after = existingLocation.slice(existingPrefix.length);
+    if (after === "" || after.startsWith(".") || after.startsWith("/") || after.startsWith("?")) {
+      candidate = `/p/${toId}${after}`;
+    } else {
+      return null;
+    }
+  } else {
+    const slashAfterId = url.pathname.indexOf("/", 3);
+    const rawIdSeg = slashAfterId < 0 ? url.pathname.slice(3) : url.pathname.slice(3, slashAfterId);
+    const rest = slashAfterId < 0 ? "" : url.pathname.slice(slashAfterId);
+    const suffixMatch =
+      slashAfterId < 0 ? /\.(?:csl\.json|md|json|html|bib)$/.exec(rawIdSeg) : null;
+    const suffix = suffixMatch?.[0] ?? "";
+    candidate = `/p/${toId}${suffix}${rest}${url.search}`;
+  }
+  if (
+    !candidate.startsWith(`/p/${toId}`) ||
+    candidate.startsWith("//") ||
+    /[\r\n\\]/.test(candidate)
+  ) {
+    return null;
+  }
+  return candidate;
 }
 
 export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env }> {
@@ -1199,8 +1285,40 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
       });
     } else {
       try {
-        if (!(await faceIsHidden(db, target.problemId, target.claimId))) return;
-        refusal = hiddenPublicFaceProblem();
+        const control = await inspectFaceControl(db, target.problemId, target.claimId);
+        if (control.hidden) {
+          refusal = hiddenPublicFaceProblem();
+        } else {
+          const url = new URL(c.req.url);
+          if (
+            control.canonicalProblemId !== null &&
+            url.pathname.startsWith("/p/") &&
+            url.searchParams.get("redirect") !== "false"
+          ) {
+            const canonical = await resolveCanonicalProblemId(
+              db,
+              target.problemId,
+              control.canonicalProblemId,
+            );
+            const location =
+              canonical !== null && canonical !== target.problemId
+                ? buildCanonicalProblemLocation(
+                    url,
+                    target.problemId,
+                    canonical,
+                    c.res.status,
+                    c.res.headers.get("location"),
+                  )
+                : null;
+            if (location === null) return;
+            refusal = new Response(null, {
+              status: 308,
+              headers: { location, "cache-control": "private, no-store" },
+            });
+          } else {
+            return;
+          }
+        }
       } catch {
         // Fail closed: a face whose moderation state cannot be read is not served.
         refusal = problem({
