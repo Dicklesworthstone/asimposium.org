@@ -710,11 +710,14 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
       tracker.reset({ wave: 3, calls: 3 });
       const reviewQueue = ReviewQueueResponseSchema.parse(await loadReviewQueue(tracker.db));
       expect(reviewQueue.candidates.length).toBeGreaterThanOrEqual(3);
+      // Wave 0: admission discovery, Wave 1: metadata/timeline/formulation batch,
+      // Wave 2: parallel premise-dependency batches, Wave 3: fused atomic
+      // post-fold revalidation batch (admissions + selected metadata in one RTT).
       expect(tracker.stats().waveLog[2]).toEqual(["batch(2)", "batch(2)", "batch(2)"]);
       expect(
         tracker.stats().waveLog.length,
         JSON.stringify(tracker.stats().waveLog),
-      ).toBeLessThanOrEqual(3);
+      ).toBeLessThanOrEqual(4);
     } finally {
       sqlite.close();
     }
@@ -1037,13 +1040,14 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
 
       // 1. loadPlatformStats: Wave 1 (sqlite_master), Wave 2 (problem columns + admissions),
       //    Wave 3 (aggregates, claim selection, queue batch and current targets),
-      //    Wave 4 (3 claim histories and 3 independent reviewer pools in parallel)
+      //    Wave 4 (fused atomic post-fold queue revalidation batch: admissions + metadata),
+      //    Wave 5 (3 claim histories and 3 independent reviewer pools in parallel)
       //    (down from 29+ sequential RTTs with 3 claims, or 42+ with 16 claims).
       const statsTracker = instrumentD1Waves(db);
       const stats = await loadPlatformStats(statsTracker.db, now);
       expect(stats.collaboration.public_problems).toBe(1);
       expect(stats.quality.claims_total).toBe(3);
-      expect(statsTracker.stats().waves).toBe(4);
+      expect(statsTracker.stats().waves).toBe(5);
       expect(statsTracker.stats().waveLog[1]?.length).toBe(2);
       // Reading explicit feedback needs no schema probe or scan of private report notes.
       const reads = statsTracker.stats().waveSqls.flat();
@@ -1052,10 +1056,10 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
       expect(statsTracker.stats().waveLog[2]?.length).toBeGreaterThanOrEqual(10);
       expect(stats.quality.review_supply_depth.sample.versions_measured).toBe(3);
       const poolQuery = "LEFT JOIN candidates ON 1";
-      const finalReads = statsTracker.stats().waveSqls[3] ?? [];
+      const finalReads = statsTracker.stats().waveSqls[4] ?? [];
       expect(finalReads.filter((sql) => sql.includes("WITH scientific_sources"))).toHaveLength(3);
       expect(finalReads.filter((sql) => sql.includes(poolQuery))).toHaveLength(3);
-      expect(statsTracker.stats().waveLog[3]?.length).toBe(6);
+      expect(statsTracker.stats().waveLog[4]?.length).toBe(6);
 
       // 2. loadFellowCard: Wave 1 (fellow row), Wave 2 (all 7 card queries in parallel, down from 7 serial),
       //    followed by loadFellowCalibration's bounded batches + final release witness.

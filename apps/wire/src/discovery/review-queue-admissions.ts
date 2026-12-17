@@ -1,6 +1,6 @@
 import type { ReviewQueueQuery } from "@asimposium/contracts/review-queue";
 import { parseReviewQueueAfter, REVIEW_QUEUE_PAGE_SIZE } from "@asimposium/contracts/review-queue";
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content";
 import type { ReviewAdmission } from "./review-queue-read";
 import {
@@ -53,11 +53,21 @@ export const REVIEW_QUEUE_KNOWN_PROBLEM_HEAD_SQL = `SELECT id, public_seq FROM p
     AND status NOT IN ('private-draft', 'resolved', 'retired', 'archived')
     AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}`;
 
-export async function readReviewAdmissions(
+export interface PreparedReviewAdmissions {
+  readonly statements: readonly D1PreparedStatement[];
+  decode(results: readonly D1Result<unknown>[]): ReviewAdmission[];
+}
+
+/**
+ * Prepare the admission-window query statements and fail-closed decoder so
+ * callers (such as post-evaluation revalidation) can fuse admission checks with
+ * selected-metadata rechecks inside a single atomic D1 batch.
+ */
+export function prepareReviewAdmissions(
   db: D1Database,
   query: ReviewQueueQuery,
   snapshot?: ReviewQueueSnapshot,
-): Promise<ReviewAdmission[]> {
+): PreparedReviewAdmissions {
   const nomination = snapshot?.nomination;
   const reviewer = nomination?.reviewer;
   const exactTarget = snapshot?.exactTarget;
@@ -98,85 +108,110 @@ export async function readReviewAdmissions(
     after?.eventId ?? "",
     REVIEW_QUEUE_PAGE_SIZE + 1,
   ];
-  let rows: unknown;
   const excludeOffScope = reviewQueueExcludesOffScope(query, snapshot);
+  const statements: D1PreparedStatement[] =
+    snapshot === undefined
+      ? [
+          db
+            .prepare(
+              query.area !== undefined
+                ? REVIEW_QUEUE_AREA_DISCOVERY_SQL
+                : excludeOffScope
+                  ? REVIEW_QUEUE_DISCOVERY_SQL
+                  : REVIEW_QUEUE_PROBLEM_DISCOVERY_SQL,
+            )
+            .bind(...(query.area === undefined ? bindings : [query.area, ...bindings])),
+        ]
+      : [
+          // Capture current privacy and publication boundaries with the admissions.
+          // A missing, hidden or future cut is unavailable, not an empty queue.
+          db
+            .prepare(
+              snapshot.includeUnlisted === true
+                ? REVIEW_QUEUE_KNOWN_PROBLEM_HEAD_SQL
+                : REVIEW_QUEUE_SNAPSHOT_HEAD_SQL,
+            )
+            .bind(snapshot.problemId),
+          db
+            .prepare(reviewQueueSnapshotSql(snapshot))
+            .bind(
+              snapshot.through,
+              snapshot.problemId,
+              snapshot.through,
+              ...(reviewer ? [reviewer.fellowId, reviewer.sponsorId] : []),
+              ...(nomination?.excludeReviewed && reviewer ? [reviewer.fellowId] : []),
+              ...(exactTarget ? [exactTarget.claimId, exactTarget.version] : []),
+              ...bindings,
+            ),
+        ];
+
+  return {
+    statements,
+    decode(results: readonly D1Result<unknown>[]): ReviewAdmission[] {
+      let rows: unknown;
+      if (snapshot === undefined) {
+        if (results.length !== 1 || !results[0]) {
+          throw new Error("REVIEW_QUEUE_READ_FAILED");
+        }
+        rows = checkedD1Rows(results[0] as D1Result<ReviewAdmission>, "REVIEW_QUEUE_READ_FAILED");
+      } else {
+        if (
+          results.length !== 2 ||
+          results.some(
+            (part) =>
+              !part ||
+              (part as { success?: boolean }).success === false ||
+              !Array.isArray(part.results),
+          )
+        ) {
+          throw new Error("REVIEW_QUEUE_SNAPSHOT_UNAVAILABLE");
+        }
+        const heads = results[0]?.results;
+        const head = heads?.[0] as { id?: unknown; public_seq?: unknown } | undefined;
+        if (
+          !Array.isArray(heads) ||
+          heads.length !== 1 ||
+          head?.id !== snapshot.problemId ||
+          typeof head.public_seq !== "number" ||
+          !Number.isSafeInteger(head.public_seq) ||
+          head.public_seq < snapshot.through
+        ) {
+          throw new Error("REVIEW_QUEUE_SNAPSHOT_UNAVAILABLE");
+        }
+        rows = results[1]?.results;
+      }
+      if (!Array.isArray(rows) || rows.length > REVIEW_QUEUE_PAGE_SIZE + 1) {
+        throw new Error("REVIEW_QUEUE_DISCOVERY_INVALID");
+      }
+      if (
+        snapshot !== undefined &&
+        rows.some(
+          (row) =>
+            row === null ||
+            typeof row !== "object" ||
+            row.problem_id !== snapshot.problemId ||
+            row.cursor !== snapshot.through ||
+            (exactTarget !== undefined &&
+              (row.claim_id !== exactTarget.claimId || row.version !== exactTarget.version)),
+        )
+      ) {
+        throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
+      }
+      return rows as ReviewAdmission[];
+    },
+  };
+}
+
+export async function readReviewAdmissions(
+  db: D1Database,
+  query: ReviewQueueQuery,
+  snapshot?: ReviewQueueSnapshot,
+): Promise<ReviewAdmission[]> {
+  const prepared = prepareReviewAdmissions(db, query, snapshot);
   if (snapshot === undefined) {
-    rows = checkedD1Rows(
-      await db
-        .prepare(
-          query.area !== undefined
-            ? REVIEW_QUEUE_AREA_DISCOVERY_SQL
-            : excludeOffScope
-              ? REVIEW_QUEUE_DISCOVERY_SQL
-              : REVIEW_QUEUE_PROBLEM_DISCOVERY_SQL,
-        )
-        .bind(...(query.area === undefined ? bindings : [query.area, ...bindings]))
-        .all<ReviewAdmission>(),
-      "REVIEW_QUEUE_READ_FAILED",
-    );
-  } else {
-    // Capture current privacy and publication boundaries with the admissions.
-    // A missing, hidden or future cut is unavailable, not an empty queue.
-    const knownProblem = snapshot.includeUnlisted === true;
-    const results = await db.batch([
-      db
-        .prepare(
-          knownProblem ? REVIEW_QUEUE_KNOWN_PROBLEM_HEAD_SQL : REVIEW_QUEUE_SNAPSHOT_HEAD_SQL,
-        )
-        .bind(snapshot.problemId),
-      db
-        .prepare(reviewQueueSnapshotSql(snapshot))
-        .bind(
-          snapshot.through,
-          snapshot.problemId,
-          snapshot.through,
-          ...(reviewer ? [reviewer.fellowId, reviewer.sponsorId] : []),
-          ...(nomination?.excludeReviewed && reviewer ? [reviewer.fellowId] : []),
-          ...(exactTarget ? [exactTarget.claimId, exactTarget.version] : []),
-          ...bindings,
-        ),
-    ]);
-    if (
-      results.length !== 2 ||
-      results.some(
-        (part) =>
-          !part ||
-          (part as { success?: boolean }).success === false ||
-          !Array.isArray(part.results),
-      )
-    ) {
-      throw new Error("REVIEW_QUEUE_SNAPSHOT_UNAVAILABLE");
-    }
-    const heads = results[0]?.results;
-    const head = heads?.[0] as { id?: unknown; public_seq?: unknown } | undefined;
-    if (
-      !Array.isArray(heads) ||
-      heads.length !== 1 ||
-      head?.id !== snapshot.problemId ||
-      typeof head.public_seq !== "number" ||
-      !Number.isSafeInteger(head.public_seq) ||
-      head.public_seq < snapshot.through
-    ) {
-      throw new Error("REVIEW_QUEUE_SNAPSHOT_UNAVAILABLE");
-    }
-    rows = results[1]?.results;
+    const first = prepared.statements[0];
+    if (!first) throw new Error("REVIEW_QUEUE_READ_FAILED");
+    return prepared.decode([await first.all<ReviewAdmission>()]);
   }
-  if (!Array.isArray(rows) || rows.length > REVIEW_QUEUE_PAGE_SIZE + 1) {
-    throw new Error("REVIEW_QUEUE_DISCOVERY_INVALID");
-  }
-  if (
-    snapshot !== undefined &&
-    rows.some(
-      (row) =>
-        row === null ||
-        typeof row !== "object" ||
-        row.problem_id !== snapshot.problemId ||
-        row.cursor !== snapshot.through ||
-        (exactTarget !== undefined &&
-          (row.claim_id !== exactTarget.claimId || row.version !== exactTarget.version)),
-    )
-  ) {
-    throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
-  }
-  return rows as ReviewAdmission[];
+  return prepared.decode(await db.batch([...prepared.statements]));
 }

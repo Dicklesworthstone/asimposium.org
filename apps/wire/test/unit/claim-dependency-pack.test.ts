@@ -1530,9 +1530,10 @@ test("production review and retry recommendations share premise standing with ex
   expect(
     (await loadReviewQueueAtCursor(f.d1, "P-PACK", 5)).candidates.map((c) => c.claim_id),
   ).toContain("C-3");
-  // One admission snapshot, one metadata/timeline/formulation batch, and one bounded
-  // graph batch per dependent root; leaf claims need no extra graph read.
-  expect(f.batches).toEqual([2, 9, 2, 2]);
+  // One admission snapshot (2), one metadata/timeline/formulation batch (9),
+  // one bounded graph batch (2) per dependent root, and one fused atomic
+  // post-fold revalidation batch (2 admission + 3 selected metadata = 5).
+  expect(f.batches).toEqual([2, 9, 2, 2, 5]);
   expect(
     (await loadDeadEndRetryPage(f.d1, "P-PACK", 5)).items.map((item) => item.dead_end_id),
   ).toEqual(["DE-1"]);

@@ -24,6 +24,7 @@ import type {
 } from "../ledger/scientific-disposition";
 import { publicationScreeningNotice } from "../screening/publication-notice";
 import {
+  prepareReviewAdmissions,
   type ReviewQueueSnapshot,
   readReviewAdmissions,
   reviewQueueExcludesOffScope,
@@ -414,10 +415,38 @@ async function evaluateReviewQueue(
     if (outcome.kind === "omitted") omit(outcome.reason);
     else candidates.push(outcome.item);
   }
-  // Every queue can lose its current scope while the scientific histories are
-  // evaluated. Recheck the bounded admission window, including its lookahead,
-  // with the original cut and internal nomination/known-problem constraints.
-  const current = await readReviewAdmissions(db, query, snapshot);
+  // Every queue can lose its current scope, and ordinary admissions can be
+  // hidden or redacted at a captured cut while scientific histories evaluate.
+  // Fuse the bounded admission-window recheck and selected-metadata recheck
+  // (at most eight rows) into ONE atomic D1 batch so both observe the same
+  // SQLite read snapshot with one fewer D1 RTT wave.
+  const selected = evaluated.flatMap((outcome, index) =>
+    outcome.kind === "candidate" ? [index] : [],
+  );
+  const recheckAdmissions = prepareReviewAdmissions(db, query, snapshot);
+  const recheckAdmissionCount = recheckAdmissions.statements.length;
+  const recheckStatements: D1PreparedStatement[] = [
+    ...recheckAdmissions.statements,
+    ...selected.map((index) => statements[index * 3] as D1PreparedStatement),
+  ];
+  const recheckResults =
+    recheckStatements.length === 1 && snapshot === undefined
+      ? [await (recheckStatements[0] as D1PreparedStatement).all()]
+      : await db.batch(recheckStatements);
+  if (recheckResults.length !== recheckStatements.length) {
+    throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
+  }
+  const currentMetadata = recheckResults.slice(recheckAdmissionCount);
+  if (
+    currentMetadata.length !== selected.length ||
+    currentMetadata.some(
+      (part) =>
+        !part || (part as { success?: boolean }).success === false || !Array.isArray(part.results),
+    )
+  ) {
+    throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
+  }
+  const current = recheckAdmissions.decode(recheckResults.slice(0, recheckAdmissionCount));
   const identity = [
     "problem_id",
     "cursor",
@@ -432,26 +461,6 @@ async function evaluateReviewQueue(
     rows.some((row, index) => identity.some((key) => row[key] !== current[index]?.[key]))
   ) {
     throw new Error("REVIEW_QUEUE_SCOPE_CHANGED");
-  }
-  // Ordinary admissions retain unavailable bodies for stable traversal. Their
-  // identity alone cannot detect a new hide or redaction at a captured cut.
-  // Recheck only selected metadata (at most eight rows) before releasing the
-  // already verified bytes, without repeating the scientific evaluation.
-  const selected = evaluated.flatMap((outcome, index) =>
-    outcome.kind === "candidate" ? [index] : [],
-  );
-  const currentMetadata =
-    selected.length === 0
-      ? []
-      : await db.batch(selected.map((index) => statements[index * 3] as D1PreparedStatement));
-  if (
-    currentMetadata.length !== selected.length ||
-    currentMetadata.some(
-      (part) =>
-        !part || (part as { success?: boolean }).success === false || !Array.isArray(part.results),
-    )
-  ) {
-    throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
   }
   if (
     currentMetadata.some((part, index) => {
