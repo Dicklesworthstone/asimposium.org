@@ -15,8 +15,15 @@ if [[ $# -gt 1 || ( $# == 1 && "$1" != --local && "$1" != --staging ) ]]; then
   exit 2
 fi
 if [[ "${1:-}" == --staging ]]; then
-  e2e_emit_diagnostic transactional-email "$started" blocked STAGING_EMAIL_SINK_NOT_PROVISIONED "$reproduce --staging"
-  exit 78
+  if [[ -z "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" ]]; then
+    e2e_emit_diagnostic transactional-email "$started" blocked STAGING_EMAIL_SINK_NOT_PROVISIONED "$reproduce --staging"
+    exit 78
+  fi
+  run_id="$(e2e_generated_run_id "transactional-email")"
+  e2e_require_staging_origin AGENT 0 "$run_id" transactional-email "$started" "$reproduce --staging" || exit $?
+  e2e_run_staging_lane "$REPO_ROOT" transactional-email transactional-email 0 "$run_id" "$started" "$reproduce --staging" \
+    "STAGING_EMAIL_SINK_NOT_PROVISIONED"
+  exit $?
 fi
 if ! command -v bun >/dev/null 2>&1; then
   e2e_emit_diagnostic transactional-email "$started" blocked BUN_UNAVAILABLE "$reproduce --local"

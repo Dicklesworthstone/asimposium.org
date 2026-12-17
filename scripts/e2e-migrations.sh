@@ -22,6 +22,8 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=e2e/lib/run-diagnostics.sh
+source "$REPO_ROOT/e2e/lib/run-diagnostics.sh"
 
 if [ "$#" -gt 1 ]; then
   printf 'usage: scripts/e2e-migrations.sh [local|staging]\n' >&2
@@ -86,11 +88,17 @@ case "$TARGET" in
     if [ ${#missing[@]} -gt 0 ]; then
       emit "credentials" "blocked" "CREDENTIALS_ABSENT" \
         "Not set in this environment: ${missing[*]}. Presence was tested; no value was read."
-    else
-      emit "staging" "blocked" "STAGING_REHEARSAL_NOT_IMPLEMENTED" \
-        "Credentials are present, but the disposable staging rehearsal is not implemented yet; nothing was run."
+      exit "$BLOCKED_EXIT_CODE"
     fi
-    exit "$BLOCKED_EXIT_CODE"
+    if [ -z "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" ] \
+      || { [ -z "${ASIMPOSIUM_STAGING_TOKEN_FD:-}" ] && [ -z "${ASIMPOSIUM_STAGING_FELLOW_TOKEN:-}" ]; }; then
+      emit "staging" "blocked" "STAGING_REHEARSAL_NOT_IMPLEMENTED" \
+        "Cloudflare credentials are present, but staging origin/token fd are not provisioned; nothing was run."
+      exit "$BLOCKED_EXIT_CODE"
+    fi
+    e2e_run_staging_lane "$REPO_ROOT" migrations migration-e2e 0 "$RUN_ID" "$PHASE_STARTED_AT" \
+      "scripts/e2e-migrations.sh staging" "STAGING_REHEARSAL_NOT_IMPLEMENTED"
+    exit $?
     ;;
   *)
     printf 'usage: scripts/e2e-migrations.sh [local|staging]\n' >&2
@@ -127,7 +135,12 @@ fi
 ARTIFACT="$(python3 -c 'import json; print(json.load(open("db/bootstrap/manifest.json"))["default_artifact_id"])')"
 
 wrangler_local() {
-  node "$WRANGLER_ENTRY" d1 "$@" --local --persist-to "$PERSIST" --config "$WRANGLER_CONFIG"
+  local node_binary
+  node_binary="$(e2e_select_node_runtime)" || {
+    emit "toolchain" "blocked" "GENUINE_NODE_UNAVAILABLE" "Genuine Node runtime is required for Wrangler."
+    exit "$BLOCKED_EXIT_CODE"
+  }
+  "$node_binary" "$WRANGLER_ENTRY" d1 "$@" --local --persist-to "$PERSIST" --config "$WRANGLER_CONFIG"
 }
 
 # The local D1 file behind the binding, read only while no runner is live.

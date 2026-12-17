@@ -184,9 +184,11 @@ check_staging_diagnostic() {
   if [[ -n "$value" ]]; then
     preview+=("ASIMPOSIUM_STAGING_${plane}_BASE_URL=$value")
   fi
+  local expected_rc=78
+  if [[ "$expected_status" == "fail" ]]; then expected_rc=1; fi
   output="$(env -i PATH="$PATH" HOME="$HOME" "${preview[@]}" \
     bash "$repository_root/scripts/e2e-$lane.sh" "${mode[@]}" 2>&1)" || rc=$?
-  [[ "$rc" == 78 && "$output" == *"\"status\":\"$expected_status\""* \
+  [[ "$rc" == "$expected_rc" && "$output" == *"\"status\":\"$expected_status\""* \
     && "$output" == *"\"code\":\"$expected_code\""* \
     && "$output" == *"\"reproduce\":\"bash scripts/e2e-$lane.sh ${mode[*]}\""* \
     && "$output" != *"https://"* && "$output" != *"canary"* ]] \

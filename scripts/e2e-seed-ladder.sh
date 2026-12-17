@@ -105,13 +105,16 @@ fi
 
 if [[ "$TARGET" == "staging" ]]; then
   REPRODUCE+=" --target staging"
-  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
+  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit $?
   if [[ -z "${ASIMPOSIUM_SEED_FELLOW_TOKEN:-}" || -z "${ASIMPOSIUM_SEED_REVIEWER_TOKEN:-}" ]]; then
     e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_SEED_CREDENTIALS_UNPROVISIONED" "$REPRODUCE"
     exit 78
   fi
-  e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_SEED_REQUIRES_OPS3_DEPLOY" "$REPRODUCE"
-  exit 78
+  ASIMPOSIUM_STAGING_FELLOW_TOKEN="$ASIMPOSIUM_SEED_FELLOW_TOKEN" \
+    ASIMPOSIUM_STAGING_REVIEWER_TOKEN="$ASIMPOSIUM_SEED_REVIEWER_TOKEN" \
+    e2e_run_staging_lane "$REPO_ROOT" seed-ladder "$SUITE" 0 "$RUN_ID" "$STARTED_MS" "$REPRODUCE" \
+    "STAGING_SEED_CREDENTIALS_UNPROVISIONED" --require-reviewer-token
+  exit $?
 fi
 
 if [[ "$TARGET" != "local" ]]; then

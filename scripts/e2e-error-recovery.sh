@@ -65,7 +65,7 @@ run_recovery() {
 }
 
 if [[ "$MODE" == "staging" ]]; then
-  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit 78
+  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit $?
   if [[ -z "${ASIMPOSIUM_RECOVERY_PROBLEM_ID:-}" || -z "${ASIMPOSIUM_RECOVERY_FELLOW_TOKEN:-}" ]]; then
     e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_ERROR_RECOVERY_NOT_PROVISIONED" "$REPRODUCE --staging"
     exit 78

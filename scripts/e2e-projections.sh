@@ -88,17 +88,22 @@ fail() {
 bun test --timeout=120000 apps/wire/test/unit/projection-repair-outcome.test.ts \
   || fail "PROJECTION_REPAIR_OUTCOME_UNIT_FAILED"
 
+node_binary="$(e2e_select_node_runtime)" || {
+  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "blocked" "GENUINE_NODE_UNAVAILABLE" "$reproduce"
+  exit 78
+}
+
 # 2. Doctor dry run, repair, staleness notice and face digest equality.
-node apps/wire/test/integration/projection-doctor-real-bindings.mjs \
+"$node_binary" apps/wire/test/integration/projection-doctor-real-bindings.mjs \
   || fail "PROJECTION_DOCTOR_LANE_FAILED"
 
 # 3. Restore rebuilds projections from the log alone.
-node apps/wire/test/integration/export-restore-real-bindings.mjs \
+"$node_binary" apps/wire/test/integration/export-restore-real-bindings.mjs \
   || fail "PROJECTION_RESTORE_LANE_FAILED"
 
 # 4. A database upgraded from the legacy 0001 schema, after the real integrity
 #    backfill, is still consistent.
-node apps/wire/test/integration/projection-legacy-backfill-real-bindings.mjs \
+"$node_binary" apps/wire/test/integration/projection-legacy-backfill-real-bindings.mjs \
   || fail "PROJECTION_LEGACY_BACKFILL_LANE_FAILED"
 
 e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "pass" "" "$reproduce"

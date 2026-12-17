@@ -486,11 +486,15 @@ if e2e_validate_staging_origin "ASIMPOSIUM_STAGING_AGENT_BASE_URL"; then
 else
   origin_status=$?
   case "$origin_status" in
-    2) code="STAGING_AGENT_BASE_URL_MISSING" ;;
-    *) code="STAGING_AGENT_BASE_URL_INVALID" ;;
+    2)
+      e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "blocked" "STAGING_AGENT_BASE_URL_MISSING" "$reproduce"
+      exit 78
+      ;;
+    *)
+      e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "STAGING_AGENT_BASE_URL_INVALID" "$reproduce"
+      exit 64
+      ;;
   esac
-  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "$code" "$reproduce"
-  exit 78
 fi
 
 if [[ -n "$smoke_fellow_token" ]] && ! e2e_validate_fellow_token "$smoke_fellow_token"; then

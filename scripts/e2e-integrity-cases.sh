@@ -98,20 +98,24 @@ if [[ "$WRITE_ARTIFACTS" -eq 1 ]] && ! e2e_claim_artifact_run_at_root "$REPO_ROO
 fi
 
 if [[ "$TARGET" == "staging" ]]; then
-  e2e_require_staging_origin AGENT "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
+  e2e_require_staging_origin AGENT "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit $?
   if [[ "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" != "https://a-staging.asimposium.org" ]]; then
     e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" fail INTEGRITY_CASES_STAGING_ORIGIN_UNRECOGNIZED "$REPRODUCE"
-    exit 78
+    exit 1
   fi
+  local_extra=()
   if [[ "$WITH_BROWSER" == 1 ]]; then
-    e2e_require_staging_origin AGORA "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
+    e2e_require_staging_origin AGORA "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit $?
     if [[ "${ASIMPOSIUM_STAGING_AGORA_BASE_URL:-}" != "https://staging.asimposium.org" ]]; then
       e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" fail INTEGRITY_CASES_STAGING_AGORA_UNRECOGNIZED "$REPRODUCE"
-      exit 78
+      exit 1
     fi
+    local_extra+=(--require-agora --unrecognized-agora-code INTEGRITY_CASES_STAGING_AGORA_UNRECOGNIZED)
   fi
-  e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" blocked STAGING_INTEGRITY_CASES_REQUIRES_OPS3_DEPLOY "$REPRODUCE"
-  exit 78
+  e2e_run_staging_lane "$REPO_ROOT" integrity-cases "$SUITE" "$WRITE_ARTIFACTS" "$RUN_ID" "$STARTED_MS" "$REPRODUCE" \
+    "STAGING_INTEGRITY_CASES_REQUIRES_OPS3_DEPLOY" --unrecognized-code INTEGRITY_CASES_STAGING_ORIGIN_UNRECOGNIZED \
+    "${local_extra[@]}"
+  exit $?
 fi
 
 if ! command -v bun >/dev/null 2>&1; then

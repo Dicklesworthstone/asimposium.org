@@ -53,13 +53,14 @@ done
 cd "$REPO_ROOT"
 
 if [[ "$MODE" == "staging" ]]; then
-  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit 78
+  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit $?
   if [[ "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" != "https://a-staging.asimposium.org" ]]; then
     e2e_emit_diagnostic "$SUITE" "$STARTED_MS" fail OPS_RUNBOOK_STAGING_ORIGIN_UNRECOGNIZED "$REPRODUCE --staging"
-    exit 78
+    exit 1
   fi
-  e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_OPS_RUNBOOK_DRILL_NOT_PROVISIONED" "$REPRODUCE --staging"
-  exit 78
+  e2e_run_staging_lane "$REPO_ROOT" ops-runbooks "$SUITE" 0 "$RUN_ID" "$STARTED_MS" "$REPRODUCE --staging" \
+    "STAGING_OPS_RUNBOOK_DRILL_NOT_PROVISIONED" --unrecognized-code OPS_RUNBOOK_STAGING_ORIGIN_UNRECOGNIZED
+  exit $?
 fi
 
 if ! command -v bun >/dev/null 2>&1; then
@@ -86,6 +87,12 @@ done
 
 echo "==> [OPS.5 3/4] Rehearsing ops-outbox-reconcile on migrated SQLite and planted failures"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/asimposium-ops-runbooks.XXXXXX")"
+cleanup_scratch() {
+  if [[ -n "${SCRATCH:-}" && -d "$SCRATCH" && ! -L "$SCRATCH" && "$SCRATCH" == "${TMPDIR:-/tmp}/asimposium-ops-runbooks."* ]]; then
+    rm -rf -- "$SCRATCH"
+  fi
+}
+trap cleanup_scratch EXIT
 # shellcheck disable=SC2016 # JavaScript template literals intentionally run inside single-quoted bun -e
 bun -e '
 import { writeFileSync } from "node:fs";

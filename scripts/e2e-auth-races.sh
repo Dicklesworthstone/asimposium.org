@@ -19,6 +19,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# shellcheck source=e2e/lib/run-diagnostics.sh
+source "$ROOT/e2e/lib/run-diagnostics.sh"
 
 MODE="local"
 while [[ $# -gt 0 ]]; do
@@ -39,12 +41,25 @@ done
 REV="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
 if [[ "$MODE" == "staging" ]]; then
-  echo '{"facility":"OPS.2a","gate":"W104_AUTH_RACES_BLOCKED","code":"AUTH_RACES_STAGING_UNCONFIGURED","detail":"Mock-free staging auth race execution requires deployed staging bindings and operator deploy authority (asimposiumorg-rs5n)."}' >&2
-  exit 78
+  started_ms="$(e2e_now_ms)"
+  run_id="$(e2e_generated_run_id "auth-races")"
+  if [[ -z "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" ]]; then
+    e2e_emit_diagnostic e2e-auth-races "$started_ms" blocked AUTH_RACES_STAGING_UNCONFIGURED "bash scripts/e2e-auth-races.sh --staging"
+    exit 78
+  fi
+  e2e_require_staging_origin AGENT 0 "$run_id" e2e-auth-races "$started_ms" "bash scripts/e2e-auth-races.sh --staging" || exit $?
+  e2e_run_staging_lane "$ROOT" auth-races e2e-auth-races 0 "$run_id" "$started_ms" "bash scripts/e2e-auth-races.sh --staging" \
+    "AUTH_RACES_STAGING_UNCONFIGURED"
+  exit $?
 fi
 
+NODE_BIN="$(e2e_select_node_runtime)" || {
+  echo '{"facility":"OPS.2a","gate":"W104_AUTH_RACES_BLOCKED","status":"blocked","code":"GENUINE_NODE_UNAVAILABLE"}'
+  exit 78
+}
+
 echo "==> [W10.4] Running real-bindings Workerd + D1 auth race matrix"
-node apps/wire/test/integration/auth-race-matrix-real-bindings.mjs
+"$NODE_BIN" apps/wire/test/integration/auth-race-matrix-real-bindings.mjs
 
 printf '{"facility":"OPS.2a","gate":"W104_AUTH_RACES_PASS","bead":"asimposiumorg-ana","revision":"%s","mode":"local-workerd-d1","does_not_prove":["live hosted staging deployment","live Google OAuth step-up latency"]}\n' "$REV"
 echo "W104_AUTH_RACES_PASS"

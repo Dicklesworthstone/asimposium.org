@@ -4,6 +4,8 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=e2e/lib/run-diagnostics.sh
+source "$REPO_ROOT/e2e/lib/run-diagnostics.sh"
 
 T0="$(bun -e 'console.log(Date.now())')"
 
@@ -17,7 +19,11 @@ T0="$(bun -e 'console.log(Date.now())')"
 (cd apps/wire && bun test --timeout=30000 ./test/unit/public-cursor-cache.test.ts) >/dev/null
 
 # 4. Exercise actual Workerd/D1/R2 with enrolled Fellows and signed sponsor reads.
-node e2e/cache-discipline/native-privacy.mjs
+NODE_BIN="$(e2e_select_node_runtime)" || {
+  echo '{"type":"ops2a.cache_discipline_gate","status":"blocked","code":"GENUINE_NODE_UNAVAILABLE"}'
+  exit 78
+}
+"$NODE_BIN" e2e/cache-discipline/native-privacy.mjs
 
 T1="$(bun -e 'console.log(Date.now())')"
 DUR=$((T1 - T0))

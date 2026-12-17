@@ -88,9 +88,9 @@ fi
 
 # Staging target: refuse production origins fail-closed with exit 78.
 REPRODUCE+=" --target staging"
-e2e_require_staging_origin AGORA 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
+e2e_require_staging_origin AGORA 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit $?
 
-e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
+e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit $?
 
 if [[ -z "${ASIMPOSIUM_GALLERY_GOOGLE_USER:-}" || -z "${ASIMPOSIUM_GALLERY_SECOND_GOOGLE_USER:-}" ]]; then
   e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_GOOGLE_TEST_USERS_UNPROVISIONED" "$REPRODUCE"

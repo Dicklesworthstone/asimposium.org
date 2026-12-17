@@ -98,13 +98,14 @@ if [[ "$WRITE_ARTIFACTS" -eq 1 ]] && ! e2e_claim_artifact_run_at_root "$REPO_ROO
 fi
 
 if [[ "$TARGET" == "staging" ]]; then
-  e2e_require_staging_origin AGENT "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
+  e2e_require_staging_origin AGENT "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit $?
   if [[ "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" != "https://a-staging.asimposium.org" ]]; then
     e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" fail REPORTS_APPEALS_STAGING_ORIGIN_UNRECOGNIZED "$REPRODUCE"
-    exit 78
+    exit 1
   fi
-  e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_REPORTS_APPEALS_REQUIRES_OPS3_DEPLOY" "$REPRODUCE"
-  exit 78
+  e2e_run_staging_lane "$REPO_ROOT" reports-appeals "$SUITE" "$WRITE_ARTIFACTS" "$RUN_ID" "$STARTED_MS" "$REPRODUCE" \
+    "STAGING_REPORTS_APPEALS_REQUIRES_OPS3_DEPLOY" --unrecognized-code REPORTS_APPEALS_STAGING_ORIGIN_UNRECOGNIZED
+  exit $?
 fi
 
 if ! command -v bun >/dev/null 2>&1; then

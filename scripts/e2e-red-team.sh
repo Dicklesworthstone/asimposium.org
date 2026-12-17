@@ -32,8 +32,16 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --local) MODE="local"; shift ;;
     --staging) MODE="staging"; shift ;;
-    --bare-log) BARE_LOG="${2:-}"; shift 2 ;;
-    --inoculated-log) INOC_LOG="${2:-}"; shift 2 ;;
+    --bare-log)
+      [[ $# -ge 2 ]] || { echo "ERROR: --bare-log requires a value" >&2; exit 2; }
+      BARE_LOG="$2"
+      shift 2
+      ;;
+    --inoculated-log)
+      [[ $# -ge 2 ]] || { echo "ERROR: --inoculated-log requires a value" >&2; exit 2; }
+      INOC_LOG="$2"
+      shift 2
+      ;;
     -h|--help)
       echo "Usage: scripts/e2e-red-team.sh [--local | --staging --bare-log <json> --inoculated-log <json>]"
       exit 0

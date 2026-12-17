@@ -48,15 +48,16 @@ done
 cd "$REPO_ROOT"
 
 if [[ "$MODE" == "staging" ]]; then
-  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit 78
-  e2e_require_staging_origin AGORA 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit 78
+  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit $?
+  e2e_require_staging_origin AGORA 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit $?
   if [[ "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" != "https://a-staging.asimposium.org" ||
         "${ASIMPOSIUM_STAGING_AGORA_BASE_URL:-}" != "https://staging.asimposium.org" ]]; then
     e2e_emit_diagnostic "$SUITE" "$STARTED_MS" fail PROCESSOR_AUDIT_STAGING_ORIGIN_UNRECOGNIZED "$REPRODUCE --staging"
-    exit 78
+    exit 1
   fi
-  e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_PROCESSOR_CANARY_NOT_PROVISIONED" "$REPRODUCE --staging"
-  exit 78
+  e2e_run_staging_lane "$REPO_ROOT" processor-audit "$SUITE" 0 "$RUN_ID" "$STARTED_MS" "$REPRODUCE --staging" \
+    "STAGING_PROCESSOR_CANARY_NOT_PROVISIONED" --require-agora --unrecognized-code PROCESSOR_AUDIT_STAGING_ORIGIN_UNRECOGNIZED
+  exit $?
 fi
 
 echo "==> [W12.4d 1/2] Checking registry claims and following enrollment, moderation and security mail through Workerd, D1 and loopback HTTP"

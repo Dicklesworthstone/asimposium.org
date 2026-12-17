@@ -41,7 +41,7 @@ else:
         "smoke-agent.sh": "STAGING_AGENT_BASE_URL_MISSING",
         "smoke-gallery.sh": "STAGING_AGORA_BASE_URL_MISSING",
     }[name]
-    status, wanted_exit = "fail", 78
+    status, wanted_exit = "blocked", 78
 if (record.get("reproduce") != expected or record.get("code") != code
         or record.get("status") != status or int(exit_code) != wanted_exit):
     sys.exit(1)
@@ -428,8 +428,8 @@ assert_production_refused() {
   fi
 }
 
-assert_production_refused "$repository_root/scripts/smoke-agent.sh" "STAGING_AGENT_BASE_URL_INVALID"
-assert_production_refused "$repository_root/scripts/smoke-gallery.sh" "STAGING_AGORA_BASE_URL_INVALID"
+assert_production_refused "$repository_root/scripts/smoke-agent.sh" "STAGING_AGENT_BASE_URL_INVALID" 64
+assert_production_refused "$repository_root/scripts/smoke-gallery.sh" "STAGING_AGORA_BASE_URL_INVALID" 64
 assert_production_refused "$repository_root/e2e/run-playwright.sh" "STAGING_SURFACE_BASE_URL_INVALID"
 assert_production_refused "$repository_root/e2e/gauntlet/run.sh" "STAGING_AGENT_BASE_URL_INVALID" 64
 

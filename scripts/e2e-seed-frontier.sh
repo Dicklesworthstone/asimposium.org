@@ -47,17 +47,21 @@ done
 
 if [[ "$TARGET" == "staging" ]]; then
   REPRODUCE+=" --target staging"
-  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
+  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit $?
   if [[ "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" != "https://a-staging.asimposium.org" ]]; then
     e2e_emit_diagnostic "$SUITE" "$STARTED_MS" fail FRONTIER_STAGING_ORIGIN_UNRECOGNIZED "$REPRODUCE"
-    exit 78
+    exit 1
   fi
   if [[ -z "${ASIMPOSIUM_SEED_FELLOW_TOKEN:-}" || -z "${ASIMPOSIUM_SEED_REVIEWER_TOKEN:-}" ]]; then
     e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_FRONTIER_CREDENTIALS_UNPROVISIONED" "$REPRODUCE"
     exit 78
   fi
-  e2e_emit_diagnostic "$SUITE" "$STARTED_MS" blocked FRONTIER_STAGING_REQUIRES_EXPERT_REVIEW_AND_DEPLOY "$REPRODUCE"
-  exit 78
+  ASIMPOSIUM_STAGING_FELLOW_TOKEN="$ASIMPOSIUM_SEED_FELLOW_TOKEN" \
+    ASIMPOSIUM_STAGING_REVIEWER_TOKEN="$ASIMPOSIUM_SEED_REVIEWER_TOKEN" \
+    e2e_run_staging_lane "$REPO_ROOT" seed-frontier "$SUITE" 0 "$RUN_ID" "$STARTED_MS" "$REPRODUCE" \
+    "STAGING_FRONTIER_CREDENTIALS_UNPROVISIONED" \
+    --unrecognized-code FRONTIER_STAGING_ORIGIN_UNRECOGNIZED --require-reviewer-token
+  exit $?
 fi
 
 REPRODUCE+=" --target local"

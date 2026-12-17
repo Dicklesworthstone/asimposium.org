@@ -88,11 +88,11 @@ for (const [suite, prefix, blocked] of [
         "https://a.asimposium.org",
         "https://hidden-value@a-staging.asimposium.org",
       ]) {
-        check(staging, 78, "fail", "STAGING_AGENT_BASE_URL_INVALID", origin);
+        check(staging, 1, "fail", "STAGING_AGENT_BASE_URL_INVALID", origin);
       }
       check(
         staging,
-        78,
+        1,
         "fail",
         `${prefix}_STAGING_ORIGIN_UNRECOGNIZED`,
         "https://hidden-value.example",
@@ -104,7 +104,7 @@ for (const [suite, prefix, blocked] of [
         check(browser, 78, "blocked", "STAGING_AGORA_BASE_URL_MISSING", stoa);
         check(
           browser,
-          78,
+          1,
           "fail",
           "STAGING_AGORA_BASE_URL_INVALID",
           stoa,
@@ -112,7 +112,7 @@ for (const [suite, prefix, blocked] of [
         );
         check(
           browser,
-          78,
+          1,
           "fail",
           "INTEGRITY_CASES_STAGING_AGORA_UNRECOGNIZED",
           stoa,

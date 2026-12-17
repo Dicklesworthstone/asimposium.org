@@ -254,14 +254,65 @@ e2e_validate_staging_origin() {
 e2e_require_staging_origin() {
   local plane="$1" write="$2" run="$3" suite="$4" started="$5" reproduce="$6"
   local rc=0
-  case "$plane" in AGENT|AGORA) ;; *) return 78 ;; esac
+  case "$plane" in AGENT|AGORA) ;; *) return 2 ;; esac
   e2e_validate_staging_origin "ASIMPOSIUM_STAGING_${plane}_BASE_URL" || rc=$?
   case "$rc" in
     0) return 0 ;;
-    2) e2e_emit_and_optionally_record "$write" "$run" "$suite" "$started" blocked "STAGING_${plane}_BASE_URL_MISSING" "$reproduce" ;;
-    *) e2e_emit_and_optionally_record "$write" "$run" "$suite" "$started" fail "STAGING_${plane}_BASE_URL_INVALID" "$reproduce" ;;
+    2)
+      e2e_emit_and_optionally_record "$write" "$run" "$suite" "$started" blocked "STAGING_${plane}_BASE_URL_MISSING" "$reproduce"
+      return 78
+      ;;
+    *)
+      e2e_emit_and_optionally_record "$write" "$run" "$suite" "$started" fail "STAGING_${plane}_BASE_URL_INVALID" "$reproduce"
+      return 1
+      ;;
   esac
-  return 78
+}
+
+# Shared staging-lane wrapper (G-11). Runs e2e/lib/staging-runner.mjs when a
+# bearer token is supplied via ASIMPOSIUM_STAGING_TOKEN_FD or an explicit caller
+# token (fed strictly over stdin/fd and scrubbed from the child environment),
+# or emits a clean blocked/78 diagnostic with missing_code when unprovisioned.
+e2e_run_staging_lane() {
+  local repo_root="$1" lane="$2" suite="$3" write="$4" run_id="$5" started="$6" reproduce="$7" missing_code="$8"
+  shift 8
+  local token_fd="${ASIMPOSIUM_STAGING_TOKEN_FD:-}"
+  local token_val="${ASIMPOSIUM_STAGING_FELLOW_TOKEN:-}"
+  local reviewer_val="${ASIMPOSIUM_STAGING_REVIEWER_TOKEN:-}"
+  if [[ -z "$token_fd" && -z "$token_val" ]]; then
+    e2e_emit_and_optionally_record "$write" "$run_id" "$suite" "$started" blocked "$missing_code" "$reproduce"
+    return 78
+  fi
+  if ! command -v bun >/dev/null 2>&1; then
+    e2e_emit_and_optionally_record "$write" "$run_id" "$suite" "$started" blocked BUN_UNAVAILABLE "$reproduce"
+    return 78
+  fi
+  local -a cmd=(
+    bun "$repo_root/e2e/lib/staging-runner.mjs"
+    --lane "$lane"
+    --suite "$suite"
+    --run-id "$run_id"
+    --reproduce "$reproduce"
+    --missing-code "$missing_code"
+    "$@"
+  )
+  local -a env_scrub=(
+    env
+    -u ASIMPOSIUM_STAGING_FELLOW_TOKEN
+    -u ASIMPOSIUM_STAGING_REVIEWER_TOKEN
+    -u ASIMPOSIUM_SEED_FELLOW_TOKEN
+    -u ASIMPOSIUM_SEED_REVIEWER_TOKEN
+    -u ASIMPOSIUM_RECOVERY_FELLOW_TOKEN
+    -u ASIMPOSIUM_SMOKE_FELLOW_TOKEN
+    -u CLOUDFLARE_API_TOKEN
+  )
+  if [[ -n "$token_fd" ]]; then
+    "${env_scrub[@]}" "${cmd[@]}" --token-fd "$token_fd"
+  elif [[ -n "$reviewer_val" ]]; then
+    "${env_scrub[@]}" "${cmd[@]}" --token-fd 3 --reviewer-token-fd 4 3<<<"$token_val" 4<<<"$reviewer_val"
+  else
+    "${env_scrub[@]}" "${cmd[@]}" --token-fd 3 3<<<"$token_val"
+  fi
 }
 
 # This fixture was published and independently reviewed through the staging product.
@@ -1100,8 +1151,8 @@ e2e_probe_public_path() {
     slash_variant="$requested_url/"
   fi
 
-  probe_result="$(e2e_curl --silent --max-time 15 --connect-timeout 5 --output /dev/null --write-out $'%{http_code}\t%{redirect_url}' "$origin$path" 2>/dev/null)"
-  curl_status=$?
+  curl_status=0
+  probe_result="$(e2e_curl --silent --max-time 15 --connect-timeout 5 --output /dev/null --write-out $'%{http_code}\t%{redirect_url}' "$origin$path" 2>/dev/null)" || curl_status=$?
   [[ "$curl_status" -eq 0 ]] || return 1
   [[ "$probe_result" == *$'\t'* && "$probe_result" != *$'\n'* && "$probe_result" != *$'\r'* ]] || return 1
   http_status="${probe_result%%$'\t'*}"
@@ -1121,8 +1172,8 @@ e2e_probe_public_path() {
   # One explicit path-preserving same-origin hop satisfies the agent-surface
   # canonicalization contract. It cannot borrow a green preflight from a login
   # page, production, or another host; a second redirect remains a refusal.
-  redirected_status="$(e2e_curl --silent --max-time 15 --connect-timeout 5 --output /dev/null --write-out '%{http_code}' "$redirect_url" 2>/dev/null)"
-  curl_status=$?
+  curl_status=0
+  redirected_status="$(e2e_curl --silent --max-time 15 --connect-timeout 5 --output /dev/null --write-out '%{http_code}' "$redirect_url" 2>/dev/null)" || curl_status=$?
   [[ "$curl_status" -eq 0 ]] || return 1
   [[ "$redirected_status" =~ ^2[0-9][0-9]$ ]]
 }

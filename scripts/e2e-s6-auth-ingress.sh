@@ -1524,10 +1524,16 @@ apply_local_d1_migrations() {
   # without spending the work budget on a separate runtime for every file.
   # Keep the log redirection in a foreground child. A signal trap in the
   # controller must not retain its own migration-log FD during the FD census.
+  local node_binary
+  # shellcheck source=e2e/lib/run-diagnostics.sh
+  node_binary="$(source "${ROOT}/e2e/lib/run-diagnostics.sh" && e2e_select_node_runtime)" || {
+    fail_record "local_d1_migrations_applied" "genuine Node runtime unavailable for local D1 migration helper"
+    return 1
+  }
   if ! ( trap - EXIT INT TERM HUP
     "${WRANGLER}" d1 migrations list DB --config "${CONFIG}" --local \
       --persist-to "${STATE_DIR}" --env-file /dev/null &&
-    node "${ROOT}/apps/wire/scripts/local-d1-migrations.mjs" \
+    "${node_binary}" "${ROOT}/apps/wire/scripts/local-d1-migrations.mjs" \
       "${CONFIG}" "${STATE_DIR}" /dev/null "" 0;
   ) >"${STATE_DIR}/migration.log" 2>&1; then
     show_redacted "d1 migrations" "${STATE_DIR}/migration.log"

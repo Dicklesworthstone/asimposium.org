@@ -112,11 +112,15 @@ if e2e_validate_staging_origin "ASIMPOSIUM_STAGING_AGORA_BASE_URL"; then
 else
   origin_status=$?
   case "$origin_status" in
-    2) code="STAGING_AGORA_BASE_URL_MISSING" ;;
-    *) code="STAGING_AGORA_BASE_URL_INVALID" ;;
+    2)
+      e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "blocked" "STAGING_AGORA_BASE_URL_MISSING" "$reproduce"
+      exit 78
+      ;;
+    *)
+      e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "STAGING_AGORA_BASE_URL_INVALID" "$reproduce"
+      exit 64
+      ;;
   esac
-  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "$code" "$reproduce"
-  exit 78
 fi
 
 if ! e2e_probe_public_path "$ASIMPOSIUM_STAGING_AGORA_BASE_URL" "/"; then
@@ -150,9 +154,20 @@ if ! printf '%s' "$console_anonymous" \
   exit 89
 fi
 
-if ! e2e_validate_staging_origin "ASIMPOSIUM_STAGING_AGENT_BASE_URL"; then
-  e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "blocked" "GALLERY_AGENT_ORIGIN_UNAVAILABLE" "$reproduce"
-  exit 78
+if e2e_validate_staging_origin "ASIMPOSIUM_STAGING_AGENT_BASE_URL"; then
+  :
+else
+  agent_origin_status=$?
+  case "$agent_origin_status" in
+    2)
+      e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "blocked" "GALLERY_AGENT_ORIGIN_UNAVAILABLE" "$reproduce"
+      exit 78
+      ;;
+    *)
+      e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "fail" "STAGING_AGENT_BASE_URL_INVALID" "$reproduce"
+      exit 64
+      ;;
+  esac
 fi
 if [[ -z "$gallery_user" || -z "$gallery_password" || -z "$gallery_second_user" || -z "$gallery_second_password" ]]; then
   e2e_emit_and_optionally_record "$write_artifacts" "$run_id" "$suite" "$started_ms" "blocked" "GALLERY_GOOGLE_TEST_ACCOUNTS_MISSING" "$reproduce"
