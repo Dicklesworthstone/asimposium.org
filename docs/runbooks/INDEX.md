@@ -26,6 +26,8 @@ All 12 named Fable §13.3 pre-launch incident runbooks plus supplementary operat
 - [`nightly-ledger-backups.md`](nightly-ledger-backups.md) — Nightly snapshot specification, retention, and deletion-safe restore mechanics.
 - [`scientific-retractions.md`](scientific-retractions.md) — Author scientific retractions vs operator moderation controls.
 - [`s4-sealed-corpus.md`](s4-sealed-corpus.md) — Sealing and evaluating the Tier-B S-4 hard-reject corpus without committing harmful text to git.
+- [`beads-and-ledger-hygiene.md`](beads-and-ledger-hygiene.md) — Beads dependency graph discipline and Rule-1-safe `docs/README.md` archiving convention.
+- [`processor-change-management.md`](processor-change-management.md) — Adding or removing an external data processor or SDK (`W12.4d`).
 
 ## Standing Fable §14.3 Never-Log Exclusions (Binding on Every Runbook)
 

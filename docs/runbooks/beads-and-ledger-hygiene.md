@@ -16,7 +16,7 @@
 
 ## 2. `docs/README.md` Compaction & Archive Convention (Rule 1 Safe)
 
-`docs/README.md` has accumulated over 130 dated assessment appends (~660 KB / 9,200 lines), making
+`docs/README.md` has accumulated over 130 dated assessment appends (~833 KB / 11,280 lines as of 2026-12-17), making
 it noisy for agents and reviewers looking for the current reality check.
 
 To compact it cleanly **without ever deleting historical evidence** (AGENTS.md Rule 1):

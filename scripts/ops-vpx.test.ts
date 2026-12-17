@@ -1,7 +1,15 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkpointSignatureMessage } from "@asimposium/contracts";
@@ -976,5 +984,43 @@ describe("OPS.5 runbook index, never-log redaction corpus, and audit-logged ops:
       expect(lower.includes("rehearsal") || lower.includes("dry run")).toBe(true);
       expect(scanFieldForCredentials(file, body)).toEqual([]);
     }
+  });
+
+  test("bidirectional parity between package.json ops:* scripts, scripts/ops-*.ts, and docs/runbooks/INDEX.md (G-12)", () => {
+    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    const diskOps = readdirSync(join(REPO_ROOT, "scripts"))
+      .filter((f) => /^ops-.+\.ts$/.test(f) && !f.endsWith(".test.ts"))
+      .map((f) => f.slice(4, -3))
+      .sort();
+    const pkgOps = Object.keys(pkg.scripts)
+      .filter((k) => k.startsWith("ops:"))
+      .map((k) => k.slice(4))
+      .sort();
+    expect(pkgOps).toEqual(diskOps);
+
+    const checkRunbookIndex = (files: readonly string[], indexMarkdown: string): string[] => {
+      const missing: string[] = [];
+      for (const file of files) {
+        if (file === "INDEX.md") continue;
+        if (!indexMarkdown.includes(`(${file})`)) missing.push(`UNINDEXED:${file}`);
+      }
+      for (const match of indexMarkdown.matchAll(/\]\(([a-z0-9._-]+\.md)\)/g)) {
+        const linked = match[1];
+        if (linked && !files.includes(linked)) missing.push(`BROKEN_LINK:${linked}`);
+      }
+      return missing;
+    };
+
+    const runbookFiles = readdirSync(join(REPO_ROOT, "docs/runbooks"))
+      .filter((f) => f.endsWith(".md"))
+      .sort();
+    const indexText = readFileSync(join(REPO_ROOT, "docs/runbooks/INDEX.md"), "utf8");
+    expect(checkRunbookIndex(runbookFiles, indexText)).toEqual([]);
+    // SHOULD-FAIL CONTROL: an unindexed runbook filename fails parity closed.
+    expect(checkRunbookIndex([...runbookFiles, "unindexed-phantom.md"], indexText)).toEqual([
+      "UNINDEXED:unindexed-phantom.md",
+    ]);
   });
 });
