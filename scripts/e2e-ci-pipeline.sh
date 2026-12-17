@@ -811,6 +811,64 @@ require_bearer_token() {
   }
 }
 
+# Bounded, same-origin GET via the shared e2e_curl policy wrapper (no implicit
+# curlrc, mandatory User-Agent, capped response size, and no curl auto-follow).
+fetch_same_origin_readiness() {
+  local allowed_origin="$1" current_url="$2" out_flag="$3" output_path="$4"
+  local hop meta status http_code redirect_url
+  local -a proto_args=()
+
+  [[ "$out_flag" == "--output" && -n "$output_path" ]] || return 64
+  if [[ "$allowed_origin" == https://* ]]; then
+    proto_args=(--proto "=https")
+  elif [[ "$allowed_origin" == http://* ]]; then
+    proto_args=(--proto "=http")
+  else
+    return 64
+  fi
+
+  for hop in 0 1 2; do
+    if [[ "$current_url" != "$allowed_origin"/* || "$current_url" =~ [[:space:]\\] ]]; then
+      printf '{"stage":"worker-readiness","status":"fail","code":"WORKER_READINESS_CROSS_ORIGIN_REDIRECT"}\n' >&2
+      return 1
+    fi
+    meta="$(
+      e2e_curl --silent --show-error "${proto_args[@]}" \
+        --connect-timeout 5 --max-time 20 \
+        --output "$output_path" \
+        --write-out '%{http_code}\t%{redirect_url}' \
+        -- "$current_url"
+    )"
+    status=$?
+    [[ "$status" -eq 0 ]] || return "$status"
+    http_code="${meta%%$'\t'*}"
+    redirect_url="${meta#*$'\t'}"
+    if [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
+      return 0
+    fi
+    if [[ "$http_code" == 301 || "$http_code" == 302 || "$http_code" == 307 || "$http_code" == 308 ]]; then
+      if ((hop == 2)) || [[ -z "$redirect_url" ]]; then
+        : > "$output_path"
+        printf '{"stage":"worker-readiness","status":"fail","code":"WORKER_READINESS_REDIRECT_LIMIT"}\n' >&2
+        return 1
+      fi
+      if [[ "$redirect_url" == /* && "$redirect_url" != //* ]]; then
+        redirect_url="${allowed_origin}${redirect_url}"
+      fi
+      if [[ "$redirect_url" != "$allowed_origin"/* || "$redirect_url" =~ [[:space:]\\] ]]; then
+        : > "$output_path"
+        printf '{"stage":"worker-readiness","status":"fail","code":"WORKER_READINESS_CROSS_ORIGIN_REDIRECT"}\n' >&2
+        return 1
+      fi
+      current_url="$redirect_url"
+      continue
+    fi
+    printf '{"stage":"worker-readiness","status":"fail","code":"WORKER_READINESS_HTTP_STATUS"}\n' >&2
+    return 22
+  done
+  return 1
+}
+
 curl_with_bearer() {
   local token="$1"
   shift
@@ -965,17 +1023,25 @@ worker_readiness() {
   local attestation_receipt="$ARTIFACT_DIRECTORY/worker-readiness-deployment.json"
   local deployment_id schema_path version_id index=0 status
 
+  require_bearer_token CLOUDFLARE_API_TOKEN || return $?
+  require_live_variable CLOUDFLARE_ACCOUNT_ID || return $?
+  # Keep the Cloudflare token as an unexported shell variable (matching
+  # worker_deploy and web_deploy) so child curl, bun, and python3 processes
+  # never inherit it. e2e-environments.sh immediately unexports its scoped copy
+  # for its narrow remote D1/R2 checks; observe_active_worker_deployment passes
+  # the shell variable via curl's stdin config.
+  export -n CLOUDFLARE_API_TOKEN
+
   ci_artifact_capability_is_current || return 64
-  bash "$repository_root/scripts/e2e-environments.sh" staging
+  CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_TOKEN" \
+    bash "$repository_root/scripts/e2e-environments.sh" staging
   status=$?
   [[ "$status" -eq 0 ]] || return "$status"
 
   ci_artifact_capability_is_current || return 64
-  curl --fail --silent --show-error --location \
-    --user-agent "$USER_AGENT" \
-    --connect-timeout 5 --max-time 20 \
-    --output "$capabilities" \
-    "$STAGING_WORKER_ORIGIN/capabilities"
+  fetch_same_origin_readiness "$STAGING_WORKER_ORIGIN" \
+    "$STAGING_WORKER_ORIGIN/capabilities" \
+    --output "$capabilities"
   status=$?
   [[ "$status" -eq 0 ]] || return "$status"
 
@@ -1014,11 +1080,9 @@ try {
     [[ -n "$schema_path" ]] || continue
     index=$((index + 1))
     ci_artifact_capability_is_current || return 64
-    curl --fail --silent --show-error --location \
-      --user-agent "$USER_AGENT" \
-      --connect-timeout 5 --max-time 20 \
-      --output "$ARTIFACT_DIRECTORY/schema-$index.json" \
-      "$STAGING_WORKER_ORIGIN$schema_path"
+    fetch_same_origin_readiness "$STAGING_WORKER_ORIGIN" \
+      "$STAGING_WORKER_ORIGIN$schema_path" \
+      --output "$ARTIFACT_DIRECTORY/schema-$index.json"
     status=$?
     [[ "$status" -eq 0 ]] || return "$status"
     python3 - "$ARTIFACT_DIRECTORY/schema-$index.json" "$schema_path" <<'PY'
