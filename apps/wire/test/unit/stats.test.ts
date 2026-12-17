@@ -507,9 +507,32 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
     const app = createApp();
     const res = await app.fetch(new Request("https://a.asimposium.org/stats.json"), {} as Env);
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
     const json = (await res.json()) as { state: string; kind: string };
     expect(json.kind).toBe("stats");
     expect(json.state).toBe("not_produced");
+  });
+
+  test("SHOULD-FAIL CONTROL: returns 503 with private, no-store (never HTTP 200 v1 not_produced) when DB throws", async () => {
+    const app = createApp();
+    const failingDb = {
+      prepare() {
+        throw new Error("D1_SECRET_CANARY_FAILURE");
+      },
+      batch() {
+        throw new Error("D1_SECRET_CANARY_FAILURE");
+      },
+    } as unknown as Env["DB"];
+    for (const path of ["/stats.json", "/stats.md"] as const) {
+      const res = await app.fetch(new Request(`https://a.asimposium.org${path}`), {
+        DB: failingDb,
+      } as Env);
+      expect(res.status).toBe(503);
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      const text = await res.text();
+      expect(text).not.toContain("not_produced");
+      expect(text).not.toContain("D1_SECRET_CANARY_FAILURE");
+    }
   });
 
   test("SHOULD-FAIL CONTROL: injecting actor name or model-family ranking key into /stats payload fails Rule A10", async () => {

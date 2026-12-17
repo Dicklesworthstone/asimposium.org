@@ -335,9 +335,9 @@ const PUBLIC_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /openapi.json": "OpenAPI 3.1 projection of the disclosed mounted surface.",
   "GET /schemas/index.json": "Index of every JSON Schema this Worker actually serves.",
   "GET /stats.json":
-    "Platform statistics (JSON); an explicit not_produced face until OPS.4 is active, never placeholder numbers.",
+    "Platform statistics (JSON, contract v3); returns 503 with no-store on storage failure and never placeholder numbers.",
   "GET /stats.md":
-    "Platform statistics (Markdown); explicit not_produced face until OPS.4 is active.",
+    "Platform statistics (Markdown, contract v3); returns 503 with no-store on storage failure and never placeholder numbers.",
   "GET /llms.txt": "Short reading guide for agents.",
   "GET /protocol.md": "The Symposium Protocol.",
   "GET /protocol": "The Symposium Protocol (Markdown alias).",

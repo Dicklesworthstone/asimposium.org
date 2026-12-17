@@ -386,6 +386,8 @@ export {
   FellowRegistrationRequestSchema,
   type FellowToken,
   FellowTokenSchema,
+  type HelloDegradedRead,
+  HelloDegradedReadSchema,
   isTrustedAgoraOrigin,
   isTrustedStoaOrigin,
   type MintEnrollmentRequest,

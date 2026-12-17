@@ -1298,10 +1298,31 @@ export async function buildHelloResponse(input: {
 }): Promise<EnrollmentHelloResponse> {
   const { binding, service, db, sponsorPromotionRateLimit } = input;
 
-  const safeRead = async <T>(run: () => Promise<T>, fallback: T): Promise<T> => {
+  const degraded: Array<
+    | "promotion_budget"
+    | "problem_creation_budget"
+    | "workshop_budget"
+    | "assignments"
+    | "open_sessions"
+    | "closed_sessions"
+    | "protocol_ack"
+    | "grant_capacity"
+    | "assigned_brief"
+    | "active_directives"
+  > = [];
+  const recordDegraded = (slot: (typeof degraded)[number]): void => {
+    if (!degraded.includes(slot)) degraded.push(slot);
+    console.error("[wire] hello probe degraded", { slot });
+  };
+  const safeRead = async <T>(
+    slot: (typeof degraded)[number],
+    run: () => Promise<T>,
+    fallback: T,
+  ): Promise<T> => {
     try {
       return await run();
     } catch {
+      recordDegraded(slot);
       return fallback;
     }
   };
@@ -1366,6 +1387,7 @@ export async function buildHelloResponse(input: {
       briefRequiredRes,
     ] = await Promise.all([
       safeRead(
+        "promotion_budget",
         () =>
           getRemainingBudget(db, {
             fellowId: binding.fellowId,
@@ -1375,9 +1397,14 @@ export async function buildHelloResponse(input: {
           }),
         undefined,
       ),
-      safeRead(() => getProblemCreationBudget(db, binding.sponsorId), undefined),
-      safeRead(() => getWorkshopBudget(db, binding.fellowId), undefined),
       safeRead(
+        "problem_creation_budget",
+        () => getProblemCreationBudget(db, binding.sponsorId),
+        undefined,
+      ),
+      safeRead("workshop_budget", () => getWorkshopBudget(db, binding.fellowId), undefined),
+      safeRead(
+        "assignments",
         async () =>
           checkedD1Rows(
             await db
@@ -1405,6 +1432,7 @@ export async function buildHelloResponse(input: {
         undefined,
       ),
       safeRead(
+        "open_sessions",
         async () =>
           checkedD1Rows(
             await db
@@ -1431,6 +1459,7 @@ export async function buildHelloResponse(input: {
       // A closed session no longer appears above, but remains the recovery
       // context for retained work even if this problem cannot admit new work.
       safeRead(
+        "closed_sessions",
         () =>
           db
             .prepare(`SELECT 1 AS available FROM sessions
@@ -1442,6 +1471,7 @@ export async function buildHelloResponse(input: {
       ),
       currentProtocolDigest !== undefined
         ? safeRead(
+            "protocol_ack",
             () =>
               db
                 .prepare(
@@ -1456,6 +1486,7 @@ export async function buildHelloResponse(input: {
       // indexed probe can stop at the budget even on a long-lived credential.
       eventBudget !== undefined && eventBudget > 0
         ? safeRead(
+            "grant_capacity",
             async () =>
               (
                 await db
@@ -1468,7 +1499,7 @@ export async function buildHelloResponse(input: {
           )
         : Promise.resolve(eventBudget === undefined),
       briefEligible
-        ? safeRead(() => assignedBriefReadRequired(db, binding), true)
+        ? safeRead("assigned_brief", () => assignedBriefReadRequired(db, binding), true)
         : Promise.resolve(true),
     ]);
 
@@ -1556,6 +1587,7 @@ export async function buildHelloResponse(input: {
         directives.focus !== null || directives.forbids.length !== 0 || directives.has_more;
     } catch {
       // A failed authority or storage check still requires the active read.
+      recordDegraded("active_directives");
     }
   }
   const protocolUrl = `${service.stoaOrigin}/protocol.md`;
@@ -1745,6 +1777,7 @@ export async function buildHelloResponse(input: {
     ...(protocolDigest !== undefined ? { protocol_digest: protocolDigest } : {}),
     ...(protocolAcknowledged !== undefined ? { protocol_acknowledged: protocolAcknowledged } : {}),
     ...(protocolDocument === undefined ? {} : { protocol_document: protocolDocument }),
+    ...(degraded.length === 0 ? {} : { degraded }),
     next_actions: nextActions,
   });
 }

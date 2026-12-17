@@ -2,6 +2,7 @@ import {
   ProblemGovernanceEventSchema,
   ProblemStatementReviewEventSchema,
 } from "@asimposium/contracts";
+import { eventTailPath, type PublicEventEnvelope } from "@asimposium/contracts/event-tail-model";
 import { statementHistoryPath, statementVersionPath } from "@asimposium/contracts/statements";
 import {
   neutralizeUntrustedBody,
@@ -9,10 +10,6 @@ import {
   type PackCandidate,
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
-import {
-  eventTailPath,
-  type PublicEventEnvelope,
-} from "../../../../packages/contracts/src/event-tail-model.ts";
 import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import {
   type CitationContentRow,

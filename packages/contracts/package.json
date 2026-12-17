@@ -20,6 +20,7 @@
     "./discrimination": "./src/discrimination.ts",
     "./discrimination-model": "./src/discrimination-model.ts",
     "./event-tail": "./src/event-tail.ts",
+    "./event-tail-model": "./src/event-tail-model.ts",
     "./formal-records": "./src/formal-records.ts",
     "./formalization-friction": "./src/formalization-friction.ts",
     "./herald-room-model": "./src/herald-room-model.ts",

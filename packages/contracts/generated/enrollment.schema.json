@@ -3079,6 +3079,25 @@
           ],
           "additionalProperties": false
         },
+        "degraded": {
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "promotion_budget",
+              "problem_creation_budget",
+              "workshop_budget",
+              "assignments",
+              "open_sessions",
+              "closed_sessions",
+              "protocol_ack",
+              "grant_capacity",
+              "assigned_brief",
+              "active_directives"
+            ]
+          }
+        },
         "next_actions": {
           "maxItems": 8,
           "type": "array",

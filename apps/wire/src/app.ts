@@ -31,8 +31,8 @@ import {
 import { researchProjectsCatalog } from "@asimposium/protocol/research-projects";
 import { renderPublicMovesHtml, renderPublicMovesMarkdown } from "@asimposium/render";
 import { renderResearchProjectsMarkdown } from "@asimposium/render/research-projects";
+import { renderPlatformStatsMarkdown } from "@asimposium/render/stats";
 import { type ExecutionContext, Hono } from "hono";
-import { renderPlatformStatsMarkdown } from "../../../packages/render/src/stats.ts";
 import { authenticateServiceEnvelopeRequest } from "./auth/http";
 import {
   KeyringConfigError,
@@ -1497,6 +1497,24 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
       headers: { location: `/stats.md${url.search}`, "cache-control": "public, max-age=300" },
     });
   });
+  const statsUnavailableProblem = (
+    routePath: "/stats.json" | "/stats.md",
+    method: string,
+  ): Response => {
+    console.error("[wire] stats load failed", { path: routePath, error: "unavailable" });
+    const res = problem({
+      status: 503,
+      code: "INTERNAL_ERROR",
+      title: "Platform statistics are temporarily unavailable",
+      detail:
+        "Platform statistics could not be read from storage. No fallback or placeholder figures are served.",
+      fixHint: "Retry shortly or inspect GET /capabilities and GET /problems.md.",
+      headers: { "cache-control": "private, no-store" },
+    });
+    return method === "HEAD"
+      ? new Response(null, { status: res.status, headers: res.headers })
+      : res;
+  };
   app.on(["GET", "HEAD"], "/stats.json", async (c) => {
     if (c.env?.DB !== undefined) {
       try {
@@ -1514,7 +1532,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
           cacheControl: "public, max-age=60, must-revalidate",
         });
       } catch {
-        // Stateless test stubs or uninitialized D1 fall back honestly to not_produced.
+        return statsUnavailableProblem("/stats.json", c.req.method);
       }
     }
     return servePublicRepresentation(c.req.raw, {
@@ -1523,6 +1541,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
       digest: sha256Hex(STATS_DEGRADED_JSON_BODY),
       servedAt: "/stats.json",
       format: "json",
+      cacheControl: "private, no-store",
     });
   });
   app.on(["GET", "HEAD"], "/stats.md", async (c) => {
@@ -1540,7 +1559,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
           cacheControl: "public, max-age=60, must-revalidate",
         });
       } catch {
-        // Stateless test stubs or uninitialized D1 fall back honestly to not_produced.
+        return statsUnavailableProblem("/stats.md", c.req.method);
       }
     }
     return servePublicRepresentation(c.req.raw, {
@@ -1549,6 +1568,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
       digest: sha256Hex(STATS_DEGRADED_MD_BODY),
       servedAt: "/stats.md",
       format: "md",
+      cacheControl: "private, no-store",
     });
   });
 

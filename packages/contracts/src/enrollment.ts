@@ -927,6 +927,20 @@ export const ProtocolAckResponseSchema = z
   .strict();
 export type ProtocolAckResponse = z.infer<typeof ProtocolAckResponseSchema>;
 
+export const HelloDegradedReadSchema = z.enum([
+  "promotion_budget",
+  "problem_creation_budget",
+  "workshop_budget",
+  "assignments",
+  "open_sessions",
+  "closed_sessions",
+  "protocol_ack",
+  "grant_capacity",
+  "assigned_brief",
+  "active_directives",
+]);
+export type HelloDegradedRead = z.infer<typeof HelloDegradedReadSchema>;
+
 export const EnrollmentHelloResponseSchema = z
   .object({
     fellow: z
@@ -967,6 +981,8 @@ export const EnrollmentHelloResponseSchema = z
       })
       .strict()
       .optional(),
+    /** Read-probe slots that failed during this hello lookup and fell back fail-closed. Omitted when healthy. */
+    degraded: z.array(HelloDegradedReadSchema).max(10).optional(),
     next_actions: z.array(EnrollmentNextActionSchema).max(8),
   })
   .strict();

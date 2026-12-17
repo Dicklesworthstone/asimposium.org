@@ -1,4 +1,4 @@
-import type { PlatformStatsFace, StatsRate } from "../../contracts/src/stats.ts";
+import type { PlatformStatsFace, StatsRate } from "@asimposium/contracts/stats";
 
 function formatRate(metric: StatsRate): string {
   if (metric.denominator === 0 || metric.rate === null) {
