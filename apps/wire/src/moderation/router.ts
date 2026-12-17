@@ -255,9 +255,15 @@ export function createModerationRouter(options: ModerationRouterOptions): Hono<{
       return privateNoStore(wrongPrincipalProblem());
     }
     const token = bearerToken(request);
-    const binding =
-      token === undefined ? undefined : await options.service.credentialBinding(token);
-    if (binding === undefined) {
+    let binding: FellowCredentialBinding | undefined;
+    if (token !== undefined) {
+      try {
+        binding = await options.service.credentialBinding(token);
+      } catch {
+        // Keep unavailable-authority errors and credential details out of the refusal.
+      }
+    }
+    if (binding === undefined || binding.revokedAt !== undefined) {
       return problem({
         status: 401,
         code: "FELLOW_TOKEN_INVALID",

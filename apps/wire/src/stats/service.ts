@@ -190,7 +190,7 @@ async function measureReviewSupply(
   }
   const minima = new Map<string, number>();
   for (const pool of measurements) {
-    if (!pool) {
+    if (!pool || pool.truncated) {
       sample.state = "partial";
       continue;
     }

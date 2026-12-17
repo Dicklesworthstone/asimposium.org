@@ -19,6 +19,7 @@ import {
   DETAIL_NO_PUBLIC_PROBLEM,
   HINT_BEARER_AUTH,
   validatedProblem as problem,
+  validatedProblemCode,
 } from "../http/envelope.ts";
 import { InboxReadAuthorityError } from "../inbox/store.ts";
 import { readRosterRoleSuggestion } from "../problems/roster.ts";
@@ -66,8 +67,13 @@ export function createMegaCommandsRouter(
         fixHint: HINT_BEARER_AUTH,
       });
     }
-    const binding = await options.service.credentialBinding(token);
-    if (binding === undefined) {
+    let binding: FellowCredentialBinding | undefined;
+    try {
+      binding = await options.service.credentialBinding(token);
+    } catch {
+      // Keep unavailable-authority errors and credential details out of the refusal.
+    }
+    if (binding === undefined || binding.revokedAt !== undefined) {
       return problem({
         status: 401,
         code: "FELLOW_TOKEN_INVALID",
@@ -94,8 +100,8 @@ export function createMegaCommandsRouter(
       await logMegaCommand({
         endpoint: "triage",
         startedAt,
-        status: 401,
-        code: "FELLOW_TOKEN_INVALID",
+        status: auth.status,
+        code: validatedProblemCode(auth) ?? "FELLOW_TOKEN_INVALID",
       });
       return auth;
     }
@@ -246,8 +252,8 @@ export function createMegaCommandsRouter(
       await logMegaCommand({
         endpoint: "next",
         startedAt,
-        status: 401,
-        code: "FELLOW_TOKEN_INVALID",
+        status: auth.status,
+        code: validatedProblemCode(auth) ?? "FELLOW_TOKEN_INVALID",
       });
       return auth;
     }

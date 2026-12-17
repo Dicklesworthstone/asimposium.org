@@ -89,22 +89,33 @@ export async function measureReviewPool(
     await db.prepare(REVIEW_SUPPLY_SQL).bind(input).all<ReviewMatchCandidate>(),
     "Review supply depth measurements are unavailable.",
   );
-  if (!rows.length || rows.length > REVIEW_MATCH_CANDIDATE_LIMIT) return null;
+  if (!rows.length) return null;
+  const truncated = rows.length > REVIEW_MATCH_CANDIDATE_LIMIT;
+  const boundedRows = truncated ? rows.slice(0, REVIEW_MATCH_CANDIDATE_LIMIT) : rows;
   const author = ScientificProvenanceSchema.safeParse(
     JSON.parse(target.pin.payload_json).scientific_provenance,
   ).data?.model_family_self_declared;
   const eligible = new Set<string>();
+  const eligibleSponsors = new Set<string>();
   let different = false;
   let unknown = false;
-  for (const row of rows) {
+  for (const row of boundedRows) {
     if (row.fellow_id === null) continue; // Empty pool at an unchanged public cursor.
     if (!matchRecipientMayReview(row, problem, now)) continue;
     eligible.add(row.fellow_id);
+    if (row.sponsor_id) eligibleSponsors.add(row.sponsor_id);
     const source = author && row.payload_json ? await verifiedDeclaration(row) : null;
     const family = ScientificProvenanceSchema.safeParse(source?.scientific_provenance).data
       ?.model_family_self_declared;
     if (!author || !family) unknown = true;
     else if (family !== author) different = true;
   }
-  return { count: eligible.size, different, unknown: unknown && !different };
+  return {
+    count: eligible.size,
+    fellowCount: eligible.size,
+    sponsorCount: eligibleSponsors.size,
+    truncated,
+    different,
+    unknown: unknown && !different,
+  };
 }

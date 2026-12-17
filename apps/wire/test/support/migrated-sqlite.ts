@@ -1,12 +1,12 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { D1Database } from "@cloudflare/workers-types";
 
 const MIGRATIONS = fileURLToPath(new URL("../../../../db/migrations/", import.meta.url));
-let image: { digest: string; bytes: Uint8Array } | undefined;
+const images = new Map<string, { statKey: string; digest: string; bytes: Uint8Array }>();
 
 /** Minimal inbox fixtures need the real lease table and indexes without
  * replaying the unrelated session-write migration that precedes them. */
@@ -29,23 +29,38 @@ export function migratedSqlite(
   options: { strict?: boolean; safeIntegers?: boolean; migrationsDirectory?: string } = {},
 ): Database {
   const directory = options.migrationsDirectory ?? MIGRATIONS;
-  const sources = readdirSync(directory)
+  const names = readdirSync(directory)
     .filter((name) => name.endsWith(".sql"))
-    .sort()
-    .map((name) => [name, readFileSync(join(directory, name), "utf8")] as const);
-  if (sources.length === 0) throw new Error("SQLite unit fixture requires migrations");
-  const digest = createHash("sha256").update(JSON.stringify(sources)).digest("hex");
-  if (image?.digest !== digest) {
-    const source = new Database(":memory:", { strict: true });
-    try {
-      for (const [, sql] of sources) source.exec(sql);
-      // Publish only a completely migrated image; errors never reuse stale data.
-      image = { digest, bytes: source.serialize() };
-    } finally {
-      source.close();
+    .sort();
+  if (names.length === 0) throw new Error("SQLite unit fixture requires migrations");
+  const statKey = names
+    .map((name) => {
+      const stat = statSync(join(directory, name), { bigint: true });
+      return `${name}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}`;
+    })
+    .join("\n");
+  const strictHash = process.env.ASIMPOSIUM_SQLITE_STRICT_HASH === "1";
+  let cached = images.get(directory);
+  if (strictHash || cached?.statKey !== statKey) {
+    const sources = names.map(
+      (name) => [name, readFileSync(join(directory, name), "utf8")] as const,
+    );
+    const digest = createHash("sha256").update(JSON.stringify(sources)).digest("hex");
+    if (cached?.digest === digest) {
+      cached.statKey = statKey;
+    } else {
+      const source = new Database(":memory:", { strict: true });
+      try {
+        for (const [, sql] of sources) source.exec(sql);
+        // Publish only a completely migrated image; errors never reuse stale data.
+        cached = { statKey, digest, bytes: source.serialize() };
+        images.set(directory, cached);
+      } finally {
+        source.close();
+      }
     }
   }
-  const database = Database.deserialize(image.bytes, {
+  const database = Database.deserialize(cached.bytes, {
     strict: options.strict ?? false,
     safeIntegers: options.safeIntegers ?? false,
   });

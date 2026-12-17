@@ -247,13 +247,41 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
     const read = () => measureReviewPool(f.db, "P-DEMO", f.target, f.now);
     try {
       f.person(1, "usr_author");
-      expect(await read()).toEqual({ count: 0, different: false, unknown: false });
+      expect(await read()).toEqual({
+        count: 0,
+        fellowCount: 0,
+        sponsorCount: 0,
+        truncated: false,
+        different: false,
+        unknown: false,
+      });
       const reviewer = f.person(2, "usr_problem_owner");
-      expect(await read()).toEqual({ count: 1, different: false, unknown: true });
+      expect(await read()).toEqual({
+        count: 1,
+        fellowCount: 1,
+        sponsorCount: 1,
+        truncated: false,
+        different: false,
+        unknown: true,
+      });
       const source = f.publish(reviewer, "beta");
-      expect(await read()).toEqual({ count: 1, different: true, unknown: false });
+      expect(await read()).toEqual({
+        count: 1,
+        fellowCount: 1,
+        sponsorCount: 1,
+        truncated: false,
+        different: true,
+        unknown: false,
+      });
       f.sqlite.run("UPDATE event_content SET redacted_at=1 WHERE event_id=?", [source.event_id]);
-      expect(await read()).toEqual({ count: 1, different: false, unknown: true });
+      expect(await read()).toEqual({
+        count: 1,
+        fellowCount: 1,
+        sponsorCount: 1,
+        truncated: false,
+        different: false,
+        unknown: true,
+      });
       f.sqlite.run("UPDATE enrollment_grants SET granted_resources_json=? WHERE fellow_id=?", [
         JSON.stringify({ problemBinding: "P-OTHER" }),
         reviewer,
@@ -280,9 +308,14 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
     try {
       for (let n = 1; n <= 32; n++) f.person(n);
       const read = () => measureReviewPool(f.db, "P-DEMO", f.target, f.now);
-      expect((await read())?.count).toBe(32);
+      const atCap = await read();
+      expect(atCap?.count).toBe(32);
+      expect(atCap?.truncated).toBe(false);
       f.person(33);
-      expect(await read()).toBeNull();
+      const overflow = await read();
+      expect(overflow).not.toBeNull();
+      expect(overflow?.truncated).toBe(true);
+      expect(overflow?.fellowCount).toBe(32);
       expect(f.calls).toHaveLength(2);
     } finally {
       f.sqlite.close();

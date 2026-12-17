@@ -129,7 +129,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
       // An unavailable authority cannot endorse an earlier private read.
       // Keep dependency errors and credential details out of the refusal.
     }
-    if (binding === undefined) {
+    if (binding === undefined || binding.revokedAt !== undefined) {
       return problem({
         status: 401,
         code: "FELLOW_TOKEN_INVALID",
