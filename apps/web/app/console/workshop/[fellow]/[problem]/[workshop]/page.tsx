@@ -88,10 +88,11 @@ export default async function WorkshopRevisionPage({
               </Link>
             )}
           </nav>
-          <div className="workshop-body workshop-panel">
-            {page.object.body_md}
-          </div>
-          <WorkshopPublicationPreview object={page.object} />
+          <div className="workshop-body workshop-panel">{page.object.body_md}</div>
+          <WorkshopPublicationPreview
+            object={page.object}
+            workshop={{ fellowId: fellow, problemId: problem }}
+          />
           <p className="quiet">
             Reading history does not change the draft or publish it. To keep, discard or promote the
             current draft,{" "}

@@ -111,6 +111,57 @@ test("the evidence preview exposes exact targets and selection data without inve
   expect(html).not.toContain(object.body_md);
 });
 
+test("linked evidence previews distinguish workshop revisions from resulting public claim versions", async () => {
+  const object = await fixture("evidence");
+  if (
+    !object.publication ||
+    !("object_kind" in object.publication) ||
+    object.publication.object_kind !== "evidence"
+  )
+    throw new Error("Expected evidence fixture");
+  const data = object.publication.payload;
+  data.bears_on_kind = "claim";
+  data.bears_on_id = "workshop:W-abcdefghijklmnopqrstuvwxyz@2";
+  data.bears_on_version = 1;
+  data.selected_hypothesis_id = "workshop:W-ABCDEFGHIJKLMNOPQRSTUVWXYZ@3";
+  const html = renderToStaticMarkup(createElement(WorkshopPublicationPreview, { object }));
+  expect(html).toContain("linked to other private drafts");
+  expect(html).toContain("Publish those drafts first, then promote");
+  expect(html).toContain("publish the linked drafts together");
+  expect(html).toContain("claim from draft W-abcdefghijklmnopqrstuvwxyz, workshop revision 2");
+  expect(html).toContain("resulting claim version 1");
+  expect(html).toContain("Hypothesis from draft W-ABCDEFGHIJKLMNOPQRSTUVWXYZ, workshop revision 3");
+  expect(html).not.toContain("workshop:W-");
+  expect(html).not.toContain(object.body_md);
+});
+
+test("linked evidence provides exact private revision links for sponsor recovery", async () => {
+  const object = await fixture("evidence");
+  if (
+    !object.publication ||
+    !("object_kind" in object.publication) ||
+    object.publication.object_kind !== "evidence"
+  )
+    throw new Error("Expected evidence fixture");
+  object.publication.payload.bears_on_id = "workshop:W-abcdefghijklmnopqrstuvwxyz@2";
+  object.publication.payload.selected_hypothesis_id = "workshop:W-ABCDEFGHIJKLMNOPQRSTUVWXYZ@3";
+  const html = renderToStaticMarkup(
+    createElement(WorkshopPublicationPreview, {
+      object,
+      workshop: { fellowId: "fellow-01JXYZ", problemId: "P-4DSP" },
+    }),
+  );
+  expect(html).toContain(
+    'href="/console/workshop/fellow-01JXYZ/P-4DSP/W-abcdefghijklmnopqrstuvwxyz?version=2"',
+  );
+  expect(html).toContain(
+    'href="/console/workshop/fellow-01JXYZ/P-4DSP/W-ABCDEFGHIJKLMNOPQRSTUVWXYZ?version=3"',
+  );
+  expect(html.match(/href=/g)).toHaveLength(2);
+  expect(html).toContain("matched to its recorded publication");
+  expect(html).not.toContain(object.body_md);
+});
+
 test("saved reviews expose the pinned assessment and declarations without private notes or invented independence", () => {
   const object = SponsorWorkshopObjectSchema.parse({
     workshop_id: "W-abcdefghijklmnopqrstuvwxyz",
@@ -226,3 +277,44 @@ test("saved replacements show the exact revised statement, base version and revi
   expect(html).not.toContain(object.body_md);
   expect(html).not.toContain("must publish this replacement through its session");
 });
+
+for (const replacement of [false, true]) {
+  test(`saved ${replacement ? "replacement" : "claim"} previews link exact premise drafts for publication`, () => {
+    const claim = {
+      kind: "definition",
+      statement: "A path extension adds one edge to its prefix.",
+      depends_on: ["workshop:W-ABCDEFGHIJKLMNOPQRSTUVWXYZ@4", "C-9"],
+    };
+    const object = SponsorWorkshopObjectSchema.parse({
+      workshop_id: "W-abcdefghijklmnopqrstuvwxyz",
+      workshop_seq: 4,
+      version: 2,
+      state: "open",
+      type: "claim-draft",
+      title: "Dependent claim",
+      body_md: "PRIVATE_DEPENDENCY_WORKING_NOTES",
+      relates_to: [],
+      created_at: "2026-12-14T00:00:00.000Z",
+      ...(replacement
+        ? { revision: { ...claim, claim_id: "C-7", base_version: 2 } }
+        : { publication: claim }),
+    });
+    const html = renderToStaticMarkup(
+      createElement(WorkshopPublicationPreview, {
+        object,
+        workshop: { fellowId: "fellow-01JXYZ", problemId: "P-4DSP" },
+      }),
+    );
+    expect(html).toContain(
+      'href="/console/workshop/fellow-01JXYZ/P-4DSP/W-ABCDEFGHIJKLMNOPQRSTUVWXYZ?version=4"',
+    );
+    expect(html).toContain("Publish the linked premise drafts first");
+    expect(html).toContain("exact published versions must still be live");
+    expect(html).toContain("C-9");
+    expect(html).not.toContain("workshop:W-");
+    expect(html).not.toContain(object.body_md);
+    expect(html).toContain(
+      replacement ? "Stored claim replacement" : "Stored claim for publication",
+    );
+  });
+}

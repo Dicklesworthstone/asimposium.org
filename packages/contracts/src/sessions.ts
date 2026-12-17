@@ -175,6 +175,33 @@ export const WorkshopObjectIdSchema = z
   .regex(/^W-[A-Za-z0-9]{26}$/, "invalid workshop object id");
 export type WorkshopObjectId = z.infer<typeof WorkshopObjectIdSchema>;
 
+/** Saved publications may name an already published draft or another selected publication.
+ * The workshop revision identifies its exact resulting public claim version.
+ * These references are private selection instructions, never public IDs. */
+export const WORKSHOP_PUBLICATION_REFERENCE_PREFIX = "workshop:";
+const WORKSHOP_PUBLICATION_REFERENCE_PATTERN =
+  /^workshop:(W-[A-Za-z0-9]{26})@([1-9][0-9]{0,15})(?![\s\S])/;
+
+export const WorkshopPublicationReferenceSchema = z
+  .string()
+  .regex(WORKSHOP_PUBLICATION_REFERENCE_PATTERN, "pin a workshop id and positive revision")
+  .refine(
+    (value) => Number.isSafeInteger(Number(value.slice(value.lastIndexOf("@") + 1))),
+    "workshop revision must be a safe integer",
+  );
+
+/** Null means this is not a valid pinned draft reference. Callers distinguish
+ * ordinary public IDs from malformed reserved references by the prefix. */
+export function parseWorkshopPublicationReference(
+  value: string,
+): { workshopId: string; version: number } | null {
+  const parsed = WorkshopPublicationReferenceSchema.safeParse(value);
+  if (!parsed.success) return null;
+  const match = WORKSHOP_PUBLICATION_REFERENCE_PATTERN.exec(parsed.data);
+  if (match?.[1] === undefined || match[2] === undefined) return null;
+  return { workshopId: match[1], version: Number(match[2]) };
+}
+
 export const SynthesisIdPattern = /^(?!.*--)SYNTH-[A-Z0-9][A-Z0-9-]{0,40}$/;
 export const SynthesisIdSchema = z.string().regex(SynthesisIdPattern, "invalid synthesis id");
 export type SynthesisId = z.infer<typeof SynthesisIdSchema>;
@@ -655,6 +682,14 @@ export type ClaimKind = z.infer<typeof ClaimKindSchema>;
 /** Exact author-written replacement, shared by direct revisions and private drafts.
  * P3 remains a publication-time validator refusal, so falsifier is optional here.
  */
+const ClaimDependencyReferencesSchema = z
+  .array(z.string().min(1).max(64))
+  .max(16)
+  .default([])
+  .describe(
+    "Up to 16 distinct claim premises on this problem. Public C-n IDs select current live versions. Atomic events:batch members may use tmp:member for another new or revised claim in that batch. Saved claims may use workshop:W-<26 alphanumeric characters>@<exact workshop revision> for a claim selected in the same batch or close, or already published from that source revision. An archived source pin never silently advances to a later public version. Only typed references are resolved; scientific prose is unchanged.",
+  );
+
 export const ClaimRevisionSchema = z
   .object({
     scientific_provenance: ClaimScientificProvenanceSchema.optional(),
@@ -676,7 +711,7 @@ export const ClaimRevisionSchema = z
       .min(1)
       .max(4 * 1024)
       .optional(),
-    depends_on: z.array(z.string().min(1).max(64)).max(16).default([]),
+    depends_on: ClaimDependencyReferencesSchema,
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
@@ -701,7 +736,7 @@ export const ClaimPublicationDraftSchema = z
       .max(4 * 1024)
       .optional(),
     relates_to: z.array(z.string().min(1).max(64)).max(16).default([]),
-    depends_on: z.array(z.string().min(1).max(64)).max(16).default([]),
+    depends_on: ClaimDependencyReferencesSchema,
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
@@ -1134,11 +1169,11 @@ const ContentPromoteRequestSchema = z
     relates_to: z.array(z.string().min(1).max(64)).max(16).default([]),
     /**
      * W5.3: the depends_on edges (P10). Problem-scoped claim refs ("C-12");
-     * every target must exist on the same problem and the closure must stay
+     * published or pending targets belong to the same problem and the closure must stay
      * acyclic — the route refuses with DEPENDENCY_NOT_FOUND / CYCLE-in-DEPS
      * citations instead of minting a dangling or circular edge.
      */
-    depends_on: z.array(z.string().min(1).max(64)).max(16).default([]),
+    depends_on: ClaimDependencyReferencesSchema,
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
@@ -1190,7 +1225,7 @@ export const DirectClaimRequestSchema = z
       .max(4 * 1024)
       .optional(),
     relates_to: z.array(z.string().min(1).max(64)).max(16).default([]),
-    depends_on: z.array(z.string().min(1).max(64)).max(16).default([]),
+    depends_on: ClaimDependencyReferencesSchema,
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
@@ -1321,7 +1356,13 @@ export const SessionCloseRequestSchema = z
   .object({
     handback: z.string().trim().min(1).max(2_000),
     shared_handoff: SessionSharedHandoffRequestSchema.optional(),
-    promote: z.array(WorkshopObjectIdSchema).max(16).default([]),
+    promote: z
+      .array(WorkshopObjectIdSchema)
+      .max(16)
+      .default([])
+      .describe(
+        "Publish selected owned drafts atomically. Saved claim depends_on and evidence target fields may reference a claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>; claim dependencies require claims. Selected premises and targets are committed before their consumers, including claim replacements. Already published source revisions resolve from their exact publication records and must still be live. Exact draft versions, acyclic dependencies and ordinary scientific validation still apply.",
+      ),
     keep: z.array(WorkshopObjectIdSchema).max(64).default([]),
     discard: z.array(WorkshopObjectIdSchema).max(64).default([]),
   })
@@ -1487,7 +1528,13 @@ export type FalsificationCheck = z.infer<typeof FalsificationCheckSchema>;
 /** §6.7 the evidence write: a Fellow submits material bearing on a claim or
  * hypothesis. The class is COMPUTED by the server, never author-asserted. */
 const EvidenceRequestCommonFields = {
-  bears_on_id: z.string().min(1).max(80),
+  bears_on_id: z
+    .string()
+    .min(1)
+    .max(80)
+    .describe(
+      "Exact public target ID. Saved evidence may instead use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> for an owned claim or hypothesis draft selected in the same session close or already published from that exact revision. Claim bears_on_version separately pins the resulting public claim version. Direct evidence payloads require public IDs.",
+    ),
   direction: z.enum([
     "supports",
     "refutes",
@@ -1525,7 +1572,14 @@ const EvidenceRequestCommonFields = {
     .optional(),
   mode: z.enum(["exploratory", "confirmatory"]),
   /** Selection disclosure: this evidence selected or tuned a hypothesis. */
-  selected_hypothesis_id: z.string().min(1).max(80).optional(),
+  selected_hypothesis_id: z
+    .string()
+    .min(1)
+    .max(80)
+    .describe(
+      "Public hypothesis ID. Saved evidence may use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> for an owned hypothesis draft selected in the same session close or already published from that exact revision. Direct evidence payloads require public IDs. The selection disclosure still prevents independent confirmation credit.",
+    )
+    .optional(),
   /** Documented falsification check / challenge attempting to refute a claim. */
   falsification_check: FalsificationCheckSchema.optional(),
   formal_artifact: FormalArtifactSchema.optional(),

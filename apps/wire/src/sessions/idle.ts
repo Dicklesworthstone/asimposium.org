@@ -55,7 +55,13 @@ export async function idleSessionNoticeId(sessionId: string): Promise<string> {
  * together or rolls all three back. No public event/cursor is touched. */
 export async function expireIdleSessions(
   db: D1Database,
-  options: { readonly now?: number; readonly limit?: number; readonly fellowId?: string } = {},
+  options: {
+    readonly now?: number;
+    readonly limit?: number;
+    readonly fellowId?: string;
+    /** An authenticated read/write may retire only the owned session it used. */
+    readonly sessionId?: string;
+  } = {},
 ): Promise<IdleSessionSweepResult> {
   const now = options.now ?? Date.now();
   const limit = options.limit ?? IDLE_SESSION_SWEEP_LIMIT;
@@ -66,7 +72,9 @@ export async function expireIdleSessions(
     !Number.isSafeInteger(limit) ||
     limit < 1 ||
     limit > IDLE_SESSION_SWEEP_LIMIT ||
-    (options.fellowId !== undefined && options.fellowId.length === 0)
+    (options.fellowId !== undefined && options.fellowId.length === 0) ||
+    (options.sessionId !== undefined &&
+      (options.sessionId.length === 0 || options.fellowId === undefined))
   ) {
     throw new TypeError("Invalid idle session sweep bounds.");
   }
@@ -74,12 +82,17 @@ export async function expireIdleSessions(
   const selection = db.prepare(`SELECT session_id, idle_close_at FROM sessions
     WHERE closed_at IS NULL AND idle_close_at <= ?
     ${options.fellowId === undefined ? "" : "AND fellow_id = ?"}
+    ${options.sessionId === undefined ? "" : "AND session_id = ?"}
     ORDER BY idle_close_at, session_id LIMIT ?`);
   const selectedRows = checkedD1Rows(
-    await (options.fellowId === undefined
-      ? selection.bind(timestamp, limit + 1)
-      : selection.bind(timestamp, options.fellowId, limit + 1)
-    ).all<IdleSession>(),
+    await selection
+      .bind(
+        timestamp,
+        ...(options.fellowId === undefined ? [] : [options.fellowId]),
+        ...(options.sessionId === undefined ? [] : [options.sessionId]),
+        limit + 1,
+      )
+      .all<IdleSession>(),
   );
   let closed = 0;
   for (const session of selectedRows.slice(0, limit)) {

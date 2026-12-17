@@ -16,6 +16,8 @@
 import {
   type ExportCheckpointBundle,
   ExportCheckpointBundleSchema,
+  ExportPayloadOmissionAuthoritySchema,
+  ExportPayloadOmissionSchema,
   type ScreeningExportContext,
   ScreeningExportContextSchema,
 } from "@asimposium/contracts";
@@ -47,6 +49,9 @@ export const EXPORT_FORMAT = "asimposium.problem-export.v3";
  * The v3 format remains the strict backup/restore format. */
 export const PUBLIC_EXPORT_V4_FORMAT = "asimposium.problem-export.v4";
 export const PUBLIC_EXPORT_FORMAT = "asimposium.problem-export.v5";
+/** v6 keeps controlled payloads as sparse commitments. Complete public
+ * exports retain v5, and the private v3 restore grammar is unchanged. */
+export const PUBLIC_EXPORT_OMISSION_FORMAT = "asimposium.problem-export.v6";
 
 /** The `control` value of the first record. Named so the scan cannot drift. */
 export const EXPORT_HEADER_CONTROL = "export_header";
@@ -65,6 +70,10 @@ const EXPORT_HEADER_KEYS = [
 ] as const;
 const PUBLIC_EXPORT_V4_HEADER_KEYS = [...EXPORT_HEADER_KEYS, "publication_context_sha256"].sort();
 const PUBLIC_EXPORT_HEADER_KEYS = [...PUBLIC_EXPORT_V4_HEADER_KEYS, "checkpoint_signatures"].sort();
+const PUBLIC_EXPORT_OMISSION_HEADER_KEYS = [
+  ...PUBLIC_EXPORT_HEADER_KEYS,
+  "payload_omission_authority",
+].sort();
 
 const EXPORT_CHECKPOINT_KEYS = [
   "chain_version",
@@ -143,6 +152,15 @@ interface ParsedEvent {
   readonly writerCredentialId: string | null;
 }
 
+interface ParsedWithheldEvent {
+  readonly seq: number;
+  readonly payloadSha256: string;
+  readonly rowDigest: string;
+  readonly chainDigest: string;
+  readonly payloadJson: null;
+  readonly payloadOmission: "content_controlled";
+}
+
 interface ParsedTrailer {
   readonly problem: string;
   readonly eventCount: number;
@@ -153,11 +171,11 @@ type ParseResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly reason: string };
 
-type ExportParseResult =
+type ExportParseResult<Event = ParsedEvent> =
   | {
       readonly ok: true;
       readonly header: ParsedHeader;
-      readonly events: readonly ParsedEvent[];
+      readonly events: readonly Event[];
       readonly trailer: ParsedTrailer;
     }
   | { readonly ok: false; readonly brokenAtSeq: number | null; readonly detail: string };
@@ -231,6 +249,11 @@ function parseJsonRecord(line: string, label: string): ParseResult<Record<string
  */
 export type ProblemExportEvent = KraterEvent & { readonly payloadJson: string };
 
+export type PublicExportWithheldEvent = Pick<
+  KraterEvent,
+  "seq" | "payloadSha256" | "rowDigest" | "chainDigest" | "chainVersion"
+> & { readonly payloadJson: null; readonly payloadOmission: "content_controlled" };
+
 export interface ProblemExportInput {
   readonly problemId: string;
   readonly problemTitle: string;
@@ -240,7 +263,8 @@ export interface ProblemExportInput {
   readonly generatedAt: string;
 }
 
-export interface PublicProblemExportInput extends ProblemExportInput {
+export interface PublicProblemExportInput extends Omit<ProblemExportInput, "events"> {
+  readonly events: readonly (ProblemExportEvent | PublicExportWithheldEvent)[];
   readonly publicationNotices: ScreeningExportContext["notices"];
   /** The read path supplies validated stored signatures. Pure unsigned export
    * producers still emit an explicit empty bundle, never an implied signature. */
@@ -255,8 +279,8 @@ export function publicationContextDigest(context: ScreeningExportContext): Promi
 }
 
 /** v5 retains v4's mandatory context record and embeds a bounded signature
- * bundle in the header. Original event records and signature messages remain
- * unchanged. Empty context and unsigned history are both explicit. */
+ * bundle in the header. A controlled payload selects v6's sparse commitment
+ * records; those records cannot be consumed as a v3 restorable archive. */
 export async function serializePublicProblemExport(
   input: PublicProblemExportInput,
 ): Promise<string> {
@@ -270,14 +294,19 @@ export async function serializePublicProblemExport(
     context_sha256: "0".repeat(64),
   });
   context.context_sha256 = await publicationContextDigest(context);
-  const records = serializeProblemExport(input).slice(0, -1).split("\n");
+  const records = serializeExportRecords(input).slice(0, -1).split("\n");
   const header = JSON.parse(records[0] ?? "{}") as Record<string, unknown>;
   const signatures = ExportCheckpointBundleSchema.parse(
     input.checkpointSignatures ?? unsignedExportCheckpointBundle(input.problemId, context.through),
   );
   if (signatures.problem_id !== input.problemId || signatures.through !== context.through)
     throw new Error("EXPORT_CHECKPOINT_CUT_MISMATCH");
-  header.format = PUBLIC_EXPORT_FORMAT;
+  const hasOmissions = input.events.some((event) => event.payloadJson === null);
+  header.format = hasOmissions ? PUBLIC_EXPORT_OMISSION_FORMAT : PUBLIC_EXPORT_FORMAT;
+  if (hasOmissions)
+    header.payload_omission_authority = ExportPayloadOmissionAuthoritySchema.parse(
+      "not-authenticated-by-event-chain",
+    );
   header.publication_context_sha256 = context.context_sha256;
   header.checkpoint_signatures = signatures;
   return `${[JSON.stringify(header), JSON.stringify(context), ...records.slice(1)].join("\n")}\n`;
@@ -290,6 +319,16 @@ export async function serializePublicProblemExport(
  *   line n: the terminal control record (event count + final cursor)
  */
 export function serializeProblemExport(input: ProblemExportInput): string {
+  // A JavaScript caller cannot turn the strict private archive into a
+  // digest-only restore by bypassing the TypeScript input declaration.
+  if (input.events.some((event) => typeof event.payloadJson !== "string"))
+    throw new Error("EXPORT_PAYLOAD_REQUIRED");
+  return serializeExportRecords(input);
+}
+
+function serializeExportRecords(
+  input: Omit<PublicProblemExportInput, "publicationNotices">,
+): string {
   const header = {
     control: EXPORT_HEADER_CONTROL,
     format: EXPORT_FORMAT,
@@ -307,8 +346,20 @@ export function serializeProblemExport(input: ProblemExportInput): string {
       problem: c.problemId,
     })),
   };
-  const eventLines = input.events.map((event) =>
-    JSON.stringify({
+  const eventLines = input.events.map((event) => {
+    if (event.payloadJson === null)
+      return JSON.stringify(
+        ExportPayloadOmissionSchema.parse({
+          seq: event.seq,
+          payload_sha256: event.payloadSha256,
+          row_digest: event.rowDigest,
+          chain_digest: event.chainDigest,
+          chain_version: event.chainVersion,
+          payload_json: null,
+          payload_omission: event.payloadOmission,
+        }),
+      );
+    return JSON.stringify({
       event_id: event.eventId,
       seq: event.seq,
       type: event.type,
@@ -327,8 +378,8 @@ export function serializeProblemExport(input: ProblemExportInput): string {
       harness: event.harness,
       writer_credential_id: event.writerCredentialId,
       payload_json: event.payloadJson,
-    }),
-  );
+    });
+  });
   const trailer = {
     control: EXPORT_TRAILER_CONTROL,
     problem: input.problemId,
@@ -558,18 +609,21 @@ export function parseProblemExport(ndjson: string): ExportParseResult {
 }
 
 export type PublicProblemExportParseResult =
-  | (Extract<ExportParseResult, { ok: true }> & {
-      readonly format: typeof PUBLIC_EXPORT_FORMAT | typeof PUBLIC_EXPORT_V4_FORMAT;
+  | (Extract<ExportParseResult<ParsedEvent | ParsedWithheldEvent>, { ok: true }> & {
+      readonly format:
+        | typeof PUBLIC_EXPORT_FORMAT
+        | typeof PUBLIC_EXPORT_V4_FORMAT
+        | typeof PUBLIC_EXPORT_OMISSION_FORMAT;
       readonly publicationContext: ScreeningExportContext;
       readonly checkpointSignatures: ExportCheckpointBundle | null;
-      /** Only for the shared integrity verifier. Restoring this stripped
-       * representation would discard publication context and is not authorized. */
+      /** Legacy full-payload chain representation. A v6 representation still
+       * contains sparse records and deliberately fails the v3 restore grammar. */
       readonly chainNdjson: string;
     })
   | Extract<ExportParseResult, { ok: false }>;
 
-/** Strict public-v4/v5 framing and exact source binding. v3 parsers deliberately
- * reject both so an old backup/restore consumer cannot drop their notices. */
+/** Strict public framing and exact source binding. v3 parsers deliberately
+ * reject public formats so a restore cannot drop notices or missing payloads. */
 export function parsePublicProblemExport(ndjson: string): PublicProblemExportParseResult {
   const framed = splitExactLfRecords(ndjson);
   if (!framed.ok) return { ok: false, brokenAtSeq: null, detail: framed.reason };
@@ -586,9 +640,18 @@ export function parsePublicProblemExport(ndjson: string): PublicProblemExportPar
     return { ok: false, brokenAtSeq: null, detail: "public export has invalid context framing" };
   }
   const isV5 = header.value.format === PUBLIC_EXPORT_FORMAT;
+  const isV6 = header.value.format === PUBLIC_EXPORT_OMISSION_FORMAT;
+  const headerKeys = isV6
+    ? PUBLIC_EXPORT_OMISSION_HEADER_KEYS
+    : isV5
+      ? PUBLIC_EXPORT_HEADER_KEYS
+      : PUBLIC_EXPORT_V4_HEADER_KEYS;
   if (
-    !hasExactKeys(header.value, isV5 ? PUBLIC_EXPORT_HEADER_KEYS : PUBLIC_EXPORT_V4_HEADER_KEYS) ||
-    (!isV5 && header.value.format !== PUBLIC_EXPORT_V4_FORMAT)
+    !hasExactKeys(header.value, headerKeys) ||
+    (!isV5 && !isV6 && header.value.format !== PUBLIC_EXPORT_V4_FORMAT) ||
+    (isV6 &&
+      !ExportPayloadOmissionAuthoritySchema.safeParse(header.value.payload_omission_authority)
+        .success)
   ) {
     return {
       ok: false,
@@ -604,9 +667,10 @@ export function parsePublicProblemExport(ndjson: string): PublicProblemExportPar
       detail: "public export has invalid publication context",
     };
   }
-  const signatures = isV5
-    ? ExportCheckpointBundleSchema.safeParse(header.value.checkpoint_signatures)
-    : null;
+  const signatures =
+    isV5 || isV6
+      ? ExportCheckpointBundleSchema.safeParse(header.value.checkpoint_signatures)
+      : null;
   if (signatures !== null && !signatures.success)
     return {
       ok: false,
@@ -616,12 +680,15 @@ export function parsePublicProblemExport(ndjson: string): PublicProblemExportPar
   const {
     publication_context_sha256: _digest,
     checkpoint_signatures: _signatures,
+    payload_omission_authority: _omissionAuthority,
     ...baseHeader
   } = header.value;
   baseHeader.format = EXPORT_FORMAT;
   const chainNdjson = `${[JSON.stringify(baseHeader), ...framed.value.slice(2)].join("\n")}\n`;
-  const base = parseProblemExport(chainNdjson);
+  const base = isV6 ? parseExportRange(chainNdjson, false, true) : parseProblemExport(chainNdjson);
   if (!base.ok) return base;
+  if (isV6 && !base.events.some((event) => event.payloadJson === null))
+    return { ok: false, brokenAtSeq: null, detail: "v6 requires an explicit controlled payload" };
   if (
     context.data.problem !== base.header.problem ||
     context.data.through !== base.trailer.finalCursor ||
@@ -640,6 +707,7 @@ export function parsePublicProblemExport(ndjson: string): PublicProblemExportPar
     const source = sources.get(notice.seq);
     if (
       !source ||
+      source.payloadJson === null ||
       source.eventId !== notice.event_id ||
       source.payloadSha256 !== notice.payload_sha256
     ) {
@@ -652,7 +720,11 @@ export function parsePublicProblemExport(ndjson: string): PublicProblemExportPar
   }
   return {
     ...base,
-    format: isV5 ? PUBLIC_EXPORT_FORMAT : PUBLIC_EXPORT_V4_FORMAT,
+    format: isV6
+      ? PUBLIC_EXPORT_OMISSION_FORMAT
+      : isV5
+        ? PUBLIC_EXPORT_FORMAT
+        : PUBLIC_EXPORT_V4_FORMAT,
     publicationContext: context.data,
     checkpointSignatures: signatures?.success ? signatures.data : null,
     chainNdjson,
@@ -663,7 +735,17 @@ export function parseProblemExportSegment(ndjson: string): ExportParseResult {
   return parseExportRange(ndjson, true);
 }
 
-function parseExportRange(ndjson: string, segment: boolean): ExportParseResult {
+function parseExportRange(ndjson: string, segment: boolean): ExportParseResult;
+function parseExportRange(
+  ndjson: string,
+  segment: boolean,
+  allowWithheld: true,
+): ExportParseResult<ParsedEvent | ParsedWithheldEvent>;
+function parseExportRange(
+  ndjson: string,
+  segment: boolean,
+  allowWithheld = false,
+): ExportParseResult<ParsedEvent | ParsedWithheldEvent> {
   const framed = splitExactLfRecords(ndjson);
   if (!framed.ok) return { ok: false, brokenAtSeq: null, detail: framed.reason };
   if (framed.value.length < 2) {
@@ -686,8 +768,23 @@ function parseExportRange(ndjson: string, segment: boolean): ExportParseResult {
     };
   }
 
-  const events: ParsedEvent[] = [];
+  const events: (ParsedEvent | ParsedWithheldEvent)[] = [];
   for (const [offset, line] of framed.value.slice(1, -1).entries()) {
+    if (allowWithheld) {
+      const record = parseJsonRecord(line, "event line");
+      const omitted = record.ok ? ExportPayloadOmissionSchema.safeParse(record.value) : null;
+      if (omitted?.success) {
+        events.push({
+          seq: omitted.data.seq,
+          payloadSha256: omitted.data.payload_sha256,
+          rowDigest: omitted.data.row_digest,
+          chainDigest: omitted.data.chain_digest,
+          payloadJson: null,
+          payloadOmission: omitted.data.payload_omission,
+        });
+        continue;
+      }
+    }
     const parsedEvent = parseEventRecord(line);
     if (!parsedEvent.ok) {
       return { ok: false, brokenAtSeq: offset + 1, detail: parsedEvent.reason };
@@ -749,7 +846,13 @@ export type PublicProblemExportVerification =
   | (Extract<ProblemExportVerification, { intact: true }> &
       ExportSignatureAssurance & {
         readonly chainLinkageValid: true;
-        readonly payloadCommitmentRecomputed: true;
+        readonly envelopeCommitmentRecomputed: boolean;
+        readonly payloadCommitmentRecomputed: boolean;
+        readonly payloadOmissionCount: number;
+        readonly payloadOmissionReasons: readonly "content_controlled"[];
+        /** A checkpoint authenticates original commitments, never a later
+         * publisher's assertion about why bytes are unavailable. */
+        readonly omissionAuthority: "not-authenticated-by-event-chain";
         readonly publicationContextSha256: string;
         readonly publicationNoticeCount: number;
         readonly publicationContextAssurance: "export-self-consistency-only";
@@ -777,7 +880,7 @@ export async function verifyPublicProblemExportChain(
       detail: "publication context digest does not match",
     };
   }
-  const verified = await verifyProblemExportChain(parsed.chainNdjson, pin);
+  const verified = await verifyParsedExportRange(parsed, pin);
   if (!verified.intact) return verified;
   const signatures = await verifyExportCheckpointBundle({
     bundle:
@@ -790,11 +893,16 @@ export async function verifyPublicProblemExportChain(
     trustedKeys,
   });
   if (!signatures.ok) return { intact: false, brokenAtSeq: null, detail: signatures.detail };
+  const omitted = parsed.events.filter((event) => event.payloadJson === null).length;
   return {
     ...verified,
     ...signatures.assurance,
     chainLinkageValid: true,
-    payloadCommitmentRecomputed: true,
+    envelopeCommitmentRecomputed: omitted === 0,
+    payloadCommitmentRecomputed: omitted === 0,
+    payloadOmissionCount: omitted,
+    payloadOmissionReasons: omitted === 0 ? [] : ["content_controlled"],
+    omissionAuthority: "not-authenticated-by-event-chain",
     publicationContextSha256: digest,
     publicationNoticeCount: parsed.publicationContext.notices.length,
     publicationContextAssurance: "export-self-consistency-only",
@@ -822,6 +930,14 @@ async function verifyExportRange(
   if (!parsed.ok) {
     return { intact: false, brokenAtSeq: parsed.brokenAtSeq, detail: parsed.detail };
   }
+  return verifyParsedExportRange(parsed, pin, preceding);
+}
+
+async function verifyParsedExportRange(
+  parsed: Extract<ExportParseResult<ParsedEvent | ParsedWithheldEvent>, { ok: true }>,
+  pin?: ProblemExportCheckpointPin,
+  preceding?: ProblemExportCheckpointPin,
+): Promise<ProblemExportVerification> {
   if (
     pin !== undefined &&
     (pin.problemId !== parsed.header.problem ||
@@ -860,45 +976,49 @@ async function verifyExportRange(
         detail: `sequence gap: expected seq ${expectedSeq}, found ${event.seq}`,
       };
     }
-    // v3 payload binding: the line's payload bytes must hash to the envelope's
-    // payload digest. An envelope digest alone cannot see payload-byte swaps.
-    const recomputedPayloadSha256 = await sha256Hex(event.payloadJson);
-    if (recomputedPayloadSha256 !== event.payloadSha256) {
-      return {
-        intact: false,
-        brokenAtSeq: event.seq,
-        detail: `payload sha256 mismatch at seq ${event.seq} — the exported payload bytes do not match their digest`,
-      };
-    }
-    const recomputedRow = await eventEnvelopeRowDigest({
-      eventId: event.eventId,
-      problemId: parsed.header.problem,
-      seq: event.seq,
-      type: event.type,
-      objectKind: event.objectKind,
-      objectId: event.objectId,
-      objectVersion: event.objectVersion,
-      payloadSha256: event.payloadSha256,
-      createdAt: event.createdAt,
-      actorFellowId: event.actorFellowId,
-      actorSponsorId: event.actorSponsorId,
-      actorSessionId: event.actorSessionId,
-      modelStringSelfDeclared: event.modelStringSelfDeclared,
-      harness: event.harness,
-      writerCredentialId: event.writerCredentialId,
-    });
-    if (recomputedRow !== event.rowDigest) {
-      return {
-        intact: false,
-        brokenAtSeq: event.seq,
-        detail: `row digest mismatch at seq ${event.seq} — the event envelope is tampered`,
-      };
+    // Full records must recompute both commitments. Sparse v6 records expose
+    // neither the controlled bytes nor their original attribution envelope;
+    // only hash linkage can be checked for those records. The public verifier
+    // reports this coverage independently from signature validity.
+    if (event.payloadJson !== null) {
+      const recomputedPayloadSha256 = await sha256Hex(event.payloadJson);
+      if (recomputedPayloadSha256 !== event.payloadSha256) {
+        return {
+          intact: false,
+          brokenAtSeq: event.seq,
+          detail: `payload sha256 mismatch at seq ${event.seq} — the exported payload bytes do not match their digest`,
+        };
+      }
+      const recomputedRow = await eventEnvelopeRowDigest({
+        eventId: event.eventId,
+        problemId: parsed.header.problem,
+        seq: event.seq,
+        type: event.type,
+        objectKind: event.objectKind,
+        objectId: event.objectId,
+        objectVersion: event.objectVersion,
+        payloadSha256: event.payloadSha256,
+        createdAt: event.createdAt,
+        actorFellowId: event.actorFellowId,
+        actorSponsorId: event.actorSponsorId,
+        actorSessionId: event.actorSessionId,
+        modelStringSelfDeclared: event.modelStringSelfDeclared,
+        harness: event.harness,
+        writerCredentialId: event.writerCredentialId,
+      });
+      if (recomputedRow !== event.rowDigest) {
+        return {
+          intact: false,
+          brokenAtSeq: event.seq,
+          detail: `row digest mismatch at seq ${event.seq} — the event envelope is tampered`,
+        };
+      }
     }
     const recomputedChain = await eventChainDigest(
       parsed.header.problem,
       event.seq,
       event.payloadSha256,
-      recomputedRow,
+      event.rowDigest,
       previous,
     );
     if (recomputedChain !== event.chainDigest) {

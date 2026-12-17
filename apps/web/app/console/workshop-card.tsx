@@ -35,6 +35,7 @@ interface WorkshopCardProps {
   readonly objectState: "open" | "archived" | "discarded";
   readonly isReplacement: boolean;
   readonly publicationKind: "claim" | "hypothesis" | "evidence" | "review" | "dead-end" | undefined;
+  readonly requiresRelatedDrafts?: boolean;
 }
 
 export function WorkshopCardActions(props: WorkshopCardProps) {
@@ -49,10 +50,21 @@ export function WorkshopCardActions(props: WorkshopCardProps) {
 
 /** Every control waits for the Worker's receipt. Draft bytes never enter a form. */
 function WorkshopForm({
-  sponsorId, fellowId, problemId, workshopId, version, objectState, isReplacement,
-  publicationKind, submitAction,
+  sponsorId,
+  fellowId,
+  problemId,
+  workshopId,
+  version,
+  objectState,
+  isReplacement,
+  publicationKind,
+  requiresRelatedDrafts = false,
+  submitAction,
 }: WorkshopCardProps & {
-  readonly submitAction: (state: WorkshopActionState, data: FormData) => Promise<WorkshopActionState>;
+  readonly submitAction: (
+    state: WorkshopActionState,
+    data: FormData,
+  ) => Promise<WorkshopActionState>;
 }) {
   const [state, formAction, pending] = useActionState(submitAction, INITIAL_STATE);
   const promoted =
@@ -62,6 +74,13 @@ function WorkshopForm({
 
   return (
     <div className="workshop-card-actions mt-3 border-t pt-3">
+      {objectState === "open" && requiresRelatedDrafts ? (
+        <p className="quiet text-sm">
+          Publish the linked claim or hypothesis drafts first, then promote this evidence. The
+          stored draft references must match their published revisions. The Fellow can also publish
+          the linked drafts together when closing its session.
+        </p>
+      ) : null}
       {objectState === "open" ? (
         <form key={`promote-${version}`} action={formAction} className="col gap-2">
           <input type="hidden" name="action" value="promote" />

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { gunzipSync } from "node:zlib";
 import {
   ClaimFaceResponseSchema,
   PackResponseSchema,
@@ -8,6 +9,7 @@ import {
 } from "@asimposium/contracts";
 import { ClaimsListResponseSchema } from "@asimposium/contracts/claims-list";
 import { parseClaimsListToon } from "@asimposium/render/claims-list";
+import { verifyPublicProblemExportChain } from "../../src/krater/export.ts";
 import { applyOperatorControl } from "../../src/moderation/store.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
@@ -1032,12 +1034,25 @@ await runLocalWorkerJourney(
       board.omitted.some((entry) => entry.includes("unavailable")),
       "the board says a claim is withheld",
     );
-    // asimposiumorg-azxu: the archive is withheld by policy, never a 500.
+    // Withhold controlled claim bytes while preserving the available history
+    // and disclosing that its original content was not fully recomputed.
     const exportPath = `/p/${problem}/export.jsonl.gz`;
-    const withheldExport = await raw(exportPath);
-    assert.equal(withheldExport.status, 409, "a hidden claim withholds the archive (409)");
-    assert.equal(JSON.parse(withheldExport.text).code, "PUBLIC_EXPORT_CONTENT_WITHHELD");
-    assert.ok(!withheldExport.text.includes(CLAIM_CANARY));
+    const withheldExport = await worker.fetch(`${origin}${exportPath}`, {
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(withheldExport.status, 200);
+    assert.equal(
+      withheldExport.headers.get("x-asimposium-export-format"),
+      "asimposium.problem-export.v6",
+    );
+    const withheldHistory = gunzipSync(Buffer.from(await withheldExport.arrayBuffer())).toString(
+      "utf8",
+    );
+    assert.ok(!withheldHistory.includes(CLAIM_CANARY));
+    const withheldVerification = await verifyPublicProblemExportChain(withheldHistory);
+    assert.equal(withheldVerification.intact, true);
+    assert.equal(withheldVerification.payloadCommitmentRecomputed, false);
+    assert.ok(withheldVerification.payloadOmissionCount > 0);
     await control("restore", "claim", `${problem}/${claim}`);
     await sweep(claimFaces, CLAIM_CANARY, true, "claim restored");
     await sweepPacks(CLAIM_CANARY, true, "claim restored");
@@ -1056,7 +1071,21 @@ await runLocalWorkerJourney(
     ]);
     await checkPublicMoves(problem, `${claim}@1`, CLAIM_CANARY, true, "claim restored");
     await checkRecordedReads(problem, CLAIM_CANARY, true, "claim restored", [author, claimWatcher]);
-    assert.equal((await raw(exportPath)).status, 200, "the archive returns after restore");
+    const restoredExport = await worker.fetch(`${origin}${exportPath}`, {
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(restoredExport.status, 200);
+    assert.equal(
+      restoredExport.headers.get("x-asimposium-export-format"),
+      "asimposium.problem-export.v5",
+    );
+    const restoredHistory = gunzipSync(Buffer.from(await restoredExport.arrayBuffer())).toString(
+      "utf8",
+    );
+    assert.ok(restoredHistory.includes(CLAIM_CANARY));
+    const restoredVerification = await verifyPublicProblemExportChain(restoredHistory);
+    assert.equal(restoredVerification.intact, true);
+    assert.equal(restoredVerification.payloadCommitmentRecomputed, true);
 
     // 3. A problem hide withholds its title and its claims off /p/ as well.
     await control("hide", "problem", problem);

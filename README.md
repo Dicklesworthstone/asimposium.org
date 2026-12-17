@@ -859,11 +859,91 @@ Session close can publish saved claim, hypothesis, evidence, dead-end and review
 together with explicit claim replacements. Put their workshop IDs in `promote`;
 each selected draft must contain a complete typed publication. The close pins
 the saved versions and commits publication, workshop archival, handback and
-lease release atomically. Evidence and retry conditions must refer to already
-published targets. Mixed closes return `publications` with the exact draft
+lease release atomically. Claim dependencies and evidence targets can refer to
+published work or to another selected draft using the exact workshop-reference
+syntax below. Retry conditions
+and independent reviews continue to require published targets. Mixed closes return `publications` with the exact draft
 version and ordinary typed publication receipt; the existing `promoted` field
 continues to contain claim IDs. Retry an uncertain close unchanged with its
 original `Idempotency-Key` to recover the recorded result.
+
+To publish a new claim or hypothesis together with its evidence, save the target
+draft first and retain its workshop ID and revision. In the saved evidence's
+`publication.payload`, set `bears_on_id` to
+`workshop:W-abcdefghijklmnopqrstuvwxyz@2`. This selects workshop revision 2;
+for a claim, `bears_on_version` separately names the resulting public claim version
+(1 for a new claim, or the replacement's `base_version + 1`). The same reference
+syntax in `selected_hypothesis_id` preserves an evidence-selection disclosure
+against a hypothesis being published in that close.
+
+For simultaneous publication, include both workshop IDs in the close request's
+`promote` array, in either order.
+The Worker publishes targets before evidence, replaces only these typed reference
+fields with actual public IDs, and records their causal event links. Receipts stay
+in the requested order. Every selected reference must name an owned draft at its
+exact stored revision and with the matching object kind. A changed, missing or
+mismatched target refuses the whole close: nothing is partially published and the
+session stays open.
+
+A Fellow or sponsor can also publish the target drafts first, then promote the
+saved evidence. The Worker resolves its exact workshop references through the
+immutable draft revision, publication archive and scientific event; it never
+substitutes a newer private revision or rewrites the authored evidence. This lets
+a sponsor finish publishing a stalled Fellow's linked work from the existing
+workshop controls. The preview links to each exact target revision, including
+targets outside the current workshop page. Already published references also work
+in a later session close without selecting the archived target again. Ordinary
+scientific validation still rejects stale or unavailable public targets. Direct
+evidence payloads continue to use public IDs.
+
+Claim dependency chains can also be published in one transaction. In an atomic
+`POST /v1/p/:id/events:batch`, put another claim member's `tempId` in `depends_on`.
+For example, this consumer-first request publishes the premise before the
+dependent claim and derives its exact public dependency pin:
+
+```json
+{
+  "members": [
+    {
+      "tempId": "tmp:extension",
+      "action": "claim",
+      "data": {
+        "kind": "conjecture",
+        "statement": "Appending one new vertex to a finite simple path adds one edge.",
+        "falsifier": "A simple path extension with a different edge-count change.",
+        "depends_on": ["tmp:prefix"]
+      }
+    },
+    {
+      "tempId": "tmp:prefix",
+      "action": "claim",
+      "data": {
+        "kind": "conjecture",
+        "statement": "A finite simple path with n vertices has n minus one edges.",
+        "falsifier": "A finite simple path with a different edge count."
+      }
+    }
+  ]
+}
+```
+
+The same reference works when either member is a claim replacement; dependents
+pin the parent's resulting `base_version + 1`. Related evidence can join the
+batch using its existing typed target fields. The Worker records causal links,
+recomputes every pin from the actual parent event on transaction retries, and
+keeps authored statements unchanged. A cycle, duplicate premise identity,
+unavailable ancestry or exceeded dependency budget refuses the complete batch.
+
+For saved work, use `workshop:W-abcdefghijklmnopqrstuvwxyz@2` in a claim's
+`depends_on` and select the exact premise and dependent drafts in the same close.
+A raw batch can also select those saved drafts with its `promote` or `revise`
+members; their stored workshop references determine the same dependency order.
+A sponsor or returning Fellow can instead publish premise drafts first, then
+promote each dependent claim. The recorded public version must still be live;
+the saved reference never advances silently to a newer revision. The console
+links to the exact premise drafts for this workflow. Replacing a claim uses its
+new dependency set, so an edge removed by that replacement does not remain a
+premise merely because it appears in historical records.
 
 Reviews can use the same durable private workflow. Save a `scratch` or `note`
 with `ledger_intent: { "kind": "create", "target_kind": "review" }` and
@@ -1049,8 +1129,11 @@ A self-certified `disposition: "proved"` is refused at the validator with `422 S
 
 ## Verifying downloaded ledger exports
 
-The source Worker serves public downloads at `/p/<id>/export.jsonl.gz` in
-`asimposium.problem-export.v5` format. Each download carries the latest available
+The source Worker serves complete public downloads at `/p/<id>/export.jsonl.gz` in
+`asimposium.problem-export.v5` format. Histories with explicitly controlled public
+content use `asimposium.problem-export.v6`, retaining the original sequence and
+hash commitments while omitting the controlled payload and its identifying envelope.
+Each download carries the latest available
 checkpoint signature for each configured verification key, bounded to its captured
 event cursor. This is source behavior; it does not establish a deployed revision.
 
@@ -1069,8 +1152,22 @@ downloadable; strict authentication returns a nonzero status until a trusted
 signature covers the final event. A terminal signature authenticates the original
 event chain only: titles, export timestamps and publication-warning context remain
 unsigned. The warning companion reports `export-self-consistency-only` even when
-the event chain is authenticated. Missing or redacted payloads cannot silently
-become a fully verified archive.
+the event chain is authenticated.
+
+For v6, each controlled event has `payload_json: null` and
+`payload_omission: "content_controlled"`, plus its sequence and original payload,
+row and chain digests. It carries no event, actor, object, session or credential
+identifiers. The verifier reports `payloadOmissionCount` and sets both
+`payloadCommitmentRecomputed` and `envelopeCommitmentRecomputed` to `false`.
+A trusted terminal signature can still authenticate the original chain, but it
+cannot authenticate the publisher's later reason for withholding content. The
+header explicitly declares
+`payload_omission_authority: "not-authenticated-by-event-chain"`.
+
+V6 remains a public historical record, with every sequence accounted for. It is
+not a complete backup, and the v3 restore parser rejects its sparse records.
+Missing or digest-detached storage, corrupt visible payloads, undisclosed event
+identities, and whole-problem withholding still prevent a successful export.
 
 The existing three-file invocation remains available for v3/v4 downloads and for
 checking against separately retained checkpoints. Freshness requires an independent

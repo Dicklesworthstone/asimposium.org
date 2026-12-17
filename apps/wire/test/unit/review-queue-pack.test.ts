@@ -720,8 +720,10 @@ test("two pages and one history query are bounded; no false exhaustive claim", a
       f.queries.filter((sql) => sql.includes("SELECT DISTINCT r.target_claim_id")).length,
       1,
     );
-    // 2 * (2 admission statements + 8 * (metadata + fold + anchoring)) + history.
-    assert.equal(f.count(), 53);
+    // Each page rechecks its two admission statements and the eight selected
+    // metadata rows after evaluation; scientific histories are not read twice.
+    // 2 * (2 * 2 admissions + 8 * (metadata + fold + anchoring + metadata)) + history.
+    assert.equal(f.count(), 73);
   } finally {
     f.sql.close();
   }
@@ -885,8 +887,9 @@ test("sixteen author or sponsor matches cannot starve later independent review w
       pack.omitted.some((item) => item.reason === "candidate_limit"),
       false,
     );
-    // One admission page, canonical metadata/fold/anchoring, one history query.
-    assert.equal(f.count() - before, 6);
+    // One admission page and its recheck, canonical metadata/fold/anchoring,
+    // one selected metadata recheck, and one history query.
+    assert.equal(f.count() - before, 9);
   } finally {
     f.sql.close();
   }
@@ -902,7 +905,8 @@ test("sixteen prior review attempts cannot starve later unreviewed work after bo
     );
     const before = f.count();
     assert.deepEqual((await f.read()).targets, ["C-17@1"]);
-    assert.equal(f.count() - before, 6);
+    // The two admission statements and selected metadata are checked again.
+    assert.equal(f.count() - before, 9);
     // An installed due-followup source must still be able to inspect attempts.
     const retained = await f.source.loadQueue(
       f.db,

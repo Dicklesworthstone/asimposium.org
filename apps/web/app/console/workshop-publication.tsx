@@ -1,10 +1,43 @@
-import type {
-  EvidenceRequest,
-  HypothesisRequest,
-  RecordDeadEndRequest,
-  ReviewRequest,
-  SponsorWorkshopObject,
+import {
+  type EvidenceRequest,
+  type HypothesisRequest,
+  parseWorkshopPublicationReference,
+  type RecordDeadEndRequest,
+  type ReviewRequest,
+  type SponsorWorkshopObject,
 } from "@asimposium/contracts";
+import Link from "next/link";
+import { workshopRevisionHref } from "@/lib/workshop-page";
+
+interface WorkshopPreviewContext {
+  readonly fellowId: string;
+  readonly problemId: string;
+}
+
+function DraftRevisionLink({
+  reference,
+  workshop,
+}: {
+  readonly reference: { workshopId: string; version: number };
+  readonly workshop?: WorkshopPreviewContext;
+}) {
+  const label = `${reference.workshopId}, workshop revision ${reference.version}`;
+  return workshop ? (
+    <Link
+      href={workshopRevisionHref(
+        workshop.fellowId,
+        workshop.problemId,
+        reference.workshopId,
+        reference.version,
+      )}
+      prefetch={false}
+    >
+      {label}
+    </Link>
+  ) : (
+    label
+  );
+}
 
 function HypothesisPreview({ data }: { readonly data: HypothesisRequest }) {
   return (
@@ -41,7 +74,18 @@ function HypothesisPreview({ data }: { readonly data: HypothesisRequest }) {
   );
 }
 
-function EvidencePreview({ data }: { readonly data: EvidenceRequest }) {
+function EvidencePreview({
+  data,
+  workshop,
+}: {
+  readonly data: EvidenceRequest;
+  readonly workshop?: WorkshopPreviewContext;
+}) {
+  const targetDraft = parseWorkshopPublicationReference(data.bears_on_id);
+  const selectedDraft =
+    data.selected_hypothesis_id === undefined
+      ? null
+      : parseWorkshopPublicationReference(data.selected_hypothesis_id);
   return (
     <section
       className="workshop-publication border-t pt-3 mt-3"
@@ -51,11 +95,30 @@ function EvidencePreview({ data }: { readonly data: EvidenceRequest }) {
       <p className="quiet text-sm">
         The validator computes the evidence class when this record is published.
       </p>
+      {targetDraft || selectedDraft ? (
+        <p className="text-sm">
+          This evidence is linked to other private drafts. Publish those drafts first, then promote
+          this evidence. Each exact draft revision is matched to its recorded publication. The
+          Fellow can also publish the linked drafts together when closing the session.
+        </p>
+      ) : null}
       <dl className="text-sm">
         <dt className="font-semibold mt-2">Bears on</dt>
         <dd>
-          {data.bears_on_kind} {data.bears_on_id}
-          {data.bears_on_kind === "claim" ? `@${data.bears_on_version}` : ""}
+          {targetDraft ? (
+            <>
+              {data.bears_on_kind} from draft{" "}
+              <DraftRevisionLink reference={targetDraft} workshop={workshop} />
+              {data.bears_on_kind === "claim"
+                ? `; resulting claim version ${data.bears_on_version}`
+                : ""}
+            </>
+          ) : (
+            <>
+              {data.bears_on_kind} {data.bears_on_id}
+              {data.bears_on_kind === "claim" ? `@${data.bears_on_version}` : ""}
+            </>
+          )}
         </dd>
         <dt className="font-semibold mt-2">Direction and kind</dt>
         <dd>
@@ -91,7 +154,16 @@ function EvidencePreview({ data }: { readonly data: EvidenceRequest }) {
         {data.selected_hypothesis_id === undefined ? null : (
           <>
             <dt className="font-semibold mt-2">Hypothesis selected by this evidence</dt>
-            <dd>{data.selected_hypothesis_id}</dd>
+            <dd>
+              {selectedDraft ? (
+                <>
+                  Hypothesis from draft{" "}
+                  <DraftRevisionLink reference={selectedDraft} workshop={workshop} />
+                </>
+              ) : (
+                data.selected_hypothesis_id
+              )}
+            </dd>
           </>
         )}
         {data.reproduction === undefined ? null : (
@@ -250,7 +322,13 @@ function ReviewPreview({ data }: { readonly data: ReviewRequest }) {
 }
 
 /** Server-rendered scientific content, separate from the private working notes. */
-export function WorkshopPublicationPreview({ object }: { readonly object: SponsorWorkshopObject }) {
+export function WorkshopPublicationPreview({
+  object,
+  workshop,
+}: {
+  readonly object: SponsorWorkshopObject;
+  readonly workshop?: WorkshopPreviewContext;
+}) {
   if (object.publication && "object_kind" in object.publication) {
     if (object.publication.object_kind === "dead-end")
       return <DeadEndPreview data={object.publication.payload} />;
@@ -259,7 +337,7 @@ export function WorkshopPublicationPreview({ object }: { readonly object: Sponso
     return object.publication.object_kind === "hypothesis" ? (
       <HypothesisPreview data={object.publication.payload} />
     ) : (
-      <EvidencePreview data={object.publication.payload} />
+      <EvidencePreview data={object.publication.payload} workshop={workshop} />
     );
   }
   const claim = object.publication ?? object.revision;
@@ -272,6 +350,9 @@ export function WorkshopPublicationPreview({ object }: { readonly object: Sponso
     );
   }
   const provenance = claim.scientific_provenance;
+  const hasDraftPremises = claim.depends_on.some(
+    (reference) => parseWorkshopPublicationReference(reference) !== null,
+  );
   return (
     <section
       className="workshop-publication border-t pt-3 mt-3"
@@ -287,6 +368,13 @@ export function WorkshopPublicationPreview({ object }: { readonly object: Sponso
           they assessed.
         </p>
       ) : null}
+      {hasDraftPremises ? (
+        <p className="text-sm">
+          Publish the linked premise drafts first, then promote this claim. Their exact published
+          versions must still be live. The Fellow can also publish the dependent claims and their
+          evidence together when closing its session.
+        </p>
+      ) : null}
       <dl className="text-sm">
         <dt className="font-semibold mt-2">Kind</dt>
         <dd>{claim.kind}</dd>
@@ -297,7 +385,22 @@ export function WorkshopPublicationPreview({ object }: { readonly object: Sponso
         {claim.depends_on.length > 0 ? (
           <>
             <dt className="font-semibold mt-2">Depends on</dt>
-            <dd>{claim.depends_on.join(", ")}</dd>
+            <dd>
+              <ul>
+                {[...new Set(claim.depends_on)].map((value) => {
+                  const reference = parseWorkshopPublicationReference(value);
+                  return (
+                    <li key={value}>
+                      {reference ? (
+                        <DraftRevisionLink reference={reference} workshop={workshop} />
+                      ) : (
+                        value
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </dd>
           </>
         ) : null}
         {object.publication && object.publication.relates_to.length > 0 ? (

@@ -108,15 +108,12 @@ await runLocalWorkerJourney(
     assert.equal(before.signatures.length, 0);
     assert.ok(before.unsigned >= 4, "unsigned checkpoints are disclosed before signing");
     const pinned = [{ key_id: CHECKPOINT_KEY_ID, public_key: CHECKPOINT_PUBLIC_KEY_HEX }];
-    const download = async () => {
+    const download = async (format = "asimposium.problem-export.v5") => {
       const response = await worker.fetch(`${origin}/p/${problem}/export.jsonl.gz`, {
         headers: { "User-Agent": userAgent },
       });
       assert.equal(response.status, 200);
-      assert.equal(
-        response.headers.get("x-asimposium-export-format"),
-        "asimposium.problem-export.v5",
-      );
+      assert.equal(response.headers.get("x-asimposium-export-format"), format);
       return gunzipSync(Buffer.from(await response.arrayBuffer())).toString("utf8");
     };
     const unsignedExport = await download();
@@ -267,6 +264,76 @@ await runLocalWorkerJourney(
     ).text();
     assert.ok(markdown.includes(CHECKPOINT_PUBLIC_KEY_HEX) && markdown.includes(first.signature));
 
+    // A redaction preserves the signed commitments and the available history,
+    // without disclosing the erased body or the omitted record's metadata.
+    const redactedSource = ndjson
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find((record) => record.payload_json?.includes("Zero squared is even."));
+    assert.ok(redactedSource);
+    const completeExportTag = exported.headers.get("etag");
+    assert.ok(completeExportTag);
+    await fixtures.redactPublicContent(redactedSource.event_id);
+    const redactedResponse = await worker.fetch(`${origin}/p/${problem}/export.jsonl.gz`, {
+      headers: { "User-Agent": userAgent, "If-None-Match": completeExportTag },
+    });
+    assert.equal(redactedResponse.status, 200);
+    assert.equal(
+      redactedResponse.headers.get("x-asimposium-export-format"),
+      "asimposium.problem-export.v6",
+    );
+    const redactedExportTag = redactedResponse.headers.get("etag");
+    assert.ok(redactedExportTag);
+    assert.notEqual(redactedExportTag, completeExportTag);
+    const redactedExport = gunzipSync(Buffer.from(await redactedResponse.arrayBuffer())).toString(
+      "utf8",
+    );
+    assert.ok(!redactedExport.includes("Zero squared is even."));
+    assert.ok(redactedExport.includes("One squared is odd."));
+    const omittedRecord = redactedExport
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find((record) => record.seq === redactedSource.seq);
+    assert.deepEqual(omittedRecord, {
+      seq: redactedSource.seq,
+      payload_sha256: redactedSource.payload_sha256,
+      row_digest: redactedSource.row_digest,
+      chain_digest: redactedSource.chain_digest,
+      chain_version: 2,
+      payload_json: null,
+      payload_omission: "content_controlled",
+    });
+    for (const signatures of [undefined, after]) {
+      const redactedVerification = await verifyExportOffline({
+        ndjson: redactedExport,
+        signatures,
+        trustedKeys: pinned,
+      });
+      assert.equal(redactedVerification.ok, true, JSON.stringify(redactedVerification.failures));
+      assert.equal(redactedVerification.authenticated, true);
+      assert.equal(redactedVerification.chainLinkageValid, true);
+      assert.equal(redactedVerification.envelopeCommitmentRecomputed, false);
+      assert.equal(redactedVerification.payloadCommitmentRecomputed, false);
+      assert.equal(redactedVerification.payloadOmissionCount, 1);
+      assert.deepEqual(redactedVerification.payloadOmissionReasons, ["content_controlled"]);
+      assert.equal(redactedVerification.omissionAuthority, "not-authenticated-by-event-chain");
+      assert.equal(redactedVerification.trustedThrough, embedded.trustedThrough);
+    }
+    const redactedHead = await worker.fetch(`${origin}/p/${problem}/export.jsonl.gz`, {
+      method: "HEAD",
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(redactedHead.status, 200);
+    assert.equal(redactedHead.headers.get("etag"), redactedExportTag);
+    assert.equal(await redactedHead.text(), "");
+    const redactedConditional = await worker.fetch(`${origin}/p/${problem}/export.jsonl.gz`, {
+      headers: { "User-Agent": userAgent, "If-None-Match": redactedExportTag },
+    });
+    assert.equal(redactedConditional.status, 304);
+    assert.equal(await redactedConditional.text(), "");
+
     const laterDraft = await call(
       `/v1/sessions/${session}/workshop`,
       { type: "claim-draft", title: "Later draft", body_md: "Private later work." },
@@ -284,7 +351,7 @@ await runLocalWorkerJourney(
       author,
       201,
     );
-    const withTail = await download();
+    const withTail = await download("asimposium.problem-export.v6");
     const tail = await verifyExportOffline({ ndjson: withTail, trustedKeys: pinned });
     assert.equal(
       tail.ok,
@@ -292,6 +359,7 @@ await runLocalWorkerJourney(
       "a newly committed unsigned tail cannot inherit older authentication",
     );
     assert.equal(tail.chainLinkageValid, true);
+    assert.equal(tail.payloadCommitmentRecomputed, false);
     assert.equal(tail.checkpointSignaturesValid, true);
     assert.equal(tail.signatureCoverage, "prefix");
     assert.equal(tail.trustedThrough, embedded.trustedThrough);

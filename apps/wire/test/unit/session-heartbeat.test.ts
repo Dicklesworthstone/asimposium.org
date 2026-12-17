@@ -1113,7 +1113,7 @@ describe("W4.7 Session heartbeat and presence", () => {
     expect(problem?.public_seq).toBe(0);
   });
 
-  test("heartbeat cannot revive an idle-expired session before the close sweep", async () => {
+  test("heartbeat recovers an idle-expired session without reviving its deadline", async () => {
     const f = await createTestFixture();
     const openedAt = new Date(Date.now() - 13 * 3600_000).toISOString();
     const expiredAt = new Date(Date.now() - 60_000).toISOString();
@@ -1130,13 +1130,26 @@ describe("W4.7 Session heartbeat and presence", () => {
       method: "POST",
       body: "{}",
     });
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { code: string }).code).toBe("WRITE_REFUSED");
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe("SESSION_CLOSED");
     const session = await f.db
-      .prepare("SELECT last_heartbeat_at, idle_close_at FROM sessions WHERE session_id = ?")
+      .prepare(
+        "SELECT last_heartbeat_at, idle_close_at, closed_at FROM sessions WHERE session_id = ?",
+      )
       .bind(sessionId)
       .first();
-    expect(session).toEqual({ last_heartbeat_at: openedAt, idle_close_at: expiredAt });
+    expect(session).toEqual({
+      last_heartbeat_at: openedAt,
+      idle_close_at: expiredAt,
+      closed_at: expect.any(String),
+    });
+    const notice = await f.db
+      .prepare(
+        "SELECT count(*) AS count FROM fellow_inbox_notices WHERE target_id = ? AND notice_type = 'protocol_notice'",
+      )
+      .bind(sessionId)
+      .first<{ count: number }>();
+    expect(notice?.count).toBe(1);
     const replay = await f.db
       .prepare(
         "SELECT count(*) AS count FROM session_write_replays WHERE scope = 'session_heartbeat'",

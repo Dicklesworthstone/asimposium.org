@@ -283,7 +283,10 @@ describe("finite and currently public export snapshots on actual SQLite", () => 
     );
     assert.ok(source.includes("readPublicExportCut(db, problemId)"));
     assert.ok(source.includes("collectPublicExportEvents("));
-    assert.ok(source.includes("readPublicExportPayloadSnapshot(db, cut, events, request.signal)"));
+    assert.match(
+      source,
+      /readPublicExportPayloadSnapshot\(db, cut, events, request\.signal,\s*\{\s*allowWithheld: true,\s*\}\)/,
+    );
     assert.ok(source.includes("verifyPublicProblemExportChain(ndjson)"));
     assert.ok(!source.includes('?? "{}"'));
     assert.ok(

@@ -2,8 +2,9 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope";
 import { ifNoneMatchMatches } from "../http/representation";
 import {
-  type ProblemExportEvent,
   PUBLIC_EXPORT_FORMAT,
+  PUBLIC_EXPORT_OMISSION_FORMAT,
+  type PublicProblemExportInput,
   serializePublicProblemExport,
   verifyPublicProblemExportChain,
 } from "../krater/export";
@@ -44,8 +45,20 @@ async function buildPublicExportResponse(
   const checkpoints = (await readCheckpoints(db, problemId)).filter(
     (checkpoint) => checkpoint.checkpointSeq <= cut.through,
   );
-  const snapshot = await readPublicExportPayloadSnapshot(db, cut, events, request.signal);
-  const exportEvents: ProblemExportEvent[] = events.map((event) => {
+  const snapshot = await readPublicExportPayloadSnapshot(db, cut, events, request.signal, {
+    allowWithheld: true,
+  });
+  const exportEvents: PublicProblemExportInput["events"] = events.map((event) => {
+    if (snapshot.payloadOmissions.has(event.eventId))
+      return {
+        seq: event.seq,
+        payloadSha256: event.payloadSha256,
+        rowDigest: event.rowDigest,
+        chainDigest: event.chainDigest,
+        chainVersion: event.chainVersion,
+        payloadJson: null,
+        payloadOmission: "content_controlled" as const,
+      };
     const payloadJson = snapshot.payloads.get(event.eventId);
     if (payloadJson === undefined) throw new PublicExportUnavailableError();
     return { ...event, payloadJson };
@@ -70,7 +83,7 @@ async function buildPublicExportResponse(
   if (new TextEncoder().encode(ndjson).byteLength > PUBLIC_EXPORT_MAX_BYTES) {
     throw new PublicExportUnavailableError();
   }
-  // Use the same strict v5 grammar, signature association and event integrity law as offline consumers.
+  // Use the same public grammar, signature association and integrity law as offline consumers.
   // Never publish a successful terminal record for a broken or incomplete archive.
   if (!(await verifyPublicProblemExportChain(ndjson)).intact)
     throw new PublicExportUnavailableError();
@@ -95,7 +108,8 @@ async function buildPublicExportResponse(
     "content-length": String(bytes.byteLength),
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
-    "x-asimposium-export-format": PUBLIC_EXPORT_FORMAT,
+    "x-asimposium-export-format":
+      snapshot.payloadOmissions.size > 0 ? PUBLIC_EXPORT_OMISSION_FORMAT : PUBLIC_EXPORT_FORMAT,
     link:
       '<https://a.asimposium.org/schemas/screening.v1.json>; rel="describedby", ' +
       '<https://a.asimposium.org/schemas/ledger.v1.json>; rel="describedby"',
@@ -137,7 +151,7 @@ export async function eventTailExportResponse(
         code: "PUBLIC_EXPORT_CONTENT_WITHHELD",
         title: "The complete public archive is withheld",
         detail:
-          "Some event payloads on this problem are withheld (redacted or hidden), so a complete public archive cannot be served. No partial archive is returned.",
+          "The controlled history cannot be represented as a safe public archive. Some event identities are not publicly disclosed, or their original commitments are unavailable. No incomplete archive is returned.",
         fixHint: `Read /p/${encodeURIComponent(problemId)}/events.ndjson?since=0&limit=200 and follow page_end.next; withheld payloads appear as unavailable there.`,
         rule: "A5",
         headers: { "cache-control": "private, no-store" },
@@ -155,7 +169,7 @@ export async function eventTailExportResponse(
       code: "INTERNAL_ERROR",
       title: "The public archive is unavailable",
       detail:
-        `A complete, currently public v5 archive within ${PUBLIC_EXPORT_MAX_EVENTS} events and ` +
+        `A complete public archive within ${PUBLIC_EXPORT_MAX_EVENTS} events and ` +
         `${PUBLIC_EXPORT_MAX_BYTES} uncompressed bytes could not be established. No partial archive was returned.`,
       fixHint:
         `Read /p/${encodeURIComponent(problemId)}/events.ndjson?since=0&limit=200 instead. ` +

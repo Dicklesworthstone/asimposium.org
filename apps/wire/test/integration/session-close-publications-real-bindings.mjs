@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
   ClaimFaceResponseSchema,
+  EventBatchResponseSchema,
   LeaseAcquireResponseSchema,
   ReviewResponseSchema,
   ScreeningPromotionDeniedResponseSchema,
@@ -458,7 +459,7 @@ const receipt = await runLocalWorkerJourney(async function sessionClosePublicati
   // publication quota and its later retained-work recovery controls.
   const typedSponsor = "usr_close_typed_author";
   const typedAuthor = await enroll("close-typed-author", typedSponsor);
-  const typedPush = async (session, kind, payload, title) =>
+  const typedPush = async (session, kind, payload, title, token = typedAuthor) =>
     WorkshopPushResponseSchema.parse(
       await call(
         `/v1/sessions/${session}/workshop`,
@@ -474,7 +475,7 @@ const receipt = await runLocalWorkerJourney(async function sessionClosePublicati
           ledger_intent: { kind: "create", target_kind: kind },
           publication: { object_kind: kind, payload },
         },
-        typedAuthor,
+        token,
         201,
       ),
     );
@@ -605,6 +606,944 @@ const receipt = await runLocalWorkerJourney(async function sessionClosePublicati
   assert.equal(await fixtures.screeningCalls(), typedScreens);
   assert.deepEqual(await publicState(), typedAfter.public);
   assert.deepEqual(await privateState(typedSession), typedAfter.private);
+
+  // A new claim, its selected hypothesis and its evidence publish as one
+  // checkpoint, even when the caller lists the evidence first. These local
+  // references pin private revisions, not provisional public claim numbers.
+  const causalAuthor = await enroll("close-causal-author", "usr_close_causal_author");
+  const causalSession = await open(causalAuthor);
+  const causalClaim = await push(
+    causalSession,
+    publication(
+      "Among every two consecutive integers, exactly one integer is even.",
+      "Two consecutive integers that are both odd or both even.",
+    ),
+    "Consecutive integer parity",
+    causalAuthor,
+  );
+  const causalHypothesis = await typedPush(
+    causalSession,
+    "hypothesis",
+    {
+      ...route,
+      route: "Split consecutive integers into their two parity cases.",
+      mechanism: "The successor of either parity belongs to the opposite parity.",
+    },
+    "Consecutive parity route",
+    causalAuthor,
+  );
+  const causalEvidence = await typedPush(
+    causalSession,
+    "evidence",
+    {
+      ...observation,
+      bears_on_id: `workshop:${causalClaim.workshop_id}@1`,
+      selected_hypothesis_id: `workshop:${causalHypothesis.workshop_id}@1`,
+      body_md: "For m = 2k the successor is odd; for m = 2k + 1 the successor is even.",
+    },
+    "Consecutive parity calculation",
+    causalAuthor,
+  );
+  const causalRequest = {
+    handback: "The parity route and its exact claim calculation are ready for review.",
+    promote: [causalEvidence.workshop_id, causalClaim.workshop_id, causalHypothesis.workshop_id],
+  };
+  const causalBefore = { public: await publicState(), private: await privateState(causalSession) };
+  const causalScreens = await fixtures.screeningCalls();
+  const missingCause = await attempt(
+    causalSession,
+    "close-causal-checkpoint",
+    { ...causalRequest, promote: [causalEvidence.workshop_id] },
+    causalAuthor,
+  );
+  assert.equal(missingCause.status, 422);
+  assert.equal(missingCause.body.code, "EVIDENCE_BODY_INVALID");
+  const unresolved = await call(
+    `/v1/sessions/${causalSession}/evidence`,
+    { workshop_id: causalEvidence.workshop_id, expected_workshop_version: 1 },
+    causalAuthor,
+    422,
+  );
+  assert.equal(unresolved.code, "EVIDENCE_BODY_INVALID");
+  assert.equal(await fixtures.screeningCalls(), causalScreens);
+  assert.deepEqual(await publicState(), causalBefore.public);
+  assert.deepEqual(await privateState(causalSession), causalBefore.private);
+  const causalDrafts = [causalEvidence, causalClaim, causalHypothesis];
+  const causalHistories = await Promise.all(causalDrafts.map(history));
+  const causal = await attempt(
+    causalSession,
+    "close-causal-checkpoint",
+    causalRequest,
+    causalAuthor,
+  );
+  assert.equal(causal.status, 201, causal.raw);
+  assert.equal(await fixtures.screeningCalls(), causalScreens + 3);
+  const causalEvents = await rows(
+    "SELECT e.*, c.payload_json FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.problem_id=? AND e.seq>? ORDER BY e.seq",
+    problem,
+    causalBefore.public.head.public_seq,
+  );
+  assert.deepEqual(
+    causalEvents.map((event) => event.type),
+    ["claim.created", "hypothesis.created", "evidence.created"],
+  );
+  const [causalClaimEvent, causalHypothesisEvent, causalEvidenceEvent] = causalEvents;
+  const causalPayload = JSON.parse(causalEvidenceEvent.payload_json);
+  assert.equal(causalPayload.bears_on_id, causalClaimEvent.object_id);
+  assert.notEqual(causalPayload.bears_on_id, "C-1", "the CAS resolver replaces its provisional ID");
+  assert.equal(causalPayload.bears_on_version, 1);
+  assert.equal(causalPayload.selected_hypothesis_id, causalHypothesisEvent.object_id);
+  assert.deepEqual(
+    causalPayload.caused_by,
+    [causalClaimEvent, causalHypothesisEvent].map((event) => ({
+      scope: "problem",
+      scope_id: problem,
+      event_id: event.id,
+      seq: event.seq,
+    })),
+  );
+  assert.deepEqual(causal.body.promoted, [causalClaimEvent.object_id]);
+  assert.deepEqual(
+    causal.body.publications.map((entry) => entry.workshop_id),
+    causalRequest.promote,
+    "receipts keep the caller's selection order after causal commit ordering",
+  );
+  const causalSelectedEvents = [causalEvidenceEvent, causalClaimEvent, causalHypothesisEvent];
+  for (const [index, event] of causalSelectedEvents.entries()) {
+    assert.equal(causal.body.publications[index].publication.seq, event.seq);
+    assert.ok(!event.payload_json.includes("workshop:"));
+    assert.ok(!event.payload_json.includes(privateCanary));
+    await retainBytes(causalDrafts[index], causalHistories[index], "archive", "archived", event.id);
+  }
+  assert.equal(
+    causal.body.publications[0].publication.result.evidence_id,
+    causalEvidenceEvent.object_id,
+  );
+  const causalAfter = { public: await publicState(), private: await privateState(causalSession) };
+  const causalReplay = await attempt(
+    causalSession,
+    "close-causal-checkpoint",
+    causalRequest,
+    causalAuthor,
+  );
+  assert.equal(causalReplay.status, 200);
+  assert.equal(causalReplay.raw, causal.raw);
+  assert.equal(await fixtures.screeningCalls(), causalScreens + 3);
+  assert.deepEqual(await publicState(), causalAfter.public);
+  assert.deepEqual(await privateState(causalSession), causalAfter.private);
+
+  // A replacement keeps its public claim identity. The dependent evidence
+  // targets base_version + 1, independently of the saved draft's version.
+  const causalRevisionSession = await open(causalAuthor);
+  const causalRevision = WorkshopPushResponseSchema.parse(
+    await call(
+      `/v1/sessions/${causalRevisionSession}/workshop`,
+      {
+        type: "claim-draft",
+        title: "Precise divisibility replacement",
+        body_md: privateBody,
+        ledger_intent: { kind: "revise", target_id: causalClaimEvent.object_id, base_version: 1 },
+        revision: {
+          claim_id: causalClaimEvent.object_id,
+          base_version: 1,
+          kind: "conjecture",
+          statement: "For every integer m, exactly one of m and m + 1 is divisible by 2.",
+          falsifier: "An integer m for which zero or two of m and m + 1 are divisible by 2.",
+        },
+      },
+      causalAuthor,
+      201,
+    ),
+  );
+  const replacementObservationDraft = {
+    ...observation,
+    bears_on_id: `workshop:${causalRevision.workshop_id}@1`,
+    bears_on_version: 2,
+    body_md:
+      "An integer has one of the residues zero and one modulo two; its successor has the other.",
+  };
+  const causalRevisionEvidence = await typedPush(
+    causalRevisionSession,
+    "evidence",
+    replacementObservationDraft,
+    "Exact replacement calculation",
+    causalAuthor,
+  );
+  const causalRevisionBefore = await publicState();
+  const causalRevisionRequest = {
+    handback: "The exact replacement and its dependent observation are ready for review.",
+    promote: [causalRevisionEvidence.workshop_id, causalRevision.workshop_id],
+  };
+  await call(
+    `/v1/sessions/${causalRevisionSession}/workshop`,
+    {
+      workshop_id: causalRevision.workshop_id,
+      base_version: 1,
+      title: "Reviewed divisibility replacement",
+    },
+    causalAuthor,
+    201,
+  );
+  const changedCausalSource = await privateState(causalRevisionSession);
+  const changedCausalScreens = await fixtures.screeningCalls();
+  const staleCause = await attempt(
+    causalRevisionSession,
+    "close-causal-replacement",
+    causalRevisionRequest,
+    causalAuthor,
+  );
+  assert.equal(staleCause.status, 409);
+  assert.equal(staleCause.body.code, "WORKSHOP_VERSION_CONFLICT");
+  assert.equal(await fixtures.screeningCalls(), changedCausalScreens);
+  assert.deepEqual(await publicState(), causalRevisionBefore);
+  assert.deepEqual(await privateState(causalRevisionSession), changedCausalSource);
+  await call(
+    `/v1/sessions/${causalRevisionSession}/workshop`,
+    {
+      workshop_id: causalRevisionEvidence.workshop_id,
+      base_version: 1,
+      publication: {
+        object_kind: "evidence",
+        payload: {
+          ...replacementObservationDraft,
+          bears_on_id: `workshop:${causalRevision.workshop_id}@2`,
+        },
+      },
+    },
+    causalAuthor,
+    201,
+  );
+  const causalRevisionHistories = await Promise.all(
+    [causalRevisionEvidence, causalRevision].map(history),
+  );
+  const causalRevised = await attempt(
+    causalRevisionSession,
+    "close-causal-replacement",
+    causalRevisionRequest,
+    causalAuthor,
+  );
+  assert.equal(causalRevised.status, 201, causalRevised.raw);
+  const causalRevisionEvents = await rows(
+    "SELECT e.*, c.payload_json FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.problem_id=? AND e.seq>? ORDER BY e.seq",
+    problem,
+    causalRevisionBefore.head.public_seq,
+  );
+  assert.deepEqual(
+    causalRevisionEvents.map((event) => event.type),
+    ["claim.revised", "evidence.created"],
+  );
+  const [causalReplacementEvent, causalReplacementEvidenceEvent] = causalRevisionEvents;
+  const replacementObservation = JSON.parse(causalReplacementEvidenceEvent.payload_json);
+  assert.equal(causalReplacementEvent.object_id, causalClaimEvent.object_id);
+  assert.equal(causalReplacementEvent.object_version, 2);
+  assert.equal(replacementObservation.bears_on_id, causalClaimEvent.object_id);
+  assert.equal(replacementObservation.bears_on_version, 2);
+  assert.deepEqual(replacementObservation.caused_by, [
+    {
+      scope: "problem",
+      scope_id: problem,
+      event_id: causalReplacementEvent.id,
+      seq: causalReplacementEvent.seq,
+    },
+  ]);
+  assert.deepEqual(causalRevised.body.promoted, [causalClaimEvent.object_id]);
+  assert.deepEqual(
+    causalRevised.body.publications.map((entry) => entry.workshop_id),
+    causalRevisionRequest.promote,
+  );
+  assert.deepEqual(
+    causalRevised.body.publications.map((entry) => entry.workshop_version),
+    [2, 2],
+  );
+  assert.equal(
+    causalRevised.body.publications[0].publication.seq,
+    causalReplacementEvidenceEvent.seq,
+  );
+  assert.equal(causalRevised.body.publications[1].publication.seq, causalReplacementEvent.seq);
+  await retainBytes(
+    causalRevisionEvidence,
+    causalRevisionHistories[0],
+    "archive",
+    "archived",
+    causalReplacementEvidenceEvent.id,
+  );
+  await retainBytes(
+    causalRevision,
+    causalRevisionHistories[1],
+    "archive",
+    "archived",
+    causalReplacementEvent.id,
+  );
+
+  // A sponsor can finish a stalled Fellow's linked work without rewriting its
+  // scientific bytes: publish the exact parents, then publish the observation.
+  // Historical receipts also support a resumed Fellow's saved publication and
+  // a close whose parents are not in the selected checkpoint.
+  const recoverySponsor = "usr_linked_recovery_author";
+  const recoveryAuthor = await enroll("linked-recovery-author", recoverySponsor);
+  const recoverySourceSession = await open(recoveryAuthor);
+  const recoveryFellow = (await closeState(recoverySourceSession)).fellow_id;
+  const recoveryClaim = await push(
+    recoverySourceSession,
+    publication(
+      "For every integer m, the integers m and m + 2 have the same parity.",
+      "An integer m for which m and m + 2 have different parity.",
+    ),
+    "Two-step parity identity",
+    recoveryAuthor,
+  );
+  const recoveryHypothesis = await typedPush(
+    recoverySourceSession,
+    "hypothesis",
+    {
+      ...route,
+      route: "Apply the successor parity change twice.",
+      mechanism: "Two successive parity changes restore the initial residue modulo two.",
+    },
+    "Two-step parity route",
+    recoveryAuthor,
+  );
+  const recoveryPayload = {
+    ...observation,
+    bears_on_id: `workshop:${recoveryClaim.workshop_id}@1`,
+    selected_hypothesis_id: `workshop:${recoveryHypothesis.workshop_id}@1`,
+    body_md: "Adding two leaves the integer residue modulo two unchanged.",
+  };
+  const recoveryEvidence = [];
+  for (const [index, title] of [
+    "Sponsor calculation",
+    "Resumed calculation",
+    "Close calculation",
+  ].entries()) {
+    recoveryEvidence.push(
+      await typedPush(
+        recoverySourceSession,
+        "evidence",
+        {
+          ...recoveryPayload,
+          body_md: `${recoveryPayload.body_md} Check ${index + 1}: reduce m and m + 2 modulo two.`,
+        },
+        title,
+        recoveryAuthor,
+      ),
+    );
+  }
+  const recoveryHistories = await Promise.all(recoveryEvidence.map(history));
+  await call(
+    `/v1/sessions/${recoverySourceSession}/close`,
+    { handback: "The complete saved calculation is ready for sponsor publication." },
+    recoveryAuthor,
+    201,
+  );
+  assert.ok((await closeState(recoverySourceSession)).closed_at);
+  const recover = (draft, action = "promote", version = 1, expected = 201, key) =>
+    sponsorCall(
+      recoverySponsor,
+      "POST",
+      "/v1/sponsors/workshop/action",
+      "workshop.action",
+      {
+        problem_id: problem,
+        fellow_id: recoveryFellow,
+        workshop_id: draft.workshop_id,
+        expected_workshop_version: version,
+        action,
+      },
+      expected,
+      "/v1/sponsors/workshop/action",
+      key,
+    );
+  const recoveryBefore = {
+    public: await publicState(),
+    private: await privateState(recoverySourceSession),
+    screens: await fixtures.screeningCalls(),
+  };
+  const unpublishedParents = await recover(
+    recoveryEvidence[0],
+    "promote",
+    1,
+    422,
+    "linked-sponsor-evidence",
+  );
+  assert.equal(unpublishedParents.code, "EVIDENCE_BODY_INVALID");
+  assert.equal(await fixtures.screeningCalls(), recoveryBefore.screens);
+  assert.deepEqual(await publicState(), recoveryBefore.public);
+  assert.deepEqual(await privateState(recoverySourceSession), recoveryBefore.private);
+  const recoveredClaim = await recover(recoveryClaim);
+  const recoveredHypothesis = await recover(recoveryHypothesis);
+  const recoveredClaimId = recoveredClaim.promotion.claim_id;
+  const recoveredHypothesisId = recoveredHypothesis.promotion.result.hypothesis_id;
+  const publishedParentHistory = await history(recoveryClaim);
+  await recover(recoveryClaim, "keep", 2, 201);
+  assert.deepEqual((await history(recoveryClaim)).slice(0, 2), publishedParentHistory);
+  assert.equal((await head(recoveryClaim)).current_version, 3);
+  assert.equal((await head(recoveryClaim)).state, "open");
+  const sponsoredEvidence = await recover(
+    recoveryEvidence[0],
+    "promote",
+    1,
+    201,
+    "linked-sponsor-evidence",
+  );
+  assert.equal(sponsoredEvidence.promotion.object_kind, "evidence");
+  const recoveryEvent = (evidenceId) =>
+    one(
+      "SELECT e.*, c.payload_json FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.problem_id=? AND e.object_id=? AND e.type='evidence.created'",
+      problem,
+      evidenceId,
+    );
+  const assertRecoveredPayload = (event) => {
+    const payload = JSON.parse(event.payload_json);
+    assert.equal(payload.bears_on_id, recoveredClaimId);
+    assert.equal(payload.bears_on_version, 1);
+    assert.equal(payload.selected_hypothesis_id, recoveredHypothesisId);
+    assert.ok(!event.payload_json.includes("workshop:"));
+    assert.ok(!event.payload_json.includes(privateCanary));
+    assert.equal(event.actor_fellow_id, recoveryFellow);
+    assert.equal(event.actor_sponsor_id, recoverySponsor);
+    return payload;
+  };
+  const sponsoredEvidenceEvent = await recoveryEvent(
+    sponsoredEvidence.promotion.result.evidence_id,
+  );
+  const sponsoredEvidencePayload = assertRecoveredPayload(sponsoredEvidenceEvent);
+  assert.equal(sponsoredEvidenceEvent.actor_session_id, recoverySourceSession);
+  assert.equal(sponsoredEvidenceEvent.writer_credential_id, null);
+  assert.deepEqual(sponsoredEvidencePayload.sponsor_promotion, {
+    acting_sponsor_id: recoverySponsor,
+    workshop_version: 1,
+  });
+  const sponsoredEvidenceHistory = await history(recoveryEvidence[0]);
+  assert.deepEqual(sponsoredEvidenceHistory.slice(0, -1), recoveryHistories[0]);
+  assert.equal(
+    sponsoredEvidenceHistory.at(-1).publication_json,
+    recoveryHistories[0][0].publication_json,
+  );
+  assert.equal(sponsoredEvidenceHistory.at(-1).publication_event_id, sponsoredEvidenceEvent.id);
+  assert.equal(sponsoredEvidenceHistory.at(-1).acting_sponsor_id, recoverySponsor);
+  const recoveryAfter = {
+    public: await publicState(),
+    private: await privateState(recoverySourceSession),
+  };
+  assert.deepEqual(
+    await recover(recoveryEvidence[0], "promote", 1, 200, "linked-sponsor-evidence"),
+    sponsoredEvidence,
+  );
+  assert.deepEqual(await publicState(), recoveryAfter.public);
+  assert.deepEqual(await privateState(recoverySourceSession), recoveryAfter.private);
+
+  const recoveryResumeSession = await open(recoveryAuthor);
+  const rawReferenceScreens = await fixtures.screeningCalls();
+  const rawReferences = await call(
+    `/v1/sessions/${recoveryResumeSession}/evidence`,
+    recoveryPayload,
+    recoveryAuthor,
+    422,
+  );
+  assert.equal(
+    rawReferences.code,
+    "EVIDENCE_BODY_INVALID",
+    "inline bodies still require public IDs",
+  );
+  assert.equal(await fixtures.screeningCalls(), rawReferenceScreens);
+  const resumedEvidence = await call(
+    `/v1/sessions/${recoveryResumeSession}/evidence`,
+    { workshop_id: recoveryEvidence[1].workshop_id, expected_workshop_version: 1 },
+    recoveryAuthor,
+    201,
+    "linked-fellow-evidence",
+  );
+  const resumedEvidenceEvent = await recoveryEvent(resumedEvidence.evidence_id);
+  assertRecoveredPayload(resumedEvidenceEvent);
+  assert.equal(resumedEvidenceEvent.actor_session_id, recoveryResumeSession);
+  assert.equal(JSON.parse(resumedEvidenceEvent.payload_json).sponsor_promotion, undefined);
+  const recoverySessions = {
+    originSession: recoverySourceSession,
+    actingSession: recoveryResumeSession,
+  };
+  await retainBytes(
+    recoveryEvidence[1],
+    recoveryHistories[1],
+    "archive",
+    "archived",
+    resumedEvidenceEvent.id,
+    recoverySessions,
+  );
+  const recoveredCloseBody = {
+    handback: "The final observation uses the exact parents already published by the sponsor.",
+    promote: [recoveryEvidence[2].workshop_id],
+  };
+  const recoveredClose = await attempt(
+    recoveryResumeSession,
+    "linked-existing-parents-close",
+    recoveredCloseBody,
+    recoveryAuthor,
+  );
+  assert.equal(recoveredClose.status, 201, recoveredClose.raw);
+  assert.deepEqual(recoveredClose.body.promoted, []);
+  assert.equal(recoveredClose.body.publications.length, 1);
+  const closedEvidenceEvent = await recoveryEvent(
+    recoveredClose.body.publications[0].publication.result.evidence_id,
+  );
+  const closedEvidencePayload = assertRecoveredPayload(closedEvidenceEvent);
+  assert.deepEqual(
+    closedEvidencePayload.caused_by ?? [],
+    [],
+    "historical parents are not invented pending commands",
+  );
+  assert.equal(closedEvidenceEvent.actor_session_id, recoveryResumeSession);
+  await retainBytes(
+    recoveryEvidence[2],
+    recoveryHistories[2],
+    "archive",
+    "archived",
+    closedEvidenceEvent.id,
+    recoverySessions,
+  );
+  const closeRecoveryAfter = {
+    public: await publicState(),
+    private: await privateState(recoveryResumeSession),
+  };
+  const recoveredCloseReplay = await attempt(
+    recoveryResumeSession,
+    "linked-existing-parents-close",
+    recoveredCloseBody,
+    recoveryAuthor,
+  );
+  assert.equal(recoveredCloseReplay.status, 200);
+  assert.equal(recoveredCloseReplay.raw, recoveredClose.raw);
+  assert.deepEqual(await publicState(), closeRecoveryAfter.public);
+  assert.deepEqual(await privateState(recoveryResumeSession), closeRecoveryAfter.private);
+
+  // Dependent claims and evidence may be selected consumer-first. Publication
+  // must use the exact preceding event envelope, after real IDs, pins and
+  // causal annotations have been assigned by the transaction attempt.
+  const dagAuthor = await enroll("close-claim-dag-author", "usr_close_claim_dag_author");
+  const dagSession = await open(dagAuthor);
+  const dagLemma = await push(
+    dagSession,
+    publication("For every integer k, 2k is an even integer.", "An integer k for which 2k is odd."),
+    "Even multiple lemma",
+    dagAuthor,
+  );
+  const dagTheoremPayload = publication(
+    "For every integer k, 4k is an even integer.",
+    "An integer k for which 4k is odd.",
+    [`workshop:${dagLemma.workshop_id}@1`],
+  );
+  const dagTheorem = await push(
+    dagSession,
+    dagTheoremPayload,
+    "Even multiple consequence",
+    dagAuthor,
+  );
+  const dagEvidencePayload = {
+    ...observation,
+    bears_on_id: `workshop:${dagTheorem.workshop_id}@1`,
+    body_md: "Substitute the integer 2k into the even-multiple lemma to obtain the consequence.",
+  };
+  const dagEvidence = await typedPush(
+    dagSession,
+    "evidence",
+    dagEvidencePayload,
+    "Exact lemma application",
+    dagAuthor,
+  );
+  const dagRequest = {
+    handback: "Review the premise, its consequence and the exact application together.",
+    promote: [dagEvidence.workshop_id, dagTheorem.workshop_id, dagLemma.workshop_id],
+  };
+  await call(
+    `/v1/sessions/${dagSession}/workshop`,
+    {
+      workshop_id: dagLemma.workshop_id,
+      base_version: 1,
+      title: "Reviewed even multiple lemma",
+    },
+    dagAuthor,
+    201,
+  );
+  const staleDagBefore = {
+    public: await publicState(),
+    private: await privateState(dagSession),
+    screens: await fixtures.screeningCalls(),
+  };
+  const staleDag = await attempt(dagSession, "close-claim-dag", dagRequest, dagAuthor);
+  assert.equal(staleDag.status, 409);
+  assert.equal(staleDag.body.code, "WORKSHOP_VERSION_CONFLICT");
+  assert.equal(await fixtures.screeningCalls(), staleDagBefore.screens);
+  assert.deepEqual(await publicState(), staleDagBefore.public);
+  assert.deepEqual(await privateState(dagSession), staleDagBefore.private);
+  await call(
+    `/v1/sessions/${dagSession}/workshop`,
+    {
+      workshop_id: dagTheorem.workshop_id,
+      base_version: 1,
+      publication: { ...dagTheoremPayload, depends_on: [`workshop:${dagLemma.workshop_id}@2`] },
+    },
+    dagAuthor,
+    201,
+  );
+  await call(
+    `/v1/sessions/${dagSession}/workshop`,
+    {
+      workshop_id: dagEvidence.workshop_id,
+      base_version: 1,
+      publication: {
+        object_kind: "evidence",
+        payload: { ...dagEvidencePayload, bears_on_id: `workshop:${dagTheorem.workshop_id}@2` },
+      },
+    },
+    dagAuthor,
+    201,
+  );
+  const dagDrafts = [dagEvidence, dagTheorem, dagLemma];
+  const dagHistories = await Promise.all(dagDrafts.map(history));
+  const dagBefore = await publicState();
+  const dag = await attempt(dagSession, "close-claim-dag", dagRequest, dagAuthor);
+  assert.equal(dag.status, 201, dag.raw);
+  const dagEvents = await rows(
+    "SELECT e.*,c.payload_json FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.problem_id=? AND e.seq>? ORDER BY e.seq",
+    problem,
+    dagBefore.head.public_seq,
+  );
+  assert.deepEqual(
+    dagEvents.map((event) => event.type),
+    ["claim.created", "claim.created", "evidence.created"],
+  );
+  const [dagLemmaEvent, dagTheoremEvent, dagEvidenceEvent] = dagEvents;
+  const exactDependencyPin = (event) => {
+    const payload = JSON.parse(event.payload_json);
+    return {
+      claim_id: event.object_id,
+      version: event.object_version,
+      content_digest: `sha256:${createHash("sha256")
+        .update(
+          JSON.stringify({
+            falsifier: payload.falsifier ?? null,
+            kind: payload.kind,
+            statement: payload.statement,
+          }),
+        )
+        .digest("hex")}`,
+      event_id: event.id,
+      payload_digest: createHash("sha256").update(event.payload_json).digest("hex"),
+    };
+  };
+  const exactCause = (event) => ({
+    scope: "problem",
+    scope_id: problem,
+    event_id: event.id,
+    seq: event.seq,
+  });
+  assert.deepEqual(JSON.parse(dagTheoremEvent.payload_json).dependency_pins, [
+    exactDependencyPin(dagLemmaEvent),
+  ]);
+  assert.deepEqual(JSON.parse(dagTheoremEvent.payload_json).caused_by, [exactCause(dagLemmaEvent)]);
+  assert.equal(JSON.parse(dagEvidenceEvent.payload_json).bears_on_id, dagTheoremEvent.object_id);
+  assert.deepEqual(JSON.parse(dagEvidenceEvent.payload_json).caused_by, [
+    exactCause(dagTheoremEvent),
+  ]);
+  assert.deepEqual(dag.body.promoted, [dagTheoremEvent.object_id, dagLemmaEvent.object_id]);
+  assert.deepEqual(
+    dag.body.publications.map((entry) => entry.workshop_id),
+    dagRequest.promote,
+  );
+  assert.deepEqual(
+    dag.body.publications.map((entry) => entry.workshop_version),
+    [2, 2, 2],
+  );
+  for (const [index, event] of [dagEvidenceEvent, dagTheoremEvent, dagLemmaEvent].entries()) {
+    assert.equal(dag.body.publications[index].publication.seq, event.seq);
+    assert.ok(!event.payload_json.includes("workshop:"));
+    assert.ok(!event.payload_json.includes(privateCanary));
+    await retainBytes(dagDrafts[index], dagHistories[index], "archive", "archived", event.id);
+  }
+  const dagAfter = {
+    public: await publicState(),
+    private: await privateState(dagSession),
+    screens: await fixtures.screeningCalls(),
+  };
+  const dagReplay = await attempt(dagSession, "close-claim-dag", dagRequest, dagAuthor);
+  assert.equal(dagReplay.status, 200);
+  assert.equal(dagReplay.raw, dag.raw);
+  assert.deepEqual(await publicState(), dagAfter.public);
+  assert.deepEqual(await privateState(dagSession), dagAfter.private);
+  assert.equal(await fixtures.screeningCalls(), dagAfter.screens);
+
+  // Replacing a premise and its dependent in one close reanchors the child to
+  // the parent's new publication, never to the previously published version.
+  const saveDagRevision = async (session, claimId, baseVersion, statement, dependsOn, title) =>
+    WorkshopPushResponseSchema.parse(
+      await call(
+        `/v1/sessions/${session}/workshop`,
+        {
+          type: "claim-draft",
+          title,
+          body_md: privateBody,
+          ledger_intent: { kind: "revise", target_id: claimId, base_version: baseVersion },
+          revision: {
+            claim_id: claimId,
+            base_version: baseVersion,
+            kind: "conjecture",
+            statement,
+            falsifier: "An integer k for which the stated multiple is not divisible by two.",
+            depends_on: dependsOn,
+          },
+        },
+        dagAuthor,
+        201,
+      ),
+    );
+  const dagRevisionSession = await open(dagAuthor);
+  const dagLemmaRevision = await saveDagRevision(
+    dagRevisionSession,
+    dagLemmaEvent.object_id,
+    1,
+    "For every integer k, 2k is divisible by two.",
+    [],
+    "Exact even-multiple premise",
+  );
+  const dagTheoremRevision = await saveDagRevision(
+    dagRevisionSession,
+    dagTheoremEvent.object_id,
+    1,
+    "For every integer k, 4k is divisible by two.",
+    [`workshop:${dagLemmaRevision.workshop_id}@1`],
+    "Reanchored even-multiple consequence",
+  );
+  const originalDagVersions = () =>
+    rows(
+      "SELECT * FROM claim_versions WHERE problem_id=? AND claim_id IN (?,?) AND version=1 ORDER BY claim_id",
+      problem,
+      dagLemmaEvent.object_id,
+      dagTheoremEvent.object_id,
+    );
+  const dagOriginalVersions = await originalDagVersions();
+  const dagRevisionHistories = await Promise.all(
+    [dagTheoremRevision, dagLemmaRevision].map(history),
+  );
+  const dagRevisionBefore = await publicState();
+  const dagRevisionRequest = {
+    handback: "The consequence is reanchored to the exact replacement premise.",
+    promote: [dagTheoremRevision.workshop_id, dagLemmaRevision.workshop_id],
+  };
+  const dagRevised = await attempt(
+    dagRevisionSession,
+    "close-claim-dag-revision",
+    dagRevisionRequest,
+    dagAuthor,
+  );
+  assert.equal(dagRevised.status, 201, dagRevised.raw);
+  const dagRevisionEvents = await rows(
+    "SELECT e.*,c.payload_json FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.problem_id=? AND e.seq>? ORDER BY e.seq",
+    problem,
+    dagRevisionBefore.head.public_seq,
+  );
+  assert.deepEqual(
+    dagRevisionEvents.map((event) => event.type),
+    ["claim.revised", "claim.revised"],
+  );
+  assert.deepEqual(
+    dagRevisionEvents.map((event) => event.object_version),
+    [2, 2],
+  );
+  assert.deepEqual(
+    dagRevisionEvents.map((event) => event.object_id),
+    [dagLemmaEvent.object_id, dagTheoremEvent.object_id],
+  );
+  assert.deepEqual(JSON.parse(dagRevisionEvents[1].payload_json).dependency_pins, [
+    exactDependencyPin(dagRevisionEvents[0]),
+  ]);
+  assert.deepEqual(JSON.parse(dagRevisionEvents[1].payload_json).caused_by, [
+    exactCause(dagRevisionEvents[0]),
+  ]);
+  assert.deepEqual(dagRevised.body.promoted, [dagTheoremEvent.object_id, dagLemmaEvent.object_id]);
+  assert.deepEqual(await originalDagVersions(), dagOriginalVersions);
+  for (const [index, draft] of [dagTheoremRevision, dagLemmaRevision].entries()) {
+    await retainBytes(
+      draft,
+      dagRevisionHistories[index],
+      "archive",
+      "archived",
+      dagRevisionEvents[1 - index].id,
+    );
+  }
+  const dagRevisionAfter = {
+    public: await publicState(),
+    private: await privateState(dagRevisionSession),
+    screens: await fixtures.screeningCalls(),
+  };
+  const dagRevisionReplay = await attempt(
+    dagRevisionSession,
+    "close-claim-dag-revision",
+    dagRevisionRequest,
+    dagAuthor,
+  );
+  assert.equal(dagRevisionReplay.status, 200);
+  assert.equal(dagRevisionReplay.raw, dagRevised.raw);
+  assert.deepEqual(await publicState(), dagRevisionAfter.public);
+  assert.deepEqual(await privateState(dagRevisionSession), dagRevisionAfter.private);
+  assert.equal(await fixtures.screeningCalls(), dagRevisionAfter.screens);
+
+  // Pure pending order is insufficient for this cycle: the new sibling's
+  // verified public ancestry already reaches the identity being revised.
+  const dagCycleSession = await open(dagAuthor);
+  const dagCycleChild = await push(
+    dagCycleSession,
+    publication(
+      "For every integer k, 6k is divisible by two.",
+      "An integer k for which 6k is not divisible by two.",
+      [dagLemmaEvent.object_id],
+    ),
+    "Premise already depends on the original claim",
+    dagAuthor,
+  );
+  const dagCycleRevision = await saveDagRevision(
+    dagCycleSession,
+    dagLemmaEvent.object_id,
+    2,
+    "For every integer k, the multiple 2k has residue zero modulo two.",
+    [`workshop:${dagCycleChild.workshop_id}@1`],
+    "Cyclic replacement must stay private",
+  );
+  const dagCycleBefore = {
+    public: await publicState(),
+    private: await privateState(dagCycleSession),
+    screens: await fixtures.screeningCalls(),
+  };
+  const dagCycle = await attempt(
+    dagCycleSession,
+    "close-mixed-claim-cycle",
+    {
+      handback: "A mixed public and private dependency cycle must not publish.",
+      promote: [dagCycleRevision.workshop_id, dagCycleChild.workshop_id],
+    },
+    dagAuthor,
+  );
+  assert.equal(dagCycle.status, 422, dagCycle.raw);
+  assert.equal(dagCycle.body.code, "CYCLE_IN_DEPENDENCIES");
+  assert.equal(await fixtures.screeningCalls(), dagCycleBefore.screens);
+  assert.deepEqual(await publicState(), dagCycleBefore.public);
+  assert.deepEqual(await privateState(dagCycleSession), dagCycleBefore.private);
+  assert.equal((await closeState(dagCycleSession)).closed_at, null);
+  await call(
+    `/v1/sessions/${dagCycleSession}/close`,
+    {
+      handback: "Retain the refused cyclic calculation for correction.",
+    },
+    dagAuthor,
+    201,
+  );
+
+  // The raw batch adapter has its own temp-ID planner. Its consumer-first
+  // chain includes a revised parent and keeps temporary spelling in prose.
+  const rawDagSession = await open(dagAuthor);
+  const rawDagMembers = [
+    {
+      tempId: "tmp:raw-observation",
+      action: "evidence",
+      data: {
+        ...observation,
+        bears_on_id: "tmp:raw-consequence",
+        body_md:
+          "Apply the revised premise at integer 4k; label tmp:raw-premise remains an authored note.",
+      },
+    },
+    {
+      tempId: "tmp:raw-consequence",
+      action: "claim",
+      data: publication(
+        "For every integer k, 8k is divisible by two.",
+        "An integer k for which 8k is not divisible by two.",
+        ["tmp:raw-premise"],
+      ),
+    },
+    {
+      tempId: "tmp:raw-premise",
+      action: "revise",
+      data: {
+        claim_id: dagLemmaEvent.object_id,
+        base_version: 2,
+        kind: "conjecture",
+        statement: "For every integer k, the remainder of 2k upon division by two is zero.",
+        falsifier: "An integer k for which dividing 2k by two leaves a nonzero remainder.",
+        depends_on: [],
+      },
+    },
+  ];
+  const rawDagPath = `/v1/p/${problem}/events:batch`;
+  const rawDagBefore = {
+    public: await publicState(),
+    private: await privateState(rawDagSession),
+    screens: await fixtures.screeningCalls(),
+  };
+  const wrongRawKind = await call(
+    rawDagPath,
+    {
+      members: rawDagMembers.map((member) =>
+        member.tempId === "tmp:raw-consequence"
+          ? { ...member, data: { ...member.data, depends_on: ["tmp:raw-observation"] } }
+          : member,
+      ),
+    },
+    dagAuthor,
+    422,
+    "raw-dag-wrong-kind",
+  );
+  assert.equal(wrongRawKind.code, "BATCH_DANGLING_CAUSAL_REF");
+  assert.equal(await fixtures.screeningCalls(), rawDagBefore.screens);
+  assert.deepEqual(await publicState(), rawDagBefore.public);
+  assert.deepEqual(await privateState(rawDagSession), rawDagBefore.private);
+  const rawDag = EventBatchResponseSchema.parse(
+    await call(rawDagPath, { members: rawDagMembers }, dagAuthor, 201, "raw-dag-chain"),
+  );
+  const rawDagEvents = await rows(
+    "SELECT e.*,c.payload_json FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.problem_id=? AND e.seq>? ORDER BY e.seq",
+    problem,
+    rawDagBefore.public.head.public_seq,
+  );
+  assert.deepEqual(
+    rawDagEvents.map((event) => event.type),
+    ["claim.revised", "claim.created", "evidence.created"],
+  );
+  assert.deepEqual(
+    rawDag.results.map((member) => member.tempId),
+    ["tmp:raw-premise", "tmp:raw-consequence", "tmp:raw-observation"],
+  );
+  assert.equal(rawDagEvents[0].object_id, dagLemmaEvent.object_id);
+  assert.equal(rawDagEvents[0].object_version, 3);
+  assert.deepEqual(JSON.parse(rawDagEvents[1].payload_json).dependency_pins, [
+    exactDependencyPin(rawDagEvents[0]),
+  ]);
+  assert.deepEqual(JSON.parse(rawDagEvents[1].payload_json).caused_by, [
+    exactCause(rawDagEvents[0]),
+  ]);
+  const rawObservation = JSON.parse(rawDagEvents[2].payload_json);
+  assert.equal(rawObservation.bears_on_id, rawDagEvents[1].object_id);
+  assert.equal(rawObservation.body_md, rawDagMembers[0].data.body_md);
+  assert.deepEqual(rawObservation.caused_by, [exactCause(rawDagEvents[1])]);
+  assert.ok(rawDagEvents.every((event) => event.actor_session_id === rawDagSession));
+  await call(
+    `/v1/sessions/${rawDagSession}/close`,
+    {
+      handback: "The raw dependency checkpoint is complete.",
+    },
+    dagAuthor,
+    201,
+  );
+  const rawDagAfter = {
+    public: await publicState(),
+    private: await privateState(rawDagSession),
+    screens: await fixtures.screeningCalls(),
+  };
+  assert.deepEqual(
+    await call(rawDagPath, { members: rawDagMembers }, dagAuthor, 200, "raw-dag-chain"),
+    rawDag,
+  );
+  assert.deepEqual(await publicState(), rawDagAfter.public);
+  assert.deepEqual(await privateState(rawDagSession), rawDagAfter.private);
+  assert.equal(await fixtures.screeningCalls(), rawDagAfter.screens);
 
   const typedFailedSession = await open(typedAuthor);
   const typedFirst = await typedPush(typedFailedSession, "hypothesis", route, "Retained route");
@@ -2213,6 +3152,10 @@ const receipt = await runLocalWorkerJourney(async function sessionClosePublicati
   return {
     single_and_multiple_claims: true,
     mixed_typed_publications_and_exact_receipts: true,
+    causal_saved_claim_hypothesis_and_evidence_checkpoint: true,
+    causal_replacement_evidence_exact_version_and_receipt_order: true,
+    unselected_workshop_reference_before_reservation: true,
+    changed_causal_source_requires_exact_reviewed_revision: true,
     mixed_typed_policy_source_and_authority_rollback: true,
     saved_reviews_observer_recovery_and_sponsor_publication: true,
     saved_reviews_exact_version_replay_and_private_body_isolation: true,

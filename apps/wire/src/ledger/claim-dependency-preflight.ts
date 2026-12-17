@@ -11,6 +11,14 @@ import {
 export class ClaimDependencyAdmissionError extends Error {}
 export class ClaimDependencyCycleError extends ClaimDependencyAdmissionError {}
 
+export interface ClaimDependencyAncestryNode {
+  readonly eventId: string;
+  readonly claimId: string;
+  readonly version: number;
+  readonly payloadDigest: string;
+  readonly sourceBytes: number;
+}
+
 interface AdmissionRow extends DependencyClosureRow {
   newer_version: number;
   withdrawn: number;
@@ -41,18 +49,19 @@ SELECT n.*,
   ) AS withdrawn
 FROM closure n ORDER BY n.ordinal`;
 
-/** Refuse before paid screening when a direct premise's published ancestry is
- * already closed, unavailable or incomplete. Return no extra pins: publication
- * still records its direct premises, not a flattened graph that changes their
- * scientific meaning. Historical reviewers never call this admission helper.
+/** Verify current premise ancestry before paid screening and return one
+ * summary per immutable event, including each direct root. The summary lets
+ * pending publications share the verified forest's node and byte budgets;
+ * public payloads still record only their direct premises. Historical
+ * reviewers never call this admission helper.
  */
-export async function requireLiveClaimDependencyClosure(
+export async function readLiveClaimDependencyClosure(
   db: D1Database,
   problemId: string,
   pins: readonly ClaimDependencyPin[],
   revisedClaimId?: string,
-): Promise<void> {
-  if (pins.length === 0) return;
+): Promise<readonly ClaimDependencyAncestryNode[]> {
+  if (pins.length === 0) return [];
   if (pins.length > 16 || new Set(pins.map((pin) => pin.claim_id)).size !== pins.length)
     throw new ClaimDependencyAdmissionError(
       "A publication may name at most 16 distinct direct premises.",
@@ -86,7 +95,7 @@ export async function requireLiveClaimDependencyClosure(
   // The incoming publication occupies one of migration 0098's 64 nodes. The
   // shared reader bounds each root; this merged budget also bounds the forest
   // of distinct roots rather than allowing 16 separately-small graphs through.
-  const seen = new Map<string, string>();
+  const seen = new Map<string, ClaimDependencyAncestryNode>();
   let sourceBytes = 0;
   for (const [index, pin] of pins.entries()) {
     const rows = results[index]?.results as AdmissionRow[] | undefined;
@@ -122,18 +131,41 @@ export async function requireLiveClaimDependencyClosure(
         throw new ClaimDependencyAdmissionError("A dependency's source content is unavailable.");
       const prior = seen.get(source.event_id);
       if (prior !== undefined) {
-        if (prior !== source.payload_sha256)
+        if (
+          prior.payloadDigest !== source.payload_sha256 ||
+          prior.claimId !== source.claim_id ||
+          prior.version !== source.version
+        )
           throw new ClaimDependencyAdmissionError(
             "Dependency publications disagree across the snapshot.",
           );
         continue;
       }
-      seen.set(source.event_id, source.payload_sha256);
-      sourceBytes += new TextEncoder().encode(source.payload_json).length;
+      const bytes = new TextEncoder().encode(source.payload_json).byteLength;
+      seen.set(source.event_id, {
+        eventId: source.event_id,
+        claimId: source.claim_id,
+        version: source.version,
+        payloadDigest: source.payload_sha256,
+        sourceBytes: bytes,
+      });
+      sourceBytes += bytes;
       if (seen.size >= DEPENDENCY_CLOSURE_LIMIT || sourceBytes > DEPENDENCY_TOTAL_BYTES)
         throw new ClaimDependencyAdmissionError(
           "The combined dependency ancestry exceeds the bounded publication budget.",
         );
     }
   }
+  return [...seen.values()];
+}
+
+/** Existing admission callers need only refusal or success, without changing
+ * their direct publication pins or retaining the ancestry summary. */
+export async function requireLiveClaimDependencyClosure(
+  db: D1Database,
+  problemId: string,
+  pins: readonly ClaimDependencyPin[],
+  revisedClaimId?: string,
+): Promise<void> {
+  await readLiveClaimDependencyClosure(db, problemId, pins, revisedClaimId);
 }

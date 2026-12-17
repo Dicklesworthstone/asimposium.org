@@ -1839,16 +1839,27 @@ describe("area review needs on migrated SQLite (not D1 integration proof)", () =
     try {
       seedScopeProblem(raw, "P-NEEDS");
       for (let i = 1; i <= 11; i++) seedScopeClaim(raw, "P-NEEDS", `C-${i}`, i + 1);
-      let pages = 0;
+      const pageBinds: unknown[][] = [];
       const countedDb = {
         ...db,
         prepare(sql: string) {
-          if (sql === REVIEW_QUEUE_DISCOVERY_SQL) pages += 1;
-          return db.prepare(sql);
+          const stmt = db.prepare(sql);
+          if (sql !== REVIEW_QUEUE_DISCOVERY_SQL) return stmt;
+          return {
+            ...stmt,
+            bind(...values: unknown[]) {
+              pageBinds.push(values);
+              return stmt.bind(...values);
+            },
+          };
         },
       } as Env["DB"];
       const index = await loadAreasIndex(countedDb);
-      expect(pages).toBe(1);
+      // Commit 8463881d revalidates every bounded admission window once after
+      // scientific evaluation: initial read + identical-cut recheck = 2 calls,
+      // never advancing to a second page across the 11 seeded claims.
+      expect(pageBinds).toHaveLength(2);
+      expect(pageBinds[1]).toEqual(pageBinds[0]);
       expect(index.areas.find((area) => area.slug === "algebra")?.active_needs).toEqual([
         "review-ready",
       ]);

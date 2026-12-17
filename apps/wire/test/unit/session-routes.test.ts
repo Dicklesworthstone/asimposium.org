@@ -4577,11 +4577,16 @@ describe("session protocol routes", () => {
     const f = await fixture();
     const sessionId = `S-${"0".repeat(26)}`;
     const openedAt = "2026-08-18T00:00:00.000Z";
+    // A legacy session may still be active after a heartbeat. Keep its
+    // historical opening and absent provenance while isolating that contract
+    // from the separately tested overdue-session recovery behavior.
+    const heartbeatAt = new Date().toISOString();
+    const idleCloseAt = new Date(Date.now() + 12 * 3600_000).toISOString();
     await f.db
       .prepare(`INSERT INTO sessions
       (session_id, fellow_id, problem_id, opened_at, last_heartbeat_at, idle_close_at)
       VALUES (?, ?, 'P-4DSP', ?, ?, ?)`)
-      .bind(sessionId, f.binding.fellowId, openedAt, openedAt, "2026-08-18T12:00:00.000Z")
+      .bind(sessionId, f.binding.fellowId, openedAt, heartbeatAt, idleCloseAt)
       .run();
     await f.db
       .prepare(`INSERT INTO problem_memberships (problem_id, fellow_id, role, joined_at)
@@ -13830,7 +13835,7 @@ describe("session protocol routes", () => {
     const handbackMarker = "FOREIGN-PACK-HANDBACK-MARKER";
     const workshopMarker = "FOREIGN-PACK-WORKSHOP-MARKER";
     const packSessionSql =
-      "SELECT session_id, problem_id, intent, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?";
+      "SELECT session_id, problem_id, intent, idle_close_at, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?";
     const observedReads: LocalRead[] = [];
     let recordReads = false;
     const { call, db, router, env, service, sponsor } = await fixture({
@@ -13932,6 +13937,10 @@ describe("session protocol routes", () => {
         }),
         env,
       );
+    await db
+      .prepare("UPDATE sessions SET idle_close_at = ? WHERE session_id = ?")
+      .bind(new Date(Date.now() - 1000).toISOString(), targetSession.session_id)
+      .run();
 
     recordReads = true;
     const foreign = await callAsForeign(
@@ -13957,6 +13966,12 @@ describe("session protocol routes", () => {
         bindings: [targetSession.session_id, foreignBinding.fellowId],
       },
     ]);
+    expect(
+      await db
+        .prepare("SELECT closed_at FROM sessions WHERE session_id = ?")
+        .bind(targetSession.session_id)
+        .first<{ closed_at: string | null }>(),
+    ).toEqual({ closed_at: null });
 
     observedReads.length = 0;
     recordReads = true;
@@ -13985,7 +14000,7 @@ describe("session protocol routes", () => {
     const handbackMarker = "NO-MEMBERSHIP-HANDBACK-MARKER";
     const workshopMarker = "NO-MEMBERSHIP-WORKSHOP-MARKER";
     const packSessionSql =
-      "SELECT session_id, problem_id, intent, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?";
+      "SELECT session_id, problem_id, intent, idle_close_at, closed_at, provenance_json FROM sessions WHERE session_id = ? AND fellow_id = ?";
     const membershipSql =
       "SELECT role FROM problem_memberships WHERE problem_id = ? AND fellow_id = ?";
     const cursorSql = "SELECT public_seq FROM problems WHERE id = ?";
@@ -19787,6 +19802,188 @@ describe("committed promotion outbox nudge", () => {
       expect(closed.closed_at).not.toBeNull();
       const replay = await f.call("/v1/sessions", request);
       expect(SessionOpenResponseSchema.parse(await replay.json())).toEqual(fresh);
+    });
+
+    test.each(["GET", "HEAD"] as const)(
+      "%s pack recovery closes overdue sessions without losing private work or publishing events",
+      async (method) => {
+        const f = await ledgerPackFixture();
+        await f.post(`${f.path}/leases`, {
+          object: f.gap.gap_id,
+          objective: "Complete the retained proof attempt",
+          deliverable: "A checked lemma for the recorded gap",
+        });
+        const retained = WorkshopPushResponseSchema.parse(
+          await f.post(`${f.path}/workshop`, {
+            type: "note",
+            title: "Unfinished private work",
+            body_md: "PRIVATE-IDLE-RECOVERY-CANARY",
+            relates_to: [],
+          }),
+        );
+        const held = SessionStatusResponseSchema.parse(await (await f.call(f.path)).json());
+        const before = await f.call(`${f.path}/pack?profile=working`);
+        expect(before.status).toBe(200);
+        const etag = before.headers.get("etag");
+        expect(etag).not.toBeNull();
+        const drafts = (
+          await f.db
+            .prepare("SELECT * FROM workshop_objects WHERE session_id = ? ORDER BY workshop_id")
+            .bind(held.session_id)
+            .all()
+        ).results;
+        const publicState = await f.db
+          .prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'")
+          .first<{ public_seq: number }>();
+        await f.db
+          .prepare("UPDATE sessions SET idle_close_at = ? WHERE session_id = ?")
+          .bind(new Date(Date.now() - 1000).toISOString(), held.session_id)
+          .run();
+
+        const expired = await f.call(`${f.path}/pack?profile=working`, {
+          method,
+          headers: { "if-none-match": etag! },
+        });
+        expect(expired.status, await expired.clone().text()).toBe(409);
+        expect(expired.headers.get("cache-control")).toBe("private, no-store");
+        expect(Number(expired.headers.get("ratelimit-remaining"))).toBe(
+          Number(before.headers.get("ratelimit-remaining")) - 1,
+        );
+        if (method === "HEAD") expect(await expired.text()).toBe("");
+        else expect(ContractProblemSchema.parse(await expired.json()).code).toBe("SESSION_CLOSED");
+
+        const closed = SessionStatusResponseSchema.parse(await (await f.call(f.path)).json());
+        expect(closed).toMatchObject({
+          lifecycle_state: "closed",
+          close_reason: "idle",
+          active_lease_count: 0,
+          public_cursor: held.public_cursor,
+        });
+        expect(closed.closed_at).not.toBeNull();
+        expect(
+          (
+            await f.db
+              .prepare("SELECT * FROM workshop_objects WHERE session_id = ? ORDER BY workshop_id")
+              .bind(held.session_id)
+              .all()
+          ).results,
+        ).toEqual(drafts);
+        expect(
+          await f.db
+            .prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'")
+            .first<{ public_seq: number }>(),
+        ).toEqual(publicState);
+        const session = await f.db
+          .prepare("SELECT handback FROM sessions WHERE session_id = ?")
+          .bind(held.session_id)
+          .first();
+        expect(session).toEqual({ handback: null });
+        const directory = WorkshopDirectoryResponseSchema.parse(
+          await (await f.call(`${f.path}/workshop`)).json(),
+        );
+        const entry = directory.items.find((item) => item.workshop_id === retained.workshop_id);
+        expect(entry).toBeDefined();
+        const recovered = WorkshopObjectResponseSchema.parse(
+          await (await f.call(entry!.read_url)).json(),
+        );
+        expect(recovered.object.body_md).toBe("PRIVATE-IDLE-RECOVERY-CANARY");
+        expect((await f.call(`${f.path}/pack?profile=working`)).status).toBe(409);
+        const notices = await f.db
+          .prepare(
+            "SELECT count(*) AS count FROM fellow_inbox_notices WHERE target_id = ? AND notice_type = 'protocol_notice'",
+          )
+          .bind(held.session_id)
+          .first<{ count: number }>();
+        expect(notices?.count).toBe(1);
+      },
+    );
+
+    test("pack rechecks an idle deadline crossed during composition before returning a cached result", async () => {
+      let expire: (() => Promise<void>) | undefined;
+      const f = await ledgerPackFixture({
+        afterRead: async (read) => {
+          if (read.sql !== "SELECT public_seq FROM problems WHERE id = ?") return;
+          const crossDeadline = expire;
+          expire = undefined;
+          await crossDeadline?.();
+        },
+      });
+      const current = await f.call(`${f.path}/pack?profile=working`);
+      expect(current.status).toBe(200);
+      const held = SessionStatusResponseSchema.parse(await (await f.call(f.path)).json());
+      expire = async () => {
+        await f.db
+          .prepare("UPDATE sessions SET idle_close_at = ? WHERE session_id = ?")
+          .bind(new Date(Date.now() - 1000).toISOString(), held.session_id)
+          .run();
+      };
+      const response = await f.call(`${f.path}/pack?profile=working`, {
+        headers: { "if-none-match": current.headers.get("etag")! },
+      });
+      expect(expire).toBeUndefined();
+      expect(response.status, await response.clone().text()).toBe(409);
+      expect(ContractProblemSchema.parse(await response.json()).code).toBe("SESSION_CLOSED");
+      const closed = SessionStatusResponseSchema.parse(await (await f.call(f.path)).json());
+      expect(closed.lifecycle_state).toBe("closed");
+      expect(closed.close_reason).toBe("idle");
+    });
+
+    test("fresh workshop writes recover an overdue session while accepted receipts still replay exactly", async () => {
+      const f = await fixture();
+      const opened = await f.call("/v1/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "idle-write-open" },
+        body: JSON.stringify({ problem_id: "P-4DSP", intent: "explore" }),
+      });
+      expect(opened.status).toBe(201);
+      const session = SessionOpenResponseSchema.parse(await opened.json());
+      const path = `/v1/sessions/${session.session_id}/workshop`;
+      const write = (key: string) =>
+        f.call(path, {
+          method: "POST",
+          headers: { "content-type": "application/json", "idempotency-key": key },
+          body: JSON.stringify({
+            type: "note",
+            title: "Retained private attempt",
+            body_md: "An unfinished proof must remain recoverable.",
+            relates_to: [],
+          }),
+        });
+      const accepted = await write("idle-write-accepted");
+      expect(accepted.status).toBe(201);
+      const bytes = await accepted.text();
+      await f.db
+        .prepare("UPDATE sessions SET idle_close_at = ? WHERE session_id = ?")
+        .bind(new Date(Date.now() - 1000).toISOString(), session.session_id)
+        .run();
+      const replay = await write("idle-write-accepted");
+      expect(replay.status).toBe(200);
+      expect(await replay.text()).toBe(bytes);
+      expect(
+        await f.db
+          .prepare("SELECT closed_at FROM sessions WHERE session_id = ?")
+          .bind(session.session_id)
+          .first<{ closed_at: string | null }>(),
+      ).toEqual({ closed_at: null });
+
+      const refused = await write("idle-write-new");
+      expect(refused.status, await refused.clone().text()).toBe(409);
+      expect(ContractProblemSchema.parse(await refused.json()).code).toBe("SESSION_CLOSED");
+      const closedReplay = await write("idle-write-accepted");
+      expect(closedReplay.status).toBe(200);
+      expect(await closedReplay.text()).toBe(bytes);
+      const drafts = await f.db
+        .prepare("SELECT count(*) AS count FROM workshop_objects WHERE session_id = ?")
+        .bind(session.session_id)
+        .first<{ count: number }>();
+      expect(drafts?.count).toBe(1);
+      const notices = await f.db
+        .prepare(
+          "SELECT count(*) AS count FROM fellow_inbox_notices WHERE target_id = ? AND notice_type = 'protocol_notice'",
+        )
+        .bind(session.session_id)
+        .first<{ count: number }>();
+      expect(notices?.count).toBe(1);
     });
 
     test("heartbeat renews active leases and session close auto-releases them", async () => {

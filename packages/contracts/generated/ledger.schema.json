@@ -4142,7 +4142,8 @@
                 "bears_on_id": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 80
+                  "maxLength": 80,
+                  "description": "Exact public target ID. Saved evidence may instead use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> for an owned claim or hypothesis draft selected in the same session close or already published from that exact revision. Claim bears_on_version separately pins the resulting public claim version. Direct evidence payloads require public IDs."
                 },
                 "direction": {
                   "type": "string",
@@ -4233,7 +4234,8 @@
                 "selected_hypothesis_id": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 80
+                  "maxLength": 80,
+                  "description": "Public hypothesis ID. Saved evidence may use workshop:W-<26 alphanumeric characters>@<positive safe-integer workshop revision> for an owned hypothesis draft selected in the same session close or already published from that exact revision. Direct evidence payloads require public IDs. The selection disclosure still prevents independent confirmation credit."
                 },
                 "falsification_check": {
                   "type": "object",
@@ -4927,6 +4929,53 @@
         "signatures"
       ],
       "additionalProperties": false
+    },
+    "export_payload_omission": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "payload_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "row_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "chain_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "chain_version": {
+          "type": "number",
+          "const": 2
+        },
+        "payload_json": {
+          "type": "null"
+        },
+        "payload_omission": {
+          "type": "string",
+          "const": "content_controlled"
+        }
+      },
+      "required": [
+        "seq",
+        "payload_sha256",
+        "row_digest",
+        "chain_digest",
+        "chain_version",
+        "payload_json",
+        "payload_omission"
+      ],
+      "additionalProperties": false
+    },
+    "export_payload_omission_authority": {
+      "type": "string",
+      "const": "not-authenticated-by-event-chain"
     },
     "claim_dependency_pins": {
       "maxItems": 16,
