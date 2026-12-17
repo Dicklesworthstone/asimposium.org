@@ -29,7 +29,10 @@ import {
   SponsorProblemListResponseSchema,
 } from "../../packages/contracts/src/problems.ts";
 import { HARNESSES, retainedRouteTemplate, runHarnessAgent } from "./harness-agent.mjs";
-import { startLocalTarget, USER_AGENT } from "./local-target.mjs";
+import { computePayloadWaterfall, startLocalTarget, USER_AGENT } from "./local-target.mjs";
+
+export { computePayloadWaterfall };
+
 import { REFERENCE_AGENT_MODES, runReferenceAgent } from "./reference-agent.mjs";
 import { fetchAnonymousPublicClaims } from "./staging-product-flow.mjs";
 import { findQualifiedPromotion, GAUNTLET_STAGES, gauntletVerdict } from "./state-verdict.mjs";
@@ -937,6 +940,12 @@ async function main() {
             injected: o.injected === true,
           })),
         face_claim_keys: faceClaimKeys,
+        ...(facts.observations.findLast?.((o) => o.payload_waterfall)?.payload_waterfall
+          ? {
+              payload_waterfall: facts.observations.findLast((o) => o.payload_waterfall)
+                .payload_waterfall,
+            }
+          : {}),
         ...(faceSample && !isHarness ? { face_sample: faceSample } : {}),
       };
       results.push(record);

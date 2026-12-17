@@ -5,8 +5,11 @@
  *
  * This module is a pure scoring primitive. Its completed/token inputs must come
  * from authoritative product and harness evidence; the scorecard cannot make
- * transcript-derived booleans trustworthy. Current executable entries remain
- * fail-closed because that evidence contract is not implemented.
+ * transcript-derived booleans trustworthy. The executable runners
+ * (`local-product-flow.mjs`, `staging-product-flow.mjs`, and
+ * `scripts/ceremony-trend-check.ts`) verify authoritative state-derived
+ * outcomes and reconciled token-usage receipts, failing closed whenever
+ * evidence is absent or unreconciled.
  */
 
 import { HARNESS_ADAPTERS, type HarnessAdapter } from "./adapters.ts";

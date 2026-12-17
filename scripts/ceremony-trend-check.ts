@@ -6,7 +6,7 @@
  * failed costs visible without including them in the completion trend.
  *
  * Usage:
- *   bun scripts/ceremony-trend-check.ts --receipts <file1.json> [<file2.json> ...] \
+ *   bun scripts/ceremony-trend-check.ts --receipts <file1.jsonl> [<file2.jsonl> ...] \
  *     [--budget-tokens 25000] [--max-regression-pct 15]
  */
 
@@ -93,6 +93,16 @@ function reconciled(row: Record<string, unknown>): boolean {
       u.uncachedTokens === u.inputTokens + u.outputTokens + u.cacheCreationInputTokens &&
       u.totalTokens === u.uncachedTokens + u.cacheReadInputTokens
     );
+  if (row.harness === "gemini" && u.source === "gemini_request_spans") {
+    const thoughts = u.thoughtsTokenCount === undefined ? 0 : u.thoughtsTokenCount;
+    return (
+      count(u.cachedContentTokenCount) &&
+      count(thoughts) &&
+      u.cachedContentTokenCount <= u.inputTokens &&
+      u.totalTokens === u.inputTokens + u.outputTokens + thoughts &&
+      u.uncachedTokens === u.totalTokens - u.cachedContentTokenCount
+    );
+  }
   return (
     row.harness === "codex" &&
     u.source === "codex_websocket_intervals" &&
@@ -368,11 +378,16 @@ if (import.meta.main) {
       }
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: bun scripts/ceremony-trend-check.ts --receipts <file1.json> [...] [--budget-tokens 25000] [--max-regression-pct 15]",
+        "Usage: bun scripts/ceremony-trend-check.ts --receipts <file1.jsonl> [...] [--budget-tokens 25000] [--max-regression-pct 15]",
       );
       process.exit(0);
-    } else if (arg && !arg.startsWith("--")) {
+    } else if (arg && (arg === "-" || !arg.startsWith("-"))) {
       files.push(arg);
+    } else if (arg) {
+      console.error(
+        `ERROR: unknown option '${arg}'. Usage: bun scripts/ceremony-trend-check.ts --receipts <file1.jsonl> [...] [--budget-tokens 25000] [--max-regression-pct 15]`,
+      );
+      process.exit(2);
     }
   }
 

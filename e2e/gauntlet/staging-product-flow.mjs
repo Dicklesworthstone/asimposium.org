@@ -434,6 +434,63 @@ export function parseJoinUrlsFile(content, defaults = {}) {
   return lines.map((line, index) => parseJoinUrlEntry(line, index, defaults));
 }
 
+/**
+ * Augmenting-path (Kuhn) bipartite matching over metered cohort attempts and
+ * eligible problem-slot capacities (G-09 / u2oz). Preserves fixed single-slot
+ * assignments deterministically and avoids greedy dead-ends when attempts share
+ * overlapping flexible eligibility sets.
+ *
+ * @param {readonly { attemptIndex: number, eligibleProblems: readonly string[] }[]} attempts
+ * @param {Readonly<Record<string, number>>} slotCapacities
+ * @returns {{ assignments: { attemptIndex: number, problemId: string }[], unmatched: number[] }}
+ */
+export function planCohortRoster(attempts, slotCapacities) {
+  /** @type {{ problemId: string, slot: number }[]} */
+  const slots = [];
+  for (const problemId of Object.keys(slotCapacities).sort()) {
+    const cap = Math.max(0, Math.floor(Number(slotCapacities[problemId] ?? 0)));
+    for (let s = 0; s < cap; s += 1) slots.push({ problemId, slot: s });
+  }
+  const slotOwner = new Array(slots.length).fill(-1);
+  // Assign fixed single-problem attempts first so they are never displaced.
+  const ordered = attempts
+    .map((entry, idx) => ({ ...entry, idx, unique: [...new Set(entry.eligibleProblems)].sort() }))
+    .sort((a, b) => a.unique.length - b.unique.length || a.attemptIndex - b.attemptIndex);
+
+  const tryMatch = (ordIdx, visited) => {
+    const allowed = new Set(ordered[ordIdx].unique);
+    for (let s = 0; s < slots.length; s += 1) {
+      if (visited[s] || !allowed.has(slots[s].problemId)) continue;
+      visited[s] = true;
+      if (slotOwner[s] === -1 || tryMatch(slotOwner[s], visited)) {
+        slotOwner[s] = ordIdx;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (let i = 0; i < ordered.length; i += 1) {
+    tryMatch(i, new Array(slots.length).fill(false));
+  }
+
+  /** @type {Map<number, string>} */
+  const assignedByAttempt = new Map();
+  for (let s = 0; s < slots.length; s += 1) {
+    if (slotOwner[s] !== -1) {
+      assignedByAttempt.set(ordered[slotOwner[s]].attemptIndex, slots[s].problemId);
+    }
+  }
+  const assignments = [];
+  const unmatched = [];
+  for (const entry of [...attempts].sort((a, b) => a.attemptIndex - b.attemptIndex)) {
+    const problemId = assignedByAttempt.get(entry.attemptIndex);
+    if (problemId !== undefined) assignments.push({ attemptIndex: entry.attemptIndex, problemId });
+    else unmatched.push(entry.attemptIndex);
+  }
+  return { assignments, unmatched };
+}
+
 function observeResponseFinish(res, nextOrder, onFinish) {
   let settled = false;
   const finish = (delivered) => {

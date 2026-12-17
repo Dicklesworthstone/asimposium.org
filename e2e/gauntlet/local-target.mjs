@@ -21,10 +21,12 @@
  * are a controlled fault, not default Gauntlet or hosted performance evidence.
  */
 
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 import {
   mintServiceEnvelope,
   serviceEnvelopeHeaders,
@@ -36,6 +38,100 @@ import {
 } from "../../packages/contracts/src/sessions.ts";
 import { firstClaimOffer, hasExactFirstClaimFormulation } from "./reference-agent.mjs";
 import { observedWorkingPack } from "./state-verdict.mjs";
+
+/**
+ * Secret-free per-field byte/token breakdown (Rule A11: emits key names and
+ * integer byte counts only; never retains raw response strings or secrets).
+ */
+export function summarizeJsonPayloadFields(bytes) {
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes, "utf8");
+  let parsed;
+  try {
+    parsed = JSON.parse(buf.toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const fields = [];
+  for (const key of Object.keys(parsed).sort()) {
+    const encoded = Buffer.byteLength(JSON.stringify(parsed[key]), "utf8");
+    fields.push({ key, bytes: encoded, tokens_est: Math.ceil(encoded / 4) });
+  }
+  fields.sort((a, b) => b.bytes - a.bytes || a.key.localeCompare(b.key));
+  const itemKinds = {};
+  if (Array.isArray(parsed.items)) {
+    for (const item of parsed.items) {
+      const kind = typeof item?.kind === "string" ? item.kind : "unknown";
+      const size = Buffer.byteLength(JSON.stringify(item), "utf8");
+      const entry = itemKinds[kind] ?? { kind, count: 0, bytes: 0 };
+      entry.count += 1;
+      entry.bytes += size;
+      itemKinds[kind] = entry;
+    }
+  }
+  return {
+    total_bytes: buf.length,
+    total_tokens_est: Math.ceil(buf.length / 4),
+    fields,
+    ...(Object.keys(itemKinds).length > 0
+      ? {
+          item_kinds: Object.values(itemKinds).sort(
+            (a, b) => b.bytes - a.bytes || a.kind.localeCompare(b.kind),
+          ),
+        }
+      : {}),
+  };
+}
+
+function commonPrefixBytes(a, b) {
+  const limit = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < limit && a[i] === b[i]) i += 1;
+  return i;
+}
+
+/**
+ * Compute per-field byte/token waterfall + gzip redundancy between hello & pack
+ * + optional cross-turn pack prefix overlap (G-09 / u2oz). Zero raw bodies.
+ */
+export function computePayloadWaterfall(helloBytes, packBytes, previousPackBytes = null) {
+  const hBuf = helloBytes
+    ? Buffer.isBuffer(helloBytes)
+      ? helloBytes
+      : Buffer.from(helloBytes, "utf8")
+    : null;
+  const pBuf = packBytes
+    ? Buffer.isBuffer(packBytes)
+      ? packBytes
+      : Buffer.from(packBytes, "utf8")
+    : null;
+  const gzipHello = hBuf ? gzipSync(hBuf).length : null;
+  const gzipPack = pBuf ? gzipSync(pBuf).length : null;
+  const gzipCombined = hBuf && pBuf ? gzipSync(Buffer.concat([hBuf, pBuf])).length : null;
+  let prefixOverlapBytes = null;
+  let prefixOverlapRatio = null;
+  if (pBuf && previousPackBytes) {
+    const prevBuf = Buffer.isBuffer(previousPackBytes)
+      ? previousPackBytes
+      : Buffer.from(previousPackBytes, "utf8");
+    prefixOverlapBytes = commonPrefixBytes(prevBuf, pBuf);
+    prefixOverlapRatio =
+      pBuf.length > 0 ? Number((prefixOverlapBytes / pBuf.length).toFixed(4)) : 0;
+  }
+  return {
+    hello: hBuf ? summarizeJsonPayloadFields(hBuf) : null,
+    pack: pBuf ? summarizeJsonPayloadFields(pBuf) : null,
+    gzip_hello_bytes: gzipHello,
+    gzip_pack_bytes: gzipPack,
+    gzip_combined_bytes: gzipCombined,
+    gzip_redundancy_delta:
+      gzipCombined !== null && gzipHello !== null && gzipPack !== null
+        ? gzipCombined - (gzipHello + gzipPack)
+        : null,
+    pack_prefix_overlap_bytes: prefixOverlapBytes,
+    pack_prefix_overlap_ratio: prefixOverlapRatio,
+  };
+}
 
 export const USER_AGENT =
   "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
@@ -164,6 +260,11 @@ export async function startLocalTarget({
     const observations = [];
     let observationOrder = 0;
     let dropModerationReply;
+    // Ephemeral in-memory response buffers keyed by hashed bearer token so
+    // payload_waterfall computes gzip redundancy & prefix overlap without ever
+    // storing raw response bodies or tokens on disk or in observation records.
+    const recentHelloByAuth = new Map();
+    const recentPackByAuth = new Map();
     /**
      * Fable §16.1 "recover from an injected 422": the first promotion of each
      * session removes workshop_id from a contract-valid promotion, so the Worker
@@ -297,6 +398,29 @@ export async function startLocalTarget({
           // Unverified responses cannot establish pack access or the formulation.
         }
       }
+      let payloadWaterfall = null;
+      const authKey =
+        typeof req.headers.authorization === "string"
+          ? createHash("sha256").update(req.headers.authorization).digest("hex")
+          : null;
+      if (
+        req.method === "GET" &&
+        response.status === 200 &&
+        (response.headers.get("content-type") ?? "").includes("json") &&
+        authKey !== null
+      ) {
+        if (url.pathname === "/v1/hello") {
+          recentHelloByAuth.set(authKey, bytes);
+        } else if (url.pathname.endsWith("/pack")) {
+          const prevPack = recentPackByAuth.get(authKey) ?? null;
+          recentPackByAuth.set(authKey, bytes);
+          payloadWaterfall = computePayloadWaterfall(
+            recentHelloByAuth.get(authKey) ?? null,
+            bytes,
+            prevPack,
+          );
+        }
+      }
       publishObservation({
         started_order: startedOrder,
         claim_id: claimReceipt?.claim_id ?? null,
@@ -306,6 +430,7 @@ export async function startLocalTarget({
         path: url.pathname,
         pack_problem_id: packProblemId,
         first_claim_formulation: firstClaimFormulation,
+        ...(payloadWaterfall ? { payload_waterfall: payloadWaterfall } : {}),
         status: response.status,
         code,
         // Bytes the site served for this request: the site's share of an
