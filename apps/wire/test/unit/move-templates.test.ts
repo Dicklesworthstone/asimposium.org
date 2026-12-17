@@ -91,7 +91,10 @@ const bodies: Partial<Record<MoveKind, Record<string, unknown>>> = {
     retry_predicate:
       "Retry only if a distinct, precisely defined parity classification is proposed.",
   },
-  "retry-dead-end": { supersedes_dead_end_id: "DE-1" },
+  "retry-dead-end": {
+    title: "Retry parity investigation",
+    body_md: "Re-examine the previously blocked route privately under the changed condition.",
+  },
   "normalize-conflict": {
     claims: [
       { claim_id: "C-1", version: 1 },

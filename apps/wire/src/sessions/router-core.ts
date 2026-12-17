@@ -285,6 +285,7 @@ import {
 } from "../ledger/synthesis";
 import { synthesisMaterialEventSql } from "../ledger/synthesis-events.ts";
 import { isStatementReviewMove } from "../mega-commands/move-permissions.ts";
+import type { MegaCommandsMoveProvider } from "../mega-commands/provider";
 import { isScreeningPostureChangedError } from "../moderation/posture";
 import {
   buildOpsTelemetryRecord,
@@ -787,6 +788,8 @@ export interface SessionRouterOptions {
    * Worker's AI binding; local tests inject a deterministic decision.
    */
   readonly screenPromotion?: PromotionScreener;
+  /** Optional moves provider shared with createMegaCommandsRouter for working packs. */
+  readonly movesProvider?: MegaCommandsMoveProvider;
 }
 
 export interface PromotionScreeningInput {
@@ -5673,41 +5676,44 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       }).decision === "allow";
     const workingMoves =
       profile === "working" && !claimStandingUnavailable
-        ? await readWorkingMovesPack({
-            db,
-            problemId: session.problem_id,
-            sessionId: session.session_id,
-            sessionIntent: sessionIntent.success ? sessionIntent.data : undefined,
-            credential: auth.binding,
-            role: membership,
-            cursor,
-            promotionLimited,
-            effectivePermissions: {
-              read: true,
-              session_open: sessionOpenAllowed,
-              workshop_push: actionPermissions.includes("workshop:write"),
-              promote: actionPermissions.includes("promote:write"),
-              evidence:
-                publicWritesAvailable &&
-                authorizeFellowWrite({
-                  effect: "promote",
-                  credential: auth.binding,
-                  target: { ...authorizationTarget, action: "evidence" },
-                  usage: authorizationUsage,
-                  now: authorizationObservedAt,
-                }).decision === "allow",
-              dead_end:
-                publicWritesAvailable &&
-                authorizeFellowWrite({
-                  effect: "promote",
-                  credential: auth.binding,
-                  target: { ...authorizationTarget, action: "dead-end" },
-                  usage: authorizationUsage,
-                  now: authorizationObservedAt,
-                }).decision === "allow",
-              review: reviewAllowed,
+        ? await readWorkingMovesPack(
+            {
+              db,
+              problemId: session.problem_id,
+              sessionId: session.session_id,
+              sessionIntent: sessionIntent.success ? sessionIntent.data : undefined,
+              credential: auth.binding,
+              role: membership,
+              cursor,
+              promotionLimited,
+              effectivePermissions: {
+                read: true,
+                session_open: sessionOpenAllowed,
+                workshop_push: actionPermissions.includes("workshop:write"),
+                promote: actionPermissions.includes("promote:write"),
+                evidence:
+                  publicWritesAvailable &&
+                  authorizeFellowWrite({
+                    effect: "promote",
+                    credential: auth.binding,
+                    target: { ...authorizationTarget, action: "evidence" },
+                    usage: authorizationUsage,
+                    now: authorizationObservedAt,
+                  }).decision === "allow",
+                dead_end:
+                  publicWritesAvailable &&
+                  authorizeFellowWrite({
+                    effect: "promote",
+                    credential: auth.binding,
+                    target: { ...authorizationTarget, action: "dead-end" },
+                    usage: authorizationUsage,
+                    now: authorizationObservedAt,
+                  }).decision === "allow",
+                review: reviewAllowed,
+              },
             },
-          })
+            options.movesProvider,
+          )
         : {
             candidates: [],
             omitted: claimStandingUnavailable

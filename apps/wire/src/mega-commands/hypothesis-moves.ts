@@ -15,7 +15,7 @@ export interface HypothesisMoveSource {
   template(): MoveTemplate;
 }
 
-export const LIVE_MOVES_BOUNDARY =
+const HYPOTHESIS_MOVES_BOUNDARY =
   "ledger-needs-v2: review, add-refuter, third-alternative and first-claim moves only. Review needs rank by consequence, missing check and age within bounded admissions; an exact two-route trigger precedes starting a new claim. Not a global optimum. No assignment or reservation. Submission rechecks authorization, versions and scientific evidence.";
 
 /** A canonical resume makes the original, immutable route available again.
@@ -122,7 +122,7 @@ export function selectThirdAlternative(
           note: "Reuse an owned session or open one, then replace {id} in the request path. Supply your own route, mechanism, falsifier, discriminating predictions and work product. Re-read current state before submitting; this recommendation reserves nothing.",
         },
       },
-      selection_boundary: LIVE_MOVES_BOUNDARY,
+      selection_boundary: HYPOTHESIS_MOVES_BOUNDARY,
     },
   };
 }

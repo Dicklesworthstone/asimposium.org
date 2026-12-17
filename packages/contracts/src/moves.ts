@@ -361,16 +361,12 @@ export const MOVE_TEMPLATES: Record<MoveKind, MoveTemplate> = {
     trigger:
       "A dead end's retry_when trigger fired: blocking claim resolved, statement revised, or gap closed.",
     description:
-      "Re-evaluate a previously abandoned route whose blocking condition has now cleared.",
+      "Investigate a previously blocked route in the private workshop. Publish only the actual result, which is not known at selection time.",
     availability: "available",
-    target_contract: "/schemas/sessions.v1/record_dead_end_request.json",
-    request: sessionRequest("dead-ends"),
-    required_fields: ["approach", "why_it_fails", "retry_predicate", "supersedes_dead_end_id"],
-    prefilled_hints: {
-      approach: "Re-evaluate the approach after the blocking condition cleared.",
-      why_it_fails: "Document whether the retried route succeeded or identified new obstructions.",
-      retry_predicate: "Worth retrying if subsequent conditions clear.",
-    },
+    target_contract: "/schemas/sessions.v1/workshop_push_request.json",
+    request: sessionRequest("workshop"),
+    required_fields: ["type", "title", "body_md"],
+    prefilled_hints: { type: "scratch" },
   },
   "back-to-the-object": {
     move: "back-to-the-object",
@@ -395,6 +391,45 @@ export const MOVE_TEMPLATES: Record<MoveKind, MoveTemplate> = {
     request: sessionRequest("close"),
     required_fields: ["handback"],
     prefilled_hints: {},
+  },
+};
+
+export interface MoveRuntimeOverride {
+  readonly runtime_path?: string;
+  readonly runtime_target_contract?: string;
+  readonly source: string;
+  readonly condition: string;
+}
+
+/**
+ * Explicit CI-checked inventory of moves whose runtime selector intentionally
+ * overrides the static catalog template's request.path or target_contract
+ * (G-15 / goss). Any new unannotated override fails CI closed.
+ */
+export const MOVE_RUNTIME_OVERRIDES: Partial<Record<MoveKind, MoveRuntimeOverride>> = {
+  "sharpen-statement": {
+    runtime_path: "/v1/sessions/{id}/workshop",
+    runtime_target_contract: "/schemas/sessions.v1/workshop_push_request.json",
+    source: "apps/wire/src/mega-commands/sharpen-moves.ts",
+    condition:
+      "When !canReview, directs private formulation prep to the workshop instead of submitting a statement review.",
+  },
+  "state-claim": {
+    runtime_target_contract: "/schemas/sessions.v1/promote_saved_draft_request.json",
+    source: "apps/wire/src/mega-commands/ledger-moves.ts",
+    condition: "Empty/exhausted frontier promotion binds to the saved-draft promotion slice.",
+  },
+  "add-refuter-from-friction": {
+    runtime_path: "/v1/sessions/{id}/workshop",
+    runtime_target_contract: "/schemas/sessions.v1/workshop_push_request.json",
+    source: "apps/wire/src/mega-commands/friction-moves.ts",
+    condition:
+      "Investigates privately first (Rule A2) and carries the static /evidence contract under preparation.publication_request.",
+  },
+  "back-to-the-object": {
+    source: "apps/wire/src/mega-commands/back-to-object-moves.ts",
+    condition:
+      "Catalog entry is unavailable; runtime resolves the executable contract from the oldest open object-level need.",
   },
 };
 

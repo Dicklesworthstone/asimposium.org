@@ -943,6 +943,7 @@ function enrollmentStack(env: Env, options: CreateAppOptions): EnrollmentStack |
     replayProtector,
     verifiedSponsor,
     screenPromotion: options.screenPromotion,
+    movesProvider: options.megaCommandsMovesProvider,
   });
   sessionRouter.notFound(
     () =>

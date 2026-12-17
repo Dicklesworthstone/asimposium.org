@@ -53,7 +53,7 @@ import type { selectSynthesizeMove } from "./synthesize-moves.ts";
 
 export { compareMovePriority, MOVE_PRIORITY_TIER } from "./move-selection.ts";
 
-const LIVE_MOVES_BOUNDARY = `ledger-needs-v6: back-to-the-object ceremony breaker, idle-close, sharpen-statement, review, add-refuter, close-gap, retry-dead-end, third-alternative, discriminate, formalize, kill-or-stand, duplicate, re-anchor, conflict, synthesize, and state-claim moves for an empty or canonically exhausted claim frontier. Review and integrity checks precede frontier expansion. Known unlisted memberships stay scoped; remaining unlisted queue admissions have no public discovery continuation. ${GAP_MOVES_BOUNDARY} ${RETRY_MOVES_BOUNDARY} ${REFUTATION_FOLLOWUP_BOUNDARY}`;
+const LIVE_MOVES_BOUNDARY = `ledger-needs-v6: back-to-the-object ceremony breaker, idle-close, sharpen-statement, review, add-refuter, add-refuter-from-friction, close-gap, record-dead-end, retry-dead-end, third-alternative, discriminate, formalize, kill-or-stand, duplicate, re-anchor, conflict, synthesize, and state-claim moves for an empty or canonically exhausted claim frontier. Review and integrity checks precede frontier expansion. Known unlisted memberships stay scoped; remaining unlisted queue admissions have no public discovery continuation. ${GAP_MOVES_BOUNDARY} ${RETRY_MOVES_BOUNDARY} ${REFUTATION_FOLLOWUP_BOUNDARY}`;
 
 export const TRIAGE_MAX_PROBLEMS = 4;
 export const TRIAGE_CONCURRENCY = 2;

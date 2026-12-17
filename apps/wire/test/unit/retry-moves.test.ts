@@ -92,7 +92,7 @@ test("private retry preparation needs workshop authority, while public negative 
     evidence: false,
     review: false,
   };
-  const publicMove = { ...privateMove, contract: retryTemplate };
+  const publicMove = { ...privateMove, contract: getMoveTemplate("record-dead-end") };
   for (const publicWritesLimited of [false, true]) {
     assert.deepEqual(
       filterMovesByPermissions([privateMove, publicMove], workshopOnly, publicWritesLimited),
