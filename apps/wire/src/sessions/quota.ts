@@ -698,6 +698,103 @@ export type SettledReservationStatus =
   | "settled_failed"
   | "recovered";
 
+const QUOTA_RESERVATION_STATUS_SET: ReadonlySet<string> = new Set<QuotaReservationStatus>([
+  "reserved",
+  "settled_published",
+  "settled_held",
+  "settled_rejected",
+  "settled_failed",
+  "recovered",
+]);
+
+export class InvalidQuotaStateTransitionError extends Error {
+  readonly code = "INVALID_STATE_TRANSITION";
+  readonly status = 409;
+  constructor(detail: string) {
+    super(detail);
+    this.name = "InvalidQuotaStateTransitionError";
+  }
+}
+
+/** Decode a dynamic D1 status string at one boundary without `as` casting (M-03 / 7mm6). */
+export function decodeQuotaReservationStatus(raw: unknown): QuotaReservationStatus {
+  if (typeof raw !== "string" || !QUOTA_RESERVATION_STATUS_SET.has(raw)) {
+    throw new InvalidQuotaStateTransitionError("Unrecognized quota reservation status from D1");
+  }
+  return raw as QuotaReservationStatus;
+}
+
+declare const QUOTA_STATE_BRAND: unique symbol;
+
+/** Phantom-typed handle enforcing Reserved -> Settled single settlement (M-03 / 7mm6). */
+export interface QuotaReservationHandle<S extends "reserved" | "settled"> {
+  readonly [QUOTA_STATE_BRAND]: S;
+  readonly reservation: QuotaReservation;
+}
+
+export function openQuotaReservationHandle(
+  reservation: QuotaReservation,
+): QuotaReservationHandle<"reserved"> {
+  if (reservation.status !== "reserved") {
+    throw new InvalidQuotaStateTransitionError(
+      `Cannot open reserved handle for status ${reservation.status}`,
+    );
+  }
+  return { reservation } as QuotaReservationHandle<"reserved">;
+}
+
+/**
+ * Affine reservation bracket: settles via the caller's `settle` callback at most
+ * once, and automatically releases to `settled_failed` in `finally` if `fn` throws
+ * or returns without settling (M-03 / 7mm6).
+ */
+export async function withQuotaReservation<T>(
+  db: D1Database,
+  reservation: QuotaReservation,
+  fn: (
+    handle: QuotaReservationHandle<"reserved">,
+    settle: (
+      active: QuotaReservationHandle<"reserved">,
+      status: SettledReservationStatus,
+    ) => Promise<QuotaReservationHandle<"settled">>,
+  ) => Promise<T>,
+): Promise<T> {
+  const handle = openQuotaReservationHandle(reservation);
+  let settled = false;
+  const settle = async (
+    active: QuotaReservationHandle<"reserved">,
+    status: SettledReservationStatus,
+  ): Promise<QuotaReservationHandle<"settled">> => {
+    if (settled) {
+      throw new InvalidQuotaStateTransitionError("Quota reservation already settled");
+    }
+    settled = true;
+    await settleQuotaReservation(db, active.reservation.reservationId, status);
+    return {
+      reservation: { ...active.reservation, status },
+    } as QuotaReservationHandle<"settled">;
+  };
+  try {
+    return await fn(handle, settle);
+  } catch (error) {
+    if (!settled) {
+      settled = true;
+      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+      console.info("[quota] reservation_released_on_error", {
+        reservation_id: reservation.reservationId,
+        route: reservation.route,
+        status: "settled_failed",
+      });
+    }
+    throw error;
+  } finally {
+    if (!settled) {
+      settled = true;
+      await settleQuotaReservation(db, reservation.reservationId, "settled_failed");
+    }
+  }
+}
+
 /**
  * Settle a reservation.
  */
