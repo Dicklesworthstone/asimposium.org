@@ -39,7 +39,78 @@ export const OUTBOX_LAUNCH_KINDS = [
 
 export type OutboxJobKind = (typeof OUTBOX_LAUNCH_KINDS)[number];
 
+/** All kinds accepted by db/migrations/0186_outbox_kind_check.sql (launch + Tier-2 deferred). */
+export const OUTBOX_ALL_ALLOWED_KINDS = [...OUTBOX_LAUNCH_KINDS, "webhook.deliver"] as const;
+
 export const OUTBOX_LAUNCH_KIND_SET: ReadonlySet<string> = new Set(OUTBOX_LAUNCH_KINDS);
+
+export type OutboxProducerSpec =
+  | {
+      readonly disposition: "transactional-producer";
+      readonly producers: readonly string[];
+      readonly rationale: string;
+    }
+  | {
+      readonly disposition: "superseded-by-synchronous-read" | "superseded-by-direct-drain";
+      readonly authority: string;
+      readonly rationale: string;
+    };
+
+/**
+ * Compile-time exhaustive bijection registry (G-05 / M-03 / Fable §10.2).
+ * Adding a new OutboxJobKind without either wiring a transactional D1 batch
+ * producer or recording a verified disposition fails typecheck and CI closed.
+ */
+export const OUTBOX_PRODUCERS = {
+  "search.index": {
+    disposition: "transactional-producer",
+    producers: [
+      "apps/wire/src/krater/krater.ts:claimCreationProjection",
+      "apps/wire/src/krater/krater.ts:claimRevisionProjection",
+    ],
+    rationale:
+      "Fable §10.2: indexes committed claim creation and revision statements into public_claim_fts asynchronously.",
+  },
+  "embedding.compute": {
+    disposition: "transactional-producer",
+    producers: [
+      "apps/wire/src/krater/krater.ts:claimCreationProjection",
+      "apps/wire/src/krater/krater.ts:claimRevisionProjection",
+    ],
+    rationale:
+      "Fable §10.2: computes public-only claim embeddings for attributed claim writes (private-draft fenced).",
+  },
+  "og.invalidate": {
+    disposition: "transactional-producer",
+    producers: [
+      "apps/wire/src/krater/krater.ts:claimCreationProjection",
+      "apps/wire/src/krater/krater.ts:claimRevisionProjection",
+    ],
+    rationale:
+      "Fable §10.2: advances cursor-keyed og_invalidation_markers on attributed public claim writes (private-draft fenced).",
+  },
+  "screening.enrich": {
+    disposition: "transactional-producer",
+    producers: [
+      "apps/wire/src/krater/krater.ts:claimCreationProjection",
+      "apps/wire/src/krater/krater.ts:claimRevisionProjection",
+    ],
+    rationale:
+      "Fable §10.2: runs SSRF-safe local DOI/arXiv/HTTPS lexical extraction on attributed public claim writes (zero outbound I/O; never alters L1 screening).",
+  },
+  "synthesis.staleness": {
+    disposition: "superseded-by-synchronous-read",
+    authority: "apps/wire/src/ledger/synthesis-read.ts:readSynthesisPage",
+    rationale:
+      "Fable §9.6 / Rule A6 / Rule A7: readSynthesisPage computes exact cut-consistent staleness (newer.seq > covers_through) directly on the same read cut; zero production readers query synthesis_staleness_markers. Consumer stays registered to drain any historical rows.",
+  },
+  "notification.fanout": {
+    disposition: "superseded-by-direct-drain",
+    authority: "apps/wire/src/index.ts:scheduled",
+    rationale:
+      "Fable §10.2 / Rule A7: deliverInboxEvents and deliverHeraldRooms drain their own CAS-guarded / generation-coalesced tables directly via scheduled() (apps/wire/src/index.ts) and herald runtime (apps/wire/src/herald/runtime.ts), avoiding a redundant full-inbox scan per event. Consumer stays registered to drain any historical rows.",
+  },
+} as const satisfies Record<OutboxJobKind, OutboxProducerSpec>;
 
 export const DEFAULT_EMBEDDING_MODEL = "@cf/baai/bge-base-en-v1.5";
 export const DEFAULT_EMBEDDING_MODEL_VERSION = "workers-ai-v1";
@@ -126,32 +197,9 @@ async function computeWorkersAiEmbedding(ai: Ai, text: string): Promise<Embeddin
   };
 }
 
-/** Enqueue an idempotent outbox job in D1 (`INSERT OR IGNORE` on `dedupe_key`). */
-export async function enqueueOutboxJob(
-  db: D1Database,
-  input: {
-    readonly eventId: string;
-    readonly problemId: string;
-    readonly kind: OutboxJobKind;
-    readonly payloadSha256: string;
-    readonly createdAt?: string;
-  },
-): Promise<void> {
-  const dedupeKey = `${input.kind}:${input.eventId}`;
-  await db
-    .prepare(
-      `INSERT OR IGNORE INTO outbox (event_id, problem_id, kind, dedupe_key, payload_sha256, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      input.eventId,
-      input.problemId,
-      input.kind,
-      dedupeKey,
-      input.payloadSha256,
-      input.createdAt ?? new Date().toISOString(),
-    )
-    .run();
+/** Canonical idempotent deduplication key shared by transactional outbox inserts. */
+export function outboxDedupeKey(kind: OutboxJobKind, eventId: string): string {
+  return `${kind}:${eventId}`;
 }
 
 interface PublicClaimEmbeddingSource {

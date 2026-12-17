@@ -10,6 +10,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import { claimContentDigest } from "./claim-version.ts";
+import type { OutboxJobKind } from "./outbox-consumers.ts";
 import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -1625,26 +1626,29 @@ export async function ensureProblem(
   await backfillKraterIntegrity(db, problemId, createdAt, serverNowMs);
 }
 
-/** The shared scientific claim projections enqueue inference with the exact
- * event that owns this transaction. No request can publish a claim and then
- * lose its semantic-discovery handoff between separate writes. The consumer
- * independently rechecks current visibility before reading or sending prose.
- * Unattributed foundation probes do not request paid scientific inference. */
-function claimEmbeddingHandoff(
+/** The shared scientific claim projections enqueue public-only outbox work with
+ * the exact event that owns this transaction. No request can publish a claim and
+ * lose its downstream handoff between separate writes. Every consumer
+ * independently rechecks current visibility before reading or emitting prose.
+ * Private-draft problems and unattributed foundation probes are fenced out. */
+function claimPublicOutboxHandoff(
   db: D1Database,
+  kind: Extract<OutboxJobKind, "embedding.compute" | "og.invalidate" | "screening.enrich">,
   source: string,
   sourceBindings: readonly unknown[],
   createdAt: string,
 ): D1PreparedStatement {
   return statement(
     db,
-    `INSERT INTO outbox
+    `INSERT OR IGNORE INTO outbox
       (event_id, problem_id, kind, dedupe_key, payload_sha256, created_at)
-    SELECT e.id, e.problem_id, 'embedding.compute', 'embedding.compute:' || e.id,
+    SELECT e.id, e.problem_id, ?, ? || ':' || e.id,
       e.payload_sha256, ? ${source}
       AND p.status <> 'private-draft' AND e.seq <= p.public_seq
       AND e.actor_fellow_id IS NOT NULL AND e.actor_sponsor_id IS NOT NULL
       AND e.actor_session_id IS NOT NULL`,
+    kind,
+    kind,
     createdAt,
     ...sourceBindings,
   );
@@ -1707,7 +1711,29 @@ export function claimCreationProjection(
           ...sourceBindings,
         ),
         ...(input.claimVersion !== undefined && input.attribution !== undefined
-          ? [claimEmbeddingHandoff(db, source, sourceBindings, outboxCreatedAt)]
+          ? [
+              claimPublicOutboxHandoff(
+                db,
+                "embedding.compute",
+                source,
+                sourceBindings,
+                outboxCreatedAt,
+              ),
+              claimPublicOutboxHandoff(
+                db,
+                "og.invalidate",
+                source,
+                sourceBindings,
+                outboxCreatedAt,
+              ),
+              claimPublicOutboxHandoff(
+                db,
+                "screening.enrich",
+                source,
+                sourceBindings,
+                outboxCreatedAt,
+              ),
+            ]
           : []),
       ];
     },
@@ -2243,14 +2269,20 @@ export function claimRevisionProjection(
           ...sourceBindings,
         ),
         ...(input.attribution !== undefined
-          ? [
-              claimEmbeddingHandoff(
-                db,
-                source,
-                sourceBindings,
-                outboxCreatedAt ?? serverAuthoredOutboxTimestamp(Date.now()),
-              ),
-            ]
+          ? (() => {
+              const handoffAt = outboxCreatedAt ?? serverAuthoredOutboxTimestamp(Date.now());
+              return [
+                claimPublicOutboxHandoff(
+                  db,
+                  "embedding.compute",
+                  source,
+                  sourceBindings,
+                  handoffAt,
+                ),
+                claimPublicOutboxHandoff(db, "og.invalidate", source, sourceBindings, handoffAt),
+                claimPublicOutboxHandoff(db, "screening.enrich", source, sourceBindings, handoffAt),
+              ];
+            })()
           : []),
       ];
     },

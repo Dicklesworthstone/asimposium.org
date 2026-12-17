@@ -224,6 +224,40 @@ export async function outboxFairness({ call, enroll, fixtures, env, userAgent })
       .first()
   ).n;
   assert.equal(embeddingJobs, 2, "Workshop/gap/relation events cannot request claim inference");
+  const ogJobs = (
+    await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM outbox WHERE problem_id = ? AND kind = 'og.invalidate' AND state = 'delivered'",
+    )
+      .bind(problem)
+      .first()
+  ).n;
+  assert.equal(ogJobs, 2, "Each attributed public claim must enqueue and drain og.invalidate");
+  const ogMarker = await env.DB.prepare(
+    "SELECT last_invalidated_seq FROM og_invalidation_markers WHERE problem_id = ?",
+  )
+    .bind(problem)
+    .first();
+  assert.ok(ogMarker && ogMarker.last_invalidated_seq >= later.seq);
+  const enrichJobs = (
+    await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM outbox WHERE problem_id = ? AND kind = 'screening.enrich' AND state = 'delivered'",
+    )
+      .bind(problem)
+      .first()
+  ).n;
+  assert.equal(
+    enrichJobs,
+    2,
+    "Each attributed public claim must enqueue and drain screening.enrich",
+  );
+  const enrichRows = (
+    await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM screening_enrichment_records WHERE problem_id = ?",
+    )
+      .bind(problem)
+      .first()
+  ).n;
+  assert.equal(enrichRows, 2);
   const search = await call("/search.json?q=divisible&kind=claim&limit=50");
   assert.ok(search.items.some((item) => item.problem_id === problem && item.id === later.claim_id));
   assert.equal((await drain()).status, 200);

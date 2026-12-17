@@ -8,10 +8,22 @@ Event-driven side effects MUST be processed by the **Krater Durable Object outbo
 (`apps/wire/src/krater/outbox-do.ts`, `apps/wire/src/krater/outbox-consumers.ts`), **NEVER**
 by polling cron triggers:
 
-- **OG share-image invalidation** (`og_invalidation`) → **outbox consumer only**, never a polling cron.
-- **Synthesis staleness recomputation** (`synthesis_staleness`) → **outbox consumer only**, never a polling cron.
-- **Public FTS5 indexing / embeddings** → **outbox consumer only**, never a polling cron.
-- **Sponsor notifications & outbound webhooks** → **outbox consumer only**, never a polling cron.
+- **OG share-image invalidation** (`og.invalidate`) → **outbox consumer only** (enqueued transactionally on attributed public claim writes; updates `og_invalidation_markers`), never a polling cron.
+- **Public FTS5 indexing & embeddings** (`search.index`, `embedding.compute`) → **outbox consumer only** (enqueued transactionally; private-draft fenced), never a polling cron.
+- **SSRF-safe local metadata enrichment** (`screening.enrich`) → **outbox consumer only** (zero outbound fetches; never alters L1 screening), never a polling cron.
+- **Synthesis staleness** (`synthesis.staleness`) → **superseded by synchronous read** in `readSynthesisPage` (`apps/wire/src/ledger/synthesis-read.ts`) for cut-consistent staleness; `applySynthesisStaleness` (`synthesis_staleness_markers`) remains registered for historical rows.
+- **Notifications & outbound webhooks** (`notification.fanout`, `webhook.deliver`) → `notification.fanout` is **superseded by direct coalesced draining** (`deliverInboxEvents` and `deliverHeraldRooms` in `apps/wire/src/index.ts` and `apps/wire/src/herald/runtime.ts`); `webhook.deliver` is **Tier-2 deferred** (Fable §17.2).
+
+`db/migrations/0186_outbox_kind_check.sql` restricts `outbox.kind` to those seven dot-named kinds, and `OUTBOX_PRODUCERS` (`apps/wire/src/krater/outbox-consumers.ts`) enforces exhaustive producer/disposition coverage at compile time.
+
+### Four-Table Async Outbox Topology
+
+| Table | Scope | Drainer |
+|---|---|---|
+| `outbox` | Public ledger side effects (dot-named `kind`) | `KraterOutboxDrainer` Durable Object (`apps/wire/src/krater/outbox-do.ts`) |
+| `herald_room_outbox` | Public generation-coalesced live-room wake-ups | `deliverHeraldRooms` (`apps/wire/src/herald/outbox.ts`) |
+| `herald_workshop_outbox` | Private generation-coalesced workshop wake-ups | `deliverWorkshopRooms` (`apps/wire/src/herald/outbox.ts`) |
+| `transactional_email_outbox` | Resend 4-class transactional email (30-day purge) | Scheduled transactional email dispatcher (`apps/wire/src/email/`) |
 
 Polling D1 on a cron for event-driven derivations wastes D1 row reads, introduces race windows,
 and violates Fable Rule A6/A7 ("the log is the truth; cheap by construction").

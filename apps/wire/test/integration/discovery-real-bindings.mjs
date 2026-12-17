@@ -2648,8 +2648,8 @@ async function runDiscovery() {
           ...beforeKnownCycle,
           events: beforeKnownCycle.events + 1,
           screening_publications: beforeKnownCycle.screening_publications + 1,
-          // Attributed claim revision enqueues both search.index and embedding.compute (602e68ce).
-          outbox: beforeKnownCycle.outbox + 2,
+          // Attributed claim revision enqueues search.index, embedding.compute, og.invalidate, and screening.enrich (G-05).
+          outbox: beforeKnownCycle.outbox + 4,
           versions: beforeKnownCycle.versions + 1,
           claim_versions_sum: beforeKnownCycle.claim_versions_sum + 2,
           cursor: beforeKnownCycle.cursor + 1,

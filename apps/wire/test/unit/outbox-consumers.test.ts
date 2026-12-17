@@ -15,12 +15,40 @@ import {
 } from "../../src/krater/krater.ts";
 import {
   cosineSimilarity,
-  enqueueOutboxJob,
   OUTBOX_LAUNCH_KINDS,
+  type OutboxJobKind,
+  outboxDedupeKey,
 } from "../../src/krater/outbox-consumers.ts";
 import { KraterOutboxDrainer, validateOutboxRow } from "../../src/krater/outbox-do.ts";
 import { selectCollapseDuplicateMove } from "../../src/mega-commands/duplicate-moves.ts";
 import { migratedSqlite, migratedSqliteD1 } from "../support/migrated-sqlite.ts";
+
+/** Test-only helper replacing the removed standalone non-transactional export. */
+async function enqueueOutboxJob(
+  db: D1Database,
+  input: {
+    readonly eventId: string;
+    readonly problemId: string;
+    readonly kind: OutboxJobKind;
+    readonly payloadSha256: string;
+    readonly createdAt?: string;
+  },
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO outbox (event_id, problem_id, kind, dedupe_key, payload_sha256, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      input.eventId,
+      input.problemId,
+      input.kind,
+      outboxDedupeKey(input.kind, input.eventId),
+      input.payloadSha256,
+      input.createdAt ?? new Date().toISOString(),
+    )
+    .run();
+}
 
 function localD1(
   sqlite: ReturnType<typeof migratedSqlite>,
@@ -227,6 +255,12 @@ describe("committed scientific claims produce semantic-discovery handoffs", () =
         { kind: "search.index", event_id: created.eventId, payload_sha256: created.payloadSha256 },
         {
           kind: "embedding.compute",
+          event_id: created.eventId,
+          payload_sha256: created.payloadSha256,
+        },
+        { kind: "og.invalidate", event_id: created.eventId, payload_sha256: created.payloadSha256 },
+        {
+          kind: "screening.enrich",
           event_id: created.eventId,
           payload_sha256: created.payloadSha256,
         },

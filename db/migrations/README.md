@@ -1,7 +1,13 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0185_pending_boundary_review.sql`.
+schema through `0186_outbox_kind_check.sql`.
+
+Migration `0186_outbox_kind_check.sql` adds `BEFORE INSERT` and `BEFORE UPDATE OF kind`
+triggers on `outbox` restricting `kind` to the six launch consumer kinds (`search.index`,
+`embedding.compute`, `synthesis.staleness`, `og.invalidate`, `notification.fanout`,
+`screening.enrich`) plus Tier-2 deferred `webhook.deliver`. Existing rows, rowids, and
+foreign-key references remain untouched. Apply before or alongside the matching Worker.
 
 Migration `0185_pending_boundary_review.sql` lets a pending case record a
 later requirement for human review after an outage or other retryable hold.
