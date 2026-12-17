@@ -290,7 +290,13 @@ describe("W6.6 Protocol Version Negotiation & Deprecation", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("asimp-protocol-version")).toBe("0.1.0");
     expect(res.headers.get("deprecation")).toBe("@1735689600");
-    expect(res.headers.get("sunset")).toBe("Wed, 31 Dec 2026 23:59:59 GMT");
+    const sunset = res.headers.get("sunset");
+    expect(sunset).toBe("Wed, 30 Jun 2027 23:59:59 GMT");
+    expect(new Date(sunset ?? "").toUTCString()).toBe(sunset);
+    expect(Date.parse(sunset ?? "")).toBeGreaterThan(Date.UTC(2026, 11, 31, 23, 59, 59));
+    // Should-fail control: 2026-12-31 is Thursday, not Wednesday (invalid IMF-fixdate).
+    const invalidHistoricalSunset = "Wed, 31 Dec 2026 23:59:59 GMT";
+    expect(new Date(invalidHistoricalSunset).toUTCString()).not.toBe(invalidHistoricalSunset);
     expect(res.headers.get("link")).toContain('rel="sunset"');
   });
 

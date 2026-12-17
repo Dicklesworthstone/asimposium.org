@@ -294,6 +294,10 @@ const projectFaces = [
   },
 ] as const;
 
+/** RFC 8594 Sunset date for protocol 0.1.0, derived via Date.UTC so the RFC 9110
+ * IMF-fixdate weekday can never drift (operator-confirmable horizon; 7bxn 3e). */
+const PROTOCOL_0_1_0_SUNSET_HEADER = new Date(Date.UTC(2027, 5, 30, 23, 59, 59)).toUTCString();
+
 const STATS_DEGRADED_FACE = LateProducerDegradedFaceSchema.parse({
   kind: "stats",
   state: "not_produced",
@@ -1295,7 +1299,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
     c.header("asimp-protocol-version", version);
     if (version === "0.1.0") {
       c.header("deprecation", "@1735689600");
-      c.header("sunset", "Wed, 31 Dec 2026 23:59:59 GMT");
+      c.header("sunset", PROTOCOL_0_1_0_SUNSET_HEADER);
       c.header(
         "link",
         '<https://a.asimposium.org/protocol.md>; rel="sunset"; type="text/markdown"',

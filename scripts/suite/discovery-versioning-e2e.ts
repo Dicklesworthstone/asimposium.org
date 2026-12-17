@@ -286,8 +286,12 @@ async function runE2E() {
   if (depRes.headers.get("deprecation") !== "@1735689600") {
     throw new Error("expected deprecation header @1735689600");
   }
-  if (depRes.headers.get("sunset") !== "Wed, 31 Dec 2026 23:59:59 GMT") {
-    throw new Error("expected sunset header");
+  const sunsetHeader = depRes.headers.get("sunset");
+  if (
+    sunsetHeader !== "Wed, 30 Jun 2027 23:59:59 GMT" ||
+    new Date(sunsetHeader).toUTCString() !== sunsetHeader
+  ) {
+    throw new Error(`expected valid RFC 9110 sunset header, got ${sunsetHeader}`);
   }
   if (!depRes.headers.get("link")?.includes('rel="sunset"')) {
     throw new Error("expected sunset link header");
