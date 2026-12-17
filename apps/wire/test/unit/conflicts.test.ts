@@ -34,6 +34,30 @@ describe("W5.5 / conflicts ledger unit tests", () => {
   };
 
   describe("validateConflictSubstance", () => {
+    test("requires distinct words in each alignment field independently", () => {
+      for (const field of [
+        "aligned_definitions",
+        "aligned_scope",
+        "aligned_quantifiers",
+        "smallest_disagreement",
+      ]) {
+        const repeated = validateConflictSubstance({
+          ...validRequest,
+          [field]: "Finite, finite scope FINITE.",
+        });
+        expect(repeated).toEqual({
+          valid: false,
+          reason: `${field} must contain at least 3 distinct words.`,
+        });
+        expect(
+          validateConflictSubstance({
+            ...validRequest,
+            [field]: "Рассматриваются только конечные группы.",
+          }).valid,
+        ).toBe(true);
+      }
+    });
+
     test("accepts valid conflict request", () => {
       const result = validateConflictSubstance(validRequest);
       expect(result.valid).toBe(true);

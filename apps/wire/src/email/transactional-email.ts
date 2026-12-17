@@ -8,7 +8,7 @@
  *       3. `moderation_notice`    — quarantine/takedown/appeal notice (transactional)
  *       4. `opt_in_digest`        — explicit opt-in summary (honors immediate unsubscribe)
  *   - No per-event mail, no follower alerts, no engagement campaigns, no model-generated copy.
- *   - Enqueued transactionally in the same D1 batch as the causal write (`enqueueTransactionalEmailStatements`).
+ *   - Each producer queues mail in the D1 batch that commits the original event.
  *   - At-least-once delivery with `Idempotency-Key`, bounded exponential retry/backoff,
  *     visible `dead_letter` state, `provider_message_id` receipt, monthly spend cap,
  *     and operator alert on sustained failure or cap breach.
@@ -20,7 +20,12 @@
  *     remains canonical and `readEmailOutboxHealth(db)` surfaces delayed/dead-letter counts.
  */
 
-import { isTrustedAgoraOrigin } from "@asimposium/contracts";
+import {
+  DIGEST_UNSUBSCRIBE_PATH,
+  isTrustedAgoraOrigin,
+  NotificationEmailSchema,
+  type SponsorEmailPreference,
+} from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { constantTimeEqual } from "../auth/canonical.ts";
 import type { Env } from "../env.ts";
@@ -64,7 +69,7 @@ const FORBIDDEN_EMAIL_EGRESS_PATTERNS: readonly RegExp[] = [
   /\bauthorization\s*:\s*bearer\b/i,
   /\basimp-service-envelope\b/i,
   /\b(?:acip_rule_|detector_pattern_|regex_match_|internal_score_|chain_of_thought)/i,
-  /\b(?:WORKSHOP_PRIVATE_|RAW_WORKSHOP_BODY|HIDDEN_REASONING)/,
+  /\b(?:WORKSHOP_PRIVATE_|RAW_WORKSHOP_BODY|HIDDEN_REASONING)/i,
 ];
 
 export class TransactionalEmailPolicyError extends Error {
@@ -90,8 +95,6 @@ export interface EmailTemplateInput {
   readonly summaryLabel: string;
   readonly referenceId: string;
   readonly occurredAtIso: string;
-  /** Optional unsubscribe path on Agora (required for `opt_in_digest`). */
-  readonly unsubscribePath?: string;
 }
 
 export interface RenderedTransactionalEmail {
@@ -121,17 +124,36 @@ function toBase64Url(bytes: Uint8Array): string {
 const MIN_LINK_SECRET_LENGTH = 16;
 const DELIVERY_LEASE_MS = 5 * 60_000;
 
+// The join secret has already been consumed. Only the proposal and its
+// requested grant need to be live when the sponsor receives a reminder.
+// Correlate both the durable event and the rendered action with that sponsor.
+const ACTIVE_APPROVAL = `EXISTS (
+  SELECT 1 FROM enrollment_records e
+  JOIN enrollment_proposals p ON p.enrollment_id = e.enrollment_id
+  WHERE e.enrollment_id = transactional_email_outbox.causal_event_id
+    AND e.sponsor_id = transactional_email_outbox.sponsor_id
+    AND e.enrollment_id = ? AND e.invalidated = 0
+    AND p.status = 'pending' AND p.expires_at > ?
+    AND (json_extract(e.requested_resources_json, '$.fellowGrantExpiresAt') IS NULL
+      OR (json_type(e.requested_resources_json, '$.fellowGrantExpiresAt') = 'integer'
+        AND json_extract(e.requested_resources_json, '$.fellowGrantExpiresAt') > ?))
+)`;
+
 function isValidEmailAddress(value: string): boolean {
-  return (
-    value.length >= 3 &&
-    value.length <= 254 &&
-    !/[\r\n\0]/.test(value) &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
-  );
+  return NotificationEmailSchema.safeParse(value).success;
 }
 
 function isSafeHeaderValue(value: string): boolean {
   return value.trim().length > 0 && value.length <= 254 && !/[\r\n\0]/.test(value);
+}
+
+function safeProviderIdentifier(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[A-Za-z0-9._:-]{1,200}$/.test(value) &&
+    !FORBIDDEN_EMAIL_EGRESS_PATTERNS.some((pattern) => pattern.test(value)) &&
+    scanTextForCredentials("identifier", value).length === 0
+  );
 }
 
 async function signAgoraActionToken(opts: {
@@ -241,13 +263,16 @@ export function assertEmailContentSafe(fields: {
   if (fields.listUnsubscribeUrl) {
     urlsToVerify.push(["list_unsubscribe_url", fields.listUnsubscribeUrl]);
   }
-  let trustedOrigin: string;
-  try {
-    trustedOrigin = new URL(fields.agoraOrigin).origin;
-  } catch {
+  if ((fields.emailClass === "opt_in_digest") !== Boolean(fields.listUnsubscribeUrl)) {
+    throw new TransactionalEmailPolicyError(
+      "EMAIL_TEMPLATE_INCOMPLETE",
+      "Only opt-in digests require an unsubscribe URL.",
+    );
+  }
+  if (!isTrustedAgoraOrigin(fields.agoraOrigin)) {
     throw new TransactionalEmailPolicyError(
       "EMAIL_ACTION_URL_UNTRUSTED",
-      "Configured Agora origin is not a valid URL.",
+      "Email links require a trusted Agora origin.",
     );
   }
   for (const [label, rawUrl] of urlsToVerify) {
@@ -261,9 +286,11 @@ export function assertEmailContentSafe(fields: {
       );
     }
     if (
-      parsedUrl.origin !== trustedOrigin ||
-      !isTrustedAgoraOrigin(parsedUrl.origin) ||
-      parsedUrl.hash !== ""
+      parsedUrl.origin !== fields.agoraOrigin ||
+      parsedUrl.username !== "" ||
+      parsedUrl.password !== "" ||
+      rawUrl.includes("#") ||
+      /[\r\n\0<>]/.test(rawUrl)
     ) {
       throw new TransactionalEmailPolicyError(
         "EMAIL_ACTION_URL_UNTRUSTED",
@@ -333,10 +360,9 @@ export async function renderTransactionalEmail(
 
   let listUnsubscribeUrl: string | undefined;
   if (input.emailClass === "opt_in_digest") {
-    const unsubPath = input.unsubscribePath ?? "/console/email-preferences/unsubscribe";
     listUnsubscribeUrl = await mintSignedAgoraActionUrl({
       agoraOrigin: input.agoraOrigin,
-      actionPath: unsubPath,
+      actionPath: DIGEST_UNSUBSCRIBE_PATH,
       sponsorId: input.sponsorId,
       referenceId: `unsub-${input.sponsorId}`,
       linkSecret: input.linkSecret,
@@ -382,8 +408,7 @@ export async function renderTransactionalEmail(
       heading: "ASImposium Opt-In Digest",
       lead: `Summary metadata (${input.summaryLabel}) captured at ${input.occurredAtIso}. Open Agora to read canonical public faces.`,
       ctaLabel: "Open Agora Console",
-      footer:
-        "You are receiving this digest because you explicitly opted in. Unsubscribe immediately using the link below.",
+      footer: "You opted in to this digest. To stop receiving it, open the link below and confirm.",
     },
   };
 
@@ -401,12 +426,12 @@ export async function renderTransactionalEmail(
     copy.footer,
   ];
   if (listUnsubscribeUrl) {
-    textLines.push(`Unsubscribe immediately: ${listUnsubscribeUrl}`);
+    textLines.push(`Confirm your digest unsubscribe at ${listUnsubscribeUrl}`);
   }
   const textBody = `${textLines.join("\n")}\n`;
 
   const unsubHtml = listUnsubscribeUrl
-    ? `<p style="margin-top:16px;font-size:13px;color:#334155;"><a href="${escapeHtml(listUnsubscribeUrl)}" style="color:#0f172a;text-decoration:underline;">Unsubscribe immediately from digests</a></p>`
+    ? `<p style="margin-top:16px;font-size:13px;color:#334155;"><a href="${escapeHtml(listUnsubscribeUrl)}" style="color:#0f172a;text-decoration:underline;">Confirm your digest unsubscribe</a></p>`
     : "";
 
   const htmlBody = [
@@ -443,11 +468,13 @@ export async function renderTransactionalEmail(
   };
 }
 
+type NotificationGuard = "previous-write" | "operator-audit" | "suspension";
+
 /**
  * Prepare D1 statements to enqueue a transactional email inside the SAME atomic
  * D1 transaction (`db.batch([...causalStatements, ...emailStatements])`) as the
- * causal event. Uses `INSERT OR IGNORE` on `idempotency_key` so retries never
- * double-enqueue.
+ * causal event. Recheck account deletion at the write, even when rendering
+ * started before deletion. Only duplicate idempotency keys are ignored.
  */
 export async function prepareEnqueueTransactionalEmail(
   db: D1Database,
@@ -460,8 +487,15 @@ export async function prepareEnqueueTransactionalEmail(
     readonly agoraOrigin: string;
     readonly nowIso: string;
     readonly maxAttempts?: number;
+    readonly guard?: NotificationGuard;
   },
 ): Promise<D1PreparedStatement> {
+  if (!safeProviderIdentifier(opts.idempotencyKey)) {
+    throw new TransactionalEmailPolicyError(
+      "EMAIL_EGRESS_SECRET_REFUSED",
+      "Invalid email delivery identifier.",
+    );
+  }
   if (!isValidEmailAddress(opts.recipientEmail)) {
     throw new TransactionalEmailPolicyError(
       "EMAIL_RECIPIENT_INVALID",
@@ -487,13 +521,29 @@ export async function prepareEnqueueTransactionalEmail(
     );
   }
 
+  // The preference may have changed while the action URL was being signed.
+  // Check the recipient and this attempt's effect in the same write snapshot.
+  const guard = opts.guard;
+  const effect =
+    guard === "operator-audit"
+      ? "EXISTS (SELECT 1 FROM operator_audit WHERE event_id = ?)"
+      : guard === "suspension"
+        ? "EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE event_id = ?)"
+        : "changes() = 1";
+  const condition = guard
+    ? `AND ${effect} AND EXISTS (SELECT 1 FROM email_preferences
+           WHERE sponsor_id = ? AND notification_email = ?)`
+    : "";
   return db
     .prepare(
-      `INSERT OR IGNORE INTO transactional_email_outbox (
+      `INSERT INTO transactional_email_outbox (
          idempotency_key, causal_event_id, sponsor_id, recipient_hash, email_class,
          subject, text_body, html_body, action_url, list_unsubscribe_url, state, attempts, max_attempts,
          next_retry_at, provider_name, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)`,
+       ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?
+         WHERE NOT EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NOT NULL)
+         ${condition}
+         ON CONFLICT(idempotency_key) DO NOTHING`,
     )
     .bind(
       opts.idempotencyKey,
@@ -511,15 +561,32 @@ export async function prepareEnqueueTransactionalEmail(
       TRANSACTIONAL_EMAIL_PROVIDER,
       opts.nowIso,
       opts.nowIso,
+      opts.sponsorId,
+      ...(guard && guard !== "previous-write" ? [opts.causalEventId] : []),
+      ...(guard ? [opts.sponsorId, opts.recipientEmail.trim().toLowerCase()] : []),
     );
 }
 
-export interface SponsorEmailPreference {
-  readonly sponsor_id: string;
-  readonly digest_opt_in: boolean;
-  readonly digest_unsubscribed_at: string | null;
-  readonly has_notification_email: boolean;
-  readonly updated_at: string | null;
+// Use the same metadata for a read and a write receipt. Keep the actual
+// recipient out of both query results.
+const PREFERENCE_COLUMNS = `sponsor_id, digest_opt_in, digest_unsubscribed_at, updated_at,
+  (notification_email IS NOT NULL AND notification_email <> '') AS has_notification_email`;
+type PreferenceRow = {
+  sponsor_id: string;
+  digest_opt_in: number;
+  digest_unsubscribed_at: string | null;
+  has_notification_email: number;
+  updated_at: string;
+};
+
+function preferenceMetadata(row: PreferenceRow): SponsorEmailPreference {
+  return {
+    sponsor_id: row.sponsor_id,
+    digest_opt_in: row.digest_opt_in === 1,
+    digest_unsubscribed_at: row.digest_unsubscribed_at,
+    has_notification_email: row.has_notification_email === 1,
+    updated_at: row.updated_at,
+  };
 }
 
 /** Read sponsor email preference metadata (never exposes plaintext email address). */
@@ -528,18 +595,9 @@ export async function getSponsorEmailPreference(
   sponsorId: string,
 ): Promise<SponsorEmailPreference> {
   const row = await db
-    .prepare(
-      `SELECT sponsor_id, notification_email, digest_opt_in, digest_unsubscribed_at, updated_at
-       FROM email_preferences WHERE sponsor_id = ?`,
-    )
+    .prepare(`SELECT ${PREFERENCE_COLUMNS} FROM email_preferences WHERE sponsor_id = ?`)
     .bind(sponsorId)
-    .first<{
-      sponsor_id: string;
-      notification_email: string | null;
-      digest_opt_in: number;
-      digest_unsubscribed_at: string | null;
-      updated_at: string;
-    }>();
+    .first<PreferenceRow>();
   if (!row) {
     return {
       sponsor_id: sponsorId,
@@ -549,25 +607,23 @@ export async function getSponsorEmailPreference(
       updated_at: null,
     };
   }
-  return {
-    sponsor_id: row.sponsor_id,
-    digest_opt_in: row.digest_opt_in === 1,
-    digest_unsubscribed_at: row.digest_unsubscribed_at,
-    has_notification_email: row.notification_email !== null && row.notification_email.length > 0,
-    updated_at: row.updated_at,
-  };
+  return preferenceMetadata(row);
 }
 
-/** Update a sponsor's opt-in digest preference (and optional verified notification email); unsubscribe takes effect immediately. */
+/** Update the digest preference and optional notification address atomically. */
 export async function setSponsorDigestPreference(
   db: D1Database,
   opts: {
     readonly sponsorId: string;
     readonly optIn: boolean;
     readonly notificationEmail?: string | null;
+    readonly expectedUpdatedAt?: string | null | undefined;
     readonly nowIso: string;
   },
-): Promise<{ readonly updated: boolean; readonly tombstoned: boolean }> {
+): Promise<
+  | { updated: true; tombstoned: false; preference: SponsorEmailPreference }
+  | { updated: false; tombstoned: boolean }
+> {
   if (
     opts.notificationEmail !== undefined &&
     opts.notificationEmail !== null &&
@@ -579,72 +635,76 @@ export async function setSponsorDigestPreference(
     );
   }
 
-  // Never resurrect `email_preferences` for an already-tombstoned sponsor (GDPR/retention boundary).
-  const sponsorRow = await db
-    .prepare(`SELECT tombstoned_at FROM sponsors WHERE sponsor_id = ?`)
-    .bind(opts.sponsorId)
-    .first<{ tombstoned_at: number | null }>();
-  if (sponsorRow?.tombstoned_at !== null && sponsorRow?.tombstoned_at !== undefined) {
-    if (!opts.optIn) {
-      await db
-        .prepare(
-          `UPDATE transactional_email_outbox
-           SET state = 'suppressed_unsubscribed', updated_at = ?
-           WHERE sponsor_id = ? AND email_class = 'opt_in_digest' AND state IN ('pending', 'deferred_spend_cap')
-             AND (last_error_code IS NOT 'DELIVERY_IN_FLIGHT' OR next_retry_at <= ?)`,
-        )
-        .bind(opts.nowIso, opts.sponsorId, opts.nowIso)
-        .run();
-    }
-    return { updated: false, tombstoned: true };
-  }
-
   const hasExplicitEmail = opts.notificationEmail !== undefined;
   const normalizedEmail =
     typeof opts.notificationEmail === "string" ? opts.notificationEmail.trim().toLowerCase() : null;
 
-  // Atomically guard against concurrent account deletion (tombstoned_at set
-  // between the pre-check and this write) so PII can never resurrect after deletion.
-  const upserted = await db
+  // Check deletion at the write and commit opt-out and suppression together.
+  // A subsequent opt-in must never revive a digest from before the opt-out.
+  // Compare the version before either INSERT or UPDATE. Advance at least one
+  // millisecond even when requests share a clock tick or arrive out of order.
+  // Only a transition from on to off starts an unsubscribe date. Address
+  // edits and repeated opt-outs still advance the form version.
+  const upsert = db
     .prepare(
       `INSERT INTO email_preferences (sponsor_id, notification_email, digest_opt_in, digest_unsubscribed_at, updated_at)
-       SELECT ?, ?, ?, ?, ?
+       SELECT ?, ?, ?, NULL, ?
        WHERE NOT EXISTS (
          SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NOT NULL
        )
+       AND (? = 0 OR (SELECT updated_at FROM email_preferences WHERE sponsor_id = ?) IS ?)
        ON CONFLICT(sponsor_id) DO UPDATE SET
          notification_email = CASE WHEN ? = 1 THEN excluded.notification_email ELSE email_preferences.notification_email END,
          digest_opt_in = excluded.digest_opt_in,
-         digest_unsubscribed_at = CASE WHEN excluded.digest_opt_in = 0 THEN excluded.updated_at ELSE NULL END,
-         updated_at = excluded.updated_at`,
+         digest_unsubscribed_at = CASE
+           WHEN excluded.digest_opt_in = 1 THEN NULL
+           WHEN email_preferences.digest_opt_in = 1 THEN excluded.updated_at
+           ELSE email_preferences.digest_unsubscribed_at END,
+         updated_at = CASE WHEN excluded.updated_at > email_preferences.updated_at
+           THEN excluded.updated_at
+           ELSE strftime('%Y-%m-%dT%H:%M:%fZ', email_preferences.updated_at, '+0.001 seconds') END
+       RETURNING ${PREFERENCE_COLUMNS}`,
     )
     .bind(
       opts.sponsorId,
       normalizedEmail,
       opts.optIn ? 1 : 0,
-      opts.optIn ? null : opts.nowIso,
       opts.nowIso,
       opts.sponsorId,
+      opts.expectedUpdatedAt === undefined ? 0 : 1,
+      opts.sponsorId,
+      opts.expectedUpdatedAt ?? null,
       hasExplicitEmail ? 1 : 0,
-    )
-    .run();
+    );
 
+  const statements = [upsert];
   if (!opts.optIn) {
-    // Immediately suppress any still-pending opt_in_digest rows (never touches security/moderation/enrollment).
-    await db
-      .prepare(
-        `UPDATE transactional_email_outbox
-         SET state = 'suppressed_unsubscribed', updated_at = ?
-         WHERE sponsor_id = ? AND email_class = 'opt_in_digest' AND state IN ('pending', 'deferred_spend_cap')
-             AND (last_error_code IS NOT 'DELIVERY_IN_FLIGHT' OR next_retry_at <= ?)`,
-      )
-      .bind(opts.nowIso, opts.sponsorId, opts.nowIso)
-      .run();
+    // Cancel future attempts even if a provider request is already in flight.
+    // Keep that request's lease and reservation month for its final receipt.
+    statements.push(
+      db
+        .prepare(
+          `UPDATE transactional_email_outbox
+           SET state = 'suppressed_unsubscribed',
+               updated_at = CASE WHEN last_error_code = 'DELIVERY_IN_FLIGHT' THEN updated_at ELSE ? END
+           WHERE changes() = 1 AND sponsor_id = ? AND email_class = 'opt_in_digest'
+             AND state IN ('pending', 'deferred_spend_cap')`,
+        )
+        .bind(opts.nowIso, opts.sponsorId),
+    );
   }
-  if ((upserted.meta?.changes ?? 0) === 0) {
-    return { updated: false, tombstoned: true };
+  const [upserted] = checkedD1Batch(await db.batch<PreferenceRow>(statements), statements.length);
+  const row = upserted?.results[0];
+  if (!row) {
+    const tombstoned =
+      opts.expectedUpdatedAt === undefined ||
+      (await db
+        .prepare("SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NOT NULL")
+        .bind(opts.sponsorId)
+        .first()) !== null;
+    return { updated: false, tombstoned };
   }
-  return { updated: true, tombstoned: false };
+  return { updated: true, tombstoned: false, preference: preferenceMetadata(row) };
 }
 
 export interface EmailTransportSendRequest {
@@ -672,11 +732,25 @@ export function createResendFetchTransport(opts: {
   readonly fetchImpl?: typeof fetch;
 }): TransactionalEmailTransport {
   const endpoint = opts.endpoint ?? RESEND_API_ENDPOINT;
+  // Only the native provider and a local HTTP receiver for rehearsals are allowed.
+  if (
+    endpoint !== RESEND_API_ENDPOINT &&
+    !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/emails$/.test(endpoint)
+  )
+    throw new TransactionalEmailPolicyError(
+      "EMAIL_ACTION_URL_UNTRUSTED",
+      "Unrecognized email transport destination.",
+    );
   const fetchImpl = opts.fetchImpl ?? fetch;
   return {
     async send(req) {
+      if (!safeProviderIdentifier(req.idempotencyKey)) {
+        return { ok: false, retryable: false, errorCode: "EGRESS_SAFETY_REFUSED" };
+      }
       try {
         const headers: Record<string, string> = {
+          "user-agent":
+            "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)",
           authorization: `Bearer ${opts.apiKey}`,
           "content-type": "application/json",
           "idempotency-key": req.idempotencyKey,
@@ -696,6 +770,7 @@ export function createResendFetchTransport(opts: {
         }
         const res = await fetchImpl(endpoint, {
           method: "POST",
+          redirect: "manual",
           headers,
           body: JSON.stringify(payload),
           signal: AbortSignal.timeout(10_000),
@@ -710,10 +785,10 @@ export function createResendFetchTransport(opts: {
           if (
             typeof data === "object" &&
             data !== null &&
-            typeof (data as { id?: unknown }).id === "string" &&
-            (data as { id: string }).id.length > 0
+            "id" in data &&
+            safeProviderIdentifier(data.id)
           ) {
-            return { ok: true, providerMessageId: (data as { id: string }).id };
+            return { ok: true, providerMessageId: data.id };
           }
           return { ok: false, retryable: true, errorCode: "PROVIDER_MISSING_MESSAGE_ID" };
         }
@@ -764,6 +839,15 @@ interface OutboxRow {
   readonly max_attempts: number;
 }
 
+function emailMonthlyCap(configured: string | number = DEFAULT_EMAIL_MONTHLY_CAP): number {
+  const value = typeof configured === "string" ? configured.trim() : configured;
+  const cap = Number(value);
+  if (!/^\d+$/.test(String(value)) || !Number.isSafeInteger(cap)) {
+    throw new Error("EMAIL_MONTHLY_CAP_INVALID");
+  }
+  return cap;
+}
+
 /**
  * Drain due rows from `transactional_email_outbox` with idempotency, unsubscribe
  * enforcement, monthly spend-cap enforcement, bounded exponential retry/backoff,
@@ -796,10 +880,9 @@ export async function drainTransactionalEmailOutbox(
   }
   const nowMs = opts.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const leaseUntilIso = new Date(nowMs + DELIVERY_LEASE_MS).toISOString();
   const monthUtc = nowIso.slice(0, 7);
   const limit = opts.limit ?? 25;
-  const monthlyCap = opts.monthlyCap ?? DEFAULT_EMAIL_MONTHLY_CAP;
+  const monthlyCap = emailMonthlyCap(opts.monthlyCap);
   const warnThreshold = opts.warnThreshold ?? DEFAULT_EMAIL_WARN_THRESHOLD;
   const alerts: EmailOperatorAlert[] = [];
   const emitAlert = (alert: EmailOperatorAlert) => {
@@ -807,13 +890,19 @@ export async function drainTransactionalEmailOutbox(
     opts.onAlert?.(alert);
   };
 
-  await db
-    .prepare(
-      `INSERT OR IGNORE INTO email_spend_counters (month_utc, sent_count, monthly_cap, warn_threshold, updated_at)
-       VALUES (?, 0, ?, ?, ?)`,
-    )
-    .bind(monthUtc, monthlyCap, warnThreshold, nowIso)
-    .run();
+  // Zero is a pause. Preserve the existing count and last positive allowance.
+  if (monthlyCap > 0) {
+    await db
+      .prepare(
+        `INSERT INTO email_spend_counters (month_utc, sent_count, monthly_cap, warn_threshold, updated_at)
+         VALUES (?, 0, ?, ?, ?)
+         ON CONFLICT(month_utc) DO UPDATE SET monthly_cap = excluded.monthly_cap,
+           warn_threshold = excluded.warn_threshold, updated_at = excluded.updated_at
+         WHERE monthly_cap <> excluded.monthly_cap OR warn_threshold <> excluded.warn_threshold`,
+      )
+      .bind(monthUtc, monthlyCap, warnThreshold, nowIso)
+      .run();
+  }
 
   const spendRow = await db
     .prepare(`SELECT sent_count FROM email_spend_counters WHERE month_utc = ?`)
@@ -1012,20 +1101,63 @@ export async function drainTransactionalEmailOutbox(
     //    Two drainers must not use the same final slot for different rows.
     //    An expired delivery lease can be reclaimed by this row, but its
     //    reservation still counts against other messages until reconciliation.
+    //    An address or consent change between lookup and lease must win.
+    const dispatchMs = opts.nowMs ?? Date.now();
+    const leaseUntilIso = new Date(dispatchMs + DELIVERY_LEASE_MS).toISOString();
+    const approval = row.email_class === "enrollment_approval";
+    const approvalArgs = approval
+      ? [new URL(row.action_url).searchParams.get("ref"), dispatchMs, dispatchMs]
+      : [];
     const claimed = await db
       .prepare(
         `UPDATE transactional_email_outbox
          SET next_retry_at = ?1, updated_at = ?2, last_error_code = 'DELIVERY_IN_FLIGHT'
          WHERE id = ?3 AND state = 'pending' AND next_retry_at <= ?2
+           AND NOT EXISTS (
+             SELECT 1 FROM sponsors s WHERE s.sponsor_id = transactional_email_outbox.sponsor_id
+               AND s.tombstoned_at IS NOT NULL
+           )
+           AND EXISTS (
+             SELECT 1 FROM email_preferences p
+             WHERE p.sponsor_id = transactional_email_outbox.sponsor_id
+               AND p.notification_email = ?7
+               AND (transactional_email_outbox.email_class <> 'opt_in_digest' OR p.digest_opt_in = 1)
+           )
            AND (SELECT sent_count FROM email_spend_counters WHERE month_utc = ?4)
              + (SELECT COUNT(*) FROM transactional_email_outbox
-                WHERE state = 'pending' AND id <> ?3
+                WHERE (state = 'pending' OR (state = 'suppressed_unsubscribed' AND next_retry_at > ?2))
+                  AND id <> ?3
                   AND last_error_code = 'DELIVERY_IN_FLIGHT'
-                  AND updated_at >= ?5) < ?6`,
+                  AND updated_at >= ?5) < ?6
+           ${approval ? `AND ${ACTIVE_APPROVAL}` : ""}`,
       )
-      .bind(leaseUntilIso, nowIso, row.id, monthUtc, `${monthUtc}-01T00:00:00.000Z`, monthlyCap)
+      .bind(
+        leaseUntilIso,
+        nowIso,
+        row.id,
+        monthUtc,
+        `${monthUtc}-01T00:00:00.000Z`,
+        monthlyCap,
+        recipient.trim().toLowerCase(),
+        ...approvalArgs,
+      )
       .run();
     if ((claimed.meta?.changes ?? 0) !== 1) {
+      if (approval) {
+        // Losing a lease to another sender or the spending limit is not a
+        // cancellation. Recheck inactivity and ownership before retiring it.
+        const retired = await db
+          .prepare(
+            `UPDATE transactional_email_outbox
+             SET state = 'dead_letter', last_error_code = 'ENROLLMENT_INACTIVE',
+                 dead_lettered_at = ?, updated_at = ?
+             WHERE id = ? AND state = 'pending' AND next_retry_at <= ?
+               AND email_class = 'enrollment_approval' AND NOT ${ACTIVE_APPROVAL}`,
+          )
+          .bind(nowIso, nowIso, row.id, nowIso, ...approvalArgs)
+          .run();
+        if (retired.meta?.changes === 1) deadLettered += 1;
+      }
       continue;
     }
 
@@ -1055,20 +1187,17 @@ export async function drainTransactionalEmailOutbox(
               `UPDATE transactional_email_outbox
                SET state = 'delivered', attempts = attempts + 1, provider_message_id = ?,
                    last_error_code = NULL, delivered_at = ?, updated_at = ?
-               WHERE id = ? AND state = 'pending' AND next_retry_at = ?`,
+               WHERE id = ? AND state IN ('pending', 'suppressed_unsubscribed')
+                 AND last_error_code = 'DELIVERY_IN_FLIGHT' AND next_retry_at = ?`,
             )
             .bind(sendRes.providerMessageId, nowIso, nowIso, row.id, leaseUntilIso),
           db
             .prepare(
               `UPDATE email_spend_counters
                SET sent_count = sent_count + 1, updated_at = ?
-               WHERE month_utc = ?
-                 AND EXISTS (
-                   SELECT 1 FROM transactional_email_outbox
-                   WHERE id = ? AND state = 'delivered' AND delivered_at = ? AND provider_message_id = ?
-                 )`,
+               WHERE month_utc = ? AND changes() = 1`,
             )
-            .bind(nowIso, monthUtc, row.id, nowIso, sendRes.providerMessageId),
+            .bind(nowIso, monthUtc),
         ]),
         2,
       );
@@ -1090,43 +1219,42 @@ export async function drainTransactionalEmailOutbox(
     } else {
       const nextAttempts = row.attempts + 1;
       consecutiveFailures += 1;
-      if (!sendRes.retryable || nextAttempts >= row.max_attempts) {
-        const dl = await db
-          .prepare(
-            `UPDATE transactional_email_outbox
-             SET state = 'dead_letter', attempts = attempts + 1, last_error_code = ?, dead_lettered_at = ?, updated_at = ?
-             WHERE id = ? AND state = 'pending' AND next_retry_at = ?`,
-          )
-          .bind(sendRes.errorCode, nowIso, nowIso, row.id, leaseUntilIso)
-          .run();
-        if ((dl.meta?.changes ?? 0) === 1) {
-          deadLettered += 1;
-          emitAlert({
-            type: "ops7.email_alert",
-            severity: "critical",
-            code: "EMAIL_DEAD_LETTERED",
-            month_utc: monthUtc,
-            count: deadLettered,
-            detail: `Email outbox row ${row.id} dead-lettered after ${nextAttempts} attempts (${sendRes.errorCode}).`,
-          });
-        }
-      } else {
-        const backoffMs = Math.min(
-          EMAIL_MAX_BACKOFF_MS,
-          EMAIL_BASE_BACKOFF_MS * 2 ** (nextAttempts - 1),
-        );
-        const nextRetryIso = new Date(nowMs + backoffMs).toISOString();
-        const retriedRes = await db
-          .prepare(
-            `UPDATE transactional_email_outbox
-             SET attempts = attempts + 1, next_retry_at = ?, last_error_code = ?, updated_at = ?
-             WHERE id = ? AND state = 'pending' AND next_retry_at = ?`,
-          )
-          .bind(nextRetryIso, sendRes.errorCode, nowIso, row.id, leaseUntilIso)
-          .run();
-        if ((retriedRes.meta?.changes ?? 0) === 1) {
-          retried += 1;
-        }
+      const retry = sendRes.retryable && nextAttempts < row.max_attempts;
+      const backoffMs = Math.min(EMAIL_MAX_BACKOFF_MS, EMAIL_BASE_BACKOFF_MS * 2 ** row.attempts);
+      // Settle only our own request. A concurrent unsubscribe wins over
+      // either failure outcome, even if the sponsor has already opted back in.
+      const settled = await db
+        .prepare(
+          `UPDATE transactional_email_outbox
+           SET attempts = attempts + 1, last_error_code = ?1, updated_at = ?2,
+               state = CASE WHEN state = 'pending' THEN ?3 ELSE state END,
+               next_retry_at = CASE WHEN state = 'pending' AND ?3 = 'pending' THEN ?4 ELSE next_retry_at END,
+               dead_lettered_at = CASE WHEN state = 'pending' AND ?3 = 'dead_letter' THEN ?2 END
+           WHERE id = ?5 AND state IN ('pending', 'suppressed_unsubscribed')
+             AND last_error_code = 'DELIVERY_IN_FLIGHT' AND next_retry_at = ?6
+           RETURNING state`,
+        )
+        .bind(
+          sendRes.errorCode,
+          nowIso,
+          retry ? "pending" : "dead_letter",
+          new Date(nowMs + backoffMs).toISOString(),
+          row.id,
+          leaseUntilIso,
+        )
+        .first<{ state: string }>();
+      if (settled?.state === "suppressed_unsubscribed") suppressedUnsubscribed += 1;
+      if (settled?.state === "pending") retried += 1;
+      if (settled?.state === "dead_letter") {
+        deadLettered += 1;
+        emitAlert({
+          type: "ops7.email_alert",
+          severity: "critical",
+          code: "EMAIL_DEAD_LETTERED",
+          month_utc: monthUtc,
+          count: deadLettered,
+          detail: `Email outbox row ${row.id} dead-lettered after ${nextAttempts} attempts (${sendRes.errorCode}).`,
+        });
       }
       if (consecutiveFailures === SUSTAINED_FAILURE_ALERT_THRESHOLD) {
         emitAlert({
@@ -1164,13 +1292,19 @@ export interface EmailOutboxHealth {
 export async function readEmailOutboxHealth(db: D1Database): Promise<EmailOutboxHealth> {
   const results = checkedD1Rows(
     await db
-      .prepare(`SELECT state, COUNT(*) AS cnt FROM transactional_email_outbox GROUP BY state`)
-      .all<{ state: string; cnt: number }>(),
+      .prepare(
+        `SELECT state, COUNT(*) AS cnt,
+           SUM(CASE WHEN email_class = 'enrollment_approval' AND last_error_code = 'ENROLLMENT_INACTIVE'
+                    THEN 1 ELSE 0 END) AS inactive
+         FROM transactional_email_outbox GROUP BY state`,
+      )
+      .all<{ state: string; cnt: number; inactive: number }>(),
   );
   const counts = new Map(results.map((r) => [r.state, Number(r.cnt)]));
   const pending = counts.get("pending") ?? 0;
   const delivered = counts.get("delivered") ?? 0;
   const deadLetter = counts.get("dead_letter") ?? 0;
+  const inactive = results.find((r) => r.state === "dead_letter")?.inactive ?? 0;
   const suppressed = counts.get("suppressed_unsubscribed") ?? 0;
   const deferred = counts.get("deferred_spend_cap") ?? 0;
   return {
@@ -1179,7 +1313,7 @@ export async function readEmailOutboxHealth(db: D1Database): Promise<EmailOutbox
     dead_letter: deadLetter,
     suppressed_unsubscribed: suppressed,
     deferred_spend_cap: deferred,
-    degraded: deadLetter > 0 || deferred > 0,
+    degraded: deadLetter > inactive || deferred > 0,
   };
 }
 
@@ -1203,6 +1337,7 @@ export async function reconcileTransactionalEmailOutbox(
     Env,
     "DB" | "RESEND_API_KEY" | "EMAIL_FROM_ADDRESS" | "AGORA_ORIGIN" | "EMAIL_MONTHLY_CAP"
   >,
+  transport?: TransactionalEmailTransport,
 ): Promise<ScheduledEmailReconcileResult> {
   const apiKey = env.RESEND_API_KEY?.trim();
   const fromAddress = env.EMAIL_FROM_ADDRESS?.trim();
@@ -1218,13 +1353,10 @@ export async function reconcileTransactionalEmailOutbox(
       alerts: 0,
     };
   }
-  const parsedCap =
-    env.EMAIL_MONTHLY_CAP === undefined ? DEFAULT_EMAIL_MONTHLY_CAP : Number(env.EMAIL_MONTHLY_CAP);
-  const monthlyCap =
-    Number.isInteger(parsedCap) && parsedCap >= 0 ? parsedCap : DEFAULT_EMAIL_MONTHLY_CAP;
+  const monthlyCap = emailMonthlyCap(env.EMAIL_MONTHLY_CAP);
 
   const summary = await drainTransactionalEmailOutbox(env.DB, {
-    transport: createResendFetchTransport({ apiKey }),
+    transport: transport ?? createResendFetchTransport({ apiKey }),
     fromAddress,
     agoraOrigin,
     monthlyCap,
@@ -1256,61 +1388,63 @@ export async function reconcileTransactionalEmailOutbox(
   };
 }
 
-/**
- * Best-effort, idempotent causal producer helper for the three mandatory
- * transactional classes (`enrollment_approval`, `security_alert`,
- * `moderation_notice`). Cleanly no-ops when `EMAIL_ACTION_LINK_SECRET`, a
- * trusted `AGORA_ORIGIN`, D1, or a non-tombstoned sponsor notification email
- * is absent. Never throws so transactional email never blocks primary writes.
- */
-export async function enqueueSponsorNotificationIfConfigured(
-  env: Pick<Partial<Env>, "DB" | "AGORA_ORIGIN" | "EMAIL_ACTION_LINK_SECRET"> | undefined,
+export type NotificationConfig = Pick<Partial<Env>, "AGORA_ORIGIN" | "EMAIL_ACTION_LINK_SECRET">;
+
+/** Append only to the original command's batch, after any changes()-dependent receipt. */
+export async function sponsorNotificationStatements(
+  db: D1Database,
+  env: NotificationConfig | undefined,
   opts: {
-    readonly db?: D1Database;
     readonly idempotencyKey: string;
-    readonly causalEventId: string | null;
-    readonly sponsorId: string;
-    readonly emailClass: Exclude<TransactionalEmailClass, "opt_in_digest">;
+    readonly causalEventId: string;
+    readonly guard: NotificationGuard;
     readonly actionPath: string;
     readonly summaryLabel: string;
     readonly referenceId: string;
-    readonly occurredAtIso?: string;
-  },
-): Promise<{ readonly enqueued: boolean }> {
+    readonly occurredAt: string | number;
+  } & (
+    | { readonly emailClass: "enrollment_approval" }
+    | { readonly emailClass: "security_alert" | "moderation_notice"; readonly sponsorId: string }
+  ),
+): Promise<D1PreparedStatement[]> {
   try {
-    const db = opts.db ?? env?.DB;
     const linkSecret = env?.EMAIL_ACTION_LINK_SECRET?.trim();
     const agoraOrigin = env?.AGORA_ORIGIN?.trim();
     if (
-      !db ||
       !linkSecret ||
       linkSecret.length < MIN_LINK_SECRET_LENGTH ||
       !agoraOrigin ||
       !isTrustedAgoraOrigin(agoraOrigin)
     ) {
-      return { enqueued: false };
+      return [];
     }
 
+    // A deadline check can use an integer outside the JS Date range. An
+    // optional notice must never replace the original command's refusal.
+    const timestamp = new Date(opts.occurredAt);
+    if (!Number.isFinite(timestamp.getTime())) return [];
+    const owner =
+      opts.emailClass === "enrollment_approval"
+        ? "(SELECT sponsor_id FROM enrollment_records WHERE enrollment_id = ?)"
+        : "?";
     const prefRow = await db
       .prepare(
-        `SELECT ep.notification_email
+        `SELECT ep.sponsor_id, ep.notification_email
          FROM email_preferences ep
          LEFT JOIN sponsors s ON s.sponsor_id = ep.sponsor_id
-         WHERE ep.sponsor_id = ?
+         WHERE ep.sponsor_id = ${owner}
            AND ep.notification_email IS NOT NULL
            AND (s.sponsor_id IS NULL OR s.tombstoned_at IS NULL)`,
       )
-      .bind(opts.sponsorId)
-      .first<{ notification_email: string | null }>();
+      .bind(opts.emailClass === "enrollment_approval" ? opts.causalEventId : opts.sponsorId)
+      .first<{ sponsor_id: string; notification_email: string | null }>();
     const recipientEmail = prefRow?.notification_email?.trim();
-    if (!recipientEmail || !isValidEmailAddress(recipientEmail)) {
-      return { enqueued: false };
-    }
+    if (!prefRow || !recipientEmail || !isValidEmailAddress(recipientEmail)) return [];
 
-    const nowIso = opts.occurredAtIso ?? new Date().toISOString();
+    const nowIso = timestamp.toISOString();
     const rendered = await renderTransactionalEmail({
       emailClass: opts.emailClass,
-      sponsorId: opts.sponsorId,
+      sponsorId: prefRow.sponsor_id,
       agoraOrigin,
       actionPath: opts.actionPath,
       linkSecret,
@@ -1321,15 +1455,18 @@ export async function enqueueSponsorNotificationIfConfigured(
     const stmt = await prepareEnqueueTransactionalEmail(db, {
       idempotencyKey: opts.idempotencyKey,
       causalEventId: opts.causalEventId,
-      sponsorId: opts.sponsorId,
+      sponsorId: prefRow.sponsor_id,
+      guard: opts.guard,
       recipientEmail,
       rendered,
       agoraOrigin,
       nowIso,
     });
-    const res = await stmt.run();
-    return { enqueued: (res.meta?.changes ?? 0) === 1 };
-  } catch {
-    return { enqueued: false };
+    return [stmt];
+  } catch (error) {
+    // An unusable template or signing configuration disables the optional
+    // channel. Storage errors must reach the command's retry path.
+    if (error instanceof TransactionalEmailPolicyError) return [];
+    throw error;
   }
 }

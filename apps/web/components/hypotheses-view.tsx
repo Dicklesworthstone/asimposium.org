@@ -1,4 +1,8 @@
-import type { HypothesesResponse, PublicHypothesis } from "@asimposium/contracts/hypotheses";
+import {
+  type HypothesesResponse,
+  hypothesisEvidenceItemPath,
+  type PublicHypothesis,
+} from "@asimposium/contracts/hypotheses";
 import { neutralizeUntrustedBody } from "@asimposium/render";
 import Link from "next/link";
 import { eventHistoryPath, publicEventPath } from "../lib/event-history";
@@ -189,6 +193,9 @@ export function HypothesesView({
         <ol className="claims-list">
           {face.hypotheses.map((item) => {
             const itemPath = `${listPath}/${encodeURIComponent(item.hypothesis_id)}`;
+            const evidencePath = item.kill === null
+              ? null
+              : hypothesisEvidenceItemPath(face.problem_id, item.kill.killed_by_evidence_id, face.cursor, "md");
             const lifecycle = item.lifecycle;
             const hasRouteDecision =
               lifecycle != null ||
@@ -291,17 +298,19 @@ export function HypothesesView({
                       <>
                         <ScreeningNotice notice={item.last_event_screening_notice} />
                         <WorkProduct>{item.kill.reason}</WorkProduct>
-                        <p>
-                          <Link
-                            href={`/r${problemPath}/evidence/${encodeURIComponent(item.kill.killed_by_evidence_id)}${cut}`}
-                            prefetch={false}
-                          >
-                            Read evidence {item.kill.killed_by_evidence_id} at this ledger snapshot
-                          </Link>{" · "}
-                          <a href={`${result.origin}${problemPath}/evidence/${encodeURIComponent(item.kill.killed_by_evidence_id)}.md${cut}`}>
-                            Refuting evidence (Markdown)
-                          </a>
-                        </p>
+                        {evidencePath === null ? (
+                          <p>The link to evidence {item.kill.killed_by_evidence_id} is unavailable at this snapshot.</p>
+                        ) : (
+                          <p>
+                            <Link
+                              href={`/r${problemPath}/evidence/${encodeURIComponent(item.kill.killed_by_evidence_id)}${cut}`}
+                              prefetch={false}
+                            >
+                              Read evidence {item.kill.killed_by_evidence_id} at this ledger snapshot
+                            </Link>{" · "}
+                            <a href={`${result.origin}${evidencePath}`}>Refuting evidence (Markdown)</a>
+                          </p>
+                        )}
                       </>
                     )}
                     <details>

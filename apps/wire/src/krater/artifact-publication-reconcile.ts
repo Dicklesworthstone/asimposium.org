@@ -86,13 +86,17 @@ export async function reconcilePublishedArtifact(
     pin?: PublicationPin,
   ): Promise<boolean> {
     const checkedAt = clock();
+    // A state change also advances the poll generation via migration 0183.
+    // D1 counts that trigger write in meta.changes. Only the guarded row
+    // itself can establish that this auditor still held the lease.
     const result = await db
       .prepare(`UPDATE artifact_publication_availability
         SET state = ?, failure_code = ?, checked_at = ?, next_check_at = ?, binding_after = ?,
           lease_token = ${finish ? "NULL" : "lease_token"},
           lease_until = ${finish ? "NULL" : "lease_until"}
         WHERE artifact_origin = ? AND sha256 = ? AND lease_token = ? AND lease_until > ?
-          ${pin === undefined ? "" : `AND ${PUBLICATION_LIVE_PIN_SQL}`}`)
+          ${pin === undefined ? "" : `AND ${PUBLICATION_LIVE_PIN_SQL}`}
+        RETURNING 1 AS recorded`)
       .bind(
         failure === null ? "available" : "unavailable",
         failure,
@@ -105,9 +109,10 @@ export async function reconcilePublishedArtifact(
         checkedAt,
         ...(pin === undefined ? [] : publicationPinBindings(job!, pin)),
       )
-      .run();
-    if (!result.success) throw new Error("ARTIFACT_PUBLICATION_AUDIT_UNAVAILABLE");
-    return (result.meta.changes ?? 0) === 1;
+      .first<{ recorded: number }>();
+    if (result === null) return false;
+    if (result.recorded !== 1) throw new Error("ARTIFACT_PUBLICATION_AUDIT_UNAVAILABLE");
+    return true;
   }
   const unavailable = async (reason: Failure): Promise<Outcome> =>
     (await record(reason, true)) ? "unavailable" : "lost";

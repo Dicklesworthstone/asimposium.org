@@ -22,7 +22,7 @@ import {
 import { fileReportRequest } from "../../src/moderation/router.ts";
 import { currentContentControl, fileReport, resolveReport } from "../../src/moderation/store.ts";
 import { resolveModerationTarget } from "../../src/moderation/target.ts";
-import { PROBLEM, publicationContextFixture } from "../support/publication-context.ts";
+import { PROBLEM, publicationContextFixture, SPONSOR } from "../support/publication-context.ts";
 
 type Fixture = Awaited<ReturnType<typeof publicationContextFixture>>;
 const fixtures: Fixture[] = [];
@@ -89,6 +89,57 @@ async function fixture() {
   return { ...f, publish, report };
 }
 
+test("a conflicted reader cannot trigger a lookup of the private report source", async () => {
+  const f = await fixture();
+  await f.publish();
+  const own = await f.report();
+  let payloadReads = 0;
+  const counted = {
+    prepare(sql: string) {
+      if (sql.includes("payload_json")) payloadReads++;
+      return f.db.prepare(sql);
+    },
+  } as D1Database;
+  for (const id of [SPONSOR, REPORTER.reporterSponsorId, ""]) {
+    expect((await operatorReportDetail(counted, own.report_id, id)).status).toBe(404);
+    expect(payloadReads).toBe(0);
+  }
+  expect((await operatorReportDetail(counted, own.report_id, "usr_operator")).status).toBe(200);
+  expect(payloadReads).toBeGreaterThan(0);
+});
+
+test("the generic report queue, detail and dismissal respect integrity conflicts per report", async () => {
+  const f = await fixture();
+  await f.publish();
+  const reporter = REPORTER.reporterSponsorId;
+  const own = await f.report();
+  const other = await f.report("C-1@1", "usr_another_reporter");
+  const dismiss = (id: string, operator: string) =>
+    resolveReport(f.db, operator, {
+      reportId: id,
+      resolution: "dismiss",
+      reason: "Reviewed the original publication and its attribution.",
+    });
+  for (const operator of [SPONSOR, reporter]) {
+    const denied = await operatorReportDetail(f.db, own.report_id, operator);
+    expect(denied.status).toBe(404);
+    expect(await denied.text()).not.toContain(NOTE);
+    expect((await dismiss(own.report_id, operator)).ok).toBe(false);
+    const queue = await (await operatorReportsQueue(f.db, operator)).json();
+    expect(queue).toMatchObject({
+      total_pending: operator === SPONSOR ? 0 : 1,
+      reports: operator === SPONSOR ? [] : [{ report_id: other.report_id }],
+    });
+  }
+  // One operator may handle an independent allegation against the same
+  // publication. The related-report update must not also settle their own.
+  expect((await dismiss(other.report_id, reporter)).ok).toBe(true);
+  expect((await readOperatorReportDetail(f.db, own.report_id, "usr_operator"))?.report.status).toBe(
+    "pending",
+  );
+  expect((await dismiss(own.report_id, "usr_independent")).ok).toBe(true);
+});
+
 test("reported claim version remains exact through revisions, hiding and sponsor-family replay", async () => {
   const f = await fixture();
   const original = await f.publish(1);
@@ -97,7 +148,7 @@ test("reported claim version remains exact through revisions, hiding and sponsor
   await f.publish(3, "LATEST-BODY-MUST-NOT-REPLACE-ORIGINAL");
   f.visible("C-1", "hidden");
   f.visible("problem", "hidden");
-  const response = await operatorReportDetail(f.db, receipt.report_id);
+  const response = await operatorReportDetail(f.db, receipt.report_id, "usr_operator");
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
@@ -126,8 +177,8 @@ test("reported claim version remains exact through revisions, hiding and sponsor
     target: "C-1@1",
     deduplicated: true,
   });
-  expect(await readOperatorReportDetail(f.db, receipt.report_id)).toEqual(detail);
-  const queue = JSON.stringify(await (await operatorReportsQueue(f.db)).json());
+  expect(await readOperatorReportDetail(f.db, receipt.report_id, "usr_operator")).toEqual(detail);
+  const queue = JSON.stringify(await (await operatorReportsQueue(f.db, "usr_operator")).json());
   expect(queue).not.toContain(NOTE);
   expect(queue).not.toContain("Original public claim");
   expect(queue).not.toContain("source_event_id");
@@ -139,7 +190,7 @@ test("unversioned reports retain the publication captured at filing without clai
   const captured = await f.publish(2);
   const receipt = await f.report("C-1");
   await f.publish(3);
-  const detail = await readOperatorReportDetail(f.db, receipt.report_id);
+  const detail = await readOperatorReportDetail(f.db, receipt.report_id, "usr_operator");
   expect(detail?.source).toMatchObject({
     state: "available",
     binding: "captured-at-filing",
@@ -164,7 +215,8 @@ test("reviewing one publication leaves other revisions and legacy reports pendin
     note: null,
     ...REPORTER,
   });
-  const status = async (id: string) => (await readOperatorReportDetail(f.db, id))?.report.status;
+  const status = async (id: string) =>
+    (await readOperatorReportDetail(f.db, id, "usr_operator"))?.report.status;
   const review = (id: string, resolution: "dismiss" | "uphold") =>
     resolveReport(f.db, "reviewer", {
       reportId: id,
@@ -196,7 +248,7 @@ test("legacy reports remain explicitly unpinned even when a plausible current bo
     note: NOTE,
     ...REPORTER,
   });
-  const detail = await readOperatorReportDetail(f.db, receipt.reportId);
+  const detail = await readOperatorReportDetail(f.db, receipt.reportId, "usr_operator");
   expect(detail?.source).toEqual({ state: "unavailable", reason: "not-pinned" });
   expect(JSON.stringify(detail)).not.toContain("Original public claim");
 });
@@ -241,7 +293,7 @@ test("lawful source redaction withholds bytes and never falls forward to a newer
       "UPDATE event_content SET payload_json='{}', redacted_at=?, redaction_reason='lawful test redaction' WHERE event_id=?",
     )
     .run(new Date().toISOString(), original.eventId);
-  const detail = await readOperatorReportDetail(f.db, receipt.report_id);
+  const detail = await readOperatorReportDetail(f.db, receipt.report_id, "usr_operator");
   expect(detail?.source).toEqual({ state: "unavailable", reason: "redacted" });
   expect(JSON.stringify(detail)).not.toContain("NEWER-SOURCE");
   const replay = await fileReportRequest(f.db, REPORTER, {
@@ -378,16 +430,18 @@ test("corrupt bytes and a private-source producer never become operator evidence
   f.sql
     .query("UPDATE event_content SET payload_json=? WHERE event_id=?")
     .run('{"statement":"TAMPERED-UNCOMMITTED-BYTES"}', original.eventId);
-  expect((await readOperatorReportDetail(f.db, receipt.report_id))?.source).toEqual({
-    state: "unavailable",
-    reason: "integrity-failed",
-  });
+  expect((await readOperatorReportDetail(f.db, receipt.report_id, "usr_operator"))?.source).toEqual(
+    {
+      state: "unavailable",
+      reason: "integrity-failed",
+    },
+  );
   expect(await captureReportSource(f.db, PROBLEM, "C-1@1", "claim")).toBeUndefined();
   await f.publish(2, "PRIVATE-WORKSHOP-CANARY", "workshop.saved");
   expect(await captureReportSource(f.db, PROBLEM, "C-1@2", "claim")).toBeUndefined();
-  expect(JSON.stringify(await readOperatorReportDetail(f.db, receipt.report_id))).not.toContain(
-    "PRIVATE-WORKSHOP-CANARY",
-  );
+  expect(
+    JSON.stringify(await readOperatorReportDetail(f.db, receipt.report_id, "usr_operator")),
+  ).not.toContain("PRIVATE-WORKSHOP-CANARY");
 });
 
 test("a redaction during operator read is caught by the final source witness", async () => {
@@ -406,7 +460,7 @@ test("a redaction during operator read is caught by the final source witness", a
       return f.db.prepare(sql);
     },
   } as D1Database;
-  const detail = await readOperatorReportDetail(racingDb, receipt.report_id);
+  const detail = await readOperatorReportDetail(racingDb, receipt.report_id, "usr_operator");
   expect(detail?.source.state).toBe("unavailable");
   expect(JSON.stringify(detail)).not.toContain("Original public claim");
 });
@@ -510,7 +564,9 @@ test.each(["gap.filed", "lease.completed"])(
       );
       expect(response.status).toBe(201);
       const receipt = ReportResponseSchema.parse(await response.json());
-      expect((await readOperatorReportDetail(f.db, receipt.report_id))?.source).toMatchObject({
+      expect(
+        (await readOperatorReportDetail(f.db, receipt.report_id, "usr_operator"))?.source,
+      ).toMatchObject({
         state: "available",
         event_id: filed.eventId,
         event_type: "gap.filed",

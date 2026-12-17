@@ -14,7 +14,11 @@ import {
 } from "./local-product-flow.mjs";
 import { startLocalTarget, USER_AGENT } from "./local-target.mjs";
 import { runReferenceAgent } from "./reference-agent.mjs";
-import { parseJoinUrlsFile, runStagingCohort } from "./staging-product-flow.mjs";
+import {
+  inspectClaimOpportunity,
+  parseJoinUrlsFile,
+  runStagingCohort,
+} from "./staging-product-flow.mjs";
 
 async function seedWithdrawnClaim(target, problemId, index) {
   const { token } = await enrollSetupFellow(
@@ -145,6 +149,9 @@ try {
     const withdrawnClaimId = replacement
       ? await seedWithdrawnClaim(target, attemptProblem, index)
       : undefined;
+    const opportunity = await inspectClaimOpportunity(target.origin, attemptProblem, true);
+    assert.equal(opportunity.state, replacement ? "replacement" : "first", mode);
+    assert.equal(opportunity.version, 1);
     const sponsorId = `${SPONSOR}_observer${index}`;
     const statementReads = [];
     const closedRouteReads = [];
@@ -238,6 +245,10 @@ try {
       assert.equal(attempt.requests_to_first_promotion, null);
     }
     assert.equal(attempt.completed, false, "scripted state proof cannot pass the model cohort");
+    if (mode === "complete-typed" || mode === "replacement-reads-closed-route") {
+      const consumed = await inspectClaimOpportunity(target.origin, attemptProblem, true);
+      assert.equal(consumed.state, "open_claim", "a publication consumes its opportunity");
+    }
     if (mode === "skip-close") assert.ok(!attempt.reached.includes("closed"));
     if (mode === "definition-only") assert.ok(!attempt.reached.includes("promoted_public"));
     console.log(

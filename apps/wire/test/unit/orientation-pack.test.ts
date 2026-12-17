@@ -4,7 +4,7 @@ import { ProblemDetailSchema, type ProblemStatementBoundaries } from "@asimposiu
 import type { D1Database } from "@cloudflare/workers-types";
 import type { EnrollmentService } from "../../src/enrollment/service.ts";
 import type { Env } from "../../src/env.ts";
-import { readPublicEventTail } from "../../src/ledger/event-tail-read.ts";
+import { EVENT_TAIL_SELECT, readPublicEventTail } from "../../src/ledger/event-tail-read.ts";
 import {
   readPublishedProblemFormulation,
   readPublishedProblemFormulations,
@@ -110,6 +110,7 @@ async function fixture(boundaries?: ProblemStatementBoundaries) {
     payload: unknown = {},
     version = 1,
     objectId?: string,
+    eventId?: string,
   ) {
     cursor += 1;
     const body = JSON.stringify(payload);
@@ -117,7 +118,7 @@ async function fixture(boundaries?: ProblemStatementBoundaries) {
     const hash = Array.from(new Uint8Array(digest), (byte) =>
       byte.toString(16).padStart(2, "0"),
     ).join("");
-    const id = `E-${cursor}`;
+    const id = eventId ?? `E-${cursor}`;
     sql
       .prepare(
         "INSERT INTO events VALUES (?, 'P-DEMO', ?, ?, ?, ?, ?, ?, ?, 'F-AUTHOR', 'usr_pack_owner', 'S-AUTHOR', 'declared-model', 'declared-harness')",
@@ -382,6 +383,43 @@ describe("cursor-aware orientation context", () => {
       const current = await readOrientationPack(f.db, "P-DEMO", f.cursor, 9);
       expect(sequences(current)).toEqual([]);
       expect(statement(current).statement).toBe(STATEMENT);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("arrival sees the newest records beyond the first byte-limited page in one scan", async () => {
+    const f = await fixture();
+    try {
+      const parents = [];
+      for (let seq = 2; seq <= 16; seq++) {
+        const id = `E-${seq}-`.padEnd(128, "x");
+        await f.append("claim.created", "claim", {}, 1, undefined, id);
+        parents.push({ scope: "problem", scope_id: "P-DEMO", event_id: id, seq });
+      }
+      const since = f.cursor;
+      for (let i = 0; i < 200; i++) {
+        await f.append("evidence.created", "evidence", { caused_by: parents });
+      }
+      const through = f.cursor;
+      await f.append("claim.created", "claim");
+      const first = await readPublicEventTail(f.db, "P-DEMO", { since, through, limit: 200 });
+      expect(first?.page.page_end.has_more).toBe(true);
+      expect(first?.page.page_end.next_cursor).toBeLessThan(through - 5);
+
+      const before = f.queries.length;
+      const arrival = await readOrientationPack(f.db, "P-DEMO", through);
+      expect(f.queries.slice(before).filter((sql) => sql === EVENT_TAIL_SELECT)).toHaveLength(1);
+      expect(sequences(arrival)).toEqual([212, 213, 214, 215, 216]);
+      const newest = arrival.candidates.find((entry) => entry.id === "DELTA-216");
+      expect(JSON.parse(newest?.body ?? "{}").event.caused_by).toEqual(parents);
+      const caught = await readOrientationPack(f.db, "P-DEMO", through, since);
+      expect(sequences(caught)).toEqual([17, 18, 19, 20, 21]);
+      for (const pack of [arrival, caught]) {
+        expect(pack.omitted.find((item) => item.reason === "candidate_limit")?.detail).toContain(
+          "/p/P-DEMO/events.json?since=16&limit=200&through=216",
+        );
+      }
     } finally {
       f.sql.close();
     }
@@ -664,7 +702,14 @@ describe("cursor-aware orientation context", () => {
       for (let i = 0; i < 205; i++) await f.append("session.heartbeat", "session");
       const arrival = await readOrientationPack(f.db, "P-DEMO", f.cursor);
       expect(sequences(arrival)).toEqual([4, 5, 6, 7, 8]);
-      expect(arrival.actions.some((action) => action.url.includes("through=8"))).toBe(true);
+      const prior = "/p/P-DEMO/events.json?since=0&limit=32&through=8";
+      expect(arrival.actions.some((action) => action.url === prior)).toBe(true);
+      expect(arrival.omitted.find((item) => item.reason === "candidate_limit")?.detail).toContain(
+        prior,
+      );
+      expect(
+        arrival.actions.some((action) => action.url.endsWith("since=13&limit=200&through=213")),
+      ).toBe(true);
       expect(sequences(await readOrientationPack(f.db, "P-DEMO", f.cursor, 8))).toEqual([]);
 
       // Current controls also apply to the older window and its location hint.

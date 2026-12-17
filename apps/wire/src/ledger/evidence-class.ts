@@ -105,11 +105,21 @@ function leanNameComponents(name: string): string {
 
 /** Resolve explicit declaration heads and namespace/section scopes in the
  * submitted snippet. A macro-generated declaration has no such witness. */
-function declaresLeanConstant(source: string, declaration: string): boolean {
+function declaresLeanConstant(source: string, declaration: string, singleTheorem = false): boolean {
   const commands = leanCommandText(source);
   if (commands === null) return false;
   const headers =
     /^[ \t]*((?:@\[\]\s*|(?:public|protected|private|noncomputable|unsafe|partial|nonrec|meta)\s+)*)(?:(module|section|mutual|end)\b|(namespace|theorem|lemma|def|abbrev|opaque|instance|inductive|structure|class)\s+([^\s:([{]+))/gmu;
+  if (singleTheorem) {
+    const [first, second] = commands.matchAll(headers);
+    return (
+      !!first &&
+      !second &&
+      !first[1] &&
+      (first[3] === "theorem" || first[3] === "lemma") &&
+      first[4] === declaration
+    );
+  }
   const scopes: { name: string; isPrivate: boolean }[] = [];
   // Private constants have a generated module-specific name. Their local
   // spelling does not establish a public declaration with the same label.
@@ -149,6 +159,17 @@ function reportsLeanAxioms(report: string, declaration: string): boolean {
     `^(?:'${subject}'|${subject})(?:\\s+(?:does not depend on any axioms|depends on no axioms)|\\s+depends on axioms\\s*:\\s*${dependencies}|\\s*:\\s*(?:no (?:additional )?axioms(?: reported)?|${dependencies}))\\.?$`,
     "u",
   ).test(leanNameComponents(report));
+}
+
+/** Narrower offline replay profile, applied after the publication scan.
+ * Checks the spelling of a single head and a report, never elaboration. */
+export function hasReplayTheoremShape(artifact: FormalArtifact): boolean {
+  return (
+    declaresLeanConstant(artifact.source, artifact.declaration, true) &&
+    /(?:\sdoes not depend on any axioms|\sdepends on no axioms|:\s*(?:no axioms|\[\s*\]))\.?$/u.test(
+      artifact.axiom_report,
+    )
+  );
 }
 
 /** The same conservative scan governs publication, source readers and

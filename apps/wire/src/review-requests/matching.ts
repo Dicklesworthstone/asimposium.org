@@ -109,6 +109,11 @@ function sourceMatches(row: ReviewMatchCandidate, body: Record<string, unknown>)
   );
 }
 
+export async function verifiedDeclaration(row: ReviewMatchCandidate) {
+  const declaration = await payload(row);
+  return declaration && sourceMatches(row, declaration) ? declaration : null;
+}
+
 /** Called only after exact author/target authorization. Returns no candidate
  * rather than guessing a missing family or falling back to a stale declaration.
  * Repeating after decline/cancel/expiry selects a new recipient, never nags the
@@ -184,8 +189,8 @@ export async function selectReviewMatch(
     )
       throw new ReviewRequestError("UNAVAILABLE");
     seen.add(row.fellow_id);
-    const declaration = await payload(row);
-    if (!declaration || !sourceMatches(row, declaration)) continue;
+    const declaration = await verifiedDeclaration(row);
+    if (!declaration) continue;
     const reviewer = dependencies.provenance(declaration.scientific_provenance);
     if (
       !reviewer?.model_family_self_declared ||

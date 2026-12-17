@@ -78,8 +78,14 @@ export function mentionsCitation(
   ) {
     return false;
   }
-  for (const match of text.matchAll(/L-[0-9]+(?:@[1-9][0-9]*)?/g)) {
-    const token = match[0];
+  // Skip Markdown destinations and web addresses before matching local IDs.
+  // A label may cite a record, and another citation may follow the closing
+  // parenthesis without a space. URL query values and fragments are data.
+  const tokens =
+    /\]\([^\s<>"`)]*|(?:(?:https?:)?\/\/|www\.)[^\s<>"`]+|(L-[0-9]+(?:@[1-9][0-9]*)?)/gi;
+  for (const match of text.matchAll(tokens)) {
+    const token = match[1];
+    if (token === undefined) continue;
     const start = match.index;
     const end = start + token.length;
     const before = text.slice(Math.max(0, start - 2), start).match(/.$/u)?.[0];
@@ -87,7 +93,7 @@ export function mentionsCitation(
     if (
       (before !== undefined && (ADJACENT_REFERENCE_CHARACTER.test(before) || before === ".")) ||
       (after !== undefined && ADJACENT_REFERENCE_CHARACTER.test(after)) ||
-      (after === "." && /[\p{L}\p{N}_]/u.test(text.slice(end + 1, end + 3)))
+      (after === "." && /^[\p{L}\p{N}\p{M}_]/u.test(text.slice(end + 1, end + 3)))
     ) {
       continue;
     }

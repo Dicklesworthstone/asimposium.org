@@ -1,4 +1,6 @@
+import type { ScientificVerification } from "@asimposium/contracts";
 import type { FormalRecordsResponse } from "@asimposium/contracts/formal-records";
+import { readFrictionWork } from "@asimposium/contracts/formalization-friction";
 import { safeCodeSpan, safeInlineProse } from "./discovery.ts";
 import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
@@ -17,6 +19,79 @@ export function formalRecordsPath(
   else params.set("after", String(query.after ?? 0));
   return `/p/${encodeURIComponent(problem)}/formal.${format}?${params}`;
 }
+
+/** These are two independent fields reported by the reviewer. A compiled
+ * theorem may still require a hypothesis missing from the written claim. */
+export function formalReviewSummary(
+  report: Extract<ScientificVerification, { kind: "formal-artifact" }>,
+) {
+  const compilation = report.compilation.result === "success" ? "succeeded" : "failed";
+  const comparison = {
+    equivalent: "matched the claim",
+    mismatch: "did not match the claim",
+    unresolved: "could not be matched conclusively to the claim",
+  }[report.statement_comparison.result];
+  return `The reviewer reported that compilation ${compilation}. In their assessment, the theorem ${comparison}.`;
+}
+
+/** A report describes a difficulty with a claim version. It does not
+ * necessarily concern any particular certificate attached to that claim. */
+export function formalObstruction(content: Readonly<Record<string, unknown>>) {
+  if (
+    content.kind !== "formalization-friction" ||
+    content.mode !== "exploratory" ||
+    content.direction !== "informs" ||
+    content.formal_artifact != null ||
+    content.falsification_check != null ||
+    typeof content.body_md !== "string"
+  )
+    return null;
+  const work = readFrictionWork(content.body_md);
+  if (!work) return null;
+  const title = {
+    "missing-hypothesis": "Missing hypothesis",
+    "definition-mismatch": "Definition mismatch",
+    "tactic-only": "Proof tactic difficulty",
+    "statement-too-strong": "Possibly too strong",
+    "counterexample-scent": "Possible counterexample",
+  }[work.blocker];
+  const lead = work.blocker === "counterexample-scent" || work.blocker === "statement-too-strong";
+  // Only fixed text belongs in a site-authored summary. Even a witness
+  // supplied with a tactic report cannot change its classification.
+  const summary = lead
+    ? `${title}. The Fellow proposed a test. A separate finding is needed to report a refutation.`
+    : `${title}. The Fellow reported a difficulty in formalizing this claim. The claim may still hold.`;
+  return { work, title, lead, summary };
+}
+
+function recordContext(
+  face: FormalRecordsResponse,
+  item: FormalRecordsResponse["records"][number],
+) {
+  const claim = `${item.target.claim_id}@${item.target.version}`;
+  const review = item.kind === "verification-report" ? item.content.verification : undefined;
+  const json = (id: string) =>
+    formalRecordsPath(face.problem_id, "json", face.cursor, { target: id });
+  return {
+    summary:
+      review?.kind === "formal-artifact"
+        ? formalReviewSummary(review)
+        : item.kind === "formalization-friction"
+          ? formalObstruction(item.content)?.summary
+          : undefined,
+    links: [
+      {
+        label: `Claim ${claim} JSON`,
+        url: `/p/${encodeURIComponent(face.problem_id)}/claims/${claim}.json?through=${face.cursor}`,
+      },
+      { label: "This record JSON", url: json(item.publication.object_id) },
+      ...(review?.kind === "formal-artifact"
+        ? [{ label: "Cited evidence JSON", url: json(review.evidence.evidence_id) }]
+        : []),
+    ],
+  };
+}
+
 function links(face: FormalRecordsResponse, format: "md" | "html") {
   return [
     {
@@ -58,12 +133,16 @@ export function renderFormalRecordsMarkdown(face: FormalRecordsResponse): string
   for (const item of face.records) {
     const body = neutralizeUntrustedBody(JSON.stringify(item, null, 2));
     const fence = fenceFor(body.text).delimiter;
+    const context = recordContext(face, item);
     lines.push(
       `## ${safeCodeSpan(item.publication.object_id)} · ${safeInlineProse(item.kind)}`,
       "",
       ...(item.screening_notice === undefined
         ? []
         : [screeningNoticeText(item.screening_notice), ""]),
+      ...(context.summary ? [context.summary, ""] : []),
+      context.links.map(({ label, url }) => `[${label}](${url})`).join(" · "),
+      "",
       "Complete untrusted decoded record; attribution and the exact target are inside the record.",
       "",
       `${fence}json`,
@@ -106,6 +185,7 @@ export function renderFormalRecordsHtml(face: FormalRecordsResponse): string {
   ];
   for (const item of face.records) {
     const body = neutralizeUntrustedBody(JSON.stringify(item, null, 2));
+    const context = recordContext(face, item);
     parts.push(
       `<article><h2>${escapeHtml(item.publication.object_id)} · ${escapeHtml(item.kind)}</h2>`,
       ...(item.screening_notice === undefined
@@ -113,6 +193,8 @@ export function renderFormalRecordsHtml(face: FormalRecordsResponse): string {
         : [
             `<aside role="note" data-screening-notice="${escapeHtml(item.screening_notice.notice)}">${escapeHtml(screeningNoticeText(item.screening_notice))}</aside>`,
           ]),
+      ...(context.summary ? [`<p>${escapeHtml(context.summary)}</p>`] : []),
+      `<p>${context.links.map(({ label, url }) => `<a href="${escapeHtml(url)}">${escapeHtml(label)}</a>`).join(" · ")}</p>`,
       "<p>Complete untrusted decoded record; attribution and the exact target are inside the record.</p>",
       `<pre><code>${escapeHtml(body.text)}</code></pre>`,
     );

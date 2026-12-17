@@ -35,7 +35,7 @@ if (process.env.ASIMPOSIUM_REPORT_PAGE_TEST_CHILD !== import.meta.path) {
         );
       if (exitCode !== 0) throw new Error(`Report page assertions failed:\n${stdout}\n${stderr}`);
       expect(exitCode).toBe(0);
-      expect(stderr).toMatch(/\b7 pass\b/);
+      expect(stderr).toMatch(/\b8 pass\b/);
       expect(stderr).toMatch(/\b0 fail\b/);
     } finally {
       clearTimeout(deadline);
@@ -135,6 +135,21 @@ if (process.env.ASIMPOSIUM_REPORT_PAGE_TEST_CHILD !== import.meta.path) {
       expect(html).not.toContain("Report confirmed:");
       expect(html).toContain("File report");
       expect(html).toContain("C-1@2");
+    });
+
+    test("only a problem accepts a sponsor's status feedback", async () => {
+      sponsor = "usr_report_page";
+      for (const target of ["problem", "C-1@2", "R-1"]) {
+        const html = renderToStaticMarkup(
+          await Page({ searchParams: Promise.resolve({ problem_id: "P-4DSP", target }) }),
+        );
+        expect(html.includes('value="false-solved"')).toBe(target === "problem");
+        expect(html.includes("even after account deletion")).toBe(target === "problem");
+        if (target === "problem") {
+          expect(html).toContain('href="/privacy"');
+          expect(html).toContain('href="/stats"');
+        }
+      }
     });
 
     test("scientific and commentary targets present an operable reporting form", async () => {

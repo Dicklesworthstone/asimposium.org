@@ -373,11 +373,14 @@ describe("Fable §11 Herald human public rooms, SSE fallback, and Ed25519 worksh
     expect(envRes.status).toBe(401);
 
     // Positive: live push over SSE + wildcard CORS without credentials + bounded reconnect termination.
+    const lifetimeMs = 2_000;
+    let now = 1_700_000_000_000;
     const req = new Request("https://a.asimposium.org/p/P-DEMO/room/sse?since=0");
     const res = await publicWatchFetch(req, () =>
       heraldSseFetch(req, { DB: db }, () => new Response("miss", { status: 404 }), {
-        lifetimeMs: 80,
-        pollIntervalMs: 15,
+        lifetimeMs,
+        now: () => now,
+        pollIntervalMs: 5,
         keepaliveMs: 500,
       }),
     );
@@ -386,16 +389,30 @@ describe("Fable §11 Herald human public rooms, SSE fallback, and Ed25519 worksh
     expect(res.headers.get("access-control-allow-origin")).toBe("*");
     expect(res.headers.get("access-control-allow-credentials")).toBeNull();
 
-    setTimeout(() => {
+    // Advance the database only after receiving the initial notice. Expire
+    // the stream once the second notice arrives, independent of host load.
+    if (!res.body) throw new Error("public SSE body is missing");
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    const frame = async () => decoder.decode((await reader.read()).value);
+    try {
+      const initial = await frame();
+      expect(initial).toContain("retry: 5000");
+      expect(initial).toContain("event: resync");
+      expect(initial).toContain('"through":1');
       sqlite.run("UPDATE problems SET public_seq = 2 WHERE id = 'P-DEMO'");
-    }, 20);
-
-    const body = await res.text();
-    expect(body).toContain("retry: 5000");
-    expect(body).toContain('"through":1');
-    expect(body).toContain('"through":2');
-    expect(body).toContain("event: reconnect");
-    sqlite.close();
+      const update = await frame();
+      expect(update).toContain("event: resync");
+      expect(update).toContain('"since":1');
+      expect(update).toContain('"through":2');
+      now += lifetimeMs;
+      expect(await frame()).toContain("event: reconnect");
+      expect((await reader.read()).done).toBe(true);
+    } finally {
+      await reader.cancel();
+      reader.releaseLock();
+      sqlite.close();
+    }
   });
 
   test("public SSE bounds both schema and initial visibility reads before opening a stream", async () => {
@@ -482,6 +499,36 @@ describe("Fable §11 Herald human public rooms, SSE fallback, and Ed25519 worksh
         delayed.release();
         sqlite.close();
       }
+    }
+  });
+
+  test("a public SSE read crossing the lifetime boundary only asks for reconnect", async () => {
+    const sqlite = migratedSqlite({ strict: true });
+    sqlite.run(
+      "INSERT INTO problems (id, title, status, public_seq, created_at, updated_at) VALUES ('P-BOUND', 'Bounded', 'active', 1, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')",
+    );
+    const delayed = delayedHeraldRead(localD1(sqlite), "head", 2);
+    let now = 1_700_000_000_000;
+    try {
+      const response = await heraldSseFetch(
+        new Request("https://a.asimposium.org/p/P-BOUND/room/sse"),
+        { DB: delayed.db },
+        () => new Response(null, { status: 404 }),
+        { lifetimeMs: 1_000, pollIntervalMs: 5, now: () => now },
+      );
+      sqlite.run("UPDATE problems SET public_seq = 2 WHERE id = 'P-BOUND'");
+      const body = response.text();
+      await delayed.pending;
+      now += 1_000;
+      delayed.release();
+      const text = await body;
+      expect(text).toContain('"through":1');
+      expect(text).not.toContain('"through":2');
+      expect(text.match(/event: reconnect/g)?.length).toBe(1);
+      expect(delayed.reads.head).toBe(2);
+    } finally {
+      delayed.release();
+      sqlite.close();
     }
   });
 
@@ -610,6 +657,20 @@ describe("Fable §11 Herald human public rooms, SSE fallback, and Ed25519 worksh
     );
     expect(noKeyRes.status).toBe(503);
 
+    for (const origin of [undefined, "https://outside.invalid", "https://a.asimposium.org/path"]) {
+      const refused = await makeRouter(sponsorA).fetch(
+        new Request("https://a.asimposium.org/v1/sponsors/workshop/room-ticket", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ fellow_id: fellowA, problem_id: problemId }),
+        }),
+        { ...envWithKey, STOA_ORIGIN: origin } as Env,
+      );
+      expect(refused.status).toBe(503);
+      expect(refused.headers.get("cache-control")).toBe("private, no-store");
+      expect(await refused.json()).not.toHaveProperty("ticket");
+    }
+
     const crossSponsorRes = await makeRouter(sponsorB).fetch(
       new Request("https://a.asimposium.org/v1/sponsors/workshop/room-ticket", {
         method: "POST",
@@ -667,6 +728,7 @@ describe("Fable §11 Herald human public rooms, SSE fallback, and Ed25519 worksh
     );
     expect(minted.room_url).not.toContain(minted.ticket);
     expect(parseWorkshopRoomAuth(JSON.stringify({ auth: minted.ticket }))).toBe(minted.ticket);
+    expect(parseWorkshopRoomAuth(`{"auth":"","auth":"${minted.ticket}"}`) === undefined).toBe(true);
     expect(workshopRoomRoute(new URL(minted.room_url.replace("wss:", "https:")))).toEqual({
       fellowId: fellowA,
       problemId,

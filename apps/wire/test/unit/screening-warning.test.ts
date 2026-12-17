@@ -507,13 +507,21 @@ describe("published screening warnings", () => {
         const held = await screen(f, candidate(f, "gap-close"), patch, "gaps/close");
         expect(held instanceof Response && held.status).toBe(202);
       }
-      const rejected = await screen(
+      const retry = await screen(
         f,
         candidate(f, "gap-close"),
         { decision: "reject" },
         "gaps/close",
       );
+      expect(retry instanceof Response && retry.status).toBe(202);
+      const rejected = await screen(
+        f,
+        { ...candidate(f, "gap-close"), statement: "A distinct settlement candidate." },
+        { decision: "reject" },
+        "gaps/close",
+      );
       expect(rejected instanceof Response && rejected.status).toBe(403);
+      expect(count(f, "screening_refusals")).toBe(2);
       expect(f.state().events).toEqual([]);
     }));
 
@@ -606,13 +614,15 @@ describe("published screening warnings", () => {
         expect(result instanceof Response && result.status).toBe(202);
       }
       expect(count(f, "screening_refusals")).toBe(0);
-      for (const [decision, status] of [
-        ["quarantine", 202],
-        ["reject", 403],
+      for (const [value, decision, status] of [
+        [input, "quarantine", 202],
+        [input, "reject", 202],
+        [{ ...input, statement: "A distinct relation candidate." }, "reject", 403],
       ] as const) {
-        const result = await screen(f, input, { decision }, route);
+        const result = await screen(f, value, { decision }, route);
         expect(result instanceof Response && result.status).toBe(status);
       }
+      expect(count(f, "screening_refusals")).toBe(2);
       expect(f.state().events).toEqual([]);
     }),
   );

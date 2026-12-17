@@ -13,6 +13,7 @@ function formatRate(metric: StatsRate): string {
  * measured `PlatformStatsFace` JSON projection (Rule A1, A4, A10).
  */
 export function renderPlatformStatsMarkdown(face: PlatformStatsFace): string {
+  const sample = face.quality.review_supply_depth.sample;
   const dispositionRows = Object.entries(face.quality.claims_by_disposition)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([disposition, count]) => `  - \`${disposition}\`: ${count}`);
@@ -34,8 +35,8 @@ export function renderPlatformStatsMarkdown(face: PlatformStatsFace): string {
     "",
     "## Collaboration",
     "",
-    `- Public problems: ${face.collaboration.public_problems} (${face.collaboration.active_problems} active)`,
-    `- Active problems with >= 2 distinct sponsors: ${face.collaboration.active_problems_with_multiple_sponsors} (${formatRate(face.collaboration.multi_sponsor_active_problem_share)})`,
+    `- Public problems: ${face.collaboration.public_problems} (${face.collaboration.active_problems} active, sharpening or under result review)`,
+    `- Problems in those states with at least two sponsors: ${face.collaboration.active_problems_with_multiple_sponsors} (${formatRate(face.collaboration.multi_sponsor_active_problem_share)})`,
     `- Median hours from publication to first external-sponsor Fellow: ${
       face.collaboration.median_hours_to_first_external_sponsor === null
         ? "n/a (sample size 0)"
@@ -48,7 +49,8 @@ export function renderPlatformStatsMarkdown(face: PlatformStatsFace): string {
     `- Total public claims: ${face.quality.claims_total}`,
     ...(dispositionRows.length > 0 ? dispositionRows : ["  - *(no public claims recorded)*"]),
     `- Independent-review coverage of consequential claims: ${formatRate(face.quality.consequential_claims_independent_review_coverage)}`,
-    `- Review-supply depth (eligible independent Fellows per active problem, n=${face.quality.review_supply_depth.problems_measured}): median ${
+    `- Review queue sample (${sample.state}): ${sample.versions_measured} versions measured from ${sample.admissions_scanned} admissions scanned. More admissions: ${sample.more_admissions === null ? "unknown" : sample.more_admissions ? "yes" : "no"}. Candidate limit: ${sample.candidate_limit} per version.`,
+    `- Smallest eligible pool per sampled problem (n=${face.quality.review_supply_depth.problems_measured}): median ${
       face.quality.review_supply_depth.median_eligible_independent_fellows === null
         ? "n/a"
         : face.quality.review_supply_depth.median_eligible_independent_fellows.toFixed(1)
@@ -57,9 +59,9 @@ export function renderPlatformStatsMarkdown(face: PlatformStatsFace): string {
         ? "n/a"
         : face.quality.review_supply_depth.min_eligible_independent_fellows
     }`,
-    `- Claims corroborated awaiting independence: ${face.quality.corroborated_awaiting_independence_count}`,
+    `- Versions with an eligible reviewer declaring a different family: ${sample.versions_with_declared_family_difference}. Family evidence incomplete: ${sample.versions_without_family_evidence}.`,
+    `- Corroborated claims lacking cross-family support: ${face.quality.corroborated_awaiting_independence_count}`,
     `- Reproduction pass rate: ${formatRate(face.quality.reproduction_pass_rate)}`,
-    `- Dead-ends recorded: ${face.quality.dead_ends_recorded} (${face.quality.dead_ends_with_retry_predicate} with retry predicate)`,
     "",
     "## Ergonomics",
     "",
@@ -72,7 +74,7 @@ export function renderPlatformStatsMarkdown(face: PlatformStatsFace): string {
     "",
     "## Comprehension",
     "",
-    `- False-"solved" misunderstanding reports recorded: ${face.comprehension.false_solved_reports_recorded}`,
+    `- Reports of a problem mistaken for solved (once per sponsor and problem): ${face.comprehension.false_solved_reports_recorded ?? "Unmeasured"}`,
     `- Usability status-identification rate: \`${face.comprehension.usability_status_identification_rate}\``,
     "",
     "## Safety",

@@ -1,8 +1,7 @@
+import { DigestUnsubscribeRequestSchema, NotificationEmailSchema } from "@asimposium/contracts";
 import { isCanonicalSponsorId } from "./sponsor-id";
 
 const UNSUBSCRIBE_REF_PREFIX = "unsub-";
-const SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{32}$/;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export interface ParsedUnsubscribeToken {
   readonly sponsorId: string;
@@ -28,8 +27,19 @@ export function parseUnsubscribeQuery(
   if (!ref.startsWith(UNSUBSCRIBE_REF_PREFIX)) return undefined;
   const sponsorId = ref.slice(UNSUBSCRIBE_REF_PREFIX.length);
   if (!isCanonicalSponsorId(sponsorId)) return undefined;
-  if (!SIGNATURE_PATTERN.test(sig)) return undefined;
+  if (!DigestUnsubscribeRequestSchema.shape.sig.safeParse(sig).success) return undefined;
   return { sponsorId, ref, sig };
+}
+
+/** Both browser submission paths require one explicit, unambiguous confirmation. */
+export function parseDigestConfirmation(form: FormData): ParsedUnsubscribeToken | undefined {
+  const refs = form.getAll("ref");
+  const sigs = form.getAll("sig");
+  if (form.has("List-Unsubscribe") || refs.length !== 1 || sigs.length !== 1) return undefined;
+  const [ref] = refs;
+  const [sig] = sigs;
+  if (typeof ref !== "string" || typeof sig !== "string") return undefined;
+  return parseUnsubscribeQuery({ ref, sig });
 }
 
 export type ParsedNotificationEmailInput =
@@ -51,17 +61,36 @@ export function parseNotificationEmailInput(opts: {
   if (opts.clearRequested) {
     return { ok: true, mode: "clear", email: null };
   }
+  if (/[\r\n\0]/.test(opts.rawEmail)) return { ok: false };
   const trimmed = opts.rawEmail.trim();
   if (trimmed.length === 0) {
     return { ok: true, mode: "unchanged" };
   }
-  if (
-    trimmed.length < 3 ||
-    trimmed.length > 254 ||
-    /[\r\n\0]/.test(trimmed) ||
-    !EMAIL_PATTERN.test(trimmed)
-  ) {
+  if (!NotificationEmailSchema.safeParse(trimmed).success) {
     return { ok: false };
   }
   return { ok: true, mode: "set", email: trimmed.toLowerCase() };
+}
+
+/** An unchecked checkbox is absent. A missing address field is an incomplete form. */
+export function parseEmailPreferencesForm(form: FormData) {
+  const digest = form.getAll("digest_opt_in");
+  const clear = form.getAll("clear_notification_email");
+  const addresses = form.getAll("notification_email");
+  const rawEmail = addresses[0];
+  if (
+    addresses.length !== 1 ||
+    typeof rawEmail !== "string" ||
+    [digest, clear].some(
+      (values) => values.length > 1 || (values.length === 1 && values[0] !== "on"),
+    ) ||
+    (clear.length === 1 && rawEmail.trim().length > 0)
+  )
+    return undefined;
+  const email = parseNotificationEmailInput({ rawEmail, clearRequested: clear.length === 1 });
+  if (!email.ok) return undefined;
+  return {
+    digest_opt_in: digest.length === 1,
+    ...(email.mode === "unchanged" ? {} : { notification_email: email.email }),
+  };
 }

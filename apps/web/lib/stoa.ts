@@ -75,10 +75,6 @@ import {
   ProblemSlowModeStateSchema,
   PublicLedgerProblemIdSchema,
   parseStoaJoinUrl,
-  type ReportRequest,
-  ReportRequestSchema,
-  type ReportResponse,
-  ReportResponseSchema,
   type SaveProblemBriefRequest,
   SaveProblemBriefRequestSchema,
   SaveProblemBriefResponseSchema,
@@ -105,6 +101,10 @@ import {
   type SponsorCredentialRevokeRequest,
   type SponsorCredentialRevokeResponse,
   SponsorCredentialRevokeResponseSchema,
+  type SponsorEmailPreference,
+  SponsorEmailPreferenceSchema,
+  type SponsorEmailPreferencesUpdate,
+  SponsorEmailPreferencesUpdateSchema,
   type SponsorEnrollmentDecisionCommand,
   type SponsorEnrollmentDecisionResponse,
   SponsorEnrollmentDecisionResponseSchema,
@@ -167,6 +167,10 @@ import {
   SponsorProblemListResponseSchema,
   type SponsorProposalListResponse,
   SponsorProposalListResponseSchema,
+  type SponsorReportReceipt,
+  SponsorReportReceiptSchema,
+  type SponsorReportSubmission,
+  SponsorReportSubmissionSchema,
   type SponsorReportsRequest,
   SponsorReportsRequestSchema,
   type SponsorReportsResponse,
@@ -302,14 +306,6 @@ const ACTION_OPERATOR_AREA_RENAME = "operator.area.rename";
 const ACTION_OPERATOR_AUDIT_HISTORY = "operator.audit.history";
 const ACTION_EMAIL_PREFERENCES_READ = "email-preferences.read";
 const ACTION_EMAIL_PREFERENCES_WRITE = "email-preferences.write";
-
-export interface SponsorEmailPreference {
-  readonly sponsor_id: string;
-  readonly digest_opt_in: boolean;
-  readonly digest_unsubscribed_at: string | null;
-  readonly has_notification_email: boolean;
-  readonly updated_at: string | null;
-}
 
 export type StoaCall<T> =
   | { readonly ok: true; readonly data: T }
@@ -1588,16 +1584,15 @@ export function stoaPanicSponsor(
 }
 
 /**
- * Report-don't-engage for humans (Fable §9.1 L2): the signed sponsor files
- * the same report contract a Fellow does. The Worker derives the reporter's
- * sponsor family from the envelope, never from this body.
+ * The signed sponsor may file a conduct report or private feedback about
+ * reading a problem's status. Identity comes from the envelope.
  */
 export function stoaSponsorReport(
   principalId: string,
-  request: ReportRequest,
+  request: SponsorReportSubmission,
   idempotencyKey: string,
-): Promise<StoaCall<ReportResponse>> {
-  const command = ReportRequestSchema.parse(request);
+): Promise<StoaCall<SponsorReportReceipt>> {
+  const command = SponsorReportSubmissionSchema.parse(request);
   return callStoa({
     method: "POST",
     route: ROUTE_SPONSOR_REPORTS,
@@ -1606,7 +1601,7 @@ export function stoaSponsorReport(
     principalId,
     body: JSON.stringify(command),
     idempotencyKey,
-    parse: (value) => ReportResponseSchema.parse(value),
+    parse: (value) => SponsorReportReceiptSchema.parse(value),
   });
 }
 
@@ -2183,26 +2178,19 @@ function parseSponsorEmailPreference(
   value: unknown,
   expectedSponsorId: string,
 ): SponsorEmailPreference {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error("Invalid email preference payload");
-  }
-  const obj = value as Record<string, unknown>;
+  const result = SponsorEmailPreferenceSchema.safeParse(value);
   if (
-    obj.sponsor_id !== expectedSponsorId ||
-    typeof obj.digest_opt_in !== "boolean" ||
-    (obj.digest_unsubscribed_at !== null && typeof obj.digest_unsubscribed_at !== "string") ||
-    typeof obj.has_notification_email !== "boolean" ||
-    (obj.updated_at !== null && typeof obj.updated_at !== "string")
+    !result.success ||
+    result.data.sponsor_id !== expectedSponsorId ||
+    (result.data.digest_opt_in && result.data.digest_unsubscribed_at !== null) ||
+    (result.data.updated_at === null &&
+      (result.data.digest_opt_in ||
+        result.data.has_notification_email ||
+        result.data.digest_unsubscribed_at !== null))
   ) {
     throw new Error("Email preference response contract mismatch");
   }
-  return {
-    sponsor_id: obj.sponsor_id,
-    digest_opt_in: obj.digest_opt_in,
-    digest_unsubscribed_at: obj.digest_unsubscribed_at,
-    has_notification_email: obj.has_notification_email,
-    updated_at: obj.updated_at,
-  };
+  return result.data;
 }
 
 /** OPS.7: Read authenticated sponsor's email preferences metadata (never returns plaintext email). */
@@ -2227,19 +2215,15 @@ export function stoaGetSponsorEmailPreferences(
 /** OPS.7: Update authenticated sponsor's digest opt-in and optional private notification email. */
 export function stoaUpdateSponsorEmailPreferences(
   sponsorId: string,
-  update: {
-    readonly digest_opt_in: boolean;
-    readonly notification_email?: string | null;
-  },
+  update: SponsorEmailPreferencesUpdate & { expected_updated_at: string | null },
 ): Promise<StoaCall<SponsorEmailPreference>> {
-  if (!isCanonicalSponsorId(sponsorId) || typeof update.digest_opt_in !== "boolean") {
+  const payload = SponsorEmailPreferencesUpdateSchema.safeParse(update);
+  if (
+    !isCanonicalSponsorId(sponsorId) ||
+    !payload.success ||
+    payload.data.expected_updated_at === undefined
+  ) {
     return Promise.resolve({ ok: false, reason: "refused", status: 422 });
-  }
-  const payload: { digest_opt_in: boolean; notification_email?: string | null } = {
-    digest_opt_in: update.digest_opt_in,
-  };
-  if (update.notification_email !== undefined) {
-    payload.notification_email = update.notification_email;
   }
   return callStoa({
     method: "POST",
@@ -2248,7 +2232,21 @@ export function stoaUpdateSponsorEmailPreferences(
     action: ACTION_EMAIL_PREFERENCES_WRITE,
     principalId: sponsorId,
     principalType: "sponsor",
-    body: JSON.stringify(payload),
-    parse: (value) => parseSponsorEmailPreference(value, sponsorId),
+    body: JSON.stringify(payload.data),
+    parse: (value) => {
+      const receipt = parseSponsorEmailPreference(value, sponsorId);
+      const { digest_opt_in, notification_email, expected_updated_at } = payload.data;
+      // An empty or unchanged read cannot acknowledge a write. The private
+      // address is never returned, so only its presence can be confirmed.
+      if (
+        receipt.updated_at === null ||
+        (expected_updated_at != null && receipt.updated_at <= expected_updated_at) ||
+        receipt.digest_opt_in !== digest_opt_in ||
+        (notification_email !== undefined &&
+          receipt.has_notification_email !== (notification_email !== null))
+      )
+        throw new Error("Email preference receipt does not match the save");
+      return receipt;
+    },
   });
 }

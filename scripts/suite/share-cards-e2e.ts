@@ -1,23 +1,25 @@
 /**
  * W8.8a Honest Share Cards & Suggested Share Text E2E Suite (Fable Rev 3.1 §6.2, §8.1, §8.8, §16.6).
  *
- * Verifies:
- * 1. Mock-free next/og rendering and ImageResponse generation.
- * 2. Canonical projection parity: metadata and suggested text byte-agree with agent faces.
- * 3. Famous-problem guardrail (§6.2): standing disclaimer and anti-sensational protection.
- * 4. False-solution incident path (§16.6): metadata freeze and pinned correction notice.
- * 5. Private-draft and workshop exclusion: workshop pushes never update cache key.
- * 6. Hard Rule A4 / P1 share honesty: permanent refusal of PROVED, solved, rankings, unverified novelty.
- * 7. OPS.2a structured diagnostic logging without leaking secrets or bodies.
+ * In-process fixtures cover next/og, share wording and cache-key selection.
+ * --problem-face renders a supplied public face for comparison by the browser
+ * journey. Only digests cross back to the caller. Neither mode measures CDN hits.
  */
 
 import { createHash } from "node:crypto";
-import type { ClaimFaceResponse, ProblemFaceResponse } from "@asimposium/contracts";
+import { readFileSync } from "node:fs";
+import {
+  type ClaimFaceResponse,
+  type ProblemFaceResponse,
+  ProblemFaceResponseSchema,
+  parseUnambiguousJson,
+} from "@asimposium/contracts";
 import {
   assertShareHonesty,
   buildClaimShareCardData,
   buildProblemShareCardData,
   computeShareCardCacheKey,
+  deriveShareCardIncidentOptions,
   isRelevantPublicEvent,
   PrivateDraftExclusionError,
   ShareHonestyViolationError,
@@ -32,8 +34,40 @@ const { renderShareCard, generateShareCardImageResponse } = (await import(shareC
   generateShareCardImageResponse: (data: unknown) => Response;
 };
 
-function sha256(data: string): string {
+function sha256(data: string | Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
+}
+
+const templateDigest = sha256(readFileSync(shareCardRenderPath));
+
+async function pngDigest(data: ReturnType<typeof buildProblemShareCardData>) {
+  const response = generateShareCardImageResponse(data);
+  if (response.status !== 200 || !response.headers.get("content-type")?.startsWith("image/png")) {
+    throw new Error("Expected a PNG share card");
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (
+    bytes.length < 24 ||
+    !bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) ||
+    bytes.readUInt32BE(16) !== 1200 ||
+    bytes.readUInt32BE(20) !== 630
+  ) {
+    throw new Error("Invalid share image header");
+  }
+  return sha256(bytes);
+}
+
+// The browser lane supplies a live, anonymous Worker face via stdin. Compare
+// its rendering with the bytes Next actually served, without logging either.
+async function renderProblemFace() {
+  const face = ProblemFaceResponseSchema.parse(parseUnambiguousJson(readFileSync(0, "utf8")));
+  const data = buildProblemShareCardData(face, deriveShareCardIncidentOptions(face));
+  console.log(
+    JSON.stringify({
+      image_sha256: await pngDigest(data),
+      text_sha256: sha256(data.suggestedShareText),
+    }),
+  );
 }
 
 function logOps2aDiagnostic(record: {
@@ -108,15 +142,8 @@ async function run() {
   const t0 = Date.now();
   const jsxTree = renderShareCard(pData);
   if (jsxTree?.type !== "div") throw new Error("renderShareCard failed to return valid div JSX");
-  const imgResponse = generateShareCardImageResponse(pData);
-  if (imgResponse.status !== 200) throw new Error(`Unexpected image status: ${imgResponse.status}`);
-  if (!imgResponse.headers.get("content-type")?.includes("image/png")) {
-    throw new Error("Missing image/png header");
-  }
+  const outputDigest = await pngDigest(pData);
   const renderDuration = Date.now() - t0;
-
-  const templateDigest = sha256(JSON.stringify(pData.counts));
-  const outputDigest = sha256(pData.suggestedShareText);
 
   logOps2aDiagnostic({
     target: pData.code,
@@ -125,7 +152,7 @@ async function run() {
     template_digest: templateDigest,
     output_digest: outputDigest,
     invalidation_cause: "problem.publish",
-    cache_outcome: "miss",
+    cache_outcome: "bypassed",
     duration_ms: renderDuration,
   });
 
@@ -184,15 +211,17 @@ async function run() {
   if (!cData.suggestedShareText.includes("strongly-supported"))
     throw new Error("Suggested text missing status");
 
+  const claimStart = Date.now();
+  const claimDigest = await pngDigest(cData);
   logOps2aDiagnostic({
     target: cData.code,
     public_cursor: cData.cursor,
     status: cData.status,
-    template_digest: sha256(JSON.stringify(cData.counts)),
-    output_digest: sha256(cData.suggestedShareText),
+    template_digest: templateDigest,
+    output_digest: claimDigest,
     invalidation_cause: "review.publish",
-    cache_outcome: "miss",
-    duration_ms: Date.now() - t0,
+    cache_outcome: "bypassed",
+    duration_ms: Date.now() - claimStart,
   });
 
   // 4. Incident Freeze & Correction Paths (§16.6)
@@ -270,7 +299,7 @@ async function run() {
   console.log(`=== W8.8a Share Cards E2E Suite Passed (${Date.now() - startTime}ms) ===`);
 }
 
-run().catch((err) => {
-  console.error("E2E Share Cards failed:", err);
+(process.argv[2] === "--problem-face" ? renderProblemFace() : run()).catch(() => {
+  console.error("Share card check failed");
   process.exit(1);
 });

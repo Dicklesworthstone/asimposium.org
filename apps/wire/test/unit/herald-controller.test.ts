@@ -432,6 +432,110 @@ describe("Herald production controller ports", () => {
       f.sql.close();
     }
   });
+  test("workshop alarms preserve each pending socket's original deadline", async () => {
+    const f = fixture();
+    let now = NOW;
+    const controller = new HeraldRoomController({
+      db: { prepare: () => assert.fail("pending sockets cannot read a public head") },
+      port: { ...f.port, ownsWorkshop: () => true },
+      now: () => now,
+      validToken: () => false,
+      authenticate: async () => undefined,
+      refuse: (kind) => assert.fail(kind),
+    });
+    const connect = () =>
+      controller.fetch(
+        new Request("https://a.asimposium.org/v1/workshop-room?fellow=F-1&problem=P-DEMO", {
+          headers: { upgrade: "websocket" },
+        }),
+      );
+    try {
+      await connect();
+      now += 500;
+      await connect();
+      assert.equal(f.alarm(), NOW + LIMITS.authDeadlineMs);
+      now = NOW + LIMITS.authDeadlineMs;
+      await f.port.deleteAlarm();
+      await controller.alarm();
+      assert.equal(f.sockets[0]?.closed, 1008);
+      assert.equal(f.sockets[1]?.closed, undefined);
+      assert.equal(f.alarm(), now + 500);
+      now += 500;
+      await f.port.deleteAlarm();
+      await controller.alarm();
+      assert.equal(f.sockets[1]?.closed, 1008);
+      assert.equal(f.alarm(), null);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  for (const phase of ["frame", "verification", "nonce", "head", "in time"] as const) {
+    test(`workshop first delivery enforces the auth deadline at ${phase}`, async () => {
+      const f = fixture();
+      let now = NOW;
+      const deadline = NOW + LIMITS.authDeadlineMs;
+      const calls: string[] = [];
+      const controller = new HeraldRoomController({
+        db: { prepare: () => assert.fail("must use the workshop reader") },
+        port: {
+          ...f.port,
+          ownsWorkshop: () => true,
+          consumeTicketNonce: async () => {
+            calls.push("nonce");
+            if (phase === "nonce") now = deadline;
+            return true;
+          },
+        },
+        now: () => now,
+        validToken: () => false,
+        authenticate: async () => undefined,
+        verifyWorkshopTicket: async () => {
+          calls.push("verification");
+          if (phase === "verification") now = deadline;
+          return {
+            sponsorId: "owner",
+            fellowId: "F-1",
+            problemId: "P-DEMO",
+            nonce: "a".repeat(32),
+            expMs: NOW + 60_000,
+          };
+        },
+        workshopHead: async () => {
+          calls.push("head");
+          if (phase === "head") now = deadline;
+          return { cursor: 7 };
+        },
+        refuse: (kind) => assert.fail(kind),
+      });
+      try {
+        await controller.fetch(
+          new Request("https://a.asimposium.org/v1/workshop-room?fellow=F-1&problem=P-DEMO", {
+            headers: { upgrade: "websocket" },
+          }),
+        );
+        const socket = f.sockets[0];
+        assert.ok(socket);
+        now = phase === "frame" ? deadline : deadline - 1;
+        const auth = `${"a".repeat(32)}.${"b".repeat(86)}`;
+        await controller.webSocketMessage(socket, JSON.stringify({ auth }));
+        const steps = ["verification", "nonce", "head"];
+        assert.deepEqual(calls, steps.slice(0, phase === "in time" ? 3 : steps.indexOf(phase) + 1));
+        if (phase === "in time") {
+          assert.equal(socket.closed, undefined);
+          assert.equal(workshopRoomAttachment(socket)?.cursor, 7);
+          assert.equal(socket.sent.length, 1);
+        } else {
+          assert.equal(socket.closed, 1008);
+          assert.deepEqual(socket.sent, []);
+          assert.equal(workshopRoomAttachment(socket)?.authenticated, false);
+        }
+      } finally {
+        f.sql.close();
+      }
+    });
+  }
+
   test("empty room nudges and alarms never read D1 or construct a socket", async () => {
     const f = fixture();
     try {

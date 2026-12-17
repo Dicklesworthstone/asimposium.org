@@ -149,7 +149,8 @@ const ROOT_UNIT_SUITE_TIMEOUT_MS = 15 * 60_000;
 // finite per-test limits. Keep the parent finite, but outside the demonstrated
 // process-heavy composition rather than terminating its final live-D1 proof.
 const WIRE_UNIT_SUITE_TIMEOUT_MS = 60 * 60_000;
-const WIRE_UNIT_STREAM_RETAINED_BYTES = 512 * 1024;
+// Parallel Bun forwards worker diagnostics predominantly on stdout. Let
+// either stream use the shared budget, still enforced across both pipes.
 const WIRE_UNIT_OUTPUT_RETAINED_BYTES = 768 * 1024;
 
 export interface SuiteExecutionLimits {
@@ -186,7 +187,7 @@ export function suiteExecutionLimits(
   if (suite === "unit" && unit.dir === "apps/wire") {
     return {
       timeoutMs: WIRE_UNIT_SUITE_TIMEOUT_MS,
-      retainedStreamBytes: WIRE_UNIT_STREAM_RETAINED_BYTES,
+      retainedStreamBytes: WIRE_UNIT_OUTPUT_RETAINED_BYTES,
       retainedOutputBytes: WIRE_UNIT_OUTPUT_RETAINED_BYTES,
     };
   }

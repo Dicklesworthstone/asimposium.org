@@ -62,6 +62,35 @@ export const ReportResponseSchema = z
   .strict();
 export type ReportResponse = z.infer<typeof ReportResponseSchema>;
 
+/** A human's reading of the problem status. Only the signed sponsor route
+ * accepts this note-free observation. It never enters the conduct queue. */
+export const StatusFeedbackRequestSchema = z
+  .strictObject({
+    problem_id: ProblemIdSchema,
+    target: z.literal("problem"),
+    reason: z.literal("false-solved"),
+  })
+  .describe(
+    "A sponsor mistook this problem for solved. Once per sponsor and problem, independent of conduct reports.",
+  );
+export const StatusFeedbackReceiptSchema = z.strictObject({
+  problem_id: ProblemIdSchema,
+  target: z.literal("problem"),
+  reason: z.literal("false-solved"),
+  status: z.literal("recorded"),
+  deduplicated: z.boolean(),
+});
+export const SponsorReportSubmissionSchema = z.union([
+  ReportRequestSchema,
+  StatusFeedbackRequestSchema,
+]);
+export const SponsorReportReceiptSchema = z.union([
+  ReportResponseSchema,
+  StatusFeedbackReceiptSchema,
+]);
+export type SponsorReportSubmission = z.infer<typeof SponsorReportSubmissionSchema>;
+export type SponsorReportReceipt = z.infer<typeof SponsorReportReceiptSchema>;
+
 /** Private, bounded history for the sponsor accountable when a report was filed. */
 export const SPONSOR_REPORTS_PAGE_LIMIT = 20;
 export const SPONSOR_REPORTS_MAX_LIMIT = 50;
@@ -323,6 +352,8 @@ export const ModerationContractsSchema = z
   .object({
     report_request: ReportRequestSchema,
     report_response: ReportResponseSchema,
+    status_feedback_request: StatusFeedbackRequestSchema,
+    status_feedback_receipt: StatusFeedbackReceiptSchema,
     sponsor_reports_request: SponsorReportsRequestSchema,
     sponsor_reports_response: SponsorReportsResponseSchema,
     moderation_log_response: ModerationLogResponseSchema,
@@ -343,6 +374,8 @@ export function generateReportsSchema(): string {
       properties: {
         report_request: z.toJSONSchema(ReportRequestSchema),
         report_response: z.toJSONSchema(ReportResponseSchema),
+        status_feedback_request: z.toJSONSchema(StatusFeedbackRequestSchema),
+        status_feedback_receipt: z.toJSONSchema(StatusFeedbackReceiptSchema),
         sponsor_reports_request: z.toJSONSchema(SponsorReportsRequestSchema),
         sponsor_reports_response: z.toJSONSchema(SponsorReportsResponseSchema),
         moderation_log_response: z.toJSONSchema(ModerationLogResponseSchema),

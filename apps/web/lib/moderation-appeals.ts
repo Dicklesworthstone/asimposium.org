@@ -18,13 +18,15 @@ export type ScreeningAppealsQuery =
   | { readonly valid: true; readonly caseId?: string };
 
 /** `/console/appeals` query. Moderation notice emails link here with Stoa's
- * signed `ref` and `sig` (ref is the QC case or the appeal id). The sponsor
- * session authorizes the read, not the link, so those keys are accepted; a QC
- * case `ref` opens that case. Other keys, repeats or a malformed case refuse. */
+ * signed `ref` and `sig`. Current links use the QC case. Earlier AP links
+ * open the list. Only the sponsor session authorizes a read. */
 export function screeningAppealsQuery(
   query: Readonly<Record<string, string | readonly string[] | undefined>>,
 ): ScreeningAppealsQuery {
-  if (!Object.keys(query).every((key) => key === "case" || key === "ref" || key === "sig")) {
+  if (
+    !Object.keys(query).every((key) => key === "case" || key === "ref" || key === "sig") ||
+    Array.isArray(query.ref) || Array.isArray(query.sig)
+  ) {
     return { valid: false };
   }
   const requested = query.case;
@@ -34,9 +36,10 @@ export function screeningAppealsQuery(
       : { valid: false };
   }
   const ref = query.ref;
+  if (ref === undefined || ScreeningAppealIdSchema.safeParse(ref).success) return { valid: true };
   return typeof ref === "string" && ScreeningCaseIdSchema.safeParse(ref).success
     ? { valid: true, caseId: ref }
-    : { valid: true };
+    : { valid: false };
 }
 
 export async function stoaScreeningCases(principalId: string, caseId?: string) {
@@ -52,6 +55,8 @@ export async function stoaScreeningCases(principalId: string, caseId?: string) {
     body: "",
     parse: (value) => {
       const result = SponsorScreeningCasesResponseSchema.parse(value);
+      if (result.cases.some((item) => item.appeal && item.appeal.case_id !== item.case_id))
+        throw new Error("Appeal receipt belongs to a different case");
       if (
         caseId &&
         (result.has_more ||

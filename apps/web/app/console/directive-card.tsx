@@ -22,9 +22,7 @@ import {
   issueSponsorDirective,
 } from "./directive-actions";
 
-export function ProblemWorkRequest({
-  problemId, sponsorId, attempt, fellows, inventoryTime, olderHref, newestHref, sourceMove,
-}: {
+interface ProblemWorkRequestProps {
   readonly problemId: string;
   readonly sponsorId: string;
   readonly attempt: string;
@@ -33,11 +31,20 @@ export function ProblemWorkRequest({
   readonly sourceMove?: ProblemWorkMove;
   readonly olderHref?: string;
   readonly newestHref?: string;
-}) {
+}
+
+export function ProblemWorkRequest({ sponsorId, attempt, sourceMove, ...props }: ProblemWorkRequestProps) {
   const [initialAttempt] = useState(attempt);
-  const [result, submit, pending] = useActionState<ProblemWorkActionResult | null, FormData>(
-    requestProblemWork.bind(null, sponsorId, problemId, initialAttempt, sourceMove), null,
-  );
+  const submitAction = requestProblemWork.bind(null, sponsorId, props.problemId, initialAttempt, sourceMove);
+  return <ProblemWorkForm {...props} submitAction={submitAction} />;
+}
+
+function ProblemWorkForm({
+  problemId, fellows, inventoryTime, olderHref, newestHref, submitAction,
+}: Omit<ProblemWorkRequestProps, "sponsorId" | "attempt" | "sourceMove"> & {
+  readonly submitAction: (state: ProblemWorkActionResult | null, data: FormData) => Promise<ProblemWorkActionResult>;
+}) {
+  const [result, submit, pending] = useActionState<ProblemWorkActionResult | null, FormData>(submitAction, null);
   const available = fellows.filter((fellow) => {
     const { problem_binding, fellow_grant_expires_at } = fellow.granted_resources;
     return fellow.status === "active" &&

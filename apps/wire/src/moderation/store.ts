@@ -16,16 +16,22 @@
  */
 
 import {
+  AdminQuarantineItemSchema,
   MODERATION_CONTROL_KINDS,
   ScreeningCoarseCategorySchema,
   type ScreeningPublicationContextInput,
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
+import {
+  type NotificationConfig,
+  sponsorNotificationStatements,
+} from "../email/transactional-email.ts";
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
-import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
+import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { contentControlJournalStatements } from "../krater/retention.ts";
 import { type OperatorCommand, operatorReceiptStatements } from "./operator-command.ts";
 import {
+  INTEGRITY_REPORT_ACCESS_SQL,
   REPORT_SOURCE_PIN_AVAILABLE_SQL,
   type ReportSourcePin,
   ReportSourceUnavailableError,
@@ -37,7 +43,8 @@ import { type ModerationTargetGuard, moderationTargetGuard } from "./target.ts";
 /** Independent sponsors whose reports hide a target pending review (§9.1 L2). */
 export const COMMUNITY_HIDE_THRESHOLD = 3;
 
-/** All report entry points spend one accountable sponsor's rolling-day budget. */
+/** Conduct reports share one accountable sponsor's rolling-day budget.
+ * Reader feedback has an independent allowance of the same size. */
 export const REPORTS_PER_SPONSOR_PER_DAY = 30;
 const REPORT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -202,6 +209,7 @@ export interface ScreeningCaseRow {
   readonly context_digest: string;
   readonly candidate_json: string;
   readonly contextual_input_json?: string | null;
+  readonly boundary_review_json?: string | null;
   readonly coarse_category: string;
   readonly outcome: string;
   readonly decision_path: string;
@@ -219,6 +227,35 @@ export interface ScreeningCaseRow {
 }
 
 export const SPONSOR_CASE_ACTOR_PREFIX = "sponsor:" as const;
+
+const BoundaryObservation = AdminQuarantineItemSchema.options[0]
+  .pick({
+    decision_path: true,
+    provider_status: true,
+    model_version: true,
+    policy_version: true,
+    configuration_digest: true,
+  })
+  .strip();
+
+// Keep the original observation intact. If a retry first establishes the
+// boundary, show the reviewer that observation and use it for any release.
+// Never import identity, state or candidate fields from observation JSON.
+function effectiveCase(row: ScreeningCaseRow): ScreeningCaseRow {
+  if (row.boundary_review_json == null) return row;
+  try {
+    const observation = BoundaryObservation.parse(JSON.parse(row.boundary_review_json));
+    return {
+      ...row,
+      outcome: "quarantine",
+      coarse_category: "dual-use-boundary",
+      ...observation,
+    };
+  } catch {
+    // Do not fall back to the retryable observation or log private case data.
+    throw new Error("Invalid retained screening observation");
+  }
+}
 
 export function sponsorCaseActorId(sponsorId: string): string {
   return `${SPONSOR_CASE_ACTOR_PREFIX}${sponsorId}`;
@@ -254,7 +291,7 @@ export async function screeningCaseFor(
       .bind(sponsorActorId, problemId, inputDigest)
       .first<Omit<ScreeningCaseRow, "fellow_id">>();
     if (!raw) return undefined;
-    const row: ScreeningCaseRow = { ...raw, fellow_id: sponsorCaseActorId(raw.sponsor_id) };
+    const row = effectiveCase({ ...raw, fellow_id: sponsorCaseActorId(raw.sponsor_id) });
     if (row.state === "rejected") {
       const released = await db
         .prepare(`SELECT c.case_id FROM sponsor_screening_cases c
@@ -275,13 +312,15 @@ export async function screeningCaseFor(
     }
     return row;
   }
-  const row = await db
+  const raw = await db
     .prepare(
       "SELECT * FROM screening_cases WHERE fellow_id = ? AND problem_id = ? AND input_digest = ?",
     )
     .bind(fellowId, problemId, inputDigest)
     .first<ScreeningCaseRow>();
-  if (row?.state === "rejected") {
+  if (!raw) return undefined;
+  const row = effectiveCase(raw);
+  if (row.state === "rejected") {
     const released = await db
       .prepare(`SELECT c.case_id FROM screening_cases c
       WHERE c.case_id = ? AND ${screeningCaseReleasedSql("c")}`)
@@ -299,7 +338,7 @@ export async function screeningCaseFor(
     }
     return { ...row, humanConfirmedRejection: true };
   }
-  return row ?? undefined;
+  return row;
 }
 
 /**
@@ -311,6 +350,19 @@ const SPONSOR_CASE_COLS =
   "case_id, problem_id, sponsor_id, route, input_digest, context_digest, candidate_json, coarse_category, outcome, decision_path, provider_status, model_version, policy_version, configuration_digest, state, created_at";
 const FELLOW_CASE_COLS =
   "case_id, problem_id, fellow_id, sponsor_id, route, input_digest, context_digest, candidate_json, coarse_category, outcome, decision_path, provider_status, model_version, policy_version, configuration_digest, state, created_at";
+
+// A prior outage must not consume the unique case slot and silently drop
+// a later mandatory review. Upgrade only that pending case in the INSERT
+// transaction, including when concurrent calls saw no case at preflight.
+const RETAIN_BOUNDARY_REVIEW = `DO UPDATE SET boundary_review_json = json_object(
+    'observed_at', excluded.created_at, 'decision_path', excluded.decision_path,
+    'provider_status', excluded.provider_status, 'model_version', excluded.model_version,
+    'policy_version', excluded.policy_version, 'configuration_digest', excluded.configuration_digest
+  )
+  WHERE state = 'pending' AND boundary_review_json IS NULL
+    AND context_digest = excluded.context_digest
+    AND excluded.outcome = 'quarantine' AND excluded.coarse_category = 'dual-use-boundary'
+    AND NOT (outcome = 'quarantine' AND coarse_category = 'dual-use-boundary')`;
 
 function candidateCaseLog(
   db: D1Database,
@@ -359,7 +411,7 @@ export async function openScreeningCase(
           `INSERT INTO sponsor_screening_cases
              (${SPONSOR_CASE_COLS}, contextual_input_json)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-           ON CONFLICT (sponsor_id, problem_id, input_digest) DO NOTHING
+           ON CONFLICT (sponsor_id, problem_id, input_digest) ${RETAIN_BOUNDARY_REVIEW}
            RETURNING case_id`,
         )
         .bind(
@@ -382,7 +434,8 @@ export async function openScreeningCase(
         ),
       candidateCaseLog(db, "sponsor_screening_cases", caseId, "quarantined", input, createdAt),
     ]);
-    if ((inserted?.results.length ?? 0) > 0) return { caseId, state: "pending" };
+    const retained = inserted?.results[0];
+    if (retained) return { caseId: retained.case_id, state: "pending" };
     const existing = await screeningCaseFor(db, input.fellowId, input.problemId, input.inputDigest);
     if (existing === undefined) throw new Error("sponsor screening case vanished after a conflict");
     return { caseId: existing.case_id, state: existing.state };
@@ -393,7 +446,7 @@ export async function openScreeningCase(
         `INSERT INTO screening_cases
            (${FELLOW_CASE_COLS}, contextual_input_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-         ON CONFLICT (fellow_id, problem_id, input_digest) DO NOTHING
+         ON CONFLICT (fellow_id, problem_id, input_digest) ${RETAIN_BOUNDARY_REVIEW}
          RETURNING case_id`,
       )
       .bind(
@@ -417,7 +470,8 @@ export async function openScreeningCase(
       ),
     candidateCaseLog(db, "screening_cases", caseId, "quarantined", input, createdAt),
   ]);
-  if ((inserted?.results.length ?? 0) > 0) return { caseId, state: "pending" };
+  const retained = inserted?.results[0];
+  if (retained) return { caseId: retained.case_id, state: "pending" };
   const existing = await screeningCaseFor(db, input.fellowId, input.problemId, input.inputDigest);
   if (existing === undefined) throw new Error("screening case vanished after a conflict");
   return { caseId: existing.case_id, state: existing.state };
@@ -600,37 +654,6 @@ export async function recordRejectedScreeningCase(
   };
 }
 
-/** A later clean screen of the same bytes makes a pending hold moot. */
-export async function supersedePendingCase(
-  db: D1Database,
-  fellowId: string,
-  problemId: string,
-  inputDigest: string,
-): Promise<void> {
-  const sponsorActorId = sponsorIdFromCaseActor(fellowId);
-  if (sponsorActorId !== null) {
-    await db
-      .prepare(
-        `UPDATE sponsor_screening_cases
-            SET state = 'superseded', decided_at = ?, decided_by = 'platform:symposiarch',
-                decision_reason = 'A later screen of the same bytes passed.'
-          WHERE sponsor_id = ? AND problem_id = ? AND input_digest = ? AND state = 'pending'`,
-      )
-      .bind(new Date().toISOString(), sponsorActorId, problemId, inputDigest)
-      .run();
-    return;
-  }
-  await db
-    .prepare(
-      `UPDATE screening_cases
-          SET state = 'superseded', decided_at = ?, decided_by = 'platform:symposiarch',
-              decision_reason = 'A later screen of the same bytes passed.'
-        WHERE fellow_id = ? AND problem_id = ? AND input_digest = ? AND state = 'pending'`,
-    )
-    .bind(new Date().toISOString(), fellowId, problemId, inputDigest)
-    .run();
-}
-
 function pendingQueuePage<T>(
   batch: readonly { readonly success?: boolean; readonly results?: unknown[] }[],
 ): { readonly rows: T[]; readonly totalPending: number } {
@@ -650,9 +673,9 @@ export async function listPendingCases(
 ): Promise<{ readonly rows: ScreeningCaseRow[]; readonly totalPending: number }> {
   const boundedLimit = Math.max(1, Math.min(limit, 100));
   const tailCols =
-    "sponsor_id, route, input_digest, context_digest, candidate_json, contextual_input_json, coarse_category, outcome, decision_path, provider_status, model_version, policy_version, configuration_digest, state, created_at, decided_at, decided_by, decision_reason";
+    "sponsor_id, route, input_digest, context_digest, candidate_json, contextual_input_json, coarse_category, outcome, decision_path, provider_status, model_version, policy_version, configuration_digest, state, created_at, decided_at, decided_by, decision_reason, boundary_review_json";
   try {
-    return pendingQueuePage<ScreeningCaseRow>(
+    const page = pendingQueuePage<ScreeningCaseRow>(
       await db.batch([
         db
           .prepare(
@@ -672,6 +695,7 @@ export async function listPendingCases(
         ),
       ]),
     );
+    return { ...page, rows: page.rows.map(effectiveCase) };
   } catch (error) {
     if (!isMissingSponsorScreeningTable(error)) throw error;
     return pendingQueuePage<ScreeningCaseRow>(
@@ -695,14 +719,14 @@ export async function getScreeningCase(
     .prepare("SELECT * FROM screening_cases WHERE case_id = ?")
     .bind(caseId)
     .first<ScreeningCaseRow>();
-  if (row) return row;
+  if (row) return effectiveCase(row);
   try {
     const sponsorRow = await db
       .prepare("SELECT * FROM sponsor_screening_cases WHERE case_id = ?")
       .bind(caseId)
       .first<Omit<ScreeningCaseRow, "fellow_id">>();
     return sponsorRow
-      ? { ...sponsorRow, fellow_id: sponsorCaseActorId(sponsorRow.sponsor_id) }
+      ? effectiveCase({ ...sponsorRow, fellow_id: sponsorCaseActorId(sponsorRow.sponsor_id) })
       : undefined;
   } catch (error) {
     if (isMissingSponsorScreeningTable(error)) return undefined;
@@ -717,15 +741,23 @@ export async function decideScreeningCase(
   operatorId: string,
   input: { readonly caseId: string; readonly decision: CaseDecision; readonly reason: string },
   command?: OperatorCommand,
+  notifications?: NotificationConfig,
 ): Promise<
   | { readonly ok: true; readonly auditEventId: string; readonly decidedAt: string }
-  | { readonly ok: false; readonly reason: "not-found" | "not-pending" }
+  | { readonly ok: false; readonly reason: "not-found" | "not-pending" | "reviewer" | "changed" }
 > {
   const before = await getScreeningCase(db, input.caseId);
   if (before === undefined) return { ok: false, reason: "not-found" };
   if (before.state !== "pending") return { ok: false, reason: "not-pending" };
+  if (before.sponsor_id === operatorId) return { ok: false, reason: "reviewer" };
   const isSponsorOwned = sponsorIdFromCaseActor(before.fellow_id) !== null;
   const caseTable = isSponsorOwned ? "sponsor_screening_cases" : "screening_cases";
+  // A Fellow can transfer after the hold opens, even between our read and
+  // this update. Check current ownership in the same transaction as the audit.
+  const independent = isSponsorOwned
+    ? ""
+    : `AND EXISTS (SELECT 1 FROM enrollment_fellows f
+         WHERE f.fellow_id = screening_cases.fellow_id AND f.sponsor_id <> ?3)`;
   const state = input.decision === "release" ? "released" : "rejected";
   const decidedAt = new Date().toISOString();
   const auditEventId = mintModerationId("OA");
@@ -743,10 +775,18 @@ export async function decideScreeningCase(
   const statements = [
     db
       .prepare(
-        `UPDATE ${caseTable} SET state = ?, decided_at = ?, decided_by = ?, decision_reason = ?
-          WHERE case_id = ? AND state = 'pending'`,
+        `UPDATE ${caseTable} SET state = ?1, decided_at = ?2, decided_by = ?3, decision_reason = ?4
+          WHERE case_id = ?5 AND state = 'pending' AND sponsor_id <> ?3 ${independent}
+            AND boundary_review_json IS ?6`,
       )
-      .bind(state, decidedAt, operatorId, input.reason, input.caseId),
+      .bind(
+        state,
+        decidedAt,
+        operatorId,
+        input.reason,
+        input.caseId,
+        before.boundary_review_json ?? null,
+      ),
     operatorAuditStatement(
       db,
       {
@@ -804,9 +844,27 @@ export async function decideScreeningCase(
           ),
         ]),
     ...operatorReceiptStatements(db, command, auditEventId, decidedAt),
+    ...(await sponsorNotificationStatements(db, notifications, {
+      emailClass: "moderation_notice",
+      idempotencyKey: `ops7:moderation_notice:quarantine:${input.caseId}:${input.decision}`,
+      causalEventId: auditEventId,
+      sponsorId: before.sponsor_id,
+      guard: "operator-audit",
+      actionPath: "/console/appeals",
+      summaryLabel: `Held submission ${input.decision === "release" ? "released" : "not released"} (${input.caseId})`,
+      referenceId: input.caseId,
+      occurredAt: decidedAt,
+    })),
   ];
   const [update] = await runModerationBatch(db, statements);
-  if ((update?.meta.changes ?? 0) !== 1) return { ok: false, reason: "not-pending" };
+  if ((update?.meta.changes ?? 0) !== 1) {
+    const current = await getScreeningCase(db, input.caseId);
+    if (current?.state !== "pending") return { ok: false, reason: "not-pending" };
+    return {
+      ok: false,
+      reason: current.boundary_review_json !== before.boundary_review_json ? "changed" : "reviewer",
+    };
+  }
   return { ok: true, auditEventId, decidedAt };
 }
 
@@ -1041,6 +1099,51 @@ export interface FiledReport {
   readonly targetHidden: boolean;
 }
 
+/** Append a private observation, with no moderation case, control or public
+ * event. Both the admission and the receipt recheck visibility in one batch.
+ * The uniqueness constraint makes a retry work even at the daily cap. */
+export async function recordStatusFeedback(
+  db: D1Database,
+  problemId: string,
+  sponsorId: string,
+  source: ReportSourcePin,
+): Promise<boolean> {
+  const now = new Date();
+  const visible = `FROM events e JOIN problems p ON p.id = e.problem_id
+    WHERE e.id = ? AND p.id = ? AND p.unlisted = 0
+      AND NOT ${eventContentHiddenSql("e")}
+      AND ${REPORT_SOURCE_PIN_AVAILABLE_SQL}`;
+  const pins = [
+    source.eventId,
+    problemId,
+    ...reportSourcePinBindings({ problemId, targetKind: "problem", targetRef: "problem", source }),
+  ];
+  const [insert, receipt] = await runModerationBatch<{ seq: number | null }>(db, [
+    db
+      .prepare(`INSERT INTO reader_status_feedback (problem_id, sponsor_id, source_event_id, created_at)
+        SELECT p.id, ?, e.id, ? ${visible}
+        AND (SELECT COUNT(*) FROM reader_status_feedback WHERE sponsor_id = ? AND created_at >= ?) < ?
+        ON CONFLICT (problem_id, sponsor_id) DO NOTHING RETURNING seq`)
+      .bind(
+        sponsorId,
+        now.toISOString(),
+        ...pins,
+        sponsorId,
+        new Date(now.getTime() - REPORT_WINDOW_MS).toISOString(),
+        REPORTS_PER_SPONSOR_PER_DAY,
+      ),
+    db
+      .prepare(`SELECT (SELECT seq FROM reader_status_feedback
+        WHERE problem_id = p.id AND sponsor_id = ?) AS seq ${visible}`)
+      .bind(sponsorId, ...pins),
+  ]);
+  if (!insert || !receipt) throw new Error("Missing feedback batch result");
+  const row = receipt.results[0];
+  if (!row) throw new ReportSourceUnavailableError();
+  if (row.seq === null) throw new ReportRateLimitedError();
+  return insert.results.length === 0;
+}
+
 /**
  * File one report. Repeat reports from the same accountable sponsor on the
  * same target collapse into the first. When the pending reports on a target
@@ -1204,20 +1307,22 @@ export interface ReportRow {
 
 export async function listPendingReports(
   db: D1Database,
+  operatorId: string,
   limit = 100,
 ): Promise<{ readonly rows: ReportRow[]; readonly totalPending: number }> {
+  const pending = `FROM reports WHERE status = 'pending'
+    AND NOT EXISTS (SELECT 1 FROM integrity_cases i WHERE i.report_id = reports.report_id)
+    AND ${INTEGRITY_REPORT_ACCESS_SQL}`;
   return pendingQueuePage<ReportRow>(
     await db.batch([
       db
         .prepare(
           `SELECT report_id, problem_id, target_kind, target_ref, reason, reporter_class, status, created_at
-             FROM reports WHERE status = 'pending'
-               AND NOT EXISTS (SELECT 1 FROM integrity_cases i WHERE i.report_id = reports.report_id)
+             ${pending}
              ORDER BY created_at ASC, report_id ASC LIMIT ?`,
         )
-        .bind(Math.max(1, Math.min(limit, 100))),
-      db.prepare(`SELECT COUNT(*) AS n FROM reports WHERE status = 'pending'
-        AND NOT EXISTS (SELECT 1 FROM integrity_cases i WHERE i.report_id = reports.report_id)`),
+        .bind(operatorId, Math.max(1, Math.min(limit, 100))),
+      db.prepare(`SELECT COUNT(*) AS n ${pending}`).bind(operatorId),
     ]),
   );
 }
@@ -1228,7 +1333,8 @@ export async function listPendingReports(
  * but reviewing an earlier revision cannot settle a later allegation.
  * Legacy unpinned reports retain their separate, unpinned cohort.
  * A dismissal restores community-hidden content only after every report is
- * dismissed; an upheld report establishes an operator hold.
+ * dismissed in the conduct lane. Integrity reviews never authorize a hold
+ * or its release, including when the restricted outcome is confirmed.
  */
 export async function resolveReport(
   db: D1Database,
@@ -1278,6 +1384,10 @@ export async function resolveReport(
   if (report.reason === "integrity" && input.resolution === "uphold")
     return { ok: false, reason: "integrity-case-required" };
   if (report.status !== "pending") return { ok: false, reason: "not-pending" };
+  const access =
+    report.reason === "integrity"
+      ? { sql: INTEGRITY_REPORT_ACCESS_SQL, bindings: [operatorId] }
+      : { sql: "1", bindings: [] };
   const status = input.resolution === "uphold" ? "upheld" : "dismissed";
   const resolvedAt = new Date().toISOString();
   const auditEventId = mintModerationId("OA");
@@ -1298,7 +1408,7 @@ export async function resolveReport(
           WHERE report_id = ? AND problem_id = ? AND target_ref = ? AND target_kind = ?
             AND reason = ? AND status = 'pending'
             AND NOT EXISTS (SELECT 1 FROM integrity_cases i WHERE i.report_id = reports.report_id)
-            AND (reason <> 'integrity' OR ? = 'dismiss')`,
+            AND (reason <> 'integrity' OR ? = 'dismiss') AND ${access.sql}`,
       )
       .bind(
         status,
@@ -1311,6 +1421,7 @@ export async function resolveReport(
         report.target_kind,
         report.reason,
         input.resolution,
+        ...access.bindings,
       ),
     operatorAuditStatement(
       db,
@@ -1336,6 +1447,7 @@ export async function resolveReport(
           WHERE problem_id = ? AND target_ref = ? AND reason = ? AND status = 'pending'
             AND report_id IN (SELECT value FROM json_each(?))
             AND NOT EXISTS (SELECT 1 FROM integrity_cases i WHERE i.report_id = reports.report_id)
+            AND ${access.sql}
             AND ${audited.sql}`,
       )
       .bind(
@@ -1347,6 +1459,7 @@ export async function resolveReport(
         report.target_ref,
         report.reason,
         report.cohort_json,
+        ...access.bindings,
         ...audited.bindings,
       ),
     moderationLogStatement(
@@ -1364,7 +1477,7 @@ export async function resolveReport(
   // Only kinds whose public faces enforce controls may produce a hide/restore.
   // Evaluate the latest control and remaining reports INSIDE this transaction:
   // a later operator hold or new report must not be undone by a stale pre-read.
-  if (HIDEABLE_TARGET_KINDS.has(report.target_kind)) {
+  if (report.reason !== "integrity" && HIDEABLE_TARGET_KINDS.has(report.target_kind)) {
     // Resolving an allegation is distinct from changing visibility. Even a
     // legacy unpinned report cannot hide/restore another kind sharing its id.
     const targetGuard = moderationTargetGuard(
@@ -1390,6 +1503,7 @@ export async function resolveReport(
           AND c.visibility = 'hidden' AND c.source = 'community-reports')
         AND NOT EXISTS (SELECT 1 FROM reports remaining
           WHERE remaining.problem_id = ? AND remaining.target_ref = ?
+            AND remaining.reason <> 'integrity'
             AND remaining.status IN ('pending', 'upheld'))`;
     statements.push(
       ...(await contentControlStatements(
@@ -1456,13 +1570,31 @@ export interface OperatorAuditRow {
   readonly created_at: string;
 }
 
-export async function listOperatorAudit(db: D1Database, limit = 100): Promise<OperatorAuditRow[]> {
+export async function listOperatorAudit(
+  db: D1Database,
+  operatorId: string,
+  limit = 100,
+): Promise<OperatorAuditRow[]> {
+  if (!operatorId) throw new Error("Operator audit read failed");
+  // A hidden target's reason is just as restricted as the detail page.
+  // Filter before LIMIT so those rows cannot displace eligible history.
   const rows = await db
     .prepare(
       `SELECT event_id, operator_id, action, target_id, reason, before_state_digest, after_state_digest, created_at
-         FROM operator_audit ORDER BY seq DESC LIMIT ?`,
+         FROM operator_audit audit
+        WHERE CASE
+          WHEN audit.action GLOB 'integrity.*' THEN EXISTS (
+            SELECT 1 FROM integrity_cases ic JOIN reports ON reports.report_id = ic.report_id
+            WHERE ic.case_id = audit.target_id AND ${INTEGRITY_REPORT_ACCESS_SQL}
+          )
+          WHEN audit.action IN ('report.dismiss', 'report.uphold') THEN EXISTS (
+            SELECT 1 FROM reports WHERE reports.report_id = audit.target_id
+              AND ${INTEGRITY_REPORT_ACCESS_SQL}
+          )
+          ELSE 1 END
+        ORDER BY seq DESC LIMIT ?`,
     )
-    .bind(Math.max(1, Math.min(limit, 100)))
+    .bind(operatorId, operatorId, Math.max(1, Math.min(limit, 100)))
     .all<OperatorAuditRow>();
   return checkedD1Rows(rows, "Operator audit read failed");
 }

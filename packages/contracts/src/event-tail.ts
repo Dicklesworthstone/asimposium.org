@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BatchEventCauseSchema, MAX_CAUSED_BY_PER_MEMBER } from "./batch.ts";
 import { ConflictIdSchema, conflictsListPath } from "./conflicts.ts";
+import { DeadEndIdSchema, deadEndTargetPath } from "./dead-ends.ts";
 import {
   EVENT_TAIL_CURSOR_PATTERN,
   EVENT_TAIL_ID_PATTERN,
@@ -13,14 +14,18 @@ import {
   eventTailPath,
   parseEventTailQuery,
 } from "./event-tail-model.ts";
+import { PublicHypothesisIdSchema } from "./hypotheses.ts";
+import { ProofGapIdSchema } from "./proof-gaps.ts";
 import { QuestionIdSchema, questionsListPath } from "./questions.ts";
+import { RetractionIdSchema, retractionsListPath } from "./retractions.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
+import { SynthesisIdSchema } from "./sessions.ts";
 import { statementVersionPath } from "./statements.ts";
 
 export * from "./event-tail-model.ts";
 
-/** Read the state introduced by this event, even when its history page includes
- * later answers, resolutions or formulation revisions. */
+/** Read the state introduced by this event. Dead ends are immutable and
+ * their exact reader also describes any subsequent supersession. */
 export function eventRevisionSourcePath(
   problem: string,
   sequence: number | null,
@@ -34,6 +39,14 @@ export function eventRevisionSourcePath(
 ): string | null {
   if (sequence === null || !Number.isSafeInteger(sequence) || sequence < 1) return null;
   const id = event.object_id;
+  if (
+    event.type === "dead_end.recorded" &&
+    event.object_kind === "dead_end" &&
+    event.object_version === 1 &&
+    id &&
+    DeadEndIdSchema.safeParse(id).success
+  )
+    return deadEndTargetPath(problem, id, format === "human" ? "agora" : "json");
   if (
     event.object_kind === "problem" &&
     id === problem &&
@@ -49,6 +62,69 @@ export function eventRevisionSourcePath(
   if (event.object_kind === "conflict" && id && ConflictIdSchema.safeParse(id).success)
     return conflictsListPath(problem, format, { target: id, through: sequence });
   return null;
+}
+
+/** Publication links preserve the history page's captured standing. On an
+ * exact-event page that snapshot is the event's own sequence. */
+export function eventSnapshotSourcePath(
+  problem: string,
+  through: number,
+  event: {
+    readonly id: string | null;
+    readonly object_kind: string | null;
+    readonly object_id: string | null;
+    readonly object_version: number | null;
+  },
+  format: "json" | "human",
+): string | null {
+  if (!Number.isSafeInteger(through) || through < 1 || through > 999_999_999_999_999) return null;
+  const { object_kind: kind, object_id: id, object_version: version } = event;
+  if (!id || !version || !Number.isSafeInteger(version) || version < 1) return null;
+  const base = `/p/${encodeURIComponent(problem)}`;
+  const suffix = format === "json" ? ".json" : "";
+  const pin = `?through=${through}`;
+  switch (kind) {
+    case "claim":
+      return id.length <= 47 && /^C-[0-9]+$/.test(id)
+        ? `${base}/claims/${id}@${version}${suffix}${pin}`
+        : null;
+    case "citation":
+      return id.length <= 47 && /^L-[0-9]+$/.test(id)
+        ? `${base}/citations/${id}@${version}${suffix}${pin}`
+        : null;
+    case "evidence":
+    case "review": {
+      const evidence = kind === "evidence";
+      const pattern = evidence ? /^E-[0-9A-HJKMNP-TV-Z]{1,78}$/ : /^R-[0-9A-HJKMNP-TV-Z]{1,78}$/;
+      if (version !== 1 || !pattern.test(id)) return null;
+      const reader = format === "human" ? "/r" : "";
+      return `${reader}${base}/${evidence ? "evidence" : "reviews"}/${id}${suffix}${pin}`;
+    }
+    case "hypothesis":
+      return PublicHypothesisIdSchema.safeParse(id).success
+        ? `${base}/hypotheses/${id}${suffix}${pin}`
+        : null;
+    case "gap":
+      return ProofGapIdSchema.safeParse(id).success
+        ? `${base}/gaps${suffix}?target=${id}&through=${through}`
+        : null;
+    case "retraction":
+      return version === 1 && RetractionIdSchema.safeParse(id).success
+        ? retractionsListPath(problem, format, { target: id, through })
+        : null;
+    case "synthesis":
+      return version === 1 && SynthesisIdSchema.safeParse(id).success
+        ? `${base}/syntheses/${id}@1${suffix}`
+        : null;
+    case "directive-disclosure":
+      return event.id && /^DD-[a-f0-9]{32}$/.test(event.id)
+        ? `${base}/disclosures/${event.id}${suffix}`
+        : null;
+    case "protocol-conflict":
+      return /^PC-[a-f0-9]{32}$/.test(id) ? `${base}/protocol-conflicts/${id}${suffix}` : null;
+    default:
+      return null;
+  }
 }
 
 const CursorSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);

@@ -5,7 +5,7 @@ import {
   readScientificDispositions,
   ScientificReadBudgetExceededError,
 } from "../../src/ledger/scientific-disposition.ts";
-import { fixture } from "./session-routes.test.ts";
+import { fixture } from "../support/session-routes.ts";
 
 // Real route setup plus a historical ledger fixture over migrated SQLite.
 // This exercises pack degradation, not admission of the historical population

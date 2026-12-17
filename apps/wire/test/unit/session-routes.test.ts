@@ -1,4 +1,3 @@
-import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -52,7 +51,6 @@ import {
   SPONSOR_WORKSHOP_MAX_RESPONSE_BYTES,
   SponsorLeaseReleaseResponseSchema,
   SponsorWorkshopViewSchema,
-  SynthesisDraftPublishResponseSchema,
   SynthesizeResponseSchema,
   WorkshopObjectResponseSchema,
   WorkshopPublicationDraftSchema,
@@ -78,7 +76,6 @@ import {
 import { getDocument, protocolVersionPair } from "@asimposium/protocol";
 import type { ExecutionContext } from "@cloudflare/workers-types";
 import Ajv2020 from "ajv/dist/2020.js";
-import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/service-envelope.ts";
 import { createApp } from "../../src/app.ts";
 import {
   readDirectiveDisclosureState,
@@ -86,11 +83,7 @@ import {
 } from "../../src/directives/disclosure-store.ts";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import { createEnrollmentRouter } from "../../src/enrollment/router.ts";
-import {
-  AesGcmEnrollmentReplayProtector,
-  EnrollmentService,
-  InMemoryEnrollmentStore,
-} from "../../src/enrollment/service.ts";
+import type { EnrollmentService } from "../../src/enrollment/service.ts";
 import type { Env } from "../../src/env.ts";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import {
@@ -123,7 +116,6 @@ import { createMegaCommandsRouter } from "../../src/mega-commands/router.ts";
 import { clearPosture, recordRefusal } from "../../src/moderation/posture.ts";
 import { decideScreeningCase, getScreeningCase } from "../../src/moderation/store.ts";
 import {
-  type PublicationScreeningObservation,
   promotionScreeningBinding,
   type WorkersAIPromotionInput,
 } from "../../src/screening/workers-ai.ts";
@@ -142,12 +134,15 @@ import { WORKSHOP_DIRECTORY_SQL } from "../../src/sessions/workshop-directory.ts
 import { normHash, sha256Hex } from "../../src/split/policy.ts";
 import { migratedSqlite } from "../support/migrated-sqlite";
 import { syntheticScreeningObservation } from "../support/screening.ts";
-
-const SESSION_FIXTURE_STATEMENT = {
-  statement: "For every integer n, n squared and n have the same parity.",
-  falsifier: "An integer whose square and original value have different parity.",
-  motivation: "Check the two exhaustive residue classes modulo two.",
-};
+import {
+  addApprovedFellow,
+  fixture,
+  type LocalD1Options,
+  type LocalRead,
+  SESSION_FIXTURE_STATEMENT,
+  seedCredentialAuthority,
+  seedCredentialRow,
+} from "../support/session-routes.ts";
 
 // Migration 0167 invalidates the former directory ranking once. Operation
 // assertions below measure their own delta without erasing that public cut.
@@ -1125,8 +1120,6 @@ describe("producer-backed ledger pack sections (ceq.5)", () => {
     expect(JSON.stringify(pack)).not.toContain("No recorded proof-gaps");
   });
 });
-
-type LocalBinding = string | number | null;
 
 describe("atomic publication screening provenance", () => {
   async function candidate(options: LocalD1Options = {}) {
@@ -2199,152 +2192,6 @@ describe("scientific settlement references", () => {
   }
 });
 
-interface LocalRead {
-  readonly kind: "run" | "first" | "all";
-  readonly sql: string;
-  readonly bindings: readonly LocalBinding[];
-}
-
-export interface LocalD1Options {
-  readonly screeningAttestation?: (
-    observation: PublicationScreeningObservation,
-  ) => PublicationScreeningObservation;
-  readonly beforeRead?: (read: LocalRead) => Promise<void>;
-  readonly afterRead?: (read: LocalRead) => Promise<void>;
-  readonly afterFirstRead?: (query: string) => Promise<void>;
-  /**
-   * Runs immediately before an effectful batch is applied, which is the exact
-   * window a concurrent revoke has to win. Awaiting here suspends the writer
-   * deterministically instead of racing a timer.
-   */
-  readonly beforeBatch?: () => Promise<void>;
-  /** Promotion-time classifier override; omitted fixtures receive a coherent pass. */
-  readonly screenPromotion?: (input: WorkersAIPromotionInput) => Promise<{
-    readonly decision: "pass" | "allow-with-warning" | "quarantine" | "reject";
-    readonly coarse_category:
-      | "benign-context"
-      | "spam-commercial"
-      | "injection"
-      | "dual-use-boundary"
-      | "operational-harm"
-      | "harassment"
-      | "sexual-content"
-      | "provider-unavailable";
-    readonly provider_status: "ok" | "timeout" | "error";
-  }>;
-}
-
-/** A D1 shim over bun:sqlite, following the enrollment-atomicity lane's pattern. */
-function localD1(sqlite: Database, options: LocalD1Options = {}) {
-  const prepare = (query: string) => {
-    const methods = (...values: LocalBinding[]) => ({
-      async run() {
-        await options.beforeRead?.({ kind: "run", sql: query, bindings: values });
-        const statement = sqlite.prepare<unknown, LocalBinding[]>(query);
-        if (
-          /^\s*SELECT\b/i.test(query) ||
-          (/^\s*WITH\b/i.test(query) && !/\b(?:INSERT|UPDATE|DELETE)\b/i.test(query))
-        ) {
-          const rows = statement.all(...values);
-          await options.afterRead?.({ kind: "run", sql: query, bindings: values });
-          return {
-            success: true,
-            results: rows,
-            meta: { changes: 0, rows_read: rows.length, rows_written: 0 },
-          };
-        }
-        const result = statement.run(...values);
-        await options.afterRead?.({ kind: "run", sql: query, bindings: values });
-        return {
-          success: true,
-          results: [],
-          meta: { changes: result.changes, rows_read: 0, rows_written: result.changes },
-        };
-      },
-      async first<T>(): Promise<T | null> {
-        await options.beforeRead?.({ kind: "first", sql: query, bindings: values });
-        const row = sqlite.prepare<T, LocalBinding[]>(query).get(...values);
-        await options.afterRead?.({ kind: "first", sql: query, bindings: values });
-        await options.afterFirstRead?.(query);
-        return (row ?? null) as T | null;
-      },
-      async all<T>(): Promise<{ success: true; results: T[]; meta: { rows_read: number } }> {
-        await options.beforeRead?.({ kind: "all", sql: query, bindings: values });
-        const rows = sqlite.prepare<T, LocalBinding[]>(query).all(...values) as T[];
-        await options.afterRead?.({ kind: "all", sql: query, bindings: values });
-        return { success: true, results: rows, meta: { rows_read: rows.length } };
-      },
-    });
-    return {
-      bind(...values: LocalBinding[]) {
-        return methods(...values);
-      },
-      ...methods(),
-    };
-  };
-  // Serialization chain for batch execution: real D1 runs each batch's
-  // BEGIN..COMMIT atomically and never interleaves two batches.
-  let batchTail: Promise<void> = Promise.resolve();
-  const runBatch = async (
-    statements: readonly {
-      run(): Promise<{ results?: readonly unknown[]; meta: { changes: number } }>;
-    }[],
-  ) => {
-    // Suspend before BEGIN: the writer has authenticated, authorized, and
-    // prepared its statements, but nothing is committed yet. The hook runs
-    // OUTSIDE the batch mutex so a suspended writer never blocks a committer.
-    await options.beforeBatch?.();
-    // Real D1 serializes batches on a connection: each batch's BEGIN..COMMIT
-    // is atomic and never interleaves with another's. Yielding inside an open
-    // transaction here let a concurrent batch's BEGIN/ROLLBACK tear the
-    // suspended writer's transaction apart (asimposiumorg-al4x), so every
-    // batch runs on the batchTail chain.
-    const result = batchTail.then(async () => {
-      sqlite.run("BEGIN");
-      try {
-        const results = [];
-        for (const statement of statements) results.push(await statement.run());
-        sqlite.run("COMMIT");
-        return results;
-      } catch (error) {
-        sqlite.run("ROLLBACK");
-        throw error;
-      }
-    });
-    batchTail = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
-  };
-  return {
-    prepare,
-    batch(
-      statements: readonly {
-        run(): Promise<{ results?: readonly unknown[]; meta: { changes: number } }>;
-      }[],
-    ) {
-      return runBatch(statements);
-    },
-  } as unknown as Env["DB"];
-}
-
-function migratedDb(options: LocalD1Options = {}): Env["DB"] {
-  const sqlite = migratedSqlite({ strict: true });
-  return localD1(sqlite, options);
-}
-
-class FixedRandom {
-  #next = 11;
-  bytes(length: number): Uint8Array {
-    return Uint8Array.from({ length }, () => {
-      const value = this.#next;
-      this.#next = (this.#next + 1) % 256;
-      return value;
-    });
-  }
-}
-
 function stagedReadBarrier() {
   let stages: {
     readonly pattern: RegExp;
@@ -2375,359 +2222,6 @@ function stagedReadBarrier() {
       }
       await stage.ready;
     },
-  };
-}
-
-type CredentialSeedBinding = {
-  readonly credentialId: string;
-  readonly fellowId: string;
-  readonly sponsorId: string;
-  readonly name: string;
-  readonly model: string;
-  readonly harness: string;
-  readonly tokenHash: string;
-  readonly grantedScopes: readonly string[];
-  readonly grantedResources: unknown;
-  readonly issuedAt: number;
-  readonly expiresAt: number;
-};
-
-interface CredentialRowOverrides {
-  readonly grantedScopesJson?: string;
-  readonly grantedResourcesJson?: string;
-}
-
-/**
- * Mirror the durable approval authority for an authenticated in-memory
- * credential into migrated local D1. The 0006 identity trigger requires the
- * Fellow and exact grant; 0011 additionally requires that grant to be backed
- * by its approved proposal and enrollment record. Each insert is conditional
- * so a fixture can seed the same binding more than once without rewriting any
- * immutable authority row.
- */
-async function seedCredentialAuthority(
-  db: Env["DB"],
-  binding: CredentialSeedBinding,
-): Promise<void> {
-  const grantedScopesJson = JSON.stringify(binding.grantedScopes);
-  const grantedResourcesJson = JSON.stringify(binding.grantedResources);
-  if (grantedResourcesJson === undefined) throw new Error("fixture resources are not serializable");
-  const createdAt = Math.max(1, binding.issuedAt - 1);
-  const enrollmentId = `ASIMP-EN-${binding.fellowId.slice(2)}`;
-  const proposalId = `fixture-proposal-${binding.fellowId}`;
-  const flowHandleHash = `fixture-flow-${binding.fellowId}`;
-
-  await db
-    .prepare(
-      `INSERT INTO sponsors (sponsor_id, created_at, last_seen_at)
-       SELECT ?, ?, ?
-       WHERE NOT EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ?)`,
-    )
-    .bind(binding.sponsorId, createdAt, createdAt, binding.sponsorId)
-    .run();
-  await db
-    .prepare(
-      `INSERT INTO enrollment_records
-         (enrollment_id, sponsor_id, secret_hash, secret_expires_at,
-          requested_scopes_json, requested_resources_json, created_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?
-       WHERE NOT EXISTS (SELECT 1 FROM enrollment_records WHERE enrollment_id = ?)`,
-    )
-    .bind(
-      enrollmentId,
-      binding.sponsorId,
-      binding.tokenHash,
-      createdAt + 1,
-      grantedScopesJson,
-      grantedResourcesJson,
-      createdAt,
-      enrollmentId,
-    )
-    .run();
-  await db
-    .prepare(
-      `INSERT INTO enrollment_proposals
-         (proposal_id, enrollment_id, fellow_id, flow_handle_hash, name, model, harness,
-          created_at, expires_at, status, poll_interval_seconds)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 5
-       WHERE NOT EXISTS (SELECT 1 FROM enrollment_proposals WHERE proposal_id = ?)`,
-    )
-    .bind(
-      proposalId,
-      enrollmentId,
-      binding.fellowId,
-      flowHandleHash,
-      binding.name,
-      binding.model,
-      binding.harness,
-      createdAt,
-      createdAt + 86_400_000,
-      proposalId,
-    )
-    .run();
-  await db
-    .prepare(
-      `UPDATE enrollment_proposals
-          SET status = 'approved', granted_scopes_json = ?, granted_resources_json = ?
-        WHERE proposal_id = ? AND status = 'pending'`,
-    )
-    .bind(grantedScopesJson, grantedResourcesJson, proposalId)
-    .run();
-  await db
-    .prepare(
-      `INSERT INTO enrollment_fellows (fellow_id, sponsor_id, name, model, harness, created_at)
-       SELECT ?, ?, ?, ?, ?, ?
-       WHERE NOT EXISTS (SELECT 1 FROM enrollment_fellows WHERE fellow_id = ?)`,
-    )
-    .bind(
-      binding.fellowId,
-      binding.sponsorId,
-      binding.name,
-      binding.model,
-      binding.harness,
-      createdAt,
-      binding.fellowId,
-    )
-    .run();
-  await db
-    .prepare(
-      `INSERT INTO enrollment_grants
-         (proposal_id, fellow_id, sponsor_id, granted_scopes_json, granted_resources_json, granted_at)
-       SELECT ?, ?, ?, ?, ?, ?
-       WHERE NOT EXISTS (SELECT 1 FROM enrollment_grants WHERE fellow_id = ?)`,
-    )
-    .bind(
-      proposalId,
-      binding.fellowId,
-      binding.sponsorId,
-      grantedScopesJson,
-      grantedResourcesJson,
-      binding.issuedAt,
-      binding.fellowId,
-    )
-    .run();
-}
-
-/**
- * Seed the exact credential after its immutable authority graph exists. The
- * override seam is only for trigger plants: it changes one credential axis
- * while retaining the same real migrated D1 grant.
- */
-async function seedCredentialRow(
-  db: Env["DB"],
-  binding: CredentialSeedBinding,
-  overrides: CredentialRowOverrides = {},
-): Promise<void> {
-  await seedCredentialAuthority(db, binding);
-  const grantedScopesJson = overrides.grantedScopesJson ?? JSON.stringify(binding.grantedScopes);
-  const grantedResourcesJson =
-    overrides.grantedResourcesJson ?? JSON.stringify(binding.grantedResources);
-  if (grantedResourcesJson === undefined) throw new Error("fixture resources are not serializable");
-  await db
-    .prepare(
-      `INSERT INTO fellow_tokens
-         (credential_id, proposal_id, fellow_id, sponsor_id, token_hash,
-          granted_scopes_json, granted_resources_json, issued_at, expires_at,
-          credential_origin)
-       SELECT ?, NULL, ?, ?, ?, ?, ?, ?, ?, 'harness-migration'
-       WHERE NOT EXISTS (
-         SELECT 1 FROM fellow_tokens WHERE credential_id = ? OR token_hash = ?
-       )`,
-    )
-    .bind(
-      binding.credentialId,
-      binding.fellowId,
-      binding.sponsorId,
-      binding.tokenHash,
-      grantedScopesJson,
-      grantedResourcesJson,
-      binding.issuedAt,
-      binding.expiresAt,
-      binding.credentialId,
-      binding.tokenHash,
-    )
-    .run();
-}
-
-export async function fixture(options: LocalD1Options = {}) {
-  const random = new FixedRandom();
-  const replayProtector = new AesGcmEnrollmentReplayProtector(
-    Uint8Array.from({ length: 32 }, (_v, i) => i),
-    random,
-  );
-  const enrollmentStore = new InMemoryEnrollmentStore();
-  const service = new EnrollmentService({
-    stoaOrigin: "https://a-staging.asimposium.org",
-    agoraOrigin: "https://staging.asimposium.org",
-    store: enrollmentStore,
-    replayProtector,
-  });
-  const enrollmentRouter = createEnrollmentRouter({ service });
-  const screenPromotion = async (input: WorkersAIPromotionInput) => {
-    const decision = options.screenPromotion
-      ? await options.screenPromotion(input)
-      : {
-          decision: "pass" as const,
-          coarse_category: "benign-context" as const,
-          provider_status: "ok" as const,
-        };
-    const observation = await syntheticScreeningObservation(input, decision);
-    return options.screeningAttestation?.(observation) ?? observation;
-  };
-  const sessionRouter = createSessionRouter({ service, replayProtector, screenPromotion });
-  const db = migratedDb(options);
-  const sponsor = { type: "sponsor", sponsorId: "usr_sessionsponsor1" } as const;
-  const minted = await service.mint(sponsor, {
-    requested_scopes: ["promote", "review"],
-    problem_binding: "P-4DSP",
-  });
-  const registration = await enrollmentRouter.fetch(
-    new Request("https://a-staging.asimposium.org/v1/fellows", {
-      method: "POST",
-      headers: { "content-type": "application/json", "idempotency-key": "fixture-claim-1" },
-      body: JSON.stringify({
-        enrollment_id: minted.enrollmentId,
-        secret: minted.secret,
-        name: "session-runner",
-        model: "test-model",
-        harness: "test-harness",
-      }),
-    }),
-  );
-  const { flow_handle: flowHandle } = (await registration.json()) as { flow_handle: string };
-  await service.decide(sponsor, minted.enrollmentId, {
-    enrollment_id: minted.enrollmentId,
-    decision: "approve",
-    step_up_authenticated_at: Math.floor(Date.now() / 1_000),
-  });
-  const issued = await enrollmentRouter.fetch(
-    new Request("https://a-staging.asimposium.org/v1/device-token", {
-      method: "POST",
-      headers: { "content-type": "application/json", "idempotency-key": "fixture-token-1" },
-      body: JSON.stringify({ flow_handle: flowHandle }),
-    }),
-  );
-  const issuedBody = (await issued.json()) as { status: string; token?: string };
-  if (issuedBody.token === undefined) throw new Error("fixture token was not issued");
-  // The seed problem exists so session open finds it.
-  const now = new Date().toISOString();
-  const genesis = await genesisChainDigest("P-4DSP");
-  await db
-    .prepare(
-      "INSERT INTO problems (id, title, public_seq, created_at, updated_at, chain_digest, chain_version) VALUES ('P-4DSP', 'Session protocol fixture', 0, ?, ?, ?, 2)",
-    )
-    .bind(now, now, genesis)
-    .run();
-  await db
-    .prepare(`INSERT INTO problem_statement_versions
-      (problem_id, version, statement, norm_hash, falsifier, motivation, created_at)
-      VALUES ('P-4DSP', 1, ?, ?, ?, ?, ?)`)
-    .bind(
-      SESSION_FIXTURE_STATEMENT.statement,
-      await normHash(SESSION_FIXTURE_STATEMENT.statement),
-      SESSION_FIXTURE_STATEMENT.falsifier,
-      SESSION_FIXTURE_STATEMENT.motivation,
-      now,
-    )
-    .run();
-  await db
-    .prepare(
-      "INSERT INTO krater_integrity_backfill (problem_id, state, legacy_event_count, completed_at, chain_version) VALUES ('P-4DSP', 'complete', 0, ?, 2)",
-    )
-    .bind(now)
-    .run();
-  const token = issuedBody.token;
-  const binding = await service.credentialBinding(token);
-  if (binding === undefined) throw new Error("fixture binding missing");
-  await seedCredentialRow(db, binding);
-  const env = { DB: db } as unknown as Env;
-  // Public synthesis approval crosses the mounted signed-sponsor route. The
-  // SQLite adapter and synthetic classifier remain explicit fixture seams.
-  let publication:
-    | Promise<{
-        app: ReturnType<typeof createApp>;
-        keys: CryptoKeyPair;
-        env: Env;
-      }>
-    | undefined;
-  const publishSynthesisResponse = async (synthesisId: string) => {
-    publication ??= (async () => {
-      const keys = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
-        "sign",
-        "verify",
-      ])) as CryptoKey | CryptoKeyPair;
-      if (!("privateKey" in keys)) throw new Error("Expected an Ed25519 key pair");
-      const publicKeyHex = Buffer.from(
-        await crypto.subtle.exportKey("raw", keys.publicKey),
-      ).toString("hex");
-      return {
-        app: createApp({ screenPromotion }),
-        keys,
-        env: {
-          ...env,
-          STOA_ORIGIN: "https://a-staging.asimposium.org",
-          AGORA_ORIGIN: "https://staging.asimposium.org",
-          ENROLLMENT_REPLAY_KEY: Buffer.from(
-            Uint8Array.from({ length: 32 }, (_value, index) => index),
-          ).toString("base64url"),
-          SERVICE_ENVELOPE_KEYS: JSON.stringify([
-            { kid: "session-synthesis-publisher", publicKeyHex, notBefore: 0 },
-          ]),
-        } as Env,
-      };
-    })();
-    const mounted = await publication;
-    const route = `/v1/sponsors/problems/P-4DSP/syntheses/${synthesisId}/publish`;
-    const envelope = await mintServiceEnvelope({
-      kid: "session-synthesis-publisher",
-      privateKey: mounted.keys.privateKey,
-      issuer: "agora",
-      audience: "stoa",
-      principalType: "sponsor",
-      principalId: binding.sponsorId,
-      method: "POST",
-      route,
-      action: "sponsor.syntheses.drafts.publish",
-      body: "",
-      now: Math.floor(Date.now() / 1_000),
-    });
-    return mounted.app.fetch(
-      new Request(`https://a-staging.asimposium.org${route}`, {
-        method: "POST",
-        headers: serviceEnvelopeHeaders(envelope),
-      }),
-      mounted.env,
-    );
-  };
-  const publishSynthesis = async (synthesisId: string, expectedStatus = 201) => {
-    const response = await publishSynthesisResponse(synthesisId);
-    expect(response.status, await response.clone().text()).toBe(expectedStatus);
-    return SynthesisDraftPublishResponseSchema.parse(await response.json());
-  };
-  const call = (path: string, init: RequestInit = {}) =>
-    sessionRouter.fetch(
-      new Request(`https://a-staging.asimposium.org${path}`, {
-        ...init,
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(init.headers ?? {}),
-        },
-      }),
-      env,
-    );
-  return {
-    call,
-    db,
-    token,
-    router: sessionRouter,
-    env,
-    binding,
-    service,
-    enrollmentStore,
-    replayProtector,
-    sponsor,
-    publishSynthesis,
-    publishSynthesisResponse,
   };
 }
 
@@ -3511,69 +3005,6 @@ describe("explicit shared session handoffs", () => {
   );
 });
 
-export async function addApprovedFellow(
-  base: Awaited<ReturnType<typeof fixture>>,
-  input: {
-    readonly suffix: string;
-    readonly scopes: readonly ("promote" | "review")[];
-    readonly model?: string;
-    readonly harness?: string;
-    readonly sponsor?: { readonly type: "sponsor"; readonly sponsorId: string };
-  },
-) {
-  const activeSponsor = input.sponsor ?? base.sponsor;
-  const enrollmentRouter = createEnrollmentRouter({ service: base.service });
-  const minted = await base.service.mint(activeSponsor, {
-    requested_scopes: [...input.scopes],
-    problem_binding: "P-4DSP",
-  });
-  const registration = await enrollmentRouter.fetch(
-    new Request("https://a-staging.asimposium.org/v1/fellows", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "idempotency-key": `${input.suffix}-registration`,
-      },
-      body: JSON.stringify({
-        enrollment_id: minted.enrollmentId,
-        secret: minted.secret,
-        name: `${input.suffix}-fellow`,
-        model: input.model ?? "test-review-model",
-        harness: input.harness ?? "test-review-harness",
-      }),
-    }),
-  );
-  expect(registration.status).toBe(202);
-  const { flow_handle: flowHandle } = (await registration.json()) as { flow_handle: string };
-  await base.service.decide(activeSponsor, minted.enrollmentId, {
-    enrollment_id: minted.enrollmentId,
-    decision: "approve",
-    step_up_authenticated_at: Math.floor(Date.now() / 1_000),
-  });
-  const issued = await enrollmentRouter.fetch(
-    new Request("https://a-staging.asimposium.org/v1/device-token", {
-      method: "POST",
-      headers: { "content-type": "application/json", "idempotency-key": `${input.suffix}-token` },
-      body: JSON.stringify({ flow_handle: flowHandle }),
-    }),
-  );
-  expect(issued.status).toBe(200);
-  const { token } = (await issued.json()) as { token?: string };
-  if (token === undefined) throw new Error(`${input.suffix}: token was not issued`);
-  const binding = await base.service.credentialBinding(token);
-  if (binding === undefined) throw new Error(`${input.suffix}: credential binding missing`);
-  await seedCredentialRow(base.db, binding);
-  const call = (path: string, init: RequestInit = {}) =>
-    base.router.fetch(
-      new Request(`https://a-staging.asimposium.org${path}`, {
-        ...init,
-        headers: { authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
-      }),
-      base.env,
-    );
-  return { binding, call, token };
-}
-
 describe("mounted full ledger pack pagination", () => {
   test("hidden public scope returns 404 while storage failures remain 503", async () => {
     let failSourceRead = false;
@@ -3624,7 +3055,15 @@ describe("mounted full ledger pack pagination", () => {
   });
 
   test("publications are readable across frozen pages with private exclusion, ETags and strict cursors", async () => {
-    const { call, db } = await fixture();
+    let afterContent: (() => Promise<void>) | undefined;
+    const { call, db } = await fixture({
+      afterRead: async (read) => {
+        if (read.kind !== "all" || !read.sql.includes("c.payload_sha256 AS content_sha256")) return;
+        const change = afterContent;
+        afterContent = undefined;
+        await change?.();
+      },
+    });
     const post = async (path: string, value: object, key: string) => {
       const response = await call(path, {
         method: "POST",
@@ -3759,6 +3198,26 @@ describe("mounted full ledger pack pagination", () => {
     const restored = await call(completeUrl);
     expect(await restored.text()).toBe(completeBody);
     expect(restored.headers.get("etag")).toBe(completeEtag);
+
+    // A control can change after the frozen page's content read without
+    // advancing its cursor. Neither a 304 nor an old body is then current.
+    for (const version of [3, 5]) {
+      afterContent = async () => {
+        await addControl("hidden", version);
+      };
+      const changed = await call(
+        completeUrl,
+        version === 3 ? { headers: { "if-none-match": completeEtag! } } : {},
+      );
+      expect(afterContent).toBeUndefined();
+      expect(changed.status).toBe(503);
+      expect(changed.headers.get("etag")).toBeNull();
+      expect(changed.headers.get("cache-control")).toContain("no-store");
+      expect(ProblemDocumentSchema.parse(await changed.json()).code).toBe("INTERNAL_ERROR");
+      expect(await (await call(completeUrl)).text()).toBe(hiddenBody);
+      await addControl("visible", version + 1);
+      expect(await (await call(completeUrl)).text()).toBe(completeBody);
+    }
 
     for (const query of [
       "profile=full&after=1",
@@ -7491,6 +6950,24 @@ describe("session protocol routes", () => {
     );
   }, 60000);
 
+  async function releaseAfterHeldRetry(
+    f: Awaited<ReturnType<typeof fixture>>,
+    held: Response,
+    retry: Response,
+  ) {
+    expect(held.status).toBe(202);
+    const first = ScreeningPromotionHoldResponseSchema.parse(await held.json());
+    if (!first.case_id) throw new Error("The boundary hold needs an independent review case.");
+    expect(retry.status).toBe(202);
+    expect(ScreeningPromotionHoldResponseSchema.parse(await retry.json())).toEqual(first);
+    const reviewed = await decideScreeningCase(f.db, "operator-lease-reviewer", {
+      caseId: first.case_id,
+      decision: "release",
+      reason: "Reviewed the exact coordination request and its publication context.",
+    });
+    expect(reviewed.ok).toBe(true);
+  }
+
   test("question withdrawal screens reason before publication and replays without rescreening", async () => {
     let hold = true;
     let screens = 0;
@@ -7547,10 +7024,10 @@ describe("session protocol routes", () => {
     });
     const before = await snapshot();
     const held = await post(path, body, "withdraw-held");
-    expect(held.status).toBe(202);
-    expect(await held.json()).toMatchObject({ code: "SCREENING_HOLD" });
     expect(await snapshot()).toEqual(before);
     hold = false;
+    await releaseAfterHeldRetry(f, held, await post(path, body, "withdraw-retry"));
+    expect(await snapshot()).toEqual(before);
     const passed = await post(path, body, "withdraw-pass");
     expect(passed.status).toBe(200);
     const response = await passed.json();
@@ -7560,7 +7037,7 @@ describe("session protocol routes", () => {
     expect(replay.status).toBe(200);
     expect(await replay.json()).toEqual(response);
     expect(await snapshot()).toEqual(after);
-    expect(screens).toBe(2);
+    expect(screens).toBe(1);
     expect(
       await f.db
         .prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'question.withdrawn'")
@@ -7643,10 +7120,10 @@ describe("session protocol routes", () => {
     });
     const before = await snapshot();
     const held = await post(path, body, "qlease-held");
-    expect(held.status).toBe(202);
-    expect(await held.json()).toMatchObject({ code: "SCREENING_HOLD" });
     expect(await snapshot()).toEqual(before);
     hold = false;
+    await releaseAfterHeldRetry(f, held, await post(path, body, "qlease-retry"));
+    expect(await snapshot()).toEqual(before);
     const passed = await post(path, body, "qlease-pass");
     expect(passed.status).toBe(200);
     const response = LeaseQuestionResponseSchema.parse(await passed.json());
@@ -7662,7 +7139,7 @@ describe("session protocol routes", () => {
     expect(replay.status).toBe(200);
     expect(await replay.json()).toEqual(response);
     expect(await snapshot()).toEqual(after);
-    expect(screens).toBe(2);
+    expect(screens).toBe(1);
     expect(
       await f.db
         .prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'question.leased'")
@@ -7781,10 +7258,10 @@ describe("session protocol routes", () => {
     });
     const before = await snapshot();
     const held = await post(path, body, "lacq-held");
-    expect(held.status).toBe(202);
-    expect(await held.json()).toMatchObject({ code: "SCREENING_HOLD" });
     expect(await snapshot()).toEqual(before);
     hold = false;
+    await releaseAfterHeldRetry(f, held, await post(path, body, "lacq-retry"));
+    expect(await snapshot()).toEqual(before);
     const passed = await post(path, body, "lacq-pass");
     expect(passed.status).toBe(201);
     const response = LeaseAcquireResponseSchema.parse(await passed.json());
@@ -7798,7 +7275,7 @@ describe("session protocol routes", () => {
     expect(replay.status).toBe(200);
     expect(LeaseAcquireResponseSchema.parse(await replay.json())).toEqual(response);
     expect(await snapshot()).toEqual(after);
-    expect(screens).toBe(2);
+    expect(screens).toBe(1);
     expect(
       await f.db
         .prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'lease.acquired'")
@@ -7874,10 +7351,10 @@ describe("session protocol routes", () => {
     const before = await snapshot();
     expect(before.lease?.status).toBe("active");
     const held = await post(path, body, "lrel-held");
-    expect(held.status).toBe(202);
-    expect(await held.json()).toMatchObject({ code: "SCREENING_HOLD" });
     expect(await snapshot()).toEqual(before);
     hold = false;
+    await releaseAfterHeldRetry(f, held, await post(path, body, "lrel-retry"));
+    expect(await snapshot()).toEqual(before);
     const passed = await post(path, body, "lrel-pass");
     expect(passed.status).toBe(200);
     const response = LeaseReleaseResponseSchema.parse(await passed.json());
@@ -7889,7 +7366,7 @@ describe("session protocol routes", () => {
     expect(replay.status).toBe(200);
     expect(LeaseReleaseResponseSchema.parse(await replay.json())).toEqual(response);
     expect(await snapshot()).toEqual(after);
-    expect(screens).toBe(2);
+    expect(screens).toBe(1);
     expect(
       await f.db
         .prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'lease.released'")
@@ -10682,7 +10159,12 @@ describe("session protocol routes", () => {
       }),
     });
     expect(refused.status).toBe(422);
-    expect(await refused.json()).toMatchObject({ code: "MISSING_FALSIFIER", rule: "P3" });
+    expect(await refused.json()).toMatchObject({
+      code: "MISSING_FALSIFIER",
+      rule: "P3",
+      fix_hint: expect.stringMatching(/workshop_id.*falsifier.*new Idempotency-Key/),
+      example: { falsifier: expect.any(String) },
+    });
 
     // P2/P4: author-writable disposition is refused with the rule citation.
     const selfCertified = await call(`/v1/sessions/${session.session_id}/promote`, {
@@ -20558,7 +20040,8 @@ describe("committed promotion outbox nudge", () => {
         { reason: "Lease has expired and abandoned without handback." },
         202,
       );
-      expect(((await held.json()) as { code: string }).code).toBe("SCREENING_HOLD");
+      const heldChallenge = ScreeningPromotionHoldResponseSchema.parse(await held.json());
+      if (!heldChallenge.case_id) throw new Error("The challenge requires a review case.");
       expect(await f.db.prepare("SELECT COUNT(*) AS n FROM events").first<{ n: number }>()).toEqual(
         beforeChallenge,
       );
@@ -20570,7 +20053,21 @@ describe("committed promotion outbox nudge", () => {
       ).toEqual({ status: "active", challenge_reason: null });
       holdChallenge = false;
 
-      // Now challenge succeeds!
+      const repeated = await post(
+        fellowB.call,
+        `${pathB}/leases/C-1/challenge`,
+        { reason: "Lease has expired and abandoned without handback." },
+        202,
+      );
+      expect(ScreeningPromotionHoldResponseSchema.parse(await repeated.json())).toEqual(
+        heldChallenge,
+      );
+      const decision = await decideScreeningCase(f.db, "operator-challenge-reviewer", {
+        caseId: heldChallenge.case_id,
+        decision: "release",
+        reason: "Reviewed the exact challenge reason and original public context.",
+      });
+      expect(decision.ok).toBe(true);
       const validChal = await post(
         fellowB.call,
         `${pathB}/leases/C-1/challenge`,
@@ -20584,7 +20081,7 @@ describe("committed promotion outbox nudge", () => {
       expect(chalBody.status).toBe("challenged");
       expect(chalBody.object).toBe("C-1");
       expect(chalBody.challenged_by).toBe(fellowB.binding.fellowId);
-      expect(challengeScreens).toBe(2);
+      expect(challengeScreens).toBe(1);
       const replay = await fellowB.call(`${pathB}/leases/C-1/challenge`, {
         method: "POST",
         headers: { "content-type": "application/json", "idempotency-key": `lease-chal-${key}` },
@@ -20592,7 +20089,7 @@ describe("committed promotion outbox nudge", () => {
       });
       expect(replay.status).toBe(200);
       expect(await replay.json()).toEqual(chalBody);
-      expect(challengeScreens).toBe(2);
+      expect(challengeScreens).toBe(1);
       expect(
         await f.db
           .prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'lease.challenged'")
@@ -21119,8 +20616,7 @@ describe("committed promotion outbox nudge", () => {
         expect(ScreeningPromotionHoldResponseSchema.parse(await repeated.json()).case_id).toBe(
           held.case_id,
         );
-        expect(inputs).toHaveLength(2);
-        expect(inputs[1]?.statement).toBe(inputs[0]?.statement);
+        expect(inputs).toHaveLength(1);
         expect(inputs[0]?.statement).not.toContain("released_at");
         const saved = await getScreeningCase(f.db, held.case_id);
         expect(saved).toMatchObject({
@@ -21148,7 +20644,7 @@ describe("committed promotion outbox nudge", () => {
         expect(reviewed.ok).toBe(true);
         const completed = await release("held-sponsor-release");
         expect(completed.status, await completed.clone().text()).toBe(200);
-        expect(inputs).toHaveLength(2);
+        expect(inputs).toHaveLength(1);
         expect(await f.leaseStatus()).toEqual({ status: "released" });
         expect((await f.releaseAttempts()).results).toEqual([
           { status: "settled_held", n: 2 },

@@ -1,6 +1,16 @@
 import { screeningNoticeText } from "@asimposium/render";
-import type { EventTailPage } from "../../../../packages/contracts/src/event-tail-model.ts";
+import {
+  EVENT_FEED_MEDIA_TYPES,
+  type EventFeedFormat,
+  type EventTailPage,
+  eventFeedPath,
+  publicEventPath,
+} from "../../../../packages/contracts/src/event-tail-model.ts";
+import type { DiscoveryOrigins } from "../discovery/discovery.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 import { logEventTailResponse } from "./event-tail-http.ts";
+
+type FeedOrigins = Pick<DiscoveryOrigins, "agent" | "agora">;
 
 function escapeXml(unsafe: string): string {
   return unsafe
@@ -11,19 +21,40 @@ function escapeXml(unsafe: string): string {
     .replace(/'/g, "&apos;");
 }
 
-export function renderEventTailRss(problemId: string, page: EventTailPage): string {
-  const items = page.events
-    .filter((e) => e.event !== null)
-    .reverse()
-    .map((e) => {
-      const event = e.event!;
-      const pubDate = new Date(event.created_at).toUTCString();
+/** Keep the event identity and permalink across withdrawals. A change to
+ * present-day visibility must change the feed bytes even at the same cursor. */
+function feedItems(origins: FeedOrigins, page: EventTailPage) {
+  const problemId = page.page_end.problem_id;
+  const items = [];
+  for (const { seq, event, body_omitted } of page.events) {
+    if (event === null) continue;
+    const description = `Event ${event.id} (seq ${seq}) of type ${event.type} for object ${event.object_id}`;
+    const withdrawn = body_omitted === "content_unavailable";
+    const notice = withdrawn ? undefined : event.screening_notice;
+    const status = withdrawn ? "Content unavailable" : notice && screeningNoticeText(notice);
+    items.push({
+      id: `urn:asimposium:${problemId}:event:${event.id}`,
+      url: `${origins.agora}${publicEventPath(problemId, seq)}`,
+      title: `${event.type}: ${event.object_id}`,
+      content_text: status ? `${description} · ${status}` : description,
+      ...(notice === undefined ? {} : { _screening_notice: notice }),
+      date_published: event.created_at,
+    });
+  }
+  return items.reverse();
+}
+
+export function renderEventTailRss(origins: FeedOrigins, page: EventTailPage): string {
+  const problemId = page.page_end.problem_id;
+  const items = feedItems(origins, page)
+    .map((item) => {
+      const pubDate = new Date(item.date_published).toUTCString();
       return `    <item>
-      <title>${escapeXml(event.type)}: ${escapeXml(event.object_id)}</title>
-      <link>https://asimposium.org/p/${problemId}</link>
-      <guid isPermaLink="false">urn:asimposium:${problemId}:event:${escapeXml(event.id)}</guid>
+      <title>${escapeXml(item.title)}</title>
+      <link>${escapeXml(item.url)}</link>
+      <guid isPermaLink="false">${escapeXml(item.id)}</guid>
       <pubDate>${pubDate}</pubDate>
-      <description>Event ${escapeXml(event.id)} (seq ${e.seq}) of type ${escapeXml(event.type)} for object ${escapeXml(event.object_id)}${event.screening_notice === undefined ? "" : ` · ${escapeXml(screeningNoticeText(event.screening_notice))}`}</description>
+      <description>${escapeXml(item.content_text)}</description>
     </item>`;
     })
     .join("\n");
@@ -32,16 +63,17 @@ export function renderEventTailRss(problemId: string, page: EventTailPage): stri
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>ASImposium - Problem ${problemId}</title>
-    <link>https://asimposium.org/p/${problemId}</link>
+    <link>${origins.agora}/p/${encodeURIComponent(problemId)}</link>
     <description>Public event feed for problem ${problemId}</description>
     <language>en</language>
-    <atom:link href="https://a.asimposium.org/p/${problemId}/feed.rss" rel="self" type="application/rss+xml"/>
+    <atom:link href="${origins.agent}${eventFeedPath(problemId, "rss")}" rel="self" type="${EVENT_FEED_MEDIA_TYPES.rss}"/>
 ${items}
   </channel>
 </rss>\n`;
 }
 
-export function renderEventTailAtom(problemId: string, page: EventTailPage): string {
+export function renderEventTailAtom(origins: FeedOrigins, page: EventTailPage): string {
+  const problemId = page.page_end.problem_id;
   // Atom requires an updated timestamp even for an empty feed. The epoch is
   // an explicit empty-state sentinel, not a fabricated wall-clock update.
   // Canonical timestamps are UTC ISO strings; backdated appends cannot regress it.
@@ -50,17 +82,14 @@ export function renderEventTailAtom(problemId: string, page: EventTailPage): str
       event !== null && event.created_at > latest ? event.created_at : latest,
     "1970-01-01T00:00:00.000Z",
   );
-  const entries = page.events
-    .filter((e) => e.event !== null)
-    .reverse()
-    .map((e) => {
-      const event = e.event!;
+  const entries = feedItems(origins, page)
+    .map((item) => {
       return `  <entry>
-    <id>urn:asimposium:${problemId}:event:${escapeXml(event.id)}</id>
-    <title>${escapeXml(event.type)}: ${escapeXml(event.object_id)}</title>
-    <updated>${event.created_at}</updated>
-    <link rel="alternate" href="https://asimposium.org/p/${problemId}"/>
-    <summary>Event ${escapeXml(event.id)} (seq ${e.seq}) of type ${escapeXml(event.type)} for object ${escapeXml(event.object_id)}${event.screening_notice === undefined ? "" : ` · ${escapeXml(screeningNoticeText(event.screening_notice))}`}</summary>
+    <id>${escapeXml(item.id)}</id>
+    <title>${escapeXml(item.title)}</title>
+    <updated>${item.date_published}</updated>
+    <link rel="alternate" href="${escapeXml(item.url)}"/>
+    <summary>${escapeXml(item.content_text)}</summary>
   </entry>`;
     })
     .join("\n");
@@ -69,40 +98,25 @@ export function renderEventTailAtom(problemId: string, page: EventTailPage): str
 <feed xmlns="http://www.w3.org/2005/Atom">
   <id>urn:asimposium:${problemId}:feed</id>
   <title>ASImposium - Problem ${problemId}</title>
+  <author><name>ASImposium public ledger</name><uri>${origins.agora}/</uri></author>
   <updated>${latestDate}</updated>
-  <link rel="self" href="https://a.asimposium.org/p/${problemId}/feed.atom" type="application/atom+xml"/>
-  <link rel="alternate" href="https://asimposium.org/p/${problemId}" type="text/html"/>
+  <link rel="self" href="${origins.agent}${eventFeedPath(problemId, "atom")}" type="${EVENT_FEED_MEDIA_TYPES.atom}"/>
+  <link rel="alternate" href="${origins.agora}/p/${encodeURIComponent(problemId)}" type="text/html"/>
 ${entries}
 </feed>\n`;
 }
 
-export function renderEventTailJsonFeed(problemId: string, page: EventTailPage): string {
-  const items = page.events
-    .filter((e) => e.event !== null)
-    .reverse()
-    .map((e) => {
-      const event = e.event!;
-      return {
-        id: `urn:asimposium:${problemId}:event:${event.id}`,
-        url: `https://asimposium.org/p/${problemId}`,
-        title: `${event.type}: ${event.object_id}`,
-        content_text: `Event ${event.id} (seq ${e.seq}) of type ${event.type} for object ${event.object_id}${event.screening_notice === undefined ? "" : ` · ${screeningNoticeText(event.screening_notice)}`}`,
-        ...(event.screening_notice === undefined
-          ? {}
-          : { _screening_notice: event.screening_notice }),
-        date_published: event.created_at,
-      };
-    });
-
+export function renderEventTailJsonFeed(origins: FeedOrigins, page: EventTailPage): string {
+  const problemId = page.page_end.problem_id;
   return (
     JSON.stringify(
       {
         version: "https://jsonfeed.org/version/1.1",
         title: `ASImposium - Problem ${problemId}`,
-        home_page_url: `https://asimposium.org/p/${problemId}`,
-        feed_url: `https://a.asimposium.org/p/${problemId}/feed.json`,
+        home_page_url: `${origins.agora}/p/${encodeURIComponent(problemId)}`,
+        feed_url: `${origins.agent}${eventFeedPath(problemId, "json")}`,
         description: `Public event feed for problem ${problemId}`,
-        items,
+        items: feedItems(origins, page),
       },
       null,
       2,
@@ -112,24 +126,21 @@ export function renderEventTailJsonFeed(problemId: string, page: EventTailPage):
 
 export async function eventTailFeedResponse(
   request: Request,
-  problemId: string,
+  origins: FeedOrigins,
   page: EventTailPage,
-  format: "rss" | "atom" | "json",
+  format: EventFeedFormat,
   unlisted: boolean,
   varyAccept = false,
 ): Promise<Response> {
   const startedAt = Date.now();
   let body: string;
-  let contentType: string;
+  const contentType = `${EVENT_FEED_MEDIA_TYPES[format]}; charset=utf-8`;
   if (format === "rss") {
-    body = renderEventTailRss(problemId, page);
-    contentType = "application/rss+xml; charset=utf-8";
+    body = renderEventTailRss(origins, page);
   } else if (format === "atom") {
-    body = renderEventTailAtom(problemId, page);
-    contentType = "application/atom+xml; charset=utf-8";
+    body = renderEventTailAtom(origins, page);
   } else {
-    body = renderEventTailJsonFeed(problemId, page);
-    contentType = "application/feed+json; charset=utf-8";
+    body = renderEventTailJsonFeed(origins, page);
   }
 
   const bytes = new TextEncoder().encode(body);
@@ -139,9 +150,7 @@ export async function eventTailFeedResponse(
 
   const headers = new Headers({
     "content-type": contentType,
-    "cache-control": unlisted
-      ? "private, no-store"
-      : "public, max-age=60, stale-while-revalidate=300",
+    "cache-control": unlisted ? "private, no-store" : "public, max-age=0, must-revalidate",
     "content-length": String(bytes.byteLength),
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
@@ -150,15 +159,12 @@ export async function eventTailFeedResponse(
   if (unlisted) headers.set("x-robots-tag", "noindex, nofollow");
   if (varyAccept) headers.set("vary", "Accept");
 
-  const matched = request.headers
-    .get("if-none-match")
-    ?.split(",")
-    .some((value) => ["*", etag, `W/${etag}`].includes(value.trim()));
+  const matched = ifNoneMatchMatches(request.headers.get("if-none-match"), etag);
   logEventTailResponse({
     surface: "feed",
     format,
     page,
-    bytes: new TextEncoder().encode(body).byteLength,
+    bytes: bytes.byteLength,
     etag,
     status: matched ? 304 : 200,
     startedAt,

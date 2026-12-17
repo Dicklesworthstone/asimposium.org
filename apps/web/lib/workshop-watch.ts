@@ -1,4 +1,6 @@
 import {
+  isTrustedStoaOrigin,
+  parseUnambiguousJson,
   SPONSOR_WORKSHOP_CURSOR_MAX_RESPONSE_BYTES,
   SPONSOR_WORKSHOP_ROOM_TICKET_MAX_RESPONSE_BYTES,
   SponsorIdSchema,
@@ -76,14 +78,22 @@ class CursorReadError extends Error {
   }
 }
 
-/** One same-origin, cookie-authenticated read of a small cursor envelope. Its
+/** One same-origin, cookie-authenticated read of a cursor or ticket. Its
  * deadline covers both headers and streamed bytes, including transports that
  * ignore abort. Neither the browser nor this helper receives a Fellow token. */
-async function readCursor(
+async function readWorkshopEnvelope<
+  T extends Pick<SponsorWorkshopRoomTicketResponse, "sponsor_id" | "fellow_id" | "problem_id">,
+>(
   options: WorkshopWatchOptions,
   runtime: WorkshopWatchRuntime,
   parent: AbortSignal,
-): Promise<number> {
+  endpoint: "cursor" | "room-ticket",
+  schema: { parse(input: unknown): T },
+): Promise<T> {
+  const limit =
+    endpoint === "cursor"
+      ? SPONSOR_WORKSHOP_CURSOR_MAX_RESPONSE_BYTES
+      : SPONSOR_WORKSHOP_ROOM_TICKET_MAX_RESPONSE_BYTES;
   const controller = new AbortController();
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const abort = () => controller.abort();
@@ -102,9 +112,9 @@ async function readCursor(
   if (parent.aborted) abort();
   const operation = async () => {
     if (controller.signal.aborted) throw new CursorReadError("cancelled");
-    const path = `/console/workshop/${encodeURIComponent(options.fellowId)}/${encodeURIComponent(options.problemId)}/cursor`;
+    const path = `/console/workshop/${encodeURIComponent(options.fellowId)}/${encodeURIComponent(options.problemId)}/${endpoint}`;
     const response = await runtime.fetch(path, {
-      method: "GET",
+      method: endpoint === "cursor" ? "GET" : "POST",
       headers: { accept: "application/json" },
       credentials: "same-origin",
       mode: "same-origin",
@@ -132,15 +142,13 @@ async function readCursor(
     if (
       !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") ||
       !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get("cache-control") ?? "") ||
-      (declared !== null &&
-        /^\d+$/.test(declared) &&
-        Number(declared) > SPONSOR_WORKSHOP_CURSOR_MAX_RESPONSE_BYTES)
+      (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit))
     ) {
       void response.body?.cancel().catch(() => undefined);
       throw new CursorReadError("unavailable");
     }
     reader = response.body?.getReader();
-    const bytes = new Uint8Array(SPONSOR_WORKSHOP_CURSOR_MAX_RESPONSE_BYTES);
+    const bytes = new Uint8Array(limit);
     let length = 0;
     try {
       if (reader) {
@@ -157,17 +165,13 @@ async function readCursor(
         }
       }
       const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
-      const result = SponsorWorkshopCursorResponseSchema.safeParse(JSON.parse(decoded));
-      if (
-        !result.success ||
-        result.data.fellow_id !== options.fellowId ||
-        result.data.problem_id !== options.problemId
-      )
+      const result = schema.parse(parseUnambiguousJson(decoded));
+      if (result.fellow_id !== options.fellowId || result.problem_id !== options.problemId)
         throw new CursorReadError("unavailable");
       // An account change may legitimately produce another sponsor's response.
       // It cannot acknowledge or update the previous sponsor's rendered page.
-      if (result.data.sponsor_id !== options.sponsorId) throw new CursorReadError("access");
-      return result.data.workshop_cursor;
+      if (result.sponsor_id !== options.sponsorId) throw new CursorReadError("access");
+      return result;
     } finally {
       reader?.releaseLock();
     }
@@ -184,72 +188,33 @@ async function readCursor(
   }
 }
 
-/** Request a short-lived (60s), single-use Ed25519 workshop room ticket from
- * Agora's same-origin facade. The sponsor's host-only cookie never leaves
- * asimposium.org (S-6). Returns null on 503/unavailable so caller degrades to
- * same-origin cursor polling without unhandled errors. */
-async function requestRoomTicket(
+async function readCursor(
+  options: WorkshopWatchOptions,
+  runtime: WorkshopWatchRuntime,
+  parent: AbortSignal,
+): Promise<number> {
+  const result = await readWorkshopEnvelope(
+    options,
+    runtime,
+    parent,
+    "cursor",
+    SponsorWorkshopCursorResponseSchema,
+  );
+  return result.workshop_cursor;
+}
+
+function requestRoomTicket(
   options: WorkshopWatchOptions,
   runtime: WorkshopWatchRuntime,
   parent: AbortSignal,
 ): Promise<SponsorWorkshopRoomTicketResponse> {
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  const stopped = new Promise<never>((_, reject) => {
-    controller.signal.addEventListener(
-      "abort",
-      () => reject(new CursorReadError(parent.aborted ? "cancelled" : "unavailable")),
-      { once: true },
-    );
-  });
-  parent.addEventListener("abort", abort, { once: true });
-  const timer = runtime.setTimer(abort, WORKSHOP_WATCH_TIMEOUT_MS);
-  if (parent.aborted) abort();
-  const operation = async (): Promise<SponsorWorkshopRoomTicketResponse> => {
-    if (controller.signal.aborted) throw new CursorReadError("cancelled");
-    const path = `/console/workshop/${encodeURIComponent(options.fellowId)}/${encodeURIComponent(options.problemId)}/room-ticket`;
-    const response = await runtime.fetch(path, {
-      method: "POST",
-      headers: { accept: "application/json" },
-      credentials: "same-origin",
-      mode: "same-origin",
-      cache: "no-store",
-      redirect: "error",
-      referrerPolicy: "no-referrer",
-      signal: controller.signal,
-    });
-    if (controller.signal.aborted) {
-      void response.body?.cancel().catch(() => undefined);
-      throw new CursorReadError("cancelled");
-    }
-    if (response.status !== 200) {
-      void response.body?.cancel().catch(() => undefined);
-      if ([401, 403, 404].includes(response.status)) throw new CursorReadError("access");
-      throw new CursorReadError("unavailable");
-    }
-    const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength > SPONSOR_WORKSHOP_ROOM_TICKET_MAX_RESPONSE_BYTES)
-      throw new CursorReadError("unavailable");
-    const parsed = SponsorWorkshopRoomTicketResponseSchema.safeParse(JSON.parse(text));
-    if (
-      !parsed.success ||
-      parsed.data.fellow_id !== options.fellowId ||
-      parsed.data.problem_id !== options.problemId
-    )
-      throw new CursorReadError("unavailable");
-    if (parsed.data.sponsor_id !== options.sponsorId) throw new CursorReadError("access");
-    return parsed.data;
-  };
-  try {
-    return await Promise.race([operation(), stopped]);
-  } catch (error) {
-    if (parent.aborted) throw new CursorReadError("cancelled");
-    if (error instanceof CursorReadError) throw error;
-    throw new CursorReadError("unavailable");
-  } finally {
-    runtime.clearTimer(timer);
-    parent.removeEventListener("abort", abort);
-  }
+  return readWorkshopEnvelope(
+    options,
+    runtime,
+    parent,
+    "room-ticket",
+    SponsorWorkshopRoomTicketResponseSchema,
+  );
 }
 
 function parseWorkshopNoticeCursor(
@@ -259,7 +224,7 @@ function parseWorkshopNoticeCursor(
 ): number | undefined {
   if (typeof raw !== "string" || raw.length > 2048) return undefined;
   try {
-    const parsed = JSON.parse(raw) as {
+    const parsed = parseUnambiguousJson(raw) as {
       control?: unknown;
       fellow_id?: unknown;
       problem_id?: unknown;
@@ -282,9 +247,9 @@ function parseWorkshopNoticeCursor(
 
 function workshopRoomUrl(roomUrl: string, options: WorkshopWatchOptions): URL {
   const url = new URL(roomUrl);
-  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
   if (
-    !(url.protocol === "wss:" || (url.protocol === "ws:" && loopback)) ||
+    (url.protocol !== "wss:" && url.protocol !== "ws:") ||
+    !isTrustedStoaOrigin(url.origin.replace(/^ws/, "http")) ||
     url.username !== "" ||
     url.password !== "" ||
     url.pathname !== "/v1/workshop-room" ||
@@ -542,6 +507,7 @@ export class WorkshopWatch {
       );
       const decoder = new TextDecoder("utf-8", { fatal: true });
       let buffer = "";
+      let endedWithCR = false;
       let bytes = 0;
       let authenticated = false;
       while (current()) {
@@ -549,7 +515,13 @@ export class WorkshopWatch {
         if (!current() || part.done) return;
         bytes += part.value.byteLength;
         if (bytes > 128 * 1024) throw new CursorReadError("unavailable");
-        buffer += decoder.decode(part.value, { stream: true }).replace(/\r\n/g, "\n");
+        let chunk = decoder.decode(part.value, { stream: true });
+        if (!chunk) continue;
+        // SSE accepts CR, LF and CRLF. A split CRLF is still one line ending.
+        if (endedWithCR && chunk.startsWith("\n")) chunk = chunk.slice(1);
+        endedWithCR = chunk.endsWith("\r");
+        buffer += chunk.replace(/\r\n?/g, "\n");
+        let sawHeartbeat = false;
         while (true) {
           const boundary = buffer.indexOf("\n\n");
           if (boundary === -1) break;
@@ -576,10 +548,17 @@ export class WorkshopWatch {
             authenticated = true;
             this.failures = 0;
             this.changed(cursor);
-          } else if (event !== undefined) throw new CursorReadError("unavailable");
+            // Rendering can synchronously pause or replace the watcher.
+            if (!current()) return;
+            sawHeartbeat = true;
+          } else if (frame === ": keepalive" && authenticated) {
+            sawHeartbeat = true;
+          } else if (event !== undefined) {
+            throw new CursorReadError("unavailable");
+          }
         }
         if (buffer.length > 2176) throw new CursorReadError("unavailable");
-        if (authenticated) armDeadline(WORKSHOP_WATCH_HEARTBEAT_MS + WORKSHOP_WATCH_TIMEOUT_MS);
+        if (sawHeartbeat) armDeadline(WORKSHOP_WATCH_HEARTBEAT_MS + WORKSHOP_WATCH_TIMEOUT_MS);
       }
     } catch {
       // The same-origin cursor read owns the access-ended decision, including
@@ -684,7 +663,8 @@ export class WorkshopWatch {
       !this.active ||
       this.accessEnded ||
       this.liveTransport === "poll"
-    ) return;
+    )
+      return;
     const generation = this.generation;
     const timer = this.runtime.setTimer(() => {
       if (this.refreshTimer !== timer) return;
@@ -695,7 +675,8 @@ export class WorkshopWatch {
         this.accessEnded ||
         this.generation !== generation ||
         this.liveTransport === "poll"
-      ) return;
+      )
+        return;
       if (this.pendingCursor !== undefined) this.changed(this.pendingCursor);
     }, WORKSHOP_WATCH_INTERVAL_MS);
     this.refreshTimer = timer;

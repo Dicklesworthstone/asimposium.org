@@ -163,16 +163,7 @@ export const GLOBAL_MOVE_REFERENCES_SQL = publicationReferencesSql(true);
 
 interface PublicationReference {
   id: string;
-  kind:
-    | "claim"
-    | "hypothesis"
-    | "gap"
-    | "evidence"
-    | "problem"
-    | "dead_end"
-    | "relation"
-    | "review"
-    | "retraction";
+  kind: PublicRetryReference["kind"] | "hypothesis" | "relation";
   version?: number;
   event_id?: string;
   seq?: number;

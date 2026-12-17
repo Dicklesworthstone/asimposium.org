@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { parseNotificationEmailInput } from "@/lib/email-preferences";
+import { parseEmailPreferencesForm } from "@/lib/email-preferences";
 import { isCanonicalSponsorId } from "@/lib/sponsor-id";
 import { stoaUpdateSponsorEmailPreferences } from "@/lib/stoa";
 
@@ -16,41 +16,32 @@ function back(status: string): never {
  * envelope to Stoa `POST /v1/sponsors/email-preferences`). Never logs or
  * reflects the plaintext email address in the redirect URL.
  */
-export async function updateEmailPreferencesAction(formData: FormData): Promise<void> {
+export async function updateEmailPreferencesAction(
+  expectedSponsorId: string,
+  expectedUpdatedAt: string | null,
+  formData: FormData,
+): Promise<void> {
   const session = await auth();
   const sponsorId = session?.user?.id;
   if (!isCanonicalSponsorId(sponsorId)) {
     back("signin");
   }
 
-  const digestOptIn = formData.get("digest_opt_in") === "on";
-  const clearRequested = formData.get("clear_notification_email") === "on";
-  const emailEntry = formData.get("notification_email");
-  if (emailEntry !== null && typeof emailEntry !== "string") {
-    back("invalid");
-  }
-  const rawEmail = emailEntry ?? "";
-  const parsedEmail = parseNotificationEmailInput({ rawEmail, clearRequested });
-  if (!parsedEmail.ok) {
-    back("invalid");
-  }
-
-  const payload: {
-    readonly digest_opt_in: boolean;
-    readonly notification_email?: string | null;
-  } =
-    parsedEmail.mode === "unchanged"
-      ? { digest_opt_in: digestOptIn }
-      : { digest_opt_in: digestOptIn, notification_email: parsedEmail.email };
+  if (sponsorId !== expectedSponsorId) back("account");
+  const payload = parseEmailPreferencesForm(formData);
+  if (!payload) back("invalid");
 
   let status = "unavailable";
   try {
-    const result = await stoaUpdateSponsorEmailPreferences(sponsorId, payload);
+    const result = await stoaUpdateSponsorEmailPreferences(sponsorId, {
+      ...payload,
+      expected_updated_at: expectedUpdatedAt,
+    });
     if (result.ok) {
       status = "saved";
       revalidatePath("/console/email-preferences");
     } else if (result.reason === "refused") {
-      status = "refused";
+      status = result.status === 409 ? "changed" : "refused";
     }
   } catch {
     status = "unavailable";

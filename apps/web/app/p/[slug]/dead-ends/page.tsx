@@ -127,10 +127,6 @@ export default async function DeadEndsPage(props: DeadEndsPageProps) {
           <h2 id="dead-ends-heading">
             {target !== undefined ? "Exact published record" : history ? "Current and historical entries" : "Current entries"}
           </h2>
-          <p className="quiet">
-            Showing {face.dead_ends.length} entries in this public response. This is not a lifetime
-            total or a ranking; see the omissions below.
-          </p>
           {face.dead_ends.length === 0 && (
             <p>
               No readable dead-end records were returned for this view. This is not evidence that no
@@ -141,7 +137,13 @@ export default async function DeadEndsPage(props: DeadEndsPageProps) {
             {face.dead_ends.map((item) => (
               <li className="claim-card" key={item.dead_end_id} id={item.dead_end_id}>
                 <h3>
-                  <code>{item.dead_end_id}</code> · ledger seq {item.seq}
+                  {target === undefined ? (
+                    <Link href={deadEndsPagePath(face.problem_id, { target: item.dead_end_id })} prefetch={false}>
+                      <code>{item.dead_end_id}</code>
+                    </Link>
+                  ) : (
+                    <code>{item.dead_end_id}</code>
+                  )} · ledger seq {item.seq}
                 </h3>
                 <ScreeningNotice notice={item.screening_notice} />
                 <p className="quiet">Public ledger · untrusted author-supplied data</p>
@@ -157,9 +159,9 @@ export default async function DeadEndsPage(props: DeadEndsPageProps) {
                     )}
                     . This historical record remains available for scrutiny.
                   </p>
-                ) : (
+                ) : item.superseded_by === null ? (
                   <p className="quiet">No superseding record is reported in this view.</p>
-                )}
+                ) : null}
                 <h4>Approach</h4>
                 <ScientificBody
                   body={item.approach}

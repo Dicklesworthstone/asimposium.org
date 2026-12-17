@@ -235,6 +235,45 @@ await runLocalWorkerJourney(async (context) => {
     assert.ok(parsedHold.case_id?.startsWith("QC-"));
   }
   assert.deepEqual(await publicState(), beforeProviderRefusals);
+  // A new key must still find an open human review of the same commentary.
+  // The replay cache alone only protects retries under the original key.
+  const boundary = { body: "A bounded observation about modular cycle length." };
+  await fixtures.setScreenMode("unavailable");
+  const unavailable = ScreeningPromotionHoldResponseSchema.parse(
+    await post(sponsorA, boundary, "boundary-outage", 202),
+  );
+  assert.equal(unavailable.coarse_category, "provider-unavailable");
+  await fixtures.setScreenMode("boundary-hold");
+  const waiting = ScreeningPromotionHoldResponseSchema.parse(
+    await post(sponsorA, boundary, "boundary-first", 202),
+  );
+  assert.equal(waiting.coarse_category, "dual-use-boundary");
+  assert.ok(waiting.case_id);
+  assert.equal(waiting.case_id, unavailable.case_id);
+  const reviewQueue = await operatorCall(
+    "GET",
+    "/v1/operators/quarantine",
+    "operator.quarantine.list",
+  );
+  const escalated = reviewQueue.items.filter((entry) => entry.id === waiting.case_id);
+  assert.equal(escalated.length, 1);
+  assert.equal(escalated[0].coarse_category, "dual-use-boundary");
+  assert.equal(escalated[0].provider_status, "ok");
+  await assert.rejects(
+    env.DB.prepare("UPDATE sponsor_screening_cases SET boundary_review_json=NULL WHERE case_id=?")
+      .bind(waiting.case_id)
+      .run(),
+    /SCREENING_BOUNDARY_REVIEW_IMMUTABLE/,
+  );
+  const callsAtHold = await fixtures.screeningCalls();
+  await fixtures.setScreenMode("pass");
+  const repeated = ScreeningPromotionHoldResponseSchema.parse(
+    await post(sponsorA, boundary, "boundary-again", 202),
+  );
+  assert.equal(repeated.case_id, waiting.case_id);
+  assert.equal(repeated.coarse_category, "dual-use-boundary");
+  assert.equal(await fixtures.screeningCalls(), callsAtHold);
+  assert.deepEqual(await publicState(), beforeProviderRefusals);
   // Verify durable operator release on the quarantined sponsor commentary case publishes with 0 extra AI calls.
   const heldQuarantineBody = { body: "Context held under screening mode quarantine" };
   const screensBeforeSealedReplay = await fixtures.screeningCalls();

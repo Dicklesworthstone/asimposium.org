@@ -214,7 +214,9 @@ export async function unlistedJourney({
   const scoped = await next();
   assert.equal(scoped.primary_move.move, "discriminate");
   assert.deepEqual(scoped.primary_move.refs, [id, ...hypotheses]);
-  assert.ok(moves(scoped).some((move) => move.move === "formalize"));
+  const [proof, ...remaining] = scoped.alternatives;
+  assert.equal(proof?.move, "formalize");
+  assert.deepEqual(proof.refs, [id, `${claim.claim_id}@1`]);
   const working = PackResponseSchema.parse(
     await call(
       `/v1/sessions/${session.session_id}/pack?profile=working&max_tokens=8000`,
@@ -226,7 +228,16 @@ export async function unlistedJourney({
   assert.ok(workingMove);
   const selected = JSON.parse(workingMove.body);
   assert.equal(selected.captured_cursor, working.cursor);
-  assertWorkingMovesEquivalent(selected, scoped, session.session_id);
+  // This session was opened to prove. Only its working pack should prefer
+  // formalization over discrimination. Check every request in that order.
+  assert.match(selected.selection_boundary, /Session intent prove\b/);
+  assert.equal(selected.degraded, scoped.degraded);
+  assertWorkingMovesEquivalent(
+    selected,
+    { primary_move: proof, alternatives: [scoped.primary_move, ...remaining] },
+    session.session_id,
+  );
+  assert.deepEqual(moves(await next()), moves(scoped));
   const namedMovesResponse = await fetch(`/p/${id}/moves.json`);
   assert.equal(namedMovesResponse.status, 200);
   assert.equal(namedMovesResponse.headers.get("x-robots-tag"), "noindex, nofollow");

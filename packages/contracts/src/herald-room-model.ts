@@ -1,3 +1,6 @@
+import { parseUnambiguousJson } from "./canonical-json.ts";
+import type { RoomNotice, WorkshopRoomNotice } from "./herald-room.ts";
+
 /** W7.1: rooms announce committed cursors; the event tail remains authoritative. */
 export const HERALD_ROOM_SCHEMA_ID = "https://a.asimposium.org/schemas/herald-room.v1.json";
 export const HERALD_WORKSHOP_ROOM_SCHEMA_ID =
@@ -23,14 +26,14 @@ export const HERALD_ROOM_LIMITS = Object.freeze({
   retrySeconds: 5,
 });
 
-const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const PROBLEM = /^(?!.*--)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const CURSOR = /^(?:0|[1-9][0-9]{0,15})$/;
+export const ROOM_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export const ROOM_PROBLEM_PATTERN = /^(?!.*--)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export const ROOM_CURSOR_PATTERN = /^(?:0|[1-9][0-9]{0,15})$/;
 export function roomId(value: unknown): value is string {
-  return typeof value === "string" && ID.test(value);
+  return typeof value === "string" && ROOM_ID_PATTERN.test(value);
 }
 export function roomProblem(value: unknown): value is string {
-  return typeof value === "string" && PROBLEM.test(value);
+  return typeof value === "string" && ROOM_PROBLEM_PATTERN.test(value);
 }
 export function roomCursor(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -40,7 +43,7 @@ export function parseRoomSince(params: URLSearchParams): number | undefined {
     return undefined;
   const raw = params.get("since") ?? "0";
   const value = Number(raw);
-  return CURSOR.test(raw) && roomCursor(value) ? value : undefined;
+  return ROOM_CURSOR_PATTERN.test(raw) && roomCursor(value) ? value : undefined;
 }
 
 /** A single exact decimal ACK, not arbitrary JSON or a client-authored cursor hint. */
@@ -74,7 +77,7 @@ export function roomTailPath(problemId: string, since: number, through?: number)
 }
 
 export function roomNotice(problemId: string, since: number, through: number) {
-  const notice = {
+  const notice: RoomNotice = {
     control: "resync" as const,
     schema: HERALD_ROOM_SCHEMA_ID,
     problem_id: problemId,
@@ -94,7 +97,7 @@ export function roomNotice(problemId: string, since: number, through: number) {
   return text;
 }
 
-const WORKSHOP_TICKET = /^[A-Za-z0-9_-]{32,640}\.[A-Za-z0-9_-]{80,128}$/;
+export const WORKSHOP_TICKET_PATTERN = /^[A-Za-z0-9_-]{32,640}\.[A-Za-z0-9_-]{80,128}$/;
 
 export function workshopRoomName(fellowId: string, problemId: string): string {
   if (!roomId(fellowId) || !roomProblem(problemId)) throw new Error("HERALD_WORKSHOP_ROOM_INVALID");
@@ -111,7 +114,7 @@ export function parseWorkshopRoomAuth(message: string | ArrayBuffer): string | u
     return undefined;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(message);
+    parsed = parseUnambiguousJson(message);
   } catch {
     return undefined;
   }
@@ -119,14 +122,14 @@ export function parseWorkshopRoomAuth(message: string | ArrayBuffer): string | u
   const keys = Object.keys(parsed);
   if (keys.length !== 1 || keys[0] !== "auth") return undefined;
   const ticket = (parsed as { auth?: unknown }).auth;
-  return typeof ticket === "string" && WORKSHOP_TICKET.test(ticket) ? ticket : undefined;
+  return typeof ticket === "string" && WORKSHOP_TICKET_PATTERN.test(ticket) ? ticket : undefined;
 }
 
 /** Private workshop notification: strictly an integer cursor pointer, zero draft text or CAS keys. */
 export function workshopRoomNotice(problemId: string, fellowId: string, workshopCursor: number) {
   if (!roomProblem(problemId) || !roomId(fellowId) || !roomCursor(workshopCursor))
     throw new Error("HERALD_WORKSHOP_NOTICE_INVALID");
-  const notice = {
+  const notice: WorkshopRoomNotice = {
     control: "workshop-update" as const,
     schema: HERALD_WORKSHOP_ROOM_SCHEMA_ID,
     problem_id: problemId,

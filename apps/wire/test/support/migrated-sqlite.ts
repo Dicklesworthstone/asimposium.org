@@ -8,6 +8,15 @@ import type { D1Database } from "@cloudflare/workers-types";
 const MIGRATIONS = fileURLToPath(new URL("../../../../db/migrations/", import.meta.url));
 let image: { digest: string; bytes: Uint8Array } | undefined;
 
+/** Minimal inbox fixtures need the real lease table and indexes without
+ * replaying the unrelated session-write migration that precedes them. */
+export function installLeaseTable(db: Database): void {
+  const leases = readFileSync(join(MIGRATIONS, "0056_leases_and_replay_scope.sql"), "utf8");
+  const start = leases.indexOf("CREATE TABLE leases (");
+  if (start < 0) throw new Error("The shipped lease table is required");
+  db.exec(leases.slice(start));
+}
+
 /**
  * Fresh SQLite UNIT fixture, not D1 or migration-execution proof. Every call
  * reads the ordered migration names and bytes before reusing an empty migrated

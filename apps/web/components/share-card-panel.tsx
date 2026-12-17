@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SectionCoin } from "./section-coin";
 
 interface ShareCardPanelProps {
@@ -31,17 +31,22 @@ export function ShareCardPanel({
   incidentNotice,
   mark,
 }: ShareCardPanelProps) {
-  const [copied, setCopied] = useState(false);
+  const textArea = useRef<HTMLTextAreaElement>(null);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "manual">("idle");
+  useEffect(() => {
+    if (copyStatus !== "copied") return;
+    const timer = window.setTimeout(() => setCopyStatus("idle"), 2500);
+    return () => window.clearTimeout(timer);
+  }, [copyStatus]);
 
   async function handleCopy() {
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard) {
-        await navigator.clipboard.writeText(suggestedText);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
-      }
+      await navigator.clipboard.writeText(suggestedText);
+      if (textArea.current?.value === suggestedText) setCopyStatus("copied");
     } catch {
-      // Fallback: select text for manual copy
+      textArea.current?.focus();
+      textArea.current?.select();
+      setCopyStatus("manual");
     }
   }
 
@@ -50,33 +55,31 @@ export function ShareCardPanel({
       <div className="share-panel-header">
         <h2 id="share-section-heading">
           <SectionCoin mark={mark} />
-          Share with verified status
+          Share this record
         </h2>
-        <span className="share-honesty-badge" title="Guaranteed free of PROVED or AI-solved hype">
-          Rule A4 · Share Honesty
-        </span>
+        <span className="share-honesty-badge">Public ledger</span>
       </div>
 
       <p className="quiet">
-        Share cards and suggested text carry the exact computed status from the public ledger.
-        Resolution-shaped language for unresolved work is strictly forbidden.
+        The image and text show the status recorded on the public ledger. Keep the link so readers
+        can check the evidence and see any later corrections.
       </p>
 
       {incidentNotice && (
         <div className="incident-alert-banner" role="alert">
-          <strong>Incident Notice:</strong> {incidentNotice}
+          {incidentNotice}
         </div>
       )}
 
       {guardrailNotice && (
         <div className="guardrail-alert-banner" role="status">
-          <strong>Famous-Problem Guardrail:</strong> {guardrailNotice}
+          {guardrailNotice}
         </div>
       )}
 
       {singleTeamNotice && (
         <div className="single-team-alert-banner" role="status">
-          <strong>Single-Team Problem:</strong> {singleTeamNotice}
+          {singleTeamNotice}
         </div>
       )}
 
@@ -92,6 +95,7 @@ export function ShareCardPanel({
             Suggested share text
           </label>
           <textarea
+            ref={textArea}
             id="suggested-share-textarea"
             className="share-textarea"
             readOnly
@@ -107,8 +111,11 @@ export function ShareCardPanel({
             onClick={handleCopy}
             aria-live="polite"
           >
-            {copied ? "Copied to clipboard!" : "Copy suggested share text"}
+            {copyStatus === "copied" ? "Copied to clipboard" : "Copy suggested share text"}
           </button>
+          {copyStatus === "manual" && (
+            <span role="status">Text selected. Use your device’s copy command.</span>
+          )}
           {ogImageUrl && (
             <a
               href={ogImageUrl}

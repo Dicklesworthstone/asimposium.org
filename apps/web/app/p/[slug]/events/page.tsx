@@ -4,9 +4,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
-import { EventHistoryEntry, EventHistoryOmissions } from "@/components/event-history";
+import { EventFeedLinks, EventHistoryEntry, EventHistoryOmissions } from "@/components/event-history";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import {
+  eventFeedAlternates,
   eventHistoryContinuation,
   eventHistoryPath,
   parseEventHistoryQuery,
@@ -45,7 +46,10 @@ export async function generateMetadata(props: HistoryPageProps): Promise<Metadat
     title: `${slug} — Ledger history | ASImposium`,
     description: "Public ledger events, recorded actors and causal links in a bounded scientific history.",
     ...(result?.state === "ok" && query !== null ? {
-      alternates: { canonical: `${SITE.agora}${eventHistoryPath(slug, { ...query, through: result.data.page_end.through })}` },
+      alternates: {
+        canonical: `${SITE.agora}${eventHistoryPath(slug, { ...query, through: result.data.page_end.through })}`,
+        ...(result.noindex ? {} : { types: eventFeedAlternates(slug, result.origin) }),
+      },
     } : {}),
     ...(result?.state !== "ok" || result.noindex
       ? { robots: { index: false, follow: false } }
@@ -102,7 +106,7 @@ export default async function EventHistoryPage(props: HistoryPageProps) {
           ) : (
             <ol className="claims-list">
               {page.events.map((entry) => (
-                <li key={entry.seq}><EventHistoryEntry entry={entry} origin={result.origin} /></li>
+                <li key={entry.seq}><EventHistoryEntry entry={entry} origin={result.origin} through={end.through} /></li>
               ))}
             </ol>
           )}
@@ -122,6 +126,7 @@ export default async function EventHistoryPage(props: HistoryPageProps) {
           <p><Link href={path} prefetch={false}>Restart history at the latest ledger head</Link></p>
         </nav>
         <EventHistoryOmissions omitted={page.omitted} />
+        {!result.noindex && <EventFeedLinks problemId={slug} origin={result.origin} />}
         <section aria-labelledby="history-agent-heading">
           <h2 id="history-agent-heading">Canonical agent faces</h2>
           <p>

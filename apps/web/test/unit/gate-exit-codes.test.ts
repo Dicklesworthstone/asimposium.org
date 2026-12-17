@@ -16,9 +16,12 @@ import { GATE_PREFIX, type GateRecord } from "../../scripts/gate-record.ts";
  * subprocess contracts, not browser or hosted-service behavior.
  */
 const PACKAGE_DIR = dirname(dirname(import.meta.dir));
-// A browser directory that does not exist: the security lane must stop
-// blocked, before it builds anything, rather than fail or pass.
-const NO_BROWSERS = { PLAYWRIGHT_BROWSERS_PATH: join(PACKAGE_DIR, "test", "no-browsers-here") };
+// The local lane prefers an explicit executable over Playwright's cache.
+// Isolate both sources in the child so a configured host cannot start a build.
+const NO_BROWSERS = {
+  ASIMPOSIUM_CHROMIUM_EXECUTABLE: "",
+  PLAYWRIGHT_BROWSERS_PATH: join(PACKAGE_DIR, "test", "no-browsers-here"),
+};
 
 interface GateRun {
   exitCode: number;
@@ -67,6 +70,8 @@ describe("blocked gates are distinguishable from failures", () => {
     expect(run.record?.status).toBe("blocked");
     expect(run.record?.exitCode).toBe(78);
     expect(run.record?.suite).toBe("security");
+    expect(run.stdout).toContain('"stage":"browser-preflight-launch"');
+    expect(run.stdout).not.toContain('"stage":"browser-preflight-launched"');
     // The lane names what is missing; a blocked run is never a finding.
     expect(run.stdout).toContain("AGORA_LANE_BROWSER_UNAVAILABLE");
     // 78 is EX_CONFIG. 1 and 2 belong to tools reporting real findings.

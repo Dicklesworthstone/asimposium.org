@@ -20,6 +20,7 @@ import {
   type VerifiedReview,
   wearsMachineCheckedBadge,
 } from "../../apps/wire/src/ledger/dispositions.ts";
+import { assessEvidenceClass } from "../../apps/wire/src/ledger/evidence-class.ts";
 import {
   gateReviewSubmission,
   type ReviewSubmission,
@@ -262,7 +263,10 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
     }
 
     case "authoritative-fields": {
-      const refusal = rejectAuthoritativeFields(inp.payload);
+      const payload = inp.payload;
+      if (!payload || typeof payload !== "object" || Array.isArray(payload))
+        throw new Error("Invalid authoritative-fields fixture");
+      const refusal = rejectAuthoritativeFields(Object.fromEntries(Object.entries(payload)));
       if (refusal) {
         path.push(`refused:${refusal.code}`, `rule:${refusal.rule}`);
         return { outcome: "refuse", codeOrTier: refusal.code, path };
@@ -272,14 +276,28 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
     }
 
     case "negative-result-scope": {
-      const scope = String(inp.scope ?? "").trim();
-      const floor = String(inp.detection_floor ?? "").trim();
-      path.push(`has_scope=${String(scope.length > 0)}`, `has_floor=${String(floor.length > 0)}`);
-      if (scope.length === 0 || floor.length === 0) {
-        path.push("coerced:exploratory-unbounded");
+      if (
+        inp.kind !== "computation" ||
+        typeof inp.summary !== "string" ||
+        typeof inp.scope !== "string" ||
+        typeof inp.detection_floor !== "string"
+      )
+        throw new Error("Invalid negative computation fixture");
+      const assessment = assessEvidenceClass({
+        source: { kind: "locator", locator: "search.log", excerpt: inp.summary },
+        mode: "confirmatory",
+        computation: { domainOrFloor: [inp.scope, inp.detection_floor].join(" ").trim() },
+      });
+      path.push(`class=${assessment.class}`, ...assessment.flags);
+      if (
+        assessment.class === "heuristic" &&
+        assessment.flags.includes("p5_no_detection_floor_coerced_to_heuristic")
+      ) {
         return { outcome: "coerce", codeOrTier: "P5_SCOPE_COERCED", path };
       }
-      return { outcome: "pass", codeOrTier: "PASS_UNFLAGGED", path };
+      if (assessment.class === "computation" && !assessment.flags.length)
+        return { outcome: "pass", codeOrTier: "PASS_UNFLAGGED", path };
+      return { outcome: "flag", codeOrTier: "UNEXPECTED_EVIDENCE_CLASS", path };
     }
 
     case "independence-same-sponsor": {
@@ -530,7 +548,11 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
           sponsorId: String(inp.authorSponsorId),
           provenance: {
             model_family_self_declared: String(inp.authorFamily),
-            method: { category: "deductive", evidence: [] },
+            method: {
+              category: "deductive",
+              procedure: "Derive the identity algebraically.",
+              evidence: [],
+            },
           },
         },
         {
@@ -539,6 +561,7 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
             model_family_self_declared: String(inp.reviewerFamily),
             method: {
               category: "computation",
+              procedure: "Check the identity by enumerating the finite domain.",
               evidence: [{ evidence_id: "E-COMP-T3", digest: `sha256:${evDigest}` }],
             },
           },

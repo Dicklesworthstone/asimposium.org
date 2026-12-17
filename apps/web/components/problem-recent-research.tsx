@@ -8,8 +8,8 @@ import {
   type EventHistoryQuery,
   eventHistoryContinuation,
   eventHistoryPath,
-  publicEventObjectPath,
   publicEventPath,
+  publicEventSources,
 } from "@/lib/event-history";
 import type { PublicRead } from "@/lib/public-ledger";
 
@@ -68,41 +68,18 @@ export function recentResearchEntries(page: EventTailPage) {
     .reverse();
 }
 
-/** Prefer the human reader for a canonical source while retaining the machine
- * link. Question and conflict events have typed list readers but no object_url. */
-function researchReaderPath(
+/** Older question and conflict envelopes can lack an object URL. */
+function legacyListPath(
   problem: string,
   event: NonNullable<PublicEventEnvelope["event"]>,
   through: number,
-  source: string | null,
 ): string | null {
+  if (event.object_url !== null) return null;
   const target = event.object_id;
   if (event.object_kind === "question" && QuestionIdSchema.safeParse(target).success)
     return questionsListPath(problem, "human", { through, target });
   if (event.object_kind === "conflict" && ConflictIdSchema.safeParse(target).success)
     return conflictsListPath(problem, "human", { through, target });
-
-  if (source === null) return null;
-  const base = `/p/${encodeURIComponent(problem)}`;
-  const id = encodeURIComponent(target);
-  const pin = `?through=${through}`;
-  // Older event envelopes carry the canonical, unpinned publication URL.
-  for (const [kind, route] of [["evidence", "evidence"], ["review", "reviews"]] as const) {
-    if (event.object_kind === kind && event.object_version === 1 && (source === `${base}/${route}/${id}.json` || source === `${base}/${route}/${id}.json${pin}`))
-      return `/r${base}/${route}/${id}${pin}`;
-  }
-  const versioned = `${id}@${event.object_version}`;
-  for (const [kind, route, selector, query] of [
-    ["claim", "claims", versioned, pin],
-    ["citation", "citations", versioned, pin],
-    ["hypothesis", "hypotheses", id, pin],
-    ["synthesis", "syntheses", versioned, ""],
-  ] as const) {
-    if (event.object_kind === kind && source === `${base}/${route}/${selector}.json${query}`)
-      return `${base}/${route}/${selector}${query}`;
-  }
-  if (event.object_kind === "gap" && source === `${base}/gaps.json?target=${id}&through=${through}`)
-    return `${base}/gaps?target=${id}&through=${through}`;
   return null;
 }
 
@@ -184,12 +161,8 @@ export function ProblemRecentResearch({
       ) : (
         <ol className="events-list">
           {entries.map(({ entry, event, label }) => {
-            const objectPath = publicEventObjectPath(problemId, event.object_url);
-            const reader = researchReaderPath(problemId, event, end.through, objectPath);
-            const source = reader !== null && objectPath !== null && !objectPath.includes("?") &&
-              (event.object_kind === "evidence" || event.object_kind === "review")
-              ? `${objectPath}?through=${end.through}`
-              : objectPath;
+            const { objectPath: source, readerPath } = publicEventSources(entry, end.through);
+            const reader = readerPath ?? legacyListPath(problemId, event, end.through);
             return (
               <li key={event.id} className="event-card" data-research-seq={entry.seq}>
                 <h3>

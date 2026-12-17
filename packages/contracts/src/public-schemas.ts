@@ -45,6 +45,7 @@ import { generateErrorDictionarySchema } from "./error-dictionary.ts";
 import { generatedEventTailArtifact } from "./event-tail-artifact.ts";
 import { generateFormalRecordsSchema } from "./formal-records.ts";
 import { generateFrictionSchema } from "./formalization-friction.ts";
+import { generateRoomSchema, generateWorkshopRoomSchema } from "./herald-room.ts";
 import { generateHypothesesSchema } from "./hypotheses-schema.ts";
 import { generateIntegrityCasesSchema } from "./integrity-cases.ts";
 import { generateReportsSchema } from "./moderation.ts";
@@ -74,6 +75,8 @@ export const INLINE_PUBLIC_SCHEMA_IDS = Object.freeze([
   "discrimination",
   "formal-records",
   "formalization-friction",
+  "herald-room",
+  "herald-workshop-room",
   "hypotheses",
   "integrity-cases",
   "proof-gaps",
@@ -107,6 +110,8 @@ export const PUBLIC_SCHEMA_IDS = Object.freeze([
   "event-tail",
   "formal-records",
   "formalization-friction",
+  "herald-room",
+  "herald-workshop-room",
   "hypotheses",
   "inbox",
   "integrity-cases",
@@ -301,6 +306,18 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     served_at: "/schemas/formalization-friction.v1.json",
     media_type: "application/schema+json; charset=utf-8",
     body: generateFrictionSchema(),
+  }),
+  Object.freeze({
+    id: "herald-room",
+    served_at: "/schemas/herald-room.v1.json",
+    media_type: "application/schema+json; charset=utf-8",
+    body: generateRoomSchema(),
+  }),
+  Object.freeze({
+    id: "herald-workshop-room",
+    served_at: "/schemas/herald-workshop-room.v1.json",
+    media_type: "application/schema+json; charset=utf-8",
+    body: generateWorkshopRoomSchema(),
   }),
   Object.freeze({
     id: "hypotheses",

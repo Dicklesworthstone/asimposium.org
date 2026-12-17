@@ -172,7 +172,12 @@ import type {
 import { authorizeFellowWrite, fellowCanAccessPrivateProblem } from "../enrollment/service";
 import type { Env } from "../env";
 import { publicCursorResponse } from "../herald/public-cursor";
-import { HINT_BEARER_AUTH, SCHEMA_BASE, validatedProblem } from "../http/envelope";
+import {
+  HINT_BEARER_AUTH,
+  SCHEMA_BASE,
+  validatedProblem,
+  validatedProblemCode,
+} from "../http/envelope";
 import { planBatchCommit } from "../krater/batch";
 import { casKeyForHash, storeWorkshopBody } from "../krater/cas";
 import { mintClaimVersion } from "../krater/claim-version";
@@ -228,6 +233,7 @@ import { displayClaimDisposition, reviewStateFromRecordedReviews } from "../ledg
 import { assessEvidenceClass, canDrivePromotion } from "../ledger/evidence-class";
 import { loadFormalRecords } from "../ledger/formal-records-service";
 import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read.ts";
+import { evidencePayload, reviewPayload } from "../ledger/publication-payload.ts";
 import { validateQuestionSubstance } from "../ledger/questions";
 import {
   determineRetractionKind,
@@ -278,6 +284,11 @@ import {
 import { synthesisMaterialEventSql } from "../ledger/synthesis-events.ts";
 import { isStatementReviewMove } from "../mega-commands/move-permissions.ts";
 import { isScreeningPostureChangedError } from "../moderation/posture";
+import {
+  buildOpsTelemetryRecord,
+  prepareRedactedSinkEvent,
+  telemetryRevision,
+} from "../observability/telemetry.ts";
 import { logRosterDiagnostic } from "../problems/roster";
 import { scanFieldsForCredentials, secretShapedContentProblem } from "../screening/credential-scan";
 import {
@@ -444,6 +455,8 @@ const CITATIONS_SCHEMA_URI = `${SCHEMA_BASE}/citations.v1.json`;
 const BATCH_SCHEMA_URI = `${SCHEMA_BASE}/batch.v1.json`;
 const DEAD_ENDS_SCHEMA_URI = `${SCHEMA_BASE}/dead-ends.v1.json`;
 const HINT_CHECK_PROBLEM_ID = "Check the problem id against GET /problems.json.";
+const HINT_REFETCH_CLAIM =
+  "Read refetch_url and compare the current claim with your base. If the change still applies, set base_version to the version you read and submit with a new Idempotency-Key.";
 const HINT_EXPLORE_OR_FORK = "Explore an active problem or fork an alternate formulation.";
 const HINT_WRITER_SLOT =
   "Contribute reviews, evidence, or dead ends to this problem, or promote claims on a problem with available writer slots.";
@@ -4765,17 +4778,23 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       // handback and directive context. Its continuation is an immutable
       // public-sequence window subject to current content controls.
       try {
-        return await packResponse(
-          await readFullPack(db, {
-            session: session.session_id,
-            problem: session.problem_id,
-            through: cursor,
-            after: fullAfter,
-            requestedMaxTokens,
-            membership,
-            provenance,
-          }),
-        );
+        let release: (() => Promise<void>) | undefined;
+        const pack = await readFullPack(db, {
+          session: session.session_id,
+          problem: session.problem_id,
+          through: cursor,
+          after: fullAfter,
+          requestedMaxTokens,
+          membership,
+          provenance,
+          captureRelease: (guard) => {
+            release = guard;
+          },
+        });
+        if (release === undefined) throw new Error("Missing full pack release check");
+        const response = await packResponse(pack);
+        if (response.status === 200 || response.status === 304) await release();
+        return response;
       } catch (error) {
         if (error instanceof FullPackSourceUnavailableError) {
           return privateNoStore(
@@ -7400,7 +7419,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         title: "Conjecture-class claims require a falsifier",
         detail: `claim kind '${data.kind}' requires payload.falsifier: what observation or construction would refute this statement?`,
         fixHint:
-          "Have the Fellow add a falsifier to the typed publication, then promote that reviewed revision.",
+          "For an inline claim, keep the workshop_id and statement and add a falsifier describing what would refute it. For a saved draft, the Fellow must add it to the typed publication and promote the new workshop version. Use a new Idempotency-Key for a changed request.",
         rule: "P3",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -8039,6 +8058,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
   // --- POST /v1/sessions/:id/promote -------------------------------------
   app.post("/v1/sessions/:id/promote", async (c) => {
+    const startedAt = Date.now();
     const auth = await authenticate(c.req.raw);
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
@@ -8247,7 +8267,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     );
     if (resolved instanceof Response) return resolved;
 
-    return executeClaimPromotion({
+    const result = await executeClaimPromotion({
       c,
       auth: { kind: "fellow", binding: auth.binding },
       db,
@@ -8263,6 +8283,38 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       workshopPublication: resolved.workshopPublication,
       checkSessionStillOpen: true,
     });
+    if (!result.ok) {
+      // Correlate this attempt without accepting an operator-supplied trace,
+      // reading the draft or persisting the session or idempotency key.
+      try {
+        const requestId = crypto.randomUUID();
+        const record = buildOpsTelemetryRecord({
+          revision: telemetryRevision(c.env.ASIMPOSIUM_SOURCE_REVISION),
+          plane: "stoa",
+          route_template: "/v1/sessions/:id/promote",
+          principal_class: "fellow",
+          command_or_event_kind: "claim.promote",
+          status_code: result.status,
+          error_code: validatedProblemCode(result) ?? null,
+          correlation: {
+            request_id: requestId,
+            event_id: null,
+            scope_cursor: null,
+            outbox_id: null,
+          },
+          timing_ms: { total: Math.max(0, Date.now() - startedAt) },
+        });
+        const { payload } = prepareRedactedSinkEvent("ops2a", {
+          ...record,
+          stage: "promotion-refused",
+        });
+        result.headers.set("x-request-id", requestId);
+        console.log(JSON.stringify(payload));
+      } catch {
+        console.warn("PROMOTION_TELEMETRY_UNAVAILABLE");
+      }
+    }
+    return result;
   });
 
   interface WorkshopRevisionSourcePin {
@@ -8411,7 +8463,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "OBJECT_VERSION_CONFLICT",
         title: "The base version is stale",
         detail: `Claim ${data.claim_id} is at head version ${claimHead.head_version}; the replacement was based on ${data.base_version}.`,
-        fixHint: "Re-read the current head from your pack, then re-apply your change on it.",
+        fixHint: HINT_REFETCH_CLAIM,
         rule: "P9",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
@@ -8935,7 +8987,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           code: "OBJECT_VERSION_CONFLICT",
           title: "The base version is stale",
           detail: `A concurrent revision of ${data.claim_id} won the race to version ${data.base_version + 1}; nothing was minted.`,
-          fixHint: "Re-read the current head from your pack, then re-apply your change on it.",
+          fixHint: HINT_REFETCH_CLAIM,
           rule: "P9",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
@@ -11266,6 +11318,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     };
     const eventId = input.stableEventId ?? mintId("E");
     const reviewId = input.stableEventId === undefined ? mintId("R") : `R-${eventId.slice(2)}`;
+    const formal = data.verification?.kind === "formal-artifact" ? data.verification : undefined;
     const claimToken = mintId("R");
     const kraterIdempotencyKey = await ledgerKraterIdempotencyKey("review", claimToken);
     const createdAt = new Date().toISOString();
@@ -11285,8 +11338,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           carries_weight: gate.carriesWeight,
           independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY,
           full_write_up: verification?.fullWriteUp ?? false,
-          artifact_compilation: verification?.certifiedArtifact ?? false,
-          statement_equivalence: verification?.certifiedArtifact ?? false,
+          // Report the two submitted results separately. Only their conjunction
+          // qualifies the artifact in validateScientificVerification.
+          artifact_compilation: formal?.compilation.result === "success",
+          statement_equivalence: formal?.statement_comparison.result === "equivalent",
           ...(data.novelty === undefined ? {} : { novelty_verdict: data.novelty.verdict }),
         }),
       command: {
@@ -11299,21 +11354,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           objectKind: "review",
           objectId: reviewId,
           objectVersion: 1,
-          payloadJson: canonicalJson({
-            basis: data.basis,
-            body_md: data.body_md,
-            capable_of_failure: data.capable_of_failure ?? null,
-            scientific_provenance: data.scientific_provenance ?? null,
-            independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY,
-            verification: data.verification ?? null,
-            rubric: data.rubric,
-            target_claim_id: data.target_claim_id,
-            target_version: data.target_version,
-            tier,
-            verdict: data.verdict,
-            // Only novelty reviews carry this block; other payloads are unchanged.
-            ...(data.novelty === undefined ? {} : { novelty: data.novelty }),
-          }),
+          payloadJson: canonicalJson(reviewPayload(data, tier, SCIENTIFIC_INDEPENDENCE_POLICY)),
           createdAt,
           attribution: {
             fellowId: auth.binding.fellowId,
@@ -13557,23 +13598,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           objectKind: "evidence",
           objectId: evidenceId,
           objectVersion: 1,
-          payloadJson: canonicalJson({
-            bears_on_id: data.bears_on_id,
-            bears_on_kind: data.bears_on_kind,
-            bears_on_version: data.bears_on_version ?? null,
-            body_md: data.body_md,
-            coercion_flags: assessment.flags,
-            computation_domain_or_floor: data.computation_domain_or_floor ?? null,
-            computed_class: assessment.class,
-            direction: data.direction,
-            falsification_check: data.falsification_check ?? null,
-            formal_artifact: data.formal_artifact ?? null,
-            kind: data.kind,
-            mode: data.mode,
-            reproduction: data.reproduction ?? null,
-            selected_hypothesis_id: data.selected_hypothesis_id ?? null,
-            source: data.source,
-          }),
+          payloadJson: canonicalJson(evidencePayload(data, assessment)),
           createdAt,
           attribution: {
             fellowId: auth.binding.fellowId,
@@ -14582,24 +14607,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    const substance = validateQuestionSubstance(parsed.data);
-    if (!substance.valid) {
-      return validatedProblem({
-        status: 422,
-        code: "QUESTION_BODY_INVALID",
-        title: "Question body lacks substance",
-        detail: substance.reason ?? "Question body lacks sufficient mathematical substance.",
-        fixHint: "Provide a specific, substantive question explaining the technical obstacle.",
-        rule: "P6",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            body_md: "Is there a known non-archimedean metric that bounds the residue sequence?",
-          },
-        },
-      });
-    }
-
+    // A committed request keeps its receipt if the substance rules change.
     const digest = await writeRequestDigest("POST /v1/sessions/:id/questions", parsed.data);
     try {
       const replay = await replayResponseBeforeMutablePreconditions(
@@ -14615,6 +14623,24 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     } catch (error) {
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
+    }
+
+    const substance = validateQuestionSubstance(parsed.data);
+    if (!substance.valid) {
+      return validatedProblem({
+        status: 422,
+        code: "QUESTION_BODY_INVALID",
+        title: "Question body lacks substance",
+        detail: substance.reason,
+        fixHint: "Provide a specific, substantive question explaining the technical obstacle.",
+        rule: "P6",
+        extensions: {
+          schema: SESSIONS_SCHEMA_URI,
+          example: {
+            body_md: "Is there a known non-archimedean metric that bounds the residue sequence?",
+          },
+        },
+      });
     }
 
     const session = await openAuthSession(db, sessionId, auth);

@@ -190,6 +190,8 @@
       "moderation_log_append_only_update",
       "operator_audit_append_only_delete",
       "operator_audit_append_only_update",
+      "reader_status_feedback_immutable",
+      "reader_status_feedback_no_delete",
       "reports_no_delete",
       "screening_cases_no_delete",
       "screening_posture_clearances_no_delete",
@@ -371,6 +373,8 @@
     "public_write_reservations_no_delete": "519095d978e9e286898dbb337df9e70b04f52f83313f1e94fd38ee5c15982fec",
     "public_write_reservations_update_guard": "20b3af9710e1016c0191faa6a47e439bfceec4aa9cd22e68896ec624a90165d3",
     "questions_immutable_delete": "6554f9bc3e0bc5c9e9d4956d6d75ec89a07a85d6bf6af27586b6b873620e6179",
+    "reader_status_feedback_immutable": "dbefc6215726f3b9c16f3fe9389ebc83672d2541762b1e465aac891a03cc109f",
+    "reader_status_feedback_no_delete": "d4972a8554bcbf00a1e9a9cd4c37f82d1696023c5fbce1d2e0db0c356bba3a85",
     "reports_no_delete": "01e847c1e32c286e7b54d56f2b80b9fefd2eab9738c7ea02024a19fbee33182f",
     "reports_source_pin_immutable": "6e9b31e9fe9639aae8763921dcc856465fd657ae6b46651e3b067a653de2eaeb",
     "retractions_immutable_delete": "3a699f94ce843a4e0f51cb07d1929b5bac411c9d3e5c0146d5e31b9cc390b34b",
@@ -383,6 +387,7 @@
     "scientific_withdrawals_no_delete": "7c7ef3b4f2ad3c4220344ffbb31b2c3b363ce93649b538dc09e72a3a0c271231",
     "scientific_withdrawals_no_update": "75a3fad79e0d7ba013faa3a1076e7b65b04fa034433fa7a308c213fe53373326",
     "screening_cases_binding_immutable": "9298830f51a39a48f35fd80802bc56f5a599e55e1129ee69ee1b7ae4eb0ac3a6",
+    "screening_cases_boundary_review_once": "bda44b79972f2782a915ad3e625120c63bb196d43f40c945be08c775eb78c616",
     "screening_cases_no_delete": "fd34d7b8313487bfde2726104112b87b710594b224b5b9a17ada3df1b5f2d006",
     "screening_posture_clearances_no_delete": "a196f2abd4e3f4d64fe0a1e32391b1830cd8cfb9fba93b42cbfbf9c83b595c13",
     "screening_posture_clearances_no_update": "a4fdee4bb2c650623488a3827c51381630778c1346b4fdcffce79bc28b65ffd5",
@@ -465,6 +470,7 @@
     "sponsor_screening_appeal_immutable": "65a3baef403520beb120068db3dab372152e1cb18c119afd859037ec07cea3a2",
     "sponsor_screening_appeal_no_delete": "c98f0fd0a82cb59e5fc8ec1db5eff83cfb6fba3b3a20f047ca57d65a0c09a369",
     "sponsor_screening_cases_binding_immutable": "5d3c8fe5a3ea3a17793f0a1737d031e5da9429355ba6d6f0e20adea39b55c151",
+    "sponsor_screening_cases_boundary_review_once": "a9f667ee389407c7bffcf62f9c0ef40ebd6835746af91d87be7a531a9498b79b",
     "sponsor_screening_cases_no_delete": "458f9a39be4b5b2b6b618967f43ab86d2caf84f1b396265c521ab354a01ac090"
   }
 }

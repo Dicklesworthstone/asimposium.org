@@ -14,52 +14,62 @@
 # Honest scope boundary:
 #   - Local mode proves deterministic local loopback p95, cache-coalescing, cost
 #     attribution math, and fault-injection degradation/recovery on local bindings.
-#   - Live staging mode (`--staging --base-url <url>`) probes a non-production
-#     staging origin and fails closed (exit 78) when unconfigured or aimed at prod.
+#   - The Workerd rehearsal uses the mounted public reads and a real claim commit.
+#   - Only the exact staging origin is accepted. Sustained staging reads also
+#     require the designated problem and staging binding. No hosted writes.
 set -euo pipefail
+set +x
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-MODE="local"
+# shellcheck source=e2e/lib/run-diagnostics.sh
+source "$ROOT/e2e/lib/run-diagnostics.sh"
+MODE=""
 BASE_URL=""
+EXTRA=()
+invalid() {
+  echo "LOAD_ARGUMENT_INVALID" >&2
+  exit 2
+}
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --local) MODE="local"; shift ;;
-    --staging) MODE="staging"; shift ;;
+    --local|--staging) [[ -z "$MODE" ]] || invalid; MODE="${1#--}"; shift ;;
+    --sustained) [[ ${#EXTRA[@]} == 0 ]] || invalid; EXTRA=(--sustained); shift ;;
     --base-url)
-      if [[ $# -lt 2 || -z "${2:-}" ]]; then
-        echo "ERROR: --base-url requires a non-empty value" >&2
-        exit 2
-      fi
+      [[ -z "$BASE_URL" && -n "${2:-}" && "$2" != -* ]] || invalid
       BASE_URL="$2"
       shift 2
       ;;
     -h|--help)
-      echo "Usage: scripts/e2e-load-degrade.sh [--local | --staging --base-url https://a-staging.asimposium.org]"
+      [[ $# == 1 && -z "$MODE" && -z "$BASE_URL" && ${#EXTRA[@]} == 0 ]] || invalid
+      echo "Usage: scripts/e2e-load-degrade.sh [--local | --staging --base-url https://a-staging.asimposium.org] [--sustained]"
+      echo "Sustained mode polls for ten minutes. For staging, set ASIMPOSIUM_STAGING_AGENT_BASE_URL and ASIMPOSIUM_LOAD_PROBLEM_ID for an approved isolated problem."
       exit 0
       ;;
-    *)
-      echo "ERROR: unknown argument '$1'" >&2
-      exit 2
-      ;;
+    *) invalid ;;
   esac
 done
 
-REV="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+[[ -z "$BASE_URL" || "$MODE" == staging ]] || invalid
+REV="$(git rev-parse --verify HEAD || echo unknown)"
 
 if [[ "$MODE" == "staging" ]]; then
   if [[ -n "$BASE_URL" ]]; then
-    exec bun e2e/load-degradation/load-budget-runner.ts --live --base-url "$BASE_URL"
+    exec bun e2e/load-degradation/load-budget-runner.ts --live --base-url "$BASE_URL" "${EXTRA[@]}"
   else
-    exec bun e2e/load-degradation/load-budget-runner.ts --live
+    exec bun e2e/load-degradation/load-budget-runner.ts --live "${EXTRA[@]}"
   fi
 fi
 
-echo "==> [W10.7 1/3] Running fault-injection degradation matrix & cost-attribution suite"
-bun test --timeout=30000 ./e2e/load-degradation/degradation-matrix.test.ts
+node_binary="$(e2e_select_node_runtime)" || {
+  echo GENUINE_NODE_UNAVAILABLE >&2
+  exit 78
+}
+echo "==> [W10.7 1/4] Running fault-injection degradation matrix & cost-attribution suite"
+bun test /dev/null --timeout=30000 ./e2e/load-degradation/degradation-matrix.test.ts
 
-echo "==> [W10.7 2/3] Running local deterministic load & budget benchmark (CLI startup owned by W11.5)"
+echo "==> [W10.7 2/4] Running local deterministic load & budget benchmark (CLI startup owned by W11.5)"
 REPORT_JSON="$(bun e2e/load-degradation/load-budget-runner.ts)"
 echo "$REPORT_JSON" | bun -e '
   const report = JSON.parse(await new Response(Bun.stdin.stream()).text());
@@ -77,11 +87,14 @@ echo "$REPORT_JSON" | bun -e '
   }
 '
 
-echo "==> [W10.7 3/3] Negative controls: --live fails closed without --base-url and refuses production origin"
+echo "==> [W10.7 3/4] Checking public cursor and delta reads against migrated Workerd"
+"$node_binary" apps/wire/test/integration/load-degradation-real-bindings.mjs "${EXTRA[@]}"
+
+echo "==> [W10.7 4/4] Checking missing and production targets"
 set +e
-bun e2e/load-degradation/load-budget-runner.ts --live >/dev/null 2>&1
+bun e2e/load-degradation/load-budget-runner.ts --live
 RC_MISSING=$?
-bun e2e/load-degradation/load-budget-runner.ts --live --base-url https://a.asimposium.org >/dev/null 2>&1
+bun e2e/load-degradation/load-budget-runner.ts --live --base-url https://a.asimposium.org
 RC_PROD=$?
 set -e
 

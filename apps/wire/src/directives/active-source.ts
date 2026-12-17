@@ -1,3 +1,5 @@
+import type { FellowCredentialBinding } from "../enrollment/service.ts";
+
 /** A directive is applicable only with its committed receipt and the Fellow's
  * current sponsor. ACK is deliberately absent: receipt state is not authority. */
 export const ACTIVE_DIRECTIVE_SOURCE_SQL = `SELECT d.id, d.verb, d.body, d.problem_id,
@@ -78,3 +80,49 @@ export const PRIVATE_FELLOW_READ_AUTHORITY_FROM_SQL = `  FROM enrollment_fellows
 
 export const ACTIVE_DIRECTIVE_AUTHORITY_SQL = `${activeDirectiveAuthorityColumns}
 ${PRIVATE_FELLOW_READ_AUTHORITY_FROM_SQL}`;
+
+/** Continue the authenticated binding in the statement that releases data or
+ * records a receipt. Parameter 6 is the original snapshot. Resource key order
+ * and scope order are immaterial. Never bind the raw bearer. */
+export const FELLOW_BINDING_FROM_SQL = `${PRIVATE_FELLOW_READ_AUTHORITY_FROM_SQL}
+  AND t.issued_at >= g.granted_at
+  AND t.issued_at = json_extract(?6, '$.issuedAt')
+  AND t.expires_at = json_extract(?6, '$.expiresAt')
+  AND t.credential_profile = json_extract(?6, '$.credentialProfile')
+  AND f.status = json_extract(?6, '$.fellowStatus')
+  AND f.name = json_extract(?6, '$.name')
+  AND f.model = json_extract(?6, '$.model')
+  AND f.harness = json_extract(?6, '$.harness')
+  AND (SELECT COUNT(*) FROM json_each(t.granted_scopes_json)) =
+    (SELECT COUNT(*) FROM json_each(?6, '$.grantedScopes'))
+  AND NOT EXISTS (SELECT type, atom FROM json_each(t.granted_scopes_json)
+    EXCEPT SELECT type, atom FROM json_each(?6, '$.grantedScopes'))
+  AND NOT EXISTS (SELECT type, atom FROM json_each(?6, '$.grantedScopes')
+    EXCEPT SELECT type, atom FROM json_each(t.granted_scopes_json))
+  AND (SELECT COUNT(*) FROM json_each(t.granted_resources_json)) =
+    (SELECT COUNT(*) FROM json_each(?6, '$.grantedResources'))
+  AND NOT EXISTS (SELECT key, type, atom FROM json_each(t.granted_resources_json)
+    EXCEPT SELECT key, type, atom FROM json_each(?6, '$.grantedResources'))
+  AND NOT EXISTS (SELECT key, type, atom FROM json_each(?6, '$.grantedResources')
+    EXCEPT SELECT key, type, atom FROM json_each(t.granted_resources_json))`;
+
+export function fellowBindingParams(binding: FellowCredentialBinding, problem: string | null) {
+  return [
+    binding.fellowId,
+    binding.sponsorId,
+    problem,
+    binding.credentialId,
+    binding.tokenHash,
+    JSON.stringify({
+      issuedAt: binding.issuedAt,
+      expiresAt: binding.expiresAt,
+      credentialProfile: binding.credentialProfile,
+      fellowStatus: binding.fellowStatus,
+      name: binding.name,
+      model: binding.model,
+      harness: binding.harness,
+      grantedScopes: binding.grantedScopes,
+      grantedResources: binding.grantedResources,
+    }),
+  ] as const;
+}

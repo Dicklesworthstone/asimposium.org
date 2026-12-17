@@ -16,7 +16,12 @@ import {
   ArtifactUploadedPartSchema,
 } from "@asimposium/contracts/artifact-uploads";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
-import { cancelUnconsumedRequestBody, parseExactJsonBytes } from "../auth/http.ts";
+import {
+  cancelUnconsumedRequestBody,
+  REQUEST_BODY_TIMEOUT_MS,
+  readBoundedRequestBody,
+  readUnambiguousJsonBody,
+} from "../auth/http.ts";
 import { authorizeFellowWrite, type FellowCredentialBinding } from "../enrollment/service.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { listArtifactUploads } from "./artifact-inventory.ts";
@@ -38,7 +43,7 @@ import {
 } from "./artifact-store.ts";
 
 export const ARTIFACT_HTTP_MAX_BODY = 8192;
-export const ARTIFACT_HTTP_BODY_TIMEOUT_MS = 10_000;
+export const ARTIFACT_HTTP_BODY_TIMEOUT_MS = REQUEST_BODY_TIMEOUT_MS;
 const PRIVATE_HEADERS = {
   "cache-control": "private, no-store",
   "x-content-type-options": "nosniff",
@@ -413,85 +418,13 @@ async function authorizeNew(
     throw new ArtifactUploadError("NOT_ALLOWED");
 }
 
-/** Own the reader so a slow-body deadline can cancel it, including a stream
- * that ignores Request.signal. Only this small JSON manifest is buffered. */
-async function body(request: Request): Promise<unknown> {
-  const encoding = request.headers.get("content-encoding");
-  const length = request.headers.get("content-length");
-  if (
-    (encoding !== null && encoding !== "identity") ||
-    (length !== null &&
-      (!/^(?:0|[1-9][0-9]*)$/.test(length) || Number(length) > ARTIFACT_HTTP_MAX_BODY))
-  )
-    throw new Error("BODY_INVALID");
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("BODY_REQUIRED");
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      void reader.cancel().catch(() => undefined);
-      reject(new Error("BODY_TIMEOUT"));
-    }, ARTIFACT_HTTP_BODY_TIMEOUT_MS);
-  });
-  try {
-    const bytes = new Uint8Array(ARTIFACT_HTTP_MAX_BODY);
-    let size = 0;
-    for (;;) {
-      const next = await Promise.race([reader.read(), deadline]);
-      if (next.done) break;
-      if (size + next.value.byteLength > bytes.length) throw new Error("BODY_TOO_LARGE");
-      bytes.set(next.value, size);
-      size += next.value.byteLength;
-    }
-    if (length !== null && size !== Number(length)) throw new Error("BODY_INVALID");
-    return parseExactJsonBytes(bytes.subarray(0, size));
-  } catch (error) {
-    void reader.cancel().catch(() => undefined);
-    throw error;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    reader.releaseLock();
-  }
-}
-
 async function partBody(request: Request, size: number): Promise<Uint8Array> {
   const length = request.headers.get("content-length");
-  if (
-    size < 1 ||
-    size > ARTIFACT_PART_SIZE_BYTES ||
-    (length !== null && length !== String(size)) ||
-    (request.headers.has("content-encoding") &&
-      request.headers.get("content-encoding") !== "identity")
-  )
+  if (size < 1 || size > ARTIFACT_PART_SIZE_BYTES || (length !== null && length !== String(size)))
     throw new Error("PART_SIZE_INVALID");
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("BODY_REQUIRED");
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      void reader.cancel().catch(() => undefined);
-      reject(new Error("BODY_TIMEOUT"));
-    }, ARTIFACT_HTTP_BODY_TIMEOUT_MS);
-  });
-  try {
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (;;) {
-      const next = await Promise.race([reader.read(), deadline]);
-      if (next.done) break;
-      if (offset + next.value.byteLength > size) throw new Error("PART_SIZE_INVALID");
-      bytes.set(next.value, offset);
-      offset += next.value.byteLength;
-    }
-    if (offset !== size) throw new Error("PART_SIZE_INVALID");
-    return bytes;
-  } catch (error) {
-    void reader.cancel().catch(() => undefined);
-    throw error;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    reader.releaseLock();
-  }
+  const body = await readBoundedRequestBody(request, size, ARTIFACT_HTTP_BODY_TIMEOUT_MS);
+  if (!body.ok || body.bytes.length !== size) throw new Error("PART_SIZE_INVALID");
+  return body.bytes;
 }
 
 /** Actual Request/Response adapter; authentication is always fresh and all
@@ -605,11 +538,11 @@ async function handleArtifactHttpRequest(
         );
       let value: unknown;
       try {
-        value = await body(request);
+        value = await readUnambiguousJsonBody(request, ARTIFACT_HTTP_MAX_BODY);
       } catch {
         return contract(
           400,
-          "Send complete UTF-8 JSON within the 8 KiB manifest limit and request deadline.",
+          "Send complete UTF-8 JSON with unique fields within the 8 KiB manifest limit and request deadline.",
         );
       }
       if (route.operation === "declare") {
@@ -739,7 +672,11 @@ async function handleArtifactHttpRequest(
           if (!(error instanceof ArtifactUploadError) || error.code !== "NOT_ALLOWED") throw error;
         }
       }
-      return json(await statusView(options.db, row, clock(), mayResume));
+      const status = await statusView(options.db, row, clock(), mayResume);
+      // Progress and recovery checks await further D1 reads. As on content
+      // downloads, recheck ownership and credential lifetime before release.
+      await readArtifactManifest(options.db, credential, row.upload_id, clock());
+      return json(status);
     }
     const result = await readVerifiedArtifact(
       options.db,

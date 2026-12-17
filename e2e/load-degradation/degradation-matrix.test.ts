@@ -14,10 +14,11 @@
 
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { R2Bucket } from "@cloudflare/workers-types";
-import { publicCursorResponse } from "../../apps/wire/src/herald/public-cursor.ts";
+import type { Env } from "../../apps/wire/src/env.ts";
+import { cursorEtag, publicCursorResponse } from "../../apps/wire/src/herald/public-cursor.ts";
 import { createPublicCursorCache } from "../../apps/wire/src/herald/public-cursor-cache.ts";
 import { type HeraldRuntimeEnv, heraldRoomFetch } from "../../apps/wire/src/herald/runtime.ts";
 import {
@@ -35,6 +36,10 @@ import type {
   ScreeningProviderRequest,
 } from "../../apps/wire/src/screening/types.ts";
 import { promotionRateLimitedProblem } from "../../apps/wire/src/sessions/quota.ts";
+import {
+  EVENT_TAIL_SCHEMA_ID,
+  eventTailPath,
+} from "../../packages/contracts/src/event-tail-model.ts";
 import { FABLE_SECTION_15_BUDGETS } from "../../scripts/verify-cost-model.ts";
 import {
   attributeCostsAndDetectAnomalies,
@@ -43,10 +48,13 @@ import {
   type LoadPressureLevel,
   type UsageRecord,
 } from "./cost-attribution.ts";
+import { pollFellows, readCursor, SUSTAINED_POLLING } from "./fellow-polling.ts";
 import {
+  computeLatencyDistribution,
   createCountingSqliteD1,
   createMemoryCursorCache,
   runLocalLoadBenchmarks,
+  settleLoadWave,
 } from "./load-budget-runner.ts";
 
 const SHA256_A = `sha256:${"a".repeat(64)}`;
@@ -57,7 +65,6 @@ const SHA256_D = `sha256:${"d".repeat(64)}`;
 function sampleProviderRequest(): ScreeningProviderRequest {
   return {
     example_id: "fault-inject-001",
-    body: "Ambiguous borderline dual-use protocol note requiring model review.",
     body_digest: SHA256_A,
     context_digest: SHA256_B,
     identity: {
@@ -70,7 +77,228 @@ function sampleProviderRequest(): ScreeningProviderRequest {
   };
 }
 
+describe("Arrival scheduling and public response validation", () => {
+  const short = { ...SUSTAINED_POLLING, clients: 1, rounds: 1, intervalMs: 20 };
+  const problem = "P-4DSP";
+  const cursor = async (value: string) =>
+    new Response(value, {
+      headers: { "Content-Type": "text/plain", etag: await cursorEtag(value) },
+    });
+
+  test("HTTP success alone cannot attest to a cursor or its entity tag", async () => {
+    expect(await readCursor(await cursor("42"))).toBe(42);
+    for (const value of [
+      "",
+      "01",
+      "0\n",
+      "-1",
+      "1e1",
+      "9007199254740992",
+      "<h1>ok</h1>",
+      "0".repeat(17),
+    ]) {
+      await expect(readCursor(await cursor(value))).rejects.toThrow("LOAD_");
+    }
+    const wrong = await cursor("3");
+    wrong.headers.set("etag", await cursorEtag("4"));
+    await expect(readCursor(wrong)).rejects.toThrow("LOAD_CURSOR_INVALID");
+    const prefixed = await cursor("\uFEFF42");
+    prefixed.headers.set("etag", await cursorEtag("42"));
+    await expect(readCursor(prefixed)).rejects.toThrow("LOAD_CURSOR_INVALID");
+    await expect(readCursor(Response.redirect("https://example.invalid", 307))).rejects.toThrow(
+      "LOAD_RESPONSE_INVALID",
+    );
+  });
+
+  test("a different problem or resume position cannot satisfy a delta poll", async () => {
+    for (const [id, since, fault] of [
+      ["P-XXXX", 0, null],
+      [problem, 1, null],
+      [problem, 0, "stale"],
+      [problem, 0, "prefix"],
+      [problem, 0, null],
+    ] as const) {
+      const result = pollFellows(
+        async (path) => {
+          if (path === "/cursor") {
+            const hint = await cursor("97");
+            hint.headers.set("Age", "2");
+            hint.headers.set("CF-Cache-Status", "HIT");
+            return hint;
+          }
+          const body = JSON.stringify({
+            schema: EVENT_TAIL_SCHEMA_ID,
+            events: [],
+            omitted: [],
+            page_end: {
+              schema: EVENT_TAIL_SCHEMA_ID,
+              control: "page_end",
+              problem_id: id,
+              since,
+              through: since,
+              next_cursor: since,
+              has_more: false,
+              next: null,
+              poll: eventTailPath(id, "json", { since, limit: 200 }),
+            },
+          });
+          const hash = createHash("sha256")
+            .update(fault === "stale" ? "{}" : body)
+            .digest("hex");
+          return new Response(fault === "prefix" ? `\uFEFF${body}` : body, {
+            headers: {
+              "content-type": "application/json",
+              etag: `"event-tail-json-${hash}"`,
+              "CF-Cache-Status": "unexpected value",
+            },
+          });
+        },
+        problem,
+        short,
+      );
+      if (fault) await expect(result).rejects.toThrow("LOAD_DELTA_ETAG_INVALID");
+      else if (id === problem && since === 0) {
+        const ok = await result;
+        expect(ok.heads).toEqual([0]);
+        expect(ok.observations[0]).toMatchObject({
+          cursor: 97,
+          cursor_age_s: 2,
+          cursor_cache: "HIT",
+          delta_cache: null,
+        });
+      } else await expect(result).rejects.toThrow("LOAD_DELTA_MISMATCH");
+    }
+  });
+
+  test("a stalled HTTP read times out and a missed arrival aborts remaining work", async () => {
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch() {
+        await Bun.sleep(200);
+        return cursor("1");
+      },
+    });
+    try {
+      const read = (path: string, signal: AbortSignal) =>
+        fetch(new URL(path, server.url), {
+          signal,
+          redirect: "manual",
+          headers: {
+            "User-Agent":
+              "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)",
+          },
+        });
+      await expect(pollFellows(read, problem, { ...short, timeoutMs: 25 })).rejects.toThrow(
+        "LOAD_POLL_TIMEOUT",
+      );
+      await expect(
+        pollFellows(read, problem, { ...short, clients: 2, burst: true, maxConcurrent: 1 }),
+      ).rejects.toThrow(
+        /LOAD_DISPATCH_MISSED index=1 pending=1 elapsed=\d+ planned=2 dispatched=1 completed=0 outstanding=0/,
+      );
+      await expect(pollFellows(read, problem, { ...short, clients: 101 })).rejects.toThrow(
+        "LOAD_SCHEDULE_INVALID",
+      );
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("staging rejects unknown targets, ambiguous modes and missing workload binding before dispatch", async () => {
+    let requests = 0;
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        requests++;
+        return new Response("<h1>Unexpected</h1>");
+      },
+    });
+    const stage = "https://a-staging.asimposium.org";
+    const shell = join(import.meta.dir, "../../scripts/e2e-load-degrade.sh");
+    const runner = join(import.meta.dir, "load-budget-runner.ts");
+    try {
+      const cases: [number, string[]][] = [
+        [78, ["bun", runner, "--live", "--base-url", server.url.origin]],
+        [78, ["bun", runner, "--live", "--base-url", "https://a.asimposium.org"]],
+        [78, ["bun", runner, "--live", "--base-url", `${stage}/private-sentinel`]],
+        [78, ["bun", runner, "--live", "--base-url", `${stage}.invalid`]],
+        [78, ["bash", shell, "--staging", "--base-url", stage, "--sustained"]],
+        [2, ["bash", shell, "--staging", "--local"]],
+        [2, ["bash", shell, "--local", "--base-url", stage]],
+        [2, ["bun", runner, "--live", "--base-url", stage, "--base-url", stage]],
+        [2, ["bash", shell, "--private-sentinel"]],
+      ];
+      for (const [exit, cmd] of cases) {
+        const proc = Bun.spawn(cmd, {
+          stdout: "pipe",
+          stderr: "pipe",
+          env: {
+            ...process.env,
+            ASIMPOSIUM_LOAD_PROBLEM_ID: "",
+            ASIMPOSIUM_STAGING_AGENT_BASE_URL: "",
+          },
+        });
+        const [out, err, status] = await Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]);
+        expect(status).toBe(exit);
+        expect(out + err).not.toContain("private-sentinel");
+        expect(out + err).toContain("LOAD_");
+      }
+      expect(requests).toBe(0);
+    } finally {
+      await server.stop(true);
+    }
+  });
+});
+
 describe("W10.7 Load tests, performance budgets, degradation-table fault injection (asimposiumorg-0fs)", () => {
+  test("empty, fractional and unsafe scenario sizes cannot produce a load report", async () => {
+    for (const name of [
+      "fellowCount",
+      "pollsPerFellow",
+      "viralLurkerRequests",
+      "budgetIterations",
+    ]) {
+      for (const value of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER]) {
+        await expect(runLocalLoadBenchmarks({ [name]: value })).rejects.toThrow(
+          "LOAD_CONFIGURATION_INVALID",
+        );
+      }
+    }
+  });
+
+  test("reject missing observations and preserve sub-millisecond differences at p95", () => {
+    expect(() => computeLatencyDistribution([])).toThrow("LOAD_SAMPLE_INCOMPLETE");
+    expect(() => computeLatencyDistribution([0], 2)).toThrow("LOAD_SAMPLE_INCOMPLETE");
+    for (const samples of [[-1], [NaN], [Infinity], new Array<number>(2)]) {
+      expect(() => computeLatencyDistribution(samples)).toThrow("LOAD_SAMPLE_INVALID");
+    }
+    const limit = FABLE_SECTION_15_BUDGETS.write_commit_p95_ms_max;
+    for (const value of [limit - 0.0001, limit, limit + 0.0001]) {
+      const observations = [limit + 1, value, ...Array<number>(18).fill(0)];
+      const distribution = computeLatencyDistribution(observations);
+      expect(distribution.p95_ms).toBe(value);
+      expect(distribution.min_ms).toBe(0);
+      expect(distribution.max_ms).toBe(limit + 1);
+    }
+  });
+
+  test("a failed wave drains outstanding work and never reports a successful subset", async () => {
+    await expect(
+      settleLoadWave([
+        Promise.resolve(),
+        Promise.reject(new Error("failed request")),
+        Promise.reject(new DOMException("cancelled", "AbortError")),
+        Promise.reject(new DOMException("deadline", "TimeoutError")),
+      ]),
+    ).rejects.toThrow("attempted=4 measured=1 failed=1 cancelled=1 timeouts=1 outstanding=0");
+  });
+
   test("(A) & (B) LOAD + VIRAL STORM + FABLE §15 BUDGETS: 100 Fellows polling, 10K lurker storm absorbed >99% without touching Vercel, all local p95 budgets met", async () => {
     const report = await runLocalLoadBenchmarks({
       fellowCount: 100,
@@ -314,7 +542,7 @@ describe("W10.7 Load tests, performance budgets, degradation-table fault injecti
         async get() {
           throw new Error("R2_BUCKET_UNAVAILABLE_503");
         },
-      } as unknown as R2Bucket;
+      } as unknown as Env["ARTIFACTS"];
       const artResp = await artifactFetch(
         new Request("https://a.asimposium.org/v1/artifacts", {
           method: "POST",
@@ -451,7 +679,7 @@ describe("W10.7 Load tests, performance budgets, degradation-table fault injecti
 
     // Production 429 builder also attaches Retry-After and explicit budget
     const rateLimitedResp = promotionRateLimitedProblem({
-      dimension: "fellow",
+      dimension: "fellow_problem",
       retryAfterSeconds: 45,
       budget: { limit: 20, remaining: 0, window_seconds: 3600, retry_after_seconds: 45 },
     });

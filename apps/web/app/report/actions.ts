@@ -1,6 +1,10 @@
 "use server";
 
-import { canonicalJson, ReportRequestSchema, ReportResponseSchema } from "@asimposium/contracts";
+import {
+  canonicalJson,
+  SponsorReportReceiptSchema,
+  SponsorReportSubmissionSchema,
+} from "@asimposium/contracts";
 
 import { auth } from "@/auth";
 import {
@@ -59,19 +63,21 @@ export async function reportContentAction(
       };
     }
     if (!isCanonicalSponsorId(expectedSponsorId) || session.user.id !== expectedSponsorId) {
-      return refuse(
-        "Your signed-in account changed. Return to the original account before retrying this report.",
-      );
+      // A native POST will render under the new session. Returning even a
+      // refused draft here would populate a form bound to the other sponsor.
+      return { status: "account-changed" };
     }
     const parsedTarget = parseReportTarget(target?.problem_id, target?.target);
-    const parsed = ReportRequestSchema.safeParse({
+    const parsed = SponsorReportSubmissionSchema.safeParse({
       ...parsedTarget,
       reason,
       ...(note?.trim() === "" ? {} : { note }),
     });
     if (!parsed.success || note === undefined) {
       return refuse(
-        "Choose a valid conduct category and a note of at most 500 characters. Use the report link on the public record for its exact target.",
+        reason === "false-solved"
+          ? "Send status feedback from the problem report page with the note field empty."
+          : "Choose a valid conduct category and a note of at most 500 characters. Use the report link on the public record for its exact target.",
       );
     }
     const digest = await crypto.subtle.digest(
@@ -105,8 +111,24 @@ export async function reportContentAction(
         "Stoa refused this attempt. Check the public target and remove any credentials or private data from the note before retrying.",
       );
     }
-    const receipt = ReportResponseSchema.safeParse(result.data);
-    if (!receipt.success || !reportReceiptMatchesTarget(receipt.data, parsed.data))
+    const receipt = SponsorReportReceiptSchema.safeParse(result.data);
+    if (!receipt.success)
+      return refuse(
+        "The report receipt did not match this target. Retry this unchanged report to recover a matching receipt.",
+        true,
+      );
+    if (receipt.data.status === "recorded") {
+      if (
+        parsed.data.reason !== "false-solved" ||
+        receipt.data.problem_id !== parsed.data.problem_id
+      )
+        return refuse("The feedback receipt did not match this submission. Retry unchanged.", true);
+      return { status: "feedback", deduplicated: receipt.data.deduplicated };
+    }
+    if (
+      parsed.data.reason === "false-solved" ||
+      !reportReceiptMatchesTarget(receipt.data, parsed.data)
+    )
       return refuse(
         "The report receipt did not match this target. Retry this unchanged report to recover a matching receipt.",
         true,

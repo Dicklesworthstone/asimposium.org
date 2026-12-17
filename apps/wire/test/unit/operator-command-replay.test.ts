@@ -23,7 +23,9 @@ function fixture() {
   const sql = new Database(":memory:", { strict: true });
   databases.push(sql);
   sql.exec(`PRAGMA foreign_keys = ON;
-    CREATE TABLE sponsors(sponsor_id TEXT PRIMARY KEY);
+    CREATE TABLE sponsors(sponsor_id TEXT PRIMARY KEY, tombstoned_at INTEGER);
+    CREATE TABLE private_draft_erasures(problem_id TEXT PRIMARY KEY, erased_at TEXT);
+    CREATE TABLE sponsor_suspension_events(sponsor_id TEXT PRIMARY KEY);
     CREATE TABLE public_cursor(singleton INTEGER PRIMARY KEY, cursor INTEGER);
     INSERT INTO public_cursor VALUES(1, 0);
     CREATE TABLE enrollment_fellows(fellow_id TEXT PRIMARY KEY, sponsor_id TEXT NOT NULL);
@@ -42,6 +44,8 @@ function fixture() {
     "0135_report_source_pins.sql",
     "0145_sponsor_problem_hides.sql",
     "0155_integrity_cases.sql",
+    "0161_sponsor_commentary_screening.sql",
+    "0185_pending_boundary_review.sql",
   ])
     sql.exec(readFileSync(new URL(`../../../../db/migrations/${name}`, import.meta.url), "utf8"));
   const payload = JSON.stringify({

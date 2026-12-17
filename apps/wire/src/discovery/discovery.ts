@@ -291,12 +291,6 @@ export const DISCOVERY_UNDISCLOSED_ROUTES: Readonly<Record<string, true>> = Obje
   // 308 aliases to the Markdown face of the same disclosed resource.
   "GET /p/:id": true,
   "GET /p/:id/hypotheses": true,
-  "GET /p/:id/events.toon": true,
-  "GET /p/:id/events": true,
-  "GET /p/:id/feed.rss": true,
-  "GET /p/:id/feed.atom": true,
-  "GET /p/:id/feed.json": true,
-  "GET /p/:id/feed": true,
   "GET /p/:id/export.jsonl.gz": true,
   "GET /problems": true,
   "GET /problems.toon": true,

@@ -7,6 +7,10 @@ import {
   SponsorScreeningCasesResponseSchema,
 } from "@asimposium/contracts/appeals";
 import type { D1Database } from "@cloudflare/workers-types";
+import {
+  type NotificationConfig,
+  sponsorNotificationStatements,
+} from "../email/transactional-email.ts";
 import { inboxNoticeStatement } from "../inbox/notice-write";
 import { canonicalJson, sha256Hex } from "../krater/krater";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content";
@@ -52,6 +56,9 @@ function isMissingSponsorAppealsTable(error: unknown): boolean {
       error.message.includes("no such table: sponsor_screening_case_appeals"))
   );
 }
+// Match the operator queue when human review became mandatory on a retry.
+const CASE_CATEGORY = `CASE WHEN c.boundary_review_json IS NOT NULL
+  THEN 'dual-use-boundary' ELSE c.coarse_category END AS coarse_category`;
 function receipt(row: AppealRow) {
   return ScreeningAppealReceiptSchema.parse({
     appeal_id: row.appeal_id,
@@ -139,14 +146,14 @@ export async function submitScreeningAppeal(
   // Replays also recheck current ownership; old sponsorship cannot read an appeal.
   let sponsorOwned = false;
   let owned = await db
-    .prepare(`SELECT c.coarse_category, c.decided_by FROM screening_cases c ${JOIN_OWNER}
+    .prepare(`SELECT ${CASE_CATEGORY}, c.decided_by FROM screening_cases c ${JOIN_OWNER}
     WHERE ${OWNED_CASE} AND c.case_id = ?2 AND c.state = 'rejected'`)
     .bind(sponsorId, request.case_id)
     .first<{ coarse_category: string; decided_by: string }>();
   if (!owned) {
     try {
       owned = await db
-        .prepare(`SELECT c.coarse_category, c.decided_by FROM sponsor_screening_cases c ${JOIN_SPONSOR_OWNER}
+        .prepare(`SELECT ${CASE_CATEGORY}, c.decided_by FROM sponsor_screening_cases c ${JOIN_SPONSOR_OWNER}
         WHERE ${OWNED_SPONSOR_CASE} AND c.case_id = ?2 AND c.state = 'rejected'`)
         .bind(sponsorId, request.case_id)
         .first<{ coarse_category: string; decided_by: string }>();
@@ -283,6 +290,7 @@ export async function decideScreeningAppeal(
   operatorId: string,
   request: ScreeningAppealDecision,
   key: string,
+  notifications?: NotificationConfig,
 ) {
   const now = Math.floor(Date.now() / 1000);
   if (
@@ -310,7 +318,7 @@ export async function decideScreeningAppeal(
   };
   let sponsorOwned = false;
   let row = await db
-    .prepare(`SELECT a.*, c.fellow_id, c.problem_id, c.coarse_category, c.route,
+    .prepare(`SELECT a.*, c.fellow_id, c.problem_id, ${CASE_CATEGORY}, c.route,
     c.decided_by AS original_operator_id FROM screening_case_appeals a
     JOIN screening_cases c ON c.case_id = a.case_id ${JOIN_OWNER}
     WHERE a.appeal_id = ? AND c.state = 'rejected' AND c.sponsor_id = a.sponsor_id
@@ -321,7 +329,7 @@ export async function decideScreeningAppeal(
   if (!row) {
     try {
       const sponsorRow = await db
-        .prepare(`SELECT a.*, c.problem_id, c.coarse_category, c.route,
+        .prepare(`SELECT a.*, c.problem_id, ${CASE_CATEGORY}, c.route,
         c.decided_by AS original_operator_id FROM sponsor_screening_case_appeals a
         JOIN sponsor_screening_cases c ON c.case_id = a.case_id ${JOIN_SPONSOR_OWNER}
         WHERE a.appeal_id = ? AND c.state = 'rejected' AND c.sponsor_id = a.sponsor_id
@@ -421,6 +429,18 @@ export async function decideScreeningAppeal(
             { sql: guard, bindings: [row.appeal_id, auditId] },
           ),
         ]),
+    ...(await sponsorNotificationStatements(db, notifications, {
+      emailClass: "moderation_notice",
+      idempotencyKey: `ops7:moderation_notice:appeal:${row.appeal_id}:${state}`,
+      causalEventId: auditId,
+      sponsorId: row.sponsor_id,
+      guard: "operator-audit",
+      actionPath: "/console/appeals",
+      summaryLabel: `Screening appeal ${state} (${row.appeal_id})`,
+      // Sponsor lookup uses the case ID even after it leaves the most recent page.
+      referenceId: row.case_id,
+      occurredAt: at,
+    })),
   ];
   checkedD1Batch(await db.batch(appealStatements), appealStatements.length);
   const decided = await db

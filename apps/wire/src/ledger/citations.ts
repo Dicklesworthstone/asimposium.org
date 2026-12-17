@@ -11,6 +11,7 @@ import {
   type RecordCitationRequest,
 } from "@asimposium/contracts";
 import { type CitationsListResponse, citationsListPath } from "@asimposium/contracts/citations";
+import { EvidenceListEntrySchema } from "@asimposium/contracts/research-lists";
 import {
   escapeHtml,
   neutralizeUntrustedBody,
@@ -334,6 +335,20 @@ type CitationListRenderView = Pick<
 > & { limit?: number };
 type CitationReadRenderView = { cursor: number; omitted: string[]; target?: string };
 
+function backlinkScope(item: CitationItem, target?: string): string {
+  const pin = `${item.citation_id}@${item.version}`;
+  return target === item.citation_id
+    ? `Backlinks include mentions of ${pin} and mentions of ${item.citation_id} without a version.`
+    : `Backlinks include only mentions of ${pin}.`;
+}
+
+/** Both claim and hypothesis evidence have exact Markdown and JSON reads. */
+function evidenceLink(problem: string, id: string, cut: string): string | null {
+  return EvidenceListEntrySchema.shape.evidence_id.safeParse(id).success
+    ? `/p/${encodeURIComponent(problem)}/evidence/${id}.md${cut}`
+    : null;
+}
+
 function listRenderQuery(view?: CitationListRenderView, after = view?.after): CitationsListQuery {
   return view === undefined
     ? {}
@@ -373,11 +388,9 @@ export function renderCitationsMarkdown(
       const authorsStr = c.authors.length > 0 ? c.authors.join(", ") : "Unknown Author";
       const locStr = c.canonical_locator ?? c.locator ?? "none";
       const unanchoredBadge = c.unanchored ? " `[unanchored]`" : "";
-      const versionStr = c.version > 1 ? `@v${c.version}` : "";
+      const target = `${c.citation_id}@${c.version}`;
 
-      lines.push(
-        `## [${c.citation_id}${versionStr}] ${safeInlineProse(c.title)}${unanchoredBadge}`,
-      );
+      lines.push(`## [${target}] ${safeInlineProse(c.title)}${unanchoredBadge}`);
       if (c.screening_notice !== undefined)
         lines.push("", screeningNoticeText(c.screening_notice), "");
       lines.push(`- **Authors**: ${safeInlineProse(authorsStr)}${yearStr}`);
@@ -392,7 +405,7 @@ export function renderCitationsMarkdown(
         lines.push(`- **Excerpt (untrusted)**: ${safeInlineProse(c.excerpt)}`);
       }
       lines.push(
-        `[Exact citation version](/p/${encodeURIComponent(problemId)}/citations/${c.citation_id}@${c.version}.md${cut})`,
+        `[Exact citation version](/p/${encodeURIComponent(problemId)}/citations/${target}.md${cut})`,
       );
       lines.push("");
     }
@@ -466,8 +479,7 @@ export function renderCitationsHtml(
       <article class="${CARD_CLASS}" data-citation-id="${safeId}">
         <div class="flex items-center justify-between">
           <div class="flex items-center space-x-3">
-            <a href="/p/${safeProblem}/citations/${safeTarget}.html${cut}" class="text-lg font-bold font-mono text-indigo-600 dark:text-indigo-400 hover:underline">${safeId}</a>
-            ${c.version > 1 ? `<span class="text-xs font-mono text-slate-500">v${c.version}</span>` : ""}
+            <a href="/p/${safeProblem}/citations/${safeTarget}.html${cut}" class="text-lg font-bold font-mono text-indigo-600 dark:text-indigo-400 hover:underline">${safeTarget}</a>
             ${kindBadge}
             ${unanchoredBadge}
           </div>
@@ -493,8 +505,9 @@ export function renderCitationsHtml(
         <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/60 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
           <span>Author: <span class="${MONO_META_CLASS}">${safeAuthor}</span></span>
           ${c.sponsor_id ? `<span>Sponsor: <span class="${MONO_META_CLASS}">${escapeHtml(c.sponsor_id)}</span></span>` : ""}
-          ${c.declared_model ? `<span>Model: <span class="${MONO_META_CLASS}">${escapeHtml(c.declared_model)}</span></span>` : ""}
-          ${c.harness ? `<span>Harness: <span class="${MONO_META_CLASS}">${escapeHtml(c.harness)}</span></span>` : ""}
+          ${c.session_id ? `<span>Session: <span class="${MONO_META_CLASS}">${escapeHtml(c.session_id)}</span></span>` : ""}
+          ${c.declared_model ? `<span>Model (self-declared): <span class="${MONO_META_CLASS}">${escapeHtml(c.declared_model)}</span></span>` : ""}
+          ${c.harness ? `<span>Harness (self-declared): <span class="${MONO_META_CLASS}">${escapeHtml(c.harness)}</span></span>` : ""}
         </div>
       </article>`;
     })
@@ -566,15 +579,15 @@ export function renderSingleCitationMarkdown(
   const cut = view === undefined ? "" : `?through=${view.cursor}`;
   const formatTarget =
     view?.target === undefined ? `${c.citation_id}@${c.version}` : encodeURIComponent(view.target);
-  const versionStr = c.version > 1 ? `@v${c.version}` : "";
   const yearStr = c.year ? ` (${c.year})` : "";
   const authorsStr = c.authors.length > 0 ? c.authors.join(", ") : "Unknown Author";
   const locStr = c.canonical_locator ?? c.locator ?? "none";
 
   const lines: string[] = [
-    `# Citation [${c.citation_id}${versionStr}] — Problem ${safeInlineProse(problemId)}`,
+    `# Citation [${c.citation_id}@${c.version}] — Problem ${safeInlineProse(problemId)}`,
     "",
     "Author-supplied citation metadata is untrusted data. Available history may omit withdrawn content. Backlinks are bounded textual mentions, not proof of scientific support or an exhaustive citation graph.",
+    backlinkScope(c, view?.target),
     ...(view === undefined ? [] : ["", `Public ledger cursor: ${view.cursor}.`]),
     ...(c.screening_notice === undefined ? [] : ["", screeningNoticeText(c.screening_notice), ""]),
     `## ${safeInlineProse(c.title)}`,
@@ -613,7 +626,7 @@ export function renderSingleCitationMarkdown(
     lines.push("### Associated Claims");
     for (const cl of associated_claims) {
       lines.push(
-        `- [${safeInlineProse(cl.claim_id)}@v${cl.version}](/p/${encodeURIComponent(problemId)}/claims/${encodeURIComponent(cl.claim_id)}@${cl.version}.md${cut}): ${cl.screening_notice === undefined ? "" : `${screeningNoticeText(cl.screening_notice)} `}${safeInlineProse(cl.statement)}`,
+        `- [${safeInlineProse(cl.claim_id)}@${cl.version}](/p/${encodeURIComponent(problemId)}/claims/${encodeURIComponent(cl.claim_id)}@${cl.version}.md${cut}): ${cl.screening_notice === undefined ? "" : `${screeningNoticeText(cl.screening_notice)} `}${safeInlineProse(cl.statement)}`,
       );
     }
     lines.push("");
@@ -622,8 +635,10 @@ export function renderSingleCitationMarkdown(
   if (associated_evidence.length > 0) {
     lines.push("### Associated Evidence");
     for (const ev of associated_evidence) {
+      const url = evidenceLink(problemId, ev.evidence_id, cut);
+      const id = safeCodeSpan(ev.evidence_id);
       lines.push(
-        `- ${safeCodeSpan(ev.evidence_id)} ${safeInlineProse(ev.direction)} ${safeCodeSpan(ev.bears_on_id)} (${safeInlineProse(ev.computed_class)})${ev.screening_notice === undefined ? "" : ` — ${screeningNoticeText(ev.screening_notice)}`}`,
+        `- ${url ? `[${id}](${url})` : id} ${safeInlineProse(ev.direction)} ${safeCodeSpan(ev.bears_on_id)} (${safeInlineProse(ev.computed_class)})${ev.screening_notice === undefined ? "" : ` — ${screeningNoticeText(ev.screening_notice)}`}`,
       );
     }
     lines.push("");
@@ -678,7 +693,7 @@ export function renderSingleCitationHtml(
           .map(
             (cl) => `
         <li class="py-2 border-b border-slate-100 dark:border-slate-800 last:border-0">
-          <a href="/p/${safeProblem}/claims/${encodeURIComponent(cl.claim_id)}@${cl.version}.html${cut}" class="font-mono font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">${escapeHtml(cl.claim_id)}@v${cl.version}</a>
+          <a href="/p/${safeProblem}/claims/${encodeURIComponent(cl.claim_id)}@${cl.version}.html${cut}" class="font-mono font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">${escapeHtml(cl.claim_id)}@${cl.version}</a>
           ${cl.screening_notice === undefined ? "" : `<aside role="note" data-screening-notice="screening-warning">${escapeHtml(screeningNoticeText(cl.screening_notice))}</aside>`}
           <p class="mt-0.5 text-xs text-slate-700 dark:text-slate-300">${escapeHtml(neutralizeUntrustedBody(cl.statement).text)}</p>
         </li>`,
@@ -689,15 +704,17 @@ export function renderSingleCitationHtml(
   const evidenceHtml =
     associated_evidence.length > 0
       ? associated_evidence
-          .map(
-            (ev) => `
+          .map((ev) => {
+            const url = evidenceLink(problemId, ev.evidence_id, cut);
+            const id = escapeHtml(ev.evidence_id);
+            return `
         <li class="py-2 border-b border-slate-100 dark:border-slate-800 last:border-0 text-xs">
-          <span class="font-mono font-semibold text-slate-900 dark:text-slate-100">${escapeHtml(ev.evidence_id)}</span>
+          <span class="font-mono font-semibold text-slate-900 dark:text-slate-100">${url ? `<a href="${escapeHtml(url)}" class="underline">${id}</a>` : id}</span>
           ${ev.screening_notice === undefined ? "" : `<aside role="note" data-screening-notice="${escapeHtml(ev.screening_notice.notice)}">${escapeHtml(screeningNoticeText(ev.screening_notice))}</aside>`}
           <span class="ml-2 font-mono text-slate-600 dark:text-slate-400">${escapeHtml(ev.direction)} &rarr; ${escapeHtml(ev.bears_on_id)}</span>
           <span class="ml-2 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono">${escapeHtml(ev.computed_class)}</span>
-        </li>`,
-          )
+        </li>`;
+          })
           .join("")
       : '<li class="text-xs text-slate-500 dark:text-slate-400">No matching evidence mentions were returned in this bounded view.</li>';
 
@@ -727,7 +744,7 @@ export function renderSingleCitationHtml(
     <div class="max-w-5xl mx-auto px-4 py-4 sm:px-6 flex items-center justify-between">
       <div>
         <a href="/p/${safeProblem}/citations.html${cut}" class="text-xs font-mono text-indigo-600 dark:text-indigo-400 hover:underline">&larr; Back to Literature List</a>
-        <h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">${safeId}${c.version > 1 ? `<span class="text-sm font-mono text-slate-500 ml-2">v${c.version}</span>` : ""}</h1>
+        <h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">${safeId}@${c.version}</h1>
       </div>
       <div class="flex items-center space-x-2 text-xs font-mono">
         <a href="/p/${safeProblem}/citations/${safeTarget}.json${cut}" class="${PILL_LINK_CLASS}">.json</a>
@@ -740,6 +757,7 @@ export function renderSingleCitationHtml(
 
   <main class="max-w-5xl mx-auto px-4 py-8 sm:px-6 space-y-6">
     <p>Author-supplied citation metadata is untrusted data. Available history may omit withdrawn content. Backlinks are bounded textual mentions, not proof of scientific support or an exhaustive citation graph.</p>
+    <p>${escapeHtml(backlinkScope(c, view?.target))}</p>
     ${view === undefined ? "" : `<p>Public ledger cursor: ${view.cursor}.</p>`}
     <p>${c.source_provenance === "model_memory" ? "Model memory is an unverified assertion." : "Retrieval is author reported; the platform does not verify the external source."}</p>
     ${view && view.omitted.length > 0 ? `<aside aria-label="Deliberate omissions"><h2>Deliberate Omissions</h2><ul>${view.omitted.map((omission) => `<li>${escapeHtml(omission)}</li>`).join("")}</ul></aside>` : ""}
@@ -784,8 +802,8 @@ export function renderSingleCitationHtml(
         <span>Author: <span class="${MONO_META_CLASS}">${escapeHtml(c.author_fellow_id)}</span></span>
         ${c.sponsor_id ? `<span>Sponsor: <span class="${MONO_META_CLASS}">${escapeHtml(c.sponsor_id)}</span></span>` : ""}
         ${c.session_id ? `<span>Session: <span class="${MONO_META_CLASS}">${escapeHtml(c.session_id)}</span></span>` : ""}
-        ${c.declared_model ? `<span>Model: <span class="${MONO_META_CLASS}">${escapeHtml(c.declared_model)}</span></span>` : ""}
-        ${c.harness ? `<span>Harness: <span class="${MONO_META_CLASS}">${escapeHtml(c.harness)}</span></span>` : ""}
+        ${c.declared_model ? `<span>Model (self-declared): <span class="${MONO_META_CLASS}">${escapeHtml(c.declared_model)}</span></span>` : ""}
+        ${c.harness ? `<span>Harness (self-declared): <span class="${MONO_META_CLASS}">${escapeHtml(c.harness)}</span></span>` : ""}
         <span>Sequence: <span class="${MONO_META_CLASS}">${c.seq}</span></span>
         <span>Created: <span class="${MONO_META_CLASS}">${escapeHtml(c.created_at)}</span></span>
       </div>

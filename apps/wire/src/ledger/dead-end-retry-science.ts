@@ -10,6 +10,27 @@ import type { ScientificRow } from "./scientific-disposition.ts";
 
 export const RETRY_SCIENCE_MAX_EVENTS = 256;
 export const RETRY_SCIENCE_MAX_BYTES = 1024 * 1024;
+export const RETRY_SCIENCE_BUDGET = Object.freeze({
+  maxRows: RETRY_SCIENCE_MAX_EVENTS,
+  maxPayloadBytes: RETRY_SCIENCE_MAX_BYTES,
+  maxTotalPayloadBytes: RETRY_SCIENCE_MAX_BYTES,
+});
+
+/** The canonical query budgets the committed rows. Include pending checkpoint
+ * members and the firing itself before consuming a one-shot recommendation. */
+export function fitsRetryHistory(rows: readonly ScientificRow[]): boolean {
+  if (rows.length > RETRY_SCIENCE_MAX_EVENTS) return false;
+  const encoder = new TextEncoder();
+  let remaining = RETRY_SCIENCE_MAX_BYTES;
+  for (const row of rows) {
+    if (row.scientific_budget_exceeded) return false;
+    if (row.payload_json) remaining -= encoder.encode(row.payload_json).byteLength;
+    if (row.statement) remaining -= encoder.encode(row.statement).byteLength;
+    if (remaining < 0) return false;
+  }
+  return true;
+}
+
 /** Count the same claim/review/evidence/retraction scope used by the canonical
  * evaluator before materializing bodies. Unrelated activity does not exhaust
  * this per-claim budget. A large history is unavailable, never partially folded. */
@@ -23,10 +44,17 @@ export const RETRY_SCIENCE_BUDGET_SQL = `WITH input AS (SELECT ? AS j), scope AS
   LEFT JOIN retractions ret ON ret.problem_id = e.problem_id AND ret.retraction_id = e.object_id
     AND ret.seq = e.seq AND ret.author_fellow_id = e.actor_fellow_id
     AND e.object_kind = 'retraction' AND e.type = 'object.retracted'
+  -- A scientific withdrawal names a review or evidence object in ret.
+  -- Match the claim routing used by prepareScientificDispositions.
+  LEFT JOIN scientific_withdrawals w ON w.event_id = e.id
+    AND w.event_sha256 = e.payload_sha256 AND w.problem_id = e.problem_id
+    AND w.retraction_id = ret.retraction_id AND w.target_object = ret.target_object
+    AND w.fellow_id = e.actor_fellow_id AND w.seq = e.seq
   WHERE e.problem_id = json_extract(j,'$.problem') AND e.seq <= json_extract(j,'$.through')
     AND e.type IN ('claim.created','claim.revised','review.created','evidence.created','object.retracted')
     AND json_extract(j,'$.claim') = CASE WHEN e.object_kind = 'claim' THEN e.object_id
       WHEN e.object_kind = 'review' THEN r.target_claim_id
+      WHEN e.object_kind = 'retraction' AND w.source_event_id IS NOT NULL THEN w.claim_id
       WHEN e.object_kind = 'retraction' THEN CASE WHEN instr(ret.target_object,'@') > 0
         THEN substr(ret.target_object,1,instr(ret.target_object,'@')-1) ELSE ret.target_object END
       ELSE x.bears_on_id END
@@ -69,18 +97,15 @@ export async function verifyRetryClaimTransition(
         through,
         1,
         { claimId: claim, version: Number.MAX_SAFE_INTEGER },
-        {
-          maxRows: RETRY_SCIENCE_MAX_EVENTS,
-          maxPayloadBytes: RETRY_SCIENCE_MAX_BYTES,
-          maxTotalPayloadBytes: RETRY_SCIENCE_MAX_BYTES,
-        },
+        RETRY_SCIENCE_BUDGET,
       )
       .all<ScientificRow>(),
   );
   if (
     !Array.isArray(rows) ||
     rows.length !== budget.events ||
-    rows.length > RETRY_SCIENCE_MAX_EVENTS
+    rows.length > RETRY_SCIENCE_MAX_EVENTS ||
+    rows.some((event) => event.scientific_budget_exceeded)
   )
     return "unavailable";
   let firingVersion: number;
@@ -129,11 +154,7 @@ export async function verifyRetryClaimTransition(
           cut,
           1,
           { claimId: claim, version: Number.MAX_SAFE_INTEGER },
-          {
-            maxRows: RETRY_SCIENCE_MAX_EVENTS,
-            maxPayloadBytes: RETRY_SCIENCE_MAX_BYTES,
-            maxTotalPayloadBytes: RETRY_SCIENCE_MAX_BYTES,
-          },
+          RETRY_SCIENCE_BUDGET,
         )
         .all<ScientificRow>(),
     );
@@ -144,6 +165,7 @@ export async function verifyRetryClaimTransition(
         const pin = expected[index];
         return (
           !pin ||
+          event.scientific_budget_exceeded ||
           event.claim_id !== claim ||
           event.event_id !== pin.event_id ||
           event.seq !== pin.seq ||

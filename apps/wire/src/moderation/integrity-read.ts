@@ -24,9 +24,11 @@ import {
 } from "../krater/public-content.ts";
 import {
   INTEGRITY_ACTIVE_SPONSOR_SQL,
+  type IntegrityActor,
   IntegrityCaseError,
   type IntegrityCaseRow,
   integrityDigest,
+  integrityReaderScope,
   readIntegrityCaseRow,
 } from "./integrity-store.ts";
 
@@ -59,19 +61,21 @@ function caseView(row: IntegrityCaseRow) {
 export async function queryIntegrityCases(
   db: D1Database,
   query: IntegrityCaseQuery,
-  sponsorId?: string,
+  reader: IntegrityActor,
 ) {
+  const scope = integrityReaderScope(reader);
   const result = await db
     .prepare(`SELECT c.* FROM integrity_cases c
+    JOIN reports ON reports.report_id = c.report_id
     WHERE (? IS NULL OR c.opened_at < ? OR (c.opened_at = ? AND c.case_id < ?))
-      ${sponsorId === undefined ? "" : `AND c.subject_sponsor_id = ? AND ${INTEGRITY_ACTIVE_SPONSOR_SQL}`}
+      AND ${scope.sql}
     ORDER BY c.opened_at DESC, c.case_id DESC LIMIT ?`)
     .bind(
       query.before?.opened_at ?? null,
       query.before?.opened_at ?? null,
       query.before?.opened_at ?? null,
       query.before?.case_id ?? null,
-      ...(sponsorId === undefined ? [] : [sponsorId, sponsorId]),
+      ...scope.bindings,
       query.limit + 1,
     )
     .all<IntegrityCaseRow>();
@@ -95,10 +99,10 @@ export async function queryIntegrityCases(
     next_cursor: hasMore && last ? { opened_at: last.opened_at, case_id: last.case_id } : null,
   });
   if (!integrityCaseListMatchesQuery(query, face)) throw new Error("INTEGRITY_CASE_LIST_INVALID");
-  if (sponsorId !== undefined) {
+  if (reader.actorClass === "sponsor") {
     const current = await db
       .prepare(`SELECT 1 AS active WHERE ${INTEGRITY_ACTIVE_SPONSOR_SQL}`)
-      .bind(sponsorId)
+      .bind(reader.actorId)
       .first<{ active: number }>();
     if (current?.active !== 1) throw new IntegrityCaseError("NOT_FOUND");
   }
@@ -108,9 +112,9 @@ export async function queryIntegrityCases(
 export async function readIntegrityCase(
   db: D1Database,
   request: IntegrityCaseReadRequest,
-  sponsorId?: string,
+  reader: IntegrityActor,
 ) {
-  const row = await readIntegrityCaseRow(db, request.case_id, sponsorId);
+  const row = await readIntegrityCaseRow(db, request.case_id, reader);
   if (!row) throw new IntegrityCaseError("NOT_FOUND");
   if (request.after_revision > row.revision) throw new IntegrityCaseError("CONFLICT");
   const result = await db
@@ -146,10 +150,10 @@ export async function readIntegrityCase(
     throw new Error("INTEGRITY_CASE_HISTORY_INCOMPLETE");
   // All returned action pages belong to one complete header revision. Account
   // deletion or a concurrent response cannot turn a partial history into current state.
-  const current = await readIntegrityCaseRow(db, request.case_id, sponsorId);
+  const current = await readIntegrityCaseRow(db, request.case_id, reader);
   if (!current) throw new IntegrityCaseError("NOT_FOUND");
   if (JSON.stringify(current) !== JSON.stringify(row)) throw new IntegrityCaseError("CONFLICT");
-  return sponsorId === undefined
+  return reader.actorClass === "operator"
     ? OperatorIntegrityCaseDetailResponseSchema.parse({ ...face, report_id: row.report_id })
     : face;
 }

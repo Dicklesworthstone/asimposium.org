@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { parseUnambiguousJson } from "@asimposium/contracts";
 
 // Observed defect (2026-09-24, asimposiumorg-1c09): five e2e gates wrapped their
 // real-bindings run in `if [[ -f <test> ]]`, so deleting or renaming the real
@@ -15,11 +17,134 @@ function invokesRealLane(script: string, lane: string): boolean {
   return Array.from(script.matchAll(REAL_LANE_INVOCATION)).some((match) => match[2] === lane);
 }
 
+for (const [suite, prefix, blocked] of [
+  ["e2e-seed-frontier", "FRONTIER", "STAGING_FRONTIER_CREDENTIALS_UNPROVISIONED"],
+  ["e2e-dual-use-review", "DUAL_USE", "STAGING_DUAL_USE_REVIEW_REQUIRES_OPS3_DEPLOY"],
+  ["e2e-integrity-cases", "INTEGRITY_CASES", "STAGING_INTEGRITY_CASES_REQUIRES_OPS3_DEPLOY"],
+  ["e2e-observability", "OBSERVABILITY", "STAGING_OBSERVABILITY_REQUIRES_OPS3_DEPLOY"],
+  ["e2e-reports-appeals", "REPORTS_APPEALS", "STAGING_REPORTS_APPEALS_REQUIRES_OPS3_DEPLOY"],
+] as const) {
+  describe(`${suite} target selection`, () => {
+    function check(
+      args: string[],
+      exit: number,
+      status: string,
+      code: string,
+      origin = "",
+      agora = "",
+    ) {
+      const result = spawnSync("bash", [join(scripts, `${suite}.sh`), ...args], {
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          ASIMPOSIUM_STAGING_AGENT_BASE_URL: origin,
+          ASIMPOSIUM_STAGING_AGORA_BASE_URL: agora,
+        },
+        timeout: 5000,
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(exit);
+      const output = result.stdout + result.stderr;
+      expect(output).not.toContain("hidden-value");
+      expect(output).not.toContain("workerd-started");
+      const diagnostic = parseUnambiguousJson(output);
+      expect(diagnostic).toMatchObject({ suite, status, code });
+      if (exit === 78) {
+        expect(diagnostic).toMatchObject({
+          reproduce: `bash scripts/${suite}.sh ${args.join(" ")}`,
+        });
+      }
+    }
+
+    test("invalid and repeated selectors fail before a local run can replace staging", () => {
+      for (const args of [
+        ["--target"],
+        ["--target", "hidden-value"],
+        ["--target", "staging", "--target", "local"],
+        ["--target", "local", "--target", "staging"],
+      ])
+        check(args, 2, "fail", `${prefix}_TARGET_INVALID`);
+      check(["--hidden-value"], 2, "fail", `${prefix}_ARGUMENT_INVALID`);
+      if (suite !== "e2e-seed-frontier") {
+        for (const args of [
+          ["--target", "staging", "--self-test"],
+          ["--self-test", "--target", "local"],
+          ["--run-id", ""],
+          ["--run-id", "../hidden-value"],
+          ["--run-id", "first", "--run-id", "second"],
+        ])
+          check(args, 2, "fail", `${prefix}_ARGUMENT_INVALID`);
+      }
+      if (suite === "e2e-reports-appeals" || suite === "e2e-integrity-cases") {
+        check(["--with-browser", "--self-test"], 2, "fail", `${prefix}_ARGUMENT_INVALID`);
+        check(["--with-browser", "--with-browser"], 2, "fail", `${prefix}_ARGUMENT_INVALID`);
+      }
+    });
+
+    test("missing prerequisites and rejected bindings have distinct diagnostics", () => {
+      const staging = ["--target", "staging"];
+      check(staging, 78, "blocked", "STAGING_AGENT_BASE_URL_MISSING");
+      for (const origin of [
+        "https://a.asimposium.org",
+        "https://hidden-value@a-staging.asimposium.org",
+      ]) {
+        check(staging, 78, "fail", "STAGING_AGENT_BASE_URL_INVALID", origin);
+      }
+      check(
+        staging,
+        78,
+        "fail",
+        `${prefix}_STAGING_ORIGIN_UNRECOGNIZED`,
+        "https://hidden-value.example",
+      );
+      check(staging, 78, "blocked", blocked, "https://a-staging.asimposium.org");
+      if (suite === "e2e-integrity-cases") {
+        const browser = [...staging, "--with-browser"];
+        const stoa = "https://a-staging.asimposium.org";
+        check(browser, 78, "blocked", "STAGING_AGORA_BASE_URL_MISSING", stoa);
+        check(
+          browser,
+          78,
+          "fail",
+          "STAGING_AGORA_BASE_URL_INVALID",
+          stoa,
+          "https://asimposium.org",
+        );
+        check(
+          browser,
+          78,
+          "fail",
+          "INTEGRITY_CASES_STAGING_AGORA_UNRECOGNIZED",
+          stoa,
+          "https://hidden-value.example",
+        );
+        check(browser, 78, "blocked", blocked, stoa, "https://staging.asimposium.org");
+      }
+    });
+  });
+}
+
 describe("e2e gates fail closed when their real-bindings test is missing", () => {
   const gates = readdirSync(scripts).filter((name) => /^e2e-.*\.sh$/.test(name));
 
   test("there are gates to check", () => {
     expect(gates.length).toBeGreaterThan(10);
+  });
+
+  test("the screening gate runs the independent appeal and public readback journey", () => {
+    const script = readFileSync(join(scripts, "e2e-dual-use-review.sh"), "utf8");
+    expect(
+      invokesRealLane(script, "apps/wire/test/integration/screening-appeals-real-bindings.mjs"),
+    ).toBe(true);
+  });
+
+  test("observability requires both the live queue and backup receipt checks", () => {
+    const script = readFileSync(join(scripts, "e2e-observability.sh"), "utf8");
+    for (const name of ["observability", "backup-scheduler"]) {
+      expect(invokesRealLane(script, `apps/wire/test/integration/${name}-real-bindings.mjs`)).toBe(
+        true,
+      );
+    }
   });
 
   test("no gate skips its real-bindings run when the test file is absent", () => {

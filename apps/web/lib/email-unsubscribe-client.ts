@@ -1,19 +1,17 @@
-import { isTrustedStoaOrigin } from "@asimposium/contracts";
-import { isCanonicalSponsorId } from "./sponsor-id";
+import {
+  type DigestUnsubscribeReceipt,
+  DigestUnsubscribeReceiptSchema,
+  type DigestUnsubscribeRequest,
+  DigestUnsubscribeRequestSchema,
+  isTrustedStoaOrigin,
+} from "@asimposium/contracts";
 
 const ROUTE_PUBLIC_EMAIL_UNSUBSCRIBE = "/v1/email/unsubscribe";
 const UNSUBSCRIBE_TIMEOUT_MS = 8_000;
 const MAX_UNSUBSCRIBE_RESPONSE_BYTES = 16_384;
 
-export interface PublicEmailUnsubscribeResult {
-  readonly unsubscribed: true;
-  readonly sponsor_id: string;
-  readonly digest_opt_in: false;
-  readonly updated_at: string;
-}
-
 export type PublicEmailUnsubscribeOutcome =
-  | { readonly ok: true; readonly data: PublicEmailUnsubscribeResult }
+  | { readonly ok: true; readonly data: DigestUnsubscribeReceipt }
   | {
       readonly ok: false;
       readonly reason: "unconfigured" | "unreachable" | "refused";
@@ -75,39 +73,29 @@ async function readBoundedUtf8Text(
  * OPS.7: Submit a signed public one-click digest unsubscribe to Stoa
  * (`POST /v1/email/unsubscribe`). Kept outside `lib/stoa.ts` so `lib/stoa.ts`
  * remains exclusively bound to signed Ed25519 sponsor/operator envelopes.
- * Invoked ONLY from an explicit POST Server Action — never during a GET render.
+ * Used by the confirmation action and one-click POST relay. GET is read-only.
  */
 export async function stoaPublicEmailUnsubscribe(
-  input: {
-    readonly sponsor_id: string;
-    readonly ref: string;
-    readonly sig: string;
-  },
+  input: DigestUnsubscribeRequest,
   stoaOriginOverride?: string,
 ): Promise<PublicEmailUnsubscribeOutcome> {
   const stoaOrigin = resolvedTrustedStoaOrigin(stoaOriginOverride ?? process.env.STOA_ORIGIN);
   if (stoaOrigin === undefined) {
     return { ok: false, reason: "unconfigured" };
   }
-  if (
-    !isCanonicalSponsorId(input.sponsor_id) ||
-    input.ref !== `unsub-${input.sponsor_id}` ||
-    !/^[A-Za-z0-9_-]{32}$/.test(input.sig)
-  ) {
+  const request = DigestUnsubscribeRequestSchema.safeParse(input);
+  if (!request.success || request.data.ref !== `unsub-${request.data.sponsor_id}`) {
     return { ok: false, reason: "refused", status: 422 };
   }
   try {
     const response = await fetch(new URL(ROUTE_PUBLIC_EMAIL_UNSUBSCRIBE, stoaOrigin), {
       method: "POST",
       headers: {
+        "user-agent": "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)",
         "content-type": "application/json",
         accept: "application/json",
       },
-      body: JSON.stringify({
-        sponsor_id: input.sponsor_id,
-        ref: input.ref,
-        sig: input.sig,
-      }),
+      body: JSON.stringify(request.data),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(UNSUBSCRIBE_TIMEOUT_MS),
@@ -116,7 +104,8 @@ export async function stoaPublicEmailUnsubscribe(
       void response.body?.cancel().catch(() => undefined);
       return {
         ok: false,
-        reason: response.status >= 500 ? "unreachable" : "refused",
+        // Only definitive input refusals mean the recipient needs a new link.
+        reason: [400, 403, 422].includes(response.status) ? "refused" : "unreachable",
         status: response.status,
       };
     }
@@ -124,28 +113,11 @@ export async function stoaPublicEmailUnsubscribe(
     if (text === undefined) {
       return { ok: false, reason: "unreachable" };
     }
-    const parsed: unknown = JSON.parse(text);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    const parsed = DigestUnsubscribeReceiptSchema.safeParse(JSON.parse(text));
+    if (!parsed.success || parsed.data.sponsor_id !== request.data.sponsor_id) {
       return { ok: false, reason: "unreachable" };
     }
-    const obj = parsed as Record<string, unknown>;
-    if (
-      obj.unsubscribed !== true ||
-      obj.sponsor_id !== input.sponsor_id ||
-      obj.digest_opt_in !== false ||
-      typeof obj.updated_at !== "string"
-    ) {
-      return { ok: false, reason: "unreachable" };
-    }
-    return {
-      ok: true,
-      data: {
-        unsubscribed: true,
-        sponsor_id: obj.sponsor_id,
-        digest_opt_in: false,
-        updated_at: obj.updated_at,
-      },
-    };
+    return { ok: true, data: parsed.data };
   } catch {
     return { ok: false, reason: "unreachable" };
   }

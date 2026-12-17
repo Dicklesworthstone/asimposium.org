@@ -7,8 +7,8 @@
 #   --target staging          Validates staging Stoa origin (refusing production),
 #                             requires provisioned staging Fellow/sponsor credentials,
 #                             and fails closed (exit 78) when unprovisioned.
-#   --mode production-seed    Explicit, idempotent, revision-bound & manifest-digest-bound
-#                             production seeding guard; refuses unexpected env or digest drift.
+#   --target production --mode production-seed
+#                             Read-only local pin checks. No publication authority.
 
 set -euo pipefail
 
@@ -26,74 +26,75 @@ RUN_ID="$(e2e_generated_run_id "seed-ladder")"
 SUITE="e2e-seed-ladder"
 REPRODUCE="bash scripts/e2e-seed-ladder.sh"
 
+reject_seed_invocation() {
+  # Never echo rejected argument values or suggest running another target.
+  e2e_emit_diagnostic "$SUITE" "$STARTED_MS" fail "$1" "bash scripts/e2e-seed-ladder.sh --help"
+  exit 2
+}
+
+declare -A seen=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --target)
-      [[ $# -ge 2 ]] || { echo "ERROR: --target requires local|staging" >&2; exit 2; }
-      TARGET="$2"
-      shift 2
-      ;;
-    --mode)
-      [[ $# -ge 2 ]] || { echo "ERROR: --mode requires verify|production-seed" >&2; exit 2; }
-      MODE="$2"
-      shift 2
-      ;;
-    --expected-rev)
-      [[ $# -ge 2 ]] || { echo "ERROR: --expected-rev requires a git SHA" >&2; exit 2; }
-      EXPECTED_REV="$2"
-      shift 2
-      ;;
-    --expected-manifest-sha256)
-      [[ $# -ge 2 ]] || { echo "ERROR: --expected-manifest-sha256 requires a 64-hex digest" >&2; exit 2; }
-      EXPECTED_MANIFEST_SHA="$2"
+    --target|--mode|--expected-rev|--expected-manifest-sha256)
+      [[ -z "${seen[$1]:-}" ]] || reject_seed_invocation SEED_DUPLICATE_OPTION
+      [[ $# -ge 2 && -n "${2:-}" && "$2" != --* ]] || reject_seed_invocation SEED_OPTION_VALUE_REQUIRED
+      seen[$1]=1
+      case "$1" in
+        --target) TARGET="$2" ;;
+        --mode) MODE="$2" ;;
+        --expected-rev) EXPECTED_REV="$2" ;;
+        --expected-manifest-sha256) EXPECTED_MANIFEST_SHA="$2" ;;
+      esac
       shift 2
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: bash scripts/e2e-seed-ladder.sh [--target local|staging] [--mode verify|production-seed --expected-rev SHA --expected-manifest-sha256 HEX]
+bash scripts/e2e-seed-ladder.sh [--target local|staging] [--mode verify]
+bash scripts/e2e-seed-ladder.sh --target production --mode production-seed --expected-rev FULL_SHA --expected-manifest-sha256 HEX
+Production preflight checks local pins only. It cannot publish.
 EOF
       exit 0
       ;;
     *)
-      echo "Unknown option: $1" >&2
-      exit 2
+      reject_seed_invocation SEED_UNKNOWN_OPTION
       ;;
   esac
 done
 
-MANIFEST_PATH="${REPO_ROOT}/docs/seed/rungs-1-5/manifest.json"
-if [[ ! -f "$MANIFEST_PATH" ]]; then
+if [[ "$MODE" == production-seed ]]; then
+  REPRODUCE+=" --target production --mode production-seed"
+  [[ "$TARGET" == production ]] || reject_seed_invocation PRODUCTION_SEED_TARGET_REQUIRED
+elif [[ "$MODE" != verify || "$TARGET" == production || -n "$EXPECTED_REV" || -n "$EXPECTED_MANIFEST_SHA" ]]; then
+  reject_seed_invocation SEED_MODE_CONFLICT
+fi
+
+MANIFEST="docs/seed/rungs-1-5/manifest.json"
+MANIFEST_PATH="${REPO_ROOT}/${MANIFEST}"
+if [[ ! -f "$MANIFEST_PATH" || -L "$MANIFEST_PATH" ]]; then
   e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "SEED_MANIFEST_MISSING" "$REPRODUCE"
   exit 1
 fi
 
-ACTUAL_MANIFEST_SHA="$(sha256sum "$MANIFEST_PATH" | awk '{print $1}')"
-
-if [[ "$MODE" != "verify" && "$MODE" != "production-seed" ]]; then
-  echo "ERROR: unsupported --mode '$MODE' (expected verify or production-seed)" >&2
-  exit 2
-fi
-
 if [[ "$MODE" == "production-seed" ]]; then
-  CURRENT_REV="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "")"
-  if [[ -z "$EXPECTED_REV" || -z "$EXPECTED_MANIFEST_SHA" ]]; then
-    e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "PRODUCTION_SEED_PINS_REQUIRED" "$REPRODUCE"
-    exit 2
-  fi
-  if [[ ! "$EXPECTED_REV" =~ ^[0-9a-fA-F]{7,40}$ || ! "$EXPECTED_MANIFEST_SHA" =~ ^[0-9a-fA-F]{64}$ ]]; then
-    e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "PRODUCTION_SEED_PIN_FORMAT_INVALID" "$REPRODUCE"
-    exit 2
-  fi
-  EXPECTED_REV_LOWER="${EXPECTED_REV,,}"
-  EXPECTED_MANIFEST_SHA_LOWER="${EXPECTED_MANIFEST_SHA,,}"
-  if [[ "${CURRENT_REV,,}" != "${EXPECTED_REV_LOWER}"* ]]; then
-    e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "PRODUCTION_SEED_REVISION_MISMATCH" "$REPRODUCE"
-    exit 2
-  fi
-  if [[ "${ACTUAL_MANIFEST_SHA,,}" != "$EXPECTED_MANIFEST_SHA_LOWER" ]]; then
-    e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "PRODUCTION_SEED_MANIFEST_DIGEST_DRIFT" "$REPRODUCE"
-    exit 2
-  fi
+  [[ -n "$EXPECTED_REV" && -n "$EXPECTED_MANIFEST_SHA" ]] || reject_seed_invocation PRODUCTION_SEED_PINS_REQUIRED
+  [[ "$EXPECTED_REV" =~ ^[0-9a-fA-F]{40}$ && "$EXPECTED_MANIFEST_SHA" =~ ^[0-9a-fA-F]{64}$ ]] \
+    || reject_seed_invocation PRODUCTION_SEED_PIN_FORMAT_INVALID
+  # An export inside another checkout must never inherit its parent's HEAD.
+  repository_git=(git --no-replace-objects --git-dir="$REPO_ROOT/.git")
+  CURRENT_REV="$("${repository_git[@]}" rev-parse --verify 'HEAD^{commit}' 2>/dev/null)" \
+    || reject_seed_invocation PRODUCTION_SEED_REVISION_UNAVAILABLE
+  [[ "$CURRENT_REV" == "${EXPECTED_REV,,}" ]] || reject_seed_invocation PRODUCTION_SEED_REVISION_MISMATCH
+  # A caller can hash an edited manifest. Require the same bytes in the
+  # named commit before consulting any release configuration.
+  COMMITTED_SHA="$("${repository_git[@]}" cat-file blob "$CURRENT_REV:$MANIFEST" 2>/dev/null | sha256sum | cut -d' ' -f1)" \
+    || reject_seed_invocation PRODUCTION_SEED_MANIFEST_UNAVAILABLE
+  ACTUAL_SHA="$(sha256sum < "$MANIFEST_PATH" | cut -d' ' -f1)" \
+    || reject_seed_invocation PRODUCTION_SEED_MANIFEST_UNAVAILABLE
+  [[ "$ACTUAL_SHA" == "$COMMITTED_SHA" && "$ACTUAL_SHA" == "${EXPECTED_MANIFEST_SHA,,}" ]] \
+    || reject_seed_invocation PRODUCTION_SEED_MANIFEST_DIGEST_DRIFT
+  REPRODUCE+=" --expected-rev $CURRENT_REV --expected-manifest-sha256 $COMMITTED_SHA"
+  # The source-preparation report is always external_review_pending.
+  # Neither local pins nor an operator token establish release approval.
   if [[ "${ASIMPOSIUM_PRODUCTION_SEED_CONFIRMED:-}" != "YES_PRODUCTION_SEED" || -z "${ASIMPOSIUM_SEED_FELLOW_TOKEN:-}" ]]; then
     e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "PRODUCTION_SEED_CREDENTIALS_UNPROVISIONED" "$REPRODUCE"
     exit 78
@@ -103,15 +104,8 @@ if [[ "$MODE" == "production-seed" ]]; then
 fi
 
 if [[ "$TARGET" == "staging" ]]; then
-  if ! e2e_validate_staging_origin "ASIMPOSIUM_STAGING_AGENT_BASE_URL"; then
-    origin_rc=$?
-    if [[ "$origin_rc" -eq 2 ]]; then
-      e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_AGENT_BASE_URL_MISSING" "$REPRODUCE"
-    else
-      e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "STAGING_AGENT_BASE_URL_INVALID" "$REPRODUCE"
-    fi
-    exit 78
-  fi
+  REPRODUCE+=" --target staging"
+  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
   if [[ -z "${ASIMPOSIUM_SEED_FELLOW_TOKEN:-}" || -z "${ASIMPOSIUM_SEED_REVIEWER_TOKEN:-}" ]]; then
     e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_SEED_CREDENTIALS_UNPROVISIONED" "$REPRODUCE"
     exit 78
@@ -121,8 +115,7 @@ if [[ "$TARGET" == "staging" ]]; then
 fi
 
 if [[ "$TARGET" != "local" ]]; then
-  echo "ERROR: unsupported --target '$TARGET' (expected local or staging)" >&2
-  exit 2
+  reject_seed_invocation SEED_TARGET_INVALID
 fi
 
 NODE_BIN="$(e2e_select_node_runtime)" || {
@@ -131,8 +124,23 @@ NODE_BIN="$(e2e_select_node_runtime)" || {
 }
 
 (
-  cd "$REPO_ROOT"
+  cd "$REPO_ROOT" || exit 1
   "$NODE_BIN" docs/seed/rungs-1-5/check.mjs
+  if ! command -v python3 >/dev/null; then
+    e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "SEED_PYTHON_UNAVAILABLE" "$REPRODUCE --target local"
+    exit 78
+  fi
+  if python3 -IB docs/seed/rungs-1-5/compute.py preflight; then
+    :
+  else
+    rc=$?
+    if [[ "$rc" -eq 78 ]]; then
+      e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "SEED_MPMATH_UNAVAILABLE" "$REPRODUCE --target local"
+    else
+      e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "SEED_MPMATH_MISMATCH" "$REPRODUCE --target local"
+    fi
+    exit "$rc"
+  fi
   "$NODE_BIN" --test docs/seed/rungs-1-5/check.test.mjs
   "$NODE_BIN" apps/wire/test/integration/seed-ladder-real-bindings.mjs
   "$NODE_BIN" apps/wire/test/integration/research-intake-real-bindings.mjs

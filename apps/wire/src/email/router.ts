@@ -10,9 +10,14 @@
  *   suppresses pending `opt_in_digest` rows without affecting security/moderation notices.
  */
 
-import { SponsorIdSchema } from "@asimposium/contracts";
+import {
+  DIGEST_UNSUBSCRIBE_PATH,
+  DigestUnsubscribeReceiptSchema,
+  DigestUnsubscribeRequestSchema,
+  SponsorEmailPreferencesUpdateSchema,
+  SponsorIdSchema,
+} from "@asimposium/contracts";
 import { Hono } from "hono";
-import { z } from "zod";
 import {
   cancelUnconsumedRequestBody,
   parseAuthenticatedJsonBytes,
@@ -31,24 +36,8 @@ import {
   verifySignedAgoraActionToken,
 } from "./transactional-email.ts";
 
-const DEFAULT_UNSUBSCRIBE_PATH = "/console/email-preferences/unsubscribe";
 const MAX_UNSUBSCRIBE_BODY_BYTES = 2048;
 const PROBLEM_SCHEMA_URL = "https://a.asimposium.org/schemas/problem.v1.json";
-
-const SponsorEmailPreferencesUpdateSchema = z
-  .object({
-    digest_opt_in: z.boolean(),
-    notification_email: z.string().min(3).max(254).nullable().optional(),
-  })
-  .strict();
-
-const PublicUnsubscribeBodySchema = z
-  .object({
-    sponsor_id: SponsorIdSchema,
-    ref: z.string().min(1).max(160),
-    sig: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
-  })
-  .strict();
 
 function privateResponse(response: Response): Response {
   response.headers.set("cache-control", "private, no-store");
@@ -213,8 +202,9 @@ export function createTransactionalEmailApp(
           code: "SCHEMA_INVALID",
           title: "Invalid email preferences payload",
           detail:
-            "Provide digest_opt_in (boolean) and optional notification_email (valid address or null).",
-          fixHint: 'Send {"digest_opt_in": false}.',
+            "Provide digest_opt_in and optionally notification_email and expected_updated_at.",
+          fixHint:
+            "Use a valid email address or null to clear it. Copy updated_at from the current preferences, including null for an initial save.",
           rule: "A5",
           extensions: {
             schema: PROBLEM_SCHEMA_URL,
@@ -228,6 +218,7 @@ export function createTransactionalEmailApp(
       const writeResult = await setSponsorDigestPreference(options.db, {
         sponsorId: authenticated.principal.sponsorId,
         optIn: validated.data.digest_opt_in,
+        expectedUpdatedAt: validated.data.expected_updated_at,
         ...(validated.data.notification_email !== undefined
           ? { notificationEmail: validated.data.notification_email }
           : {}),
@@ -244,6 +235,23 @@ export function createTransactionalEmailApp(
           }),
         );
       }
+      if (!writeResult.updated) {
+        return privateResponse(
+          validatedProblem({
+            status: 409,
+            code: "OBJECT_VERSION_CONFLICT",
+            title: "Email preferences changed",
+            detail: "A newer save or unsubscribe took effect before this update.",
+            fixHint: "Review the current settings and submit again with their updated_at value.",
+            rule: "A5",
+            extensions: {
+              schema: PROBLEM_SCHEMA_URL,
+              example: { digest_opt_in: false, expected_updated_at: "2026-11-03T03:00:00.000Z" },
+            },
+          }),
+        );
+      }
+      return privateResponse(c.json(writeResult.preference, 200));
     } catch (error) {
       if (error instanceof TransactionalEmailPolicyError) {
         return privateResponse(
@@ -263,8 +271,6 @@ export function createTransactionalEmailApp(
       }
       throw error;
     }
-    const updated = await getSponsorEmailPreference(options.db, authenticated.principal.sponsorId);
-    return privateResponse(c.json(updated, 200));
   });
 
   app.get("/v1/operators/email-outbox/health", async (c) => {
@@ -389,7 +395,7 @@ export function createPublicEmailUnsubscribeRouter(): Hono<{ Bindings: Env }> {
       );
     }
 
-    const parsed = PublicUnsubscribeBodySchema.safeParse(rawJson);
+    const parsed = DigestUnsubscribeRequestSchema.safeParse(rawJson);
     if (!parsed.success) {
       return privateResponse(
         validatedProblem({
@@ -416,7 +422,7 @@ export function createPublicEmailUnsubscribeRouter(): Hono<{ Bindings: Env }> {
       parsed.data.ref === expectedRef &&
       (await verifySignedAgoraActionToken({
         sponsorId: parsed.data.sponsor_id,
-        actionPath: DEFAULT_UNSUBSCRIBE_PATH,
+        actionPath: DIGEST_UNSUBSCRIBE_PATH,
         referenceId: parsed.data.ref,
         sig: parsed.data.sig,
         linkSecret: secret,
@@ -434,19 +440,19 @@ export function createPublicEmailUnsubscribeRouter(): Hono<{ Bindings: Env }> {
     }
 
     const nowIso = new Date().toISOString();
-    await setSponsorDigestPreference(c.env.DB, {
+    const result = await setSponsorDigestPreference(c.env.DB, {
       sponsorId: parsed.data.sponsor_id,
       optIn: false,
       nowIso,
     });
     return privateResponse(
       c.json(
-        {
+        DigestUnsubscribeReceiptSchema.parse({
           unsubscribed: true,
           sponsor_id: parsed.data.sponsor_id,
           digest_opt_in: false,
-          updated_at: nowIso,
-        },
+          updated_at: result.updated ? result.preference.updated_at : nowIso,
+        }),
         200,
       ),
     );

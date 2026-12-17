@@ -3,6 +3,7 @@ import {
   DeadEndItemSchema,
   type DeadEndRetryWhen,
   DeadEndRetryWhenSchema,
+  deadEndTargetPath,
   MAX_DEAD_ENDS_PER_PAGE,
   type RecordDeadEndRequest,
 } from "@asimposium/contracts";
@@ -25,13 +26,22 @@ import {
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import { SESSIONS_SCHEMA_URL } from "../sessions/refusal-schema.ts";
 import { normalizeClaimStatement, sha256Hex } from "../split/policy";
+import { retryHistoryGuards, retryPremiseSources } from "./dead-end-disclosure-retries.ts";
+import {
+  decodeRetrySource,
+  RETRY_MAX_BODY_BYTES,
+  verifiedRetryPayload,
+} from "./dead-end-retries.ts";
+import { fitsRetryHistory, RETRY_SCIENCE_BUDGET } from "./dead-end-retry-science.ts";
 import { reviewCarriesWeight } from "./review-weight.ts";
 import { scientificContentGuards } from "./scientific-checks";
 import {
+  foldScientificHistory,
   foldScientificRows,
   prepareScientificDispositions,
   type ScientificRow,
 } from "./scientific-disposition";
+import { hasDistinctWords } from "./substance.ts";
 
 /**
  * W5.8a / Fable §6.1, §9.4, Rule P6, P11:
@@ -59,15 +69,6 @@ const LOW_SUBSTANCE_PLACEHOLDERS = new Set([
   "gave up",
   "no result",
 ]);
-
-function extractWords(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length > 1);
-}
 
 export function validateDeadEndSubstance(input: RecordDeadEndRequest):
   | {
@@ -102,8 +103,7 @@ export function validateDeadEndSubstance(input: RecordDeadEndRequest):
     };
   }
 
-  const approachWords = new Set(extractWords(approach));
-  if (approachWords.size < 4) {
+  if (!hasDistinctWords(approach, 4)) {
     return {
       valid: false,
       reason:
@@ -111,8 +111,7 @@ export function validateDeadEndSubstance(input: RecordDeadEndRequest):
     };
   }
 
-  const whyWords = new Set(extractWords(whyItFails));
-  if (whyWords.size < 4) {
+  if (!hasDistinctWords(whyItFails, 4)) {
     return {
       valid: false,
       reason:
@@ -120,8 +119,7 @@ export function validateDeadEndSubstance(input: RecordDeadEndRequest):
     };
   }
 
-  const retryWords = new Set(extractWords(retryPredicate));
-  if (retryWords.size < 3) {
+  if (!hasDistinctWords(retryPredicate, 3)) {
     return {
       valid: false,
       reason:
@@ -352,9 +350,28 @@ export interface ProblemDeadEndsResult {
   readonly nextBefore?: number;
   readonly truncated: boolean;
   readonly contentUnavailable: boolean;
+  readonly replacementUnavailable?: boolean;
   /** True only when an unredacted, non-hidden event_content row failed digest/schema checks. */
   readonly corruptSource?: boolean;
 }
+
+/** Keep an earlier record superseded even when its replacement is withheld.
+ * The link, unlike the historical fact, needs a readable public destination.
+ * Both the register and the Fellow card use the same replacement event alias. */
+export const READABLE_DEAD_END_REPLACEMENT_SQL = `(
+  replacement.object_version = 1
+  AND NOT ${eventContentHiddenSql("replacement")}
+  AND EXISTS (
+    SELECT 1 FROM event_content body
+    JOIN dead_ends successor ON successor.problem_id = replacement.problem_id
+      AND successor.dead_end_id = replacement.object_id
+    WHERE body.event_id = replacement.id AND body.payload_sha256 = replacement.payload_sha256
+      AND body.redacted_at IS NULL
+  )
+)`;
+
+export const DEAD_END_REPLACEMENT_OMISSION =
+  "A superseding publication is unavailable. Its predecessor remains historical.";
 
 /** Immutable event body and attribution used by every public dead-end projection. */
 export interface PublicDeadEndRow {
@@ -364,6 +381,7 @@ export interface PublicDeadEndRow {
   author_fellow_id: string | null;
   event_created_at: string;
   superseded_by: string | null;
+  replacement_unavailable?: number;
   actor_sponsor_id: string | null;
   actor_session_id: string | null;
   model_string_self_declared: string | null;
@@ -417,7 +435,7 @@ export async function readPublicDeadEnd(row: PublicDeadEndRow): Promise<DeadEndI
     model_string_self_declared: row.model_string_self_declared ?? null,
     harness: row.harness ?? null,
     created_at: row.event_created_at,
-    superseded_by: row.superseded_by,
+    ...(row.replacement_unavailable ? {} : { superseded_by: row.superseded_by }),
     ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
   });
   return parsed.success ? parsed.data : null;
@@ -460,6 +478,8 @@ export async function loadProblemDeadEnds(
          e.actor_fellow_id AS author_fellow_id,
          e.created_at AS event_created_at,
          CASE WHEN replacement.id IS NOT NULL THEN d.superseded_by END AS superseded_by,
+         CASE WHEN replacement.id IS NULL OR ${READABLE_DEAD_END_REPLACEMENT_SQL}
+              THEN 0 ELSE 1 END AS replacement_unavailable,
          e.actor_sponsor_id,
          e.actor_session_id,
          e.model_string_self_declared,
@@ -516,12 +536,15 @@ export async function loadProblemDeadEnds(
 
   const items: DeadEndItem[] = [];
   let contentUnavailable = false;
+  let replacementUnavailable = false;
   let corruptSource = false;
   const decoded = await Promise.all(slicedResults.map(readPublicDeadEnd));
   for (const [i, row] of slicedResults.entries()) {
     const item = decoded[i] ?? null;
-    if (item !== null) items.push(item);
-    else {
+    if (item !== null) {
+      items.push(item);
+      if (row.replacement_unavailable) replacementUnavailable = true;
+    } else {
       contentUnavailable = true;
       if (row.payload_json !== null && row.redacted_at === null) corruptSource = true;
     }
@@ -531,6 +554,7 @@ export async function loadProblemDeadEnds(
     items,
     truncated,
     contentUnavailable,
+    ...(replacementUnavailable ? { replacementUnavailable: true } : {}),
     // A fully withdrawn page can still precede older readable work. Advance
     // over the examined ledger positions, even when none could be decoded.
     ...(truncated ? { nextBefore: slicedResults[boundedLimit - 1]!.seq } : {}),
@@ -585,7 +609,8 @@ export function renderDeadEndsMarkdown(
       }
       lines.push(`- **Recorded At**: ${safeInlineProse(item.created_at)}`);
       if (item.superseded_by) {
-        lines.push(`- **Status**: superseded by \`${item.superseded_by}\``);
+        const nextRecord = deadEndTargetPath(problemId, item.superseded_by, "md");
+        lines.push(`- **Status**: superseded by [\`${item.superseded_by}\`](${nextRecord})`);
       }
       lines.push(`- **Approach**: ${safeInlineProse(item.approach)}`);
       if (item.what_was_examined) {
@@ -681,8 +706,9 @@ export function renderDeadEndsHtmlFragment(
       }
       lines.push(`        <li><strong>Recorded At:</strong> ${escapeHtml(item.created_at)}</li>`);
       if (item.superseded_by) {
+        const nextRecord = deadEndTargetPath(problemId, item.superseded_by, "html");
         lines.push(
-          `        <li><strong>Status:</strong> <span class="asimp-superseded">superseded by <code>${escapeHtml(item.superseded_by)}</code></span></li>`,
+          `        <li><strong>Status:</strong> <span class="asimp-superseded">superseded by <a href="${escapeHtml(nextRecord)}"><code>${escapeHtml(item.superseded_by)}</code></a></span></li>`,
         );
       }
       lines.push(
@@ -841,6 +867,14 @@ async function pendingScientificRow(
   };
 }
 
+// Use the same source and visibility checks at selection and at commit. A
+// control can change between those reads without advancing the ledger cursor.
+const RETRY_SOURCE_SQL = `source.problem_id = d.problem_id AND source.object_id = d.dead_end_id
+  AND source.type = 'dead_end.recorded' AND source.object_kind = 'dead_end'
+  AND source.object_version = 1 AND source.seq = d.seq
+  AND source.actor_fellow_id = d.author_fellow_id AND d.superseded_by IS NULL
+  AND NOT ${eventContentHiddenSql("source")}`;
+
 /** Prepare retry projections in the originating event's transaction. Reads never
  * fire triggers, and an already true condition is not a new ledger transition. */
 export async function prepareDeadEndTriggers(
@@ -861,7 +895,8 @@ export async function prepareDeadEndTriggers(
             )
           ? "claim-reaches"
           : undefined;
-  if (!kind) return [];
+  if (!kind || new TextEncoder().encode(event.payloadJson).byteLength > RETRY_MAX_BODY_BYTES)
+    return [];
   const payload = JSON.parse(event.payloadJson) as Record<string, unknown>;
   const claimId =
     event.type === "claim.revised"
@@ -877,20 +912,19 @@ export async function prepareDeadEndTriggers(
 
   const candidates = await db
     .prepare(
-      `SELECT d.dead_end_id, e.id AS source_event_id, e.payload_sha256, c.payload_json
+      `SELECT d.dead_end_id, source.id AS source_event_id, source.payload_sha256, c.payload_json
        FROM dead_ends d
-       JOIN events e ON e.problem_id = d.problem_id AND e.object_id = d.dead_end_id
-         AND e.type = 'dead_end.recorded'
-       JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
-         AND c.redacted_at IS NULL
-       WHERE d.problem_id = ? AND d.superseded_by IS NULL AND e.seq < ?
+       JOIN events source ON ${RETRY_SOURCE_SQL}
+       JOIN event_content c ON c.event_id = source.id AND c.payload_sha256 = source.payload_sha256
+         AND c.redacted_at IS NULL AND length(CAST(c.payload_json AS BLOB)) <= ${RETRY_MAX_BODY_BYTES}
+       WHERE d.problem_id = ? AND source.seq < ?
          AND json_extract(CASE WHEN json_valid(c.payload_json) THEN c.payload_json ELSE '{}' END,
            '$.retry_when.kind') = ?
          AND (? IS NULL OR json_extract(
            CASE WHEN json_valid(c.payload_json) THEN c.payload_json ELSE '{}' END, ?) = ?)
          AND NOT EXISTS (SELECT 1 FROM dead_end_fired_triggers t
            WHERE t.problem_id = d.problem_id AND t.dead_end_id = d.dead_end_id)
-       ORDER BY e.seq`,
+       ORDER BY source.seq`,
     )
     .bind(
       problemId,
@@ -943,12 +977,11 @@ export async function prepareDeadEndTriggers(
   }
   const eligible: { row: (typeof candidates.results)[number]; trigger: DeadEndRetryWhen }[] = [];
   for (const row of activeCandidates.values()) {
-    if ((await sha256Hex(row.payload_json)) !== row.payload_sha256) continue;
-    const source = JSON.parse(row.payload_json) as Record<string, unknown>;
-    const parsed = DeadEndRetryWhenSchema.safeParse(source.retry_when);
-    if (!parsed.success) continue;
-    const trigger = parsed.data;
-    if (trigger.kind !== kind) continue;
+    const source = await verifiedRetryPayload(row.payload_json, row.payload_sha256);
+    if (!source || (source.dead_end_id !== undefined && source.dead_end_id !== row.dead_end_id))
+      continue;
+    const trigger = decodeRetrySource(source)?.retry_when;
+    if (trigger?.kind !== kind) continue;
     if (trigger.kind === "claim-reaches" && trigger.claim_id !== claimId) continue;
     if (trigger.kind === "gap-closed" && trigger.gap_id !== event.objectId) continue;
     eligible.push({ row, trigger });
@@ -961,10 +994,14 @@ export async function prepareDeadEndTriggers(
     // Read only the committed predecessor. Earlier members of this attempt do
     // not exist in D1 yet; later concurrent writes cannot be mistaken for them.
     const through = preceding[0] === undefined ? sequence - 1 : preceding[0].sequence - 1;
-    const result = await prepareScientificDispositions(db, problemId, through, 1, {
-      claimId,
-      version: Number.MAX_SAFE_INTEGER,
-    }).all<ScientificRow>();
+    const result = await prepareScientificDispositions(
+      db,
+      problemId,
+      through,
+      1,
+      { claimId, version: Number.MAX_SAFE_INTEGER },
+      RETRY_SCIENCE_BUDGET,
+    ).all<ScientificRow>();
     const rows = [...checkedD1Rows(result)];
     let head = rows
       .filter((row) => row.object_id === claimId && row.type.startsWith("claim."))
@@ -982,8 +1019,14 @@ export async function prepareDeadEndTriggers(
     if (!head) return [];
     const next = await pendingScientificRow(settlement, claimId, head.object_version);
     if (!next) return [];
-    const before = await foldScientificRows(rows);
-    const after = await foldScientificRows([...rows, next]);
+    const prospective = [...rows, next];
+    if (!fitsRetryHistory(prospective)) return [];
+    const { standing: before, withdrawnEvents } = await foldScientificHistory(rows);
+    // A firing is one-shot and sends an impact notice. Match the reader's
+    // two causal cuts so a stale transition cannot consume a future retry.
+    if (before.stale) return [];
+    const after = await foldScientificRows(prospective);
+    if (after.stale || after.currentVersion !== next.target_version) return [];
     transition = { before: before.disposition, after: after.disposition };
     if (transition.before === transition.after) return [];
     if (
@@ -992,12 +1035,24 @@ export async function prepareDeadEndTriggers(
       )
     )
       return [];
-    // Keep the scientific inputs observed while planning live through commit.
+    // A committed head can depend on earlier claims whose standing changed
+    // without a new event on this claim. In-batch publications are not yet
+    // readable here and carry their own dependency admission guards.
+    const premises =
+      head.seq <= through ? await retryPremiseSources(db, problemId, through, head, before) : [];
+    if (!premises) return [];
+    // A withdrawal already in the fold makes its source history. Pin those
+    // exact bytes without requiring the source to be active again. A withdrawal
+    // after this snapshot must still abort a planned transition.
     statements.push(
+      ...retryHistoryGuards(db, problemId, [
+        ...premises,
+        ...rows.filter((row) => withdrawnEvents.has(row.event_id)),
+      ]),
       ...scientificContentGuards(
         db,
         rows
-          .filter((row) => row.payload_json !== null)
+          .filter((row) => row.payload_json !== null && !withdrawnEvents.has(row.event_id))
           .map((row) => ({
             eventId: row.event_id,
             payloadDigest: row.payload_sha256,
@@ -1048,10 +1103,12 @@ export async function prepareDeadEndTriggers(
            (problem_id, dead_end_id, trigger_kind, event_id, reason, fired_at)
          SELECT ?, ?, ?, e.id, ?, e.created_at FROM events e
          WHERE e.id = ? AND e.problem_id = ? AND e.seq = ? AND e.type = ?
-           AND e.payload_sha256 = ?
-           AND EXISTS (SELECT 1 FROM dead_ends d JOIN event_content c ON c.event_id = ?
+           AND e.payload_sha256 = ? AND NOT ${eventContentHiddenSql("e")}
+           AND EXISTS (SELECT 1 FROM dead_ends d
+             JOIN events source ON source.id = ? AND ${RETRY_SOURCE_SQL}
+             JOIN event_content c ON c.event_id = source.id AND c.payload_sha256 = source.payload_sha256
              WHERE d.problem_id = e.problem_id AND d.dead_end_id = ?
-               AND d.superseded_by IS NULL AND c.redacted_at IS NULL
+               AND source.seq < e.seq AND c.redacted_at IS NULL
                AND c.payload_sha256 = ? AND c.payload_json = ?)
          ON CONFLICT(problem_id, dead_end_id) DO NOTHING`,
         )

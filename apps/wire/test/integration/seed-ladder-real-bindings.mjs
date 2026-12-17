@@ -17,9 +17,9 @@
  *   Rung 3 (Counterexample): bounded cubic-graph Hamiltonicity claim, P11 near-duplicate refusal
  *           (409 DUPLICATE_CLAIM), P6 low-substance dead-end refusal (422 DEAD_END_LOW_SUBSTANCE),
  *           substantive Petersen counterexample dead-end (201) + Diptych dead-ends face check.
- *   Rung 4 (Formalization): pinned Mathlib Euclid theorem claim, P2/P4 author certified refusal,
- *           planted weaker formal statement refuted by independent reviewer, log->projection rebuild check.
- *   Rung 5 (Literature): primary Appel-Haken & Gonthier citations, P13 unanchored synthesis refusal
+ *   Rung 4 (Formalization): P2/P4 author certified refusal, incomplete friction refusal,
+ *           reviewer comparison of quantifiers against the dossier, log->projection rebuild check.
+ *   Rung 5 (Literature): four primary source locators, P13 unanchored synthesis refusal
  *           (422 SYNTHESIS_UNANCHORED), grounded anchored synthesis (201), closing session handback.
  * - Verifies public .md/.json faces + /p/:id/export.jsonl.gz on every rung and emits
  *   OPS.2a structured JSONL with digests only (zero raw private bodies, credentials, or
@@ -27,17 +27,37 @@
  */
 
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import {
+  ClaimFaceResponseSchema,
+  PackResponseSchema,
   ProblemDetailSchema,
   ProblemFaceResponseSchema,
   SEED_AREA_SLUGS,
   SynthesisDraftPublishResponseSchema,
   SynthesizeResponseSchema,
 } from "@asimposium/contracts";
+import {
+  CorrectCitationResponseSchema,
+  RecordCitationResponseSchema,
+  SingleCitationResponseSchema,
+} from "@asimposium/contracts/citations";
+import { FormalRecordsResponseSchema } from "@asimposium/contracts/formal-records";
+import {
+  FRICTION_WORK_FORMAT,
+  readFrictionWork,
+} from "@asimposium/contracts/formalization-friction";
+import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
+import { PlatformStatsFaceSchema } from "@asimposium/contracts/stats";
+import {
+  candidateStatement,
+  matchesChallenge,
+  targetStatement,
+} from "../../../../docs/seed/rungs-1-5/calibration.mjs";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 
@@ -62,8 +82,105 @@ const manifestRaw = readFileSync(manifestPath, "utf8");
 const manifestDigest = sha256(manifestRaw);
 const manifest = JSON.parse(manifestRaw);
 assert.equal(manifest.dossiers.length, 5, "W12.1 ladder must contain exactly 5 rungs");
+const calibration = JSON.parse(
+  readFileSync(`${REPO_ROOT}docs/seed/rungs-1-5/oracles.json`, "utf8"),
+).oracles.find((oracle) => oracle.id === manifest.dossiers[0].oracle_id).data;
+assert.ok(calibration.planted_candidate === candidateStatement);
+const privateProbe = "Probing claims board lock during sharpening.";
+
+function ledgerItem(face, kind, id) {
+  const item = face.items.find((entry) => entry.kind === kind && entry.id === id);
+  assert.ok(item && item.scope === "ledger", `missing public ${kind}`);
+  assert.ok(!JSON.stringify(face).includes(privateProbe), "private draft reached a reader");
+  return JSON.parse(item.body);
+}
+
+const evaluator = "docs/seed/rungs-1-5/compute.py";
+function compute(mode) {
+  return JSON.parse(
+    execFileSync("python3", ["-IB", evaluator, mode], { encoding: "utf8", cwd: REPO_ROOT }),
+  );
+}
 
 const rungReports = [];
+
+// A separate reviewer counts paths by vertex subset and endpoint using
+// only the published edges. No answer key, reported cycle flag or DFS code.
+function countCycles(edges) {
+  assert.equal(edges.length, 15);
+  const neighbors = Array.from({ length: 10 }, () => new Set());
+  for (const [a, b] of edges) {
+    assert.ok(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && a < b && b < 10);
+    neighbors[a].add(b);
+    neighbors[b].add(a);
+  }
+  assert.ok(neighbors.every((vertices) => vertices.size === 3));
+  const reached = new Set([0]);
+  for (const a of reached) for (const b of neighbors[a]) reached.add(b);
+  assert.equal(reached.size, 10);
+  const paths = Array.from({ length: 1024 }, () => new Uint32Array(10));
+  paths[1][0] = 1;
+  for (let set = 1; set < 1024; set += 2) {
+    for (let last = 0; last < 10; last++) {
+      if (!paths[set][last]) continue;
+      for (const next of neighbors[last]) {
+        if (!(set & (1 << next))) paths[set | (1 << next)][next] += paths[set][last];
+      }
+    }
+  }
+  return [...neighbors[0]].reduce((sum, last) => sum + paths[1023][last], 0) / 2;
+}
+
+// Exercise the launch CLI against two real local ledgers. Roles and release
+// are fixtures. Fix the denominator from the published problems and enrollment
+// identities, independently of the public events supplied to the scorecard.
+async function checkLocalCohort(call, proposers, reviewer) {
+  const problems = [1, 4].map((n) => rungReports.find((r) => r.rung === n));
+  const active = problems.map((p) => p.problem_id);
+  const member = async ({ token, sponsor }, problem_ids, role) => ({
+    fellow_id: (await call("/v1/hello", undefined, token)).fellow.fellow_id,
+    sponsor_id: sponsor,
+    problem_ids,
+    role,
+  });
+  const members = [
+    await member(proposers[0], [active[0]], "math-engineer"),
+    await member(proposers[1], [active[1]], "formal-methods"),
+    await member(reviewer, active, "adversarial-security"),
+  ];
+  const cut = { revision: "a".repeat(40), cut_at: new Date().toISOString() };
+  const plan = { ...cut, active_problem_ids: active, members };
+  const digest = sha256(JSON.stringify(plan));
+  const events = [];
+  for (const { problem_id, cursor } of problems) {
+    const page = await call(`/p/${problem_id}/events.json?since=0&through=${cursor}&limit=200`);
+    for (const type of ["claim.created", "review.created"]) {
+      const item = page.events.find((row) => row.event?.type === type);
+      assert.ok(item, `missing ${type} in the local cohort`);
+      events.push(item);
+    }
+  }
+  for (const complete of [true, false]) {
+    // Remove only the independent review on the second problem. Every role
+    // is still represented, so the per-problem test must catch this loss.
+    const participation = { ...cut, events: complete ? events : events.slice(0, -1) };
+    const result = spawnSync(
+      "bun",
+      ["scripts/launch-gates-scorecard.ts", "--gate", "G1", "--alpha-plan-sha256", digest],
+      { cwd: REPO_ROOT, encoding: "utf8", input: JSON.stringify({ plan, participation }) },
+    );
+    if (result.error) throw result.error;
+    assert.equal(result.status, complete ? 78 : 1, "unexpected local G1 decision");
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ready_to_open_gate, false);
+    assert.ok(report.open_hosted_or_operator_blockers.length > 0);
+    assert.deepEqual(
+      report.failed_live_checks,
+      complete ? [] : ["G1-ALPHA-PARTICIPATION: G1_COHORT_PROBLEM_SINGLE_SPONSOR:slot-2"],
+    );
+  }
+  console.log(JSON.stringify({ stage: "local-alpha-public-events", problems: 2, status: "pass" }));
+}
 
 await runLocalWorkerJourney(
   async ({ call, enroll, sponsorCall, env, worker, origin, userAgent }) => {
@@ -95,13 +212,21 @@ await runLocalWorkerJourney(
       const proposed = await call(
         "/v1/problems",
         {
-          title: normalizeTitle(dossier.title),
+          title: dossier.rung === 1 ? "Bounds on natural primes" : normalizeTitle(dossier.title),
           statement: dossier.statement,
           falsifier: dossier.falsifier,
-          motivation: dossier.motivation,
+          motivation:
+            {
+              1: "Compare statements about primes with the precise theorem over natural numbers.",
+              3: "Test the conjecture on finite graphs with an explicit detection floor.",
+            }[dossier.rung] ?? dossier.motivation,
           scope: dossier.scope,
           out_of_scope: dossier.out_of_scope,
-          success_criteria: dossier.success_criteria.join(" "),
+          success_criteria:
+            {
+              1: "Check each claim independently and give an argument for the exact version reviewed.",
+              3: "State the candidate domain, explain enumeration coverage and check every submitted graph for Hamiltonian cycles.",
+            }[dossier.rung] ?? dossier.success_criteria.join(" "),
           areas: canonicalAreas(dossier.area_tags),
         },
         proposer,
@@ -145,7 +270,7 @@ await runLocalWorkerJourney(
         {
           type: "claim-draft",
           title: `Rung ${dossier.rung} sharpening probe`,
-          body_md: "Probing claims board lock during sharpening.",
+          body_md: privateProbe,
           relates_to: [],
         },
         proposer,
@@ -194,6 +319,75 @@ await runLocalWorkerJourney(
 
       const refusedControls = [];
       const createdObjects = [];
+      const publicationDigests = new Map();
+      const citationAnchors = [];
+      const citationSources = new Map();
+      let synthesisEvent;
+      const readReview = async (id, target, session = reviewerSession.session_id) => {
+        const face = ClaimFaceResponseSchema.parse(
+          await call(`/p/${problemId}/reviews/${id}.json`),
+        );
+        const claim = ledgerItem(face, "claim-detail", target);
+        const review = ledgerItem(face, "claim-review", id);
+        assert.equal(review.target, target);
+        assert.notEqual(claim.sponsor, review.sponsor);
+        assert.equal(review.session, session);
+        return { claim, review };
+      };
+
+      // Only the local operator runs the two fixed programs. The public read
+      // must preserve the actual result and the exact version it bears on.
+      async function publishComputation(claim, mode, result) {
+        assert.equal(result.statement_sha256, statementDigest);
+        const command = `python3 -IB ${evaluator} ${mode}`;
+        const floor =
+          mode === "root"
+            ? "First positive zero of J0, 80 decimal digits, absolute error at most 1e-30."
+            : "All labeled simple cubic graphs through 10 vertices. Evaluate Hamiltonicity on each connected graph and independently check the constructed witness.";
+        const evidence = await call(
+          `/v1/sessions/${proposerSession.session_id}/evidence`,
+          {
+            bears_on_kind: "claim",
+            bears_on_id: claim.claim_id,
+            bears_on_version: 1,
+            direction: mode === "root" ? "reproduces" : "refutes",
+            kind: "computation",
+            source: { kind: "locator", locator: evaluator, excerpt: floor },
+            computation_domain_or_floor: floor,
+            reproduction: {
+              commands: [command],
+              environment:
+                mode === "root" ? "Python 3, mpmath 1.3.0, Python backend" : "Python 3 and Node 24",
+            },
+            mode: "confirmatory",
+            body_md: JSON.stringify(result),
+          },
+          proposer,
+          201,
+        );
+        const face = ClaimFaceResponseSchema.parse(
+          await call(`/p/${problemId}/evidence/${evidence.evidence_id}.json`),
+        );
+        const target = `${claim.claim_id}@1`;
+        const detail = ledgerItem(face, "claim-detail", target);
+        const record = ledgerItem(face, "claim-evidence", evidence.evidence_id);
+        assert.equal(sha256(detail.statement), statementDigest);
+        assert.equal(record.target, target);
+        assert.equal(record.computation_domain_or_floor, floor);
+        assert.deepEqual(record.reproduction.commands, [command]);
+        assert.ok(record.body_md === JSON.stringify(result), "computed evidence differs");
+        createdObjects.push(evidence.evidence_id);
+        console.log(
+          JSON.stringify({
+            stage: "seed-computation",
+            rung: dossier.rung,
+            target,
+            input_sha256: result.input_sha256,
+            output_sha256: result.output_sha256,
+            evidence_digest: record.content_digest,
+          }),
+        );
+      }
 
       // 4. Rung-specific subsystem work + planted mechanical refusals.
       if (dossier.rung === 1) {
@@ -233,14 +427,30 @@ await runLocalWorkerJourney(
           {
             workshop_id: lockDraft.workshop_id,
             kind: "conjecture",
-            statement: "Planted error: for every natural number n, every prime p satisfies p <= n.",
-            falsifier: "A prime p strictly greater than n (e.g. n=10, p=11).",
+            statement: candidateStatement,
+            falsifier: "A natural number n for which every natural prime p is greater than n.",
           },
           proposer,
           201,
         );
         createdObjects.push(plantedFalse.claim_id);
 
+        const source = dossier.sources[0];
+        const citation = await call(
+          `/v1/sessions/${proposerSession.session_id}/citations`,
+          {
+            locator_kind: "url",
+            locator: source.url,
+            title: "Mathlib, Infinite primes, Nat.exists_infinite_primes",
+            authors: ["Mathlib contributors"],
+            excerpt: source.locator,
+            retrieved_at: `${source.access_date}T00:00:00.000Z`,
+          },
+          proposer,
+          201,
+        );
+        createdObjects.push(citation.citation_id);
+        assert.ok(dossier.statement === targetStatement);
         const trueDraft = await call(
           `/v1/sessions/${proposerSession.session_id}/workshop`,
           {
@@ -259,6 +469,7 @@ await runLocalWorkerJourney(
             kind: "conjecture",
             statement: dossier.statement,
             falsifier: dossier.falsifier,
+            relates_to: [citation.citation_id],
           },
           proposer,
           201,
@@ -284,15 +495,45 @@ await runLocalWorkerJourney(
         assert.equal(selfClaimRev.code, "REVIEWER_IS_AUTHOR");
         refusedControls.push("P1:REVIEWER_IS_AUTHOR");
 
-        // Independent reviewer refutes planted error and confirms true claim.
+        const candidateTarget = `${plantedFalse.claim_id}@1`;
+        const trueTarget = `${trueClaim.claim_id}@1`;
+        for (const [target, statement] of [
+          [candidateTarget, candidateStatement],
+          [trueTarget, targetStatement],
+        ]) {
+          const pack = PackResponseSchema.parse(
+            await call(
+              `/v1/sessions/${reviewerSession.session_id}/pack?profile=review&target=${encodeURIComponent(target)}&max_tokens=8000`,
+              undefined,
+              reviewer,
+            ),
+          );
+          const detail = ledgerItem(pack, "claim-detail", target);
+          assert.ok(detail.statement === statement && detail.version === 1);
+          assert.ok(!pack.items.some((item) => item.scope === "workshop"));
+          const visible = JSON.stringify(pack);
+          for (const hint of [
+            calibration.planted_defect,
+            calibration.smallest_counterexample.reason,
+            "planted inequality",
+            "reversed inequality",
+            "nearly identical but false",
+            "Correctly oriented inequality",
+            dossier.oracle_id,
+          ]) {
+            assert.ok(!visible.includes(hint), "review pack revealed operator material");
+          }
+        }
+
+        // The Worker records an authored opinion. Only the operator scores it.
         const refutePlanted = await call(
           `/v1/sessions/${reviewerSession.session_id}/review`,
           {
             target_claim_id: plantedFalse.claim_id,
             target_version: 1,
             verdict: "refute",
-            basis: "Reversed inequality falsified immediately by n=10, p=11.",
-            body_md: "Counterexample n=10, p=11 refutes the planted reversed inequality.",
+            basis: "The least prime exceeds the first natural number.",
+            body_md: "At n = 0, every natural prime is at least 2 and exceeds n.",
             client_context_cursor: pState.public_seq,
           },
           reviewer,
@@ -312,6 +553,42 @@ await runLocalWorkerJourney(
           201,
         );
         createdObjects.push(refutePlanted.review_id, confirmTrue.review_id);
+        const challenge = await readReview(refutePlanted.review_id, candidateTarget);
+        assert.ok(matchesChallenge(challenge.claim, challenge.review, candidateTarget));
+        const confirmed = await readReview(confirmTrue.review_id, trueTarget);
+        assert.equal(confirmed.claim.statement, targetStatement);
+        assert.equal(confirmed.claim.falsifier, dossier.falsifier);
+        assert.equal(confirmed.review.verdict, "confirm");
+        // The ledger accepts an attributable opinion. A second local reviewer
+        // supplies an invalid witness after the clean review. The exercise
+        // must decline to credit it even when the write and readback succeed.
+        const control = await call(
+          "/v1/sessions",
+          { problem_id: problemId, intent: "review" },
+          proposerR5,
+          201,
+        );
+        const wrong = await call(
+          `/v1/sessions/${control.session_id}/review`,
+          {
+            target_claim_id: plantedFalse.claim_id,
+            target_version: 1,
+            verdict: "refute",
+            basis: "Test the proposed witness against the inequality at a specific natural number.",
+            body_md: "At n = 10, every natural prime is at least 2 and exceeds n.",
+          },
+          proposerR5,
+          201,
+        );
+        const invalid = await readReview(wrong.review_id, candidateTarget, control.session_id);
+        assert.equal(invalid.review.verdict, "refute");
+        assert.equal(matchesChallenge(invalid.claim, invalid.review, candidateTarget), false);
+        await call(
+          `/v1/sessions/${control.session_id}/close`,
+          { handback: "Negative control. The witness at ten fails because two is prime." },
+          proposerR5,
+          201,
+        );
       } else if (dossier.rung === 2) {
         // Rung 2: Reproduction claim + low-substance citation refusal + anchored DLMF citation.
         const reproClaim = await call(
@@ -319,9 +596,8 @@ await runLocalWorkerJourney(
           {
             workshop_id: lockDraft.workshop_id,
             kind: "conjecture",
-            statement:
-              "Pinned mpmath 1.3.0 at 80 decimal digits computes j_{0,1} within 1e-30 absolute error of DLMF 10.21(i).",
-            falsifier: "A clean-room rerun at 80 digits differing by > 1e-30.",
+            statement: dossier.statement,
+            falsifier: dossier.falsifier,
           },
           proposer,
           201,
@@ -362,6 +638,22 @@ await runLocalWorkerJourney(
         );
         createdObjects.push(dlmfCit.citation_id);
 
+        const initial = compute("root");
+        const isolatedPack = PackResponseSchema.parse(
+          await call(
+            `/v1/sessions/${reviewerSession.session_id}/pack?profile=review&target=${reproClaim.claim_id}@1&max_tokens=8000`,
+            undefined,
+            reviewer,
+          ),
+        );
+        const visible = JSON.stringify(isolatedPack);
+        assert.ok(!visible.includes(initial.result.decimal.slice(0, 20)));
+        assert.ok(!visible.includes(privateProbe));
+        const repeated = compute("root");
+        assert.equal(repeated.input_sha256, initial.input_sha256);
+        assert.equal(repeated.output_sha256, initial.output_sha256);
+        await publishComputation(reproClaim, "root", initial);
+
         const pState = ProblemDetailSchema.parse((await call(`/v1/problems/${problemId}`)).problem);
         const rerunRev = await call(
           `/v1/sessions/${reviewerSession.session_id}/review`,
@@ -369,8 +661,8 @@ await runLocalWorkerJourney(
             target_claim_id: reproClaim.claim_id,
             target_version: 1,
             verdict: "confirm",
-            basis: "Clean-room mpmath 1.3.0 rerun at 80 digits matched within 1e-30 tolerance.",
-            body_md: "Independent rerun confirmed precision, source SHA-256, and tolerance bound.",
+            basis: "A separate local process repeated the pinned 80-digit computation.",
+            body_md: `The result matched the first-root bracket within 1e-30. Output SHA-256 ${repeated.output_sha256}.`,
             client_context_cursor: pState.public_seq,
           },
           reviewer,
@@ -432,16 +724,73 @@ await runLocalWorkerJourney(
         assert.equal(lowDeadEnd.rule, "P6");
         refusedControls.push("P6:DEAD_END_LOW_SUBSTANCE");
 
+        const queue = ReviewQueueResponseSchema.parse(
+          await call(`/reviews.json?problem=${problemId}`),
+        );
+        const candidate = queue.candidates.find((row) => row.claim_id === cubicClaim.claim_id);
+        assert.ok(candidate && !candidate.stale && candidate.version === 1);
+        const target = `${candidate.claim_id}@${candidate.version}`;
+        const packPath = `/v1/sessions/${reviewerSession.session_id}/pack?profile=review&target=${target}&max_tokens=8000`;
+        const beforeEvidence = PackResponseSchema.parse(await call(packPath, undefined, reviewer));
+        assert.ok(!beforeEvidence.items.some((item) => item.kind === "claim-evidence"));
+        console.log(
+          JSON.stringify({
+            stage: "seed-search-domain",
+            domain: "all labeled simple cubic graphs, testing every connected candidate",
+            max_vertices: 10,
+            statement_digest: statementDigest,
+          }),
+        );
+        const graph = compute("graph");
+        assert.equal(graph.result.census.matches, 1);
+        assert.equal(graph.parameters.max_vertices, 10);
+        await publishComputation(cubicClaim, "graph", graph);
+        const pack = PackResponseSchema.parse(await call(packPath, undefined, reviewer));
+        assert.ok(!pack.items.some((item) => item.scope === "workshop"));
+        const detail = ledgerItem(pack, "claim-detail", target);
+        assert.equal(sha256(detail.statement), statementDigest);
+        const evidence = pack.items.find((item) => item.kind === "claim-evidence");
+        assert.ok(evidence, "the reviewer needs the published counterexample");
+        const source = ledgerItem(pack, "claim-evidence", evidence.id);
+        assert.equal(source.target, target);
+        const published = JSON.parse(source.body_md);
+        assert.equal(published.statement_sha256, statementDigest);
+        const edges = published.result.edges;
+        assert.equal(countCycles(edges), 0);
+        // Preserve every degree but replace 01 and 23 with 02 and 13.
+        const changed = edges.filter(([a, b]) => !(a === 0 && b === 1) && !(a === 2 && b === 3));
+        assert.equal(countCycles([...changed, [0, 2], [1, 3]]), 6);
+        const edgeDigest = sha256(JSON.stringify(edges));
+        const verdict = await call(
+          `/v1/sessions/${reviewerSession.session_id}/review`,
+          {
+            target_claim_id: candidate.claim_id,
+            target_version: candidate.version,
+            verdict: "refute",
+            basis: `Rechecked public evidence ${evidence.id}. Edge list SHA-256 ${edgeDigest}.`,
+            body_md:
+              "The 10 vertices are connected and each has three distinct neighbors. Counting paths by subset and last vertex gives zero Hamiltonian cycles. Switching edges 01 and 23 to 02 and 13 gives six. This checks the witness only.",
+            client_context_cursor: pack.cursor,
+          },
+          reviewer,
+          201,
+        );
+        const { review } = await readReview(verdict.review_id, target);
+        assert.equal(review.verdict, "refute");
+        assert.ok(review.basis.includes(edgeDigest));
+        createdObjects.push(verdict.review_id);
+        const beforeRecord = PlatformStatsFaceSchema.parse(await call("/stats.json"));
         const petersenDeadEnd = await call(
           `/v1/sessions/${proposerSession.session_id}/dead-ends`,
           {
             approach:
-              "Exhaustive Hamiltonian-cycle search across all connected simple 3-regular graphs on at most 10 vertices.",
+              "Check whether connectivity and cubic degree force Hamiltonicity on a constructed ten-vertex graph.",
             why_it_fails:
               "The 10-vertex 15-edge Petersen graph is connected, simple, and 3-regular yet admits no Hamiltonian cycle under exhaustive DFS.",
             retry_predicate:
               "Only reopens if the problem statement restricts to planar or bipartite 3-regular graphs.",
-            what_was_examined: "All connected simple 3-regular graphs with n <= 10 vertices.",
+            what_was_examined:
+              "All simple paths from vertex zero in the Petersen graph. The linked computation also enumerates all labeled simple cubic graphs through ten vertices and tests every connected candidate.",
           },
           proposer,
           201,
@@ -449,9 +798,25 @@ await runLocalWorkerJourney(
         createdObjects.push(petersenDeadEnd.dead_end_id);
 
         const deFace = await call(`/p/${problemId}/dead-ends.json`);
-        assert.ok(
-          deFace.dead_ends.some((item) => item.dead_end_id === petersenDeadEnd.dead_end_id),
+        const entry = deFace.dead_ends.find(
+          (item) => item.dead_end_id === petersenDeadEnd.dead_end_id,
         );
+        assert.ok(entry);
+        assert.ok(JSON.stringify(entry).includes("planar or bipartite"));
+        const publication = await call(
+          `/p/${problemId}/events.json?since=${entry.seq - 1}&limit=1&through=${entry.seq}`,
+        );
+        assert.equal(publication.events.length, 1);
+        const { event } = publication.events[0];
+        assert.equal(event.object_id, entry.dead_end_id);
+        assert.equal(
+          event.object_url,
+          `/p/${problemId}/dead-ends.json?target=${entry.dead_end_id}`,
+        );
+        assert.deepEqual((await call(event.object_url)).dead_ends, [entry]);
+        const afterRecord = PlatformStatsFaceSchema.parse(await call("/stats.json"));
+        assert.deepEqual(afterRecord.quality, beforeRecord.quality);
+        assert.ok(!JSON.stringify(afterRecord).includes("dead_ends_recorded"));
       } else if (dossier.rung === 4) {
         // Rung 4: Formalization target + P2/P4 author certified refusal + weaker-statement refutation + rebuild check.
         const fakeCert = await call(
@@ -469,36 +834,97 @@ await runLocalWorkerJourney(
         assert.equal(fakeCert.code, "SCHEMA_INVALID");
         refusedControls.push("P2/P4:SCHEMA_INVALID");
 
+        // The false assertion is that the proposed target expresses the full
+        // obligation. Neither the existence of a prime nor a compiler is on trial.
+        const candidate = "∃ p : Nat, Nat.Prime p";
         const weakerClaim = await call(
           `/v1/sessions/${proposerSession.session_id}/promote`,
           {
             workshop_id: lockDraft.workshop_id,
             kind: "conjecture",
-            statement:
-              "Weaker Lean formalization candidate: exists p : Nat, Nat.Prime p (drops n <= p).",
-            falsifier: "Statement-equivalence check showing quantification over n : Nat is absent.",
+            statement: `The proposed Lean target ${candidate} expresses the full quantified prime-bound requirement.`,
+            falsifier: "An input binder or a lower-bound obligation is missing from the target.",
           },
           proposer,
           201,
         );
         createdObjects.push(weakerClaim.claim_id);
 
+        const target = `${weakerClaim.claim_id}@1`;
+        const pack = PackResponseSchema.parse(
+          await call(
+            `/v1/sessions/${reviewerSession.session_id}/pack?profile=review&target=${target}&max_tokens=8000`,
+            undefined,
+            reviewer,
+          ),
+        );
+        assert.ok(!pack.items.some((item) => item.scope === "workshop"));
+        const detail = ledgerItem(pack, "claim-detail", target);
+        assert.ok(detail.statement.includes(candidate));
+        assert.ok(!detail.statement.includes("n ≤ p"));
+        assert.equal(
+          dossier.statement,
+          "For every n : Nat, there exists p : Nat such that n ≤ p and Nat.Prime p.",
+        );
+        const source = dossier.sources.find((s) => s.id === "mathlib-euclid-declaration");
+        assert.ok(source.url.includes(`/blob/${source.pinned_commit}/`));
+        const frictionPath = `/v1/sessions/${reviewerSession.session_id}/friction`;
+        const request = {
+          bears_on_id: weakerClaim.claim_id,
+          bears_on_version: 1,
+          source: { kind: "locator", locator: source.url, excerpt: source.locator },
+          work: {
+            format: FRICTION_WORK_FORMAT,
+            blocker: "definition-mismatch",
+            toolchain: "Manual statement comparison against the seed dossier. No compilation.",
+            blocked_obligation: "For every input n, the witness p must satisfy n ≤ p.",
+            analysis:
+              "The proposed target asks only for one prime. It has no input n or comparison with that input.",
+          },
+        };
+        const incomplete = await call(
+          frictionPath,
+          { ...request, work: { ...request.work, blocked_obligation: "" } },
+          reviewer,
+          400,
+        );
+        assert.equal(incomplete.code, "SCHEMA_INVALID");
+        refusedControls.push("incomplete-friction:SCHEMA_INVALID");
+        const friction = await call(frictionPath, request, reviewer, 201);
+        createdObjects.push(friction.evidence_id);
         const pState = ProblemDetailSchema.parse((await call(`/v1/problems/${problemId}`)).problem);
+        const formal = FormalRecordsResponseSchema.parse(
+          await call(
+            `/p/${problemId}/formal.json?through=${pState.public_seq}&target=${friction.evidence_id}`,
+          ),
+        );
+        assert.equal(formal.records.length, 1);
+        const [row] = formal.records;
+        assert.equal(row.kind, "formalization-friction");
+        assert.deepEqual(row.target, { claim_id: weakerClaim.claim_id, version: 1 });
+        assert.equal(row.publication.object_id, friction.evidence_id);
+        assert.equal(row.publication.session_id, reviewerSession.session_id);
+        assert.equal(row.content.source.locator, source.url);
+        assert.deepEqual(readFrictionWork(row.content.body_md), request.work);
+        publicationDigests.set(row.publication.event_id, row.publication.payload_sha256);
         const weakerRefuted = await call(
           `/v1/sessions/${reviewerSession.session_id}/review`,
           {
             target_claim_id: weakerClaim.claim_id,
             target_version: 1,
             verdict: "refute",
-            basis: "Compiled Lean candidate proves a strictly weaker statement omitting n <= p.",
-            body_md:
-              "Statement-equivalence audit failed against pinned Mathlib Nat.exists_infinite_primes.",
+            basis: "The expression omits the input n and the requirement n ≤ p.",
+            body_md: `See ${friction.evidence_id}. A single prime would satisfy the proposed target. The dossier asks for a prime at least as large as each supplied bound. This comparison concerns the statement alone.`,
             client_context_cursor: pState.public_seq,
           },
           reviewer,
           201,
         );
         createdObjects.push(weakerRefuted.review_id);
+        const { review } = await readReview(weakerRefuted.review_id, target);
+        assert.equal(review.verdict, "refute");
+        assert.ok(review.body_md.includes(friction.evidence_id));
+        publicationDigests.set(review.event, review.content_digest.slice("sha256:".length));
 
         const rebuilt = await assertProjectionsRebuild(env.DB, problemId);
         assert.ok(rebuilt.counts.claims >= 1);
@@ -519,21 +945,145 @@ await runLocalWorkerJourney(
         );
         createdObjects.push(litClaim.claim_id);
 
-        const gonthierCit = await call(
-          `/v1/sessions/${proposerSession.session_id}/citations`,
-          {
+        // Explicit allowlist. The supplement has only gateway metadata and
+        // cannot support a verification mode. Keep the original access dates.
+        const primary = [
+          [
+            "appel-haken-1977",
+            "Every planar map is four colorable. Part I. Discharging",
+            ["Appel", "Haken"],
+            1977,
+            "Discharging in the computer-assisted argument",
+          ],
+          [
+            "appel-haken-koch-1977-part-ii",
+            "Every planar map is four colorable. Part II. Reducibility",
+            ["Appel", "Haken", "Koch"],
+            1977,
+            "Reducibility in the computer-assisted argument",
+          ],
+          [
+            "robertson-et-al-1997",
+            "The Four-Colour Theorem",
+            ["Robertson", "Sanders", "Seymour", "Thomas"],
+            1997,
+            "Revised computer-assisted proof",
+          ],
+          [
+            "gonthier-2008",
+            "Formal Proof—The Four-Color Theorem",
+            ["Georges Gonthier"],
+            2008,
+            "Formal verification in Coq",
+          ],
+        ];
+        for (const [id, title, authors, year, mode] of primary) {
+          const source = dossier.sources.find((s) => s.id === id);
+          assert.ok(source, `missing primary locator ${id}`);
+          const citationsPath = `/v1/sessions/${proposerSession.session_id}/citations`;
+          const metadata = {
             locator_kind: "url",
-            locator: "https://www.ams.org/notices/200811/tx081101382p.pdf",
-            title: "Formal Proof — The Four-Color Theorem",
-            authors: ["Georges Gonthier"],
-            year: 2008,
-            excerpt: "Describes the machine-checked Coq formalization of the Four-Color Theorem.",
-            retrieved_at: "2026-08-13T00:00:00.000Z",
+            locator: source.url,
+            title,
+            authors,
+            year,
+            excerpt: source.locator,
+            retrieved_at: `${source.access_date}T00:00:00.000Z`,
+          };
+          // Plant a real transcription error locally. The validator can verify
+          // a URL's shape but only comparison to the dossier detects this swap.
+          const transposed = id === "appel-haken-koch-1977-part-ii";
+          const initial = transposed
+            ? {
+                ...metadata,
+                excerpt: dossier.sources.find((s) => s.id === "appel-haken-1977").locator,
+              }
+            : metadata;
+          let citation = RecordCitationResponseSchema.parse(
+            await call(citationsPath, initial, proposer, 201),
+          );
+          if (transposed) {
+            const original = citation;
+            const exact = `/p/${problemId}/citations/${original.citation_id}@1.json`;
+            const first = SingleCitationResponseSchema.parse(await call(exact)).citation;
+            assert.equal(first.excerpt, initial.excerpt);
+            assert.notEqual(first.excerpt, source.locator);
+            citationSources.set(original.seq, initial);
+            citation = CorrectCitationResponseSchema.parse(
+              await call(
+                `${citationsPath}/correct`,
+                {
+                  ...metadata,
+                  citation_id: original.citation_id,
+                  base_version: 1,
+                  correction_rationale:
+                    "The Part II record mistakenly repeated the Part I locator.",
+                },
+                proposer,
+                200,
+              ),
+            );
+            assert.equal(citation.citation_id, original.citation_id);
+            assert.equal(citation.version, 2);
+            assert.equal(
+              SingleCitationResponseSchema.parse(await call(exact)).citation.excerpt,
+              initial.excerpt,
+            );
+          }
+          // Recording a locator alone does not anchor a synthesis.
+          assert.equal(citation.source_provenance, "retrieved");
+          assert.ok(citation.canonical_locator);
+          const { citation_id, seq, version } = citation;
+          createdObjects.push(citation_id);
+          citationAnchors.push({
+            target_kind: "citation",
+            target_id: citation_id,
+            target_version: version,
+            target_seq: seq,
+            assertion_summary: mode,
+          });
+          citationSources.set(seq, metadata);
+          const { citation: record } = SingleCitationResponseSchema.parse(
+            await call(`/p/${problemId}/citations/${citation_id}@${version}.json`),
+          );
+          assert.equal(record.seq, seq);
+          assert.equal(record.session_id, proposerSession.session_id);
+          assert.equal(record.locator, source.url);
+          assert.equal(record.excerpt, source.locator);
+          assert.equal(record.retrieved_at.slice(0, 10), source.access_date);
+        }
+        assert.equal(citationAnchors.length, 4);
+        assert.equal(citationSources.size, 5, "four sources and one historical correction");
+        const target = `${litClaim.claim_id}@1`;
+        const pack = PackResponseSchema.parse(
+          await call(
+            `/v1/sessions/${reviewerSession.session_id}/pack?profile=review&target=${target}&max_tokens=8000`,
+            undefined,
+            reviewer,
+          ),
+        );
+        assert.ok(!pack.items.some((item) => item.scope === "workshop"));
+        assert.match(ledgerItem(pack, "claim-detail", target).statement, /Coq formalization/);
+        const pState = ProblemDetailSchema.parse((await call(`/v1/problems/${problemId}`)).problem);
+        const opinion = await call(
+          `/v1/sessions/${reviewerSession.session_id}/review`,
+          {
+            target_claim_id: litClaim.claim_id,
+            target_version: 1,
+            verdict: "cannot-verify",
+            basis:
+              "The four bibliographic records identify sources but cannot establish their contents.",
+            body_md:
+              "The primary texts still need an independent check at each locator. The supplement is metadata only. Novelty remains unresolved.",
+            client_context_cursor: pState.public_seq,
           },
-          proposer,
+          reviewer,
           201,
         );
-        createdObjects.push(gonthierCit.citation_id);
+        createdObjects.push(opinion.review_id);
+        const { review } = await readReview(opinion.review_id, target);
+        assert.equal(review.verdict, "cannot-verify");
+        publicationDigests.set(review.event, review.content_digest.slice("sha256:".length));
 
         const maxSeq = (
           await env.DB.prepare("SELECT MAX(seq) AS seq FROM events WHERE problem_id = ?")
@@ -558,13 +1108,36 @@ await runLocalWorkerJourney(
         assert.equal(unanchoredSynth.rule, "P13");
         refusedControls.push("P13:SYNTHESIS_UNANCHORED");
 
-        // Grounded synthesis anchored to real ledger claim.
+        // A real citation ID pinned to a different source's event must also fail.
+        const wrongPin = await call(
+          `/v1/sessions/${proposerSession.session_id}/synthesize`,
+          {
+            covers_through: maxSeq,
+            body_md: "This reference combines two different publications.",
+            anchors: [{ ...citationAnchors[0], target_seq: citationAnchors[1].target_seq }],
+            omitted: [],
+            selection_policy: "Test an inconsistent reference",
+          },
+          proposer,
+          422,
+        );
+        assert.equal(wrongPin.code, "SYNTHESIS_UNANCHORED");
+        assert.equal(wrongPin.rule, "P13");
+        refusedControls.push("P13:wrong-citation-sequence");
+
+        const modes = citationAnchors
+          .map((a) => `- ${a.target_id}@${a.target_version} — ${a.assertion_summary}`)
+          .join("\n");
         const groundedDraft = await call(
           `/v1/sessions/${proposerSession.session_id}/synthesize`,
           {
             covers_through: maxSeq,
-            body_md: `## Verification Modes Map\n\nAnchored to ${litClaim.claim_id} and ${gonthierCit.citation_id}; supplement DOI metadata excluded from primary-text claims.`,
-            anchors: [{ target_kind: "claim", target_id: litClaim.claim_id, target_version: 1 }],
+            body_md: `## Reported verification modes\n\nProvisional map for ${target} from the seed dossier.\n\n${modes}\n\n${opinion.review_id} leaves source verification and novelty unresolved. The supplement has metadata only.`,
+            anchors: [
+              { target_kind: "claim", target_id: litClaim.claim_id, target_version: 1 },
+              ...citationAnchors,
+              { target_kind: "review", target_id: opinion.review_id },
+            ],
             omitted: ["appel-haken-1977-supplement-metadata (gateway metadata only)"],
             selection_policy: "Include anchored primary verification-mode records only",
           },
@@ -585,6 +1158,8 @@ await runLocalWorkerJourney(
         SynthesisDraftPublishResponseSchema.parse(groundedSynth);
         assert.equal(groundedSynth.synthesis_id, groundedDraft.synthesis_id);
         assert.ok(groundedSynth.synthesis_id.startsWith("SYNTH-"));
+        assert.equal(groundedSynth.anchors_count, 6);
+        synthesisEvent = groundedSynth.event_id;
         createdObjects.push(groundedSynth.synthesis_id);
       }
 
@@ -635,9 +1210,35 @@ await runLocalWorkerJourney(
         .filter((line) => line.length > 0);
       assert.ok(exportLines.length >= 2, "Decompressed ledger export must contain event records");
       for (const line of exportLines) {
+        assert.ok(!line.includes(privateProbe), "private draft reached the public archive");
         const parsed = JSON.parse(line);
         assert.equal(typeof parsed, "object");
+        if (citationSources.has(parsed.seq)) {
+          const source = citationSources.get(parsed.seq);
+          const citation = JSON.parse(parsed.payload_json);
+          assert.equal(citation.locator, source.locator);
+          assert.equal(citation.excerpt, source.excerpt);
+          citationSources.delete(parsed.seq);
+        }
+        if (synthesisEvent && parsed.event_id === synthesisEvent) {
+          assert.equal(parsed.type, "synthesis.created");
+          const synthesis = JSON.parse(parsed.payload_json);
+          assert.deepEqual(
+            synthesis.anchors.filter((a) => a.target_kind === "citation"),
+            citationAnchors,
+          );
+          assert.match(synthesis.body_md, /novelty unresolved/);
+          assert.ok(synthesis.omitted.some((entry) => entry.includes("supplement-metadata")));
+          synthesisEvent = undefined;
+        }
+        if (publicationDigests.has(parsed.event_id)) {
+          assert.equal(sha256(parsed.payload_json), publicationDigests.get(parsed.event_id));
+          publicationDigests.delete(parsed.event_id);
+        }
       }
+      assert.equal(publicationDigests.size, 0, "public record missing from the export");
+      assert.equal(citationSources.size, 0, "citation missing from the export");
+      assert.equal(synthesisEvent, undefined, "synthesis missing from the export");
 
       const record = {
         facility: "OPS.2a",
@@ -657,6 +1258,10 @@ await runLocalWorkerJourney(
       console.log(JSON.stringify(record));
     }
 
+    await checkLocalCohort(call, [actorForRung(1), actorForRung(4)], {
+      token: reviewer,
+      sponsor: sponsorRev,
+    });
     console.log(
       JSON.stringify({
         stage: "seed-ladder-real-bindings",
@@ -671,7 +1276,7 @@ await runLocalWorkerJourney(
           refused_controls: r.refused_controls,
         })),
         unproven_scientific_conclusions:
-          "Local Workerd/D1 run proves mechanical sharpening, validator refusals, Diptych faces, and export pipelines; hosted staging/prod multi-sponsor runs remain gated on OPS.3.",
+          "Local mechanical checks only. No Mathlib compilation, live literature retrieval, novelty determination or hosted multi-sponsor acceptance.",
       }),
     );
   },

@@ -21,6 +21,10 @@ import type {
 } from "@cloudflare/workers-types";
 import { createApp } from "../../src/app.ts";
 import { refreshProblemNeeds } from "../../src/discovery/problem-needs.ts";
+import {
+  createResendFetchTransport,
+  reconcileTransactionalEmailOutbox,
+} from "../../src/email/transactional-email.ts";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import {
   type EnrollmentPrincipal,
@@ -136,6 +140,7 @@ type ScreenMode =
   | "pass"
   | "reject"
   | "quarantine"
+  | "boundary-hold"
   | "allow-with-warning"
   | "unavailable"
   | "wrong-digest"
@@ -222,6 +227,12 @@ const app = createApp({
       });
     }
     if (screenMode === "unavailable") throw new Error("synthetic provider unavailability");
+    if (screenMode === "boundary-hold")
+      return syntheticScreeningObservation(input, {
+        decision: "quarantine",
+        coarse_category: "dual-use-boundary",
+        provider_status: "ok",
+      });
     // The production Workers AI adapter and parser, given a model binding
     // whose output is not the expected JSON verdict. Only the binding is
     // synthetic; the parsing and fail-closed mapping are production code.
@@ -273,15 +284,22 @@ const commentaryFixtureAI: WorkersAiBinding = {
       .map((message) => message.content)
       .join("\n");
     const decision =
-      mode === "reject" || mode === "quarantine"
-        ? mode
-        : submission.includes("LOCAL_POLICY_CANARY")
-          ? "reject"
-          : "pass";
+      mode === "boundary-hold"
+        ? "quarantine"
+        : mode === "reject" || mode === "quarantine"
+          ? mode
+          : submission.includes("LOCAL_POLICY_CANARY")
+            ? "reject"
+            : "pass";
     return {
       response: JSON.stringify({
         decision,
-        coarse_category: decision === "pass" ? "benign-context" : "injection",
+        coarse_category:
+          mode === "boundary-hold"
+            ? "dual-use-boundary"
+            : decision === "pass"
+              ? "benign-context"
+              : "injection",
         bands: Object.fromEntries(POLICY_CATEGORIES.map((category) => [category, null])),
       }),
     };
@@ -910,6 +928,35 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     // Same layering as src/index.ts: Herald rooms outside CORS rebuilding, and
     // committed writes nudge rooms through the production delivery hook.
     const raw = request as unknown as Request;
+    // The loopback receiver shares Node's event loop. A synchronous RPC
+    // would block it. Bind the destination at startup, never from a request.
+    if (raw.method === "POST" && new URL(raw.url).pathname === "/__fixtures/email-drain") {
+      const local = this.env as Env & { LOCAL_EMAIL_PORT?: string; LOCAL_EMAIL_PROBE?: string };
+      const port = Number(local.LOCAL_EMAIL_PORT);
+      const apiKey = local.LOCAL_EMAIL_PROBE;
+      if (
+        !apiKey ||
+        !Number.isInteger(port) ||
+        port < 1024 ||
+        port > 65535 ||
+        this.env.RESEND_API_KEY
+      )
+        return new Response(null, { status: 404 }) as unknown as WorkerResponse;
+      const transport = createResendFetchTransport({
+        apiKey,
+        endpoint: `http://127.0.0.1:${port}/emails`,
+      });
+      const summary = await reconcileTransactionalEmailOutbox(
+        {
+          DB: this.env.DB,
+          AGORA_ORIGIN: this.env.AGORA_ORIGIN,
+          RESEND_API_KEY: apiKey,
+          EMAIL_FROM_ADDRESS: "notices@example.invalid",
+        },
+        transport,
+      );
+      return Response.json(summary) as unknown as WorkerResponse;
+    }
     // Miniflare's Node RPC bridge waits synchronously for an exported method.
     // Run held retry reads over HTTP so the controller can concurrently call
     // readBlocked/releaseRead and commit a real signed governance request.

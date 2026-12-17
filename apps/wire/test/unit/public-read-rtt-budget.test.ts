@@ -44,14 +44,16 @@ import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
 /**
  * Deterministic sequential D1 round-trip wave tracker (asimposiumorg-0fs.2).
  *
- * Every real D1 RPC (`first`, `all`, `run`, `batch`) yields for one timer turn
- * so concurrent calls launched in the same `Promise.all` share a single wave,
- * while chained `await` calls strictly increment `waves`. This prevents silent
- * regressions back to serial D1 waterfalls on hot public ledger faces.
+ * By default, RPCs launched in one turn share a wave. When parallel readers
+ * verify digests before their RPCs, those checks can finish on different
+ * turns. Hold the specified wave until every expected call is in flight.
+ * A serial reader cannot start its next call without a reply and fails.
  */
 function instrumentD1Waves(inner: D1Database) {
   let waves = 0;
   let activeBarrier: Promise<void> | null = null;
+  let parallel: { wave: number; calls: number } | undefined;
+  let release: (() => void) | undefined;
   const waveLog: string[][] = [];
   const waveSqls: string[][] = [];
   const standaloneSqls: string[] = [];
@@ -63,16 +65,34 @@ function instrumentD1Waves(inner: D1Database) {
       const bucket: string[] = [];
       waveLog.push(bucket);
       waveSqls.push([]);
-      activeBarrier = new Promise((resolve) => {
-        setTimeout(() => {
+      const required = waves === parallel?.wave ? parallel.calls : undefined;
+      activeBarrier = new Promise((resolve, reject) => {
+        const finish = () => {
           activeBarrier = null;
+          release = undefined;
           resolve();
-        }, 0);
+        };
+        if (required === undefined) {
+          setTimeout(finish, 0);
+          return;
+        }
+        // A deadlock guard only. The last arrival releases all readers.
+        const deadline = setTimeout(() => {
+          reject(
+            new Error(`Expected ${required} concurrent D1 calls, saw ${JSON.stringify(bucket)}`),
+          );
+        }, 2000);
+        release = () => {
+          clearTimeout(deadline);
+          finish();
+        };
       });
     }
-    waveLog[waveLog.length - 1]?.push(label);
+    const barrier = activeBarrier;
+    const arrivals = waveLog[waveLog.length - 1]?.push(label);
     waveSqls[waveSqls.length - 1]?.push(...sqls);
-    await activeBarrier;
+    if (arrivals === parallel?.calls) release?.();
+    await barrier;
     return exec();
   }
 
@@ -134,7 +154,8 @@ function instrumentD1Waves(inner: D1Database) {
 
   return {
     db,
-    reset() {
+    reset(expected?: { wave: number; calls: number }) {
+      parallel = expected;
       waves = 0;
       activeBarrier = null;
       waveLog.length = 0;
@@ -494,6 +515,19 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
       ]);
       expect(tracker.stats().waves).toBe(1);
 
+      // One candidate finishes its local digest on a later event-loop turn.
+      // None of these reads requires a sibling's result.
+      tracker.reset({ wave: 1, calls: 3 });
+      await Promise.all([
+        tracker.db.prepare("SELECT 1").first(),
+        tracker.db.prepare("SELECT 2").first(),
+        (async () => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          return tracker.db.prepare("SELECT 3").first();
+        })(),
+      ]);
+      expect(tracker.stats().waves).toBe(1);
+
       tracker.reset();
       await tracker.db.batch([tracker.db.prepare("SELECT 1"), tracker.db.prepare("SELECT 2")]);
       expect(tracker.stats().waves).toBe(1);
@@ -673,9 +707,10 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
           )
           .run(claimId, statement, falsifier, contentDigest, createdAt);
       }
-      tracker.reset();
+      tracker.reset({ wave: 3, calls: 3 });
       const reviewQueue = ReviewQueueResponseSchema.parse(await loadReviewQueue(tracker.db));
       expect(reviewQueue.candidates.length).toBeGreaterThanOrEqual(3);
+      expect(tracker.stats().waveLog[2]).toEqual(["batch(2)", "batch(2)", "batch(2)"]);
       expect(
         tracker.stats().waveLog.length,
         JSON.stringify(tracker.stats().waveLog),
@@ -1000,17 +1035,27 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
         ],
       );
 
-      // 1. loadPlatformStats: Wave 1 (sqlite_master), Wave 2 (3 PRAGMA table_info),
-      //    Wave 3 (all aggregates + claim selection), Wave 4 (3 claim histories in parallel) = 4 waves
+      // 1. loadPlatformStats: Wave 1 (sqlite_master), Wave 2 (problem columns + admissions),
+      //    Wave 3 (aggregates, claim selection, queue batch and current targets),
+      //    Wave 4 (3 claim histories and 3 independent reviewer pools in parallel)
       //    (down from 29+ sequential RTTs with 3 claims, or 42+ with 16 claims).
       const statsTracker = instrumentD1Waves(db);
       const stats = await loadPlatformStats(statsTracker.db, now);
       expect(stats.collaboration.public_problems).toBe(1);
       expect(stats.quality.claims_total).toBe(3);
       expect(statsTracker.stats().waves).toBe(4);
-      expect(statsTracker.stats().waveLog[1]?.length).toBe(3);
+      expect(statsTracker.stats().waveLog[1]?.length).toBe(2);
+      // Reading explicit feedback needs no schema probe or scan of private report notes.
+      const reads = statsTracker.stats().waveSqls.flat();
+      expect(reads.some((sql) => /\breports\b/i.test(sql))).toBe(false);
+      expect(reads.filter((sql) => sql.includes("FROM reader_status_feedback"))).toHaveLength(1);
       expect(statsTracker.stats().waveLog[2]?.length).toBeGreaterThanOrEqual(10);
-      expect(statsTracker.stats().waveLog[3]?.length).toBe(3);
+      expect(stats.quality.review_supply_depth.sample.versions_measured).toBe(3);
+      const poolQuery = "LEFT JOIN candidates ON 1";
+      const finalReads = statsTracker.stats().waveSqls[3] ?? [];
+      expect(finalReads.filter((sql) => sql.includes("WITH scientific_sources"))).toHaveLength(3);
+      expect(finalReads.filter((sql) => sql.includes(poolQuery))).toHaveLength(3);
+      expect(statsTracker.stats().waveLog[3]?.length).toBe(6);
 
       // 2. loadFellowCard: Wave 1 (fellow row), Wave 2 (all 7 card queries in parallel, down from 7 serial),
       //    followed by loadFellowCalibration's bounded batches + final release witness.
@@ -1046,8 +1091,11 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
       await expect(loadPlatformStats(failAll("sqlite_master"), now)).rejects.toThrow(
         "Database schema inventory is unavailable.",
       );
-      await expect(loadPlatformStats(failAll("GROUP BY sponsor_id"), now)).rejects.toThrow(
+      await expect(loadPlatformStats(failAll(poolQuery), now)).rejects.toThrow(
         "Review supply depth measurements are unavailable.",
+      );
+      await expect(loadPlatformStats(failAll("WITH review_scope"), now)).rejects.toThrow(
+        "REVIEW_QUEUE_READ_FAILED",
       );
       await expect(loadFellowCard(failAll("FROM claim_versions cv"), "rtt-author")).rejects.toThrow(
         "Fellow contributions unavailable",
@@ -1088,8 +1136,8 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
           exec: (sql: string) => db.exec(sql),
           dump: () => db.dump(),
         }) as unknown as D1Database;
-      await expect(loadPlatformStats(syncThrow("GROUP BY sponsor_id"), now)).rejects.toThrow(
-        "sync throw: GROUP BY sponsor_id",
+      await expect(loadPlatformStats(syncThrow(poolQuery), now)).rejects.toThrow(
+        `sync throw: ${poolQuery}`,
       );
       await expect(loadFellowCard(syncThrow("FROM reviews r"), "rtt-author")).rejects.toThrow(
         "sync throw: FROM reviews r",

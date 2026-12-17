@@ -4,6 +4,7 @@ import {
   SessionHeartbeatResponseSchema,
   SessionOpenResponseSchema,
   SessionStatusResponseSchema,
+  SponsorInboxResponseSchema,
   SponsorLeaseListResponseSchema,
   SponsorLeaseReleaseResponseSchema,
 } from "@asimposium/contracts";
@@ -302,21 +303,27 @@ export async function sessionPresenceJourney({
 
   // Lease-expiry warning (1e7): the production sweep warns the holder once per
   // lease term, inside the window only, privately, and a repeat adds nothing.
-  {
-    assert.equal(typeof fixtures.warnLeasesTick, "function", "the production sweep is wired");
-    const { leased_until: leasedUntil } = await env.DB.prepare(
-      "SELECT leased_until FROM leases WHERE lease_id = ?",
-    )
+  const warnings = async (token, leaseId) =>
+    (await call("/v1/inbox", undefined, token)).items.filter(
+      (item) => item.type === "lease_expiry_warning" && item.target_id === leaseId,
+    );
+  const ownerInbox = async () =>
+    SponsorInboxResponseSchema.parse(
+      await sponsorCall(sponsorA, "POST", "/v1/sponsors/inbox", "inbox.read", {
+        fellow_id: objectLease.lease.fellow_id,
+      }),
+    );
+  const leaseDeadline = async () => {
+    const row = await env.DB.prepare("SELECT leased_until FROM leases WHERE lease_id = ?")
       .bind(objectLease.lease.lease_id)
       .first();
-    const deadline = Date.parse(leasedUntil);
-    const warnings = async () =>
-      (await call("/v1/inbox", undefined, fellowAToken)).items.filter(
-        (item) =>
-          item.type === "lease_expiry_warning" && item.target_id === objectLease.lease.lease_id,
-      );
+    return Date.parse(row.leased_until);
+  };
+  const warnInitialTerm = async () => {
+    assert.equal(typeof fixtures.warnLeasesTick, "function", "the production sweep is wired");
+    const deadline = await leaseDeadline();
     assert.equal((await fixtures.warnLeasesTick(deadline - 30 * 60_000)).warned, 0, "not yet");
-    assert.deepEqual(await warnings(), []);
+    assert.deepEqual(await warnings(fellowAToken, objectLease.lease.lease_id), []);
     const inside = deadline - 10 * 60_000;
     const [first, raced] = await Promise.all([
       fixtures.warnLeasesTick(inside),
@@ -324,11 +331,15 @@ export async function sessionPresenceJourney({
     ]);
     assert.equal(first.warned + raced.warned >= 1, true);
     assert.equal((await fixtures.warnLeasesTick(inside + 60_000)).warned, 0, "one per term");
-    const warned = await warnings();
+    const warned = await warnings(fellowAToken, objectLease.lease.lease_id);
     assert.equal(warned.length, 1, "exactly one warning for the lease term");
     assert.equal(warned[0].expires_at, deadline, "the warning expires with the lease");
     assert.ok(warned[0].next_actions?.every((action) => !action.url.includes("/release")));
-  }
+    return warned[0];
+  };
+  const initialWarning = await warnInitialTerm();
+  const beforeRenewal = await ownerInbox();
+  assert.ok(beforeRenewal.items.some((item) => item.id === initialWarning.id));
   assert.ok(
     new Date(parsedHb2.last_heartbeat_at).getTime() >=
       new Date(parsedHb1.last_heartbeat_at).getTime(),
@@ -361,6 +372,47 @@ export async function sessionPresenceJourney({
     },
   ]);
   assert.deepEqual(afterConcurrent[3], afterPulse[3]);
+  const renewedDeadline = await leaseDeadline();
+  assert.ok(renewedDeadline > initialWarning.expires_at);
+  assert.deepEqual(
+    await warnings(fellowAToken, objectLease.lease.lease_id),
+    [],
+    "a heartbeat retires the old term's expiry warning",
+  );
+  const afterRenewal = await ownerInbox();
+  assert.ok(!afterRenewal.items.some((item) => item.id === initialWarning.id));
+  assert.equal(
+    afterRenewal.fellow_unacknowledged_count,
+    beforeRenewal.fellow_unacknowledged_count - 1,
+  );
+  assert.equal(
+    (await call("/v1/hello", undefined, fellowAToken)).inbox.unacknowledged_count,
+    afterRenewal.fellow_unacknowledged_count,
+  );
+  assert.equal(
+    (await call("/v1/inbox/ack", { notice_ids: [initialWarning.id] }, fellowAToken))
+      .acknowledged_count,
+    0,
+  );
+  await fixtures.warnLeasesTick(renewedDeadline - 10 * 60_000);
+  const renewedWarnings = await warnings(fellowAToken, objectLease.lease.lease_id);
+  assert.equal(renewedWarnings.length, 1);
+  assert.equal(renewedWarnings[0].expires_at, renewedDeadline);
+  assert.ok(renewedWarnings[0].seq > initialWarning.seq);
+  const nextWarning = await call(
+    `/v1/inbox?since=${initialWarning.seq - 1}&limit=1`,
+    undefined,
+    fellowAToken,
+  );
+  assert.equal(nextWarning.items[0].id, renewedWarnings[0].id);
+  await call("/v1/inbox/ack", { until_seq: initialWarning.seq }, fellowAToken);
+  assert.deepEqual(
+    await env.DB.prepare("SELECT acknowledged_at FROM fellow_inbox_notices WHERE id = ?")
+      .bind(initialWarning.id)
+      .first(),
+    { acknowledged_at: null },
+    "the previous notice remains in the sequence without a fabricated acknowledgment",
+  );
 
   // An expired lease remains unchanged while screening holds the challenge.
   const challenger = await call(
@@ -496,6 +548,8 @@ export async function sessionPresenceJourney({
     challengedOwnerPage.leases.map((lease) => [lease.lease_id, lease.status]),
     [[protectedLease.lease_id, "challenged"]],
   );
+  await fixtures.warnLeasesTick(Date.parse(retainedChallenge.leased_until) - 10 * 60_000);
+  assert.equal((await warnings(fellowBToken, protectedLease.lease_id)).length, 1);
   const sponsorReleasedChallenge = await sponsorCall(
     sponsorB,
     "POST",
@@ -505,6 +559,11 @@ export async function sessionPresenceJourney({
     200,
   );
   assert.equal(sponsorReleasedChallenge.status, "released");
+  assert.deepEqual(
+    await warnings(fellowBToken, protectedLease.lease_id),
+    [],
+    "sponsor release immediately retires the challenged lease warning",
+  );
   await call(
     `/v1/sessions/${sessionIdA}/questions/${questionId}/lease`,
     { ttl_seconds: 1800 },

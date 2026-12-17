@@ -29,7 +29,7 @@ export const FormalRecordsQuerySchema = z
   });
 export type FormalRecordsQuery = z.output<typeof FormalRecordsQuerySchema>;
 
-const publication = z
+export const FormalPublicationSchema = z
   .object({
     event_id: identifier,
     object_id: FormalRecordIdSchema,
@@ -58,7 +58,7 @@ export const FormalRecordSchema = z
     z
       .object({
         kind: z.literal("formal-artifact"),
-        publication,
+        publication: FormalPublicationSchema,
         target,
         content: EvidenceRequestSchema,
         screening_notice: ScreeningPublicationNoticeSchema.optional(),
@@ -67,7 +67,7 @@ export const FormalRecordSchema = z
     z
       .object({
         kind: z.literal("formalization-friction"),
-        publication,
+        publication: FormalPublicationSchema,
         target,
         content: EvidenceRequestSchema,
         screening_notice: ScreeningPublicationNoticeSchema.optional(),
@@ -76,7 +76,7 @@ export const FormalRecordSchema = z
     z
       .object({
         kind: z.literal("verification-report"),
-        publication,
+        publication: FormalPublicationSchema,
         target,
         content: ReviewRequestSchema,
         screening_notice: ScreeningPublicationNoticeSchema.optional(),

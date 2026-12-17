@@ -46,7 +46,7 @@ export function createFrictionRouter(ledger: Hono<{ Bindings: Env }>) {
           ? "Submit one exact claim version, source provenance and a deliberate typed friction work product. This route cannot certify or refute a claim."
           : "The evidence operation is unavailable. No successful publication is claimed.",
         fixHint: invalid
-          ? "Read /schemas/formalization-friction.v1.json. Counterexample-scent and statement-too-strong reports require a concrete witness or search region."
+          ? "Read /schemas/formalization-friction.v1.json. Send each field once and use an exact integer version. Counterexample-scent and statement-too-strong reports require a concrete witness or search region."
           : "Retry the unchanged request with the same Idempotency-Key.",
         ...(invalid
           ? {

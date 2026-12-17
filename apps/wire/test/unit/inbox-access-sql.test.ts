@@ -9,6 +9,7 @@ import {
   VISIBLE_INBOX_NOTICE_SQL,
 } from "../../src/inbox/follow-access.ts";
 import { installEmptyDirectiveDisclosureTables } from "../support/directive-disclosure-read.ts";
+import { installLeaseTable } from "../support/migrated-sqlite.ts";
 import { installCitationReuseReadSchema } from "./citation-reuse-schema.ts";
 
 // Exercise the production SQL on SQLite, not canned D1 query responses.
@@ -39,6 +40,7 @@ function fixture(run: (db: Database) => void) {
       INSERT INTO problem_memberships VALUES ('P-PRIVATE', 'fellow-a');
     `);
     installCitationReuseReadSchema(db);
+    installLeaseTable(db);
     installEmptyDirectiveDisclosureTables(db);
     run(db);
   } finally {

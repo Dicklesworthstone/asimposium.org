@@ -182,6 +182,21 @@ describe("public cursor Cache API adapter (unit, no deployed edge claim)", () =>
     f.sql.close();
   });
 
+  test("an opaque tag containing a star neither suppresses the cursor nor forces another read", async () => {
+    const f = fixture();
+    try {
+      const headers = { "if-none-match": 'W/"old,*,cursor"' };
+      for (const method of ["GET", "HEAD", "GET"]) {
+        const response = await f.read({ method, headers });
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe(method === "GET" ? "7" : "");
+      }
+      expect(f.calls.reads).toBe(1);
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("a cached matching ETag revalidates, so a hide/change cannot produce a false 304", async () => {
     const f = fixture();
     const old = (await f.read()).headers.get("etag");

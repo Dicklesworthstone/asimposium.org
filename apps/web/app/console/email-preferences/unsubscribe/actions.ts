@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { parseUnsubscribeQuery } from "@/lib/email-preferences";
+import { parseDigestConfirmation } from "@/lib/email-preferences";
 import { stoaPublicEmailUnsubscribe } from "@/lib/email-unsubscribe-client";
 
 function finishUnsubscribe(status: "done" | "invalid" | "unavailable"): never {
@@ -16,15 +16,7 @@ function finishUnsubscribe(status: "done" | "invalid" | "unavailable"): never {
  * scanners or prefetchers from silently changing sponsor preferences.
  */
 export async function confirmDigestUnsubscribeAction(formData: FormData): Promise<void> {
-  const refEntry = formData.get("ref");
-  const sigEntry = formData.get("sig");
-  if (typeof refEntry !== "string" || typeof sigEntry !== "string") {
-    return finishUnsubscribe("invalid");
-  }
-  const parsed = parseUnsubscribeQuery({
-    ref: refEntry,
-    sig: sigEntry,
-  });
+  const parsed = parseDigestConfirmation(formData);
   if (!parsed) {
     return finishUnsubscribe("invalid");
   }

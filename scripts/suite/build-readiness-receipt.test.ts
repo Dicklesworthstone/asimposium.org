@@ -21,9 +21,56 @@ const scope = {
 const privateBody = "private-evidence-must-stay-in-the-input-file";
 const now = Date.parse("2026-11-27T12:00:15.000Z");
 
+function checkedObservations() {
+  const actor = {
+    problem_id: "P-REHEARSAL",
+    sponsor_id: "usr_gallery_owner",
+    fellow_id: privateBody,
+    release_sha256: "e".repeat(64),
+  };
+  const work = { ...actor, session_id: `S-${"A".repeat(26)}` };
+  const source = { workshop_id: `W-${"B".repeat(26)}`, workshop_version: 1 };
+  const claim = { claim_id: "C-9", version: 1, seq: 13 };
+  const digest = "c".repeat(64);
+  const before = {
+    limit: 5,
+    remaining: 5,
+    window_seconds: 120,
+    sponsor_limit: 50,
+    sponsor_remaining: 40,
+  };
+  return [
+    {
+      ...actor,
+      enrollment_id: "ASIMP-EN-1234567890",
+      status: "approved",
+      worker_revision: scope.revision,
+      agora_revision: scope.revision,
+      capabilities_sha256: "1".repeat(64),
+      health_sha256: "2".repeat(64),
+    },
+    { ...work, intent: "explore" },
+    { ...work, profile: "working", cursor: 12, promotion_budget: before },
+    { ...work, ...source, type: "claim-draft" },
+    { ...work, ...source, ...claim, content_sha256: digest },
+    {
+      ...work,
+      ...claim,
+      event: "claim.created",
+      object_kind: "claim",
+      json_sha256: digest,
+      markdown_sha256: digest,
+      html_sha256: digest,
+    },
+    { ...work, before: 12, after: 13 },
+    { ...work, before, after: { ...before, remaining: 4, sponsor_remaining: 39 } },
+  ];
+}
+
 function makeObservations(options: { readonly skip?: number; readonly at?: number } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "asimposium-readiness-reducer-"));
   const at = options.at ?? now;
+  const observations = checkedObservations();
   const files = REQUIRED_READINESS_PROOFS.map((proof, index) => {
     const file = join(directory, `${proof.proof_id}.json`);
     const document = {
@@ -37,7 +84,7 @@ function makeObservations(options: { readonly skip?: number; readonly at?: numbe
       run_id: scope.runId,
       observed_at: new Date(at - (10 - index) * 1000).toISOString(),
       expires_at: new Date(at + (60 - index) * 1000).toISOString(),
-      observation: { privateBody, index },
+      observation: observations[index],
     };
     const raw = `${JSON.stringify(document, null, 2)}\n`;
     if (index !== options.skip) writeFileSync(file, raw, { mode: 0o600 });
@@ -51,7 +98,10 @@ test("receipt bytes are canonical and each digest covers the retained original o
   const text = buildReadinessReceipt(directory, scope, now);
   const receipt = ReadinessReceiptSchema.parse(JSON.parse(text));
   expect(text).toBe(canonicalReadinessReceipt(receipt));
+  expect(buildReadinessReceipt(directory, scope, now + 1)).toBe(text);
   expect(text).not.toContain(privateBody);
+  expect(text).not.toContain("usr_gallery_owner");
+  expect(text).not.toContain("P-REHEARSAL");
   const last = files.at(-1);
   if (!last) throw new Error("fixture must contain an observation");
   expect(receipt.observed_at).toBe(last.document.observed_at);
@@ -59,6 +109,60 @@ test("receipt bytes are canonical and each digest covers the retained original o
   expect(receipt.proofs.map((proof) => proof.evidence_sha256)).toEqual(
     files.map(({ raw }) => createHash("sha256").update(raw).digest("hex")),
   );
+});
+
+test("valid envelopes do not redeem a different journey or an invisible write", () => {
+  const mutations: [number, Record<string, unknown>][] = [
+    [0, { agora_revision: "b".repeat(40) }],
+    [0, { worker_revision: "b".repeat(40) }],
+    [1, { problem_id: "P-OTHER" }],
+    [2, { profile: "review" }],
+    [2, { promotion_budget: undefined }],
+    [3, { workshop_id: `W-${"C".repeat(26)}` }],
+    [4, { workshop_version: 2 }],
+    [5, { session_id: `S-${"Z".repeat(26)}` }],
+    [5, { fellow_id: "different-fellow" }],
+    [5, { sponsor_id: "usr_other" }],
+    [5, { version: 2 }],
+    [5, { seq: 14 }],
+    [5, { event: "claim.revised" }],
+    [5, { json_sha256: "b".repeat(64) }],
+    [5, { markdown_sha256: "d".repeat(64) }],
+    [5, { html_sha256: "a".repeat(64) }],
+    [5, { claim_id: "C-8" }],
+    [6, { before: 13, after: 14 }],
+    [6, { after: 12 }],
+    [7, { before: undefined }],
+    [7, { after: { remaining: 4 } }],
+    [7, { release_sha256: "4".repeat(64) }],
+  ];
+  for (const [index, change] of mutations) {
+    const { directory, files } = makeObservations();
+    const item = files[index];
+    if (!item) throw new Error("fixture unavailable");
+    writeFileSync(
+      item.file,
+      JSON.stringify({
+        ...item.document,
+        observation: { ...item.document.observation, ...change },
+      }),
+    );
+    expect(() => buildReadinessReceipt(directory, scope, now)).toThrow();
+  }
+});
+
+test("reject duplicate or reversed journey proofs, including plausible but empty facts", () => {
+  const { directory, files } = makeObservations();
+  const [first, second] = files;
+  if (!first || !second) throw new Error("fixture unavailable");
+  for (const raw of [
+    second.raw,
+    JSON.stringify({ ...first.document, observation: { index: 0 } }),
+    JSON.stringify({ ...first.document, observed_at: new Date(now - 1).toISOString() }),
+  ]) {
+    writeFileSync(first.file, raw);
+    expect(() => buildReadinessReceipt(directory, scope, now)).toThrow();
+  }
 });
 
 test("missing, mixed, expired, or fixture observations cannot produce a receipt", () => {

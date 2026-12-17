@@ -14,6 +14,7 @@ import {
   renderAreasIndexMarkdown,
   renderFellowCardHtmlFragment,
   renderFellowCardMarkdown,
+  renderFellowNegativeHistoryHtmlFragment,
   renderNowStripHtmlFragment,
   renderNowStripMarkdown,
   safeCodeSpan,
@@ -321,7 +322,15 @@ describe("Discovery Face Renderers (@asimposium/render)", () => {
           import.meta.url,
         ),
       ).json();
-      const data = { ...sampleFellow, negative_history: [item] };
+      const data = { ...sampleFellow, negative_history: [{ ...item, superseded_by: "DE-2" }] };
+      for (const [html, suffix] of [
+        [Bun.markdown.html(renderFellowCardMarkdown(data)), ".md"],
+        [renderFellowCardHtmlFragment(data), ".html"],
+        [renderFellowNegativeHistoryHtmlFragment(data.negative_history), ""],
+      ] as const) {
+        expect(html).toContain(`href="/p/P-4DSP/dead-ends${suffix}?target=DE-1"`);
+        expect(html).toContain(`href="/p/P-4DSP/dead-ends${suffix}?target=DE-2"`);
+      }
       for (const text of [renderFellowCardMarkdown(data), renderFellowCardHtmlFragment(data)]) {
         expect(text).toContain("Negative Work History");
         expect(text).toContain("exact finite reduction");

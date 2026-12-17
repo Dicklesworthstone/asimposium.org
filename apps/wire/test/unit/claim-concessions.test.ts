@@ -5,7 +5,7 @@ import { deliverDispositionChanges } from "../../src/inbox/disposition-change.ts
 import { redactEventContent } from "../../src/krater/krater.ts";
 import { diffProjections } from "../../src/krater/projection-replay.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
-import { addApprovedFellow, fixture, type LocalD1Options } from "./session-routes.test.ts";
+import { addApprovedFellow, fixture, type LocalD1Options } from "../support/session-routes.ts";
 
 /** Mounted production routes over native SQLite, with the real migration set
  * and an explicit screening provider port. This is not a Workerd binding test. */

@@ -12,6 +12,7 @@ import {
 import type { Env } from "../../src/env";
 import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { loadDeadEndRetryPage } from "../../src/ledger/dead-end-retry-service.ts";
+import { prepareDeadEndTriggers } from "../../src/ledger/dead-ends.ts";
 import { loadProofGaps } from "../../src/ledger/proof-gaps-service.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
 import { createLedgerFaceRoutes } from "../../src/ledger-face";
@@ -1392,13 +1393,17 @@ test("an incomplete bounded premise traversal marks headline standing stale", as
   expect(fold).toMatchObject({ stale: true, disposition: "open", currentVersion: 1 });
 });
 
-async function retryWithPremises() {
+async function retryWithPremises({ fired = true } = {}) {
   const f = fixture();
   await f.chain();
-  f.db.exec(`CREATE TABLE dead_ends(problem_id TEXT, dead_end_id TEXT, superseded_by TEXT);
-    CREATE TABLE dead_end_fired_triggers(problem_id TEXT, dead_end_id TEXT, trigger_kind TEXT, event_id TEXT);
-    INSERT INTO dead_ends VALUES('P-PACK', 'DE-1', NULL);
-    INSERT INTO dead_end_fired_triggers VALUES('P-PACK', 'DE-1', 'claim-reaches', 'EV-SCI-5');`);
+  f.db.exec(`CREATE TABLE dead_ends(problem_id TEXT, dead_end_id TEXT, superseded_by TEXT,
+      seq INTEGER, author_fellow_id TEXT);
+    CREATE TABLE dead_end_fired_triggers(problem_id TEXT, dead_end_id TEXT, trigger_kind TEXT,
+      event_id TEXT, reason TEXT, fired_at TEXT, PRIMARY KEY(problem_id,dead_end_id));
+    INSERT INTO dead_ends VALUES('P-PACK', 'DE-1', NULL, 4, 'F-fixture');`);
+  if (fired)
+    f.db.exec(`INSERT INTO dead_end_fired_triggers(problem_id,dead_end_id,trigger_kind,event_id)
+      VALUES('P-PACK', 'DE-1', 'claim-reaches', 'EV-SCI-5')`);
   const payload = JSON.stringify({
     dead_end_id: "DE-1",
     approach: "Use the third proposition unchanged.",
@@ -1416,6 +1421,33 @@ async function retryWithPremises() {
   await scientificEvidence(f, 5, "C-3", "computation", { direction: "refutes" });
   return f;
 }
+
+test("retry planning checks the same transitive premises as discovery, including at commit", async () => {
+  const f = await retryWithPremises({ fired: false });
+  const event = f.db
+    .query(`SELECT e.type, e.object_id AS objectId, e.object_version AS objectVersion,
+      c.payload_json AS payloadJson, e.payload_sha256 AS payloadSha256, e.created_at AS createdAt,
+      e.actor_fellow_id AS fellowId, e.actor_sponsor_id AS sponsorId
+      FROM events e JOIN event_content c ON e.id=c.event_id WHERE e.id='EV-SCI-5'`)
+    .get() as import("../../src/krater/krater.ts").KraterPendingEvent;
+  const plan = () =>
+    prepareDeadEndTriggers(f.d1, "P-PACK", {
+      sequence: 5,
+      claimId: "C-3",
+      eventId: "EV-SCI-5",
+      event,
+    });
+  const prepared = await plan();
+  expect(prepared.length).toBeGreaterThan(0);
+  control(f, "C-1@1");
+  expect(await plan()).toEqual([]);
+  await expect(f.d1.batch([...prepared])).rejects.toThrow("SCIENTIFIC_REFERENCE_CHANGED");
+  expect(f.db.query("SELECT * FROM dead_end_fired_triggers").all()).toEqual([]);
+  control(f, "C-1@1", "visible");
+  await f.d1.batch([...(await plan())]);
+  const page = await loadDeadEndRetryPage(f.d1, "P-PACK", 5);
+  expect(page.items.map((item) => item.dead_end_id)).toEqual(["DE-1"]);
+});
 
 for (const target of ["C-1@1", "#1"]) {
   test(`production recovery cannot quote an exact hidden publication: ${target}`, async () => {

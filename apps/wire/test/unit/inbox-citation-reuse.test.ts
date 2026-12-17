@@ -8,6 +8,7 @@ import {
 } from "../../src/inbox/follow-access.ts";
 import { ledgerNoticeActions } from "../../src/inbox/ledger-notice-actions.ts";
 import { installEmptyDirectiveDisclosureTables } from "../support/directive-disclosure-read.ts";
+import { installLeaseTable } from "../support/migrated-sqlite.ts";
 
 // Shipped trigger and visibility SQL on SQLite. The mounted HTTP/D1 journey
 // lives in citations-real-bindings.mjs; these tests do not replace that gate.
@@ -39,6 +40,7 @@ function fixture(run: (db: Database) => void) {
       db.exec(readFileSync(new URL(`../../../../db/migrations/${name}`, import.meta.url), "utf8"));
     }
     installEmptyDirectiveDisclosureTables(db);
+    installLeaseTable(db);
     run(db);
   } finally {
     db.close();

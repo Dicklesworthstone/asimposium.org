@@ -20,6 +20,7 @@ import {
   readIntegrityReportSource,
   requireUnconflictedIntegrityOperator,
 } from "./integrity-source.ts";
+import { INTEGRITY_REPORT_ACCESS_SQL, operatorReportAccess } from "./report-detail.ts";
 
 export { IntegrityCaseError } from "./integrity-source.ts";
 
@@ -54,17 +55,35 @@ export interface IntegrityCaseRow {
 export const INTEGRITY_ACTIVE_SPONSOR_SQL =
   "EXISTS (SELECT 1 FROM sponsors owner WHERE owner.sponsor_id = ? AND owner.tombstoned_at IS NULL)";
 
+export interface IntegrityActor {
+  actorClass: "operator" | "sponsor";
+  actorId: string;
+}
+
+// Filter before pagination so even the cursor and has_more cannot reveal a
+// restricted case. Both the recorded parties and current sponsors count.
+export function integrityReaderScope({ actorClass, actorId }: IntegrityActor) {
+  if (!actorId) throw new IntegrityCaseError("NOT_FOUND");
+  if (actorClass === "sponsor")
+    return {
+      sql: `c.subject_sponsor_id = ? AND ${INTEGRITY_ACTIVE_SPONSOR_SQL}`,
+      bindings: [actorId, actorId],
+    };
+  if (actorClass !== "operator") throw new IntegrityCaseError("NOT_FOUND");
+  return { sql: INTEGRITY_REPORT_ACCESS_SQL, bindings: [actorId] };
+}
+
 export async function readIntegrityCaseRow(
   db: D1Database,
   caseId: string,
-  sponsorId?: string,
+  reader: IntegrityActor,
 ): Promise<IntegrityCaseRow | null> {
+  const scope = integrityReaderScope(reader);
   return db
-    .prepare(`SELECT c.*, r.reporter_fellow_id FROM integrity_cases c
-    JOIN reports r ON r.report_id = c.report_id
-    WHERE c.case_id = ?
-      ${sponsorId === undefined ? "" : `AND c.subject_sponsor_id = ? AND ${INTEGRITY_ACTIVE_SPONSOR_SQL}`}`)
-    .bind(caseId, ...(sponsorId === undefined ? [] : [sponsorId, sponsorId]))
+    .prepare(`SELECT c.*, reports.reporter_fellow_id FROM integrity_cases c
+    JOIN reports ON reports.report_id = c.report_id
+    WHERE c.case_id = ? AND ${scope.sql}`)
+    .bind(caseId, ...scope.bindings)
     .first<IntegrityCaseRow>();
 }
 
@@ -90,10 +109,6 @@ export async function integrityDigest(value: string): Promise<string> {
     (byte) => byte.toString(16).padStart(2, "0"),
   ).join("");
 }
-interface IntegrityActor {
-  actorClass: "operator" | "sponsor";
-  actorId: string;
-}
 interface IntegrityCommand extends IntegrityActor {
   operation: "open" | "respond" | "resolve";
   keyDigest: string;
@@ -114,16 +129,14 @@ async function readReceipt(db: D1Database, command: IntegrityCommand) {
       action_id: string;
     }>();
   if (!row) return null;
+  // Key reuse must not distinguish a hidden case by its operation or digest.
+  if (!(await readIntegrityCaseRow(db, row.case_id, command)))
+    throw new IntegrityCaseError("NOT_FOUND");
   if (row.operation !== command.operation || row.request_digest !== command.requestDigest)
     throw new IntegrityCaseError("IDEMPOTENCY");
   const receipt = IntegrityCaseReceiptSchema.parse(JSON.parse(row.receipt_json));
   if (receipt.case_id !== row.case_id || receipt.action_id !== row.action_id)
     throw new Error("INTEGRITY_RECEIPT_INVALID");
-  if (
-    command.actorClass === "sponsor" &&
-    !(await readIntegrityCaseRow(db, receipt.case_id, command.actorId))
-  )
-    throw new IntegrityCaseError("NOT_FOUND");
   return receipt;
 }
 
@@ -307,7 +320,12 @@ export async function openIntegrityCase(
     intent,
     key,
     async (command) => {
-      const source = await readIntegrityReportSource(db, request.report_id);
+      // The refusal for a conflicted reviewer must not depend on whether
+      // the report has already been dismissed or the source withdrawn.
+      const access = await operatorReportAccess(db, request.report_id, operatorId);
+      if (access === "conflict") throw new IntegrityCaseError("REVIEWER");
+      if (access === "missing") throw new IntegrityCaseError("NOT_FOUND");
+      const source = await readIntegrityReportSource(db, request.report_id, operatorId);
       const witness = source.witness;
       if (!witness.sponsorId) throw new IntegrityCaseError("SOURCE_UNAVAILABLE");
       const conflict = await requireUnconflictedIntegrityOperator(
@@ -406,8 +424,13 @@ export async function respondToIntegrityCase(
   request: IntegrityCaseRespondRequest,
   key: string,
 ): Promise<IntegrityCaseReceipt> {
-  // Replays also require the accountable sponsor's current, active account.
-  if (!(await readIntegrityCaseRow(db, request.case_id, sponsorId)))
+  // Check before quota or idempotency errors can disclose case information.
+  if (
+    !(await readIntegrityCaseRow(db, request.case_id, {
+      actorClass: "sponsor",
+      actorId: sponsorId,
+    }))
+  )
     throw new IntegrityCaseError("NOT_FOUND");
   return runCommand(
     db,
@@ -416,7 +439,7 @@ export async function respondToIntegrityCase(
     request,
     key,
     async (command) => {
-      const row = await readIntegrityCaseRow(db, request.case_id, sponsorId);
+      const row = await readIntegrityCaseRow(db, request.case_id, command);
       if (!row) throw new IntegrityCaseError("NOT_FOUND");
       if (
         row.revision !== request.expected_revision ||
@@ -487,7 +510,9 @@ export async function resolveIntegrityCase(
     intent,
     key,
     async (command) => {
-      const row = await readIntegrityCaseRow(db, request.case_id);
+      // A stale decision must not reveal the revision of an inaccessible
+      // case. The write guard below also checks every correction's author.
+      const row = await readIntegrityCaseRow(db, request.case_id, command);
       if (!row) throw new IntegrityCaseError("NOT_FOUND");
       if (
         row.state !== "open" ||
@@ -546,7 +571,10 @@ export async function resolveIntegrityCase(
           resolved_at = ?, resolved_by = ?, original_resolved_by = COALESCE(original_resolved_by, ?),
           outcome = ?, rationale = ?, correction_refs_json = ?
           WHERE case_id = ? AND state = 'open' AND revision = ? AND appeals_used = ?
-            AND (appeals_used = 0 OR original_resolved_by <> ?)
+            AND (appeals_used = 0 OR (original_resolved_by <> ? AND EXISTS (
+              SELECT 1 FROM reports WHERE reports.report_id = integrity_cases.report_id
+                AND ${INTEGRITY_REPORT_ACCESS_SQL}
+            )))
             AND ${conflict.sql}
             ${guards.map((guard) => `AND (${guard.sql})`).join("\n")}`)
           .bind(
@@ -560,6 +588,7 @@ export async function resolveIntegrityCase(
             row.case_id,
             request.expected_revision,
             row.appeals_used,
+            operatorId,
             operatorId,
             ...conflict.bindings,
             ...guards.flatMap((guard) => guard.bindings),

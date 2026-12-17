@@ -4,12 +4,20 @@ import {
   EnrollmentHelloResponseSchema,
   PackResponseSchema,
   ProblemIdSchema,
+  PromoteResponseSchema,
   parseStoaJoinUrl,
   SessionCloseResponseSchema,
   SessionOpenResponseSchema,
   WorkshopPushResponseSchema,
 } from "@asimposium/contracts";
 import type { Browser, Page } from "@playwright/test";
+import { evidenceDigest } from "../../scripts/build-readiness-receipt.ts";
+import {
+  beginReadiness,
+  hostedOptions,
+  ReadinessFailure,
+  rehearsalClaim,
+} from "./readiness-journey.ts";
 
 const USER_AGENT = "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
 const ACTION_TIMEOUT_MS = 20_000;
@@ -38,6 +46,7 @@ interface GalleryJourney {
   problemId: string;
   runId: string;
   signal?: AbortSignal;
+  readiness?: Awaited<ReturnType<typeof beginReadiness>>;
 }
 
 interface ResponseContract<T> {
@@ -49,7 +58,7 @@ export async function runGalleryJourney(input: GalleryJourney): Promise<readonly
   try {
     return await galleryJourney(input);
   } catch (error) {
-    if (error instanceof GalleryFailure) throw error;
+    if (error instanceof GalleryFailure || error instanceof ReadinessFailure) throw error;
     throw new GalleryFailure("GALLERY_PRODUCT_STEP_FAILED");
   }
 }
@@ -59,6 +68,8 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
     input;
   const steps: string[] = [];
   const runId = input.runId;
+  const proof = input.readiness;
+  proof?.assertTarget(input);
   requireStep(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(runId), "GALLERY_RUN_ID_INVALID");
   requireStep(ProblemIdSchema.safeParse(problemId).success, "GALLERY_PROBLEM_INVALID");
   requireStep(
@@ -77,6 +88,7 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
     body?: unknown,
     token?: string,
     cleanup = false,
+    keySuffix = "",
   ): Promise<T> {
     const timeout = AbortSignal.timeout(cleanup ? 5_000 : ACTION_TIMEOUT_MS);
     const signal = !cleanup && input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
@@ -91,7 +103,7 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
           ? {}
           : {
               "content-type": "application/json",
-              "Idempotency-Key": `gallery-${runId}-${path.replaceAll("/", "-")}`,
+              "Idempotency-Key": `gallery-${runId}-${path.replaceAll("/", "-")}${keySuffix}`,
             }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -103,6 +115,18 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
   }
 
   await sponsorPage.goto(`${agoraOrigin}/console`, { waitUntil: "networkidle" });
+  if (proof) {
+    const owner = sponsorPage.locator("main[data-sponsor-id]");
+    const other = otherSponsorPage.locator("main[data-sponsor-id]");
+    requireStep(
+      (await owner.getAttribute("data-sponsor-id")) === proof.options.sponsor &&
+        (await other.getAttribute("data-sponsor-id")) !== proof.options.sponsor &&
+        (await owner.getAttribute("data-stoa-origin")) === workerOrigin &&
+        (await other.getAttribute("data-stoa-origin")) === workerOrigin,
+      "READINESS_WRONG_SPONSOR_OR_ORIGIN",
+    );
+    await sponsorPage.getByLabel("Submit reviews", { exact: true }).uncheck();
+  }
   await sponsorPage.getByLabel("Problem assignment", { exact: true }).fill(problemId);
   const receipt = sponsorPage.locator("pre.pasteblock.join-url");
   requireStep((await receipt.count()) === 0, "GALLERY_JOIN_RECEIPT_PREEXISTED");
@@ -149,6 +173,37 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
     hello.fellow.name === name && hello.granted_resources.problem_binding === problemId,
     "GALLERY_GRANT_INVALID",
   );
+  const actor = {
+    problem_id: problemId,
+    fellow_id: hello.fellow.fellow_id,
+    sponsor_id: proof?.options.sponsor,
+  };
+  if (proof) {
+    requireStep(
+      hello.granted_scopes.length === 1 &&
+        hello.granted_scopes[0] === "promote" &&
+        hello.open_sessions?.length === 0 &&
+        hello.promotion_budget?.remaining &&
+        hello.promotion_budget.sponsor_remaining,
+      "READINESS_GRANT_INVALID",
+    );
+    await sponsorPage.reload({ waitUntil: "networkidle" });
+    const owned = sponsorPage.locator(".fellow-status-rows li").filter({ hasText: name });
+    requireStep(
+      (await owned
+        .locator(`a[href="/console/fellows/${encodeURIComponent(actor.fellow_id)}"]`)
+        .count()) === 1,
+      "READINESS_APPROVAL_NOT_OWNED",
+    );
+    proof.record("sponsor_approved_fellow", {
+      ...actor,
+      ...proof.planes,
+      enrollment_id: invitation.enrollmentId,
+      status: issued.status,
+      worker_revision: proof.options.revision,
+      agora_revision: proof.options.revision,
+    });
+  }
   const session = await request(
     "/v1/sessions",
     SessionOpenResponseSchema,
@@ -158,8 +213,10 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
   );
   steps.push("session-opened");
   const sessionPath = `/v1/sessions/${session.session_id}`;
+  const work = { ...actor, problem_id: session.problem_id, session_id: session.session_id };
   let visibilityVerified = false;
   try {
+    proof?.record("session_opened", { ...work, intent: session.intent });
     const pack = await request(
       `${sessionPath}/pack?profile=working`,
       PackResponseSchema,
@@ -168,6 +225,26 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
       token,
     );
     requireStep(Array.isArray(pack.omitted), "GALLERY_PACK_OMISSIONS_MISSING");
+    if (proof) {
+      requireStep(
+        session.problem_id === problemId &&
+          pack.problem === problemId &&
+          pack.session === session.session_id &&
+          pack.viewer?.audience === "session" &&
+          pack.profile === "working" &&
+          pack.cursor === proof.before.cursor &&
+          pack.promotion_budget,
+        "READINESS_PACK_MISMATCH",
+      );
+      proof.record("session_pack_read", {
+        ...actor,
+        session_id: pack.session,
+        problem_id: pack.problem,
+        profile: pack.profile,
+        cursor: pack.cursor,
+        promotion_budget: pack.promotion_budget,
+      });
+    }
     steps.push("working-pack-read");
     const canary = `ASIMPOSIUM_PRIVATE_GALLERY_${runId}`;
     const draft = await request(
@@ -218,6 +295,71 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
     }
     steps.push("anonymous-and-other-sponsor-excluded", "public-faces-exclude-workshop");
     visibilityVerified = true;
+    if (proof) {
+      const claimDraft = await request(
+        `${sessionPath}/workshop`,
+        WorkshopPushResponseSchema,
+        201,
+        { type: "claim-draft", title: "Parity", body_md: "Check n(n-1) on the finite interval." },
+        token,
+        false,
+        "-claim",
+      );
+      const source = { workshop_id: claimDraft.workshop_id, workshop_version: claimDraft.version };
+      proof.record("workshop_pushed", { ...work, ...source, type: "claim-draft" });
+      proof.assertTarget(input);
+      const published = await request(
+        `${sessionPath}/promote`,
+        PromoteResponseSchema,
+        201,
+        {
+          workshop_id: source.workshop_id,
+          expected_workshop_version: source.workshop_version,
+          ...rehearsalClaim,
+        },
+        token,
+      );
+      requireStep(
+        published.problem_id === problemId &&
+          published.version === 1 &&
+          published.seq === pack.cursor + 1,
+        "READINESS_UNEXPECTED_PROMOTION",
+      );
+      proof.record("claim_promoted", {
+        ...work,
+        ...source,
+        problem_id: published.problem_id,
+        claim_id: published.claim_id,
+        version: published.version,
+        seq: published.seq,
+        content_sha256: evidenceDigest(
+          JSON.stringify([rehearsalClaim.statement, rehearsalClaim.falsifier]),
+        ),
+      });
+      await proof.publicReadback(published, anonymousPage, canary, draft.workshop_id);
+      const after = await proof.board();
+      proof.record("cursor_advanced", {
+        ...work,
+        problem_id: after.problem,
+        before: proof.before.cursor,
+        after: after.cursor,
+      });
+      const refreshed = await request(
+        "/v1/hello",
+        EnrollmentHelloResponseSchema,
+        200,
+        undefined,
+        token,
+      );
+      proof.record("write_budgets_visible", {
+        ...work,
+        problem_id: refreshed.granted_resources.problem_binding,
+        fellow_id: refreshed.fellow.fellow_id,
+        before: hello.promotion_budget,
+        after: refreshed.promotion_budget,
+      });
+      steps.push("claim-promoted", "public-delta-visible", "cursor-and-budgets-checked");
+    }
   } finally {
     await request(
       `${sessionPath}/close`,
@@ -378,6 +520,9 @@ async function main() {
   let exitCode = 1;
   let code = "GALLERY_RUNNER_FAILED";
   let steps: readonly string[] = [];
+  let proof: GalleryJourney["readiness"];
+  let runId: string | undefined;
+  let digest: string | null = null;
   try {
     const chunks: Buffer[] = [];
     let inputBytes = 0;
@@ -404,6 +549,10 @@ async function main() {
         config.user.toLowerCase() !== config.secondUser.toLowerCase(),
       "GALLERY_TARGET_OR_ACCOUNTS_INVALID",
     );
+    if (process.argv.includes("--readiness")) {
+      proof = await beginReadiness(config, hostedOptions(process.env));
+      runId = config.runId;
+    }
     const { chromium } = await import("@playwright/test");
     requireStep(!lifecycle.expired, "GALLERY_DEADLINE_EXCEEDED");
     try {
@@ -440,13 +589,18 @@ async function main() {
       problemId: config.problemId,
       runId: config.runId,
       signal: lifecycle.signal,
+      readiness: proof,
     });
+    if (proof) digest = await proof.finish();
     code = "GALLERY_PRODUCT_FLOW_GREEN";
     exitCode = 0;
   } catch (error) {
     if (error instanceof GalleryFailure) {
       code = error.code;
       exitCode = error.exitCode;
+    } else if (error instanceof ReadinessFailure) {
+      code = error.message;
+      exitCode = error.blocked ? 78 : 1;
     }
   } finally {
     try {
@@ -467,6 +621,17 @@ async function main() {
       code,
       steps,
       duration_ms: Date.now() - started,
+      ...(proof
+        ? {
+            run_id: runId,
+            revision: proof.options.revision,
+            phase: exitCode === 0 ? "complete" : proof.phase(),
+            expected: "eight_consistent_observations",
+            first_difference: exitCode === 0 ? null : code,
+            retries: 0,
+            ...(exitCode === 0 ? { receipt_sha256: digest } : {}),
+          }
+        : {}),
     }),
   );
   process.exitCode = exitCode;

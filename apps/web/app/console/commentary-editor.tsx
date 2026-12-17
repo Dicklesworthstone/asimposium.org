@@ -13,20 +13,27 @@ import { applyCommentaryAction, type CommentaryActionState } from "./commentary-
 const INITIAL_STATE: CommentaryActionState = { status: "idle" };
 type ReferenceDraft = { key: string; kind: CommentaryRelatesToKind; id: string; label: string };
 
-/** The same component stays mounted after a correction/removal, so an Agora
- * refresh cannot erase a durable receipt or invite an accidental second post. */
-export function CommentaryEditor({
-  sponsorId,
-  problemId,
-  initialAttemptId,
-  publicCursor,
-  item,
-}: {
+interface CommentaryEditorProps {
   readonly sponsorId: string;
   readonly problemId: string;
   readonly initialAttemptId: string;
   readonly publicCursor: number;
   readonly item?: CommentaryItem;
+}
+
+export function CommentaryEditor({ sponsorId, ...props }: CommentaryEditorProps) {
+  const submitAction = applyCommentaryAction.bind(null, sponsorId, {
+    problemId: props.problemId,
+    ...(props.item === undefined ? {} : { commentaryId: props.item.commentary_id }),
+  });
+  return <CommentaryForm {...props} submitAction={submitAction} />;
+}
+
+/** Keep the bound action stable on server retries and the receipt mounted across corrections. */
+function CommentaryForm({
+  submitAction, problemId, initialAttemptId, publicCursor, item,
+}: Omit<CommentaryEditorProps, "sponsorId"> & {
+  readonly submitAction: (state: CommentaryActionState, data: FormData) => Promise<CommentaryActionState>;
 }) {
   const inputId = useId();
   const [attemptId, setAttemptId] = useState(initialAttemptId);
@@ -39,13 +46,7 @@ export function CommentaryEditor({
       label: ref.label ?? "",
     })),
   );
-  const [state, formAction, pending] = useActionState(
-    applyCommentaryAction.bind(null, sponsorId, {
-      problemId,
-      ...(item === undefined ? {} : { commentaryId: item.commentary_id }),
-    }),
-    INITIAL_STATE,
-  );
+  const [state, formAction, pending] = useActionState(submitAction, INITIAL_STATE);
   const uncertain = state.status === "refused" && state.uncertain && state.attemptId === attemptId;
   const postComplete =
     state.status === "committed" && state.action === "post" && state.attemptId === attemptId;

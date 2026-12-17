@@ -6,7 +6,7 @@ import {
   WorkshopPushResponseSchema,
 } from "@asimposium/contracts";
 import { redactEventContent } from "../../src/krater/krater.ts";
-import { addApprovedFellow, fixture } from "./session-routes.test.ts";
+import { addApprovedFellow, fixture } from "../support/session-routes.ts";
 
 /** Mounted production commands over migrated SQLite and a synthetic screen.
  * This is source-admission regression coverage, not native D1 acceptance. */

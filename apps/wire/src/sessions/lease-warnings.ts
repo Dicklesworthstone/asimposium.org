@@ -17,6 +17,26 @@ interface ExpiringLease {
   leased_until: string;
 }
 
+const WARNING_ID_SQL = "'N-lease-expiry-' || l.lease_id || '-' || l.leased_until";
+const DEADLINE_MS_SQL = "CAST(unixepoch(l.leased_until, 'subsec') * 1000 AS INTEGER)";
+
+/** A heartbeat can renew the same lease ID before its previous warning expires.
+ * Keep the old notice for sequence allocation, but only offer the current term.
+ * General notices without a lease target retain ordinary inbox expiry. */
+export const CURRENT_LEASE_WARNING_SQL = `(
+  fellow_inbox_notices.notice_type <> 'lease_expiry_warning'
+  OR fellow_inbox_notices.target_id IS NULL
+  OR EXISTS (
+    SELECT 1 FROM leases l
+    WHERE l.lease_id = fellow_inbox_notices.target_id
+      AND l.fellow_id = fellow_inbox_notices.fellow_id
+      AND l.problem_id = fellow_inbox_notices.problem_id
+      AND l.status IN ('active', 'challenged')
+      AND fellow_inbox_notices.id = ${WARNING_ID_SQL}
+      AND fellow_inbox_notices.expires_at = ${DEADLINE_MS_SQL}
+  )
+)`;
+
 // One private notice per lease term. The id binds the lease and its deadline,
 // so overlapping sweeps and replays cannot duplicate it, and a renewed lease
 // is warned again. Every effect rechecks the lease is still held and still
@@ -26,7 +46,7 @@ export const LEASE_WARNING_NOTICE_SQL = `
     id, fellow_id, problem_id, notice_type, seq, title, detail,
     impact_kind, caused_by_event_id, target_id, acknowledged_at, expires_at, created_at
   )
-  SELECT 'N-lease-expiry-' || l.lease_id || '-' || l.leased_until, l.fellow_id, l.problem_id,
+  SELECT ${WARNING_ID_SQL}, l.fellow_id, l.problem_id,
     'lease_expiry_warning',
     (SELECT CASE WHEN COALESCE(MAX(n.seq), 0) < 9007199254740991
       THEN COALESCE(MAX(n.seq), 0) + 1 ELSE NULL END
@@ -34,7 +54,7 @@ export const LEASE_WARNING_NOTICE_SQL = `
     'Lease on ' || l.object_ref || ' expires soon',
     'Your lease ends at ' || l.leased_until || '. Release it if the work is done or abandoned; an expired lease is coordination state, not lost work.',
     NULL, NULL, l.lease_id, NULL,
-    CAST(unixepoch(l.leased_until, 'subsec') * 1000 AS INTEGER), ?
+    ${DEADLINE_MS_SQL}, ?
   FROM leases l
   JOIN enrollment_fellows f ON f.fellow_id = l.fellow_id AND f.status = 'active'
   JOIN problems p ON p.id = l.problem_id AND p.status <> 'private-draft'
@@ -74,7 +94,7 @@ export async function warnExpiringLeases(
       WHERE l.status IN ('active', 'challenged')
         AND l.leased_until > ? AND l.leased_until <= ?
         AND NOT EXISTS (SELECT 1 FROM fellow_inbox_notices n
-          WHERE n.id = 'N-lease-expiry-' || l.lease_id || '-' || l.leased_until)
+          WHERE n.id = ${WARNING_ID_SQL})
       ORDER BY l.leased_until, l.lease_id LIMIT ?`)
       .bind(from, until, limit + 1)
       .all<ExpiringLease>(),

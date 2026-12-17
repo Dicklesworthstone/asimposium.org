@@ -3176,11 +3176,9 @@ describe("lifecycle: process-group cleanup reaches descendants, not just the lea
     expect(await waitForExit(descendant)).toBe(true);
   }, 60_000);
 
-  test("PLANTED: a dead leader without recorded group ownership is refused, not walked as a pid tree", async () => {
-    const run = await runScript(["--self-test-unowned-refusal"]);
-    const emitted = record(run);
-    expect(run.exitCode).toBe(0);
-    expect(emitted.code).toBe("UNOWNED_REFUSAL_SELF_TEST_PASSED");
+  async function expectUnownedRefusal(run: Run) {
+    expect(run.exitCode, failureEvidence(run)).toBe(0);
+    expect(record(run).code).toBe("UNOWNED_REFUSAL_SELF_TEST_PASSED");
     expect(run.stderr).toContain("leader-absent-refused");
     expect(phaseValue(run.stderr, "leader-absent-refused", "marker")).toBe("exact");
     expect(phaseValue(run.stderr, "leader-absent-refused", "reason")).toBe("leader-absent");
@@ -3189,7 +3187,21 @@ describe("lifecycle: process-group cleanup reaches descendants, not just the lea
     expect(run.stderr).toContain("unowned-refused");
     expect(run.stderr).not.toContain("scope=pid-tree");
     const descendant = Number(phaseValue(run.stderr, "unowned-refused", "descendant"));
+    expect(Number.isSafeInteger(descendant) && descendant > 0).toBe(true);
+    expect(phaseValue(run.stderr, "unowned-refused", "action")).toBe("not-signalled");
     expect(await waitForExit(descendant)).toBe(true);
+  }
+
+  test("PLANTED: a dead leader without recorded group ownership is refused, not walked as a pid tree", async () => {
+    await expectUnownedRefusal(await runScript(["--self-test-unowned-refusal"]));
+  }, 60_000);
+
+  test("a slow observer still records the live leader before testing its absence", async () => {
+    const run = await runScript(["--self-test-unowned-refusal"], {
+      S1_FAULT_INJECT: "unowned-slow-observer",
+    });
+    await expectUnownedRefusal(run);
+    expect(phaseValue(run.stderr, "unowned-observer-delayed", "before")).toBe("identity");
   }, 60_000);
 });
 

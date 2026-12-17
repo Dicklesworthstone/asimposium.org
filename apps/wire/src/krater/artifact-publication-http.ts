@@ -10,8 +10,10 @@ import {
   renderEvidenceArtifactsMarkdown,
   renderPublicArtifactMarkdown,
 } from "@asimposium/render/artifact-publications";
+import { cancelUnconsumedRequestBody, readUnambiguousJsonBody } from "../auth/http.ts";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
 import type { ValidatedProblemInput } from "../http/envelope.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 import type { PublicationRequest } from "./artifact-publication-store.ts";
 
 export const PUBLICATION_BODY_BYTES = 4096;
@@ -157,14 +159,6 @@ export interface PublicationHttpOperations {
   ) => Promise<PublicArtifactReadResult>;
 }
 
-function cancel(request: Request): void {
-  try {
-    if (request.body && !request.body.locked) void request.body.cancel().catch(() => undefined);
-  } catch {
-    /* A refusal must never wait for an upstream body producer. */
-  }
-}
-
 /** Fixed allocation, fatal UTF-8, exact declared length, bounded elapsed time.
  * Cancellation is best effort and is never awaited on the response path. */
 export async function readPublicationRequestBody(
@@ -173,66 +167,7 @@ export async function readPublicationRequestBody(
 ): Promise<unknown> {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > PUBLICATION_BODY_TIMEOUT_MS)
     throw new Error("PUBLICATION_BODY_TIMEOUT_INVALID");
-  const length = request.headers.get("content-length"),
-    encoding = request.headers.get("content-encoding");
-  if (
-    request.signal.aborted ||
-    (encoding !== null && encoding !== "identity") ||
-    (length !== null &&
-      (!/^(0|[1-9][0-9]*)$/.test(length) || Number(length) > PUBLICATION_BODY_BYTES))
-  ) {
-    cancel(request);
-    throw new Error("PUBLICATION_BODY_INVALID");
-  }
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("PUBLICATION_BODY_REQUIRED");
-  const stop = () => {
-    try {
-      void reader.cancel().catch(() => undefined);
-    } catch {
-      /* best effort */
-    }
-  };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort: (() => void) | undefined;
-  let interrupted = false;
-  const deadline = new Promise<never>((_, reject) => {
-    onAbort = () => {
-      interrupted = true;
-      reject(new Error("PUBLICATION_BODY_INTERRUPTED"));
-      stop();
-    };
-    timer = setTimeout(onAbort, timeoutMs);
-    request.signal.addEventListener("abort", onAbort, { once: true });
-    if (request.signal.aborted) onAbort();
-  });
-  try {
-    const bytes = new Uint8Array(PUBLICATION_BODY_BYTES);
-    let size = 0;
-    for (;;) {
-      const next = await Promise.race([reader.read(), deadline]);
-      if (interrupted) throw new Error("PUBLICATION_BODY_INTERRUPTED");
-      if (next.done) break;
-      if (!(next.value instanceof Uint8Array) || next.value.length > bytes.length - size)
-        throw new Error("PUBLICATION_BODY_TOO_LARGE");
-      bytes.set(next.value, size);
-      size += next.value.length;
-    }
-    if (length !== null && size !== Number(length))
-      throw new Error("PUBLICATION_BODY_LENGTH_INVALID");
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size)));
-  } catch (error) {
-    stop();
-    throw error;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    if (onAbort) request.signal.removeEventListener("abort", onAbort);
-    try {
-      reader.releaseLock();
-    } catch {
-      /* Do not replace a bounded refusal. */
-    }
-  }
+  return readUnambiguousJsonBody(request, PUBLICATION_BODY_BYTES, timeoutMs);
 }
 
 function teaching(
@@ -332,10 +267,7 @@ async function publicFace(
     etag,
   };
   // Validation/read happens FIRST. An old ETag cannot resurrect redacted data.
-  const conditional = request.headers.get("if-none-match");
-  const matches = conditional
-    ?.split(",")
-    .some((value) => value.trim().replace(/^W\//, "") === etag || value.trim() === "*");
+  const matches = ifNoneMatchMatches(request.headers.get("if-none-match"), etag);
   return new Response(matches || request.method === "HEAD" ? null : body, {
     status: matches ? 304 : 200,
     headers,
@@ -478,7 +410,7 @@ export async function handleArtifactPublicationHttp(
           return teaching(
             ops,
             400,
-            "Send complete UTF-8 JSON within the 4 KiB limit and request deadline.",
+            "Send complete UTF-8 JSON with unique fields within the 4 KiB limit and request deadline.",
             {},
             example,
           );
@@ -521,7 +453,7 @@ export async function handleArtifactPublicationHttp(
   } catch (error) {
     response = failure(ops, error, example);
   } finally {
-    cancel(request);
+    cancelUnconsumedRequestBody(request);
   }
   return request.method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })

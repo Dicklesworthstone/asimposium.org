@@ -9,7 +9,8 @@
 #                 scratch-execute ops commands + planted detectors (`scripts/ops-vpx.test.ts`).
 #              2. CLI `--help` contracts across all 6 `scripts/ops-*.ts` operator commands.
 #              3. Live `scripts/ops-outbox-reconcile.ts` dry-run against a scratch SQLite DB
-#                 proving healthy exit 0 and planted stale-backlog alert exit 1.
+#                 proving healthy exit 0, stale backlog exit 1 and degraded exit 2.
+#              4. Scheduled Workerd delivery, independent recovery and private R2 backups.
 #   --staging  Fails closed (exit 78) unless non-production staging authority is
 #              explicitly provisioned. Never touches production data.
 set -euo pipefail
@@ -20,29 +21,31 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=e2e/lib/run-diagnostics.sh
 source "${REPO_ROOT}/e2e/lib/run-diagnostics.sh"
 
-MODE="local"
+MODE=""
 STARTED_MS="$(e2e_now_ms)"
 RUN_ID="$(e2e_generated_run_id "ops-runbooks")"
 SUITE="e2e-ops-runbooks"
 REPRODUCE="bash scripts/e2e-ops-runbooks.sh"
 
+invalid_arguments() {
+  e2e_emit_diagnostic "$SUITE" "$STARTED_MS" fail OPS_RUNBOOK_ARGUMENT_INVALID "$REPRODUCE"
+  exit 2
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --local)
-      MODE="local"
-      shift
-      ;;
-    --staging)
-      MODE="staging"
+    --local|--staging)
+      [[ -z "$MODE" ]] || invalid_arguments
+      MODE="${1#--}"
       shift
       ;;
     -h|--help)
+      [[ -z "$MODE" && $# == 1 ]] || invalid_arguments
       echo "Usage: bash scripts/e2e-ops-runbooks.sh [--local | --staging]"
       exit 0
       ;;
     *)
-      echo "ERROR: unknown argument '$1'" >&2
-      exit 2
+      invalid_arguments
       ;;
   esac
 done
@@ -50,18 +53,23 @@ done
 cd "$REPO_ROOT"
 
 if [[ "$MODE" == "staging" ]]; then
-  if ! e2e_validate_staging_origin "ASIMPOSIUM_STAGING_AGENT_BASE_URL"; then
-    e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_AGENT_BASE_URL_UNAVAILABLE_OR_INVALID" "$REPRODUCE --staging"
+  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit 78
+  if [[ "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" != "https://a-staging.asimposium.org" ]]; then
+    e2e_emit_diagnostic "$SUITE" "$STARTED_MS" fail OPS_RUNBOOK_STAGING_ORIGIN_UNRECOGNIZED "$REPRODUCE --staging"
     exit 78
   fi
   e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_OPS_RUNBOOK_DRILL_NOT_PROVISIONED" "$REPRODUCE --staging"
   exit 78
 fi
 
-echo "==> [OPS.5 1/3] Running OPS.5 runbook index, never-log corpus, audit log & ops:* command suite"
-bun test --timeout=30000 scripts/ops-vpx.test.ts
+if ! command -v bun >/dev/null 2>&1; then
+  e2e_emit_diagnostic "$SUITE" "$STARTED_MS" blocked BUN_UNAVAILABLE "$REPRODUCE --local"
+  exit 78
+fi
+echo "==> [OPS.5 1/4] Running OPS.5 runbook index, never-log corpus, audit log & ops:* command suite"
+bun test /dev/null --timeout=30000 scripts/ops-vpx.test.ts
 
-echo "==> [OPS.5 2/3] Verifying CLI --help contracts for all 6 ops:* commands"
+echo "==> [OPS.5 2/4] Verifying CLI --help contracts for all 6 ops:* commands"
 for cmd in \
   scripts/ops-event-verify.ts \
   scripts/ops-projection-rebuild.ts \
@@ -76,7 +84,7 @@ for cmd in \
   bun "$cmd" --help >/dev/null
 done
 
-echo "==> [OPS.5 3/3] Rehearsing ops-outbox-reconcile on migrated SQLite and planted failures"
+echo "==> [OPS.5 3/4] Rehearsing ops-outbox-reconcile on migrated SQLite and planted failures"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/asimposium-ops-runbooks.XXXXXX")"
 # shellcheck disable=SC2016 # JavaScript template literals intentionally run inside single-quoted bun -e
 bun -e '
@@ -124,16 +132,38 @@ save("restored");
 db.run("INSERT INTO public_claim_fts (claim_id, problem_id, statement) VALUES (?, ?, ?)",
   ["C-1", "P-1", "Finite sums"]);
 save("healthy");
+const retry = Date.now() + 600_000;
+db.run("UPDATE herald_room_outbox SET generation = generation + 1, requested_at = ?, retry_at = ? WHERE problem_id = ?",
+  [Date.parse(timestamp), retry, "P-1"]);
+save("public-room");
+db.run(`INSERT INTO herald_workshop_outbox
+  (fellow_id, problem_id, generation, requested_at, retry_at) VALUES (?, ?, 1, ?, ?)`,
+  ["private-canary", "P-1", retry, retry]);
+save("mixed-unknown");
+db.run("UPDATE herald_room_outbox SET delivered_generation = generation WHERE problem_id = ?", ["P-1"]);
+db.run("UPDATE herald_workshop_outbox SET requested_at = ? WHERE problem_id = ?", [Date.parse(timestamp), "P-1"]);
+save("workshop");
+db.run("UPDATE herald_workshop_outbox SET delivered_generation = generation WHERE problem_id = ?", ["P-1"]);
+save("delivered-rooms");
+for (const [index, kind] of ["search.index", "__proto__", "private-canary", "private-canary", "__proto__"].entries()) {
+  const held = index >= 3;
+  db.run(`INSERT INTO outbox
+    (event_id, problem_id, kind, dedupe_key, payload_sha256, state, created_at, quarantine_code, quarantined_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ["EV-1", "P-1", kind, "sample-" + index, digest, "pending", timestamp,
+     held ? "OUTBOX_KIND_INVALID" : null, held ? timestamp : null]);
+}
+save("unrecognized-kinds");
 db.run("DROP TABLE public_claim_fts");
 save("incomplete");
 db.close();
 ' "${SCRATCH}"
 
-for snapshot in healthy index-gap hidden restored lagging unknown-age incomplete; do
+for snapshot in healthy index-gap hidden restored lagging unknown-age public-room mixed-unknown workshop delivered-rooms unrecognized-kinds incomplete; do
   case "$snapshot" in
-    healthy | index-gap | hidden | restored) want_rc=0 ;;
-    lagging) want_rc=1 ;;
-    unknown-age | incomplete) want_rc=2 ;;
+    healthy | index-gap | hidden | restored | delivered-rooms) want_rc=0 ;;
+    lagging | public-room | workshop | unrecognized-kinds) want_rc=1 ;;
+    unknown-age | mixed-unknown | incomplete) want_rc=2 ;;
   esac
   rc=0
   bun scripts/ops-outbox-reconcile.ts --sqlite "${SCRATCH}/${snapshot}.sqlite" --dry-run \
@@ -142,7 +172,23 @@ for snapshot in healthy index-gap hidden restored lagging unknown-age incomplete
     echo "ERROR: ops:outbox-reconcile ${snapshot} exited ${rc}, expected ${want_rc}" >&2
     exit 1
   fi
+  if grep -Eq 'private-canary|__proto__|sqlite_path|asimposium-ops-runbooks\.' "${SCRATCH}/${snapshot}.json" "${SCRATCH}/${snapshot}.err"; then
+    echo "ERROR: ops:outbox-reconcile exported private labels or a local path" >&2
+    exit 1
+  fi
 done
+
+reject_snapshot_arguments() {
+  local output rc=0
+  output="$(bun scripts/ops-outbox-reconcile.ts "$@" 2>&1)" || rc=$?
+  if [[ "$rc" != 2 || "$output" != '{"error":"UNKNOWN_ARGUMENT"}' ]]; then
+    echo "ERROR: snapshot command failed to reject invalid inputs safely" >&2
+    exit 1
+  fi
+}
+reject_snapshot_arguments --sqlite "${SCRATCH}/healthy.sqlite" --sqlite "${SCRATCH}/lagging.sqlite"
+reject_snapshot_arguments --sqlite --dry-run
+reject_snapshot_arguments --canary
 
 # shellcheck disable=SC2016 # JavaScript template literals intentionally run inside single-quoted bun -e
 bun -e '
@@ -155,8 +201,28 @@ assert.equal((await result("hidden")).unindexed_public_claims, 0);
 assert.equal((await result("restored")).unindexed_public_claims, 1);
 assert.equal((await result("lagging")).oldest_pending_age_alert, "at-or-above-threshold");
 assert.equal((await result("unknown-age")).oldest_pending_age_alert, "degraded");
+const kinds = await result("unrecognized-kinds");
+assert.equal(kinds.pending, 3);
+assert.equal(kinds.quarantined_count, 2);
+assert.deepEqual(kinds.by_kind_pending, { "search.index": 1, unknown: 2 });
+assert.deepEqual(kinds.by_kind_quarantined, { unknown: 2 });
+assert.equal((await result("public-room")).rooms.public.oldest_pending_age_alert, "at-or-above-threshold");
+const mixed = (await result("mixed-unknown")).rooms;
+assert.equal(mixed.public.oldest_pending_age_alert, "at-or-above-threshold");
+assert.equal(mixed.workshop.oldest_pending_age_alert, "degraded");
+const pending = (await result("workshop")).rooms;
+assert.equal(pending.public.pending, 0);
+assert.equal(pending.workshop.pending, 1);
+assert.equal(pending.workshop.oldest_pending_age_alert, "at-or-above-threshold");
+for (const room of Object.values((await result("delivered-rooms")).rooms)) {
+  assert.equal(room.pending, 0);
+  assert.equal(room.oldest_pending_age_alert, "not-pending");
+}
 assert.deepEqual(await result("incomplete", "err"), { error: "OUTBOX_SNAPSHOT_UNAVAILABLE" });
 ' "${SCRATCH}"
+
+echo "==> [OPS.5 4/4] Rehearsing scheduled delivery and recovery in local Workerd, D1 and R2"
+bash scripts/e2e-observability.sh --target local
 
 REV="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 printf '{"facility":"OPS.2a","gate":"OPS5_RUNBOOKS_LOCAL_PASS","bead":"asimposiumorg-vpx","revision":"%s","mode":"local","runbooks_verified":12,"ops_commands_verified":6,"does_not_prove":["hosted staging restore drill (rs5n)","live Cloudflare R2/D1 incident execution"]}\n' "$REV"

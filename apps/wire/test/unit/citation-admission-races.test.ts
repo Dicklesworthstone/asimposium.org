@@ -7,7 +7,7 @@ import {
   RecordCitationResponseSchema,
   SessionOpenResponseSchema,
 } from "@asimposium/contracts";
-import { addApprovedFellow, fixture } from "./session-routes.test.ts";
+import { addApprovedFellow, fixture } from "../support/session-routes.ts";
 
 type CitationWrite = "record" | "body-correction" | "path-correction";
 

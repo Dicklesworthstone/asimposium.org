@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import type { Env } from "../../src/env";
 import { writeLedgerEvent } from "../../src/krater/krater";
-import { decideScreeningCase } from "../../src/moderation/store";
+import { decideScreeningCase, listPendingCases } from "../../src/moderation/store";
 import {
   isScreeningDecisionChangedError,
   type ScreenedPublication,
@@ -22,12 +22,16 @@ function publication(value: Response | ScreenedPublication): ScreenedPublication
   return value;
 }
 
-async function heldCase(f: Fixture, candidate = f.input()) {
+async function heldCase(
+  f: Fixture,
+  candidate = f.input(),
+  category: "injection" | "dual-use-boundary" = "injection",
+) {
   const result = await screenPublicCandidate(
     (input) =>
       syntheticScreeningObservation(input, {
         decision: "quarantine",
-        coarse_category: "injection",
+        coarse_category: category,
         provider_status: "ok",
       }),
     { DB: f.db } as Env,
@@ -76,6 +80,122 @@ function unavailableCaseReads(db: D1Database): D1Database {
 }
 
 describe("durable screening decisions authorize the public transaction", () => {
+  test("an exact borderline hold waits for review even when a retry would pass", async () => {
+    const f = await publicationContextFixture();
+    try {
+      const candidate = f.input();
+      const caseId = await heldCase(f, candidate, "dual-use-boundary");
+      let calls = 0;
+      const retry = await f.screen(candidate, async () => {
+        calls++;
+      });
+      expect(retry instanceof Response && retry.status).toBe(202);
+      expect(retry instanceof Response && (await retry.json())).toMatchObject({ case_id: caseId });
+      expect(calls).toBe(0);
+      await decide(f, caseId, "release");
+      const released = publication(await f.screen(candidate));
+      expect(released.provenance.decision_path).toBe("operator-release");
+      expect(released.provenance.review_case_id).toBe(caseId);
+      await f.write(candidate, released);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a newly retained borderline hold invalidates a pass in flight", async () => {
+    const f = await publicationContextFixture();
+    try {
+      const candidate = f.input();
+      const passed = publication(await f.screen(candidate));
+      await heldCase(f, candidate, "dual-use-boundary");
+      const before = f.state();
+      try {
+        await f.write(candidate, passed);
+        throw new Error("An earlier screen published over a pending review.");
+      } catch (error) {
+        expect(isScreeningDecisionChangedError(error)).toBe(true);
+      }
+      expect(f.state()).toEqual(before);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a retry can escalate an existing hold while publication and review are in flight", async () => {
+    let onRead: (() => Promise<void>) | undefined;
+    const f = await publicationContextFixture(async (sql) => {
+      if (sql.includes("FROM screening_cases WHERE case_id =")) await onRead?.();
+    });
+    try {
+      const candidate = f.input();
+      const caseId = await heldCase(f, candidate);
+      const passed = publication(await f.screen(candidate));
+      onRead = async () => {
+        onRead = undefined;
+        expect(await heldCase(f, candidate, "dual-use-boundary")).toBe(caseId);
+      };
+      expect(
+        await decideScreeningCase(f.db, "operator", {
+          caseId,
+          decision: "release",
+          reason: "The reviewer examined only the first observation.",
+        }),
+      ).toEqual({ ok: false, reason: "changed" });
+      expect(f.sql.query("SELECT COUNT(*) AS n FROM operator_audit").get()).toEqual({ n: 0 });
+      const queue = await listPendingCases(f.db);
+      expect(queue.totalPending).toBe(1);
+      expect(queue.rows[0]).toMatchObject({
+        case_id: caseId,
+        coarse_category: "dual-use-boundary",
+        outcome: "quarantine",
+      });
+      expect(f.sql.query("SELECT coarse_category FROM screening_cases").get()).toEqual({
+        coarse_category: "injection",
+      });
+      expect(() => f.sql.exec("UPDATE screening_cases SET boundary_review_json=NULL")).toThrow(
+        "SCREENING_BOUNDARY_REVIEW_IMMUTABLE",
+      );
+      const before = f.state();
+      try {
+        await f.write(candidate, passed);
+        throw new Error("The stale pass superseded an escalated review.");
+      } catch (error) {
+        expect(isScreeningDecisionChangedError(error)).toBe(true);
+      }
+      expect(f.state()).toEqual(before);
+      await decide(f, caseId, "release");
+      const released = publication(await f.screen(candidate));
+      expect(released.provenance.review_case_id).toBe(caseId);
+      await f.write(candidate, released);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("an unreadable escalation cannot restore a retryable observation", async () => {
+    const f = await publicationContextFixture();
+    try {
+      const candidate = f.input();
+      await heldCase(f, candidate);
+      f.sql
+        .query("UPDATE screening_cases SET boundary_review_json=?")
+        .run(JSON.stringify({ decision_path: "PRIVATE-BROKEN-OBSERVATION" }));
+      await expect(listPendingCases(f.db)).rejects.toThrow(
+        "Invalid retained screening observation",
+      );
+      let calls = 0;
+      const result = await f.screen(candidate, async () => {
+        calls++;
+      });
+      expect(result instanceof Response && result.status).toBe(202);
+      expect(result instanceof Response && (await result.text())).not.toContain("PRIVATE-BROKEN");
+      expect(calls).toBe(0);
+      expect(f.state().events).toEqual([]);
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("a reviewer rejection after a passing rescreen vetoes every publication companion", async () => {
     const f = await publicationContextFixture();
     try {

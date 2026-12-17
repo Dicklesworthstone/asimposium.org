@@ -9,7 +9,11 @@ import {
   prepareScientificDispositions,
 } from "../ledger/scientific-disposition";
 import type { ReviewQueueSnapshot } from "./review-queue-admissions";
-import { type ReviewQueueScience, readReviewQueue } from "./review-queue-read";
+import {
+  prepareReviewQueuePage,
+  type ReviewQueueScience,
+  readReviewQueue,
+} from "./review-queue-read";
 
 const science: ReviewQueueScience = {
   prepare: prepareScientificDispositions,
@@ -35,6 +39,15 @@ export async function loadReviewQueue(
   const parsed = ReviewQueueQuerySchema.parse(query);
   const response = await readReviewQueue(db, parsed, science, snapshot);
   return ReviewQueueResponseSchema.parse(response);
+}
+
+/** Only the first public page is eligible for the bounded stats sample. */
+export async function preparePublicReviewSample(db: D1Database) {
+  const page = await prepareReviewQueuePage(db, ReviewQueueQuerySchema.parse({}), science);
+  return {
+    admissions: page.admissions,
+    evaluate: async () => ReviewQueueResponseSchema.parse(await page.evaluate()),
+  };
 }
 
 /** Internal snapshot adapter for session packs and next/triage selection.

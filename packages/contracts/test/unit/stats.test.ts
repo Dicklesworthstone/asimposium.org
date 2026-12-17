@@ -11,7 +11,7 @@ function validStatsFace(): PlatformStatsFace {
   return {
     kind: "stats",
     state: "measured",
-    contract_version: 2,
+    contract_version: 3,
     measured_at: "2026-11-21T05:00:00.000Z",
     storage_authority: "d1",
     anti_metrics_policy: "rule-a10-no-actor-rankings-no-model-comparisons",
@@ -37,11 +37,20 @@ function validStatsFace(): PlatformStatsFace {
         problems_measured: 3,
         median_eligible_independent_fellows: 4,
         min_eligible_independent_fellows: 2,
+        sample: {
+          basis: "first-review-queue-page-per-problem-minimum",
+          state: "partial",
+          admissions_scanned: 8,
+          versions_measured: 4,
+          more_admissions: true,
+          candidate_limit: 32,
+          versions_with_declared_family_difference: 1,
+          versions_without_family_evidence: 2,
+          independence_wait_hours: null,
+        },
       },
       corroborated_awaiting_independence_count: 1,
       reproduction_pass_rate: { numerator: 3, denominator: 4, rate: 0.75 },
-      dead_ends_recorded: 2,
-      dead_ends_with_retry_predicate: 2,
     },
     ergonomics: {
       sessions_opened: 8,
@@ -75,6 +84,41 @@ function validStatsFace(): PlatformStatsFace {
 }
 
 describe("PlatformStatsFace contract (Fable §13.3 / Rule A4 / Rule A10)", () => {
+  test("public statistics reject dead-end tallies including retry subsets", () => {
+    for (const key of [
+      "dead_ends_recorded",
+      "dead_ends_with_retry_predicate",
+      "dead_end_count",
+      "dead_ends_total",
+    ]) {
+      const face = validStatsFace();
+      Object.assign(face.quality, { [key]: 1 });
+      expect(PlatformStatsFaceSchema.safeParse(face).success).toBe(false);
+      expect(() => assertNoStatsAntiMetrics(face)).toThrow(StatsAntiMetricViolationError);
+    }
+  });
+
+  test("a roster cannot manufacture a measured review pool without claims", () => {
+    const face = validStatsFace();
+    face.quality.claims_total = 0;
+    expect(PlatformStatsFaceSchema.safeParse(face).success).toBe(false);
+    const depth = face.quality.review_supply_depth;
+    depth.problems_measured = 0;
+    Object.assign(depth.sample, {
+      versions_measured: 0,
+      versions_with_declared_family_difference: 0,
+      versions_without_family_evidence: 0,
+    });
+    expect(PlatformStatsFaceSchema.safeParse(face).success).toBe(false);
+    depth.median_eligible_independent_fellows = null;
+    depth.min_eligible_independent_fellows = null;
+    expect(PlatformStatsFaceSchema.safeParse(face).success).toBe(true);
+    depth.sample.state = "unavailable";
+    expect(PlatformStatsFaceSchema.safeParse(face).success).toBe(false);
+    depth.sample.more_admissions = null;
+    expect(PlatformStatsFaceSchema.safeParse(face).success).toBe(true);
+  });
+
   test("POSITIVE: valid balanced 5-family stats face passes schema and Rule A10 anti-metric guard", () => {
     const face = validStatsFace();
     expect(PlatformStatsFaceSchema.parse(face)).toEqual(face);

@@ -1,12 +1,41 @@
 import assert from "node:assert/strict";
-import { LOCAL_OPERATOR_ID, runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  ClaimFaceResponseSchema,
+  ClaimsListResponseSchema,
+  SearchResponseSchema,
+  SessionStatusResponseSchema,
+} from "@asimposium/contracts";
+import { LOCAL_OPERATOR_ID, runModerationJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 const APPELLATE = "usr_local_appeal_operator";
-await runLocalWorkerJourney(
-  async ({ call, enroll, sponsorCall, operatorCall, fixtures, env, worker, origin }) => {
-    const owner = "usr_appeal_owner",
+const OWNER = "usr_appeal_owner";
+await runModerationJourney(
+  "screening-appeals",
+  async (
+    { call, enroll, sponsorCall, operatorCall, fixtures, env, worker, origin, userAgent },
+    checkpoint,
+  ) => {
+    const owner = OWNER,
       author = await enroll("appeal-author", owner);
     const reviewer = await enroll("appeal-reviewer", "usr_appeal_reviewer");
+    await sponsorCall(owner, "POST", "/v1/sponsors/email-preferences", "email-preferences.write", {
+      digest_opt_in: false,
+      notification_email: "appeals@example.invalid",
+    });
+    const assertNotice = async (eventId, emailClass, reference) => {
+      const notices = await env.DB.prepare(`SELECT email_class, action_url, text_body, html_body
+        FROM transactional_email_outbox
+        WHERE sponsor_id = ? AND causal_event_id = ? AND state = 'pending'`)
+        .bind(owner, eventId)
+        .all();
+      assert.equal(notices.results.length, 1);
+      const [notice] = notices.results;
+      assert.equal(notice.email_class, emailClass);
+      assert.ok(new URL(notice.action_url).searchParams.get("ref") === reference);
+      assert.ok(!JSON.stringify(notice).includes("PRIVATE_APPEAL_"));
+    };
     const problem = (
       await call(
         "/v1/problems",
@@ -54,7 +83,7 @@ await runLocalWorkerJourney(
     const candidate = {
       workshop_id: draft.workshop_id,
       kind: "conjecture",
-      statement: "For all natural n, n * 0 = 0. This exact phrasing receives a review hold.",
+      statement: "Zeroannihilator lemma. For all natural n, n * 0 = 0.",
       falsifier: "A counterexample.",
     };
     const events = async () =>
@@ -121,6 +150,140 @@ await runLocalWorkerJourney(
         decision: "confirm_rejection",
         reason: "Original operator reviewed and rejected the held candidate.",
       });
+    const read = (route, etag) =>
+      worker.fetch(`${origin}${route}`, {
+        headers: { "User-Agent": userAgent, ...(etag ? { "If-None-Match": etag } : {}) },
+      });
+    const status = async () =>
+      SessionStatusResponseSchema.parse(await call(`/v1/sessions/${session}`, undefined, author));
+    const initial = await status();
+    const cursor = await call("/cursor");
+    const tags = new Map();
+    const privateText = [
+      "PRIVATE_APPEAL_STATEMENT_CANARY",
+      "PRIVATE_APPEAL_REASON_CANARY",
+      "Private working notes.",
+      "A second, changed candidate.",
+    ];
+    // Check both a fresh anonymous read and the conditional read a returning
+    // client would make. An unchanged validator alone cannot establish privacy.
+    async function observe(phase, claimId, suspended = false) {
+      const started = performance.now();
+      let retries = 0;
+      let check = "session";
+      let passed = false;
+      const expected = claimId ? "one-public-claim" : "no-public-claim";
+      const advance = claimId ? 1 : 0;
+      const through = initial.public_cursor + advance;
+      async function publicRead(route, label) {
+        check = label;
+        const response = await read(route);
+        const raw = await response.text();
+        assert.equal(response.status, 200);
+        for (const hidden of privateText) assert.ok(!raw.includes(hidden));
+        if (!claimId) assert.ok(!raw.includes(candidate.statement));
+        const etag = response.headers.get("etag");
+        assert.ok(etag);
+        const previous = tags.get(route);
+        if (previous) {
+          check = `${label}-revalidate`;
+          const cached = await read(route, previous.etag);
+          const changed = previous.advance !== advance;
+          assert.equal(cached.status, changed ? 200 : 304);
+          assert.equal(cached.headers.get("etag"), etag);
+          assert.ok((await cached.text()) === (changed ? raw : ""));
+        }
+        tags.set(route, { etag, advance });
+        return raw;
+      }
+      try {
+        if (suspended) {
+          await call(`/v1/sessions/${session}`, undefined, author, 401);
+        } else {
+          const current = await status();
+          assert.equal(current.lifecycle_state, "open");
+          assert.equal(current.workshop_cursor, initial.workshop_cursor);
+          assert.equal(current.public_cursor, through);
+        }
+        assert.equal(JSON.parse(await publicRead("/cursor", "cursor")), cursor + advance);
+        const base = `/p/${problem}/claims`;
+        const board = ClaimsListResponseSchema.parse(
+          JSON.parse(await publicRead(`${base}.json`, "board")),
+        );
+        assert.equal(board.cursor, through);
+        assert.equal(board.count, advance);
+        const markdown = await publicRead(`${base}.md`, "markdown");
+        assert.equal(markdown.includes("Zeroannihilator"), Boolean(claimId));
+        // A direct link to the next version must also stay unavailable.
+        check = "unpublished-claim";
+        for (const suffix of ["json", "md"]) {
+          const missing = await read(`${base}/C-${advance + 1}@1.${suffix}`);
+          const body = await missing.text();
+          assert.equal(missing.status, 404);
+          assert.ok(!body.includes("Zeroannihilator"));
+          for (const hidden of privateText) assert.ok(!body.includes(hidden));
+        }
+        if (claimId) {
+          assert.equal(board.claims[0].id, claimId);
+          assert.ok(board.claims[0].statement === candidate.statement);
+          const target = `${base}/${claimId}@1`;
+          const face = ClaimFaceResponseSchema.parse(
+            JSON.parse(await publicRead(`${target}.json`, "claim")),
+          );
+          assert.equal(face.claim_state.claim_id, claimId);
+          assert.equal(face.claim_state.version, 1);
+          assert.equal(face.cursor, through);
+          assert.ok(
+            face.items.some(
+              (item) => item.kind === "claim-detail" && item.body.includes(candidate.statement),
+            ),
+          );
+          assert.ok(
+            (await publicRead(`${target}.md`, "claim-markdown")).includes("Zeroannihilator"),
+          );
+        }
+        // Only retry an explicitly incomplete index. An empty or stale
+        // completed result is a failure, including before publication.
+        check = "search";
+        const route = "/search.json?q=zeroannihilator&kind=claim";
+        for (;;) {
+          const response = await read(route);
+          const result = await response.json();
+          if (response.status === 409) {
+            assert.equal(result.code, "SEARCH_RESULTS_CHANGED");
+          } else {
+            assert.equal(response.status, 200);
+            const search = SearchResponseSchema.parse(result);
+            assert.ok(search.total_matches <= advance);
+            if (!search.omitted.some((entry) => entry.reason === "index_pending")) break;
+          }
+          assert.ok(retries < 50, "public search did not converge");
+          retries++;
+          await delay(200);
+        }
+        const search = SearchResponseSchema.parse(JSON.parse(await publicRead(route, "search")));
+        assert.equal(search.total_matches, advance);
+        assert.deepEqual(
+          search.items.map((item) => item.id),
+          claimId ? [claimId] : [],
+        );
+        passed = true;
+      } finally {
+        console.log(
+          JSON.stringify({
+            stage: "appeal-visibility",
+            ...checkpoint(phase, retries),
+            phase,
+            expected,
+            observed: passed ? expected : "failed",
+            elapsed_ms: Math.round(performance.now() - started),
+            retries,
+            first_difference: passed ? null : check,
+          }),
+        );
+      }
+    }
+    await observe("baseline");
     // A direct classifier rejection retains a pending human review, not a
     // fabricated operator decision. The same private case survives retries.
     await fixtures.setScreenMode("reject");
@@ -142,6 +305,25 @@ await runLocalWorkerJourney(
       decided_by: null,
       decided_at: null,
     });
+    assert.equal((await ownCases(held.case_id)).cases[0].state, "pending");
+    privateText.push(held.case_id);
+    await observe("held");
+    const conflicted = await sponsorCall(
+      owner,
+      "POST",
+      "/v1/operators/quarantine/decision",
+      "operator.quarantine.decide",
+      {
+        case_id: held.case_id,
+        decision: "release",
+        reason: "An operator cannot review a case they sponsor.",
+      },
+      403,
+      "/v1/operators/quarantine/decision",
+      "owner-cannot-release",
+      "operator",
+    );
+    assert.equal(conflicted.code, "MODERATION_STATE_CONFLICT");
     assert.equal((await ownCases(held.case_id)).cases[0].state, "pending");
     await submit(held.case_id, "not-yet-reviewed", undefined, 404);
     await reject(held.case_id);
@@ -177,6 +359,8 @@ await runLocalWorkerJourney(
     ]);
     assert.deepEqual(a, replay);
     assert.equal(a.state, "pending");
+    privateText.push(a.appeal_id);
+    await observe("appealed");
     await submit(
       held.case_id,
       "appeal-once",
@@ -206,13 +390,20 @@ await runLocalWorkerJourney(
     await decide(a.appeal_id, "release", "scientific-override", 422, APPELLATE, {
       disposition: "strongly-supported",
     });
-    await decide(a.appeal_id, "release", "nonoperator", 401, owner);
+    await decide(a.appeal_id, "release", "nonoperator", 401, "usr_appeal_reviewer");
+    await decide(a.appeal_id, "release", "affected-operator", 403, owner);
+    await observe("unauthorized");
+    const countMail = async () =>
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM transactional_email_outbox").first()).n;
+    assert.equal(await countMail(), 1, "only the original rejection should have mail");
     const [released, releasedReplay] = await Promise.all([
       decide(a.appeal_id),
       decide(a.appeal_id),
     ]);
     assert.deepEqual(released, releasedReplay);
     assert.equal(released.state, "released");
+    await assertNotice(released.audit_event_id, "moderation_notice", held.case_id);
+    assert.equal(await countMail(), 2);
     assert.equal(await events(), before, "appellate review never publishes scientific content");
     assert.equal(
       (
@@ -241,7 +432,9 @@ await runLocalWorkerJourney(
     );
     assert.equal(completed.appeals[0].state, "released");
     await decide(a.appeal_id, "uphold", "contradictory-decision", 409);
+    await observe("released");
     const published = await call(path, candidate, author, 201, "explicit-appealed-publication");
+    await observe("published", published.claim_id);
     const publicationReplay = await call(
       path,
       candidate,
@@ -250,6 +443,7 @@ await runLocalWorkerJourney(
       "explicit-appealed-publication",
     );
     assert.equal(publicationReplay.claim_id, published.claim_id);
+    await observe("replayed", published.claim_id);
     assert.equal(await events(), before + 1);
     const provenance = JSON.parse(
       (
@@ -268,32 +462,68 @@ await runLocalWorkerJourney(
       ...candidate,
       statement: `${candidate.statement} A second, changed candidate.`,
     };
-    await fixtures.setScreenMode("quarantine");
+    // An outage opens a retryable case. The same bytes may then require
+    // human review once the provider recovers, without getting a new case.
+    await fixtures.setScreenMode("unavailable");
+    const unavailable = await call(path, secondCandidate, author, 202);
+    assert.equal(unavailable.coarse_category, "provider-unavailable");
+    await fixtures.setScreenMode("boundary-hold");
     const second = await call(path, secondCandidate, author, 202);
+    assert.equal(second.case_id, unavailable.case_id);
+    assert.equal(second.coarse_category, "dual-use-boundary");
     assert.notEqual(second.case_id, held.case_id);
-    await reject(second.case_id);
-    await operatorCall(
-      "POST",
-      `/v1/operators/sponsors/${owner}/suspension`,
-      "operator.sponsor.suspension.suspend",
-      {
-        sponsor_id: owner,
-        expected_revision: 0,
-        reviewed_case_id: second.case_id,
-        basis: "egregious-reviewed-case",
-        reason:
-          "Reviewed held conduct establishes the separate account suspension in this fixture.",
-        step_up_authenticated_at: Math.floor(Date.now() / 1000),
-      },
+    const escalated = await operatorCall(
+      "GET",
+      `/v1/operators/quarantine/${second.case_id}`,
+      "operator.quarantine.read",
+      undefined,
       200,
-      "/v1/operators/sponsors/:sponsorId/suspension",
+      "/v1/operators/quarantine/:caseId",
     );
+    assert.equal(escalated.outcome, "quarantine");
+    assert.equal(escalated.item.coarse_category, "dual-use-boundary");
+    assert.equal(escalated.item.provider_status, "ok");
+    assert.equal(escalated.candidate.statement, secondCandidate.statement);
+    privateText.push(second.case_id);
+    await observe("changed-held", published.claim_id);
+    const screens = await fixtures.screeningCalls();
+    await fixtures.setScreenMode("pass");
+    const retried = await call(path, secondCandidate, author, 202);
+    assert.equal(retried.case_id, second.case_id);
+    assert.equal(retried.coarse_category, "dual-use-boundary");
+    assert.equal(await fixtures.screeningCalls(), screens);
+    await observe("awaiting-review", published.claim_id);
+    const rejected = await reject(second.case_id);
+    await assertNotice(rejected.audit_event_id, "moderation_notice", second.case_id);
+    const suspend = () =>
+      operatorCall(
+        "POST",
+        `/v1/operators/sponsors/${owner}/suspension`,
+        "operator.sponsor.suspension.suspend",
+        {
+          sponsor_id: owner,
+          expected_revision: 0,
+          reviewed_case_id: second.case_id,
+          basis: "egregious-reviewed-case",
+          reason:
+            "Reviewed held conduct establishes the separate account suspension in this fixture.",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
+        },
+        200,
+        "/v1/operators/sponsors/:sponsorId/suspension",
+        "appeal-suspension",
+      );
+    const suspension = await suspend();
+    assert.deepEqual(await suspend(), suspension);
+    await assertNotice(suspension.event_id, "security_alert", suspension.event_id);
     const secondAppeal = await submit(second.case_id, "appeal-while-suspended");
     assert.equal(secondAppeal.state, "pending");
-    assert.equal(
-      (await decide(secondAppeal.appeal_id, "uphold", "independent-uphold")).state,
-      "upheld",
-    );
+    privateText.push(secondAppeal.appeal_id);
+    const upheld = await decide(secondAppeal.appeal_id, "uphold", "independent-uphold");
+    assert.equal(upheld.state, "upheld");
+    await assertNotice(upheld.audit_event_id, "moderation_notice", second.case_id);
+    assert.equal(await countMail(), 5);
+    await observe("upheld", published.claim_id, true);
     assert.equal(await events(), before + 1);
     const log = await call("/moderation/log.json");
     for (const privateText of [
@@ -302,17 +532,21 @@ await runLocalWorkerJourney(
       candidate.statement,
     ])
       assert.ok(!JSON.stringify(log).includes(privateText));
-    const anonymous = await worker.fetch(`${origin}/v1/operators/screening-appeals`);
+    const anonymous = await read("/v1/operators/screening-appeals");
     assert.equal(anonymous.status, 403);
     await anonymous.arrayBuffer();
-    console.log(
-      JSON.stringify({
-        kind: "screening-appeals-real-bindings",
-        status: "pass",
-        coverage:
-          "direct model rejection to retained human review; real signed human ingress; independent operator decisions, concurrent replay, immutable rejection, exact resubmission, suspended sponsor access, private/public separation",
-      }),
-    );
   },
-  { operatorPrincipalIds: [LOCAL_OPERATOR_ID, APPELLATE] },
+  {
+    operatorPrincipalIds: [LOCAL_OPERATOR_ID, APPELLATE, OWNER],
+    // Enable local signing only. Port zero keeps the fixture drain disabled.
+    localEmail: { linkSecret: randomUUID(), probe: randomUUID(), port: 0 },
+  },
+);
+console.log(
+  JSON.stringify({
+    kind: "screening-appeals-real-bindings",
+    status: "pass",
+    coverage:
+      "local Workerd, synthetic classification, signed independent review, concurrent replay, explicit resubmission, public readback and suspension",
+  }),
 );

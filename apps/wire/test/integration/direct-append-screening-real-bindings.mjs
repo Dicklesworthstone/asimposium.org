@@ -793,6 +793,26 @@ await runLocalWorkerJourney(
       ).screening_notice,
       warningNotice,
     );
+    const evidenceLink = `/p/${problem}/evidence/${citedEvidence.evidence_id}.md?through=${citationFace.cursor}`;
+    for (const format of ["md", "html"]) {
+      const page = await worker.fetch(
+        `${origin}/p/${problem}/citations/${citation.citation_id}.${format}?through=${citationFace.cursor}`,
+        { headers: { "User-Agent": userAgent } },
+      );
+      assert.equal(page.status, 200);
+      const link = format === "md" ? `](${evidenceLink})` : `href="${evidenceLink}"`;
+      assert.ok(
+        (await page.text()).includes(link),
+        `${format} citation links the evidence snapshot`,
+      );
+    }
+    const linkedEvidence = await worker.fetch(origin + evidenceLink, {
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(linkedEvidence.status, 200);
+    assert.ok(
+      (await linkedEvidence.text()).includes("screening context notice: dual-use-boundary"),
+    );
     for (const id of [
       warnedFriction.evidence_id,
       warnedArtifact.evidence_id,

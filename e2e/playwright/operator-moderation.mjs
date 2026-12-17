@@ -8,9 +8,125 @@ export const ADMIN_OPERATORS = [
   "usr_agora_appeal_moderator",
 ];
 
-async function directScreeningAppealJourney({ browser, agora, target, problemId, record, signedInAs }) {
+/** A reader may arrive from a public link before ever opening the console. */
+export async function readerFeedbackJourney({ browser, agora, target, problemId, record, signedInAs }) {
+  const reader = "usr_status_reader";
+  const privateNote = "Draft meant only for a conduct report";
+  const stats = async (format) => {
+    const response = await fetch(`${target.origin}/stats.${format}`, {
+      headers: { "user-agent": USER_AGENT },
+      signal: AbortSignal.timeout(15_000),
+    });
+    assert.equal(response.status, 200);
+    const text = await response.text();
+    assert.ok(!text.includes(reader) && !text.includes(privateNote));
+    return text;
+  };
+  const count = async () => JSON.parse(await stats("json")).comprehension.false_solved_reports_recorded;
+  const baseline = await count();
+  assert.ok(Number.isSafeInteger(baseline));
+  for (const javaScriptEnabled of [false, true]) {
+    const context = await browser.newContext({ userAgent: USER_AGENT, javaScriptEnabled });
+    try {
+      await signedInAs(context, reader);
+      const page = await context.newPage();
+      await page.goto(`${agora.origin}/p/${problemId}`, { waitUntil: "networkidle" });
+      await page.getByRole("link", { name: "Report this problem", exact: true }).click();
+      await page.locator("#report-reason").waitFor();
+      await page.waitForLoadState("networkidle");
+      if (javaScriptEnabled) await page.locator("#report-note").fill(privateNote);
+      await page.locator("#report-reason").selectOption("false-solved");
+      const button = page.getByRole("button", {
+        name: javaScriptEnabled ? "Send status feedback" : "File report", exact: true,
+      });
+      await button.waitFor();
+      if (javaScriptEnabled) assert.equal(await page.locator("#report-note").count(), 0);
+      await button.click();
+      const receipt = javaScriptEnabled ? "Your feedback was already recorded." : "Feedback recorded.";
+      await page.locator(".report-status").getByText(receipt, { exact: true }).waitFor();
+      record(`reader feedback: ${receipt} (JavaScript ${javaScriptEnabled ? "on" : "off"})`,
+        await count() === baseline + 1 && !page.url().includes(privateNote));
+
+      // An old form can outlive its account in another tab. A native POST
+      // renders under the new session, so its action state must be safe there.
+      await page.goto(page.url(), { waitUntil: "networkidle" });
+      await page.locator("#report-reason").selectOption("privacy");
+      await page.locator("#report-note").fill(privateNote);
+      await signedInAs(context, "usr_other_status_reader");
+      const writes = () => target.observations.filter(
+        entry => entry.method === "POST" && entry.path === "/v1/sponsors/reports",
+      ).length;
+      const before = writes();
+      const [refusal] = await Promise.all([
+        page.waitForResponse(res => res.request().method() === "POST" && new URL(res.url()).pathname === "/report"),
+        page.getByRole("button", { name: "File report", exact: true }).click(),
+      ]);
+      await page.getByText("Your signed-in account changed", { exact: false }).waitFor();
+      record(`reader feedback: a changed account cannot submit for the original sponsor (JavaScript ${javaScriptEnabled ? "on" : "off"})`,
+        writes() === before);
+      record(`reader feedback: the changed account receives no private note (JavaScript ${javaScriptEnabled ? "on" : "off"})`,
+        !(await refusal.text()).includes(privateNote) && !(await page.content()).includes(privateNote));
+      assert.equal(await page.locator("#report-note").count(), 0);
+      await page.getByRole("link", { name: "Open a blank form for this account" }).click();
+      await page.locator("#report-note").waitFor();
+      assert.equal(await page.locator("#report-note").inputValue(), "");
+    } finally {
+      await context.close();
+    }
+  }
+  const anonymous = await browser.newContext({ userAgent: USER_AGENT, javaScriptEnabled: false });
+  try {
+    const page = await anonymous.newPage();
+    const checkPublicCount = async (expected) => {
+      await page.goto(`${agora.origin}/stats`);
+      const label = page.locator("dt").filter({ hasText: "Mistaken for solved" });
+      const text = await page.locator("body").innerText();
+      const md = await stats("md");
+      record(`reader feedback: all three public faces agree on ${expected} for current visibility`,
+        await count() === expected &&
+        md.includes(`mistaken for solved (once per sponsor and problem): ${expected}\n`) &&
+        await label.evaluate((el) => el.nextElementSibling?.textContent) === String(expected) &&
+        !text.includes(reader) && !text.includes(privateNote));
+    };
+    const control = async (action) => {
+      const result = await target.operator(ADMIN_OPERATORS[0], "POST",
+        "/v1/operators/content-control", "operator.content.control", {
+          target_id: problemId, target_kind: "problem", action,
+          reason: "Review the public feedback total under a temporary problem hold.",
+        });
+      assert.equal(result.status, 200);
+    };
+    await checkPublicCount(baseline + 1);
+    await control("hide");
+    try {
+      await checkPublicCount(baseline);
+    } finally {
+      await control("restore");
+    }
+    await checkPublicCount(baseline + 1);
+  } finally {
+    await anonymous.close();
+  }
+}
+
+export async function directScreeningAppealJourney(options) {
+  for (const javaScriptEnabled of [false, true]) {
+    const mode = javaScriptEnabled ? "hydrated" : "native";
+    await screeningAppealCase({
+      ...options,
+      javaScriptEnabled,
+      record: (name, ...result) => options.record(`${mode} sponsor · ${name}`, ...result),
+    });
+  }
+}
+
+async function screeningAppealCase({ browser, agora, target, problemId, record, signedInAs, javaScriptEnabled }) {
   const [sponsor, confirmingOperator, appealOperator] = ADMIN_OPERATORS;
-  const fellow = await enrollSetupFellow(target, sponsor, "automated-appeal-browser", ["promote"]);
+  const fellow = await enrollSetupFellow(target, sponsor,
+    javaScriptEnabled ? "automated-appeal-browser" : "native-appeal-browser", ["promote"]);
+  await target.env.DB.prepare(
+    "INSERT OR IGNORE INTO email_preferences (sponsor_id, notification_email, updated_at) VALUES (?, ?, ?)",
+  ).bind(sponsor, "case-owner@example.invalid", new Date().toISOString()).run();
   const opened = await fellowPost(
     target, "/v1/sessions", { problem_id: problemId, intent: "prove" }, fellow.token,
   );
@@ -18,15 +134,19 @@ async function directScreeningAppealJourney({ browser, agora, target, problemId,
   const sessionPath = `/v1/sessions/${opened.body.session_id}`;
   const draft = await fellowPost(target, `${sessionPath}/workshop`, {
     type: "claim-draft",
-    title: "Finite integer addition",
+    title: javaScriptEnabled ? "Finite integer addition" : "Divisibility by five",
     body_md: "A private arithmetic candidate for local review.",
   }, fellow.token);
   assert.equal(draft.status, 201);
   const candidate = {
     workshop_id: draft.body.workshop_id,
     kind: "conjecture",
-    statement: "The sum of the integers fourteen and nineteen is thirty-three.",
-    falsifier: "A direct integer calculation yielding a different sum.",
+    statement: javaScriptEnabled
+      ? "The sum of the integers fourteen and nineteen is thirty-three."
+      : "Multiplying eleven by five yields a multiple of five.",
+    falsifier: javaScriptEnabled
+      ? "A direct integer calculation yielding a different sum."
+      : "Division of fifty-five by five leaves a nonzero remainder.",
   };
   const publicationCount = async () => (await target.env.DB.prepare(
     "SELECT COUNT(*) AS n FROM events WHERE problem_id = ? AND type = 'claim.created'",
@@ -58,22 +178,35 @@ async function directScreeningAppealJourney({ browser, agora, target, problemId,
     Object.keys(refused.body).sort().join(",") === "appeal,case_id,coarse_category,code",
     durable);
 
-  const context = await browser.newContext();
+  const context = await browser.newContext({ userAgent: USER_AGENT });
+  const reader = await browser.newContext({ javaScriptEnabled, userAgent: USER_AGENT });
   try {
     const page = await context.newPage();
+    const sponsorTab = await reader.newPage();
     const sponsorPage = `${agora.origin}/console/appeals?case=${encodeURIComponent(caseId)}`;
-    await signedInAs(context, confirmingOperator);
-    await page.goto(sponsorPage);
+    const visit = async (url) => {
+      const response = await sponsorTab.goto(url, { waitUntil: "networkidle" });
+      assert.equal(response?.status(), 200);
+      assert.equal(response.headers()["referrer-policy"], "strict-origin");
+      const cache = response.headers()["cache-control"] ?? "";
+      assert.match(cache, /\b(private|no-store)\b/i);
+      assert.doesNotMatch(cache, /\b(public|s-maxage)\b/i);
+      assert.ok(await sponsorTab.getByRole("heading", { name: "Screening review and appeals" }).isVisible(),
+        "The server response must be visible even when no script runs");
+    };
+    await signedInAs(reader, confirmingOperator);
+    await visit(sponsorPage);
     record("screening appeal: a foreign sponsor cannot read or submit the case",
-      await page.getByRole("button", { name: "Submit human appeal" }).count() === 0 &&
-      await page.getByText(caseId, { exact: true }).count() === 0);
+      await sponsorTab.locator('textarea[name="statement"]').count() === 0 &&
+      await sponsorTab.getByText(caseId, { exact: true }).count() === 0 &&
+      !(await sponsorTab.content()).includes(fellow.fellowId));
 
-    await signedInAs(context, sponsor);
-    await page.goto(sponsorPage);
+    await signedInAs(reader, sponsor);
+    await visit(sponsorPage);
     record("screening appeal: before operator confirmation the sponsor sees a pending case without an appeal form",
-      await page.getByText(caseId, { exact: true }).count() === 1 &&
-      await page.getByText("waiting for its first operator decision", { exact: false }).count() === 1 &&
-      await page.getByRole("button", { name: "Submit human appeal" }).count() === 0);
+      await sponsorTab.getByText(caseId, { exact: true }).isVisible() &&
+      await sponsorTab.getByText("waiting for its first operator decision", { exact: false }).isVisible() &&
+      await sponsorTab.locator('textarea[name="statement"]').count() === 0);
 
     await signedInAs(context, confirmingOperator);
     await page.goto(`${agora.origin}/admin`, { waitUntil: "networkidle" });
@@ -87,22 +220,54 @@ async function directScreeningAppealJourney({ browser, agora, target, problemId,
       .getByRole("button", { name: "Record decision", exact: true }).click();
     await page.getByText("Rejection recorded.", { exact: false }).waitFor({ state: "visible" });
 
-    await signedInAs(context, sponsor);
-    await page.goto(`${agora.origin}/console/appeals`, { waitUntil: "networkidle" });
-    const card = page.locator("section.card").filter({ has: page.getByText(caseId, { exact: true }) });
-    await card.getByRole("button", { name: "Submit human appeal" }).waitFor();
-    await card.getByLabel("Private appeal statement").fill(
-      "The exact candidate records an ordinary finite arithmetic check that merits independent review.",
-    );
-    await card.getByRole("button", { name: "Submit human appeal" }).click();
-    await card.getByText("Your appeal is recorded.", { exact: false }).waitFor();
-    const receipt = await target.env.DB.prepare(
+    await visit(javaScriptEnabled ? `${agora.origin}/console/appeals` : sponsorPage);
+    const card = sponsorTab.locator("section.card").filter({ has: sponsorTab.getByText(caseId, { exact: true }) });
+    const submit = card.getByRole("button", { name: "Submit human appeal" });
+    await submit.waitFor();
+    const receipts = () => target.env.DB.prepare(
       "SELECT appeal_id, state FROM screening_case_appeals WHERE case_id = ?",
-    ).bind(caseId).first();
-    assert.equal(receipt?.state, "pending");
-    record("screening appeal: the sponsor submits from the list and receives the actual pending receipt",
-      await card.getByText(receipt.appeal_id, { exact: true }).count() === 1);
+    ).bind(caseId).all();
+    await card.getByLabel("Private appeal statement").fill("Short".padEnd(24, " "));
+    const [correction] = await Promise.all([
+      sponsorTab.waitForResponse((response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/console/appeals"),
+      submit.click(),
+    ]);
+    assert.equal(correction.status(), 200);
+    const headers = await correction.request().allHeaders();
+    record("screening appeal: the form sends the matching origin without the private case URL",
+      headers.origin === agora.origin && (!headers.referer || headers.referer === `${agora.origin}/`));
+    await card.getByText("Use the selected case", { exact: false }).waitFor();
+    record("screening appeal: the sponsor can correct an invalid explanation without recording an appeal",
+      (await receipts()).results.length === 0 && await submit.isEnabled());
+    const explanation = "The exact candidate records an ordinary finite arithmetic check that merits independent review.";
+    const field = card.getByLabel("Private appeal statement");
+    await field.fill(explanation);
+    const key = card.locator('input[name="idempotency_key"]');
+    const attempt = await key.inputValue();
+    if (javaScriptEnabled) target.loseNextModerationReply("/v1/sponsors/screening-appeals");
+    await submit.click();
+    if (javaScriptEnabled) {
+      const retry = card.getByRole("button", { name: "Retry unchanged request" });
+      await retry.waitFor();
+      const committed = (await receipts()).results;
+      record("screening appeal: after a lost reply the original request is preserved and locked",
+        committed.length === 1 && !await field.isEditable() && await field.inputValue() === explanation &&
+        await key.inputValue() === attempt);
+      await retry.click();
+      await card.getByText("Your appeal is recorded.", { exact: false }).waitFor();
+      assert.ok(await card.getByText(committed[0].appeal_id, { exact: true }).isVisible());
+    } else {
+      await card.getByText("Your appeal is waiting for a different operator.", { exact: false }).waitFor();
+    }
+    const { results } = await receipts();
+    assert.equal(results.length, 1);
+    const [receipt] = results;
+    record("screening appeal: the sponsor sees the single durable pending receipt",
+      receipt.state === "pending" && await card.getByText(receipt.appeal_id, { exact: true }).isVisible());
 
+    await signedInAs(context, sponsor);
     const operatorPage = `${agora.origin}/admin/appeals?appeal=${encodeURIComponent(receipt.appeal_id)}`;
     await page.goto(operatorPage, { waitUntil: "networkidle" });
     record("screening appeal: the affected sponsor cannot decide even with operator access",
@@ -114,6 +279,28 @@ async function directScreeningAppealJourney({ browser, agora, target, problemId,
     record("screening appeal: the operator who confirmed rejection cannot decide the appeal",
       await page.getByText("A different, uninvolved operator must decide this appeal.").count() === 1 &&
       await page.getByRole("button", { name: "Record decision", exact: true }).count() === 0);
+
+    // The browser accepts 24 characters. The contract trims the padding,
+    // so the native POST must return the refusal without deciding the case.
+    const native = await browser.newContext({ javaScriptEnabled: false, userAgent: USER_AGENT });
+    try {
+      await signedInAs(native, appealOperator);
+      const form = await native.newPage();
+      await form.goto(operatorPage);
+      const option = form.getByLabel("Uphold the reviewed rejection");
+      await option.check();
+      assert.deepEqual(await option.evaluate((radio) => new FormData(radio.form).getAll("decision")), ["uphold"]);
+      await form.getByLabel("Private review reason").fill("Short".padEnd(24, " "));
+      await form.getByLabel("I reviewed the original candidate, context, rejection and sponsor’s statement.").check();
+      await form.getByRole("button", { name: "Record decision", exact: true }).click();
+      await form.getByText("Review the candidate and sponsor's statement", { exact: false }).waitFor();
+      record("screening appeal: the native refusal leaves the appeal pending and editable",
+        await form.getByRole("button", { name: "Record decision", exact: true }).isEnabled() &&
+        (await target.env.DB.prepare("SELECT state FROM screening_case_appeals WHERE case_id = ?")
+          .bind(caseId).first())?.state === "pending");
+    } finally {
+      await native.close();
+    }
 
     await signedInAs(context, appealOperator);
     await page.goto(operatorPage, { waitUntil: "networkidle" });
@@ -134,6 +321,33 @@ async function directScreeningAppealJourney({ browser, agora, target, problemId,
       decision?.state === "released" && decision.decided_by === appealOperator && !!decision.audit_event_id &&
       await publicationCount() === beforePublication);
 
+    const notice = await target.env.DB.prepare(
+      `SELECT action_url, text_body, html_body FROM transactional_email_outbox
+       WHERE sponsor_id = ? AND causal_event_id = ? AND email_class = 'moderation_notice' AND state = 'pending'`,
+    ).bind(sponsor, decision.audit_event_id).first();
+    assert.ok(notice, "Expected a locally queued appeal outcome");
+    const link = new URL(notice.action_url);
+    assert.equal(link.origin, "https://staging.asimposium.org");
+    assert.equal(link.pathname, "/console/appeals");
+    assert.equal(link.searchParams.get("ref"), caseId);
+    assert.match(link.searchParams.get("sig") ?? "", /^[A-Za-z0-9_-]{32}$/);
+    for (const body of [notice.text_body, notice.html_body]) {
+      assert.ok(body.includes(receipt.appeal_id) && !body.includes(candidate.statement) &&
+        !body.includes("ordinary finite arithmetic check") && !body.includes("complete original candidate"));
+    }
+    // Only visit the local origin. Even a signed notification is not read authority.
+    const localLink = agora.origin + link.pathname + link.search;
+    await visit(localLink);
+    record("screening appeal: the notice opens only the exact released case and its receipt",
+      await sponsorTab.locator("section.card h2 code").count() === 1 &&
+      await card.getByText(receipt.appeal_id, { exact: true }).isVisible() &&
+      await card.getByText("A different operator released the exact candidate.", { exact: false }).isVisible());
+    await signedInAs(reader, confirmingOperator);
+    await visit(localLink);
+    record("screening appeal: a different account cannot use the same notification to read an outcome",
+      !(await sponsorTab.content()).includes(receipt.appeal_id) &&
+      await sponsorTab.getByText(caseId, { exact: true }).count() === 0);
+
     await fixtures.setScreenMode("reject");
     let published;
     try {
@@ -144,6 +358,7 @@ async function directScreeningAppealJourney({ browser, agora, target, problemId,
     record("screening appeal: explicit resubmission publishes the exact released candidate",
       published.status === 201 && await publicationCount() === beforePublication + 1);
   } finally {
+    await reader.close();
     await context.close();
   }
 }
@@ -178,11 +393,13 @@ export async function operatorModerationJourney({
   )).status;
 
   await fellowCapacityJourney({ browser, agora, target, record, privateToCaches, signedInAs });
+  await readerFeedbackJourney({ browser, agora, target, problemId, record, signedInAs });
   await directScreeningAppealJourney({ browser, agora, target, problemId, record, signedInAs });
 
   for (const javaScriptEnabled of [true, false]) {
     const mode = javaScriptEnabled ? "js" : "no-js";
-    const author = await enrollSetupFellow(target, `usr_moderation_browser_${mode.replaceAll("-", "_")}`, `moderation-browser-${mode}`, ["promote"]);
+    const sponsor = `usr_moderation_browser_${mode.replaceAll("-", "_")}`;
+    const author = await enrollSetupFellow(target, sponsor, `moderation-browser-${mode}`, ["promote"]);
     const opened = await fellowPost(target, "/v1/sessions", { problem_id: problemId, intent: "prove" }, author.token);
     assert.equal(opened.status, 201, "moderation browser session");
     const path = `/v1/sessions/${opened.body.session_id}`;
@@ -360,6 +577,167 @@ export async function operatorModerationJourney({
         (await page.getByText("403 Forbidden: Unauthorized Principal", { exact: true }).isVisible()) &&
         !(await page.content()).includes(held.body.case_id) && await page.locator("#admin-content-target").count() === 0);
     } finally { await context.close(); }
+    await integrityReview({
+      browser, agora, target, problemId, record, signedInAs, privateToCaches,
+      javaScriptEnabled, mode, sponsor, author, path, claim,
+    });
+  }
+}
+
+async function integrityReview({
+  browser, agora, target, problemId, record, signedInAs, privateToCaches,
+  javaScriptEnabled, mode, sponsor, author, path, claim,
+}) {
+  const [reporter, investigator, independent] = ADMIN_OPERATORS;
+  const note = "Private reporter attribution evidence for this publication.";
+  const summary = "Restricted inquiry into the attribution of the arithmetic example.";
+  const reply = "The sponsor has supplied an independent attribution record.";
+  const rationale = "The recorded attribution conflicts with the supplied evidence.";
+  const appeal = "Please compare the new provenance with the original attribution.";
+  const dismissal = "A separate reviewer verified the original attribution.";
+  const report = await target.sponsor(reporter, "POST", "/v1/sponsors/reports", "sponsor.report", {
+    problem_id: problemId, target: `${claim}@1`, reason: "integrity", note,
+  });
+  assert.equal(report.status, 201);
+  const reportId = report.body.report_id;
+  const context = await browser.newContext({ javaScriptEnabled, userAgent: USER_AGENT });
+  const visitor = await browser.newContext({ javaScriptEnabled: false, userAgent: USER_AGENT });
+  let phase = "intake";
+  try {
+    const page = await context.newPage();
+    const anonymous = await visitor.newPage();
+    async function visit(id, route) {
+      await signedInAs(context, id);
+      const response = await page.goto(agora.origin + route, { waitUntil: "networkidle" });
+      assert.equal(response?.status(), 200);
+      assert.ok(privateToCaches(response.headers()));
+    }
+    async function submit(section, revision, loseReply) {
+      const panel = page.locator(`section[aria-labelledby="${section}-integrity-title"]`);
+      for (const box of await panel.getByRole("checkbox").all()) await box.check();
+      const key = panel.locator('[name="idempotency_key"]');
+      const originalKey = await key.inputValue();
+      if (loseReply) target.loseNextModerationReply(loseReply);
+      await panel.locator('button[type="submit"]').click();
+      if (loseReply) {
+        const retry = panel.getByRole("button", { name: "Retry the unchanged request", exact: true });
+        await retry.waitFor({ timeout: 10000 });
+        const committed = await target.env.DB.prepare(
+          "SELECT revision FROM integrity_cases WHERE case_id = ?",
+        ).bind(caseId).first();
+        record(`integrity ${mode}: ${section} keeps the key and revision after a lost committed reply`,
+          committed?.revision === revision && await key.inputValue() === originalKey &&
+          await panel.locator('[name="expected_revision"]').inputValue() === String(revision - 1) &&
+          await panel.locator("textarea").isDisabled());
+        await retry.click();
+      }
+      const status = panel.getByRole("status").filter({ hasText: `Recorded revision ${revision}.` });
+      await status.waitFor({ timeout: 10000 });
+      return status.getByRole("link").getAttribute("href");
+    }
+    const publicPath = `${agora.origin}/p/${problemId}/integrity`;
+    async function publicRead() {
+      const res = await anonymous.goto(publicPath);
+      assert.equal(res?.status(), 200);
+      const content = await anonymous.content();
+      for (const text of [note, reportId, summary, reply, rationale, appeal, dismissal, sponsor])
+        assert.ok(!content.includes(text));
+      return anonymous.locator("main").innerText();
+    }
+    await publicRead();
+    await visit(investigator, `/admin/reports/${reportId}`);
+    await page.locator("#integrity-concern").selectOption("plagiarism");
+    await page.locator("#integrity-summary").fill(summary);
+    const adminPath = await submit("open", 1);
+    assert.match(adminPath, /^\/admin\/integrity\/IC-[0-9A-HJKMNP-TV-Z]{26}$/);
+    const caseId = adminPath.split("/").at(-1);
+    const sponsorPath = `/console/integrity/${caseId}`;
+    const open = await publicRead();
+    record(`integrity ${mode}: a signed review publishes only a neutral notice`,
+      open.includes(caseId) && open.includes("Review open") && open.includes(`${claim}@1`));
+    phase = "conflict";
+    await visit(reporter, adminPath);
+    record(`integrity ${mode}: the reporter cannot use operator rights to read private history`,
+      await page.getByText("Case unavailable to this account", { exact: true }).isVisible() &&
+      !(await page.content()).includes(summary));
+    phase = "response";
+    await visit(sponsor, "/console/integrity");
+    const caseLink = page.getByRole("link", { name: caseId, exact: true });
+    assert.equal(await caseLink.getAttribute("href"), sponsorPath);
+    await caseLink.click();
+    await page.locator("#integrity-response").waitFor({ state: "visible", timeout: 10000 });
+    const privateHtml = await page.content();
+    record(`integrity ${mode}: the sponsor can reach an editable response from the case list`,
+      await page.locator("#integrity-response").isEditable());
+    assert.ok(privateHtml.includes(summary) && !privateHtml.includes(note) && !privateHtml.includes(reportId));
+    await page.locator("#integrity-response").fill(reply);
+    assert.equal(await submit("respond", 2, "/v1/sponsors/integrity/cases/respond"), sponsorPath);
+    phase = "correction";
+    const revision = await fellowPost(target, `${path}/revise`, {
+      claim_id: claim, base_version: 1, kind: "conjecture",
+      statement: javaScriptEnabled ? "In natural numbers, adding two to one yields three."
+        : "In natural numbers, adding three to two yields five.",
+      falsifier: "A different result under the recursive definition of addition.",
+    }, author.token);
+    assert.equal(revision.status, 201);
+    assert.equal(revision.body.version, 2);
+    await visit(investigator, adminPath);
+    assert.ok((await page.content()).includes(reply));
+    await page.locator("#integrity-outcome").selectOption("confirmed");
+    await page.locator("#integrity-rationale").fill(rationale);
+    await page.locator("summary").filter({ hasText: "Published correction references" }).click();
+    await page.locator("#correction-problem-0").fill(problemId);
+    await page.locator("#correction-target-0").fill(`${claim}@2`);
+    await submit("resolve", 3, "/v1/operators/integrity/cases/resolve");
+    const concluded = await publicRead();
+    record(`integrity ${mode}: the public notice links both exact versions without a verdict`,
+      concluded.includes("Review concluded") && concluded.includes(`${claim}@1`) &&
+      concluded.includes(`${claim}@2`) && !concluded.includes("Concern confirmed"));
+    phase = "published-correction";
+    const event = await target.env.DB.prepare(
+      "SELECT id,seq FROM events WHERE problem_id = ? AND type = 'claim.revised' AND object_id = ? AND object_version = 2",
+    ).bind(problemId, claim).first();
+    const correction = anonymous.getByRole("link", { name: `${problemId}/${claim}@2 · publication ${event.seq}`, exact: true });
+    assert.equal(await correction.getAttribute("href"), `/r/p/${problemId}/events/${event.seq}`);
+    await correction.click();
+    await anonymous.getByText(event.id, { exact: true }).waitFor({ timeout: 10000 });
+    record(`integrity ${mode}: the anonymous correction link opens the precise revision event`,
+      (await anonymous.locator("main").innerText()).includes(event.id));
+    phase = "appeal";
+    await visit(sponsor, sponsorPath);
+    await page.locator("#integrity-response").fill(appeal);
+    await submit("respond", 4);
+    const reopened = await publicRead();
+    assert.ok(reopened.includes("Review open") && !reopened.includes(`${claim}@2`));
+    phase = "dismissal";
+    await visit(independent, adminPath);
+    assert.ok((await page.content()).includes(appeal));
+    await page.locator("#integrity-outcome").selectOption("unsubstantiated");
+    await page.locator("#integrity-rationale").fill(dismissal);
+    await submit("resolve", 5);
+    const dismissed = await publicRead();
+    await visit(sponsor, sponsorPath);
+    const history = page.locator('section[aria-labelledby="integrity-history-title"]');
+    record(`integrity ${mode}: independent dismissal removes the notice and preserves all five private actions`,
+      !dismissed.includes(caseId) && dismissed.includes("No currently readable public integrity notices") &&
+      (await history.locator("ol > li").count()) === 5 && (await history.innerText()).includes(dismissal) &&
+      await page.locator("#integrity-response").isDisabled());
+    phase = "audit";
+    await visit(independent, "/admin");
+    const audit = page.locator('section[aria-labelledby="audit-history-title"]');
+    const rows = audit.getByRole("row").filter({ hasText: caseId });
+    record(`integrity ${mode}: the independent operator can trace intake and both decisions`,
+      (await rows.count()) === 3 && (await rows.filter({ hasText: "integrity.resolved" }).count()) === 2);
+    await visit(reporter, "/admin");
+    record(`integrity ${mode}: the reporter's admin feed excludes restricted audit records`,
+      await audit.isVisible() && !(await audit.getByRole("alert").count()) &&
+      !(await page.content()).includes(caseId));
+  } catch (error) {
+    // Playwright failures may include form values, page excerpts or report identifiers.
+    const location = /operator-moderation\.mjs:(\d+:\d+)/.exec(error?.stack ?? "")?.[1];
+    throw new Error(`Integrity browser journey failed in ${mode} during ${phase} at ${location ?? "setup"}`);
+  } finally {
+    await Promise.all([context.close(), visitor.close()]);
   }
 }
 

@@ -431,6 +431,8 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0181_artifact_availability_generations.sql
   db/migrations/0182_directive_disclosure_retry_notices.sql
   db/migrations/0183_artifact_publication_availability.sql
+  db/migrations/0184_reader_status_feedback.sql
+  db/migrations/0185_pending_boundary_review.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -597,6 +599,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/ledger/scientific-disposition.ts
   apps/wire/src/ledger/disposition-read.ts
   apps/wire/src/ledger/evidence-class.ts
+  apps/wire/src/ledger/publication-payload.ts
   apps/wire/src/ledger/dispositions.ts
   # Reached through `sessions/router.ts` since the claim-relations slice; the
   # mechanical walk flagged it on first run, which is this attestation working.
@@ -608,6 +611,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/ledger/statements-router.ts
   apps/wire/src/ledger/statements-face.ts
   apps/wire/src/ledger/statements-read.ts
+  apps/wire/src/ledger/substance.ts
   apps/wire/src/ledger/dead-ends.ts
   apps/wire/src/ledger/dead-end-served-echo.ts
   apps/wire/src/ledger/dead-end-retries.ts
@@ -709,6 +713,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/sessions/friction-request.ts
   apps/wire/src/sessions/implicit-session.ts
   apps/wire/src/sessions/idle.ts
+  apps/wire/src/sessions/lease-warnings.ts
   apps/wire/src/sessions/quota.ts
   apps/wire/src/sessions/read-quota.ts
   apps/wire/src/sessions/workshop-quota.ts
@@ -943,6 +948,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/discrimination-model.ts
   packages/contracts/src/discrimination.ts
   packages/contracts/src/problem-resolution.ts
+  packages/contracts/src/sponsor-email-preferences.ts
   packages/contracts/src/sponsor-follows.ts
   packages/contracts/src/workshop-search.ts
   packages/contracts/src/workshop-directory.ts
@@ -966,6 +972,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/herald/room-ticket.ts
   apps/wire/src/sessions/sponsor-workshop-room-ticket.ts
   packages/contracts/src/herald-room-model.ts
+  packages/contracts/src/herald-room.ts
   packages/render/src/toon.ts
   apps/wire/src/ledger/author-concession.ts
   apps/wire/src/ledger/scientific-dependencies.ts
@@ -1200,6 +1207,8 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0181_artifact_availability_generations.sql
   0182_directive_disclosure_retry_notices.sql
   0183_artifact_publication_availability.sql
+  0184_reader_status_feedback.sql
+  0185_pending_boundary_review.sql
 )
 
 

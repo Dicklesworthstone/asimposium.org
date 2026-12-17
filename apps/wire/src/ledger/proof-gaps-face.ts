@@ -1,6 +1,7 @@
 import type { ProofGapsResponse } from "@asimposium/contracts/proof-gaps";
 import { type Projection, screeningNoticeText } from "@asimposium/render";
 import { STRICT_HTML_CSP } from "../http/envelope.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 
 export type ProofGapFace = "json" | "md" | "html";
 export const PROOF_GAP_FACE_MAX_BYTES = 512 * 1024;
@@ -144,9 +145,7 @@ export async function proofGapResponse(
       "link",
       `<${proofGapPath(face.problem_id, format, face.cursor, null, face.next_after)}>; rel="next"`,
     );
-  const matches = (request.headers.get("if-none-match") ?? "")
-    .split(",")
-    .some((value) => [etag, `W/${etag}`, "*"].includes(value.trim()));
+  const matches = ifNoneMatchMatches(request.headers.get("if-none-match"), etag);
   return new Response(matches || request.method === "HEAD" ? null : body, {
     status: matches ? 304 : 200,
     headers,

@@ -675,7 +675,7 @@ test("commentary reports preserve sponsor authorship, exact entries, and indepen
       [original.item, originalReceipt, "commentary.posted"],
       [replacement.item, replacementReceipt, "commentary.superseded"],
     ] as const) {
-      const detail = await readOperatorReportDetail(f.db, receipt.report_id);
+      const detail = await readOperatorReportDetail(f.db, receipt.report_id, "operator");
       assert.ok(detail);
       assert.equal(detail.target_ref, entry.commentary_id);
       assert.equal(detail.report.target_kind, "commentary");
@@ -691,7 +691,7 @@ test("commentary reports preserve sponsor authorship, exact entries, and indepen
       assert.equal(payload.body, entry.body);
       assert.equal(payload.supersedes_commentary_id, entry.supersedes_commentary_id);
     }
-    const queue = JSON.stringify(await (await operatorReportsQueue(f.db)).json());
+    const queue = JSON.stringify(await (await operatorReportsQueue(f.db, "operator")).json());
     assert.ok(!queue.includes(note));
     assert.ok(!queue.includes("COMMENTARY_REPORT_CANARY"));
     const resolved = await operatorReportResolution(
@@ -706,11 +706,12 @@ test("commentary reports preserve sponsor authorship, exact entries, and indepen
     );
     assert.equal(resolved.status, 200);
     assert.equal(
-      (await readOperatorReportDetail(f.db, originalReceipt.report_id))?.report.status,
+      (await readOperatorReportDetail(f.db, originalReceipt.report_id, "operator"))?.report.status,
       "pending",
     );
     assert.equal(
-      (await readOperatorReportDetail(f.db, replacementReceipt.report_id))?.report.status,
+      (await readOperatorReportDetail(f.db, replacementReceipt.report_id, "operator"))?.report
+        .status,
       "dismissed",
     );
     assert.deepEqual(
@@ -769,24 +770,30 @@ test("commentary reports withhold unpublished and lawfully redacted source bytes
     };
     f.sql.query("UPDATE problems SET public_seq=? WHERE id=?").run(original.item.seq - 1, PROBLEM);
     await unavailable();
-    assert.deepEqual((await readOperatorReportDetail(f.db, receipt.report_id))?.source, {
-      state: "unavailable",
-      reason: "not-public",
-    });
+    assert.deepEqual(
+      (await readOperatorReportDetail(f.db, receipt.report_id, "operator"))?.source,
+      {
+        state: "unavailable",
+        reason: "not-public",
+      },
+    );
     f.sql.query("UPDATE problems SET public_seq=? WHERE id=?").run(original.item.seq, PROBLEM);
     f.sql.query("UPDATE problems SET status='private-draft' WHERE id=?").run(PROBLEM);
     await unavailable();
-    assert.deepEqual((await readOperatorReportDetail(f.db, receipt.report_id))?.source, {
-      state: "unavailable",
-      reason: "not-public",
-    });
+    assert.deepEqual(
+      (await readOperatorReportDetail(f.db, receipt.report_id, "operator"))?.source,
+      {
+        state: "unavailable",
+        reason: "not-public",
+      },
+    );
     f.sql.query("UPDATE problems SET status='active' WHERE id=?").run(PROBLEM);
     const event = f.sql
       .query("SELECT event_id FROM problem_commentaries WHERE id=?")
       .get(original.item.commentary_id) as { event_id: string };
     await redactEventContent(f.db, event.event_id, "privacy", new Date().toISOString());
     await unavailable();
-    const detail = await readOperatorReportDetail(f.db, receipt.report_id);
+    const detail = await readOperatorReportDetail(f.db, receipt.report_id, "operator");
     assert.deepEqual(detail?.source, { state: "unavailable", reason: "redacted" });
     assert.ok(!JSON.stringify(detail).includes("WITHHELD_COMMENTARY_REPORT_CANARY"));
     const replay = await report();
@@ -915,6 +922,15 @@ test("sponsor-owned commentary cases support durable hold, sealed replay, operat
     const listedForSponsor = await sponsorScreeningCases(f.db, SPONSOR, heldBody.case_id);
     assert.equal(listedForSponsor.cases.length, 1);
     assert.equal(listedForSponsor.cases[0]?.state, "pending");
+
+    assert.deepEqual(
+      await decideScreeningCase(f.db, SPONSOR, {
+        caseId: heldBody.case_id,
+        decision: "release",
+        reason: "An operator cannot approve their own commentary.",
+      }),
+      { ok: false, reason: "reviewer" },
+    );
 
     // 2. Operator releases the sponsor-owned case -> exact retry publishes with 0 extra AI calls.
     const decision = await decideScreeningCase(f.db, "op_reviewer_1", {

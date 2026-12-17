@@ -18,7 +18,7 @@ import {
 } from "../../src/enrollment/service.ts";
 import type { Env } from "../../src/env.ts";
 import { reviewRequestView } from "../../src/review-requests/service.ts";
-import { readRequest } from "../../src/review-requests/store.ts";
+import { REQUEST_SELECT_SQL, readRequest } from "../../src/review-requests/store.ts";
 import { PROBLEM, publicationContextFixture } from "../support/publication-context.ts";
 import { syntheticScreeningObservation } from "../support/screening.ts";
 
@@ -35,7 +35,19 @@ afterEach(() => {
 });
 
 async function mounted() {
-  const fixture = await publicationContextFixture();
+  let afterSelection: (() => Promise<void>) | undefined;
+  let afterReplay: (() => Promise<void>) | undefined;
+  const fixture = await publicationContextFixture((text) => {
+    if (text.includes("FROM review_request_replays WHERE")) {
+      const run = afterReplay;
+      afterReplay = undefined;
+      return run?.();
+    }
+    if (!text.startsWith(REQUEST_SELECT_SQL)) return;
+    const run = afterSelection;
+    afterSelection = undefined;
+    return run?.();
+  });
   fixtures.push(fixture);
   const replayKey = "A".repeat(43);
   const service = new EnrollmentService({
@@ -83,7 +95,13 @@ async function mounted() {
     ENROLLMENT_REPLAY_KEY: replayKey,
   } as Env;
   let key = 0;
-  async function call(path: string, body?: unknown, actor = reviewer, expected = 200) {
+  async function call(
+    path: string,
+    body?: unknown,
+    actor = reviewer,
+    expected = 200,
+    keyOverride?: string,
+  ) {
     const response = await app.fetch(
       new Request(`https://a.asimposium.org${path}`, {
         method: body === undefined ? "GET" : "POST",
@@ -95,14 +113,14 @@ async function mounted() {
             ? {}
             : {
                 "content-type": "application/json",
-                "idempotency-key": `invitation-session-${++key}`,
+                "idempotency-key": keyOverride ?? `invitation-session-${++key}`,
               }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }),
       env,
     );
-    expect(response.status, await response.clone().text()).toBe(expected);
+    expect(response.status).toBe(expected);
     return response;
   }
   async function open(actor: typeof author) {
@@ -149,20 +167,37 @@ async function mounted() {
     reviewer,
     201,
   );
-  const receipt = ReviewRequestReceiptSchema.parse(
-    await (
-      await call(
-        `/v1/p/${PROBLEM}/review-requests`,
-        { claim_id: claim.claim_id, claim_version: 1, reviewer_id: reviewer.binding.fellowId },
-        author,
-        201,
-      )
-    ).json(),
-  );
+  const offer = (expected = 201) =>
+    call(
+      `/v1/p/${PROBLEM}/review-requests`,
+      { claim_id: claim.claim_id, claim_version: 1, reviewer_id: reviewer.binding.fellowId },
+      author,
+      expected,
+      "invitation-offer",
+    );
+  const receipt = ReviewRequestReceiptSchema.parse(await (await offer()).json());
   const path = `/v1/p/${PROBLEM}/review-requests/${receipt.request_id}`;
   const view = async (actor = reviewer) =>
     ReviewRequestViewSchema.parse(await (await call(path, undefined, actor)).json());
-  const accept = () => call(`${path}/respond`, { action: "accept", expected_version: 1 });
+  const accept = (expected = 200) =>
+    call(
+      `${path}/respond`,
+      { action: "accept", expected_version: 1 },
+      reviewer,
+      expected,
+      "invitation-accept",
+    );
+  const revoke = (actor: typeof reviewer) =>
+    service.revokeCredential(
+      actor.sponsor,
+      {
+        fellow_id: actor.binding.fellowId,
+        credential_id: actor.binding.credentialId,
+        confirm: "revoke-credential",
+        step_up_authenticated_at: Math.floor(Date.now() / 1000),
+      },
+      { idempotencyKey: "invitation-revoke" },
+    );
   return {
     ...fixture,
     service,
@@ -174,9 +209,85 @@ async function mounted() {
     claim,
     path,
     view,
+    offer,
     accept,
+    revoke,
     call,
+    afterReplay(run: () => Promise<void>) {
+      afterReplay = run;
+    },
+    afterSelection(run: () => Promise<void>) {
+      afterSelection = run;
+    },
   };
+}
+
+for (const operation of ["offer", "accept"] as const) {
+  test(`private ${operation} replay withholds the receipt after mid-read revocation`, async () => {
+    const f = await mounted();
+    const actor = operation === "offer" ? f.author : f.reviewer;
+    const original = operation === "offer" ? f.receipt : await (await f.accept()).json();
+    const state = () =>
+      f.sql
+        .query(`SELECT (SELECT COUNT(*) FROM review_request_events) AS events,
+        (SELECT COUNT(*) FROM review_request_replays) AS replays,
+        (SELECT COUNT(*) FROM fellow_inbox_notices WHERE target_id=?) AS notices`)
+        .get(f.receipt.request_id);
+    const before = state();
+    expect(await (await f[operation]()).json()).toEqual(original);
+    let revoked = false;
+    f.afterReplay(async () => {
+      await f.revoke(actor);
+      revoked = true;
+    });
+    const response = await f[operation](401);
+    expect(revoked).toBe(true);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const raw = await response.text();
+    for (const value of [
+      f.receipt.request_id,
+      f.claim.claim_id,
+      f.receipt.author_id,
+      f.receipt.reviewer_id,
+    ])
+      expect(raw).not.toContain(value);
+    expect(state()).toEqual(before);
+  });
+}
+
+for (const page of ["list", "detail"]) {
+  for (const change of ["revoke", "hide", "membership"]) {
+    test(`private invitation ${page} rechecks ${change} after selection`, async () => {
+      const f = await mounted();
+      await f.accept();
+      const path = page === "list" ? `/v1/p/${PROBLEM}/review-requests` : f.path;
+      const binding = f.reviewer.binding;
+      if (change === "membership")
+        f.sql.query("UPDATE problems SET unlisted=1 WHERE id=?").run(PROBLEM);
+      const before = await f.call(path);
+      expect((await before.text()).includes(f.receipt.request_id)).toBe(true);
+      let changed = false;
+      f.afterSelection(async () => {
+        if (change === "revoke") {
+          await f.revoke(f.reviewer);
+        } else if (change === "membership") {
+          f.sql
+            .query("DELETE FROM problem_memberships WHERE fellow_id=? AND problem_id=?")
+            .run(binding.fellowId, PROBLEM);
+        } else {
+          f.visible("problem", "hidden");
+        }
+        changed = true;
+      });
+      const denied = await f.call(path, undefined, f.reviewer, change === "revoke" ? 401 : 404);
+      expect(changed).toBe(true);
+      expect(denied.headers.get("cache-control")).toBe("private, no-store");
+      const raw = await denied.text();
+      const { fellowId } = f.author.binding;
+      for (const field of [f.receipt.request_id, f.claim.claim_id, fellowId])
+        expect(raw).not.toContain(field);
+    });
+  }
 }
 
 test("accepted invitation reopens its exact isolated review target", async () => {
@@ -242,6 +353,33 @@ test("accepted invitation reopens its exact isolated review target", async () =>
   expect(openAction(stale)).toBeUndefined();
 });
 
+test("an idle review session gives way to a fresh session before the scheduled sweep", async () => {
+  const f = await mounted();
+  await f.accept();
+  const request = { problem_id: PROBLEM, intent: "review" };
+  const prior = SessionOpenResponseSchema.parse(
+    await (await f.call("/v1/sessions", request, f.reviewer, 201)).json(),
+  );
+  const pack = (view: Awaited<ReturnType<typeof f.view>>) =>
+    view.next_actions.find((action) => action.url.includes("/pack?profile=review&"));
+  expect(pack(await f.view())?.url).toContain(prior.session_id);
+  f.sql
+    .query("UPDATE sessions SET idle_close_at = ? WHERE session_id = ?")
+    .run(new Date(Date.now() - 1000).toISOString(), prior.session_id);
+  const idle = await f.view();
+  expect(pack(idle)).toBeUndefined();
+  const opener = idle.next_actions.find(
+    (action) => action.method === "POST" && action.url === "/v1/sessions",
+  );
+  if (!opener) throw new Error("No fresh session action for an idle reviewer");
+  expect(opener.why).toContain(JSON.stringify(request));
+  const fresh = SessionOpenResponseSchema.parse(
+    await (await f.call(opener.url, request, f.reviewer, 201)).json(),
+  );
+  expect(fresh.session_id).not.toBe(prior.session_id);
+  expect(pack(await f.view())?.url).toContain(fresh.session_id);
+});
+
 test("recovery withholds writes after authority or target changes", async () => {
   const f = await mounted();
   await f.accept();
@@ -278,6 +416,14 @@ test("recovery withholds writes after authority or target changes", async () => 
   f.sql.query("UPDATE problems SET status='resolved' WHERE id=?").run(PROBLEM);
   expect(hasOpen(await f.view())).toBe(false);
   f.sql.query("UPDATE problems SET status='active' WHERE id=?").run(PROBLEM);
+  expect(hasOpen(await f.view())).toBe(true);
+  // The original claim is still readable, but a change to the problem
+  // statement can prevent review until the claim is reanchored.
+  f.sql.query("UPDATE claims SET statement_drift=1 WHERE problem_id=?").run(PROBLEM);
+  const drifted = await f.view();
+  expect(hasOpen(drifted)).toBe(false);
+  expect(drifted.next_actions.some((action) => action.url.endsWith("/respond"))).toBe(true);
+  f.sql.query("UPDATE claims SET statement_drift=0 WHERE problem_id=?").run(PROBLEM);
   expect(hasOpen(await f.view())).toBe(true);
   const row = await readRequest(f.db, PROBLEM, f.reviewer.binding.fellowId, f.receipt.request_id);
   expect(row).not.toBeNull();

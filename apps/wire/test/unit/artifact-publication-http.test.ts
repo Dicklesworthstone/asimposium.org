@@ -685,6 +685,20 @@ test("does not consume a body for an unrelated route", async () => {
   assert.equal(await handleArtifactPublicationHttp(r, f.ops), undefined);
   assert.equal(await r.text(), "untouched");
 });
+test("conflicting publication consent is refused before decoding or queuing", async () => {
+  const { calls, result } = await response(
+    request(publishPath, {
+      method: "POST",
+      headers: post().headers,
+      body: `{"publish":false,${JSON.stringify(input).slice(1)}`,
+    }),
+  );
+  assert.equal(result.status, 400);
+  assert.deepEqual(calls, [
+    ["auth", "TEST-TOKEN"],
+    ["problem", "SCHEMA_INVALID"],
+  ]);
+});
 test("body budget counts streamed bytes, not a missing Content-Length", async () => {
   let cancelled = false;
   const stream = new ReadableStream({

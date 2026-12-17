@@ -5,9 +5,12 @@ import {
   ProblemFaceResponseSchema,
   ProblemNextResponseSchema,
   ProblemStatementReviewEventSchema,
+  parseUnambiguousJson,
   ScreeningPromotionDeniedResponseSchema,
   ScreeningPublicationProvenanceSchema,
   SessionCloseResponseSchema,
+  SessionOpenRequestSchema,
+  SessionOpenResponseSchema,
   SponsorInboxResponseSchema,
   TriageResponseSchema,
 } from "@asimposium/contracts";
@@ -1373,6 +1376,41 @@ async function statementReviewDiscovery({
   assert.equal(declined.status, "declined");
   await call(invitationsPath, statementInvitation(declining.fellowId), author, 409);
   const uncertainInvitation = await inviteStatementReviewer(uncertain, "unclear");
+  // A returning reviewer can follow the invitation without reconstructing
+  // session admission or guessing which pack carries the statement action.
+  SessionCloseResponseSchema.parse(
+    await call(
+      `/v1/sessions/${uncertain.session}/close`,
+      { handback: "Return to the first formulation after checking the path convention." },
+      uncertain.token,
+      201,
+    ),
+  );
+  const readInvitation = async (token) =>
+    ReviewRequestViewSchema.parse(await call(uncertainInvitation.requestPath, undefined, token));
+  const opensSession = (action) => action.method === "POST" && action.url === "/v1/sessions";
+  assert.ok(!(await readInvitation(author)).next_actions.some(opensSession));
+  const returning = await readInvitation(uncertain.token);
+  assert.ok(!returning.next_actions.some((action) => action.url.includes("/pack?")));
+  const opener = returning.next_actions.find(opensSession);
+  assert.ok(opener, "the accepted statement invitation can resume after session close");
+  const request = /^Use (\{.+\}) with a new Idempotency-Key/.exec(opener.why);
+  assert.ok(request);
+  const openBody = SessionOpenRequestSchema.parse(parseUnambiguousJson(request[1]));
+  assert.deepEqual(openBody, { problem_id: problem, intent: "review" });
+  const resumed = SessionOpenResponseSchema.parse(
+    await call(opener.url, openBody, uncertain.token, 201),
+  );
+  assert.notEqual(resumed.session_id, uncertain.session);
+  uncertain.session = resumed.session_id;
+  const current = await readInvitation(uncertain.token);
+  assert.ok(!current.next_actions.some(opensSession));
+  const working = current.next_actions.find((action) => action.url.includes("profile=working"));
+  assert.equal(
+    working?.url,
+    `/v1/sessions/${uncertain.session}/pack?profile=working&max_tokens=8000`,
+  );
+  PackResponseSchema.parse(await call(working.url, undefined, uncertain.token));
   assert.equal((await reviewFromPack(uncertain, "statement-unclear")).status, "sharpening");
   await completeStatementInvitation(uncertain, uncertainInvitation);
   assert.equal(

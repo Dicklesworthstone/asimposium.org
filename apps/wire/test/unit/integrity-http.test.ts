@@ -1,12 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
-import { ProblemDocumentSchema } from "@asimposium/contracts";
+import { AdminReportResolutionRequestSchema, ProblemDocumentSchema } from "@asimposium/contracts";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createIntegrityCaseRouter } from "../../src/moderation/integrity-http.ts";
 import { openIntegrityCase } from "../../src/moderation/integrity-store.ts";
+import { operatorReportResolution } from "../../src/moderation/operator-http.ts";
 import {
+  FELLOW,
   INTEGRITY_OPERATOR,
+  INTEGRITY_REPORTER,
   INTEGRITY_RESPONSE,
   integrityCaseFixture,
   openRequest,
+  resolveRequest,
   SPONSOR,
 } from "../support/integrity-cases.ts";
 
@@ -87,6 +92,138 @@ test("private integrity HTTP binds each signed action and preserves sponsor-only
   expect(verified).toContain(`${OPERATOR_PATH}/open operator.integrity.cases.open`);
   expect(verified).toContain(`${SPONSOR_PATH}/respond sponsor.integrity.cases.respond`);
   expect(verified).toContain(`${SPONSOR_PATH}/read sponsor.integrity.cases.read`);
+});
+
+test("private operator reads exclude both parties before pagination and follow transfers", async () => {
+  const f = await setup();
+  const request = openRequest(f.reportId);
+  const first = await openIntegrityCase(f.db, INTEGRITY_OPERATOR, request, "first");
+  const other = "usr_integrity_other";
+  const report = await f.report("C-1@1", other);
+  const second = await openIntegrityCase(
+    f.db,
+    INTEGRITY_OPERATOR,
+    openRequest(report.report_id),
+    "second",
+  );
+  let operatorId = INTEGRITY_OPERATOR;
+  const app = createIntegrityCaseRouter({
+    db: f.db,
+    verifiedOperator: async (request) => ({
+      principal: { type: "operator", operatorId, serviceEnvelopeKid: "fixture" },
+      rawBody: new Uint8Array(await request.arrayBuffer()),
+    }),
+  });
+  async function post(operation: string, body: unknown, status = 200) {
+    const result = await app.request(`https://a.asimposium.org${OPERATOR_PATH}/${operation}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "conflict-check" },
+      body: JSON.stringify(body),
+    });
+    expect(result.status).toBe(status);
+    expect(result.headers.get("cache-control")).toBe("private, no-store");
+    return result.json();
+  }
+  await f.publish("C-2");
+  const pending = await f.report("C-2@1");
+  operatorId = SPONSOR;
+  const refused = await post("open", openRequest(pending.report_id), 403);
+  expect(ProblemDocumentSchema.parse(refused).code).toBe("WRITE_REFUSED");
+  const dismiss = (operator: string, db = f.db) =>
+    operatorReportResolution(
+      db,
+      operator,
+      {
+        report_id: pending.report_id,
+        resolution: "dismiss",
+        reason: "The publication has adequate attribution.",
+      },
+      "dismiss-pending",
+    );
+  const denied = await dismiss(SPONSOR);
+  expect(denied.status).toBe(404);
+  expect(denied.headers.get("cache-control")).toBe("private, no-store");
+  const problem = ProblemDocumentSchema.parse(await denied.json());
+  expect(problem.code).toBe("MODERATION_TARGET_NOT_FOUND");
+  const example = AdminReportResolutionRequestSchema.parse(
+    "example" in problem ? problem.example : undefined,
+  );
+  expect(example.reason).not.toContain("adequate attribution");
+  expect((await dismiss(INTEGRITY_OPERATOR)).status).toBe(200);
+  expect(await (await dismiss(SPONSOR)).json()).toEqual(problem);
+  expect(await post("open", openRequest(pending.report_id), 403)).toEqual(refused);
+  operatorId = INTEGRITY_OPERATOR;
+  expect(await post("query", { limit: 1 })).toMatchObject({ has_more: true });
+  for (const [reporter, own, visible] of [
+    [INTEGRITY_REPORTER, first, second],
+    [other, second, first],
+  ] as const) {
+    operatorId = reporter;
+    await post("read", { case_id: own.case_id }, 404);
+    for (const revision of [1, 2]) {
+      const denied = await post("resolve", resolveRequest(own.case_id, revision), 404);
+      expect(ProblemDocumentSchema.parse(denied).code).toBe("MODERATION_TARGET_NOT_FOUND");
+    }
+    await post("read", { case_id: visible.case_id });
+    expect(await post("query", { limit: 1 })).toMatchObject({
+      cases: [{ case_id: visible.case_id }],
+      has_more: false,
+      next_cursor: null,
+    });
+  }
+  const now = Date.now();
+  f.sql
+    .query(`INSERT INTO sponsor_fellow_transfers
+      (transfer_id,fellow_id,source_sponsor_id,target_sponsor_id,status,transfer_manifest_json,
+       request_digest,created_at,expires_at,resolved_at)
+      VALUES(?,?,?,?,'accepted','{}',?,?,?,?)`)
+    .run(
+      `TRF-${"A".repeat(26)}`,
+      FELLOW,
+      SPONSOR,
+      INTEGRITY_OPERATOR,
+      "a".repeat(64),
+      now,
+      now + 1000,
+      now,
+    );
+  // The operator was eligible at the start of the request. The transfer
+  // completes between the eligibility query and the stored receipt read.
+  let transferred = false;
+  const duringReplay = {
+    prepare(sql: string) {
+      if (!transferred && sql.includes("FROM operator_command_receipts")) {
+        f.sql
+          .query("UPDATE enrollment_fellows SET sponsor_id = ? WHERE fellow_id = ?")
+          .run(INTEGRITY_OPERATOR, FELLOW);
+        transferred = true;
+      }
+      return f.db.prepare(sql);
+    },
+  } as D1Database;
+  const replay = await dismiss(INTEGRITY_OPERATOR, duringReplay);
+  expect(transferred).toBe(true);
+  expect(replay.status).toBe(404);
+  expect(await replay.json()).toEqual(problem);
+  for (operatorId of [INTEGRITY_OPERATOR, SPONSOR]) {
+    await post("read", { case_id: first.case_id }, 404);
+    expect(await post("query", {})).toMatchObject({ cases: [], has_more: false });
+  }
+  await expect(openIntegrityCase(f.db, INTEGRITY_OPERATOR, request, "first")).rejects.toThrow(
+    "NOT_FOUND",
+  );
+  await expect(
+    openIntegrityCase(
+      f.db,
+      INTEGRITY_OPERATOR,
+      {
+        ...request,
+        public_notice: !request.public_notice,
+      },
+      "first",
+    ),
+  ).rejects.toThrow("NOT_FOUND");
+  expect((await dismiss(INTEGRITY_OPERATOR)).status).toBe(404);
 });
 
 test("only authenticated signed bytes are parsed, never the unsigned transport body", async () => {

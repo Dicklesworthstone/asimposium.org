@@ -71,9 +71,10 @@ export function integrityWitnessGuard(witness: IntegritySourceWitness, publicOnl
 export async function readIntegrityReportSource(
   db: D1Database,
   reportId: string,
+  operatorId: string,
 ): Promise<IntegrityReportSource> {
-  const detail = await readOperatorReportDetail(db, reportId);
-  if (!detail || detail.report.category !== "integrity") throw new IntegrityCaseError("NOT_FOUND");
+  const detail = await readOperatorReportDetail(db, reportId, operatorId);
+  if (detail?.report.category !== "integrity") throw new IntegrityCaseError("NOT_FOUND");
   if (detail.report.status !== "pending") throw new IntegrityCaseError("CONFLICT");
   if (detail.source.state !== "available" || !detail.source.sponsor_id)
     throw new IntegrityCaseError("SOURCE_UNAVAILABLE");

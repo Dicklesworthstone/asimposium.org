@@ -1,4 +1,8 @@
-import type { DeadEndRetryWhen, RecordDeadEndRequest } from "@asimposium/contracts";
+import {
+  type DeadEndRetryWhen,
+  type RecordDeadEndRequest,
+  RecordDeadEndRequestSchema,
+} from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
   checkedD1Rows,
@@ -10,6 +14,19 @@ import {
  * changes the negative result. Prose and projection reasons are not predicates. */
 export const RETRY_PAGE_SIZE = 8;
 export const RETRY_MAX_BODY_BYTES = 32768;
+
+/** Use the same request fields at publication, disclosure and discovery.
+ * The ledger envelope adds metadata and older optional fields can be null. */
+export function decodeRetrySource(payload: Record<string, unknown>): RecordDeadEndRequest | null {
+  const request = Object.fromEntries(
+    Object.keys(RecordDeadEndRequestSchema.shape)
+      .filter((key) => payload[key] !== null && payload[key] !== undefined)
+      .map((key) => [key, payload[key]]),
+  );
+  const parsed = RecordDeadEndRequestSchema.safeParse(request);
+  return parsed.success ? parsed.data : null;
+}
+
 export interface RetryCursor {
   readonly seq: number;
   readonly id: string;

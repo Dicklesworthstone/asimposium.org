@@ -381,14 +381,15 @@ describe("operator moderation commands and honest readback", () => {
       expect(html).toContain("Pending report counts are unknown");
       expect(html).toContain("This does not mean that no decisions were recorded");
       expect(html).not.toContain("No items currently pending quarantine review");
-      expect(html).not.toContain("No pending reports in queue");
-      expect(html).not.toContain("No administrative actions recorded in log");
+      expect(html).not.toContain("No pending reports are available to you");
+      expect(html).not.toContain("No audit entries are available to you");
     }
     queueState = "ok";
     const html = renderToStaticMarkup(await AdminPage());
     expect(html).toContain("No items currently pending quarantine review");
-    expect(html).toContain("No pending reports in queue");
-    expect(html).toContain("No administrative actions recorded in log");
+    expect(html).toContain("No pending reports are available to you");
+    expect(html).toContain("No audit entries are available to you");
+    expect(html).toContain("The latest 100 actions you can view");
   });
 
   test("server-rendered controls retain native forms, confirmation, supported choices and a stable retry key", () => {

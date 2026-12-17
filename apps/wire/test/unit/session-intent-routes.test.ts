@@ -4,7 +4,7 @@ import {
   SessionOpenResponseSchema,
   SessionStatusResponseSchema,
 } from "@asimposium/contracts";
-import { fixture } from "./session-routes.test.ts";
+import { fixture } from "../support/session-routes.ts";
 
 // Mounted HTTP and actual SQL through the existing SQLite unit adapter. Native
 // Workerd journeys remain separate; these tests do not claim hosted acceptance.

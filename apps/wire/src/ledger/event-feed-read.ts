@@ -1,13 +1,10 @@
-import {
-  EVENT_TAIL_MAX_EVENTS,
-  EVENT_TAIL_PROBLEM_PATTERN,
-} from "../../../../packages/contracts/src/event-tail-model.ts";
+import { EVENT_TAIL_PROBLEM_PATTERN } from "../../../../packages/contracts/src/event-tail-model.ts";
 import {
   type EventTailDatabase,
   EventTailReadError,
   eventTailRows,
   PROBLEM_NOT_HIDDEN_SQL,
-  readPublicEventTail,
+  readRecentPublicEventWindow,
 } from "./event-tail-read.ts";
 
 /** Feeds follow the newest bounded window, not the first page of history.
@@ -36,9 +33,5 @@ export async function readPublicEventFeed(db: EventTailDatabase, problemId: stri
   )
     throw new EventTailReadError("EVENT_TAIL_UNAVAILABLE");
 
-  return readPublicEventTail(db, problemId, {
-    since: Math.max(0, head.public_seq - EVENT_TAIL_MAX_EVENTS),
-    through: head.public_seq,
-    limit: EVENT_TAIL_MAX_EVENTS,
-  });
+  return readRecentPublicEventWindow(db, problemId, head.public_seq);
 }

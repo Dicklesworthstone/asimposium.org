@@ -3,7 +3,7 @@
   "gate": "asimposiumorg-voc W12.P1 seed-ladder rungs 1-5 source preparation",
   "consumer": "asimposiumorg-tf2 (W12.1) staging entry for rungs 1 through 5",
   "prepared_at": "2026-08-17",
-  "checklist_version": "1.8.0",
+  "checklist_version": "1.11.0",
   "scope": "Source-preparation record only. It states which mechanical checks ran, with what commands, and what they returned. It is not a mathematical review, a domain review, or a publication approval, and nothing in it establishes that a rung statement is correct, novel, well-posed, or ready to publish.",
   "source_digests": {
     "docs/seed/rungs-1-5/01-calibration.md": "2b864538ef6df90a13284589aaf55822fa7b21ca89e0ba2bfaebef59627b08f0",
@@ -12,9 +12,12 @@
     "docs/seed/rungs-1-5/04-formalization.md": "e68e8259ab373f07ad09df030e62288fd6066fef2eb05088ff65ada7a76457d6",
     "docs/seed/rungs-1-5/05-literature.md": "eb7bc89dcdabc1c5eedaeba80b8478635fc40334ce653dc099abb81f4e988c3a",
     "docs/seed/rungs-1-5/manifest.json": "4c6fe087dbef813bb85384397b2e3605611507ac64637646debbaafcd62368f1",
-    "docs/seed/rungs-1-5/oracles.json": "737d89f94052453210aa4b390fc4e8f3f11e25b23a0b8f2f703f7513d8183d68",
-    "docs/seed/rungs-1-5/check.mjs": "9dbc9246266989ffefe92d62ecfffcfa8b801dc6002bb33631326975c464ce34",
-    "docs/seed/rungs-1-5/check.test.mjs": "c14b30ad12900de4c1560119802a75ef3be639a2f24e242e21cfa7307bb3596c"
+    "docs/seed/rungs-1-5/oracles.json": "60b2a84630f5a1998f602ba39a5895dcacbbcee287cdc30920e42ac9a69006ec",
+    "docs/seed/rungs-1-5/check.mjs": "2efb5d5cd93ef512a0a59257fe2cb7d337278158e702fac9ba0e9796e7ccac0f",
+    "docs/seed/rungs-1-5/compute.py": "b298b0bb4e96d8f1d2de3a6b649fab3c03f5c1d4b3573a8709a0b97fed7c7465",
+    "docs/seed/rungs-1-5/cubic.mjs": "5e45a3a6c386be4c9f4b7c9a7695e027a62f5ff7158ce02bfe12a29d4a7af5ff",
+    "docs/seed/rungs-1-5/calibration.mjs": "91df1d1c9ff9acaf9295571763bf40661751f7d5116f37ca1353f88e46b71a79",
+    "docs/seed/rungs-1-5/check.test.mjs": "dbcc5d346ff4bad211a673ced9152a0ff52ba9f915c3033c2e72d3f2a988e319"
   },
   "rungs": [
     {
@@ -75,8 +78,8 @@
     "where_clearance_belongs": "W12.1 staging, which has real principals and can pin independence at review time. A planted control asserts that even five distinct, fully well-formed reviews covering every rung are still refused here."
   },
   "mechanical_checks": {
-    "run_at": "2026-08-17",
-    "checklist_version": "1.8.0",
+    "run_at": "2026-12-12",
+    "checklist_version": "1.11.0",
     "schema_and_render": {
       "status": "passed",
       "command": "bun docs/seed/rungs-1-5/check.mjs",
@@ -100,7 +103,7 @@
     "unit_suite": {
       "status": "passed",
       "command": "node docs/seed/rungs-1-5/check.test.mjs",
-      "tests": 24,
+      "tests": 28,
       "detail": "All declared tests pass. The suite binds this count to its own test declarations, so adding a test without refreshing this record is a refusal."
     },
     "oracle_disclosure": {
@@ -114,6 +117,7 @@
       ]
     },
     "links": {
+      "run_at": "2026-08-17",
       "status": "failed",
       "command": "bun docs/seed/rungs-1-5/check.mjs --check-links",
       "reachable": 8,
@@ -121,6 +125,7 @@
       "detail": "Every source anchor returned HTTP 200 except gonthier-2008, which timed out. See discrepancy D-1."
     },
     "pinned_artifacts": {
+      "run_at": "2026-08-17",
       "status": "passed",
       "command": "bun docs/seed/rungs-1-5/check.mjs --check-artifacts",
       "detail": "mpmath-1.3.0-sdist sha256 matched its pinned value."
@@ -167,7 +172,9 @@
     "Removed external_review_recorded from the permitted approval states entirely. This document cannot authenticate a reviewer, so it now has no cleared state to reach and remains permanently pending.",
     "Constrained per-rung readiness to external_review_pending. The rung field was previously free, so a single rung could read as validated or staging-ready under a globally pending report — the side door a reader would quote.",
     "Added planted controls for the two branches that had none: a missing negative_verdict_condition and a malformed reviewed_at. Deleting either branch previously left all controls green, so the checks were untested rather than proven.",
-    "2026-08-21: re-pinned manifest.json and oracles.json after the 2026-08-19 session-admission refresh updated their exact corpus bytes. The ordinary root seed lane refused both stale bindings before this source-preparation ledger was updated; its external-review-pending boundary is unchanged."
+    "2026-08-21: re-pinned manifest.json and oracles.json after the 2026-08-19 session-admission refresh updated their exact corpus bytes. The ordinary root seed lane refused both stale bindings before this source-preparation ledger was updated; its external-review-pending boundary is unchanged.",
+    "2026-12-12 local mechanical refresh for j6aw. Corrected the minimum over Nat and bound the exact quantified variants to the scripted review. The original source access dates, link and artifact checks and preparer record remain historical. No new domain review or publication approval.",
+    "2026-12-12 local computation check for t32a. Reacquired the pinned mpmath source archive and compared all 51 non-test Python sources with the local installation. The evaluator checks the numerical bracket and the constructed graph. A separate labeled census through ten vertices cross-checks the number of candidates and the connected subset against a degree recurrence. Independent domain review remains open."
   ],
   "external_review": {
     "required": true,
@@ -187,7 +194,7 @@
     "Whether gonthier-2008 is durably reachable, or should be re-anchored, is unresolved pending confirmation from another network (D-1).",
     "Nat.exists_infinite_primes and expected_review_verdict remain deliberately unadjudicated by the oracle-disclosure guard; their absence from the guarded set is an open question rather than a clearance.",
     "Prose outside the statement and falsifier sections is bound only by full-file digest, so a meaning-preserving reviewer judgement about those sections has no mechanical counterpart.",
-    "No rung has been exercised through the real ledger, validator, or staging environment; every expected-refusal list in the dossiers is a prediction, not an observation.",
+    "The separate local Workerd ladder exercises selected refusals through the ledger. No hosted result follows from this source record.",
     "Reviewer identity cannot be bound by this document at all, so even a genuine domain review recorded here would remain advisory. Whether W12.1 should accept these records as inputs, or require the reviews to be re-entered through the ledger's own principals, is an open question for that bead."
   ],
   "approval_state": "external_review_pending"

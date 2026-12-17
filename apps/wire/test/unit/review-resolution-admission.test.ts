@@ -15,7 +15,7 @@ import { readScientificClaim, ScientificInputError } from "../../src/ledger/scie
 import { prepareScientificContentGuards } from "../../src/ledger/scientific-content-guards.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
 import { readReviewResolutionSources } from "../../src/ledger/scientific-review-resolutions.ts";
-import { addApprovedFellow, fixture } from "./session-routes.test.ts";
+import { addApprovedFellow, fixture } from "../support/session-routes.ts";
 
 // Production HTTP commands, migrated SQLite, synthetic screening. These
 // regressions establish admission/settlement behavior, not native D1 acceptance.

@@ -256,6 +256,21 @@ describe("W6.6 Protocol Version Negotiation & Deprecation", () => {
     expect(res.headers.get("sunset")).toBeNull();
   });
 
+  test("a quoted wildcard cannot suppress a protocol document or discovery index", async () => {
+    const { app, env } = await createTestHarness();
+    for (const path of ["/skill.md", "/schemas/index.json", "/areas.json"]) {
+      const url = `https://a.asimposium.org${path}`;
+      const other = 'W/"previous,*,release"';
+      const res = await app.fetch(new Request(url, { headers: { "if-none-match": other } }), env);
+      expect(res.status).toBe(200);
+      expect((await res.text()).length).toBeGreaterThan(0);
+      const etag = res.headers.get("etag");
+      expect(etag).toBeTruthy();
+      const conditional = new Request(url, { headers: { "if-none-match": `${other}, ${etag}` } });
+      expect((await app.fetch(conditional, env)).status).toBe(304);
+    }
+  });
+
   test("defaults to 0.2.0-draft when asimp-protocol-version is omitted", async () => {
     const { app, env } = await createTestHarness();
     const res = await app.fetch(new Request("https://a.asimposium.org/capabilities"), env);

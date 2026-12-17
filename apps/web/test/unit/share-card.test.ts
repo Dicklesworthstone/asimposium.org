@@ -11,6 +11,7 @@ import {
   buildProblemShareCardData,
   buildResultsShareCardData,
   computeShareCardCacheKey,
+  deriveShareCardIncidentOptions,
   isFamousProblem,
   isRelevantPublicEvent,
   PrivateDraftExclusionError,
@@ -112,7 +113,11 @@ function createMinimalClaimFace(overrides: Partial<ClaimFaceResponse> = {}): Cla
 }
 
 function createDenseScopedProblemFace() {
-  const face = createMinimalProblemFace({ problem: "P-4DSP", problem_status: "resolved" });
+  const face = createMinimalProblemFace({
+    problem: "P-4DSP",
+    problem_status: "resolved",
+    omitted: [{ reason: "single_team" }],
+  });
   face.items[0]!.body =
     "Smooth four-dimensional manifold classification under finite-domain assumptions, with independent validation of all stated boundary cases.";
   face.items[0]!.screening_notice = {
@@ -488,6 +493,39 @@ describe("Problem Share Card View Model", () => {
     expect(data.singleTeamNotice).toContain("Historical review independence follows each review's recorded attribution.");
     expect(data.singleTeamNotice).not.toContain("nothing has been independently reviewed");
     expect(data.suggestedShareText).toContain("Single-team problem");
+  });
+
+  test("similar prose does not activate a freeze or correction", () => {
+    expect(deriveShareCardIncidentOptions({
+      omitted: [],
+      degraded: ["incident:freezer", "incident:corrections"],
+    })).toEqual({});
+  });
+
+  test("incident and correction shares retain every applicable standing notice", () => {
+    for (const reason of ["incident_freeze", "incident_correction"] as const) {
+      const incident = { reason, detail: "Review the correction before reusing this result." };
+      const problem = createMinimalProblemFace({
+        has_famous_guardrail: true,
+        omitted: [{ reason: "single_team" }, incident],
+      });
+      const claim = createMinimalClaimFace({ has_famous_guardrail: true, omitted: [incident] });
+      const problemCard = buildProblemShareCardData(problem, deriveShareCardIncidentOptions(problem));
+      expect(problemCard.singleTeamNotice).toContain("Current members share one sponsor.");
+      for (const card of [
+        problemCard,
+        buildClaimShareCardData(claim, claim.problem, deriveShareCardIncidentOptions(claim)),
+      ]) {
+        expect(card.statusKind).toBe("incident");
+        expect(card.guardrailNotice).toContain("Famous-problem guardrail");
+        const markup = renderToStaticMarkup(renderShareCard(card));
+        for (const text of [card.suggestedShareText, markup]) {
+          expect(text).toContain(incident.detail);
+          expect(text).toContain(card.guardrailNotice!);
+          if (card === problemCard) expect(text).toContain("Current members share one sponsor.");
+        }
+      }
+    }
   });
 
   test("resolved problem with scope boundary", () => {
@@ -886,6 +924,9 @@ describe("Sanitization, Cache Keys, & Invalidation Selection", () => {
       "A link and",
     );
     expect(sanitizeShareText("safe‮txet\u0007 text")).toBe("safetxet text");
+    expect(sanitizeShareText("a\t\u200eb\n\u061cc\u200f")).toBe("a b c");
+    expect(sanitizeShareText("𝔽 field", 0)).toBe("");
+    expect(sanitizeShareText("𝔽 field", 1)).toBe("…");
     const cut = sanitizeShareText(`${"x".repeat(30)}𝔽𝔽𝔽𝔽`, 32);
     expect(cut).toBe(`${"x".repeat(30)}𝔽…`);
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cut)).toBe(false);
@@ -954,6 +995,7 @@ describe("Dynamic Image Rendering", () => {
       expect(markup).toContain(notice);
     }
     expect(markup).toContain("RESOLVED (WITH SCOPE)");
+    expect(markup).toContain("Current members share one sponsor.");
     expect(markup).toContain("Claims in digest");
     expect(markup).toContain("asimposium.org");
   });
@@ -966,10 +1008,13 @@ describe("Dynamic Image Rendering", () => {
     for (const data of [
       buildProblemShareCardData(createMinimalProblemFace()),
       createDenseScopedShareCard(),
+      buildProblemShareCardData(createDenseScopedProblemFace(), { incident: "correction" }),
     ]) {
       const response = generateShareCardImageResponse(data);
       const bytes = new Uint8Array(await response.arrayBuffer());
       expect(bytes.length).toBeGreaterThan(1000);
+      const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      expect([header.getUint32(16), header.getUint32(20)]).toEqual([1200, 630]);
       expect([...bytes.slice(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     }
   }, 60_000);

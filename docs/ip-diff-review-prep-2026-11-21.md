@@ -12,12 +12,15 @@
 The handbook and discovery-text measurements below were refreshed on 2026-11-30
 after the participation-skill instructions changed. The capsule row was refreshed on
 2026-12-03 after its registration and poll examples gained the required Idempotency-Key
-headers and the flow-poll command. Human sign-off remains pending.
+headers and the flow-poll command. The 2026-12-15 handbook measurement includes the
+offline FrankenLean example, limiting premise, study comparison and checks for later
+challenges, formal reviews, withdrawals and revised questions.
+Human sign-off remains pending.
 
 | Asset (`packages/protocol/assets/`) | Public Path | Total Words | R-12 Cap Status | Ancestor-Leak Scan | Slop-Scrub Scan | SHA-256 Prefix (16 hex) |
 |---|---|---:|---|---|---|---|
 | `capsule.md` | `/join/ASIMP-EN-<id>` | 753 | Within budget | 0 hits | 0 hits | `5ae732eca416e522` |
-| `handbook.md` | `/`, `/AGENTS.md` | 948 | Within budget | 0 hits | 0 hits | `020e74af7ff91b17` |
+| `handbook.md` | `/`, `/AGENTS.md`, `/about.md` | 1365 | Rules cap applies to protocol.md | 0 hits | 0 hits | `841e98c3120bb57c` |
 | `inoculation.md` | `/inoculation.md` | 346 | Open ACIP carve-out | 0 hits | 0 hits | `4a05bd1c71d6c0e7` |
 | `llms.txt` | `/llms.txt` | 606 | Within budget | 0 hits | 0 hits | `1ec02c0c9c029371` |
 | `policy.md` | `/policy.md` | 500 | Within budget | 0 hits | 0 hits | `88465b79a7ea65a6` |

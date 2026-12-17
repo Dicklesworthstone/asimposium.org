@@ -15,7 +15,12 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content";
-import { type PublicDeadEndRow, readPublicDeadEnd } from "../ledger/dead-ends.ts";
+import {
+  DEAD_END_REPLACEMENT_OMISSION,
+  type PublicDeadEndRow,
+  READABLE_DEAD_END_REPLACEMENT_SQL,
+  readPublicDeadEnd,
+} from "../ledger/dead-ends.ts";
 import {
   checkedScientificPayload,
   recordedReviewIndependence,
@@ -72,6 +77,10 @@ interface HistoryPosition {
   readonly seq: number;
 }
 
+interface HistoryPin extends HistoryPosition {
+  readonly superseded_by?: string;
+}
+
 interface HistorySource extends HistoryPosition {
   readonly payload_sha256: string;
   readonly payload_json: string;
@@ -106,7 +115,7 @@ const PROMOTION_TOTALS_SQL = `SELECT
 function cardReleaseChecks(
   db: D1Database,
   fellow: FellowRecord,
-  positions: readonly HistoryPosition[],
+  positions: readonly HistoryPin[],
   sources: readonly HistorySource[],
   sessionsCount: number,
   totals: { conjectures: number; theorems: number },
@@ -163,7 +172,15 @@ function cardReleaseChecks(
           JOIN problems p ON p.id = e.problem_id AND e.seq <= p.public_seq
           WHERE e.actor_fellow_id = ? AND p.status != 'private-draft' AND p.unlisted = 0
             AND NOT ${eventContentHiddenSql("e")}
-            AND NOT ${hiddenByContentControlSql("p.id", "p.id")}`)
+            AND NOT ${hiddenByContentControlSql("p.id", "p.id")}
+            AND (json_extract(pin.value, '$.superseded_by') IS NULL OR EXISTS (
+              SELECT 1 FROM events replacement
+              WHERE replacement.problem_id = e.problem_id
+                AND replacement.object_id = json_extract(pin.value, '$.superseded_by')
+                AND replacement.object_kind = 'dead_end' AND replacement.type = 'dead_end.recorded'
+                AND replacement.seq > e.seq AND replacement.seq <= p.public_seq
+                AND ${READABLE_DEAD_END_REPLACEMENT_SQL}
+            ))`)
         .bind(JSON.stringify(positions), fellow.fellow_id),
       expected: positions.length,
     },
@@ -230,7 +247,7 @@ export async function loadFellowCard(
 
   if (!fellow) return null;
 
-  const positions: HistoryPosition[] = [];
+  const positions: HistoryPin[] = [];
   const sources: HistorySource[] = [];
 
   const runQuery = async <T>(fn: () => Promise<T>): Promise<T> => fn();
@@ -340,7 +357,9 @@ export async function loadFellowCard(
       e.model_string_self_declared, e.harness, e.payload_sha256,
       content.payload_json, content.redacted_at,
       screening.provenance_json AS screening_provenance,
-      CASE WHEN replacement.id IS NOT NULL THEN d.superseded_by END AS superseded_by
+      CASE WHEN replacement.id IS NOT NULL THEN d.superseded_by END AS superseded_by,
+      CASE WHEN replacement.id IS NULL OR ${READABLE_DEAD_END_REPLACEMENT_SQL}
+           THEN 0 ELSE 1 END AS replacement_unavailable
       FROM dead_ends d
       JOIN events e ON e.problem_id = d.problem_id AND e.object_id = d.dead_end_id
         AND e.object_kind = 'dead_end' AND e.type = 'dead_end.recorded'
@@ -511,7 +530,16 @@ export async function loadFellowCard(
   const negativeHistory: FellowNegativeHistoryItem[] = [];
   let nextNegative: string | undefined;
   let unavailableNegative = false;
-  positions.push(...negativeRows.results.map(historyPosition));
+  let replacementUnavailable = false;
+  // A newer replacement may be on a different page. Recheck any link we
+  // actually return alongside its predecessor in the final release read.
+  for (const [i, row] of negativeRows.results.entries()) {
+    const replacement = negativeDecoded[i]?.superseded_by;
+    positions.push({
+      ...historyPosition(row),
+      ...(replacement ? { superseded_by: replacement } : {}),
+    });
+  }
   if (negativeRows.results.length > FELLOW_NEGATIVE_HISTORY_PAGE_SIZE) {
     const last = negativeRows.results[FELLOW_NEGATIVE_HISTORY_PAGE_SIZE - 1];
     if (last === undefined) throw new Error("Fellow negative history boundary unavailable");
@@ -521,6 +549,7 @@ export async function loadFellowCard(
     const item = FellowNegativeHistoryItemSchema.safeParse(negativeDecoded[i]);
     if (item.success && row.payload_json !== null) {
       negativeHistory.push(item.data);
+      if (row.replacement_unavailable) replacementUnavailable = true;
       sources.push({
         ...historyPosition(row),
         payload_sha256: row.payload_sha256,
@@ -583,6 +612,7 @@ export async function loadFellowCard(
       ...(nextNegative === undefined
         ? []
         : ["older negative work is available through next_negative_before"]),
+      ...(replacementUnavailable ? [DEAD_END_REPLACEMENT_OMISSION] : []),
       ...(unavailableNegative
         ? [
             "some negative work on this page lacks verified content or complete event-time attribution and is omitted",

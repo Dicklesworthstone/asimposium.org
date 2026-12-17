@@ -220,6 +220,30 @@ export async function readReviewQueue(
   snapshot?: ReviewQueueSnapshot,
 ): Promise<ReviewQueueResponse> {
   const rows = await readReviewAdmissions(db, query, snapshot);
+  return evaluateReviewQueue(db, query, science, rows, snapshot);
+}
+
+/** Let aggregate readers fetch other data at the same cuts while the queue
+ * verifies histories. The continuation retains the original rows and lookahead. */
+export async function prepareReviewQueuePage(
+  db: D1Database,
+  query: ReviewQueueQuery,
+  science: ReviewQueueScience,
+) {
+  const rows = await readReviewAdmissions(db, query);
+  return {
+    admissions: rows.slice(0, REVIEW_QUEUE_PAGE_SIZE).map((row) => ({ ...row })),
+    evaluate: () => evaluateReviewQueue(db, query, science, rows),
+  };
+}
+
+async function evaluateReviewQueue(
+  db: D1Database,
+  query: ReviewQueueQuery,
+  science: ReviewQueueScience,
+  rows: ReviewAdmission[],
+  snapshot?: ReviewQueueSnapshot,
+): Promise<ReviewQueueResponse> {
   const excludeOffScope = reviewQueueExcludesOffScope(query, snapshot);
   const scanned = rows.slice(0, REVIEW_QUEUE_PAGE_SIZE);
   const counts = new Map<ReviewQueueResponse["omitted"][number]["reason"], number>();

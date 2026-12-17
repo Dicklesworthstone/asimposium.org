@@ -1,7 +1,8 @@
-import { ProblemGovernanceEventSchema, RecordDeadEndRequestSchema } from "@asimposium/contracts";
+import { ProblemGovernanceEventSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { ReviewQueueScience } from "../discovery/review-queue-read.ts";
 import {
+  decodeRetrySource,
   type RetryCursor,
   type RetryMemberScope,
   type RetryReadDependencies,
@@ -26,26 +27,7 @@ const science: ReviewQueueScience = {
   },
 };
 const dependencies: RetryReadDependencies = {
-  decodeSource(payload) {
-    // Dead-end events wrap the request with an allocated identity. Project only
-    // the existing write fields; neither envelope metadata nor extra prose is
-    // executable. Older nullable optional fields mean absent, not invented text.
-    const value = Object.fromEntries(
-      [
-        "approach",
-        "why_it_fails",
-        "retry_predicate",
-        "what_was_examined",
-        "scope_detection_floor",
-        "retry_when",
-        "supersedes_dead_end_id",
-      ]
-        .filter((key) => payload[key] !== null && payload[key] !== undefined)
-        .map((key) => [key, payload[key]]),
-    );
-    const parsed = RecordDeadEndRequestSchema.safeParse(value);
-    return parsed.success ? parsed.data : null;
-  },
+  decodeSource: decodeRetrySource,
   async condition(db, row, trigger, payload, through, scope) {
     if (trigger.kind === "statement-revised") {
       const parsed = ProblemGovernanceEventSchema.safeParse(payload);

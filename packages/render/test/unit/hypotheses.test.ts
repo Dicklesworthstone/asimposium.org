@@ -126,6 +126,12 @@ test("latest-decision context stays distinct from creation context outside the u
   expect(md.indexOf(label)).toBeLessThan(md.indexOf("```json"));
   expect(html.indexOf(label)).toBeLessThan(html.indexOf("<pre>"));
   expect(html).toContain('data-screening-event="3" data-screening-notice="screening-warning"');
+  const beyond = { ...f, cursor: 1_000_000_000_000_000 };
+  for (const text of [renderHypothesesMarkdown(beyond), renderHypothesesHtml(beyond)]) {
+    expect(text).toContain(record.kill.reason);
+    expect(text).toContain("evidence link is unavailable at this snapshot");
+    expect(text).not.toContain("/evidence/E-2.");
+  }
   record.kill = null;
   expect(renderHypothesesMarkdown(f)).not.toContain("/evidence/E-2.md");
   expect(renderHypothesesHtml(f)).not.toContain("/evidence/E-2.json");

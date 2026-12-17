@@ -5,6 +5,7 @@ import {
   type StatsRate,
   UNAVAILABLE_UNTIL_DEPLOYED,
 } from "../../../../packages/contracts/src/stats.ts";
+import { preparePublicReviewSample } from "../discovery/review-queue-service.ts";
 import type { Env } from "../env.ts";
 import {
   eventContentHiddenSql,
@@ -18,6 +19,10 @@ import {
   type ScientificRow,
 } from "../ledger/scientific-disposition.ts";
 import { assertObservabilityBoundary } from "../observability/telemetry.ts";
+import { measureReviewPool } from "../review-requests/matching-service.ts";
+import { REVIEW_MATCH_CANDIDATE_LIMIT } from "../review-requests/matching-sql.ts";
+import { ReviewRequestError } from "../review-requests/model.ts";
+import { readReviewRequestTarget } from "../review-requests/target.ts";
 
 type D1Database = NonNullable<Env["DB"]>;
 
@@ -73,34 +78,155 @@ async function scalarInt(db: D1Database, sql: string): Promise<number> {
 // is unnecessary: the exact public total and selection share one SQL snapshot.
 // Anything outside the bounded sample remains explicitly unassessed.
 const STATS_CLAIM_LIMIT = 16;
+
+type ReviewSupply = PlatformStatsFace["quality"]["review_supply_depth"];
+
+function canMeasureSupply(tables: ReadonlySet<string>) {
+  return [
+    "events",
+    "event_content",
+    "content_controls",
+    "screening_publications",
+    "problem_memberships",
+    "enrollment_fellows",
+    "enrollment_grants",
+    "fellow_tokens",
+    "reviews",
+    "scientific_withdrawals",
+  ].every((name) => tables.has(name));
+}
+
+async function loadReviewTargets(
+  db: D1Database,
+  page: Awaited<ReturnType<typeof preparePublicReviewSample>> | null,
+) {
+  if (!page) return null;
+  // The first queue page and the invitation reader must agree on the exact
+  // head and cursor. The version sponsor can differ from the original sponsor.
+  const [queue, targets] = await Promise.all([
+    page.evaluate(),
+    Promise.all(
+      page.admissions.map(async (row) => {
+        try {
+          const target = await readReviewRequestTarget(
+            db,
+            row.problem_id,
+            row.claim_id,
+            row.version,
+          );
+          if (
+            target.unlisted ||
+            target.cursor !== row.cursor ||
+            target.pin.event_id !== row.head_id
+          )
+            return null;
+          return { problem: row.problem_id, target };
+        } catch (error) {
+          if (error instanceof ReviewRequestError && error.code === "INELIGIBLE") return null;
+          throw error;
+        }
+      }),
+    ),
+  ]);
+  return { queue, targets };
+}
+
+async function measureReviewSupply(
+  db: D1Database,
+  window: Awaited<ReturnType<typeof loadReviewTargets>>,
+  total: number,
+  now: number,
+): Promise<ReviewSupply> {
+  const sample: ReviewSupply["sample"] = {
+    basis: "first-review-queue-page-per-problem-minimum",
+    state: "complete",
+    admissions_scanned: 0,
+    versions_measured: 0,
+    more_admissions: false,
+    candidate_limit: REVIEW_MATCH_CANDIDATE_LIMIT,
+    versions_with_declared_family_difference: 0,
+    versions_without_family_evidence: 0,
+    independence_wait_hours: null,
+  };
+  const empty = {
+    problems_measured: 0,
+    median_eligible_independent_fellows: null,
+    min_eligible_independent_fellows: null,
+    sample,
+  };
+  if (!total) return empty;
+  if (!window) {
+    sample.state = "unavailable";
+    sample.more_admissions = null;
+    return empty;
+  }
+  // Use the same verified public admission window as /reviews. Never count a
+  // stale version, a changed cut, or a truncated roster as an empty pool.
+  const { queue, targets } = window;
+  sample.admissions_scanned = queue.scanned;
+  sample.more_admissions = queue.next_after !== null;
+  if (queue.omitted.some(({ reason }) => reason !== "not_review_ready")) sample.state = "partial";
+  const measurements = await Promise.all(
+    queue.candidates.map(async (candidate) => {
+      if (candidate.stale || candidate.statement_drift) return null;
+      const { problem_id: problem, claim_id: claim, version } = candidate;
+      const match = targets.find(
+        (entry) =>
+          entry?.problem === problem &&
+          entry.target.claim_id === claim &&
+          entry.target.claim_version === version &&
+          entry.target.cursor === candidate.cursor,
+      );
+      if (!match) return null;
+      const pool = await measureReviewPool(db, problem, match.target, now);
+      return pool && { problem, ...pool };
+    }),
+  );
+  // A concurrent publication cannot increase the denominator at the earlier cut.
+  if (measurements.length > total) {
+    sample.state = "unavailable";
+    sample.more_admissions = null;
+    return empty;
+  }
+  const minima = new Map<string, number>();
+  for (const pool of measurements) {
+    if (!pool) {
+      sample.state = "partial";
+      continue;
+    }
+    sample.versions_measured++;
+    if (pool.different) sample.versions_with_declared_family_difference++;
+    if (pool.unknown) sample.versions_without_family_evidence++;
+    minima.set(pool.problem, Math.min(minima.get(pool.problem) ?? Infinity, pool.count));
+  }
+  const values = [...minima.values()];
+  return {
+    problems_measured: values.length,
+    median_eligible_independent_fellows: median(values),
+    min_eligible_independent_fellows: values.length ? Math.min(...values) : null,
+    sample,
+  };
+}
 const STATS_HISTORY_BUDGET = {
   maxRows: 128,
   maxPayloadBytes: 16 * 1024,
   maxTotalPayloadBytes: 128 * 1024,
 };
 
-async function measureClaimStandings(db: D1Database, tables: ReadonlySet<string>) {
+async function loadClaimInventory(db: D1Database, tables: ReadonlySet<string>) {
   if (!tables.has("claims")) throw new Error("The public claim inventory is unavailable.");
-  const result = {
-    total: 0,
-    assessed: 0,
-    independentlyReviewed: 0,
-    awaitingIndependence: 0,
-    buckets: {} as Record<string, number>,
-  };
   // A legacy or partially migrated projection can measure its inventory, but
   // cannot establish standing from review rows without the digest-bound event
   // history and its content controls. The standing query below reads all
   // three tables, so any one missing must take this inventory-only path.
   if (!tables.has("events") || !tables.has("event_content") || !tables.has("content_controls")) {
-    result.total = await scalarInt(
+    const total = await scalarInt(
       db,
       `SELECT COUNT(*) AS value FROM claims
       JOIN problems p ON p.id = claims.problem_id
       WHERE p.status <> 'private-draft' AND p.unlisted = 0`,
     );
-    if (result.total) result.buckets.unassessed = result.total;
-    return result;
+    return { total, heads: [] };
   }
 
   const selected = await db
@@ -115,9 +241,22 @@ async function measureClaimStandings(db: D1Database, tables: ReadonlySet<string>
     .bind(STATS_CLAIM_LIMIT)
     .all<{ problem_id: string; id: string; public_seq: number; version: number; total: number }>();
   if (!selected.success) throw new Error("The public claim inventory is unavailable.");
-  result.total = selected.results[0]?.total ?? 0;
+  return { total: selected.results[0]?.total ?? 0, heads: selected.results };
+}
+
+async function measureClaimStandings(
+  db: D1Database,
+  inventory: Awaited<ReturnType<typeof loadClaimInventory>>,
+) {
+  const result = {
+    total: inventory.total,
+    assessed: 0,
+    independentlyReviewed: 0,
+    awaitingIndependence: 0,
+    buckets: {} as Record<string, number>,
+  };
   const histories = await Promise.all(
-    selected.results.map(async (head) => {
+    inventory.heads.map(async (head) => {
       const history = await prepareScientificDispositions(
         db,
         head.problem_id,
@@ -166,8 +305,7 @@ async function measurePublicOutcomes(db: D1Database) {
     JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
     WHERE p.status <> 'private-draft' AND p.unlisted = 0 AND e.seq <= p.public_seq
       AND ((e.type = 'review.created' AND e.object_kind = 'review')
-        OR (e.type = 'evidence.created' AND e.object_kind = 'evidence')
-        OR (e.type = 'dead_end.recorded' AND e.object_kind = 'dead_end'))
+        OR (e.type = 'evidence.created' AND e.object_kind = 'evidence'))
       AND e.object_version = 1 AND c.redacted_at IS NULL
       AND NOT ${eventContentHiddenSql("e")}
       AND NOT ${hiddenByContentControlSql("p.id", "p.id")}
@@ -182,14 +320,10 @@ async function measurePublicOutcomes(db: D1Database) {
         ELSE json_extract(body, '$.direction') END AS outcome
     FROM sources WHERE body IS NOT NULL
   )
-  SELECT COUNT(*) FILTER (WHERE outcome = 'reproduces' AND object_kind <> 'dead_end') AS passed,
-    COUNT(*) FILTER (WHERE outcome = 'fails-to-reproduce' AND object_kind <> 'dead_end') AS failed,
-    COUNT(*) FILTER (WHERE object_kind = 'dead_end') AS dead_ends,
-    COUNT(*) FILTER (WHERE object_kind = 'dead_end'
-      AND json_type(body, '$.retry_predicate') = 'text'
-      AND length(trim(json_extract(body, '$.retry_predicate'))) > 0) AS with_retry
+  SELECT COUNT(*) FILTER (WHERE outcome = 'reproduces') AS passed,
+    COUNT(*) FILTER (WHERE outcome = 'fails-to-reproduce') AS failed
   FROM outcomes o
-  WHERE object_kind = 'dead_end' OR (outcome IN ('reproduces', 'fails-to-reproduce') AND EXISTS (
+  WHERE outcome IN ('reproduces', 'fails-to-reproduce') AND EXISTS (
     SELECT 1 FROM events target JOIN event_content tc ON tc.event_id = target.id
       AND tc.payload_sha256 = target.payload_sha256 AND tc.redacted_at IS NULL
     WHERE target.problem_id = o.problem_id AND target.seq < o.seq
@@ -200,8 +334,8 @@ async function measurePublicOutcomes(db: D1Database) {
         OR (target.object_kind = 'hypothesis' AND target.type = 'hypothesis.created'
           AND target.object_version = 1 AND o.target_version IS NULL))
       AND json_valid(tc.payload_json) AND NOT ${eventContentHiddenSql("target")}
-  ))`)
-    .first<{ passed: number; failed: number; dead_ends: number; with_retry: number }>();
+  )`)
+    .first<{ passed: number; failed: number }>();
   if (!row) throw new Error("Public scientific outcomes are unavailable.");
   return row;
 }
@@ -224,20 +358,15 @@ export async function loadPlatformStats(
   const hasFellows = tables.has("enrollment_fellows");
   const hasReviews = tables.has("reviews");
   const hasEvidence = tables.has("evidence");
-  const hasDeadEnds = tables.has("dead_ends");
   const hasIdempotency = tables.has("idempotency");
   const hasScreeningCases = tables.has("screening_cases");
   const hasSponsorScreeningCases = tables.has("sponsor_screening_cases");
-  const hasReports = tables.has("reports");
   const hasAppeals = tables.has("screening_case_appeals");
   const hasSponsorAppeals = tables.has("sponsor_screening_case_appeals");
 
-  const [problemCols, fellowCols, reportCols] = await Promise.all([
+  const [problemCols, reviewPage] = await Promise.all([
     hasProblems ? listColumns(db, "problems") : Promise.resolve(new Set<string>()),
-    hasProblems && hasFellows
-      ? listColumns(db, "enrollment_fellows")
-      : Promise.resolve(new Set<string>()),
-    hasReports ? listColumns(db, "reports") : Promise.resolve(new Set<string>()),
+    canMeasureSupply(tables) ? preparePublicReviewSample(db) : null,
   ]);
   const hasProblemStatus = problemCols.has("status");
   const hasProblemSponsor = problemCols.has("sponsor_id");
@@ -271,16 +400,13 @@ export async function loadPlatformStats(
           AND publication.object_kind = 'problem' AND publication.type = 'problem.admitted'
           AND publication.seq <= p.public_seq ORDER BY publication.seq LIMIT 1)`
     : "p.created_at";
-  const activeFellowClause = fellowCols.has("status") ? "f.status = 'active'" : "1=1";
   // measurePublicOutcomes reads all three tables; a partial history keeps the
   // legacy aggregate path rather than failing on a missing table.
   const hasEventOutcomes =
     tables.has("events") && tables.has("event_content") && tables.has("content_controls");
-  const hasReportNote = reportCols.has("note");
-  const hasReportProblemId = reportCols.has("problem_id");
-  const falseSolvedPredicate = hasReportNote
-    ? `(rp.reason IN ('false-solved', 'misleading-solved-claim') OR (rp.reason IN ('integrity', 'other') AND (lower(coalesce(rp.note, '')) LIKE '%false-solved%' OR lower(coalesce(rp.note, '')) LIKE '%false solved%' OR lower(coalesce(rp.note, '')) LIKE '%misleading%solved%')))`
-    : `rp.reason IN ('false-solved', 'misleading-solved-claim')`;
+  // Never read private conduct notes. A missing producer or visibility
+  // dependency means unmeasured, distinct from a measured zero.
+  const hasStatusFeedback = tables.has("reader_status_feedback") && hasEventOutcomes;
 
   const caseCounts = async (table: "screening_cases" | "sponsor_screening_cases") => {
     const row = await db
@@ -311,14 +437,14 @@ export async function loadPlatformStats(
   };
 
   const runQuery = async <T>(fn: () => Promise<T>): Promise<T> => fn();
-  // Execute every independent aggregate family concurrently in one D1 wave
-  // (measureClaimStandings follows with a single parallel history wave when claims exist).
+  // Read the verified queue, current targets and independent aggregates
+  // together. Only verified, current candidates incur a roster query.
   const [
     problemCounts,
     collabRow,
     sessionCounts,
-    science,
-    supplyRows,
+    inventory,
+    reviewTargets,
     outcomes,
     idempotentWritesRecorded,
     falseSolvedReportsRecorded,
@@ -381,36 +507,13 @@ export async function loadPlatformStats(
             .first<{ opened: number | null; closed: number | null; handback: number | null }>(),
         )
       : Promise.resolve(null),
-    measureClaimStandings(db, tables),
-    hasFellows
-      ? Promise.all([
-          runQuery(() =>
-            db
-              .prepare(
-                `SELECT id, ${hasProblemSponsor ? "sponsor_id" : "NULL AS sponsor_id"}
-                 FROM problems p
-                WHERE ${activeProblemFilter}
-                LIMIT 200`,
-              )
-              .all<{ id: string; sponsor_id: string | null }>(),
-          ),
-          runQuery(() =>
-            db
-              .prepare(
-                `SELECT sponsor_id, COUNT(*) AS fellow_count
-                 FROM enrollment_fellows f
-                WHERE ${activeFellowClause}
-                GROUP BY sponsor_id`,
-              )
-              .all<{ sponsor_id: string; fellow_count: number }>(),
-          ),
-        ])
-      : Promise.resolve(null),
+    loadClaimInventory(db, tables),
+    loadReviewTargets(db, reviewPage),
     hasEventOutcomes
       ? measurePublicOutcomes(db)
       : (async () => {
           // Pre-ledger databases retain their legacy aggregate projection.
-          const [evRow, rvRow, deRow] = await Promise.all([
+          const [evRow, rvRow] = await Promise.all([
             hasEvidence
               ? runQuery(() =>
                   db
@@ -435,35 +538,27 @@ export async function loadPlatformStats(
                     .first<{ passed: number | null; failed: number | null }>(),
                 )
               : Promise.resolve(null),
-            hasDeadEnds
-              ? runQuery(() =>
-                  db
-                    .prepare(
-                      `SELECT COUNT(*) AS dead_ends,
-                            COUNT(*) FILTER (WHERE length(trim(de.retry_predicate)) > 0) AS with_retry
-                       FROM dead_ends de JOIN problems p ON p.id = de.problem_id
-                      WHERE ${publicProblemFilter}`,
-                    )
-                    .first<{ dead_ends: number | null; with_retry: number | null }>(),
-                )
-              : Promise.resolve(null),
           ]);
           return {
             passed: toNonNegInt(evRow?.passed) + toNonNegInt(rvRow?.passed),
             failed: toNonNegInt(evRow?.failed) + toNonNegInt(rvRow?.failed),
-            dead_ends: toNonNegInt(deRow?.dead_ends),
-            with_retry: toNonNegInt(deRow?.with_retry),
           };
         })(),
     hasIdempotency ? scalarInt(db, publicScopedCount("idempotency", "idemp")) : Promise.resolve(0),
-    hasReports
+    hasStatusFeedback
       ? scalarInt(
           db,
-          hasReportProblemId
-            ? publicScopedCount("reports", "rp", falseSolvedPredicate)
-            : `SELECT COUNT(*) AS value FROM reports rp WHERE ${falseSolvedPredicate}`,
+          `SELECT COUNT(*) AS value FROM reader_status_feedback f
+             JOIN problems p ON p.id = f.problem_id
+             JOIN events e ON e.id = f.source_event_id AND e.problem_id = p.id
+             JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
+            WHERE p.status <> 'private-draft' AND p.unlisted = 0
+              AND e.object_kind = 'problem' AND e.object_id = p.id
+              AND e.type IN ('problem.admitted','problem.statement-revised')
+              AND e.seq BETWEEN 1 AND p.public_seq AND c.redacted_at IS NULL
+              AND c.payload_json IS NOT NULL AND NOT ${eventContentHiddenSql("e")}`,
         )
-      : Promise.resolve(0),
+      : Promise.resolve(null),
     hasScreeningCases ? caseCounts("screening_cases") : Promise.resolve({ open: 0, resolved: 0 }),
     hasSponsorScreeningCases
       ? caseCounts("sponsor_screening_cases")
@@ -485,31 +580,13 @@ export async function loadPlatformStats(
   const sessionsClosed = toNonNegInt(sessionCounts?.closed);
   const sessionsWithHandback = toNonNegInt(sessionCounts?.handback);
 
-  // Review-supply depth: distinct active Fellows with a DIFFERENT sponsor than the problem owner per active problem.
-  const reviewSupplyDepths: number[] = [];
-  if (supplyRows !== null) {
-    const [problemRows, fellowRows] = supplyRows;
-    if (!problemRows.success || !fellowRows.success) {
-      throw new Error("Review supply depth measurements are unavailable.");
-    }
-    const totalActiveFellows = (fellowRows.results ?? []).reduce(
-      (sum, row) => sum + Number(row.fellow_count ?? 0),
-      0,
-    );
-    const bySponsor = new Map<string, number>();
-    for (const row of fellowRows.results ?? []) {
-      bySponsor.set(row.sponsor_id, Number(row.fellow_count ?? 0));
-    }
-    for (const problem of problemRows.results ?? []) {
-      const sameSponsor = problem.sponsor_id ? (bySponsor.get(problem.sponsor_id) ?? 0) : 0;
-      reviewSupplyDepths.push(Math.max(0, totalActiveFellows - sameSponsor));
-    }
-  }
+  const [science, reviewSupply] = await Promise.all([
+    measureClaimStandings(db, inventory),
+    measureReviewSupply(db, reviewTargets, inventory.total, Date.parse(nowIso)),
+  ]);
 
   const reproPass = outcomes.passed;
   const reproFail = outcomes.failed;
-  const deadEndsRecorded = outcomes.dead_ends;
-  const deadEndsWithRetry = outcomes.with_retry;
   const quarantineCasesOpen = fellowCases.open + sponsorCases.open;
   const quarantineCasesResolved = fellowCases.resolved + sponsorCases.resolved;
   const screeningAppealsTotal = fellowAppeals.total + sponsorAppeals.total;
@@ -519,7 +596,7 @@ export async function loadPlatformStats(
   const face: PlatformStatsFace = PlatformStatsFaceSchema.parse({
     kind: "stats",
     state: "measured",
-    contract_version: 2,
+    contract_version: 3,
     measured_at: nowIso,
     storage_authority: "d1",
     anti_metrics_policy: "rule-a10-no-actor-rankings-no-model-comparisons",
@@ -540,16 +617,9 @@ export async function loadPlatformStats(
         science.independentlyReviewed,
         science.assessed,
       ),
-      review_supply_depth: {
-        problems_measured: reviewSupplyDepths.length,
-        median_eligible_independent_fellows: median(reviewSupplyDepths),
-        min_eligible_independent_fellows:
-          reviewSupplyDepths.length === 0 ? null : Math.min(...reviewSupplyDepths),
-      },
+      review_supply_depth: reviewSupply,
       corroborated_awaiting_independence_count: science.awaitingIndependence,
       reproduction_pass_rate: buildRate(reproPass, reproPass + reproFail),
-      dead_ends_recorded: deadEndsRecorded,
-      dead_ends_with_retry_predicate: deadEndsWithRetry,
     },
     ergonomics: {
       sessions_opened: sessionsOpened,
@@ -574,6 +644,11 @@ export async function loadPlatformStats(
       edge_cache_hit_ratio: UNAVAILABLE_UNTIL_DEPLOYED,
     },
     omitted: [
+      "Reader feedback counts each sponsor once per visible, listed problem. Earlier conduct reports provide no measurement. Usability testing is separate.",
+      "Read each problem's dead-end register for attempted scope, failure evidence and retry conditions. No volume or adequacy score is inferred.",
+      "Collaboration groups active, sharpening and under-result-review problems. Review supply uses current, reviewable versions in the first eight public queue admissions at their captured cursors.",
+      "Each problem contributes its smallest sampled pool of eligible Fellows outside the version author's sponsor. Stale, changed or over-limit pools are excluded. No claim means no sample.",
+      "Family differences use public self-declarations. Eligibility awards no tier. Time blocked solely by missing independence is unmeasured.",
       ...(tables.has("events")
         ? [
             "External-sponsor timing includes problems with a recorded public admission and a subsequent external session.",

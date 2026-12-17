@@ -1,9 +1,10 @@
 import { Database } from "bun:sqlite";
 import { describe, test } from "bun:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import type { Env } from "../../src/env.ts";
 import { readPublicEventFeed } from "../../src/ledger/event-feed-read.ts";
 import { type EventTailDatabase, EventTailReadError } from "../../src/ledger/event-tail-read.ts";
+import { createEventTailRoutes } from "../../src/ledger/event-tail-router.ts";
 
 function fixture(count = 0) {
   const sql = new Database(":memory:");
@@ -200,12 +201,35 @@ describe("recent public feed window on actual SQLite", () => {
       f.sql.close();
     }
   });
-  test("both dedicated and negotiated feed mounts use the recent reader", () => {
-    const router = readFileSync(
-      new URL("../../src/ledger/event-tail-router.ts", import.meta.url),
-      "utf8",
-    );
-    assert.equal(router.match(/await readPublicEventFeed\(c\.env\.DB, id\)/g)?.length, 2);
-    assert.ok(!router.includes("readPublicEventTail(c.env.DB, id, { since: 0, limit: 200 })"));
+  test("dedicated and negotiated feeds return the latest window in reverse order", async () => {
+    const f = fixture(450);
+    try {
+      const router = createEventTailRoutes();
+      const env = {
+        DB: f.db,
+        STOA_ORIGIN: "https://a.asimposium.org",
+        AGORA_ORIGIN: "https://asimposium.org",
+      } as unknown as Env;
+      const newest = Array.from(
+        { length: 200 },
+        (_, i) => `urn:asimposium:P-DEMO:event:event-${450 - i}`,
+      );
+      for (const [suffix, accept] of [
+        ["rss", "application/rss+xml"],
+        ["atom", "application/atom+xml"],
+        ["json", "application/feed+json"],
+      ] as const) {
+        for (const path of [`feed.${suffix}`, "feed"]) {
+          const response = await router.request(`/p/P-DEMO/${path}`, { headers: { accept } }, env);
+          assert.equal(response.status, 200);
+          assert.equal(response.headers.get("content-type"), `${accept}; charset=utf-8`);
+          const body = await response.text();
+          assert.deepEqual(body.match(/urn:asimposium:P-DEMO:event:event-\d+/g), newest);
+          assert.ok(!body.includes("PRIVATE-BODY-CANARY"));
+        }
+      }
+    } finally {
+      f.sql.close();
+    }
   });
 });

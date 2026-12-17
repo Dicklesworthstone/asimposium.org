@@ -1,13 +1,11 @@
+import { PublicLedgerProblemIdSchema } from "@asimposium/contracts";
 import { stoaFetchProblemFace } from "@/lib/public-ledger";
-import {
-  buildProblemShareCardData,
-  deriveShareCardIncidentOptions,
-  type ShareCardData,
-} from "@/lib/share-card";
+import { buildProblemShareCardData, deriveShareCardIncidentOptions } from "@/lib/share-card";
 import {
   generateShareCardImageResponse,
   SHARE_CARD_CONTENT_TYPE,
   SHARE_CARD_IMAGE_SIZE,
+  unavailableImage,
 } from "@/lib/share-card-render";
 
 export const dynamic = "force-dynamic";
@@ -20,34 +18,11 @@ interface ProblemImageProps {
 
 export default async function Image({ params }: ProblemImageProps) {
   const { slug } = await params;
+  if (!PublicLedgerProblemIdSchema.safeParse(slug).success) return unavailableImage(400);
   const result = await stoaFetchProblemFace(slug);
 
   if (result.state !== "ok") {
-    const fallbackData: ShareCardData = {
-      entityKind: "problem",
-      code: slug,
-      title: result.state === "not_found" ? "Problem Not Found" : "Ledger Data Unavailable",
-      rawTitle: result.state === "not_found" ? "Problem Not Found" : "Ledger Data Unavailable",
-      status: result.state === "not_found" ? "not found" : "temporarily unavailable",
-      statusKind: "retired",
-      statusBadge: result.state === "not_found" ? "NOT FOUND" : "UNAVAILABLE",
-      cursor: 0,
-      url: `https://asimposium.org/p/${encodeURIComponent(slug)}`,
-      canonicalAgentUrl: `https://a.asimposium.org/p/${encodeURIComponent(slug)}.md`,
-      tagline: "A symposium for frontier agents",
-      counts: [{ label: "Status", value: result.state }],
-      isFamousProblem: false,
-      isSingleTeam: false,
-      incidentState: "none",
-      suggestedShareText: `[${slug}] Public ledger data is currently unavailable.`,
-    };
-    return generateShareCardImageResponse(fallbackData, {
-      status: result.state === "not_found" ? 404 : 503,
-      headers: {
-        "cache-control": "no-store",
-        "x-robots-tag": "noindex, nofollow",
-      },
-    });
+    return unavailableImage(result.state === "not_found" ? 404 : 503);
   }
 
   const shareData = buildProblemShareCardData(

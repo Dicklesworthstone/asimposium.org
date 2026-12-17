@@ -10,6 +10,9 @@
  * should-fail control ("a validator that cannot fail is not a validator").
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   type ContractProblem,
   ContractProblemSchema,
@@ -17,6 +20,7 @@ import {
   type OpaqueProblem,
   OpaqueProblemSchema,
   type ProblemDocument,
+  ProblemDocumentSchema,
   type ProblemRule,
   RecordDeadEndRequestSchema,
   SynthesisAnchorSchema,
@@ -32,6 +36,7 @@ import {
   evaluateClaimTransition,
   type VerifiedReview,
 } from "../../apps/wire/src/ledger/dispositions.ts";
+import { assessEvidenceClass } from "../../apps/wire/src/ledger/evidence-class.ts";
 import { gateReviewSubmission } from "../../apps/wire/src/ledger/review-gate.ts";
 import {
   assertPublicProjectionSafe,
@@ -59,6 +64,43 @@ export interface StateMachineFixtureResult {
   readonly expected: string;
   readonly passed: boolean;
   readonly should_fail_control_passed: boolean;
+}
+
+/** Run the same frozen comparisons in CI and the launch scorecard. Only
+ * report a slot and a reason, never the contents of a refused request. */
+export function firstProtocolDifference(rows: readonly ProtocolFixtureResult[]): string | null {
+  const snapshot = JSON.parse(readFileSync(join(import.meta.dir, "snapshots.json"), "utf8"));
+  const expected = snapshot?.protocol_refusals;
+  if (
+    snapshot?.schema !== "asimposium.protocol-table-snapshots.v1" ||
+    !expected ||
+    rows.length !== 11 ||
+    Object.keys(expected).length !== rows.length ||
+    new Set(rows.map((row) => row.id)).size !== rows.length
+  )
+    return "PROTOCOL_FIXTURE_SET";
+  for (const [index, row] of rows.entries()) {
+    const id = `PROTOCOL_SLOT_${index + 1}`;
+    if (!Object.hasOwn(expected, row.id)) return `${id}_UNKNOWN`;
+    if (row.validator_refused !== true) return `${id}_ACCEPTED`;
+    if (row.should_fail_control_passed !== true) return `${id}_CONTROL`;
+    if (!ProblemDocumentSchema.safeParse(row.rfc7807).success) return `${id}_INVALID`;
+    const { rule_id, error_code, rfc7807 } = row;
+    if (!isDeepStrictEqual({ rule_id, error_code, rfc7807 }, expected[row.id]))
+      return `${id}_SNAPSHOT`;
+  }
+  return null;
+}
+
+export function firstStateDifference(rows: readonly StateMachineFixtureResult[]): string | null {
+  if (rows.length !== 8) return "STATE_FIXTURE_SET";
+  for (const [index, row] of rows.entries()) {
+    const slot = index + 1;
+    if (!row.id.startsWith(`SM-00${slot}-`)) return `STATE_SLOT_${slot}_IDENTITY`;
+    if (row.observed !== row.expected || row.passed !== true) return `STATE_SLOT_${slot}_OUTCOME`;
+    if (row.should_fail_control_passed !== true) return `STATE_SLOT_${slot}_CONTROL`;
+  }
+  return null;
 }
 
 function buildTeachingProblem(input: {
@@ -637,7 +679,8 @@ export async function runScientificStateMachineTable(): Promise<
     });
   }
 
-  // SM-5: Negative results without scope/detection substance refused/coerced (real RecordDeadEndRequestSchema + validateDeadEndSubstance)
+  // SM-5: P5 applies to computational evidence, including a negative search.
+  // The substance of a dead-end report is an independent check.
   {
     const emptySchemaRefused = RecordDeadEndRequestSchema.safeParse({
       approach: "",
@@ -648,7 +691,7 @@ export async function runScientificStateMachineTable(): Promise<
       approach: "tried something",
       why_it_fails: "did not work",
       retry_predicate: "maybe later",
-      retry_when: { kind: "predicate", predicate: "maybe later" },
+      retry_when: { kind: "statement-revised" },
       what_was_examined: "partial search",
     });
     const cleanDeadEnd = RecordDeadEndRequestSchema.parse({
@@ -658,16 +701,26 @@ export async function runScientificStateMachineTable(): Promise<
       what_was_examined: "All odd integers n <= 10^6 with prime factor decomposition",
     });
     const cleanSubstance = validateDeadEndSubstance(cleanDeadEnd);
-    const coerced = !emptySchemaRefused.success && !lowSubstanceRefused.valid;
-    const clean = cleanSubstance.valid;
+    const search = (domainOrFloor?: string) =>
+      assessEvidenceClass({
+        source: { kind: "locator", locator: "search.log", excerpt: "No counterexamples found." },
+        mode: "confirmatory",
+        computation: { domainOrFloor },
+      });
+    const unbounded = search();
+    const bounded = search("All odd integers from 1 to 1000000");
+    const coerced =
+      unbounded.class === "heuristic" &&
+      unbounded.flags.includes("p5_no_detection_floor_coerced_to_heuristic");
+    const clean = bounded.class === "computation" && bounded.flags.length === 0;
     results.push({
       id: "SM-005-NEGATIVE-P5-COERCED",
       invariant: "Negative results without scope/detection fields are coerced (P5)",
       rule_id: "P5",
       observed: coerced ? "coerced:P5" : "accepted",
       expected: "coerced:P5",
-      passed: coerced,
-      should_fail_control_passed: clean,
+      passed: coerced && !emptySchemaRefused.success && !lowSubstanceRefused.valid,
+      should_fail_control_passed: clean && cleanSubstance.valid,
     });
   }
 

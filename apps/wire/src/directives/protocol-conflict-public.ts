@@ -11,6 +11,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 import { sha256Hex } from "../krater/krater.ts";
 import { eventContentHiddenSql } from "../krater/public-content.ts";
 
@@ -167,10 +168,7 @@ export function createPublicProtocolConflictRouter(): Hono<{ Bindings: Env }> {
         "x-content-type-options": "nosniff",
         ...(result.unlisted ? { "x-robots-tag": "noindex, nofollow" } : {}),
       };
-      const unchanged = (c.req.header("if-none-match") ?? "").split(",").some((tag) => {
-        const validator = tag.trim().replace(/^W\//, "");
-        return validator === etag || validator === "*";
-      });
+      const unchanged = ifNoneMatchMatches(c.req.header("if-none-match"), etag);
       return new Response(unchanged || c.req.method === "HEAD" ? null : body, {
         status: unchanged ? 304 : 200,
         headers,

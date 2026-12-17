@@ -8,13 +8,15 @@ import {
 import {
   CHECKPOINT_KEY_ID,
   CHECKPOINT_PUBLIC_KEY_HEX,
+  opsRecords,
   runLocalWorkerJourney,
 } from "./problem-lifecycle-real-bindings.mjs";
 
 // Production scheduler with real Workerd, D1 and R2 conditional writes.
 // The clock and abandoned lease are deliberate fault plants; cloud cron
 // delivery, provider lifecycle policies and full SQL recovery are not claimed.
-await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, fixtures, env, worker }) => {
+await runLocalWorkerJourney(async (journey) => {
+  const { call, enroll, sponsorCall, fixtures, env, worker, workerLogs } = journey;
   const owners = new Map();
   for (const [name, statement] of [
     ["first", "Every integer in 0..10 has a square of the same parity."],
@@ -157,8 +159,50 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, fixtures, env, w
     "a completed daily run does not keep exporting on each five-minute tick",
   );
 
+  // A terminal flag alone must not make a missing or substituted receipt
+  // green. Point the local cursor at a new attempt, preserving the winner.
+  const absent = `backups/runs/${date}/${crypto.randomUUID()}.json`;
+  const backupAlerts = () =>
+    opsRecords(workerLogs(), "launch-alert").filter(
+      (entry) => entry.alert_id === "ALERT_BACKUP_FAILURE",
+    );
+  const failedTick = async () => {
+    const tick = await worker.scheduled({ cron: "*/5 * * * *" });
+    assert.equal(tick.outcome, "exception");
+    assert.equal(backupAlerts().length, 1);
+    assert.equal(backupAlerts()[0].state, "firing");
+  };
+  const substitute = { ...finishedState, reportKey: absent };
+  await env.ARTIFACTS.put(BACKUP_RUN_KEY, JSON.stringify(substitute));
+  await assert.rejects(
+    async () => await fixtures.backupSchedulerTick(now + BACKUP_LEASE_MS + 5),
+    /BACKUP_REPORT_MISSING/,
+  );
+  await failedTick();
+  await env.ARTIFACTS.put(absent, JSON.stringify({ ...report, reportKey: absent, written: 1 }));
+  await assert.rejects(
+    async () => await fixtures.backupSchedulerTick(now + BACKUP_LEASE_MS + 6),
+    /BACKUP_REPORT_MISMATCH/,
+  );
+  await failedTick();
+  assert.deepEqual(await readState(), substitute);
+  assert.deepEqual(await (await env.ARTIFACTS.get(finishedState.reportKey)).json(), report);
+  assert.deepEqual(await archiveKeys(), beforeReplay);
+  await env.ARTIFACTS.put(BACKUP_RUN_KEY, JSON.stringify(finishedState));
+
   // Exercise the deployed entrypoint as a scheduled event, not just the helper.
   assert.equal((await worker.scheduled({ cron: "*/5 * * * *" })).outcome, "ok");
+  const alerts = backupAlerts();
+  assert.deepEqual(
+    alerts.map((entry) => entry.state),
+    ["firing", "recovered"],
+  );
+  assert.deepEqual(alerts[0].unresolved_backups, ["ledger"]);
+  assert.deepEqual(alerts[1].unresolved_backups, []);
+  assert.ok(alerts[0].correlation_request_id);
+  assert.equal(alerts[1].correlation_request_id, alerts[0].correlation_request_id);
+  assert.equal(alerts[1].observed_value, 0);
+  assert.ok(!JSON.stringify(alerts).includes(absent));
 
   // A real content redaction makes a whole-content archive unavailable. The
   // next daily sweep records failure and still archives the other problem;
@@ -181,6 +225,7 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, fixtures, env, w
   assert.equal(continued.written, 1, "a failed problem does not starve other backups");
   const incomplete = await fixtures.backupSchedulerTick(tomorrow + 2000);
   assert.equal(incomplete.status, "incomplete");
+  assert.equal((await fixtures.backupSchedulerTick(tomorrow + 2001)).status, "incomplete");
   assert.deepEqual(
     await objects(`backups/${nextDate}/${pending.id}/`),
     [],
@@ -271,6 +316,9 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, fixtures, env, w
       kind: "backup-scheduler-real-bindings",
       status: "pass",
       conditional_lease: "real-R2",
+      selected_report_verified: true,
+      incident_request_id: alerts[0].correlation_request_id,
+      observed_local_transitions: alerts.map((event) => event.state),
       signed_archive: true,
       interrupted_resume: true,
       failure_does_not_skip_other_scopes: true,

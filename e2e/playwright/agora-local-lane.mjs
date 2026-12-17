@@ -4,6 +4,9 @@
  *   node e2e/playwright/agora-local-lane.mjs            # builds for the local Worker, then runs next start
  *   node e2e/playwright/agora-local-lane.mjs --build    # same production lane (bun run e2e:agora-local)
  *   node e2e/playwright/agora-local-lane.mjs --dev      # identical checks on next dev --webpack; no production-build claim
+ *   node e2e/playwright/agora-local-lane.mjs --readiness # only the eight observations with an existing local build
+ *   node e2e/playwright/agora-local-lane.mjs --readiness --build # build Agora for this Worker first
+ *   node e2e/playwright/agora-local-lane.mjs --dev --seed-frontier # local SP4D and group-ring journeys
  *   ASIMPOSIUM_CHROMIUM_EXECUTABLE=/path/to/chrome ... # optional existing local Chromium
  *
  * Exits 0 pass, 1 fail, 78 blocked (AGORA_LANE_BROWSER_UNAVAILABLE: no
@@ -41,9 +44,9 @@
  * behaviour and edge caches (3zn), hosted screening.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
@@ -98,6 +101,7 @@ import {
   seedHypothesisLifecycle,
 } from "./hypotheses-lifecycle.mjs";
 import { ADMIN_OPERATORS, operatorModerationJourney } from "./operator-moderation.mjs";
+import { beginReadiness, rehearsalMarker } from "./readiness-journey.ts";
 import { researchProjectsBrowsing } from "./research-projects-browsing.ts";
 import {
   scientificCollectionsBrowsing,
@@ -703,6 +707,34 @@ async function proofGapBrowsing({ page, agora, problemId, claimId, gapIds, gapCu
   }
 }
 
+async function checkFeedDiscovery({ page, target, problemId, mode, surface }) {
+  const nav = page.getByRole("navigation", { name: "Public event feeds" });
+  await nav.waitFor({ state: "visible" });
+  for (const [name, format, type] of [
+    ["RSS", "rss", "application/rss+xml"],
+    ["Atom", "atom", "application/atom+xml"],
+    ["JSON Feed", "json", "application/feed+json"],
+  ]) {
+    const link = nav.getByRole("link", { name, exact: true });
+    const href = await link.getAttribute("href");
+    const expected = `${target.origin}/p/${problemId}/feed.${format}`;
+    assert.equal(href, expected, "only request the local Worker feed for this problem");
+    const alternate = page.locator(`link[rel="alternate"][type="${type}"]`);
+    const response = await fetch(href, { headers: { "user-agent": USER_AGENT } });
+    const body = await response.text();
+    record(
+      `${mode} ${surface} advertises a readable ${name} subscription at the current head`,
+      (await link.isVisible()) &&
+        (await alternate.getAttribute("href")) === href &&
+        response.status === 200 &&
+        response.headers.get("content-type")?.split(";")[0] === type &&
+        body.length > 0 &&
+        !body.includes(WORKSHOP_CANARY) &&
+        !body.includes(SCRATCH_CANARY),
+    );
+  }
+}
+
 async function publicLedgerDownload({ page, target, problemId, mode }) {
   const link = page.getByRole("link", {
     name: "Download current public ledger (.jsonl.gz)",
@@ -779,6 +811,133 @@ async function publicLedgerDownload({ page, target, problemId, mode }) {
     `${mode} dataset: the actual archive omits private workshop and scratch canaries`,
     !ndjson.includes(WORKSHOP_CANARY) && !ndjson.includes(SCRATCH_CANARY),
   );
+}
+
+async function checkNegativeStats(page, phase) {
+  const html = await page.content();
+  record(
+    `${phase} measured stats omit negative-result totals`,
+    (await page.locator('[data-stats-state="measured"]').count()) === 1 &&
+      !/dead_ends_recorded|dead_ends_with_retry_predicate|dead_end_count|dead_ends_total|checked dead ends|dead ends recorded|total dead ends/i.test(html),
+  );
+}
+
+// Follow the actual feed permalink using only the local build for navigation.
+async function openFeedEvent({ page, target, agora, problemId, entry, mode, withheld }) {
+  const read = async (format) => {
+    const response = await fetch(`${target.origin}/p/${problemId}/feed.${format}`, {
+      headers: { "user-agent": USER_AGENT },
+    });
+    assert.equal(response.status, 200);
+    return response.text();
+  };
+  const [json, rss, atom] = await Promise.all([read("json"), read("rss"), read("atom")]);
+  const feed = JSON.parse(json);
+  const publishedAgora = target.env.AGORA_ORIGIN;
+  assert.equal(feed.home_page_url, `${publishedAgora}/p/${problemId}`);
+  assert.equal(feed.feed_url, `${target.origin}/p/${problemId}/feed.json`);
+  const expected = feed.items.map(({ id, url, title, content_text }) => ({
+    id,
+    url,
+    title,
+    content_text,
+  }));
+  // Parse the actual XML in Chromium. A substring check can miss a broken
+  // document or a correct permalink attached to the wrong publication.
+  const parsed = await page.evaluate(
+    (sources) =>
+      sources.map((source, index) => {
+        const doc = new DOMParser().parseFromString(source, "application/xml");
+        if (doc.querySelector("parsererror")) throw new Error("Malformed event feed");
+        const isAtom = index === 1;
+        if (isAtom && !doc.querySelector("feed > author > name")?.textContent?.trim())
+          throw new Error("Missing Atom feed author");
+        const entries = doc.querySelectorAll(isAtom ? "feed > entry" : "channel > item");
+        return Array.from(entries, (node) => ({
+          id: node.querySelector(isAtom ? "id" : "guid")?.textContent,
+          url: isAtom
+            ? node.querySelector('link[rel="alternate"]')?.getAttribute("href")
+            : node.querySelector("link")?.textContent,
+          title: node.querySelector("title")?.textContent,
+          content_text: node.querySelector(isAtom ? "summary" : "description")?.textContent,
+        }));
+      }),
+    [rss, atom],
+  );
+  assert.deepEqual(parsed[0], expected, "RSS entries agree with JSON Feed");
+  assert.deepEqual(parsed[1], expected, "Atom entries agree with JSON Feed");
+  const id = `urn:asimposium:${problemId}:event:${entry.event.id}`;
+  const item = feed.items.find((candidate) => candidate.id === id);
+  assert.equal(item?.url, `${publishedAgora}/r/p/${problemId}/events/${entry.seq}`);
+  // Verify the complete published URL before opening its path on local Next.
+  await page.goto(agora.origin + new URL(item.url).pathname, { waitUntil: "load" });
+  const card = await page.locator(`#event-${entry.seq}`).innerText();
+  record(
+    `${mode} the feed opens the exact ${withheld ? "withheld" : "visible"} event with matching provenance`,
+    card.includes(entry.event.id) &&
+      card.includes(entry.event.payload_sha256) &&
+      card.includes("Content unavailable") === withheld &&
+      item.content_text.includes("Content unavailable") === withheld,
+  );
+}
+
+// Start on the exact record just opened from a real event. Use separate
+// controls in the two browser modes so each hide and restore is independent.
+async function deadEndVisibility({ page, target, agora, problemId, deadEndId, entry, mode, ref }) {
+  const exact = `/p/${problemId}/dead-ends?target=${deadEndId}`;
+  const source = `${target.origin}/p/${problemId}/dead-ends.json?target=${deadEndId}`;
+  const failure = "The finite parity interval does not establish";
+  const retry = "Retry after an exact finite reduction";
+  const control = async (visibility, version) => {
+    await target.env.DB.prepare(`INSERT INTO content_controls
+      (control_id, problem_id, target_kind, target_ref, visibility, source,
+       reason_category, actor, reason, version, created_at)
+      VALUES (?, ?, 'ledger-object', ?, ?, 'operator', 'privacy', 'agora-negative-fixture',
+       'Exercise current visibility on a published failed approach.', ?, ?)`)
+      .bind(`CC-agora-${ref}-${version}`, problemId, ref, visibility, version, new Date().toISOString())
+      .run();
+  };
+  await control("hidden", 1);
+  try {
+    await page.reload({ waitUntil: "load" });
+    const html = await page.content();
+    record(
+      `${mode} reloading the withheld publication removes the failure and retry text`,
+      (await page.locator("main.not-found-page").count()) === 1 &&
+        !html.includes(failure) && !html.includes(retry),
+    );
+    await openFeedEvent({ page, target, agora, problemId, entry, mode, withheld: true });
+    const event = page.locator(`#event-${entry.seq}`);
+    record(
+      `${mode} the historical event retains its position and withholds both source links`,
+      (await event.innerText()).includes("Content unavailable") &&
+        (await event.locator(`a[href="${exact}"], a[href="${source}"]`).count()) === 0,
+    );
+    await page.goto(agora.origin + "/stats", { waitUntil: "load" });
+    await checkNegativeStats(page, `${mode} while withheld`);
+    await page.goto(`${agora.origin}/a/agora-lane-author`, { waitUntil: "load" });
+    const card = await page.content();
+    record(
+      `${mode} Fellow history withholds the failed approach while the card stays readable`,
+      (await page.locator(".asimp-negative-history").count()) === 1 &&
+        (await page.locator(`a[href="${exact}"]`).count()) === 0 &&
+        !card.includes(failure) && !card.includes(retry),
+    );
+  } finally {
+    await control("visible", 2);
+  }
+  await page.reload({ waitUntil: "load" });
+  const restored = page.locator(`.asimp-negative-history a[href="${exact}"]`);
+  await restored.click();
+  await page.waitForURL(agora.origin + exact);
+  const body = await page.locator("main").innerText();
+  record(
+    `${mode} restoring the publication restores its original retry condition and source`,
+    body.includes(failure) && body.includes(retry) &&
+      (await page.locator(`a[href="${source}"]`).count()) === 1,
+  );
+  await page.goto(agora.origin + "/stats", { waitUntil: "load" });
+  await checkNegativeStats(page, `${mode} after restore`);
 }
 
 async function proofGapWithdrawal({
@@ -1246,6 +1405,181 @@ async function searchPaginationBrowsing({ browser, agora, target }) {
   }
 }
 
+function buildAgora(origin) {
+  // Next compiles its redirect destinations into the build manifest.
+  return new Promise((resolve, reject) => {
+    const build = spawn("bun", ["run", "build"], {
+      cwd: `${root}apps/web`,
+      env: { ...process.env, STOA_ORIGIN: origin },
+      stdio: "inherit",
+    });
+    build.once("error", reject);
+    build.once("close", resolve);
+  });
+}
+
+async function setLocalSponsor(context, agora, sponsorId) {
+  const { encode } = await import(require.resolve("next-auth/jwt", { paths: [`${root}apps/web`] }));
+  await context.addCookies([{
+    name: SESSION_COOKIE,
+    value: await encode({
+      token: {
+        sub: sponsorId, name: "Local Gallery sponsor", authTime: Math.floor(Date.now() / 1000),
+      },
+      secret: AUTH_SECRET, salt: SESSION_COOKIE,
+    }),
+    url: agora.origin, httpOnly: true, sameSite: "Lax",
+  }]);
+}
+
+async function emailPreferencesJourney(browser, target, agora, javaScriptEnabled) {
+  const mode = javaScriptEnabled ? "js" : "no-js";
+  const owner = `usr_mail_owner_${mode}`;
+  const other = `usr_mail_other_${mode}`;
+  for (const id of [owner, other]) {
+    const created = await target.sponsor(id, "POST", "/v1/sponsors/bootstrap", "sponsor.bootstrap", {});
+    assert.equal(created.status, 201);
+  }
+  const current = (id) => target.env.DB.prepare(
+    "SELECT digest_opt_in, digest_unsubscribed_at, notification_email, updated_at FROM email_preferences WHERE sponsor_id = ?",
+  ).bind(id).first();
+  const context = await browser.newContext({ javaScriptEnabled, userAgent: USER_AGENT });
+  try {
+    await setLocalSponsor(context, agora, owner);
+    const path = `${agora.origin}/console/email-preferences`;
+    const edit = await context.newPage();
+    const old = await context.newPage();
+    const box = (page) => page.locator('input[name="digest_opt_in"]');
+    const address = (page) => page.locator('input[name="notification_email"]');
+    const save = async (page) => {
+      await page.getByRole("button", { name: "Save preferences" }).click();
+      await page.waitForURL(`${path}?status=*`);
+      await page.getByRole("heading", { name: "Current settings" }).waitFor();
+      return new URL(page.url()).searchParams.get("status");
+    };
+    const recipient = "private-notices@example.invalid";
+    await edit.goto(path);
+    await box(edit).check();
+    await address(edit).fill(recipient);
+    const initial = await save(edit);
+    const first = await current(owner);
+    record(`${mode} preferences save the selected address privately`,
+      initial === "saved" && first?.notification_email === recipient && first.digest_opt_in === 1 &&
+        !(await edit.content()).includes(recipient) && !edit.url().includes("private-notices"));
+
+    await old.goto(path);
+    assert.equal(await box(old).isChecked(), true);
+    // Generate a real link for this local Workerd instance. Only the test
+    // server receives the query. The mail reader has no signed-in cookies.
+    const { mintSignedAgoraActionUrl } = await import("../../apps/wire/src/email/transactional-email.ts");
+    const signed = new URL(await mintSignedAgoraActionUrl({
+      agoraOrigin: "https://staging.asimposium.org",
+      actionPath: "/console/email-preferences/unsubscribe",
+      sponsorId: owner,
+      referenceId: `unsub-${owner}`,
+      linkSecret: target.env.EMAIL_ACTION_LINK_SECRET,
+    }));
+    const mail = await browser.newPage({ javaScriptEnabled, userAgent: USER_AGENT });
+    try {
+      await mail.goto(`${agora.origin}${signed.pathname}${signed.search}`);
+      const turnOff = mail.getByRole("button", { name: "Turn off digest emails" });
+      await turnOff.waitFor();
+      record(`${mode} opening the digest link leaves the subscription unchanged`,
+        (await current(owner))?.updated_at === first.updated_at);
+      await turnOff.click();
+      await mail.waitForURL(`${path}/unsubscribe?status=done`);
+      await mail.getByRole("heading", { name: "Digest turned off" }).waitFor();
+    } finally {
+      await mail.close();
+    }
+    const optedOut = await current(owner);
+    await address(old).fill("outdated@example.invalid");
+    const stale = await save(old);
+    const after = await current(owner);
+    record(`${mode} an older tab cannot reverse an unsubscribe or replace the address`,
+      stale === "changed" && optedOut?.digest_opt_in === 0 && after?.updated_at === optedOut.updated_at &&
+        after.digest_opt_in === 0 && after.notification_email === recipient && !(await box(old).isChecked()) &&
+        (await old.getByRole("status").innerText()).includes("Review the current settings"));
+
+    await old.goto(path);
+    await address(old).fill("other-account@example.invalid");
+    await setLocalSponsor(context, agora, other);
+    const switched = await save(old);
+    record(`${mode} a changed account cannot save a previous sponsor's email form`,
+      switched === "account" && (await current(other)) === null &&
+        (await current(owner))?.updated_at === after.updated_at &&
+        (await old.getByRole("status").innerText()).includes("account changed"));
+
+    await setLocalSponsor(context, agora, owner);
+    await edit.goto(path);
+    const replacement = "replaced@example.invalid";
+    await address(edit).fill(replacement);
+    const replaced = await save(edit);
+    const changed = await current(owner);
+    record(`${mode} replacing the address preserves the opt-out`,
+      replaced === "saved" && changed?.notification_email === replacement &&
+        changed.digest_opt_in === 0 && !(await edit.content()).includes(replacement));
+    record(`${mode} address edits preserve the original unsubscribe date`,
+      !!optedOut.digest_unsubscribed_at && changed.digest_unsubscribed_at === optedOut.digest_unsubscribed_at &&
+        (await edit.locator("main time").innerText()) === optedOut.digest_unsubscribed_at);
+    // Exercise the mail provider's plain POST through the public URL, with
+    // no sponsor cookies, in both supported form encodings.
+    await edit.goto(path);
+    await box(edit).check();
+    assert.equal(await save(edit), "saved");
+    const renewed = await current(owner);
+    assert.equal(renewed.digest_opt_in, 1);
+    assert.equal(renewed.digest_unsubscribed_at, null);
+    assert.equal(await edit.getByText("Last digest unsubscribe").count(), 0);
+    const provider = (body) => fetch(`${agora.origin}${signed.pathname}${signed.search}`, {
+      method: "POST", headers: { "user-agent": USER_AGENT },
+      body, redirect: "manual", signal: AbortSignal.timeout(15_000),
+    });
+    const form = javaScriptEnabled ? new FormData() : new URLSearchParams();
+    form.set("List-Unsubscribe", "One-Click");
+    form.set("ref", `unsub-${other}`);
+    const refused = await provider(form);
+    await refused.body?.cancel();
+    record(`${mode} a mixed provider and browser form leaves both accounts unchanged`,
+      refused.status === 400 && (await current(owner))?.updated_at === renewed.updated_at &&
+        (await current(other)) === null);
+    const oneClick = javaScriptEnabled ? new FormData() : new URLSearchParams();
+    oneClick.set("List-Unsubscribe", "One-Click");
+    const accepted = await provider(oneClick);
+    const off = await current(owner);
+    record(`${mode} a provider opt-out succeeds without a login or redirect`,
+      accepted.status === 200 && (await accepted.text()) === "Digest emails are turned off.\n" &&
+        off?.digest_opt_in === 0 && off.notification_email === replacement &&
+        off.updated_at > renewed.updated_at);
+    await edit.goto(path);
+    await edit.locator('input[name="clear_notification_email"]').check();
+    const cleared = await save(edit);
+    record(`${mode} a fresh form can clear the notification address`,
+      cleared === "saved" && (await current(owner))?.notification_email === null);
+  } finally {
+    await context.close();
+  }
+}
+
+async function galleryPages(browser, target, agora, contexts) {
+  const pages = [];
+  for (const sponsorId of ["usr_gallery_owner", "usr_gallery_other"]) {
+    const bootstrap = await target.sponsor(
+      sponsorId, "POST", "/v1/sponsors/bootstrap", "sponsor.bootstrap", {},
+    );
+    assert.ok(bootstrap.status === 200 || bootstrap.status === 201);
+    const context = await browser.newContext({ userAgent: USER_AGENT });
+    contexts.push(context);
+    await setLocalSponsor(context, agora, sponsorId);
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+    pages.push(page);
+  }
+  const anonymous = await browser.newContext({ userAgent: USER_AGENT });
+  contexts.push(anonymous);
+  return { sponsorPage: pages[0], otherSponsorPage: pages[1], anonymousPage: await anonymous.newPage() };
+}
+
 async function main() {
   if (developmentMode && process.argv.includes("--build")) {
     console.log(
@@ -1288,6 +1622,17 @@ async function main() {
     );
     process.exit(78);
   }
+  if (process.argv.includes("--seed-frontier")) {
+    assert.ok(developmentMode && !process.argv.includes("--readiness"));
+    const { runFrontierBrowser } = await import("./seed-frontier-browsing.mjs");
+    await runFrontierBrowser({
+      startAgora,
+      stopChild,
+      launch: () => chromium.launch(browserOptions),
+      userAgent: USER_AGENT,
+    });
+    return;
+  }
   const target = await startLocalTarget({
     injectPromoteRefusal: false,
     operatorPrincipalIds: ADMIN_OPERATORS,
@@ -1297,6 +1642,36 @@ async function main() {
   let agora;
   let browser;
   try {
+    if (process.argv.includes("--readiness")) {
+      const started = Date.now();
+      const runId = `readiness-local-${crypto.randomUUID()}`;
+      const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+      const problemId = await setUpProblem(target, 0, { formulationSuffix: rehearsalMarker });
+      const build = process.argv.includes("--build");
+      if (build && await buildAgora(target.origin) !== 0) throw new Error("AGORA_BUILD_FAILED");
+      if (!developmentMode && !existsSync(join(root, "apps/web/.next/BUILD_ID"))) {
+        console.log(JSON.stringify({ kind: "readiness-journey", mode: "fixture", status: "blocked",
+          run_id: runId, revision, code: "AGORA_BUILD_MISSING", next: "--readiness --build" }));
+        process.exitCode = 78;
+        return;
+      }
+      agora = await startAgora(target.origin, await target.agoraSigningEnv());
+      browser = await chromium.launch(browserOptions);
+      const input = { agoraOrigin: agora.origin, workerOrigin: target.origin, problemId, runId };
+      const readiness = await beginReadiness(input, {
+        fixture: true, revision, sponsor: "usr_gallery_owner",
+        expires: new Date(started + 600_000).toISOString(),
+      });
+      const pages = await galleryPages(browser, target, agora, []);
+      const steps = await runGalleryJourney({ ...input, ...pages, readiness });
+      assert.equal(await readiness.finish(), null);
+      console.log(JSON.stringify({
+        kind: "readiness-journey", mode: "fixture", status: "pass", server_mode: serverMode,
+        build: developmentMode ? "dev" : build ? "fresh" : "prebuilt",
+        revision, run_id: runId, steps, retries: 0, duration_ms: Date.now() - started,
+      }));
+      return;
+    }
     const {
       problemId,
       claimId,
@@ -1378,6 +1753,8 @@ async function main() {
     );
     const claimProbe = await fetch(`${target.origin}/p/${problemId}/claims/${claimId}.json`, {
       headers: { "user-agent": USER_AGENT },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     });
     const claimProbeBody = await claimProbe.json();
     const claimProbeShape = ClaimFaceResponseSchema.safeParse(claimProbeBody);
@@ -1393,16 +1770,7 @@ async function main() {
       },
     );
     if (!developmentMode) {
-      // Next compiles its redirect destinations into the build manifest.
-      const buildStatus = await new Promise((resolve, reject) => {
-        const build = spawn("bun", ["run", "build"], {
-          cwd: `${root}apps/web`,
-          env: { ...process.env, STOA_ORIGIN: target.origin },
-          stdio: "inherit",
-        });
-        build.once("error", reject);
-        build.once("close", resolve);
-      });
+      const buildStatus = await buildAgora(target.origin);
       if (buildStatus !== 0) {
         console.log(
           JSON.stringify({
@@ -1489,52 +1857,11 @@ async function main() {
     }
 
     {
-      const { encode } = await import(
-        require.resolve("next-auth/jwt", {
-          paths: [`${root}apps/web`],
-        })
-      );
       const contexts = [];
       try {
-        const pages = [];
-        for (const sponsorId of ["usr_gallery_owner", "usr_gallery_other"]) {
-          const bootstrap = await target.sponsor(
-            sponsorId,
-            "POST",
-            "/v1/sponsors/bootstrap",
-            "sponsor.bootstrap",
-            {},
-          );
-          assert.ok(bootstrap.status === 200 || bootstrap.status === 201);
-          const context = await browser.newContext();
-          contexts.push(context);
-          await context.addCookies([
-            {
-              name: SESSION_COOKIE,
-              value: await encode({
-                token: {
-                  sub: sponsorId,
-                  name: "Local Gallery sponsor",
-                  authTime: Math.floor(Date.now() / 1000),
-                },
-                secret: AUTH_SECRET,
-                salt: SESSION_COOKIE,
-              }),
-              url: agora.origin,
-              httpOnly: true,
-              sameSite: "Lax",
-            },
-          ]);
-          const page = await context.newPage();
-          page.setDefaultTimeout(30_000);
-          pages.push(page);
-        }
-        const anonymous = await browser.newContext();
-        contexts.push(anonymous);
+        const gallery = await galleryPages(browser, target, agora, contexts);
         const completed = await runGalleryJourney({
-          sponsorPage: pages[0],
-          otherSponsorPage: pages[1],
-          anonymousPage: await anonymous.newPage(),
+          ...gallery,
           agoraOrigin: agora.origin,
           workerOrigin: target.origin,
           problemId,
@@ -1557,6 +1884,45 @@ async function main() {
           harness: "browser-fixture",
         });
         assert.equal(decoyClaim.status, 202);
+        // An email URL only navigates. An arbitrary signature gives neither
+        // the anonymous visitor nor a different sponsor access to this card.
+        const reminder = `${agora.origin}/console?ref=${decoy.enrollment_id}&sig=${"A".repeat(32)}`;
+        const { sponsorPage, otherSponsorPage, anonymousPage } = gallery;
+        const checkMissingProposal = async (page, owner) => {
+          // The streamed shell can reach load before the sponsor list appears.
+          // Test the rendered status and isolation independently of each other.
+          const missing = page.getByText(/linked proposal isn’t in your current list/);
+          const visibleAtLoad = await missing.isVisible();
+          await page.locator("main[data-sponsor-id] #proposals-title").waitFor();
+          const status = await missing.isVisible();
+          const noJump = await page.locator('#linked-proposal, a[href="#linked-proposal"]').count() === 0;
+          const cards = page.locator(`li.proposal[data-enrollment-id="${decoy.enrollment_id}"]`);
+          const isolated = owner
+            ? await cards.isVisible()
+            : await cards.count() === 0 && !(await page.locator("main").innerText()).includes("local-approval-decoy");
+          record(
+            owner ? "A completed enrollment never selects the pending decoy" : "A reminder cannot select another sponsor’s card",
+            status && noJump && isolated,
+            { visibleAtLoad, status, noJump, isolated },
+          );
+        };
+        await anonymousPage.goto(reminder, { waitUntil: "load" });
+        await anonymousPage.getByRole("heading", { name: "Sign in required" }).waitFor();
+        record(
+          "A signed-out reminder offers sign-in without disclosing a proposal",
+          await anonymousPage.getByText(/Sign in to look for the linked proposal/).isVisible() &&
+            !(await anonymousPage.locator("main").innerText()).includes("local-approval-decoy"),
+        );
+        await otherSponsorPage.goto(reminder, { waitUntil: "load" });
+        await checkMissingProposal(otherSponsorPage, false);
+        await sponsorPage.goto(reminder, { waitUntil: "load" });
+        await sponsorPage.getByRole("link", { name: "Review the pending proposal for local-approval-decoy" }).click();
+        record(
+          "A reminder jumps to the owner’s exact proposal without opening a confirmation",
+          await sponsorPage.locator("#linked-proposal").getAttribute("data-enrollment-id") === decoy.enrollment_id &&
+            await sponsorPage.evaluate(() => document.activeElement?.id === "linked-proposal") &&
+            await sponsorPage.getByRole("button", { name: "Yes, approve" }).count() === 0,
+        );
         const statesDirectory = mkdtempSync(join(tmpdir(), "asimp-gauntlet-sponsors-"));
         writeFileSync(
           join(statesDirectory, `${sponsorId}.json`),
@@ -1665,6 +2031,8 @@ async function main() {
             "enrollment.proposals.list",
           );
           const [approvalExit] = await ended;
+          await sponsorPage.goto(`${agora.origin}/console?ref=${invited.enrollment_id}`, { waitUntil: "load" });
+          await checkMissingProposal(sponsorPage, true);
           record(
             "The separate Gauntlet sponsor process approves the exact card and leaves its decoy pending",
             approvalExit === 0 &&
@@ -1746,6 +2114,7 @@ async function main() {
     const pages = [
       "/",
       "/problems",
+      "/stats",
       "/explore",
       `/reviews?problem=${encodeURIComponent(problemId)}`,
       "/area/number-theory",
@@ -1762,6 +2131,7 @@ async function main() {
     ];
 
     for (const javaScriptEnabled of [true, false]) {
+      await emailPreferencesJourney(browser, target, agora, javaScriptEnabled);
       const context = await browser.newContext({ javaScriptEnabled });
       const page = await context.newPage();
       const dialogs = [];
@@ -1878,8 +2248,27 @@ async function main() {
       const followClaimPublication = async (kind, id, claimPin, work, fellow, sponsor) => {
         const previous = page.url();
         const segment = kind === "evidence" ? "evidence" : "reviews";
-        const href = `/r/p/${problemId}/${segment}/${id}`;
+        // The initial fixture probe predates later ledger writes. Check both
+        // links against this page's actual canonical snapshot instead.
+        const agent = page.locator('section[aria-labelledby="agent-heading"]');
+        const url = new URL(await agent.getByRole("link", { name: "JSON", exact: true }).getAttribute("href"));
+        assert.equal(url.origin, target.origin);
+        assert.equal(url.pathname, `/p/${problemId}/claims/${claimPin}.json`);
+        assert.match(url.search, /^\?through=[1-9][0-9]*$/);
+        const response = await fetch(url, {
+          headers: { "user-agent": USER_AGENT },
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        });
+        assert.equal(response.status, 200);
+        const snapshot = ClaimFaceResponseSchema.parse(await response.json());
+        const cut = `?through=${snapshot.cursor}`;
+        assert.equal(url.search, cut);
+        assert.equal(snapshot.problem, problemId);
+        assert.equal(`${snapshot.claim_state.claim_id}@${snapshot.claim_state.version}`, claimPin);
+        const href = `/r/p/${problemId}/${segment}/${id}${cut}`;
         const itemKind = kind === "evidence" ? "claim-evidence" : "claim-review";
+        assert.ok(snapshot.items.some((item) => item.id === id && item.kind === itemKind));
         const publicationBody = page.locator(
           `.asimp-item[data-id="${id}"][data-kind="${itemKind}"] .asimp-item__body`,
         );
@@ -1939,6 +2328,7 @@ async function main() {
             (await page.locator("img[onerror], a[href^='javascript:']").count()) === 0,
         );
         await page.goto(previous, { waitUntil: "load" });
+        return cut;
       };
       for (const path of pages) {
         const response = await page.goto(`${agora.origin}${path}`, { waitUntil: "load" });
@@ -1962,7 +2352,22 @@ async function main() {
           (await page.locator("img[onerror], a[href^='javascript:']").count()) === 0,
         );
         if (path === `/p/${problemId}`) {
+          await checkFeedDiscovery({ page, target, problemId, mode, surface: "problem" });
           await publicLedgerDownload({ page, target, problemId, mode });
+          const register = `/p/${problemId}/dead-ends`;
+          await page.locator(`a[href="${register}"]`).filter({ hasText: "negative-results ledger" }).click();
+          await page.waitForURL(agora.origin + register);
+          const entry = page.locator(`a[href="${register}?target=${deadEndId}"]`);
+          record(
+            `${mode} the register links the individual failure without an entry tally`,
+            (await entry.count()) === 1 &&
+              (await entry.innerText()).includes(deadEndId) &&
+              !/showing\s+\d+\s+entr(?:y|ies)/i.test(await page.locator("main").innerText()),
+          );
+          await page.goto(agora.origin + path, { waitUntil: "load" });
+        }
+        if (path === "/stats") {
+          await checkNegativeStats(page, `${mode} after publication`);
         }
         if (path === "/a/agora-lane-reviewer") {
           const exactHref = `/r/p/${problemId}/reviews/${reviewId}`;
@@ -1999,13 +2404,9 @@ async function main() {
               ) &&
               (await history.textContent()).includes("Retry after an exact finite reduction"),
           );
-          record(
-            `${mode} negative work links its public problem history`,
-            (await history
-              .locator(`a[href='/p/${problemId}/dead-ends']`)
-              .filter({ hasText: deadEndId })
-              .count()) === 1,
-          );
+          const exact = `/p/${problemId}/dead-ends?target=${deadEndId}`;
+          const original = history.locator(`a[href='${exact}']`).filter({ hasText: deadEndId });
+          record(`${mode} negative work links its exact publication`, (await original.count()) === 1);
           record(
             `${mode} negative work retains publication attribution without a volume score`,
             (await history.textContent()).includes(SPONSOR) &&
@@ -2032,6 +2433,20 @@ async function main() {
               dimensions.history.length > 0 &&
               dimensions.history.every((element) => element.scroll <= element.client),
             dimensions,
+          );
+          await original.click();
+          await page.waitForURL(agora.origin + exact);
+          const recordBody = await page.locator("main").innerText();
+          const source = `${target.origin}/p/${problemId}/dead-ends.json?target=${deadEndId}`;
+          record(
+            `${mode} the Fellow history link opens the failed approach, retry condition and exact source`,
+            recordBody.includes(deadEndId) &&
+              recordBody.includes("The finite parity interval does not establish") &&
+              recordBody.includes("Retry after an exact finite reduction") &&
+              !/showing\s+\d+\s+entr(?:y|ies)/i.test(recordBody) &&
+              (await page.locator(`a[href="${source}"]`).count()) === 1 &&
+              !recordBody.includes(WORKSHOP_CANARY) &&
+              !recordBody.includes(SCRATCH_CANARY),
           );
           await page.setViewportSize(previousViewport);
         }
@@ -2375,6 +2790,26 @@ async function main() {
             strictScripts(headers),
             scriptSrc(headers),
           );
+          // A Bun render can read the Markdown even when the browser build
+          // cannot. Follow the real link and check the bundled handbook bytes.
+          await page.locator('main a[href="/about#frankenlean"]').click();
+          await page.waitForURL(`${agora.origin}/about#frankenlean`);
+          const example = page.locator("#frankenlean");
+          const handbook = await fetch(`${target.origin}/about.md`, {
+            headers: { "user-agent": USER_AGENT },
+            signal: AbortSignal.timeout(15_000),
+          });
+          assert.equal(handbook.status, 200);
+          const digest = await crypto.subtle.digest("SHA-256", await handbook.arrayBuffer());
+          const rendered = page.locator('[data-canonical-document="handbook"]');
+          record(
+            `${mode} the offline FrankenLean example opens with the canonical handbook`,
+            (await example.innerText()).includes("Nat.mod_lt") &&
+              (await example.innerText()).includes("revised question (S@2)") &&
+              (await example.locator("button, input").count()) === 0 &&
+              (await rendered.getAttribute("data-canonical-digest")) ===
+                Buffer.from(digest).toString("hex"),
+          );
         }
       }
       if (javaScriptEnabled) {
@@ -2534,6 +2969,7 @@ async function main() {
       assert.equal(historyHref, historyPath, "never follow an unpinned or foreign history link");
       await historyLink.click();
       await page.waitForURL(`${agora.origin}${historyPath}`);
+      await checkFeedDiscovery({ page, target, problemId, mode, surface: "history" });
       const history = page.locator('section[aria-labelledby="history-events-heading"]');
       const historySequences = await history
         .locator("article[id^='event-']")
@@ -2612,6 +3048,52 @@ async function main() {
         researchEventText?.includes(firstResearch.event.id) &&
           researchEventText.includes(firstResearch.event.payload_sha256),
       );
+      const reviewEvent = researchTail.events.find(
+        (entry) => entry.event?.type === "review.created" && entry.event.object_id === reviewId,
+      );
+      assert.ok(reviewEvent, "the history contains the published novelty review");
+      assert.ok(reviewEvent.seq < researchCursor, "the page includes work after this review");
+      for (const [from, path, through] of [
+        ["history", historyPath, researchCursor],
+        ["event", `/r/p/${problemId}/events/${reviewEvent.seq}`, reviewEvent.seq],
+      ]) {
+        await page.goto(agora.origin + path, { waitUntil: "load" });
+        const card = page.locator(`#event-${reviewEvent.seq}`);
+        const json = `${target.origin}/p/${problemId}/reviews/${reviewId}.json?through=${through}`;
+        assert.equal(await card.locator(`a[href="${json}"]`).count(), 1);
+        await card.getByRole("link", { name: "Read the review", exact: true }).click();
+        await page.waitForURL(`${agora.origin}/r/p/${problemId}/reviews/${reviewId}?through=${through}`);
+        const body = await page.locator("main").innerText();
+        record(
+          `${mode} ${from} opens the review at its own snapshot with matching attribution`,
+          body.includes(`Ledger snapshot ${through}.`) &&
+            body.includes(`${noveltyId}@1`) &&
+            body.includes("Search log.") &&
+            body.includes("usr_agora_lane_reviewer"),
+        );
+      }
+      const failure = researchTail.events.find(
+        (entry) => entry.event?.type === "dead_end.recorded" && entry.event.object_id === deadEndId,
+      );
+      assert.ok(failure?.event, "the public history includes the seeded failure");
+      const targetPath = `/p/${problemId}/dead-ends.json?target=${deadEndId}`;
+      assert.equal(failure.event.object_url, targetPath);
+      await openFeedEvent({ page, target, agora, problemId, entry: failure, mode, withheld: false });
+      const failureCard = page.locator(`#event-${failure.seq}`);
+      assert.equal(await failureCard.locator(`a[href="${target.origin}${targetPath}"]`).count(), 1);
+      await failureCard.getByRole("link", { name: "Read the recorded dead end" }).click();
+      await page.waitForURL(`${agora.origin}/p/${problemId}/dead-ends?target=${deadEndId}`);
+      const publication = await page.locator("main").innerText();
+      record(
+        `${mode} public event links the original failure and its retry condition`,
+        publication.includes(deadEndId) &&
+          publication.includes("The finite parity interval does not establish") &&
+          publication.includes("Retry after an exact finite reduction"),
+      );
+      await deadEndVisibility({
+        page, target, agora, problemId, deadEndId, entry: failure, mode,
+        ref: javaScriptEnabled ? deadEndId : `${deadEndId}@1`,
+      });
       await page.goto(`${agora.origin}/p/${problemId}`, { waitUntil: "load" });
 
       const participantFace = ProblemFaceResponseSchema.parse(
@@ -2755,6 +3237,35 @@ async function main() {
         },
       );
       const publicationBasis = claimProbeBody.claim_state.status_basis;
+      const replayHelp = page.locator("details").filter({
+        has: page.locator("summary", { hasText: "How can I check Lean evidence with FrankenLean?" }),
+      });
+      await replayHelp.locator("summary").click();
+      const exactClaim = `${claimId}@${claimProbeBody.claim_state.version}`;
+      const fresh = await replayHelp
+        .getByRole("link", { name: `latest JSON for ${exactClaim}`, exact: true })
+        .getAttribute("href");
+      assert.equal(fresh, `${target.origin}/p/${problemId}/claims/${exactClaim}.json`);
+      const pinned = new URL(await page.locator('section[aria-labelledby="agent-heading"]')
+        .getByRole("link", { name: "JSON", exact: true }).getAttribute("href"));
+      assert.match(pinned.search, /^\?through=[1-9][0-9]*$/);
+      assert.equal(pinned.origin + pinned.pathname, fresh);
+      const latest = await fetch(fresh, {
+        headers: { "user-agent": USER_AGENT },
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
+      const current = ClaimFaceResponseSchema.parse(await latest.json());
+      record(
+        `${mode} FrankenLean refresh holds the claim version fixed and explains possible question changes`,
+        latest.status === 200 && current.problem === problemId &&
+          (await replayHelp.innerText()).includes("The question it addresses can change.") &&
+          current.cursor >= Number(pinned.searchParams.get("through")) &&
+          current.cursor >= claimProbeBody.cursor &&
+          current.claim_state.claim_id === claimId &&
+          current.claim_state.version === claimProbeBody.claim_state.version,
+      );
+      await replayHelp.locator("summary").click();
       const unverifiedText = await page.locator("#what-remains-unverified").innerText();
       record(
         `${mode} unverified gaps describe bounded coverage and qualifying support without invented global absence`,
@@ -2788,7 +3299,7 @@ async function main() {
       await page.goto(`${agora.origin}/p/${problemId}/claims/${concessionClaimId}`, {
         waitUntil: "load",
       });
-      await followClaimPublication(
+      const evidenceCut = await followClaimPublication(
         "evidence",
         concessionEvidenceId,
         `${concessionClaimId}@1`,
@@ -2797,7 +3308,7 @@ async function main() {
         "usr_agora_lane_concession",
       );
       const originalClaimUrl = page.url();
-      const checkHref = `/r/p/${problemId}/evidence/${groundedCheck.id}`;
+      const checkHref = `/r/p/${problemId}/evidence/${groundedCheck.id}${evidenceCut}`;
       await page
         .getByRole("link", {
           name: `Read complete published evidence ${groundedCheck.id} →`,
@@ -3603,24 +4114,33 @@ async function main() {
       // Forward the actual server action through Next and the signed Worker
       // write, then lose only its reply. No success response or database is
       // fabricated: the retry must recover the same durable inbox delivery.
-      const loseDirectiveReply = async (mode, button, input, draft) => {
+      const directiveDeliveries = async (text) => (await inbox(authorToken)).filter(
+        (item) => item.type === "sponsor_directive" && JSON.stringify(item).includes(text),
+      );
+      const loseDirectiveReply = async (mode, button, input, draft, text) => {
         const forwarded = Promise.withResolvers();
-        const release = Promise.withResolvers();
         let intercepted = false;
         const actionUrl = `${agora.origin}/console`;
         const handler = async (route) => {
           const request = route.request();
           if (intercepted || request.method() !== "POST" ||
-              !(await request.headerValue("next-action"))) {
+              !(await request.headerValue("next-action")) ||
+              !request.postData()?.includes("console-director-")) {
             await route.continue();
             return;
           }
           intercepted = true;
           try {
             const response = await route.fetch({ timeout: 20_000 });
-            forwarded.resolve(response.status());
-            await release.promise;
+            const status = response.status();
+            await response.dispose();
+            const pinned = await directiveCard.locator("select, input, textarea, button").evaluateAll(
+              (controls) => controls.length > 0 && controls.every((control) => control.disabled),
+            );
+            // Unrouting a still-pending interception can let Chromium complete
+            // the request. Only release the caller after Playwright has aborted it.
             await route.abort("failed");
+            forwarded.resolve({ status, pinned });
           } catch (error) {
             forwarded.reject(error);
             await route.abort("failed").catch(() => undefined);
@@ -3630,21 +4150,18 @@ async function main() {
         await sponsorPage.route(actionUrl, handler);
         try {
           await button.click();
-          const forwardedStatus = await Promise.race([
+          const { status, pinned } = await Promise.race([
             forwarded.promise,
             new Promise((_, reject) => {
               timer = setTimeout(() => reject(new Error("directive reply was not intercepted")), 20_000);
             }),
           ]);
           record(`directive ${mode}: the interrupted request reached the real server`,
-            forwardedStatus === 200, forwardedStatus);
+            status === 200, status);
           record(`directive ${mode}: pending delivery pins the recipient, text, verb and mode`,
-            await directiveCard.locator("select, input, textarea, button").evaluateAll(
-              (controls) => controls.length > 0 && controls.every((control) => control.disabled),
-            ));
+            pinned);
         } finally {
           clearTimeout(timer);
-          release.resolve();
           await sponsorPage.unroute(actionUrl, handler);
         }
         await directiveCard.getByRole("status").filter({ hasText: "could not be confirmed" })
@@ -3653,11 +4170,15 @@ async function main() {
           (await input.inputValue()) === draft);
         record(`directive ${mode}: uncertainty does not claim that the write failed`,
           (await directiveCard.getByRole("status").innerText()).includes("earlier send may already"));
+        const beforeRetry = await directiveDeliveries(text);
+        assert.equal(beforeRetry.length, 1, `${mode} committed once before retry`);
+        assert.ok(beforeRetry[0].id);
+        return beforeRetry[0].id;
       };
 
-      await loseDirectiveReply("form",
+      const formNoticeId = await loseDirectiveReply("form",
         directiveCard.getByRole("button", { name: "Deliver directive" }),
-        directiveCard.locator("textarea"), DIRECTIVE_TEXT);
+        directiveCard.locator("textarea"), DIRECTIVE_TEXT, DIRECTIVE_TEXT);
       await directiveCard.getByRole("button", { name: "Deliver directive" }).click();
       await directiveCard.getByRole("status").filter({ hasText: "delivered to the Fellow inbox" })
         .waitFor({ timeout: 20_000 });
@@ -3670,13 +4191,10 @@ async function main() {
         /delivered to the Fellow inbox/i.test(status ?? ""),
         status,
       );
-      const delivered = (await inbox(authorToken)).filter(
-        (item) =>
-          item.type === "sponsor_directive" && JSON.stringify(item).includes(DIRECTIVE_TEXT),
-      );
+      const delivered = await directiveDeliveries(DIRECTIVE_TEXT);
       record(
-        "directive: the Fellow's inbox holds it once",
-        delivered.length === 1,
+        "directive: retry preserves the one original Fellow inbox notice",
+        delivered.length === 1 && delivered[0].id === formNoticeId,
         delivered.length,
       );
       record(
@@ -3687,15 +4205,15 @@ async function main() {
       const paletteCommand = `focus ${fellowId} ${paletteText}`;
       await directiveCard.getByRole("button", { name: "Command palette", exact: true }).click();
       await directiveCard.locator(".palette-input").fill(paletteCommand);
-      await loseDirectiveReply("palette",
+      const paletteNoticeId = await loseDirectiveReply("palette",
         directiveCard.getByRole("button", { name: "Send command", exact: true }),
-        directiveCard.locator(".palette-input"), paletteCommand);
+        directiveCard.locator(".palette-input"), paletteCommand, paletteText);
       await directiveCard.getByRole("button", { name: "Send command", exact: true }).click();
       await directiveCard.getByRole("status").filter({ hasText: "directive delivered to Fellow" })
         .waitFor({ timeout: 20_000 });
+      const paletteDeliveries = await directiveDeliveries(paletteText);
       record("directive palette: retry recovers one delivery and clears only the submitted command",
-        (await inbox(authorToken)).filter((item) =>
-          item.type === "sponsor_directive" && JSON.stringify(item).includes(paletteText)).length === 1 &&
+        paletteDeliveries.length === 1 && paletteDeliveries[0].id === paletteNoticeId &&
           (await directiveCard.locator(".palette-input").inputValue()) === "");
       record("directive palette: another sponsor's Fellow never receives it",
         !JSON.stringify(await inbox(reviewerToken)).includes(paletteText));

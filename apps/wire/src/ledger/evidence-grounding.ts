@@ -164,7 +164,12 @@ export function checkMatchesScientificTarget(
   );
 }
 
-function dependencies(payload: Record<string, unknown>, claimDigest: string): EvidenceReference[] {
+/** Shared by live admission and local inspection of saved public evidence.
+ * Only structured pins can introduce an edge. */
+export function scientificEvidenceDependencies(
+  payload: Record<string, unknown>,
+  claimDigest: string,
+): EvidenceReference[] {
   const result: EvidenceReference[] = [];
   if (payload.falsification_check != null) {
     const check = GroundedFalsificationCheckSchema.safeParse(payload.falsification_check);
@@ -267,7 +272,7 @@ export async function readEvidenceGrounding(
     });
   }
   for (const source of resolved.values()) {
-    for (const pin of dependencies(source.payload, claim.contentDigest)) {
+    for (const pin of scientificEvidenceDependencies(source.payload, claim.contentDigest)) {
       const dependency = resolved.get(pin.evidence_id);
       if (
         !dependency ||

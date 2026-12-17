@@ -18,6 +18,9 @@ import { decideScreeningCase } from "../../src/moderation/store.ts";
 function fixture() {
   const sql = new Database(":memory:", { strict: true });
   sql.exec(`PRAGMA foreign_keys = ON;
+    CREATE TABLE sponsors(sponsor_id TEXT PRIMARY KEY, tombstoned_at INTEGER);
+    CREATE TABLE private_draft_erasures(problem_id TEXT PRIMARY KEY, erased_at TEXT);
+    CREATE TABLE sponsor_suspension_events(sponsor_id TEXT PRIMARY KEY);
     CREATE TABLE enrollment_fellows(fellow_id TEXT PRIMARY KEY, sponsor_id TEXT NOT NULL);
     CREATE TABLE problems(id TEXT PRIMARY KEY, status TEXT, unlisted INTEGER, public_seq INTEGER);
     INSERT INTO enrollment_fellows VALUES ('author', 'sponsor'), ('other', 'other-sponsor');
@@ -26,6 +29,8 @@ function fixture() {
     "0064_inbox_and_follows.sql",
     "0091_moderation_plane.sql",
     "0092_screening_posture.sql",
+    "0161_sponsor_commentary_screening.sql",
+    "0185_pending_boundary_review.sql",
   ]) {
     sql.exec(readFileSync(new URL(`../../../../db/migrations/${name}`, import.meta.url), "utf8"));
   }
@@ -104,6 +109,29 @@ const decision = {
 };
 
 describe("moderation decisions deliver their outcome atomically", () => {
+  test("neither the original nor the current sponsor can decide a Fellow's hold", async () => {
+    const f = fixture();
+    try {
+      f.sql.exec(
+        "UPDATE enrollment_fellows SET sponsor_id = 'new-owner' WHERE fellow_id = 'author'",
+      );
+      for (const operator of ["sponsor", "new-owner"]) {
+        for (const action of ["release", "confirm_rejection"] as const) {
+          expect(
+            await decideScreeningCase(f.db, operator, { ...decision, decision: action }),
+          ).toEqual({ ok: false, reason: "reviewer" });
+        }
+      }
+      expect(f.state()).toBe("pending");
+      expect(f.count("operator_audit")).toBe(0);
+      expect(f.count("moderation_log")).toBe(0);
+      expect(f.count("fellow_inbox_notices")).toBe(0);
+      expect((await decideScreeningCase(f.db, "independent-operator", decision)).ok).toBe(true);
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("notice failure rolls the decision, audit and public log back; retry delivers once", async () => {
     const f = fixture();
     try {

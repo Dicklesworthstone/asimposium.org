@@ -13,6 +13,7 @@ import {
 import type { Context } from "hono";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 import { CitationReadError } from "./citation-read.ts";
 import {
   bibtexForCitation,
@@ -107,13 +108,7 @@ async function representation(
   if (unlisted) headers.set("x-robots-tag", "noindex, nofollow");
   // Source integrity and present-day content controls have already been
   // checked. An old validator must never bypass a withdrawal or failure.
-  const unchanged = c.req
-    .header("if-none-match")
-    ?.split(",")
-    .some((part) => {
-      const candidate = part.trim();
-      return candidate === "*" || candidate.replace(/^W\//, "") === etag;
-    });
+  const unchanged = ifNoneMatchMatches(c.req.header("if-none-match"), etag);
   if (unchanged) return new Response(null, { status: 304, headers });
   headers.set("content-length", String(bytes.byteLength));
   return new Response(c.req.method === "HEAD" ? null : bytes, { status: 200, headers });

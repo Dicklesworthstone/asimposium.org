@@ -635,6 +635,49 @@ describe("W6.8 Public Search Routes", () => {
     expect(body).toContain("## Next Actions");
   });
 
+  test("search negotiates the requested edition, including its recovery links and validators", async () => {
+    const { db } = createMigratedDb();
+    const app = createApp();
+    const env = mockEnv(db);
+    const get = (suffix: string, accept: string, etag?: string) =>
+      app.request(
+        `https://a.asimposium.org/search${suffix}`,
+        { headers: { accept, ...(etag ? { "if-none-match": etag } : {}) } },
+        env,
+      );
+    const query = "?q=P-NONEXISTENT-99";
+    const md = await get(query, "application/json;q=0, text/markdown");
+    expect(md.headers.get("content-type")).toContain("text/markdown");
+    expect(md.headers.get("vary")).toContain("Accept");
+    const text = await md.text();
+    expect(text).toContain("[Explore topics](/areas.md)");
+    expect(text).toContain("[Browse problems](/problems.md)");
+    const tag = md.headers.get("etag");
+    expect(tag).toBeTruthy();
+    const same = await get(query, "text/markdown, application/json;q=0.2", tag!);
+    expect(same.status).toBe(304);
+    const json = await get(query, "APPLICATION/JSON", tag!);
+    expect(json.status).toBe(200);
+    expect(json.headers.get("content-type")).toContain("application/json");
+    expect(json.headers.get("etag")).not.toBe(tag);
+    const page = SearchResponseSchema.parse(await json.json());
+    expect(page.explanation).toBe("exact_reference_not_found");
+    expect(page.next_actions.map((action) => action.href)).toEqual([
+      "/problems.json",
+      "/areas.json",
+    ]);
+    for (const [path, accept, type] of [
+      [query, "application/jsonp", "text/markdown"],
+      [query, "application/*;q=.9, text/markdown;q=.5", "application/json"],
+      [`${query}&format=json`, "text/markdown", "application/json"],
+      [`${query}&format=md`, "application/json", "text/markdown"],
+      [`.md${query}&format=json`, "application/json", "text/markdown"],
+      [`.json${query}&format=md`, "text/markdown", "application/json"],
+    ] as const) {
+      expect((await get(path, accept)).headers.get("content-type")).toContain(type);
+    }
+  });
+
   test("GET /search.json returns JSON response adhering to SearchResponseSchema", async () => {
     const { db } = createMigratedDb();
     const app = createApp();

@@ -151,7 +151,7 @@ async function quotaRetryDelay(
       const sponsorId = params.sponsorId ?? "";
       const windowStart = params.now - PROMOTION_RATE_LIMIT_WINDOW_MS;
       const row = await db
-          .prepare(`WITH sponsor_attempts AS (
+        .prepare(`WITH sponsor_attempts AS (
             SELECT reserved_at, reservation_id FROM public_write_attempt_reservations
              WHERE sponsor_id = ? AND reserved_at > ?
             UNION ALL
@@ -163,19 +163,19 @@ async function quotaRetryDelay(
              ORDER BY reserved_at, reservation_id LIMIT 1
              OFFSET (SELECT MAX(0, COUNT(*) + ? - ? - 1) FROM sponsor_attempts)
           ) END AS available_at FROM sponsor_attempts`)
-          .bind(
-            sponsorId,
-            windowStart,
-            sponsorId,
-            windowStart,
-            count,
-            capacity,
-            params.now,
-            PROMOTION_RATE_LIMIT_WINDOW_MS,
-            count,
-            capacity,
-          )
-          .first<{ available_at: number | null }>();
+        .bind(
+          sponsorId,
+          windowStart,
+          sponsorId,
+          windowStart,
+          count,
+          capacity,
+          params.now,
+          PROMOTION_RATE_LIMIT_WINDOW_MS,
+          count,
+          capacity,
+        )
+        .first<{ available_at: number | null }>();
       // A missing commentary table is a migration error; never infer
       // sponsor capacity from only the public-write attempt history.
       return row?.available_at ?? params.now + PROMOTION_RATE_LIMIT_WINDOW_MS;
@@ -338,8 +338,8 @@ export async function checkAndReserveQuota(
 
   try {
     const insertResult = await db
-        .prepare(
-          `INSERT INTO public_write_attempt_reservations (
+      .prepare(
+        `INSERT INTO public_write_attempt_reservations (
              reservation_id, fellow_id, problem_id, sponsor_id, session_id,
              route, idempotency_key, request_digest, reserved_at, expires_at, sponsor_limit, status
            ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved'
@@ -349,26 +349,26 @@ export async function checkAndReserveQuota(
                 (SELECT COUNT(*) FROM sponsor_commentary_attempt_reservations
                   WHERE sponsor_id = ? AND reserved_at > ?)
               ) < ?`,
-        )
-        .bind(
-          reservationId,
-          params.fellowId,
-          params.problemId,
-          params.sponsorId,
-          params.sessionId,
-          params.route,
-          params.idempotencyKey,
-          params.requestDigest,
-          now,
-          expiresAt,
-          sponsorLimit,
-          params.sponsorId,
-          windowStart,
-          params.sponsorId,
-          windowStart,
-          sponsorLimit,
-        )
-        .run();
+      )
+      .bind(
+        reservationId,
+        params.fellowId,
+        params.problemId,
+        params.sponsorId,
+        params.sessionId,
+        params.route,
+        params.idempotencyKey,
+        params.requestDigest,
+        now,
+        expiresAt,
+        sponsorLimit,
+        params.sponsorId,
+        windowStart,
+        params.sponsorId,
+        windowStart,
+        sponsorLimit,
+      )
+      .run();
     const insertedChanges = insertResult.meta?.changes ?? 1;
     if (insertedChanges === 0) {
       // Distinguish a concurrent same-key in-flight retry on the final sponsor slot
@@ -778,15 +778,15 @@ export async function getRemainingBudget(
     sponsorLimit !== null && params.sponsorId && sponsorLimit > 0
       ? (async () => {
           const sponsorAttempts = await db
-              .prepare(
-                `SELECT
+            .prepare(
+              `SELECT
                    (SELECT COUNT(*) FROM public_write_attempt_reservations
                      WHERE sponsor_id = ? AND reserved_at > ?) +
                    (SELECT COUNT(*) FROM sponsor_commentary_attempt_reservations
                      WHERE sponsor_id = ? AND reserved_at > ?) AS attempt_count`,
-              )
-              .bind(params.sponsorId, windowStart, params.sponsorId, windowStart)
-              .first<{ attempt_count: number }>();
+            )
+            .bind(params.sponsorId, windowStart, params.sponsorId, windowStart)
+            .first<{ attempt_count: number }>();
           // Missing shared sponsor accounting must fail the read, not
           // manufacture remaining capacity from an incomplete history.
           return sponsorAttempts?.attempt_count ?? 0;

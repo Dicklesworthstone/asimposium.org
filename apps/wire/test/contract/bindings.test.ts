@@ -94,7 +94,7 @@ describe("binding names agree with the Worker configuration", () => {
     }
   });
 
-  test("the production entrypoint cron always nudges the outbox binding", async () => {
+  test("the production cron independently nudges and observes the private outbox", async () => {
     const requests: Request[] = [];
     const statements: string[] = [];
     const env = boundEnv({
@@ -135,9 +135,14 @@ describe("binding names agree with the Worker configuration", () => {
       executionContext() as Parameters<typeof worker.scheduled>[2],
     );
 
-    expect(requests).toHaveLength(1);
-    expect(new URL(requests[0]?.url ?? "https://invalid.example").pathname).toBe("/nudge");
-    expect(requests[0]?.method).toBe("POST");
+    expect(requests.map((request) => request.url).sort()).toEqual([
+      "https://krater-outbox.internal/nudge",
+      "https://krater-outbox.internal/observe",
+    ]);
+    for (const request of requests) {
+      expect(request.method).toBe("POST");
+      expect(await request.text()).toBe("{}");
+    }
     expect(
       statements.some((sql) => sql.includes("SELECT q.upload_id FROM artifact_staging_retention")),
     ).toBe(true);

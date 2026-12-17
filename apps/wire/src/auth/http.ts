@@ -10,6 +10,7 @@
  * parsing — whitespace, object key order, duplicate keys, escapes, and number
  * spellings — are different signed payloads unless their exact bytes match.
  */
+import { parseUnambiguousJson } from "@asimposium/contracts";
 import {
   type EnvelopeVerification,
   type ServiceEnvelopePrincipalType,
@@ -27,7 +28,11 @@ import {
 /** Header shared with Agora's signer; never an Authorization or Cookie header. */
 export const SERVICE_ENVELOPE_HEADER = "asimp-service-envelope";
 const MAX_ENVELOPE_HEADER_BYTES = 8 * 1024;
+// Immediately resolved empty reads can starve the deadline timer. Bound
+// those separately so ordinary one-byte fragmentation still works.
+const MAX_EMPTY_BODY_CHUNKS = 256;
 export const MAX_SERVICE_ENVELOPE_BODY_BYTES = 64 * 1024;
+export const REQUEST_BODY_TIMEOUT_MS = 10_000;
 const utf8 = new TextEncoder();
 const jsonDecoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -92,13 +97,20 @@ export function cancelUnconsumedRequestBody(request: Request): void {
 export async function readBoundedRequestBody(
   request: Request,
   maxBytes = MAX_SERVICE_ENVELOPE_BODY_BYTES,
+  timeoutMs = REQUEST_BODY_TIMEOUT_MS,
 ): Promise<BoundedBodyRead> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
     throw new TypeError("bounded request-body limit must be a nonnegative safe integer");
   }
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > REQUEST_BODY_TIMEOUT_MS)
+    throw new TypeError("invalid request-body deadline");
+  const signal = request.signal;
   const contentEncoding = request.headers.get("content-encoding");
-  if (contentEncoding !== null && contentEncoding.trim().toLowerCase() !== "identity") {
-    // JSON ingress routes do not accept compressed request bodies. Refusing the
+  if (
+    signal?.aborted ||
+    (contentEncoding !== null && contentEncoding.trim().toLowerCase() !== "identity")
+  ) {
+    // Bounded ingress routes do not accept compressed request bodies. Refusing the
     // encoding avoids making a compressed-size header stand in for the actual
     // bytes that the route would parse.
     cancelUnconsumedRequestBody(request);
@@ -128,7 +140,10 @@ export async function readBoundedRequestBody(
   } catch {
     return { ok: false, reason: "malformed" };
   }
-  if (body === null) return { ok: true, bytes: new Uint8Array() };
+  if (body === null)
+    return contentLength === null || contentLength === "0"
+      ? { ok: true, bytes: new Uint8Array() }
+      : { ok: false, reason: "malformed" };
 
   // Own one fixed allocation. A BYOB-capable Fetch implementation additionally
   // prevents an upstream producer from choosing an attacker-sized JavaScript
@@ -136,6 +151,7 @@ export async function readBoundedRequestBody(
   // only accepted bytes and never retains or duplicates an oversized chunk.
   const bytes = new Uint8Array(maxBytes + 1);
   let total = 0;
+  let emptyChunks = 0;
   let reader: BoundedBodyReader;
   let byob = true;
   try {
@@ -148,21 +164,43 @@ export async function readBoundedRequestBody(
       return { ok: false, reason: "malformed" };
     }
   }
+  // Cancelling a pending read can resolve it with done=true. Record the
+  // interruption first, even if all declared bytes have already arrived.
+  let interrupted = false;
   const cancel = () => {
+    if (interrupted) return;
+    interrupted = true;
     try {
       void reader.cancel().catch(() => undefined);
     } catch {
       // The refusal is already determined; cancellation is best effort.
     }
   };
+  const timer = setTimeout(cancel, timeoutMs);
+  // An abort-aware producer can reject its own pending pull. Give it this
+  // turn to do so, then interrupt even a producer that ignores the signal.
+  let abortTimer: ReturnType<typeof setTimeout> | undefined;
+  const onAbort = () => {
+    abortTimer = setTimeout(cancel, 0);
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
+    if (signal?.aborted) cancel();
     for (;;) {
       const next = await reader.read(
         byob ? new Uint8Array(Math.min(16 * 1024, bytes.byteLength - total)) : undefined,
       );
+      if (interrupted || signal?.aborted) {
+        if (!next.done) cancel();
+        return { ok: false, reason: "malformed" };
+      }
       if (next.done) break;
       const chunk = next.value;
-      if (chunk === undefined) throw new Error("request body reader omitted a chunk");
+      if (!(chunk instanceof Uint8Array)) throw new Error("request body reader omitted bytes");
+      if (chunk.byteLength === 0 && ++emptyChunks > MAX_EMPTY_BODY_CHUNKS) {
+        cancel();
+        return { ok: false, reason: "malformed" };
+      }
       total += chunk.byteLength;
       if (total > maxBytes) {
         cancel();
@@ -174,13 +212,30 @@ export async function readBoundedRequestBody(
     cancel();
     return { ok: false, reason: "malformed" };
   } finally {
+    clearTimeout(timer);
+    if (abortTimer !== undefined) clearTimeout(abortTimer);
+    signal?.removeEventListener("abort", onAbort);
     try {
       reader.releaseLock();
     } catch {
       // A hostile or already-invalid stream must not replace the typed result.
     }
   }
+  if (contentLength !== null && total !== Number(contentLength))
+    return { ok: false, reason: "malformed" };
   return { ok: true, bytes: bytes.subarray(0, total) };
+}
+
+/** For unsigned JSON operations that use one contract refusal for unreadable
+ * or ambiguous input. Signed routes must authenticate the original bytes. */
+export async function readUnambiguousJsonBody(
+  request: Request,
+  maxBytes: number,
+  timeoutMs = REQUEST_BODY_TIMEOUT_MS,
+): Promise<unknown> {
+  const body = await readBoundedRequestBody(request, maxBytes, timeoutMs);
+  if (!body.ok) throw new Error("Invalid request body");
+  return parseUnambiguousJson(jsonDecoder.decode(body.bytes));
 }
 
 /**

@@ -15,6 +15,7 @@ import {
 } from "../../../../packages/contracts/src/herald-room-model.ts";
 import { SERVICE_ENVELOPE_HEADER } from "../auth/http.ts";
 import { type HeraldDatabase, publicRoomStreamHead } from "./outbox.ts";
+import type { RoomRefusal } from "./room-controller.ts";
 import { roomRefusal } from "./room-http.ts";
 import { heraldRoomSchemaReady } from "./runtime.ts";
 
@@ -105,6 +106,7 @@ export async function heraldSseFetch(
   const url = new URL(request.url);
   const problem = publicRoomSseRoute(url.pathname);
   if (problem === undefined) return next();
+  const refuse = (kind: RoomRefusal) => roomRefusal(kind, request.method, "sse");
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response(null, {
       status: 405,
@@ -120,16 +122,16 @@ export async function heraldSseFetch(
     request.headers.has("x-fellow-id") ||
     request.headers.has("x-sponsor-id")
   ) {
-    return roomRefusal("auth", request.method);
+    return refuse("auth");
   }
   const since = parseRoomSince(url.searchParams);
-  if (since === undefined) return roomRefusal("query", request.method);
+  if (since === undefined) return refuse("query");
   const operationTimeoutMs = options.operationTimeoutMs ?? DEFAULT_OPERATION_TIMEOUT_MS;
   let db: HeraldDatabase | undefined;
   let initialHead: { seq: number; generation: number } | null | undefined;
   try {
     db = env.DB;
-    if (db === undefined) return roomRefusal("unavailable", request.method);
+    if (db === undefined) return refuse("unavailable");
     const database = db;
     initialHead = await bounded(
       async (signal) => {
@@ -141,11 +143,11 @@ export async function heraldSseFetch(
       request.signal,
     );
   } catch {
-    return roomRefusal("unavailable", request.method);
+    return refuse("unavailable");
   }
-  if (initialHead === undefined) return roomRefusal("unavailable", request.method);
-  if (initialHead === null) return roomRefusal("missing", request.method);
-  if (since > initialHead.seq) return roomRefusal("query", request.method);
+  if (initialHead === undefined) return refuse("unavailable");
+  if (initialHead === null) return refuse("missing");
+  if (since > initialHead.seq) return refuse("query");
 
   const headers: Record<string, string> = {
     "content-type": "text/event-stream; charset=utf-8",
@@ -160,7 +162,10 @@ export async function heraldSseFetch(
   const now = options.now ?? Date.now;
   const lifetimeMs = Math.max(
     10,
-    Math.min(options.lifetimeMs ?? HERALD_ROOM_LIMITS.sseLifetimeMs, 120_000),
+    Math.min(
+      options.lifetimeMs ?? HERALD_ROOM_LIMITS.sseLifetimeMs,
+      HERALD_ROOM_LIMITS.sseLifetimeMs,
+    ),
   );
   const pollIntervalMs = Math.max(
     5,
@@ -216,6 +221,11 @@ export async function heraldSseFetch(
           const remaining = lifetimeMs - elapsed;
           const ok = await sleep(Math.min(pollIntervalMs, remaining), internalAbort.signal);
           if (!ok || internalAbort.signal.aborted) break;
+          const pollAt = now();
+          if (pollAt < startedAt || pollAt - startedAt >= lifetimeMs) {
+            reconnect();
+            break;
+          }
           // Keep at most one bounded frame queued. A reader that stops draining
           // gets the ordinary reconnect/poll recovery instead of an unbounded
           // buffer or needless D1 polling for the rest of the stream lifetime.
@@ -233,6 +243,12 @@ export async function heraldSseFetch(
             break;
           }
           if (internalAbort.signal.aborted) break;
+          // The D1 result may win the timer race after the absolute deadline.
+          const deliveredAt = now();
+          if (deliveredAt < pollAt || deliveredAt - startedAt >= lifetimeMs) {
+            reconnect();
+            break;
+          }
           if (current === null) {
             enqueue(`event: closed\ndata: ${JSON.stringify({ reason: "access-ended" })}\n\n`);
             break;
@@ -249,10 +265,10 @@ export async function heraldSseFetch(
             }
             announced = current.seq;
             generation = current.generation;
-            lastKeepalive = now();
-          } else if (now() - lastKeepalive >= keepaliveMs) {
+            lastKeepalive = deliveredAt;
+          } else if (deliveredAt - lastKeepalive >= keepaliveMs) {
             if (!enqueue(": keepalive\n\n")) break;
-            lastKeepalive = now();
+            lastKeepalive = deliveredAt;
           }
         }
       } finally {

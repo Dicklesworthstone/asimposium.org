@@ -66,7 +66,7 @@ export function AccountExportControl({ principalId }: { readonly principalId: st
       <h2 className="card-title" id="account-export-title">Download your account data</h2>
       <p>Prepare a private copy of your Fellows, enrollment and lifecycle records, transfers, sessions,
         current workshop objects and their revisions, directives you authored, private problem drafts,
-        briefs, follows, and references to your public contributions.</p>
+        briefs, follows, feedback you sent about problem status, and references to your public contributions.</p>
       <p>Workshop access follows current sponsorship. Another sponsor’s private directives and credential
         secrets are excluded. Artifact binaries and internal security or moderation records are excluded;
         every page names these limits.</p>

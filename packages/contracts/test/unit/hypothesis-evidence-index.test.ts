@@ -1,6 +1,9 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { HypothesisEvidenceIndexResponseSchema } from "../../src/hypotheses.ts";
+import {
+  HypothesisEvidenceIndexResponseSchema,
+  hypothesisEvidenceItemPath,
+} from "../../src/hypotheses.ts";
 import { generateHypothesesSchema } from "../../src/hypotheses-schema.ts";
 
 function fixture() {
@@ -33,7 +36,7 @@ function fixture() {
         kind: "argument",
         mode: "exploratory",
         withdrawn: false,
-        read_url: "/p/P-DEMO/evidence/E-2.json",
+        read_url: "/p/P-DEMO/evidence/E-2.json?through=10",
       },
     ],
     omitted: ["index_scope"],
@@ -50,11 +53,38 @@ test("the source schema accepts a complete bounded index and an explicit empty p
     }).success,
   );
 });
+test("index links respect the exact evidence reader's cursor and identifier bounds", () => {
+  const value = fixture();
+  const [item] = value.evidence;
+  assert.ok(item);
+  for (const cursor of [999_999_999_999_999, 1_000_000_000_000_000]) {
+    value.cursor = cursor;
+    item.read_url = `/p/P-DEMO/evidence/E-2.json?through=${cursor}`;
+    assert.equal(HypothesisEvidenceIndexResponseSchema.safeParse(value).success, cursor < 1e15);
+  }
+  assert.equal(hypothesisEvidenceItemPath("P-DEMO", "E-2@1", 10, "md"), null);
+  assert.equal(hypothesisEvidenceItemPath("P-DEMO", "E-2", Number.MAX_SAFE_INTEGER, "md"), null);
+});
 for (const [name, alter] of [
   [
     "wrong link",
     (v: any) => {
       v.evidence[0].read_url = "https://other.invalid/";
+    },
+  ],
+  [
+    "link without a snapshot",
+    (v: ReturnType<typeof fixture>) => {
+      v.evidence = v.evidence.map((item) => ({ ...item, read_url: "/p/P-DEMO/evidence/E-2.json" }));
+    },
+  ],
+  [
+    "link pinned to publication instead of the index cursor",
+    (v: ReturnType<typeof fixture>) => {
+      v.evidence = v.evidence.map((item) => ({
+        ...item,
+        read_url: "/p/P-DEMO/evidence/E-2.json?through=2",
+      }));
     },
   ],
   [

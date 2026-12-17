@@ -191,6 +191,13 @@ test("exact case reads and decision receipts reject substituted targets and outc
   let body: unknown = { cases: [{ ...ownCase, case_id: `QC-${"1".repeat(26)}` }], has_more: false };
   globalThis.fetch = mock(async () => Response.json(body)) as unknown as typeof fetch;
   expect(await stoaScreeningCases(sponsor, caseId)).toEqual({ ok: false, reason: "unreachable" });
+  body = {
+    cases: [{ ...ownCase, appeal: { ...receipt, case_id: `QC-${"1".repeat(26)}` } }],
+    has_more: false,
+  };
+  for (const id of [caseId, undefined]) {
+    expect(await stoaScreeningCases(sponsor, id)).toEqual({ ok: false, reason: "unreachable" });
+  }
   body = { appeals: [{ ...operatorItem, appeal_id: `AP-${"1".repeat(26)}` }], has_more: false };
   expect(await stoaScreeningAppeals(operator, appealId)).toEqual({
     ok: false,
@@ -205,7 +212,7 @@ test("exact case reads and decision receipts reject substituted targets and outc
 
 test("the appeals page accepts the signed ref/sig of moderation notice links", () => {
   const sig = "AbCdEfGhIjKlMnOpQrStUvWxYz012345";
-  // Quarantine notices reference the case; appeal outcomes reference the appeal.
+  // Both notices now reference the case. Older AP links still reach the list.
   expect(screeningAppealsQuery({ ref: caseId, sig })).toEqual({ valid: true, caseId });
   expect(screeningAppealsQuery({ ref: appealId, sig })).toEqual({ valid: true });
   expect(screeningAppealsQuery({})).toEqual({ valid: true });
@@ -217,5 +224,8 @@ test("the appeals page accepts the signed ref/sig of moderation notice links", (
   });
   expect(screeningAppealsQuery({ case: "QC-short" })).toEqual({ valid: false });
   expect(screeningAppealsQuery({ case: [caseId, caseId] })).toEqual({ valid: false });
+  expect(screeningAppealsQuery({ ref: [caseId, caseId], sig })).toEqual({ valid: false });
+  expect(screeningAppealsQuery({ ref: caseId, sig: [sig, sig] })).toEqual({ valid: false });
+  expect(screeningAppealsQuery({ ref: "QC-broken", sig })).toEqual({ valid: false });
   expect(screeningAppealsQuery({ case: caseId, extra: "1" })).toEqual({ valid: false });
 });

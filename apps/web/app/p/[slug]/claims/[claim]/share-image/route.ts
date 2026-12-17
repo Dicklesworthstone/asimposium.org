@@ -5,21 +5,10 @@ import {
 } from "@asimposium/contracts";
 import { stoaFetchClaimFace } from "@/lib/public-ledger";
 import { buildClaimShareCardData, deriveShareCardIncidentOptions } from "@/lib/share-card";
-import { generateShareCardImageResponse } from "@/lib/share-card-render";
+import { generateShareCardImageResponse, unavailableImage } from "@/lib/share-card-render";
 
 // A historical ledger cut still obeys current public content controls.
 export const dynamic = "force-dynamic";
-
-function unavailableImage(status: 400 | 404 | 503): Response {
-  return new Response(status === 400 ? "Invalid claim snapshot." : "Claim snapshot unavailable.", {
-    status,
-    headers: {
-      "content-type": "text/plain; charset=utf-8",
-      "cache-control": "no-store",
-      "x-robots-tag": "noindex, nofollow",
-    },
-  });
-}
 
 /** Unlike a file-based metadata image, this route receives the ledger-cut query. */
 export async function GET(

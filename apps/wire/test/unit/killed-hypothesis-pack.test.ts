@@ -44,7 +44,7 @@ test("graveyard carries complete committed work and both attributions, not mutab
     assert.equal(body.last_event.fellow_id, "F-KILLER");
     assert.equal(body.kill.reason, "The recorded falsifier fired");
     assert.equal(body.read_url, "/p/P-DEMO/hypotheses/H-1.md?through=2");
-    assert.equal(body.killing_evidence.read_url, "/p/P-DEMO/evidence/E-1.json");
+    assert.equal(body.killing_evidence.read_url, "/p/P-DEMO/evidence/E-1.json?through=2");
     assert.ok(notice?.body.includes("not independent verification"));
     assert.ok(!JSON.stringify(section).includes("PROJECTION-POISON"));
     assert.equal(f.counts().batches, 1);
@@ -113,6 +113,7 @@ for (const body of ["x".repeat(64 * 1024), "λ".repeat(10_000), "\u0001".repeat(
       assert.equal(reference.last_event.seq, 2);
       assert.match(reference.publication.payload_sha256, /^[a-f0-9]{64}$/);
       assert.equal(reference.read_url, "/p/P-DEMO/hypotheses/H-1.md?through=2");
+      assert.equal(reference.killing_evidence.read_url, "/p/P-DEMO/evidence/E-1.json?through=2");
       assert.equal(section.omitted.filter((o) => o.reason === "item_too_large").length, 1);
       assert.ok(Buffer.byteLength(record.body) <= 18_000);
       const exact = await f.read({ through: 2 }, { target: "H-1" });
@@ -149,6 +150,23 @@ for (const id of [`H-${"Z".repeat(78)}`, `H-${"abcdef01".repeat(8)}`])
       f.sql.close();
     }
   });
+
+test("graveyard keeps the elimination even if the evidence snapshot cannot be linked", async () => {
+  const f = fixture();
+  try {
+    f.pair();
+    f.sql.exec("UPDATE problems SET public_seq=1000000000000000 WHERE id='P-DEMO'");
+    const section = await f.pack(1_000_000_000_000_000);
+    const record = section.candidates.find((item) => item.kind === "killed-hypothesis");
+    assert.ok(record);
+    const body = JSON.parse(record.body);
+    assert.equal(body.kill.reason, "The recorded falsifier fired");
+    assert.deepEqual(body.killing_evidence, { evidence_id: "E-1", read_url: null });
+    assert.ok(section.omitted.some((item) => item.reason === "content_unavailable"));
+  } finally {
+    f.sql.close();
+  }
+});
 
 test("empty history is distinguished from unavailable history and does not claim no private failures", async () => {
   const f = fixture();

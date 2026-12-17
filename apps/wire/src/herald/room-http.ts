@@ -1,13 +1,45 @@
-import { HERALD_ROOM_SCHEMA_ID } from "../../../../packages/contracts/src/herald-room-model.ts";
+import {
+  HERALD_ROOM_SCHEMA_ID,
+  HERALD_WORKSHOP_ROOM_SCHEMA_ID,
+} from "../../../../packages/contracts/src/herald-room-model.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import type { RoomRefusal } from "./room-controller.ts";
 
 /** Teaching refusals never reflect a bearer, request URI, origin, or driver error. */
-export function roomRefusal(kind: RoomRefusal, method: string): Response {
+export function roomRefusal(
+  kind: RoomRefusal,
+  method: string,
+  room: "public" | "sse" | "workshop" = "public",
+): Response {
   // Only the contract refusals (missing problem, bad query) teach with a rule,
   // schema and example. Credential, upgrade, capacity and availability refusals
   // use opaque codes, which ADR-18 keeps to the base fields.
   const teaches = kind === "missing" || kind === "query";
+  const workshop = room === "workshop";
+  const example = workshop
+    ? "/v1/workshop-room?fellow=F-DEMO&problem=P-DEMO"
+    : room === "sse"
+      ? "/p/P-DEMO/room/sse?since=0"
+      : "/p/P-DEMO/room?since=0";
+  const detail = workshop
+    ? {
+        missing: "No accessible workshop room is available here.",
+        auth: "A private workshop connection could not be authorized.",
+        query: "Supply one fellow and one problem parameter. No other query fields are accepted.",
+        upgrade: "Use a WebSocket upgrade on GET or a streaming POST from Agora.",
+        capacity: "The workshop room connection allowance is full.",
+        unavailable: "Workshop notifications are temporarily unavailable.",
+      }
+    : {
+        missing: "No accessible public problem room is available here.",
+        auth: "The supplied credentials cannot be used for this room request.",
+        query:
+          "Use at most one nonnegative decimal since cursor. No other query fields are accepted.",
+        upgrade: "This route accepts a WebSocket upgrade on GET only.",
+        capacity: "The room connection allowance is full.",
+        unavailable:
+          "Room delivery is temporarily unavailable. Event-tail recovery remains available.",
+      };
   const response = validatedProblem({
     status:
       kind === "missing"
@@ -33,27 +65,21 @@ export function roomRefusal(kind: RoomRefusal, method: string): Response {
               : kind === "capacity"
                 ? "ROOM_CAPACITY_REACHED"
                 : "ROOM_UNAVAILABLE",
-    title: "Public room connection was not established",
-    detail:
-      kind === "missing"
-        ? "No accessible public problem room is available here."
-        : kind === "auth"
-          ? "An active sponsor-approved Fellow credential was not established."
-          : kind === "query"
-            ? "Use one canonical nonnegative since cursor and the asimposium.room.v1 protocol. No other query parameters are accepted."
-            : kind === "upgrade"
-              ? "This route accepts a WebSocket upgrade on GET only."
-              : kind === "capacity"
-                ? "The bounded room, Fellow, or sponsor connection allowance is full."
-                : "Room delivery is temporarily unavailable. Ordinary event-tail recovery remains independent.",
-    fixHint:
-      "Use the public /p/{problem}/events.ndjson tail with your last completed cursor and wait=25. For a room, send an active Fellow bearer in Authorization, never in a URL or subprotocol. Resume from complete event-tail pages, not room notices.",
+    title: workshop
+      ? "Workshop room connection was not established"
+      : "Public room connection was not established",
+    detail: detail[kind],
+    fixHint: workshop
+      ? 'Reopen the private workshop in Agora for a fresh single-use ticket. Send {"auth":"<ticket>"} only in the first WebSocket frame or the JSON POST body. Omit cookies and authorization headers. Keep using the workshop cursor if the room is unavailable.'
+      : room === "sse"
+        ? "Open the public stream without cookies or credentials. Resume /p/{problem}/events.ndjson from the last complete page if the stream closes."
+        : "Use a WebSocket GET with the asimposium.room.v1 protocol. Public viewers can omit credentials. Resume /p/{problem}/events.ndjson with wait=25 from the last complete page.",
     ...(teaches
       ? {
           rule: "A5" as const,
           extensions: {
-            schema: HERALD_ROOM_SCHEMA_ID,
-            example: { method: "GET", path: "/p/P-DEMO/room?since=0" },
+            schema: workshop ? HERALD_WORKSHOP_ROOM_SCHEMA_ID : HERALD_ROOM_SCHEMA_ID,
+            example: { method: "GET", path: example },
           },
         }
       : {}),

@@ -137,7 +137,7 @@ describe("version-specific correction credit preserves negative knowledge", () =
       const f = fixture();
       const expected = await f.kind("C-90@3");
       const guard = retractionKindGuard(f.db, "p", "C-90@3", "F-author", expected);
-      await expect(guard.first()).resolves.toBeDefined();
+      expect(Object.values((await guard.first()) ?? {})).toEqual([1]);
       f.review(3, verdict);
       await expect(guard.first()).rejects.toThrow("SCIENTIFIC_REFERENCE_CHANGED");
       expect(await f.kind("C-90@3")).toBe("externally-refuted");
@@ -161,7 +161,7 @@ describe("version-specific correction credit preserves negative knowledge", () =
     f.review(3, "support");
     f.review(3, "refute", "F-reviewer", "other");
     f.review(3, "refute", "F-reviewer", "p", "C-900");
-    await expect(guard.first()).resolves.toBeDefined();
+    expect(Object.values((await guard.first()) ?? {})).toEqual([1]);
   });
 
   test("already externally-refuted credit survives additional refutations", async () => {
@@ -170,7 +170,7 @@ describe("version-specific correction credit preserves negative knowledge", () =
     const expected = await f.kind("C-90@3");
     const guard = retractionKindGuard(f.db, "p", "C-90@3", "F-author", expected);
     f.review(3, "fails-to-reproduce", "F-second");
-    await expect(guard.first()).resolves.toBeDefined();
+    expect(Object.values((await guard.first()) ?? {})).toEqual([1]);
   });
 
   test("a failed classification guard rolls back an earlier write in the same transaction", async () => {

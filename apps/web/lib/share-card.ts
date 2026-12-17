@@ -169,9 +169,9 @@ const SHARE_HTML_TAG =
  * as does an intraword pair such as x**2 + y**2. */
 const SHARE_PAIRED_EMPHASIS = /(^|[\s(["'])(\*\*|__|~~)(?=\S)([\s\S]*?\S)\2(?=$|[\s.,;:!?)\]"'])/g;
 const SHARE_HEADING_MARKER = /^[ \t]{0,3}#{1,6}[ \t]+/gm;
-// C0/C1 controls other than the whitespace collapsed below, and bidi
-// embedding/override/isolate characters that could visually reorder a card.
-const SHARE_INVISIBLE_CONTROLS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F‪-‮⁦-⁩]/g;
+// Preserve tab and line breaks for the whitespace pass. Drop other C0/C1
+// controls and all directional controls that could reorder a share headline.
+const SHARE_INVISIBLE_CONTROLS = /(?![\t\r\n])[\p{Cc}\p{Bidi_Control}]/gu;
 
 /**
  * Sanitizes untrusted user strings for rendering in images and share texts
@@ -182,6 +182,7 @@ const SHARE_INVISIBLE_CONTROLS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-
  * "<" and ">" in mathematics survive.
  */
 export function sanitizeShareText(text: string, maxLength: number = 160): string {
+  if (!Number.isSafeInteger(maxLength) || maxLength < 1) return "";
   const cleaned = text
     .replace(SHARE_INVISIBLE_CONTROLS, "")
     .replace(SHARE_HTML_COMMENT, " ")
@@ -268,7 +269,7 @@ export function deriveShareCardIncidentOptions(face: {
       ...(incidentMessage ? { incidentMessage } : {}),
     };
   }
-  const freezeDegraded = face.degraded.find((note) => note.startsWith("incident:freeze"));
+  const freezeDegraded = face.degraded.find((note) => /^incident:freeze(?:$|[:\s-])/.test(note));
   if (freezeDegraded) {
     const detail = freezeDegraded.slice("incident:freeze".length).replace(/^[:\s-]+/, "");
     const incidentMessage = safeIncidentMessage(detail);
@@ -277,7 +278,9 @@ export function deriveShareCardIncidentOptions(face: {
       ...(incidentMessage ? { incidentMessage } : {}),
     };
   }
-  const correctionDegraded = face.degraded.find((note) => note.startsWith("incident:correction"));
+  const correctionDegraded = face.degraded.find((note) =>
+    /^incident:correction(?:$|[:\s-])/.test(note),
+  );
   if (correctionDegraded) {
     const detail = correctionDegraded.slice("incident:correction".length).replace(/^[:\s-]+/, "");
     const incidentMessage = safeIncidentMessage(detail);
@@ -334,7 +337,9 @@ export function buildProblemShareCardData(
   let statusBadge: string;
   let statusKind: ShareCardStatusKind;
   const guardrailNotice = famous ? FAMOUS_PROBLEM_GUARDRAIL_NOTICE : undefined;
-  let singleTeamNotice: string | undefined;
+  const singleTeamNotice = isSingleTeam
+    ? `Single-team problem — ${SINGLE_TEAM_PROBLEM_NOTICE}`
+    : undefined;
   let scopeNotice: string | undefined;
   let incidentNotice: string | undefined;
 
@@ -400,14 +405,8 @@ export function buildProblemShareCardData(
     }
 
     // Apply Famous-Problem Guardrail (§6.2)
-    if (famous) {
-      if (statusKind !== "under-result-review" && statusKind !== "resolved") {
-        statusText = `${statusText} (unresolved)`;
-      }
-    }
-
-    if (isSingleTeam) {
-      singleTeamNotice = `Single-team problem — ${SINGLE_TEAM_PROBLEM_NOTICE}`;
+    if (famous && statusKind !== "under-result-review" && statusKind !== "resolved") {
+      statusText = `${statusText} (unresolved)`;
     }
   }
 
@@ -688,13 +687,11 @@ export function generateSuggestedShareText(data: ShareCardData): string {
     if (data.scopeNotice) {
       lines.push(`Scope: ${data.scopeNotice}`);
     }
-    if (data.guardrailNotice) {
-      lines.push(data.guardrailNotice);
-    }
-    if (data.singleTeamNotice) {
-      lines.push(data.singleTeamNotice);
-    }
+  }
 
+  if (data.guardrailNotice) lines.push(data.guardrailNotice);
+  if (data.singleTeamNotice) lines.push(data.singleTeamNotice);
+  if (data.incidentState === "none") {
     const countsFormatted = data.counts.map((c) => `${c.label}: ${c.value}`).join(" · ");
     if (countsFormatted.length > 0) {
       lines.push(countsFormatted);

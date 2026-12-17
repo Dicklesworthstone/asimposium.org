@@ -327,6 +327,52 @@ describe("dead-end warning publications", () => {
       expect(pack.candidates[0]?.body).toContain(body.approach);
     }));
 
+  test("withheld replacements leave the original historical without advertising an unreadable target", () =>
+    withFixture(async (f) => {
+      const route = await routeFixture(f);
+      const path = `/v1/sessions/${route.session.session_id}/dead-ends`;
+      const original = RecordDeadEndResponseSchema.parse(await route.post(path, BODY));
+      const replacement = RecordDeadEndResponseSchema.parse(
+        await route.post(path, {
+          ...BODY,
+          approach: "Enumerate the finite branches with a sharper stopping rule.",
+          supersedes_dead_end_id: original.dead_end_id,
+        }),
+      );
+      const current = `/p/${PROBLEM}/dead-ends.json`;
+      const exact = `${current}?target=${original.dead_end_id}`;
+      const visible = await route.request(exact);
+      const tag = visible.headers.get("etag");
+      if (!tag) throw new Error("Expected a public validator");
+      expect(await visible.text()).toContain(replacement.dead_end_id);
+      for (const target of [
+        replacement.dead_end_id,
+        `${replacement.dead_end_id}@1`,
+        `#${replacement.seq}`,
+      ]) {
+        f.visible(target, "hidden", 1);
+        const response = await route.request(exact, { headers: { "if-none-match": tag } });
+        expect(response.status, target).toBe(200);
+        const face = DeadEndsListResponseSchema.parse(await response.json());
+        expect(face.dead_ends.map((item) => item.dead_end_id)).toEqual([original.dead_end_id]);
+        expect(JSON.stringify(face)).not.toContain(replacement.dead_end_id);
+        expect(face.omitted.join(" ")).toContain("superseding");
+        const history = await loadFellowCard(f.db, "negative-warning-author");
+        expect(history?.negative_history.map((item) => item.dead_end_id)).toEqual([
+          original.dead_end_id,
+        ]);
+        expect(JSON.stringify(history)).not.toContain(replacement.dead_end_id);
+        expect(history?.omitted.join(" ")).toContain("superseding");
+        const active = DeadEndsListResponseSchema.parse(
+          await (await route.request(current)).json(),
+        );
+        expect(active.dead_ends).toEqual([]);
+        f.visible(target, "visible", 2);
+        const restored = await route.request(exact, { headers: { "if-none-match": tag } });
+        expect(restored.status, target).toBe(304);
+      }
+    }));
+
   test("current controls remove both body and notice from historical packs, faces and Fellow history before ETag reuse", () =>
     withFixture(async (f) => {
       const route = await routeFixture(f);

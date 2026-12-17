@@ -1431,7 +1431,7 @@ claim_port_reservation() {
     fi
   fi
 
-  printf '%s\n' "$$" >&"$fd" 2>/dev/null || true
+  printf '%s\n' "$$" 1>&"$fd" 2>/dev/null || true
   PORT_RESERVATION_FDS+=("$fd")
   RESERVED_PORTS+=("$port")
   return 0
@@ -3299,16 +3299,32 @@ start_owned_fixture() {
 # absence refuses even with the former identity, then proves a blank/unowned
 # group field sends no signal to a real pinned-supervisor descendant.
 self_test_unowned_refusal() {
-  local pid_file liveness=0 dead_leader="" dead_identity="" dead_marker=""
+  local pid_file liveness=0 dead_leader="" dead_identity="" dead_marker="" ready=""
   lifecycle_state_dir "unowned-refusal"
   pid_file="$STATE_DIR/descendant.pid"
   dead_marker="$(new_supervisor_marker)" || failed "UNOWNED_DEAD_MARKER_UNAVAILABLE"
+  # Keep the marked leader alive until its birth identity has been observed.
+  # Readiness follows exec. EOF or the deadline retires it if the parent exits.
   set -m
-  bash -c 'sleep 0.3; exit 0' "$dead_marker" &
+  # shellcheck disable=SC2016
+  coproc UNOWNED_LEADER {
+    exec bash -c '
+      printf "ready\n"
+      IFS= read -r -t "$1" reply && [[ "$reply" == "observed" ]]
+    ' "$dead_marker" "$FIXTURE_START_DEADLINE_SECONDS"
+  }
   dead_leader="$!"
   set +m
+  if ! IFS= read -r -t "$FIXTURE_START_DEADLINE_SECONDS" ready <&"${UNOWNED_LEADER[0]}" || [[ "$ready" != "ready" ]]; then
+    failed "UNOWNED_DEAD_LEADER_NOT_READY"
+  fi
+  if [[ "${S1_FAULT_INJECT:-}" == "unowned-slow-observer" ]]; then
+    log_phase "unowned-observer-delayed" "before=identity"
+    sleep 0.5
+  fi
   dead_identity="$(process_identity "$dead_leader" "$dead_marker")" || failed "UNOWNED_DEAD_IDENTITY_UNAVAILABLE"
-  wait "$dead_leader" 2>/dev/null || true
+  printf 'observed\n' >&"${UNOWNED_LEADER[1]}" || failed "UNOWNED_DEAD_RELEASE_FAILED"
+  wait "$dead_leader" 2>/dev/null || failed "UNOWNED_DEAD_EXIT_FAILED"
   if group_is_ours "$dead_leader" "$dead_identity" "$dead_marker"; then
     failed "UNOWNED_LEADERLESS_GROUP_ACCEPTED"
   fi
@@ -4589,6 +4605,7 @@ run_local_d1() {
 begin_self_test() {
   SELF_TEST_MODE="$1"
   case "${S1_FAULT_INJECT:-}" in
+    unowned-slow-observer) [[ "$SELF_TEST_MODE" == "unowned-refusal" ]] || blocked "FAULT_INJECTION_INVALID" ;;
     ""|ps-unreadable|ps-partial|ps-once|ps-malformed-after-self|ps-truncated-tail|ps-truncated-before-self|ps-argv-prefix-only|supervisor-not-stopped|identity-unavailable|provisional-inspection-unknown) ;;
     *) blocked "FAULT_INJECTION_INVALID" ;;
   esac

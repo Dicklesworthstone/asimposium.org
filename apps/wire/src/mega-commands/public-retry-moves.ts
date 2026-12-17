@@ -8,7 +8,15 @@ import { loadRetryMove, type RetryMoveSelection } from "./retry-moves.ts";
 
 export interface PublicRetryReference {
   id: string;
-  kind: "claim" | "review" | "evidence" | "gap" | "problem" | "dead_end" | "retraction";
+  kind:
+    | "claim"
+    | "review"
+    | "evidence"
+    | "gap"
+    | "problem"
+    | "dead_end"
+    | "retraction"
+    | "directive-disclosure";
   version: number;
   event_id: string;
   seq: number;
@@ -66,6 +74,19 @@ function condition(item: VerifiedDeadEndRetry): { kind: string; id: string } {
       : { kind: "problem", id: item.problem_id };
 }
 
+/** The canonical reader verifies the transition and its bytes. Recheck the
+ * public event's role against that same condition when resolving its pin. */
+function matchesFiring(row: ReferenceRow, item: VerifiedDeadEndRetry): boolean {
+  const trigger = item.source.retry_when;
+  if (trigger.kind === "gap-closed") return row.kind === "gap" && row.id === trigger.gap_id;
+  if (trigger.kind === "statement-revised")
+    return row.kind === "problem" && row.id === item.problem_id;
+  if (row.kind === "directive-disclosure")
+    return trigger.reaches === "strongly-supported" && row.id === item.firing.event_id;
+  if (row.kind === "claim") return row.id === trigger.claim_id;
+  return row.kind === "review" || row.kind === "evidence" || row.kind === "retraction";
+}
+
 function validReferences(rows: ReferenceRow[], item: VerifiedDeadEndRetry): boolean {
   const expected = condition(item);
   return (
@@ -74,9 +95,6 @@ function validReferences(rows: ReferenceRow[], item: VerifiedDeadEndRetry): bool
     rows.every(
       (row) =>
         ["source", "firing", "condition"].includes(row.role) &&
-        ["claim", "review", "evidence", "gap", "problem", "dead_end", "retraction"].includes(
-          row.kind,
-        ) &&
         typeof row.id === "string" &&
         row.id.length > 0 &&
         typeof row.event_id === "string" &&
@@ -95,7 +113,8 @@ function validReferences(rows: ReferenceRow[], item: VerifiedDeadEndRetry): bool
             row.seq === item.publication.seq &&
             row.payload_sha256 === item.publication.payload_sha256
           : row.role === "firing"
-            ? row.event_id === item.firing.event_id &&
+            ? matchesFiring(row, item) &&
+              row.event_id === item.firing.event_id &&
               row.seq === item.firing.seq &&
               row.payload_sha256 === item.firing.payload_sha256
             : row.id === expected.id && row.kind === expected.kind),

@@ -6,6 +6,13 @@ import {
   parseEventTailQuery,
   renderEventTail,
 } from "../../../../packages/contracts/src/event-tail-model.ts";
+import { DISCOVERY_ORIGINS as origins } from "../../src/discovery/discovery.ts";
+import {
+  renderEventTailAtom,
+  renderEventTailJsonFeed,
+  renderEventTailRss,
+} from "../../src/ledger/event-feed-http.ts";
+import { readPublicEventFeed } from "../../src/ledger/event-feed-read.ts";
 import {
   parseEventTailToon,
   renderEventTailMarkdown,
@@ -201,6 +208,7 @@ describe("W6.4 actual SQLite public event tail", () => {
         type: "dead_end.recorded",
         object_kind: "dead_end",
         object_id: "DE-1",
+        object_url: "/p/P-DEMO/dead-ends.json?target=DE-1",
       });
       expect(page.events[0]?.body_omitted).toBe("separate_object_face");
       for (const body of [
@@ -216,7 +224,18 @@ describe("W6.4 actual SQLite public event tail", () => {
       expect(parseEventTailToon(renderEventTailToon(page)).events[0]?.event).toMatchObject({
         type: "dead_end.recorded",
         object_id: "DE-1",
+        object_url: "/p/P-DEMO/dead-ends.json?target=DE-1",
       });
+      const source = async () =>
+        (await readPublicEventTail(f.db, "P-DEMO", { since: 0, limit: 1 }))?.page.events[0]?.event
+          ?.object_url;
+      f.sql.run("UPDATE events SET object_version=2 WHERE seq=1");
+      expect(await source()).toBeNull();
+      f.sql.run("UPDATE events SET object_version=1, object_id='C-1' WHERE seq=1");
+      expect(await source()).toBeNull();
+      f.sql.run("UPDATE events SET object_id='DE-1' WHERE seq=1");
+      f.sql.run("UPDATE event_content SET redacted_at='withdrawn'");
+      expect(await source()).toBeNull();
     } finally {
       f.sql.close();
     }
@@ -640,6 +659,19 @@ describe("W6.4 actual SQLite public event tail", () => {
       for (const entry of entries.slice(15)) expect(entry.event?.caused_by).toEqual(parents);
       expect(EventTailResponseSchema.safeParse(first.page).success).toBe(true);
       expect(EventTailResponseSchema.safeParse(second.page).success).toBe(true);
+
+      // Feeds summarize the entire recent window and have no next-page link.
+      const feed = await readPublicEventFeed(f.db, "P-DEMO");
+      if (!feed) throw new Error("missing recent feed");
+      const page = EventTailResponseSchema.parse(feed.page);
+      expect(page.page_end.next_cursor).toBe(200);
+      expect(page.page_end.has_more).toBe(false);
+      const newest = "urn:asimposium:P-DEMO:event:P-DEMO-event-200";
+      const json = JSON.parse(renderEventTailJsonFeed(origins, page));
+      expect(json.items).toHaveLength(200);
+      expect(json.items[0].id).toBe(newest);
+      expect(renderEventTailRss(origins, page).match(/<guid[^>]*>([^<]+)/)?.[1]).toBe(newest);
+      expect(renderEventTailAtom(origins, page).match(/<entry>\s*<id>([^<]+)/)?.[1]).toBe(newest);
     } finally {
       f.sql.close();
     }

@@ -16,6 +16,7 @@
 
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -23,6 +24,7 @@ import {
   BACKUP_LEASE_MS,
   BACKUP_RUN_KEY,
   runScheduledBackup,
+  SCHEDULED_BACKUP_LIMITS,
 } from "../apps/wire/src/krater/backup-scheduler.ts";
 import { checkpointSigningKey } from "../apps/wire/src/krater/checkpoint-signing.ts";
 import { KraterRestoreRefusedError } from "../apps/wire/src/krater/restore.ts";
@@ -34,6 +36,8 @@ import {
   computeRetryDelayMs,
   detectMissedSlots,
   FORBIDDEN_POLLING_CRON_CONSUMERS,
+  inspectScheduleOutputs,
+  localScheduleResult,
   nextUtcOccurrenceMs,
   OPS_SCHEDULE_SPECS,
   parseUtcCronExpression,
@@ -44,6 +48,153 @@ import {
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
 describe("OPS.6 Crons & Scheduled Operations (asimposiumorg-zr9)", () => {
+  test("staging inspection refuses a preview or production and never gives credentials to discovery", () => {
+    for (const [url, expected] of [
+      ["https://a.asimposium.org", 2],
+      ["https://staging.invalid", 2],
+      ["https://a-staging.asimposium.org@untrusted.invalid", 2],
+      ["https://a-staging.asimposium.org", 78],
+    ] as const) {
+      const run = spawnSync(
+        "bash",
+        ["scripts/e2e-ops-schedules.sh", "--mode", "staging", "--staging-url", url],
+        {
+          cwd: REPO_ROOT,
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH,
+            HOME: process.env.HOME,
+            ASIMPOSIUM_STAGING_OPS_TOKEN: "private-canary",
+          },
+        },
+      );
+      expect(run.status).toBe(expected);
+      expect(run.stdout + run.stderr).not.toContain("private-canary");
+    }
+    const script = readFileSync(join(REPO_ROOT, "scripts/e2e-ops-schedules.sh"), "utf8");
+    expect(script).not.toContain("Authorization:");
+    expect(inspectScheduleOutputs(() => null, "c".repeat(40), Date.now()).missing).toHaveLength(4);
+  });
+
+  test("a real runner needs both the owner exit and matching recovery and parity observations", () => {
+    const rows = [
+      { stage: "d1-migrated" },
+      {
+        kind: "export-restore-real-bindings",
+        status: "pass",
+        events: 6,
+        visibility_controls_recovered: true,
+      },
+      { stage: "projection-parity", mismatched: [] },
+    ];
+    const text = rows.map((row) => JSON.stringify(row)).join("\n");
+    expect(localScheduleResult("export-restore", 0, text)).toBe(true);
+    expect(localScheduleResult("export-restore", 1, text)).toBe(false);
+    expect(localScheduleResult("full-database-backup", 0, text)).toBe(false);
+    expect(localScheduleResult("export-restore", 0, text.replace("true", "false"))).toBe(false);
+    expect(localScheduleResult("export-restore", 0, text.replace("[]", "[1]"))).toBe(false);
+  });
+
+  test("nightly reports agree with the selected cursor, signed SQL verification, UTC day and release", () => {
+    const revision = "a".repeat(40);
+    const date = "2026-11-21";
+    const startedAt = `${date}T03:00:00.000Z`;
+    const now = Date.parse(startedAt) + 60000;
+    const origin = "https://a-staging.asimposium.org";
+    const cursor = {
+      version: 1,
+      date,
+      startedAt,
+      upper: "P-TEST",
+      after: "P-TEST",
+      pending: null,
+      status: "complete",
+      written: 1,
+      failed: 0,
+      empty: 0,
+      lease: null,
+      reportKey: `backups/runs/${date}/00000000-0000-4000-8000-000000000001.json`,
+    };
+    const receipt = {
+      format: "asimposium.nightly-ledger-backup.v1",
+      ...cursor,
+      scope: "published-problem-ledger-only",
+      archive_layout: "single-or-segmented-v1",
+      limit_scope: "per-tick",
+      limits: SCHEDULED_BACKUP_LIMITS,
+      source: { origin, revision },
+    };
+    const sql = {
+      status: "verified",
+      format: "asimposium.database-backup.v2",
+      source: { origin, binding: "DB" },
+      created_at: startedAt,
+      sql_sha256: "c".repeat(64),
+      schema_sha256: "d".repeat(64),
+      bytes: 512,
+      tables: 2,
+      statements: 4,
+      recovery: "quarantined-scratch-only-current-deletion-controls-required",
+    };
+    const files: Record<string, unknown> = {
+      "nightly-backup.json": receipt,
+      "nightly-v1.json": cursor,
+      "database-verification.json": sql,
+    };
+    const inspect = (change: Record<string, unknown> = {}, at = now) => {
+      const current = { ...files, ...change };
+      return inspectScheduleOutputs(
+        (name) => (current[name] ? JSON.stringify(current[name]) : null),
+        revision,
+        at,
+      );
+    };
+    expect(inspect().checked).toEqual(["nightly-backup"]);
+    expect(inspect({ "database-verification.json": null }).missing).toHaveLength(4);
+    for (const patch of [
+      { written: 0 },
+      { status: "incomplete" },
+      { source: { origin, revision: "b".repeat(40) } },
+      { source: { origin: "https://a.asimposium.org", revision } },
+      { source: undefined },
+    ]) {
+      expect(() => inspect({ "nightly-backup.json": { ...receipt, ...patch } })).toThrow();
+    }
+    expect(() => inspect({ "database-verification.json": { ...sql, bytes: 0 } })).toThrow();
+    expect(() =>
+      inspect({ "nightly-v1.json": { ...cursor, reportKey: "backups/runs/other" } }),
+    ).toThrow();
+    expect(() => inspect({}, Date.parse(startedAt) + 86400000)).toThrow("STALE_REPORT");
+    expect(() => inspect({}, Date.parse(startedAt) - 1)).toThrow();
+    expect(() => inspect({}, Number.NaN)).toThrow();
+    expect(() =>
+      inspect({ "weekly-staging-gauntlet.jsonl": { type: "scorecard", status: "pass" } }),
+    ).toThrow();
+    expect(() => inspect({ "daily-artifact-inventory.json": { sound: true } })).toThrow();
+    expect(() =>
+      inspect({ "quarterly-restore-drill.json": { negative_probes_passed: true } }),
+    ).toThrow();
+  });
+
+  test("a stale clock or a different trigger cannot release a live lease or publish a backup", () => {
+    const service = new ScheduleCoordinator();
+    const now = Date.parse("2026-11-21T03:00:00Z");
+    const result = service.acquire("nightly-backup", new Date(now).toISOString(), "one", now);
+    if (!result.acquired) throw new Error("test lease not acquired");
+    const other = { ...result.lease, slot_utc: new Date(now + 86400000).toISOString() };
+    const digest = createHash("sha256").update("test").digest("hex");
+    expect(service.release(other)).toBe(false);
+    expect(service.commitBackupImmutable(other, "A", "test", digest, now)).toEqual({
+      ok: false,
+      code: "LOST_LEASE",
+    });
+    expect(service.commitBackupImmutable(result.lease, "A", "test", digest, now - 1).ok).toBe(
+      false,
+    );
+    expect(service.commitBackupImmutable(result.lease, "A", "test", digest, now + 1).ok).toBe(true);
+    expect(computeRetryDelayMs("nightly-backup", Number.NaN, "bad")).toBeNull();
+    expect(() => detectMissedSlots("nightly-backup", now, Infinity)).toThrow("CLOCK_INVALID");
+  });
   test("cron parser validates all 4 OPS.6 jobs and rejects malformed expressions", () => {
     for (const spec of Object.values(OPS_SCHEDULE_SPECS)) {
       expect(spec.timezone).toBe("UTC");

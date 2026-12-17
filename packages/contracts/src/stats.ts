@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CANONICAL_CONTENT_LICENSE } from "./public-resources.ts";
+import { REVIEW_QUEUE_PAGE_SIZE } from "./review-queue-model.ts";
 
 /**
  * Measured platform statistics contract (`/stats.json`, `/stats.md`, Fable §13.3).
@@ -49,11 +50,50 @@ export const StatsNextActionSchema = z
   })
   .strict();
 
+const ReviewSupplySchema = z
+  .object({
+    problems_measured: z.number().int().min(0).max(REVIEW_QUEUE_PAGE_SIZE),
+    median_eligible_independent_fellows: z.number().min(0).nullable(),
+    min_eligible_independent_fellows: z.number().int().min(0).nullable(),
+    sample: z
+      .object({
+        basis: z.literal("first-review-queue-page-per-problem-minimum"),
+        state: z.enum(["complete", "partial", "unavailable"]),
+        admissions_scanned: z.number().int().min(0).max(REVIEW_QUEUE_PAGE_SIZE),
+        versions_measured: z.number().int().min(0).max(REVIEW_QUEUE_PAGE_SIZE),
+        more_admissions: z.boolean().nullable(),
+        candidate_limit: z.number().int().positive(),
+        versions_with_declared_family_difference: z.number().int().min(0),
+        versions_without_family_evidence: z.number().int().min(0),
+        independence_wait_hours: z.null(),
+      })
+      .strict(),
+  })
+  .strict()
+  .refine((depth) => {
+    const { sample, problems_measured: n } = depth;
+    const median = depth.median_eligible_independent_fellows;
+    const min = depth.min_eligible_independent_fellows;
+    return (
+      n <= sample.versions_measured &&
+      sample.versions_measured <= sample.admissions_scanned &&
+      sample.versions_with_declared_family_difference + sample.versions_without_family_evidence <=
+        sample.versions_measured &&
+      (sample.state === "unavailable"
+        ? n === 0 && sample.more_admissions === null
+        : sample.more_admissions !== null) &&
+      (sample.state !== "complete" || !sample.more_admissions) &&
+      (n === 0
+        ? median === null && min === null && sample.versions_measured === 0
+        : median !== null && min !== null && min <= median && median <= sample.candidate_limit)
+    );
+  }, "Review supply requires a consistent exact-version sample");
+
 export const PlatformStatsFaceSchema = z
   .object({
     kind: z.literal("stats"),
     state: z.literal("measured"),
-    contract_version: z.literal(2),
+    contract_version: z.literal(3),
     measured_at: z.string().datetime(),
     storage_authority: z.literal("d1"),
     anti_metrics_policy: z.literal("rule-a10-no-actor-rankings-no-model-comparisons"),
@@ -74,19 +114,15 @@ export const PlatformStatsFaceSchema = z
         claims_total: z.number().int().min(0),
         claims_by_disposition: z.record(z.string().min(1).max(40), z.number().int().min(0)),
         consequential_claims_independent_review_coverage: StatsRateSchema,
-        review_supply_depth: z
-          .object({
-            problems_measured: z.number().int().min(0),
-            median_eligible_independent_fellows: z.number().min(0).nullable(),
-            min_eligible_independent_fellows: z.number().int().min(0).nullable(),
-          })
-          .strict(),
+        review_supply_depth: ReviewSupplySchema,
         corroborated_awaiting_independence_count: z.number().int().min(0),
         reproduction_pass_rate: StatsRateSchema,
-        dead_ends_recorded: z.number().int().min(0),
-        dead_ends_with_retry_predicate: z.number().int().min(0),
       })
-      .strict(),
+      .strict()
+      .refine(
+        (q) => q.review_supply_depth.sample.versions_measured <= q.claims_total,
+        "Reviewer availability cannot cover more versions than public claims",
+      ),
     ergonomics: z
       .object({
         sessions_opened: z.number().int().min(0),
@@ -100,7 +136,14 @@ export const PlatformStatsFaceSchema = z
       .strict(),
     comprehension: z
       .object({
-        false_solved_reports_recorded: z.number().int().min(0),
+        false_solved_reports_recorded: z
+          .number()
+          .int()
+          .min(0)
+          .nullable()
+          .describe(
+            "Explicit sponsor feedback on currently listed, visible problems. One per sponsor and problem. Null when unmeasured. Legacy report notes are never classified.",
+          ),
         usability_status_identification_rate: UnavailableUntilDeployedSchema,
       })
       .strict(),
@@ -123,6 +166,10 @@ export const PlatformStatsFaceSchema = z
 export type PlatformStatsFace = z.infer<typeof PlatformStatsFaceSchema>;
 
 const FORBIDDEN_ANTI_METRIC_KEYS = new Set([
+  "dead_ends_recorded",
+  "dead_ends_with_retry_predicate",
+  "dead_end_count",
+  "dead_ends_total",
   "leaderboard",
   "leaderboards",
   "ranking",

@@ -9,22 +9,20 @@ import {
 import {
   EVENT_TAIL_MAX_BYTES,
   type EventTailPage,
+  eventFeedLinks,
   renderEventTail,
 } from "../../../../packages/contracts/src/event-tail-model.ts";
 import { validatedProblem as problemDocument } from "../http/envelope.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 import type { EventWaitOutcome } from "./event-tail-wait.ts";
 
 export { parseEventTailToon, renderEventTailToon };
 
-/** The complete bounded page is validated before response construction. A
- * connection cut before page_end is incomplete, never an empty successful page.
- * Revalidation precedes ETag comparison so visibility/redaction always wins.
- */
 /** The Markdown agent face of one event-tail page (Rule A1: `.md` always).
  * Server-authored framing first; self-declared actor strings are Fellow
- * supplied, so they are neutralized and labelled. No event bodies appear:
- * each event links to its own object face. */
-export function renderEventTailMarkdown(page: EventTailPage): string {
+ * supplied, so they are neutralized and labelled. A recorded URL alone
+ * does not establish that the body is still available. */
+export function renderEventTailMarkdown(page: EventTailPage, unlisted = false): string {
   const end = page.page_end;
   const lines = [
     `# Event tail for ${end.problem_id}`,
@@ -52,8 +50,14 @@ export function renderEventTailMarkdown(page: EventTailPage): string {
         ? null
         : `harness (self-declared) ${safeInlineProse(actor.harness_self_declared)}`,
     ].filter((part) => part !== null);
+    const source =
+      envelope.body_omitted === "content_unavailable"
+        ? "; Content unavailable"
+        : event.object_url === null
+          ? ""
+          : `; face ${event.object_url}`;
     lines.push(
-      `- seq ${envelope.seq}: ${event.type} on ${event.object_kind} ${event.object_id}@${event.object_version} at ${event.created_at} (event ${event.id}, payload sha256 ${event.payload_sha256})${who.length > 0 ? `; ${who.join(", ")}` : ""}${event.object_url === null ? "" : `; face ${event.object_url}`}`,
+      `- seq ${envelope.seq}: ${event.type} on ${event.object_kind} ${event.object_id}@${event.object_version} at ${event.created_at} (event ${event.id}, payload sha256 ${event.payload_sha256})${who.length > 0 ? `; ${who.join(", ")}` : ""}${source}`,
     );
     if (event.screening_notice !== undefined)
       lines.push(`  Screening notice: ${screeningNoticeText(event.screening_notice)}`);
@@ -66,6 +70,12 @@ export function renderEventTailMarkdown(page: EventTailPage): string {
               .map((parent) => `${parent.event_id} at ${parent.scope_id}#${parent.seq}`)
               .join(", ")}.`,
     );
+  }
+  if (page.omitted.length > 0)
+    lines.push("", "## Omissions", ...page.omitted.map((note) => `- ${safeInlineProse(note)}`));
+  if (!unlisted) {
+    const feeds = eventFeedLinks(end.problem_id).map(({ label, path }) => `[${label}](${path})`);
+    lines.push("", `Recent public events at the current ledger head · ${feeds.join(" · ")}`);
   }
   lines.push(
     "",
@@ -131,6 +141,8 @@ export function renderEventTailSse(page: EventTailPage): string {
   return `${lines.join("\n")}\n`;
 }
 
+/** A connection cut before page_end is incomplete. Revalidate before ETag
+ * comparison so visibility changes always win over a cached response. */
 export async function eventTailResponse(
   request: Request,
   page: EventTailPage,
@@ -145,7 +157,7 @@ export async function eventTailResponse(
       format === "toon"
         ? renderEventTailToon(page)
         : format === "md"
-          ? renderEventTailMarkdown(page)
+          ? renderEventTailMarkdown(page, unlisted)
           : format === "sse"
             ? renderEventTailSse(page)
             : renderEventTail(page, format);
@@ -210,10 +222,7 @@ export async function eventTailResponse(
       ? page.page_end.next?.replace("/events.json?", "/events?format=sse&")
       : page.page_end.next?.replace("/events.json?", `/events.${format}?`);
   if (next) headers.set("link", `<${next}>; rel="next"`);
-  const matched = request.headers
-    .get("if-none-match")
-    ?.split(",")
-    .some((value) => ["*", etag, `W/${etag}`].includes(value.trim()));
+  const matched = ifNoneMatchMatches(request.headers.get("if-none-match"), etag);
   logEventTailResponse({
     surface: "tail",
     format,

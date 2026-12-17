@@ -3,7 +3,6 @@ import {
   type ScientificExactReferenceTarget,
   type ScientificSearchKind,
   type ScreeningPublicationNotice,
-  SEARCH_SNIPPET_MAX_LENGTH,
   type SearchKindFilter,
   type SearchResultItem,
   scientificSearchPath,
@@ -24,6 +23,7 @@ import { loadProblemRetractions, RetractionReadError } from "../ledger/retractio
 import { loadDiscoverableSynthesis } from "../ledger/synthesis";
 import { SynthesisReadError } from "../ledger/synthesis-read";
 import { readPublicClaimSnapshot } from "../sessions/ledger-pack";
+import { searchTextSlice } from "./window";
 
 const KIND_EXAMPLES: Readonly<Record<ScientificSearchKind, string>> = {
   hypothesis: "P-EXAMPLE#H-1",
@@ -64,7 +64,7 @@ function buildScientificItem(
     url: `https://asimposium.org${scientificSearchPath(target, "human")}`,
     read_url: scientificSearchPath(target, "md"),
     title: fields.title,
-    snippet: fields.snippet.slice(0, SEARCH_SNIPPET_MAX_LENGTH),
+    snippet: searchTextSlice(fields.snippet),
     match_type: "exact_reference",
     score_explanation: "exact_scientific_reference",
     ...(fields.version === undefined ? {} : { version: fields.version }),
@@ -277,7 +277,7 @@ export async function resolveScientificExact(
           : ` (${item.year})`;
       const excerpt = item.excerpt ? ` — ${item.excerpt}` : "";
       return buildScientificItem(target, {
-        title: `${item.citation_id}@${item.version} — ${item.title}`.slice(0, 240),
+        title: searchTextSlice(`${item.citation_id}@${item.version} — ${item.title}`, 0, 240),
         snippet: `${item.title}${byline}${excerpt}`,
         version: item.version,
         screeningNotice: item.screening_notice,

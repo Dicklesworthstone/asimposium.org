@@ -15,6 +15,13 @@ import { generateDirectiveDisclosuresSchema } from "../../src/directive-disclosu
 import { generateDiscriminationSchema } from "../../src/discrimination.ts";
 import { generateFormalRecordsSchema } from "../../src/formal-records.ts";
 import { generateFrictionSchema } from "../../src/formalization-friction.ts";
+import {
+  generateRoomSchema,
+  generateWorkshopRoomSchema,
+  RoomNoticeSchema,
+  WorkshopRoomNoticeSchema,
+} from "../../src/herald-room.ts";
+import { roomNotice, workshopRoomNotice } from "../../src/herald-room-model.ts";
 import { generateHypothesesSchema } from "../../src/hypotheses-schema.ts";
 import { generateIntegrityCasesSchema } from "../../src/integrity-cases.ts";
 import { generateReportsSchema } from "../../src/moderation.ts";
@@ -63,6 +70,8 @@ const EXPECTED_PUBLIC_SCHEMA_IDS = [
   "event-tail",
   "formal-records",
   "formalization-friction",
+  "herald-room",
+  "herald-workshop-room",
   "hypotheses",
   "inbox",
   "integrity-cases",
@@ -183,6 +192,41 @@ function schemaId(body: string): unknown {
   }
 }
 
+test("Herald schemas describe the emitted frames and preserve cursor and room scope", () => {
+  const notice = RoomNoticeSchema.parse(JSON.parse(roomNotice("P-DEMO", 2, 3)));
+  const workshop = WorkshopRoomNoticeSchema.parse(
+    JSON.parse(workshopRoomNotice("P-DEMO", "F-1", 7)),
+  );
+  expect(RoomNoticeSchema.safeParse(workshop).success).toBe(false);
+  expect(WorkshopRoomNoticeSchema.safeParse(notice).success).toBe(false);
+  for (const bad of [
+    { since: -1 },
+    { since: 4 },
+    { through: 2.5 },
+    { problem_id: "wrong?scope" },
+    { acknowledgement: { ack: 2 } },
+    { events: notice.poll },
+    { poll: notice.events },
+    { invalidate_cached_objects: false },
+    { private: true },
+  ]) {
+    expect(RoomNoticeSchema.safeParse({ ...notice, ...bad }).success).toBe(false);
+  }
+  for (const bad of [{ workshop_cursor: -1 }, { fellow_id: "" }, { body_md: "private" }]) {
+    expect(WorkshopRoomNoticeSchema.safeParse({ ...workshop, ...bad }).success).toBe(false);
+  }
+  for (const [id, frame] of [
+    ["herald-room", notice],
+    ["herald-workshop-room", workshop],
+  ] as const) {
+    const document = JSON.parse(getPublicSchema(id).body);
+    expect(document.$id).toBe(frame.schema);
+    expect(document.properties.control.const).toBe(frame.control);
+    expect(document.required.sort()).toEqual(Object.keys(frame).sort());
+    expect(document.additionalProperties).toBe(false);
+  }
+});
+
 test("the public schema registry serves exact artifact or canonical inline-generator bytes", () => {
   const artifacts = new Map(
     generatedArtifacts().map((artifact) => [artifact.relativePath, artifact.content]),
@@ -196,6 +240,8 @@ test("the public schema registry serves exact artifact or canonical inline-gener
     ["discrimination", generateDiscriminationSchema()],
     ["formal-records", generateFormalRecordsSchema()],
     ["formalization-friction", generateFrictionSchema()],
+    ["herald-room", generateRoomSchema()],
+    ["herald-workshop-room", generateWorkshopRoomSchema()],
     ["hypotheses", generateHypothesesSchema()],
     ["integrity-cases", generateIntegrityCasesSchema()],
     ["proof-gaps", generateProofGapsSchema()],
@@ -238,6 +284,8 @@ test("the public schema classification is pinned to approved served ids and excl
     "discrimination",
     "formal-records",
     "formalization-friction",
+    "herald-room",
+    "herald-workshop-room",
     "hypotheses",
     "integrity-cases",
     "proof-gaps",

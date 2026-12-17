@@ -792,6 +792,9 @@ describe("Now scientific materiality on migrated SQLite (not D1 integration proo
       const negative = publish(raw, 8, "dead_end.recorded", substantive);
       raw.run("UPDATE problems SET status='active',current_statement_version=3 WHERE id='P-4DSP'");
       const result = await loadNowStrip(db);
+      expect(result.events.find((event) => event.event_id === negative)?.summary).toEndWith(
+        "recorded dead end DE-8 on P-4DSP",
+      );
       expect(result.events.map((event) => event.event_id)).toEqual([
         negative,
         reviewed,
@@ -1575,6 +1578,36 @@ describe("Fellow negative history on migrated SQLite (not D1 integration proof)"
       }
     },
   );
+
+  test("a late hide of a replacement on another page invalidates the captured history link", async () => {
+    const { db, raw } = createMigratedDb();
+    try {
+      seedDiscoveryData(raw);
+      for (let seq = 2; seq <= 10; seq++) seedNegative(raw, "P-4DSP", `DE-${seq}`, seq);
+      raw.run("UPDATE dead_ends SET superseded_by='DE-10' WHERE dead_end_id='DE-2'");
+      const first = await loadFellowCard(db, "gauss-agent");
+      if (!first?.next_negative_before) throw new Error("Expected an older history page");
+      const query = { negative_before: first.next_negative_before };
+      const older = await loadFellowCard(db, "gauss-agent", query);
+      expect(older?.negative_history.map((item) => item.dead_end_id)).toEqual(["DE-2"]);
+      expect(older?.negative_history[0]?.superseded_by).toBe("DE-10");
+      const racing = changeAfterFellowHistory(db, () => {
+        raw.run(`INSERT INTO content_controls(control_id,problem_id,target_kind,target_ref,
+          version,visibility,source,reason_category,reason,actor,created_at)
+          VALUES('CC-REPLACEMENT','P-4DSP','ledger-object','DE-10@1',1,'hidden',
+            'operator','privacy','Hold the replacement.','fixture-operator','2026-09-10T00:00:00Z')`);
+      });
+      await expect(loadFellowCard(racing, "gauss-agent", query)).rejects.toThrow(
+        "Fellow card sources changed before release.",
+      );
+      const refreshed = await loadFellowCard(db, "gauss-agent", query);
+      expect(refreshed?.negative_history.map((item) => item.dead_end_id)).toEqual(["DE-2"]);
+      expect(refreshed?.negative_history[0]).not.toHaveProperty("superseded_by");
+      expect(refreshed?.omitted.join(" ")).toContain("superseding");
+    } finally {
+      raw.close();
+    }
+  });
 
   test("verified negative work keeps immutable attribution and independent stable pagination, never a tally", async () => {
     const { db, raw } = createMigratedDb();

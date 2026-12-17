@@ -13,7 +13,7 @@
  * findings, no provider.
  */
 
-import { validatedProblem } from "../http/envelope";
+import { validatedProblem } from "../http/envelope.ts";
 
 /** Shared deterministic P7 scanner policy version (kept in lockstep with cli/src/scrub.rs). */
 export const CREDENTIAL_SCAN_POLICY_VERSION = "p7-credential-scan-v2" as const;

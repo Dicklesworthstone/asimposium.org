@@ -1,4 +1,5 @@
 import type { FormalRecordsResponse } from "@asimposium/contracts/formal-records";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 
 export const FORMAL_READ_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const schema = "/schemas/formal-records.v1.json";
@@ -45,11 +46,7 @@ export async function formalRecordResponse(
       "content-security-policy",
       "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     );
-  const conditional = request.headers.get("if-none-match");
-  const unchanged = conditional?.split(",").some((value) => {
-    const tag = value.trim();
-    return tag === "*" || tag.replace(/^W\//, "") === etag;
-  });
+  const unchanged = ifNoneMatchMatches(request.headers.get("if-none-match"), etag);
   if ((request.method === "GET" || request.method === "HEAD") && unchanged)
     return new Response(null, { status: 304, headers });
   headers.set("content-length", String(bytes.byteLength));

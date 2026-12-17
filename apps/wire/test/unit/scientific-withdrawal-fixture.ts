@@ -35,7 +35,8 @@ export function withdrawalFixture({
     INSERT INTO public_cursor VALUES(1,0);
     INSERT INTO problems VALUES('P-DEMO',0,'active',0),('P-OTHER',0,'active',0);
     CREATE TABLE sponsors(sponsor_id TEXT PRIMARY KEY,tombstoned_at TEXT);
-    CREATE TABLE private_draft_erasures(problem_id TEXT PRIMARY KEY);
+    CREATE TABLE private_draft_erasures(problem_id TEXT PRIMARY KEY,erased_at TEXT);
+    CREATE TABLE sponsor_suspension_events(sponsor_id TEXT PRIMARY KEY);
     CREATE TABLE enrollment_fellows(fellow_id TEXT PRIMARY KEY,sponsor_id TEXT,status TEXT);
     CREATE TABLE enrollment_grants(fellow_id TEXT PRIMARY KEY,sponsor_id TEXT,granted_scopes_json TEXT,granted_resources_json TEXT);
     CREATE TABLE fellow_tokens(credential_id TEXT PRIMARY KEY,fellow_id TEXT,sponsor_id TEXT,
@@ -84,6 +85,8 @@ export function withdrawalFixture({
     "0092_screening_posture.sql",
     "0097_publication_screening_context.sql",
     "0120_screening_case_appeals.sql",
+    "0161_sponsor_commentary_screening.sql",
+    "0185_pending_boundary_review.sql",
   ])
     sql.exec(
       readFileSync(new URL(`../../../../db/migrations/${migration}`, import.meta.url), "utf8"),

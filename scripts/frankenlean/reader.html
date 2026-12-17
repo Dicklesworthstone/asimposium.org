@@ -1,0 +1,1009 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; worker-src blob:; script-src 'sha256-SCRIPT_HASH' 'wasm-unsafe-eval'; style-src 'unsafe-inline'">
+<title>FrankenLean · Offline evidence reader</title>
+<style>
+* { box-sizing:border-box }
+body { margin:auto; max-width:49rem; padding:clamp(1rem,4vw,3rem); color:#172f32; background:#faf8f1; font:1.04rem/1.55 system-ui,sans-serif }
+header { display:flex; justify-content:space-between; gap:1em; padding-bottom:.7rem; border-bottom:2px solid #19615c; font:600 .85rem/1.4 monospace; color:#175b56; letter-spacing:.06em }
+h1,h2 { font:normal clamp(2rem,6vw,3rem)/1.08 Georgia,serif; margin:1.6rem 0 .8rem }
+h2 { font-size:1.6rem }
+p { margin:.5rem 0 1rem }
+section,details { border-top:1px solid #adbbb5; margin-top:1.4rem }
+summary { cursor:pointer; padding:.8rem 0 }
+label { display:block; font-weight:600; margin-top:.85rem }
+input { display:block; width:100%; border:1px solid #899f9a; background:white; color:inherit; font:1rem monospace; padding:.7rem; margin:.3rem 0 }
+button { background:#165951; color:white; border:1px solid #165951; border-radius:.3rem; font:600 1rem system-ui; min-height:2.8rem; padding:.7rem 1.1rem; cursor:pointer }
+button:disabled { background:#d6e2dd; color:#405957; border-color:#b8cac4; cursor:default }
+#cancel { background:transparent; color:#165951 }
+.citation { display:block; max-width:100%; margin:.6rem 0; padding:.4rem .75rem; text-align:left; overflow-wrap:anywhere; color:#165951; background:transparent }
+.citation span { display:block; margin-top:.2rem; font:normal .8rem/1.4 monospace; color:#415d59 }
+:focus-visible { outline:3px solid #b65b19; outline-offset:3px }
+a { color:#165951; text-underline-offset:.2em }
+pre { font: .9rem/1.6 monospace; background:#edf1eb; padding:1rem; white-space:pre-wrap; unicode-bidi:plaintext }
+pre,p,h2,summary { overflow-wrap:anywhere }
+#status { padding-top:.4rem; font-weight:600 }
+#argument:empty,#history:empty,#update:empty { display:none }
+#history,#update { margin:1rem 0; padding:.8rem 1rem; background:#f4ecde; border-left:3px solid #a55722 }
+#history p:last-child { margin-bottom:0 }
+#example { border-left:3px solid #a55722; padding:.1rem 1rem; margin:1rem 0; background:#f4ecde }
+.caution { border-left:3px solid #a55722; padding-left:1rem; font-weight:600 }
+mark { background:#ffe4ad; color:inherit; text-decoration:underline }
+#revision { margin:1.2rem 0 }
+small { display:block; color:#415d59; margin:.6rem 0 1rem; overflow-wrap:anywhere }
+#clear-study,#reset-records,#drop-review { background:transparent; color:#165951 }
+#lesson { border-left:3px solid #19615c; padding:.8rem 1.1rem; margin:1.4rem 0; background:#edf1eb }
+#lesson h2 { font:600 .85rem/1.4 monospace; color:#175b56; letter-spacing:.06em; margin:0 }
+#lesson-claim { font:normal clamp(1.35rem,4vw,1.75rem)/1.35 Georgia,serif }
+#lesson-answer { margin-top:1.1rem }
+#lesson-answer p { font:normal 1.3rem/1.45 Georgia,serif }
+</style>
+<main>
+<header><span>ASImposium / FrankenLean</span><span>OFFLINE</span></header>
+<h1 id="title">Inspect a Lean declaration</h1>
+<p id="intro">Choose a capsule to check on this device. Files stay here. This reader makes no changes to the public ledger.</p>
+<div hidden id="lesson">
+<h2 id="lesson-step" tabindex="-1">Claim version</h2>
+<small id="lesson-notice"></small>
+<p id="lesson-claim"></p>
+<p id="lesson-question"></p>
+</div>
+<p hidden id="new-study-tip">Have the public ledger files? Check the exact theorem first, then choose <strong>Prepare a study</strong> below the result.</p>
+<details hidden id="load-study">
+<summary>Compare with a saved claim (optional)</summary>
+<p>Use this reader for more than one claim. Get the study’s SHA-256 separately from a reviewer you trust. A digest supplied with the file cannot establish who checked it.</p>
+<label for="study-file">Study JSON · up to 2 MiB</label>
+<input id="study-file" type="file" accept=".json,application/json">
+<label for="lock-file">Dependency lock · up to 8 MiB</label>
+<input id="lock-file" type="file">
+<label for="study-hash">Study SHA-256 from the reviewer</label>
+<input id="study-hash" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="64 hexadecimal characters">
+<label for="later-file">Later claim JSON · optional, up to 2 MiB</label>
+<small>Use the same claim version at a later ledger cursor to check for new challenges, proof gaps, reviews, withdrawals and changes to the question. The study digest covers only the original file.</small>
+<input id="later-file" type="file" accept=".json,application/json">
+<button id="drop-later" type="button" hidden>Remove later file</button>
+<button id="load" type="button" disabled>Open study</button>
+<button id="clear-study" type="button">Clear study</button>
+<small>The study identifies a saved claim and a reference check. Opening it does not run Lean or check a capsule.</small>
+</details>
+<div hidden id="kept">
+<p id="kept-label" role="status"></p>
+<button type="button" id="forget">Forget comparison</button>
+</div>
+<section hidden id="study">
+<h2>Saved ledger snapshot</h2>
+<small id="pin"></small>
+<p id="limits-of-snapshot"></p>
+<div id="history"></div>
+<small id="later-path"></small>
+<div id="notices"></div>
+<strong>Claim · untrusted text</strong>
+<pre id="statement"></pre>
+<div id="proof-context"></div>
+<div id="challenges"></div>
+<div id="saved-reviews"></div>
+<div id="review" hidden>
+<strong id="review-label" tabindex="-1">Selected review file · untrusted text</strong>
+<pre id="comparison"></pre>
+<div id="review-method"></div>
+<details><summary>Compiler output supplied by the reviewer</summary><pre id="compiler"></pre></details>
+</div>
+<details><summary>Admitted Lean source · untrusted text</summary><pre id="source"></pre></details>
+<details><summary>Record digests and reported review</summary><pre id="context"></pre></details>
+</section>
+<div id="inputs">
+<label for="file">Capsule · .flnpack or .flnpack.gz</label>
+<input id="file" type="file" accept=".flnpack,.gz" disabled>
+<label for="name">Exact declaration</label>
+<input id="name" value="Nat.mod_lt" maxlength="160" spellcheck="false" autocapitalize="off" autocomplete="off" disabled>
+</div>
+<small id="size" hidden></small>
+<small id="limits">Lean 4.36.0 · 64 MiB each for input and expanded data · 256 MiB WASM memory plus browser overhead · 90 seconds. One check can use a full CPU core.</small>
+<button type="button" id="run" disabled>Check locally</button>
+<button type="button" id="cancel" hidden>Cancel</button>
+<p id="status" role="status">Checking reader files…</p>
+<section id="result" hidden>
+<h2 id="heading">Local observation</h2>
+<div hidden id="lesson-answer">
+<p id="lesson-finding"></p>
+<button type="button" id="advance"></button>
+</div>
+<p id="association"></p>
+<p id="argument"></p>
+<p id="update"></p>
+<p id="summary"></p>
+<div id="compare" hidden>
+<strong>Saved claim · untrusted text</strong>
+<pre id="compared-statement"></pre>
+<strong>Type from the checked capsule</strong>
+</div>
+<pre id="type"></pre>
+<div hidden id="revision"></div>
+<button hidden type="button" id="keep">Compare with another version</button>
+<div id="example" hidden>
+<p><strong>Where the premise matters</strong></p>
+<p>Read v0 as x and v1 as y. The third binder v2 requires 0 &lt; y. Under that condition the remainder x % y is less than y.</p>
+<p>Drop the condition and take x = y = 0. Lean’s natural-number remainder is then 0, so the stronger statement asks for 0 &lt; 0.</p>
+</div>
+<p id="dependencies"></p>
+<small>Compare the definitions, hypotheses and conclusion yourself. A capsule check alone cannot link compiled bytes to submitted source or establish agreement with a written claim.</small>
+<details><summary>Local observation · JSON with digests and untrusted names</summary><pre id="json"></pre></details>
+<details hidden id="author">
+<summary>Prepare a study from public records</summary>
+<p>Save the JSON links for one claim, its evidence and any review at the same ledger cursor. Use only public records. The study includes the complete selected records and this observation.</p>
+<label for="claim-record">Claim JSON</label>
+<input id="claim-record" type="file" accept=".json,application/json">
+<label for="evidence-record">Evidence JSON</label>
+<input id="evidence-record" type="file" accept=".json,application/json">
+<label for="review-record">Review JSON (optional)</label>
+<input id="review-record" type="file" accept=".json,application/json">
+<small>A separate review file lets you check the full record and inspect its compiler output. Matching comparisons in the claim stay visible either way.</small>
+<button id="drop-review" type="button" hidden>Remove review file</button>
+<label for="build-lock">Dependency lock from the build</label>
+<input id="build-lock" type="file">
+<small>Up to 2 MiB for the finished study and 8 MiB for the lock. Only the lock’s fingerprint is saved. It cannot establish which dependencies built the capsule.</small>
+<button type="button" id="prepare" disabled>Prepare study</button>
+<button type="button" id="reset-records">Clear records</button>
+<p id="draft-status" role="status"></p>
+<div hidden id="candidate">
+<h2>Draft for independent review</h2>
+<small id="draft-pin"></small>
+<p id="draft-notices"></p>
+<strong>Claim · untrusted text</strong>
+<pre id="draft-claim"></pre>
+<div id="draft-proof"></div>
+<div id="draft-challenges"></div>
+<p id="draft-review"></p>
+<div id="draft-reports"></div>
+<p>The snapshot may omit evidence. Check for revisions and withdrawals. Ask a separate reviewer to verify the records, build and theorem before trusting this digest.</p>
+<strong>Study SHA-256</strong>
+<pre id="draft-hash"></pre>
+</div>
+</details>
+</section>
+<details hidden id="credits">
+<summary>Example files and license notices</summary>
+<div id="notices-text"></div>
+</details>
+<noscript>Local checking requires JavaScript, WebAssembly and a browser with worker support.</noscript>
+</main>
+<script type="application/octet-stream" id="assets">REPLAY_DATA</script>
+<script>
+"use strict";
+const get=id=>document.getElementById(id);
+function decode(s){
+  const data=atob(s),bytes=new Uint8Array(data.length);
+  for(let i=0;i<data.length;i++)bytes[i]=data.charCodeAt(i);
+  return bytes;
+}
+async function sha256(bytes){
+  const hash=await crypto.subtle.digest("SHA-256",bytes);
+  return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function init(){
+const bytes=decode(get("assets").textContent);
+if(await sha256(bytes)!=="ASSET_HASH")throw new Error();
+const resources=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+const {workerHash,demo}=resources;
+let study=resources.study;
+const input=get("file"), field=get("name"), run=get("run"), cancel=get("cancel"), statusLine=get("status");
+const file=get("study-file"), lock=get("lock-file"), anchor=get("study-hash"), load=get("load");
+const laterFile=get("later-file");
+const prepare=get("prepare"), draftStatus=get("draft-status");
+const download=document.createElement("a");
+download.id="download";
+download.textContent="Save study JSON";
+get("candidate").append(download);
+const records=[get("claim-record"),get("evidence-record"),get("review-record"),get("build-lock")];
+let observation=null;
+let retained=null;
+let plainName=field.value;
+function add(parent,tag,text){
+  const node=document.createElement(tag);
+  node.textContent=text;
+  parent.append(node);
+  return node;
+}
+function proofAlerts({problem_statement:statement,proof_obligations:proof,premises,cursor,later}){
+  const alerts=[];
+  if(!statement)alerts.push("Problem statement version unavailable.");
+  else if(statement.drifted)alerts.push(`This claim addresses problem statement S@${statement.anchored}. The saved page already lists S@${statement.current} as current.`);
+  if(!premises.complete)alerts.push("The saved premise history is incomplete. Check the ledger for missing claims.");
+  if(premises.records.some(p=>p.assessment?.reviewState==="contested" || ["disputed","refuted"].includes(p.assessment?.disposition)))
+    alerts.push("A supporting claim was disputed or refuted at this cursor.");
+  const pending=proof.records.filter(g=>g.status==="open");
+  const open=pending.length;
+  if(open===1 && pending[0].path.length>1)
+    alerts.push(`One recorded proof step remains open on premise ${pending[0].target}.`);
+  else if(open)alerts.push(open===1?"One recorded proof step remains open.":`${open} recorded proof steps remain open.`);
+  const hidden=(proof.counts?.unresolved??0)-open;
+  if(hidden>0)alerts.push(hidden===1?"The ledger lists one more unresolved filing without details here.":`The ledger lists ${hidden} more unresolved filings without details here.`);
+  if(proof.counts?.unassigned)alerts.push("Some filings could not be assigned to a claim.");
+  if(proof.coverage!=="complete")alerts.push("The record of proof steps is incomplete. Check the ledger for other filings.");
+  return (later && alerts.length?`Saved page at cursor ${cursor} · `:"")+alerts.join(" ");
+}
+function evidenceLimit({claim,cursor,evidence_chain:chain}){
+  if(!chain)return "Evidence ceiling unavailable. The saved records are incomplete or inconsistent.";
+  const target=chain.weakest_path.at(-1);
+  if(!chain.complete){
+    const reason={
+      "premise-contested":`The ledger records a dispute about ${target}.`,
+      "premise-inactive":`${target} was inactive.`,
+      "premise-not-current":`A newer version of ${target} was already available.`,
+    }[chain.reason];
+    return `The evidence ceiling is unknown at cursor ${cursor}. ${reason??"Check the ledger for missing records."}`;
+  }
+  const own=`At cursor ${cursor}, the ledger rates the evidence for ${claim} alone as “${chain.own_ceiling}”.`;
+  return own+(target===claim
+    ?" Including its declared premises leaves that limit unchanged."
+    :` Premise ${target} limits the whole argument to “${chain.ceiling}”.`);
+}
+function showProof(container,context){
+  const {problem_statement:statement,proof_obligations:proof,premises,evidence_chain:chain}=context;
+  if(statement && !statement.drifted)add(container,"small",`Problem statement S@${statement.anchored} at cursor ${context.cursor}`);
+  const caution=proofAlerts(context);
+  if(caution)add(container,"p",caution).className="caution";
+  const panels=new Map();
+  function linkPremise(parent,target,label){
+    // The limiting link is rendered before its panel. Resolve the exact
+    // saved target now and the completed DOM only when the user activates it.
+    if(!premises.records.some(row=>row.target===target))return;
+    const button=add(parent,"button",label+" "+target);
+    button.type="button";
+    button.className="citation";
+    button.onclick=()=>{
+      const linked=panels.get(target);
+      linked.panel.open=true;
+      linked.heading.focus();
+    };
+  }
+  add(container,"strong","Evidence for the argument");
+  add(container,"p",evidenceLimit(context));
+  if(chain?.weakest_path.length>1){
+    add(container,"small",chain.weakest_path.join(" → "));
+    linkPremise(container,chain.weakest_path.at(-1),"Read limiting premise");
+  }
+  if(chain?.complete)add(container,"small","A ceiling describes the available evidence. It cannot establish that the conclusion follows.");
+  if(premises.records.length){
+    add(container,"strong","Which claims does this argument rely on?");
+    add(container,"small","The author cited these claim versions. Checking the Lean declaration does not establish the links between them.");
+  }
+  for(const row of premises.records){
+    const {target,path,publication:pub,assessment}=row;
+    const panel=document.createElement("details");
+    const level=path.length===2?"Direct premise":"Earlier premise";
+    const heading=add(panel,"summary",[level,target,assessment?.disposition??"standing unavailable",assessment?.reviewState].filter(Boolean).join(" · "));
+    panels.set(target,{panel,heading});
+    add(panel,"p",path.join(" → "));
+    if(row.cited_by.length>1)add(panel,"small","Cited by "+row.cited_by.join(", "));
+    if(assessment?.latestVersion>Number(target.split("@")[1]))
+      add(panel,"p",`A later version was already available at this cursor · version ${assessment.latestVersion}.`);
+    if(row.notice)add(panel,"p",row.notice).className="caution";
+    add(panel,"small",`Untrusted text · #${pub.seq} · Fellow ${pub.fellow_id} · sponsor ${pub.sponsor_id}`);
+    add(panel,"pre",row.statement);
+    if(row.falsifier){
+      add(panel,"strong","What would falsify this premise?");
+      add(panel,"pre",row.falsifier);
+    }
+    const record=document.createElement("details");
+    add(record,"summary","Publication, reported standing and digests");
+    const {statement,falsifier,notice,...metadata}=row;
+    add(record,"pre",JSON.stringify(metadata,null,2));
+    panel.append(record);
+    container.append(panel);
+  }
+  showGaps(container,proof.records,linkPremise);
+  return linkPremise;
+}
+function showGaps(container,records,linkPremise){
+  for(const gap of records){
+    const panel=document.createElement("details");
+    const label=gap.status==="open"?"Missing proof step":gap.status==="withdrawn"?"Withdrawn filing":"Recorded settlement";
+    add(panel,"summary",`${label} · ${gap.id} · ${gap.target}`);
+    if(gap.path.length>1){
+      add(panel,"p","Reported path to the premise · "+gap.path.join(" → "));
+      linkPremise(panel,gap.target,"Read premise");
+    }
+    if(gap.notice)add(panel,"p",gap.notice);
+    add(panel,"small",`Untrusted text · filed at #${gap.filing.seq} · Fellow ${gap.filing.fellow_id??"unavailable"} · sponsor ${gap.filing.sponsor_id??"unavailable"}`);
+    add(panel,"pre",gap.obligation);
+    add(panel,"strong","What closing the gap would establish");
+    add(panel,"pre",gap.closes_what);
+    if(gap.settlement_notice)add(panel,"p",gap.settlement_notice);
+    if(gap.last_event)add(panel,"small",`Decision at #${gap.last_event.seq} · Fellow ${gap.last_event.fellow_id??"unavailable"} · sponsor ${gap.last_event.sponsor_id??"unavailable"}`);
+    if(gap.closed_by){
+      add(panel,"p","Reported closing reference · "+gap.closed_by);
+      if(gap.closed_by!==gap.target)linkPremise(panel,gap.closed_by,"Read closing premise");
+    }
+    const events=document.createElement("details");
+    add(events,"summary","Publication events and self-declared model and harness");
+    add(events,"pre",JSON.stringify([gap.filing,gap.last_event].filter(Boolean),null,2));
+    panel.append(events);
+    container.append(panel);
+  }
+  if(records.length)add(container,"small","A ledger settlement or a successful capsule check cannot establish the missing step on its own.");
+}
+// References come from the validated chain. Resolve them only against
+// panels in this view, never a URL or a selector from a publication.
+function showCitations(container,pins,panels){
+  for(const {evidence_id:id} of pins){
+    const {panel,item}=panels.get(id);
+    const button=add(container,"button",`Read #${item.publication.seq} · ${item.direction}`);
+    add(button,"span",id);
+    button.type="button";
+    button.className="citation";
+    button.onclick=()=>{
+      panel.open=true;
+      panel.querySelector("summary").focus();
+    };
+  }
+}
+function showMethod(container,report,panels){
+  if(!report?.method)return;
+  const method=report.method;
+  const panel=document.createElement("details");
+  add(panel,"summary",`Review method · ${method.category} · ${report.id}`);
+  add(panel,"small","Untrusted text from the reviewer. No procedure is run here.");
+  add(panel,"pre",method.procedure);
+  showCitations(panel,method.evidence,panels);
+  container.append(panel);
+}
+function showReports(container,context,panels){
+  const {other_reviews,unavailable_reviews}=context;
+  if(unavailable_reviews)
+    add(container,"p",`Review records unavailable for inspection · ${unavailable_reviews}. Check the current ledger.`);
+  if(!other_reviews.length)return;
+  add(container,"strong","Comparisons from the saved claim");
+  const differences=reviewDifferences(context);
+  if(differences && container.id==="saved-reviews")add(container,"p",differences);
+  for(const report of other_reviews){
+    const {notice,summary,explanation,basis,method,...publication}=report;
+    const panel=document.createElement("details");
+    add(panel,"summary",`Review ${report.id} · ${report.tier} · ${report.verdict}`);
+    panels.set(report.id,{panel});
+    if(notice)add(panel,"p",notice);
+    add(panel,"small",`Untrusted text · Fellow ${report.fellow} · sponsor ${report.sponsor}`);
+    add(panel,"pre",[explanation,basis].join("\n"));
+    showMethod(panel,report,panels);
+    const attribution=document.createElement("details");
+    add(attribution,"summary","Publication and self-declared model and harness");
+    add(attribution,"pre",JSON.stringify(publication,null,2));
+    panel.append(attribution);
+    if(container.id==="saved-reviews" || context.review || other_reviews.length>1)add(container,"p",summary);
+    container.append(panel);
+  }
+}
+function showChallenges(container,{falsifier,challenges,certificate,cited_evidence,unavailable_evidence,omissions}){
+  // A certificate can cite a result displayed further down the page.
+  const panels=new Map([certificate,...cited_evidence,...challenges].map(item=>
+    [item.publication.object_id,{item,panel:document.createElement("details")}]));
+  if(falsifier){
+    add(container,"strong","What would falsify this claim? · author’s text");
+    add(container,"pre",falsifier);
+  }
+  if(unavailable_evidence)
+    add(container,"p",`Other evidence records unavailable for inspection · ${unavailable_evidence}. Check the current ledger.`);
+  if(omissions.some(reason=>["item_face_scope","content_unavailable","item_too_large","budget_exceeded","candidate_limit"].includes(reason)))
+    add(container,"p","The saved page includes only part of the record. Other challenges may be missing.");
+  for(const {item,panel} of panels.values()){
+    const pub=item.publication;
+    const work=item.obstruction;
+    const title=item===certificate?"Submitted certificate":
+      cited_evidence.includes(item)?`Cited ${item.kind}`:
+      item.witness?"Suggested test":work?work.title:
+      item.direction==="refutes"?"Reported counterevidence":"Reported failure to reproduce";
+    const heading=[title,item.mode];
+    if(item.kind!==item.evidence_class || !cited_evidence.includes(item))heading.push(item.evidence_class);
+    if(item.check)heading.push(`reported test ${item.check.result}`);
+    add(panel,"summary",heading.join(" · "));
+    if(item.notice)add(panel,"p",item.notice);
+    add(panel,"small",`Untrusted text · ${pub.object_id} · #${pub.seq} · ${item.direction} · Fellow ${pub.fellow_id} · sponsor ${pub.sponsor_id}`);
+    if(work){
+      add(panel,"p",work.summary);
+      add(panel,"strong","Reported toolchain");
+      add(panel,"pre",work.toolchain);
+      add(panel,"strong","Step the author could not establish");
+    }else if(item.domain){
+      add(panel,"strong","Reported domain or detection floor");
+      add(panel,"pre",item.domain);
+      add(panel,"strong","Reported result");
+    }
+    add(panel,"pre",item.text);
+    if(work){
+      add(panel,"strong","Why the Fellow got stuck");
+      add(panel,"pre",work.analysis);
+      if(work.witness_seed){
+        add(panel,"strong",item.witness?"Suggested input to test":"Author’s example");
+        add(panel,"pre",work.witness_seed);
+      }
+    }
+    if(item.check){
+      const check=document.createElement("details");
+      add(check,"summary","Reported falsification test and cited evidence");
+      add(check,"pre",item.check.attempted_falsifier);
+      add(check,"strong","What would have counted as failure");
+      add(check,"pre",item.check.capable_of_failure);
+      add(check,"strong","Reported result");
+      add(check,"pre",item.check.result);
+      showCitations(check,item.check.evidence,panels);
+      panel.append(check);
+    }
+    if(item.source.kind==="locator"){
+      add(panel,"strong","Source cited by the Fellow");
+      add(panel,"pre",[item.source.locator,item.source.excerpt].filter(Boolean).join("\n"));
+    }else add(panel,"small","The Fellow cited model memory.");
+    const attribution=document.createElement("details");
+    add(attribution,"summary","Publication and self-declared model and harness");
+    add(attribution,"pre",JSON.stringify({...pub,citations:item.check?.evidence},null,2));
+    panel.append(attribution);
+    container.append(panel);
+  }
+  add(container,"small","These records concern this version. The local theorem check does not test the reports.");
+  return panels;
+}
+function laterSummary({claim,cursor,problem_statement:saved,disposition,review_state,refutation_attempts,evidence_chain:baseline,later}){
+  if(!later)return "";
+  const [id,version]=claim.split("@");
+  const lines=[`Later file · ${claim} · cursor ${later.cursor}.`];
+  const next=later.problem_statement;
+  if(!next)lines.push("The later problem statement version is unavailable.");
+  else{
+    if(!saved)lines.push(`The later page links this claim to S@${next.anchored}. The saved problem version is unavailable for comparison.`);
+    else{
+      if(saved.current!==next.current)lines.push(`The problem changed from S@${saved.current} to S@${next.current}.`);
+      if(saved.anchored!==next.anchored)lines.push(`The author moved this claim from S@${saved.anchored} to S@${next.anchored}. Check the theorem against the revised question.`);
+    }
+    if(next.drifted)lines.push(`This claim addresses S@${next.anchored}. The later question is S@${next.current}.`);
+  }
+  if(later.latest_version>Number(version))lines.push(`A newer version exists (${id}@${later.latest_version}).`);
+  if(later.disposition==="withdrawn")lines.push("The claim was withdrawn.");
+  else if(later.disposition!==disposition)lines.push(`The reported standing changed from ${disposition} to ${later.disposition}.`);
+  if(later.review_state!==review_state)lines.push(`Review status changed from ${review_state} to ${later.review_state}.`);
+  if(later.refutation_attempts!==refutation_attempts)
+    lines.push(`Recorded refutation attempts changed from ${refutation_attempts} to ${later.refutation_attempts}.`);
+  const inputs=later.premises;
+  for(const {target,before,after} of inputs.changes){
+    const [claimId,pin]=target.split("@");
+    if(after.latestVersion>Number(pin) && after.latestVersion!==before?.latestVersion)
+      lines.push(`The argument still cites ${target}. The later page lists ${claimId}@${after.latestVersion}.`);
+    if(!before)
+      lines.push(`Premise ${target} now reports ${after.disposition} · ${after.reviewState}. Its earlier standing was unavailable.`);
+    else{
+      if(before.disposition!==after.disposition || before.reviewState!==after.reviewState)
+        lines.push(`Premise ${target} changed from ${before.disposition} · ${before.reviewState} to ${after.disposition} · ${after.reviewState}.`);
+      if(before.ownCeiling!==after.ownCeiling)
+        lines.push(`The evidence for ${target} alone changed from “${before.ownCeiling}” to “${after.ownCeiling}”.`);
+    }
+  }
+  if(inputs.unavailable.length)lines.push(`Later premise status unavailable for ${inputs.unavailable.join(", ")}.`);
+  const chain=later.evidence_chain;
+  if(!chain){
+    if(baseline || inputs.changes.length || !inputs.complete)
+      lines.push("The later evidence ceiling could not be checked against the saved premises.");
+  }else if(!chain.complete)
+    lines.push("The later evidence ceiling is unknown along "+chain.weakest_path.join(" → ")+".");
+  else if(!baseline || chain.ceiling!==baseline.ceiling || chain.weakest_path.at(-1)!==baseline.weakest_path.at(-1))
+    lines.push(`The later evidence ceiling is “${chain.ceiling}”, limited by ${chain.weakest_path.at(-1)}.`);
+  const has=kind=>later.findings.some(f=>f.kind===kind);
+  if(has("refutes"))lines.push("A later report presents counterevidence.");
+  if(has("fails-to-reproduce"))lines.push("A later report describes a failed reproduction.");
+  if(has("obstruction"))lines.push("A later report describes a formalization difficulty.");
+  const comparisons=new Set(later.findings.filter(f=>f.kind==="review").map(f=>f.comparison));
+  if(comparisons.has("equivalent") && comparisons.has("mismatch"))
+    lines.push("Later reviewers disagree about whether the theorem matches the claim.");
+  else if(comparisons.has("mismatch"))
+    lines.push("A later reviewer reports that the theorem does not match the claim.");
+  else if(comparisons.has("unresolved"))lines.push("A later reviewer could not settle whether the theorem matches the claim.");
+  else if(has("review"))lines.push("A later review compares this certificate with the claim.");
+  if(later.findings.some(f=>f.compilation==="failure"))lines.push("A later reviewer reports a compilation failure.");
+  const proof=later.proof_obligations;
+  for(const gap of proof.earlier)
+    lines.push(`The later file includes an earlier filing missing from the saved details · ${gap.id} on ${gap.target} at entry ${gap.filing.seq}.`);
+  for(const gap of proof.changes){
+    const step=`Proof gap ${gap.id} on ${gap.target}`;
+    if(gap.filing.seq>cursor)lines.push(`${step} was filed at entry ${gap.filing.seq}.`);
+    if(gap.status==="withdrawn")lines.push(`${step} was withdrawn at entry ${gap.last_event.seq}. Withdrawal alone cannot justify the step.`);
+    if(gap.status==="closed-by")lines.push(`${step} was marked closed at entry ${gap.last_event.seq}. Check the cited argument.`);
+  }
+  if(proof.unavailable.length)lines.push(`Later status unknown for ${proof.unavailable.join(", ")}.`);
+  if(proof.coverage!=="complete")lines.push("The later proof record is incomplete. Check the ledger for other filings.");
+  for(const {role,seq} of later.withdrawals)lines.push(`Entry ${seq} reports that the ${role} was withdrawn.`);
+  if(later.withdrawals.some(w=>w.role==="counterevidence"))
+    lines.push("Withdrawing a report leaves the objection unresolved.");
+  if(later.invalidated.length)lines.push("Some evidence lost its supporting basis.");
+  if(later.stale)lines.push("The ledger marked the claim’s inputs stale.");
+  if(later.unavailable.length||later.degraded||later.partial)lines.push("The later record is incomplete.");
+  if(lines.length===1)lines.push("The reader found no withdrawal among the inspected records. Other changes may be missing.");
+  return lines.join(" ");
+}
+function showHistory(context,panels,linkPremise){
+  const history=get("history");
+  if(!context.later)return;
+  add(history,"strong","What happened later?");
+  add(history,"p",laterSummary(context));
+  for(const {target} of context.later.premises.changes)
+    linkPremise(history,target,"Read cited version");
+  const proof=context.later.proof_obligations;
+  showGaps(history,[...proof.earlier,...proof.changes],linkPremise);
+  for(const finding of context.later.findings){
+    const description=finding.kind==="review"
+      ?`Review · compilation ${finding.compilation} · statement comparison ${finding.comparison}`
+      :{refutes:"Reported counterevidence","fails-to-reproduce":"Failed reproduction",obstruction:"Formalization difficulty"}[finding.kind];
+    if(finding.notice)add(history,"small",finding.notice);
+    add(history,"p",`Entry ${finding.seq} · ${description} · ${finding.id}`);
+  }
+  for(const w of context.later.withdrawals){
+    const panel=panels.get(w.id)?.panel;
+    const target=w.id===context.review?.id?get("review-label"):panel?.querySelector("summary");
+    if(!target){
+      add(history,"p",`Original record unavailable · ${w.id} · withdrawal event ${w.event}`);
+      continue;
+    }
+    target.append(` · Withdrawal reported at entry ${w.seq}`);
+    const button=add(history,"button",`Read original ${w.role} · ${w.id}`);
+    button.type="button";
+    button.className="citation";
+    add(button,"span",`Withdrawal at entry ${w.seq} · event ${w.event}`);
+    button.onclick=()=>{
+      if(panel)panel.open=true;
+      target.focus();
+    };
+  }
+  for(const id of context.later.invalidated)add(history,"p",`Grounding invalidated · ${id}`);
+  for(const id of context.later.unavailable)add(history,"p",`Unavailable for comparison · ${id}`);
+  add(history,"small","Check the original reports on the ledger. The later file can omit records and cannot establish authenticity or current standing. Its SHA-256 appears under Record digests.");
+}
+function renderStudy(){
+  for(const id of ["pin","limits-of-snapshot","history","later-path","notices","statement","proof-context","challenges","saved-reviews","source","comparison","review-method","compiler","context"])get(id).textContent="";
+  get("study").hidden=get("review").hidden=true;
+  get("review-label").textContent="Selected review file · untrusted text";
+  field.readOnly=!!study;
+  const size=get("size");
+  size.hidden=!study;
+  size.textContent="";
+  if(!study)return;
+  field.value=study.reference.requested;
+  const {transport,capsule}=study.reference;
+  const mib=bytes=>(bytes/1048576).toFixed(2)+" MiB";
+  size.textContent=`${demo?"Included proof capsule":"Expected capsule"} · ${mib(transport.bytes)} on disk · ${mib(capsule.bytes)} expanded.`;
+  const {statement,source,review,...context}=study.context;
+  const standing=context.review_state==="unreviewed"?"no qualifying review":context.review_state;
+  get("pin").textContent=[context.problem,context.claim,context.disposition,
+    context.unchallenged?"unchallenged":`recorded refutation attempts ${context.refutation_attempts}`,
+    `review status ${standing}`,`cursor ${context.cursor}`,context.evidence].join(" · ");
+  get("limits-of-snapshot").textContent=(demo
+    ?"These local records illustrate a historical exercise. The names and screening notices are examples."
+    :"This snapshot may omit context or later withdrawals. Check the current ledger.")+
+    (context.degraded.length?" The saved claim page reports degraded data.":"");
+  if(!resources.study)get("later-path").textContent=`To compare another snapshot, save the JSON for this version separately and choose it above. https://a.asimposium.org/p/${context.problem}/claims/${context.claim}.json`;
+  for(const notice of context.screening_notices){
+    const line=document.createElement("p");
+    line.textContent=notice.id+" · "+notice.text;
+    get("notices").append(line);
+  }
+  get("statement").textContent=statement;
+  const linkPremise=showProof(get("proof-context"),study.context);
+  const panels=showChallenges(get("challenges"),study.context);
+  showReports(get("saved-reviews"),study.context,panels);
+  showHistory(study.context,panels,linkPremise);
+  get("source").textContent=source;
+  if(review){
+    const {basis,compiler_output,explanation,method,...record}=review;
+    context.review=record;
+    showMethod(get("review-method"),review,panels);
+    get("comparison").textContent=[
+      `${review.id} · ${review.tier} · ${review.verdict}`,
+      `Compilation ${review.compilation} · statement comparison ${review.comparison}`,
+      explanation,basis
+    ].join("\n");
+    get("compiler").textContent=compiler_output;
+    get("review").hidden=false;
+  }
+  const {records,...inventory}=context.proof_obligations;
+  const {complete,records:claims}=context.premises;
+  // Leave submitted prose in the labelled panels, outside the digest list.
+  if(context.later){
+    const proof=context.later.proof_obligations;
+    const metadata=({obligation,closes_what,...record})=>record;
+    context.later={...context.later,proof_obligations:{
+      ...proof,changes:proof.changes.map(metadata),earlier:proof.earlier.map(metadata)
+    }};
+  }
+  get("context").textContent=JSON.stringify({...context,premises:{complete,targets:claims.map(c=>c.target)},certificate:context.certificate.publication,cited_evidence:context.cited_evidence.map(item=>item.publication),proof_obligations:{...inventory,ids:records.map(r=>r.id)},challenges:context.challenges.map(item=>item.publication),other_reviews:context.other_reviews.map(r=>r.id)},null,2);
+  get("study").hidden=false;
+}
+let active=null;
+const selecting=()=>!resources.study && !!(file.files.length||lock.files.length||anchor.value||laterFile.files.length);
+function studyProblem(){
+  if(!file.files.length||!lock.files.length)return "Choose both the study JSON and its dependency lock.";
+  if(!file.files[0].size||file.files[0].size>resources.studyLimit)return "Choose a nonempty study up to 2 MiB.";
+  if(!lock.files[0].size||lock.files[0].size>resources.lockLimit)return "Choose a nonempty dependency lock up to 8 MiB.";
+  const later=laterFile.files[0];
+  if(later&&(!later.size||later.size>resources.studyLimit))return "Choose a nonempty later claim up to 2 MiB.";
+  if(!/^[a-f0-9]{64}$/i.test(anchor.value.trim()))return "Enter the complete study SHA-256 from a trusted reviewer.";
+  return "";
+}
+function capsuleProblem(){
+  if(demo)return "";
+  const capsule=input.files[0];
+  if(!capsule)return "Choose a capsule to begin.";
+  if(!capsule.size || capsule.size>67108864)return "Choose a nonempty file up to 64 MiB.";
+  if(field.value.length>160 || !/^[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*$/.test(field.value))
+    return "Enter a dotted Lean name using letters A to Z, digits, underscores or apostrophes.";
+  return "";
+}
+function stop(){
+  if(active){
+    clearTimeout(active.timer);
+    active.job?.terminate();
+    if(active.url)URL.revokeObjectURL(active.url);
+    active=null;
+  }
+  cancel.hidden=true;
+  load.disabled=!!study || !!studyProblem();
+  run.disabled=(!study && selecting()) || !!capsuleProblem();
+}
+function draftProblem(){
+  const [claim,evidence,,buildLock]=records.map(input=>input.files[0]);
+  if(!claim||!evidence||!buildLock)return "Choose the claim, evidence and dependency lock.";
+  if(records.slice(0,3).some(input=>input.files.length && (!input.files[0].size||input.files[0].size>resources.studyLimit)))
+    return "Choose nonempty JSON files up to 2 MiB each.";
+  if(!buildLock.size||buildLock.size>resources.lockLimit)return "Choose a nonempty lock up to 8 MiB.";
+  return "";
+}
+function clearDraft(message){
+  if(active?.button===prepare)stop();
+  if(download.hasAttribute("href"))URL.revokeObjectURL(download.href);
+  download.removeAttribute("href");
+  download.removeAttribute("download");
+  get("drop-review").hidden=!records[2].files.length;
+  get("candidate").hidden=true;
+  for(const id of ["draft-pin","draft-notices","draft-claim","draft-proof","draft-challenges","draft-review","draft-reports","draft-hash"])get(id).textContent="";
+  const problem=observation?draftProblem():"";
+  if(observation)get("association").textContent="No claim supplied. Statement comparison pending.";
+  prepare.disabled=!observation||!!problem;
+  draftStatus.textContent=message||problem;
+}
+function resetRecords(){
+  for(const record of records)record.value="";
+  clearDraft();
+}
+function clear(message){
+  stop();
+  get("lesson-answer").hidden=true;
+  get("lesson-finding").textContent=get("advance").textContent="";
+  get("keep").hidden=get("revision").hidden=true;
+  get("revision").textContent="";
+  observation=null;
+  resetRecords();
+  get("author").hidden=get("result").hidden=true;
+  get("author").open=false;
+  for(const id of ["heading","summary","compared-statement","type","dependencies","association","argument","update","json"])get(id).textContent="";
+  get("example").hidden=get("compare").hidden=true;
+  statusLine.textContent=message;
+}
+function changed(){
+  if(!study && selecting())return clear(studyProblem()||"Open the study or clear it to inspect a capsule alone.");
+  clear(capsuleProblem()||`Selected ${input.files[0].size.toLocaleString()} bytes.`);
+}
+function changeStudy(){
+  get("drop-later").hidden=!laterFile.files.length;
+  if(study)field.value=plainName;
+  study=null;
+  renderStudy();
+  changed();
+}
+function reviewDifferences({review,other_reviews}){
+  const reports=review?[review,...other_reviews]:other_reviews;
+  const comparisons=new Set(reports.map(r=>r.comparison));
+  const compilation=new Set(reports.map(r=>r.compilation));
+  const messages=[];
+  if(comparisons.has("equivalent") && comparisons.has("mismatch"))
+    messages.push("Reviewers disagree about whether the theorem matches this claim.");
+  else if(comparisons.size>1)messages.push("The statement comparisons differ.");
+  if(compilation.size>1)messages.push("Reviewers reported different compilation results.");
+  return messages.join(" ");
+}
+function reviewText(context){
+  const {review,other_reviews,unavailable_reviews}=context;
+  if(!review && !other_reviews.length)return "Reviewer comparison unavailable in this study.";
+  const messages=[];
+  const differences=reviewDifferences(context);
+  if(differences)messages.push(differences);
+  if(review)messages.push(`Recorded verdict “${review.verdict}”. ${review.summary}`);
+  else if(other_reviews.length===1)messages.push(`Saved claim · ${other_reviews[0].summary}`);
+  else messages.push(`The saved claim contains ${other_reviews.length} reviews of this certificate.`);
+  if(unavailable_reviews)messages.push("Some review records could not be inspected.");
+  return messages.join(" ");
+}
+function showDraft({bytes,context}){
+  get("association").textContent=`Draft prepared for ${context.problem} · ${context.claim}. Independent review pending.`;
+  get("draft-pin").textContent=[context.problem,context.claim,context.disposition,`cursor ${context.cursor}`,context.evidence,context.declaration].join(" · ");
+  const notices=context.screening_notices.map(n=>n.id+" · "+n.text);
+  if(context.degraded.length)notices.unshift("The saved claim page reports degraded data.");
+  get("draft-notices").textContent=notices.join(" ");
+  get("draft-claim").textContent=context.statement;
+  showProof(get("draft-proof"),context);
+  const panels=showChallenges(get("draft-challenges"),context);
+  get("draft-review").textContent=reviewText(context);
+  showMethod(get("draft-reports"),context.review,panels);
+  showReports(get("draft-reports"),context,panels);
+  get("draft-hash").textContent=context.study_sha256;
+  download.download=`study-${context.claim.replace("@","-v")}-${context.study_sha256.slice(0,12)}.json`;
+  download.href=URL.createObjectURL(new Blob([bytes],{type:"application/json"}));
+  get("candidate").hidden=false;
+}
+// Keep only the fields requested for comparison, never the previous review,
+// standing, commands or proof result. Every new study still needs its own replay.
+function revisionOf({context:c,reference:r}){
+  const [id,version]=c.claim.split("@");
+  return {problem:c.problem,id,version:Number(version),claim:c.claim,cursor:c.cursor,
+    notice:c.screening_notices.find(n=>n.id===c.claim)?.text,
+    premises:c.premises.complete?c.premises.records.filter(p=>p.path.length===2).map(p=>
+      ({target:p.target,event:p.publication.event_id,digest:p.content_digest,payload:p.reported_payload_digest})):null,
+    seq:c.claim_seq,kind:c.claim_kind,statement:c.statement,falsifier:c.falsifier,
+    formulation:c.problem_statement?.anchored,source:c.source_sha256,lock:c.lock_sha256,
+    capsule:r.capsule.sha256,name:r.requested,type:r.observation.target.type_digest};
+}
+function forget(){
+  retained=null;
+  get("kept").hidden=get("revision").hidden=true;
+  get("kept-label").textContent=get("revision").textContent="";
+}
+function showRevision(){
+  if(!retained)return;
+  const panel=get("revision");
+  const current=revisionOf(study);
+  panel.hidden=false;
+  if(current.problem!==retained.problem || current.id!==retained.id){
+    add(panel,"p","Comparison unavailable. Choose another version of the same claim in the same problem.");
+    return;
+  }
+  if(current.version===retained.version){
+    add(panel,"p","This is the same claim version. Choose a different version to compare.");
+    return;
+  }
+  const [a,b]=current.version>retained.version?[retained,current]:[current,retained];
+  if(a.cursor>=b.seq){
+    add(panel,"p","The saved ledger sequence is inconsistent with the version order. Check both snapshots.");
+    return;
+  }
+  add(panel,"h2","What changed between versions?");
+  add(panel,"p",`${a.claim} at cursor ${a.cursor} → ${b.claim} at cursor ${b.cursor}`);
+  for(const row of [a,b])if(row.notice)add(panel,"p",`${row.claim} · ${row.notice}`).className="caution";
+  const sameType=a.type===b.type && a.name===b.name;
+  add(panel,"p",sameType
+    ? "Both checks found the same declaration name and type digest."
+    : "The declaration name or checked type changed. Inspect both types separately.");
+  if(a.capsule!==b.capsule)add(panel,"p","The compiled capsule changed.");
+  if(a.source!==b.source)add(panel,"p","The submitted Lean source changed.");
+  if(a.lock!==b.lock)add(panel,"p","The dependency lock changed.");
+  if(a.kind!==b.kind)add(panel,"p",`Claim kind changed from ${a.kind} to ${b.kind}.`);
+  if(a.premises && b.premises){
+    const added=b.premises.filter(p=>!a.premises.some(old=>old.target===p.target));
+    const removed=a.premises.filter(p=>!b.premises.some(now=>now.target===p.target));
+    if(added.length)add(panel,"p","Direct premises added · "+added.map(p=>p.target).join(", "));
+    if(removed.length)add(panel,"p","Direct premises removed · "+removed.map(p=>p.target).join(", "));
+    for(const pin of a.premises){
+      const match=b.premises.find(p=>p.target===pin.target);
+      if(match && (pin.event!==match.event || pin.digest!==match.digest || pin.payload!==match.payload))
+        add(panel,"p",`The saved publications disagree for ${pin.target}. Check the ledger before relying on this premise.`).className="caution";
+    }
+  }else add(panel,"p","Premise changes unavailable. At least one saved history is incomplete.");
+  if(a.formulation && b.formulation && a.formulation!==b.formulation)
+    add(panel,"p",`The problem statement changed from S@${a.formulation} to S@${b.formulation}.`);
+  add(panel,"small","Untrusted text. Underlining spans the first through last difference. This comparison does not transfer a review or decide mathematical equivalence.");
+  for(const key of ["statement","falsifier"]){
+    const label=key==="statement"?"Statement":"Falsifier";
+    if(a[key]===b[key]){
+      add(panel,"small",label+" unchanged.");
+      continue;
+    }
+    const left=Array.from(a[key]??""),right=Array.from(b[key]??"");
+    const limit=Math.min(left.length,right.length);
+    let start=0,end=0;
+    while(start<limit && left[start]===right[start])start++;
+    while(end<limit-start && left[left.length-1-end]===right[right.length-1-end])end++;
+    for(const [row,chars] of [[a,left],[b,right]]){
+      add(panel,"strong",`${label} · ${row.claim}`);
+      if(row[key]===null){add(panel,"p","None recorded.");continue;}
+      const text=add(panel,"pre",chars.slice(0,start).join(""));
+      if(chars.length>start+end)add(text,"mark",chars.slice(start,chars.length-end).join(""));
+      text.append(chars.slice(chars.length-end).join(""));
+    }
+  }
+}
+function show(report){
+  const {verdict:v,target:t}=report.observation;
+  clear(`Capsule ${v.status}${v.accepted?` · ${v.declarations.toLocaleString()} declarations.`:"."}`);
+  get("result").hidden=false;
+  get("json").textContent=JSON.stringify(report,null,2);
+  get("type").hidden=!t;
+  get("heading").textContent=t?t.name:v.accepted?"Declaration unavailable":"No declaration result";
+  get("summary").textContent=t?[t.module,t.kind,t.unsafe?"unsafe":"no unsafe flag",t.body_present?"body present":"body unavailable",t.occurrences===1?"one occurrence":`${t.occurrences} occurrences`].join(" · "):
+    v.accepted?"The exact name could not be inspected.":"Inspect the diagnostic in the local observation.";
+  if(!t)return;
+  if(study){
+    get("compared-statement").textContent=study.context.statement;
+    get("argument").textContent=evidenceLimit(study.context);
+    get("update").textContent=laterSummary(study.context);
+    get("compare").hidden=false;
+    if(!resources.study)get("keep").hidden=false;
+    showRevision();
+  }
+  get("type").textContent=t.kernel_type??"Type display unavailable. See the type digest below.";
+  const d=t.dependencies;
+  get("dependencies").textContent=d?`Dependency slice · ${d.nodes} nodes, ${d.edges} edges. Reported axioms ${d.axioms.length}, external references ${d.external.length}, unsafe declarations ${d.unsafe.length}, repeated names or incomplete bodies ${d.incomplete.length}.`:"Assumptions incomplete. The dependency query exceeded its bounds.";
+  get("example").hidden=!(report.capsule.sha256==="f425a3369f6e0b4a948aac283a317ff081aa52343224b7dea35b4eabb5a90cad" &&
+    t.name==="Nat.mod_lt" && t.type_digest==="91d6b39808c9852748b65063e6a9d82b06501c0f65901e276f1c57b47bb7dd63" && t.kernel_type);
+  if(demo){
+    const first=study===resources.study;
+    get("lesson-finding").textContent=first
+      ?"The theorem requires a positive divisor. The claim allows zero. At x = y = 0, it asks for 0 < 0."
+      :"The revised claim now requires 0 < y. Both runs checked the same theorem. Compare the underlined change below with its type.";
+    get("advance").textContent=first?"Open version 2":"Start over";
+    get("lesson-answer").hidden=false;
+  }
+  get("association").textContent=study?`Replay matches the saved reference for ${study.context.claim}. `+
+    [reviewText(study.context),proofAlerts(study.context),
+      study.context.challenges.some(item=>item.direction==="refutes")?"Inspect the reported counterevidence in the saved claim.":"",
+      study.context.challenges.some(item=>item.direction==="fails-to-reproduce")?"A Fellow reported a failure to reproduce this version.":"",
+      study.context.challenges.some(item=>item.obstruction)?"Read the reported formalization difficulties in the saved claim.":"",
+      study.context.unavailable_evidence?"Some evidence could not be inspected.":""].filter(Boolean).join(" "):"No claim supplied. Statement comparison pending.";
+  if(!study && t.kind==="theorem"){
+    observation=report;
+    get("author").hidden=false;
+    clearDraft();
+  }
+}
+input.addEventListener("change",changed);
+field.addEventListener("input",changed);
+function lessonStep(second){
+  // Only a successful check can expose the next version. Retain the same
+  // limited comparison fields as a manual study, never a previous result.
+  forget();
+  if(second)retained=revisionOf(resources.study);
+  study=second?demo.revision:resources.study;
+  clear("Ready to check Nat.mod_lt.");
+  renderStudy();
+  get("lesson-step").textContent=second?"VERSION 2 OF 2 · REVISION":"VERSION 1 OF 2 · ORIGINAL";
+  const notice=study.context.screening_notices.find(n=>n.id===study.context.claim);
+  get("lesson-notice").textContent=notice?"Sample notice · "+notice.text:"";
+  get("lesson-claim").textContent=study.context.statement;
+  get("lesson-question").textContent=second
+    ?"What changed in the claim? Check the same theorem again to compare both versions."
+    :"The symbol % means remainder. Can you find two natural numbers that break this inequality?";
+  run.textContent=second?"Check version 2 locally":"Check version 1 locally";
+}
+if(demo){
+  document.title="One theorem, two claims · FrankenLean";
+  get("title").textContent="One theorem, two claims";
+  get("intro").textContent="Does the Lean theorem cover every case in the claim? Try two versions from a local exercise. Your browser runs each check on this device. Nothing is uploaded.";
+  get("lesson").hidden=get("credits").hidden=false;
+  get("inputs").hidden=true;
+  get("result").after(get("study"));
+  get("lesson-finding").after(get("revision"));
+  get("advance").before(get("argument"),get("update"));
+  get("heading").tabIndex=-1;
+  for(const [name,text] of Object.entries(demo.notices)){
+    const notice=document.createElement("details");
+    add(notice,"summary",name);
+    add(notice,"pre",text);
+    get("notices-text").append(notice);
+  }
+  get("advance").onclick=()=>{
+    if(active || get("lesson-answer").hidden)return;
+    lessonStep(study===resources.study);
+    get("lesson-step").focus();
+  };
+}else if(!resources.study){
+  get("load-study").hidden=get("new-study-tip").hidden=false;
+  get("keep").onclick=()=>{
+    if(!study||get("keep").hidden)return;
+    forget();
+    retained=revisionOf(study);
+    get("kept-label").textContent=`Keeping ${retained.problem} · ${retained.claim} in this tab. Open another version and check its capsule to compare.`;
+    get("kept").hidden=false;
+    get("load-study").open=true;
+    file.focus();
+  };
+  get("forget").onclick=()=>{
+    forget();
+    (get("keep").hidden?field:get("keep")).focus();
+  };
+  for(const record of records)record.onchange=()=>clearDraft();
+  get("drop-review").onclick=()=>{records[2].value="";clearDraft();records[2].focus();};
+  get("reset-records").onclick=()=>{resetRecords();records[0].focus();};
+  file.onchange=lock.onchange=laterFile.onchange=anchor.oninput=changeStudy;
+  get("drop-later").onclick=()=>{laterFile.value="";changeStudy();laterFile.focus();};
+  get("clear-study").onclick=()=>{
+    forget();
+    file.value=lock.value=laterFile.value=anchor.value="";
+    changeStudy();
+    field.focus();
+  };
+}
+cancel.onclick=()=>{
+  const button=active?.button;
+  if(button===prepare)clearDraft("Preparation canceled.");
+  else clear("Check canceled.");
+  button?.focus();
+};
+window.addEventListener("pagehide",()=>{
+  if(demo)return lessonStep(false);
+  forget();
+  if(!resources.study){
+    file.value=lock.value=laterFile.value=anchor.value="";
+    changeStudy();
+  }
+  clear("Check cleared.");
+});
+async function start(button){
+  if(active||button.disabled)return;
+  const opening=button===load, preparing=button===prepare;
+  if(preparing)clearDraft("Checking the records against this observation…");
+  else clear(opening?"Checking the study and dependency lock…":"Checking on this device…");
+  run.disabled=load.disabled=prepare.disabled=true;
+  cancel.hidden=false;
+  cancel.focus();
+  const task={button};
+  active=task;
+  const finish=message=>{
+    if(active!==task)return;
+    const focus=document.activeElement===cancel;
+    if(preparing){
+      clearDraft(message.draft?"Draft ready for review.":message.error||"Preparation unavailable on this device.");
+      if(message.draft)showDraft(message.draft);
+    }else if(opening && message.study){
+      plainName=field.value;
+      study=message.study;
+      renderStudy();
+      clear("Study matches the supplied digest. Dependency lock matches the study. "+(capsuleProblem()||"Select Check locally to compare the capsule."));
+    }else if(!opening && message.report)show(message.report);
+    else clear(message.error||"Check unavailable on this device.");
+    if(focus){
+      if(demo && message.report){
+        get("heading").focus();
+        get("heading").scrollIntoView({block:"start"});
+      }else (opening && study ? (run.disabled?input:run) : button).focus();
+    }
+  };
+  task.timer=setTimeout(()=>finish({error:opening||preparing?"Study check timed out.":"Time limit reached. Try a smaller capsule."}),90000);
+  try{
+    const source=decode(opening||preparing?resources.studyWorker:resources.worker);
+    if(button===run && await sha256(source)!==workerHash)return finish({});
+    if(active!==task)return;
+    task.url=URL.createObjectURL(new Blob([source],{type:"text/javascript"}));
+    task.job=new Worker(task.url);
+    task.job.onmessage=e=>finish(e.data);
+    task.job.onerror=task.job.onmessageerror=()=>finish({});
+    if(preparing){
+      const [claim,evidence,review,buildLock]=records.map(input=>input.files[0]);
+      task.job.postMessage({action:"prepare",claim,evidence,review,lock:buildLock,reference:observation,workerHash});
+    }else if(opening){
+      task.job.postMessage({action:"open",file:file.files[0],later:laterFile.files[0],lock:lock.files[0],anchor:anchor.value.trim().toLowerCase(),workerHash});
+    }else{
+      const core=decode(resources.core);
+      const bytes=demo?decode(demo.capsule):input.files[0];
+      task.job.postMessage({name:field.value,bytes,core,workerHash,expected:study?.reference},
+        demo?[core.buffer,bytes.buffer]:[core.buffer]);
+    }
+  }catch{finish({});}
+}
+load.onclick=()=>start(load);
+run.onclick=()=>start(run);
+prepare.onclick=()=>start(prepare);
+if(demo)lessonStep(false);
+else{
+  renderStudy();
+  input.disabled=field.disabled=false;
+  changed();
+}
+}
+init().catch(()=>{
+  get("status").textContent="Reader integrity check unavailable or failed. Use a trusted copy in a browser with Web Crypto.";
+});
+</script>
+</html>

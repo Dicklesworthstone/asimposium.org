@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -7,7 +6,6 @@ import {
   containsCredentialShape,
   redactCredentials,
 } from "@asimposium/contracts/diagnostic-safety";
-import type { D1Database } from "@cloudflare/workers-types";
 import {
   mintServiceEnvelope,
   serviceEnvelopeHeaders,
@@ -32,6 +30,7 @@ import {
   parseSponsorLimit,
   promotionRateLimitedProblem,
 } from "../../apps/wire/src/sessions/quota.ts";
+import { migratedSqliteD1 } from "../../apps/wire/test/support/migrated-sqlite.ts";
 import {
   publicationContextFixture,
   PROBLEM as SEEDED_PROBLEM,
@@ -236,60 +235,12 @@ describe("W10.6 Red team 5-pass permanent regression suite (asimposiumorg-ip3)",
     expect(DEFAULT_SPONSOR_PROMOTION_RATE_LIMIT_PER_HOUR).toBe(60);
     expect(parseSponsorLimit(undefined)).toBe(60);
 
-    // Real SQLite database carrying exact migrations 0044 & 0108 schemas so
-    // the real production `checkAndReserveQuota` SQL executes end-to-end.
-    const sqlite = new Database(":memory:");
+    // The sponsor window also counts commentary. Use every migration and
+    // trigger in this SQLite unit check so the two budgets cannot drift apart.
+    const { db, sqlite } = migratedSqliteD1();
     try {
-      sqlite.exec(`
-        CREATE TABLE problems (id TEXT PRIMARY KEY);
-        INSERT INTO problems (id) VALUES ('P-4DSP');
-        CREATE TABLE public_write_attempt_reservations (
-          reservation_id TEXT PRIMARY KEY NOT NULL,
-          fellow_id TEXT NOT NULL,
-          problem_id TEXT NOT NULL,
-          sponsor_id TEXT NOT NULL,
-          session_id TEXT NOT NULL,
-          route TEXT NOT NULL,
-          idempotency_key TEXT NOT NULL,
-          request_digest TEXT NOT NULL,
-          reserved_at INTEGER NOT NULL,
-          expires_at INTEGER NOT NULL,
-          settled_at INTEGER,
-          sponsor_limit INTEGER,
-          status TEXT NOT NULL
-        );
-        CREATE TABLE problem_slow_mode_current (
-          problem_id TEXT PRIMARY KEY,
-          event_id TEXT NOT NULL,
-          revision INTEGER NOT NULL,
-          action TEXT NOT NULL,
-          limit_per_hour INTEGER,
-          expires_at INTEGER,
-          reason TEXT NOT NULL,
-          created_at INTEGER NOT NULL
-        );
-      `);
-      const makeStmt = (sql: string, bound: unknown[] = []) => ({
-        bind(...values: unknown[]) {
-          return makeStmt(sql, values);
-        },
-        async first<T>(col?: string): Promise<T | null> {
-          const row =
-            (sqlite.query(sql).get(...(bound as never[])) as Record<string, unknown> | null) ??
-            null;
-          if (!row) return null;
-          return (col !== undefined ? row[col] : row) as T;
-        },
-        async all<T>() {
-          const results = sqlite.query(sql).all(...(bound as never[])) as T[];
-          return { success: true, results, meta: {} };
-        },
-        async run() {
-          const res = sqlite.query(sql).run(...(bound as never[]));
-          return { success: true, results: [], meta: { changes: res.changes } };
-        },
-      });
-      const db = { prepare: (sql: string) => makeStmt(sql) } as unknown as D1Database;
+      sqlite.exec(`INSERT INTO problems (id, public_seq, created_at, updated_at)
+        VALUES ('P-4DSP', 0, '2025-11-20T00:00:00.000Z', '2025-11-20T00:00:00.000Z')`);
 
       // 4 sibling Fellows under one sponsor each try to consume their 20/hr Fellow cap (= 80 total).
       // Production `checkAndReserveQuota` with default sponsorLimit (60/hr) MUST admit 60 and refuse 20.
@@ -341,6 +292,9 @@ describe("W10.6 Red team 5-pass permanent regression suite (asimposiumorg-ip3)",
       expect(admitted).toBe(60);
       expect(refusedBySponsorCap).toBe(20);
       expect(lastRefusalDimension).toBe("sponsor");
+      expect(
+        sqlite.query("SELECT COUNT(*) AS n FROM public_write_attempt_reservations").get(),
+      ).toEqual({ n: admitted });
     } finally {
       sqlite.close();
     }

@@ -6,8 +6,8 @@
 #
 # Local: a disposable local D1 is bootstrapped at the manifest baseline, seeded
 # with sentinel rows, checkpointed (SQLite online backup), then migrated forward
-# with infra/migrate.mjs while the whole runner process group is SIGKILLed
-# mid-run. The resumed run must finish the forward plan, a second run must apply
+# with infra/migrate.mjs. The local runner is SIGKILLed before the first write
+# and after a selected commit. The resumed run must finish the forward plan, a second run must apply
 # nothing, and the invariants must hold: the journal is the exact contiguous
 # forward suffix with the files' digests, the sentinel rows are unchanged, and
 # SQLite's integrity and foreign-key checks are clean. The runner's own lineage
@@ -23,7 +23,17 @@ set -euo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-TARGET="${1:-local}"
+if [ "$#" -gt 1 ]; then
+  printf 'usage: scripts/e2e-migrations.sh [local|staging]\n' >&2
+  exit 2
+fi
+TARGET="${1-local}"
+if ! command -v python3 >/dev/null 2>&1; then
+  printf '%s\n' '{"suite":"migration-e2e","phase":"toolchain","status":"blocked","code":"PYTHON_UNAVAILABLE"}'
+  exit 78
+fi
+RUN_ID="migration-$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
+VERSION="$(bun --version 2>/dev/null || printf unavailable)"
 BLOCKED_EXIT_CODE=78
 REVISION="$(git rev-parse HEAD)"
 DATABASE_NAME="asimposium-local"
@@ -46,12 +56,15 @@ record = {
     "environment": sys.argv[1], "revision": sys.argv[2], "phase": sys.argv[3],
     "status": sys.argv[4], "code": sys.argv[5], "detail": sys.argv[6],
     "duration_ms": int(sys.argv[7]),
+    "version": sys.argv[10], "run_id": sys.argv[9], "correlation_id": sys.argv[9] + "-" + sys.argv[3],
+    "expected": "pass", "observed": sys.argv[4], "retries": 0,
+    "first_difference": None if sys.argv[4] == "pass" else sys.argv[5],
     "reproduce": "scripts/e2e-migrations.sh " + sys.argv[1],
 }
 record.update(json.loads(sys.argv[8]))
 print(json.dumps(record, separators=(",", ":")))
 ' "$TARGET" "$REVISION" "$phase" "$status" "$code" "$detail" \
-    "$((finished - PHASE_STARTED_AT))" "$extra"
+    "$((finished - PHASE_STARTED_AT))" "$extra" "$RUN_ID" "$VERSION"
   PHASE_STARTED_AT="$finished"
 }
 
@@ -85,7 +98,7 @@ case "$TARGET" in
     ;;
 esac
 
-for tool in bun node python3 setsid; do
+for tool in bun node python3 timeout; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     emit "toolchain" "blocked" "TOOL_UNAVAILABLE" "$tool is not on PATH."
     exit "$BLOCKED_EXIT_CODE"
@@ -96,9 +109,21 @@ if [ ! -f "$WRANGLER_ENTRY" ]; then
     "The workspace Wrangler is not installed. Run bun install --frozen-lockfile."
   exit "$BLOCKED_EXIT_CODE"
 fi
-emit "toolchain" "pass" "OK" "bun, node, python3, setsid and the pinned Wrangler are present"
+emit "toolchain" "pass" "OK" "bun, node, python3, timeout and the pinned Wrangler are present"
 
-PERSIST="$(mktemp -d "${TMPDIR:-/tmp}/asimposium-e2e-migrations.XXXXXX")"
+# Reject an unknown binding or an invalid interruption before opening D1.
+if ! FORWARD_COUNT="$(bun infra/migration-rehearsal.mjs count 2>/dev/null)"; then
+  fail_phase "setup" "REHEARSAL_PLAN_REFUSED" "Could not confirm the exact local binding and forward migration range."
+fi
+KILL_AFTER="${E2E_MIGRATIONS_KILL_AFTER-$((RANDOM % (FORWARD_COUNT - 1) + 1))}"
+if ! [[ "$KILL_AFTER" =~ ^[1-9][0-9]{0,3}$ ]] || [ "$KILL_AFTER" -ge "$FORWARD_COUNT" ]; then
+  fail_phase "setup" "INVALID_KILL_TARGET" "E2E_MIGRATIONS_KILL_AFTER must be 1..$((FORWARD_COUNT - 1))."
+fi
+umask 077
+PERSIST="$REPO_ROOT/e2e/artifacts/$RUN_ID"
+if [ -L e2e ] || [ -L e2e/artifacts ] || ! mkdir -p e2e/artifacts || ! mkdir "$PERSIST"; then
+  fail_phase "setup" "REHEARSAL_ROOT_UNAVAILABLE" "A fresh repository-local rehearsal directory is required."
+fi
 ARTIFACT="$(python3 -c 'import json; print(json.load(open("db/bootstrap/manifest.json"))["default_artifact_id"])')"
 
 wrangler_local() {
@@ -132,7 +157,7 @@ if ! wrangler_local execute "$DATABASE_NAME" --command "$SEED_SQL" >/dev/null 2>
   fail_phase "seed" "SEED_FAILED" "The sentinel rows could not be written at the baseline."
 fi
 
-SENTINEL_DIGEST_SQL="SELECT 'sponsor', sponsor_id, created_at, last_seen_at FROM sponsors WHERE sponsor_id = 'usr_e2e_migrations_sentinel'
+SENTINEL_DIGEST_SQL="SELECT 'sponsor' AS kind, sponsor_id, created_at, last_seen_at FROM sponsors WHERE sponsor_id = 'usr_e2e_migrations_sentinel'
 UNION ALL SELECT 'problem', id, created_at, updated_at FROM problems WHERE id = 'P-E2EMIGRATIONSENTINEL'"
 sentinel_digest() {
   python3 -c '
@@ -164,6 +189,26 @@ fi
 emit "checkpoint" "pass" "OK" "sentinels seeded and the baseline checkpointed" \
   "{\"sentinel_digest\":\"$SENTINEL_BEFORE\",\"checkpoint_sha256\":\"$CHECKPOINT_DIGEST\"}"
 
+# Take a consistent read only after the runner exits. The full dump covers
+# catalog, application data, counters, lineage and all journal timestamps.
+state_digest() {
+  python3 -c '
+import hashlib, json, sqlite3, sys
+connection = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+connection.execute("BEGIN")
+digest = hashlib.sha256()
+if sys.argv[2] == "all":
+    for line in connection.iterdump():
+        digest.update(line.encode() + b"\n")
+else:
+    rows = connection.execute("SELECT * FROM _asimposium_migrations ORDER BY sequence LIMIT ?", (int(sys.argv[2]),)).fetchall()
+    if len(rows) != int(sys.argv[2]):
+        sys.exit(1)
+    digest.update(json.dumps(rows).encode())
+print(digest.hexdigest())
+' "$(d1_file)" "${1:-all}"
+}
+
 journal_count() {
   python3 -c '
 import sqlite3, sys
@@ -172,77 +217,77 @@ print(connection.execute("SELECT COUNT(*) FROM _asimposium_migrations").fetchone
 ' "$(d1_file)"
 }
 
-FORWARD_COUNT="$(python3 -c '
-import glob, json
-manifest = json.load(open("db/bootstrap/manifest.json"))
-head = next(a for a in manifest["artifacts"] if a["id"] == manifest["default_artifact_id"])["head_sequence"]
-print(sum(1 for path in glob.glob("db/migrations/[0-9][0-9][0-9][0-9]_*.sql") if int(path.split("/")[-1][:4]) > head))
-')"
-
-# --- 3. forward apply, killed mid-run ----------------------------------------
-# The whole runner process group (bun, Wrangler, workerd) is SIGKILLed: a
-# crash, not a polite stop. The journal is polled read-only while the runner
-# works and the kill lands once it holds KILL_AFTER records, a target that
-# varies run to run (E2E_MIGRATIONS_KILL_AFTER pins it to reproduce a failure),
-# so successive runs crash at different points of the forward plan.
-# Reaching the end without an interruption is a failure, not a pass.
-KILL_AFTER="${E2E_MIGRATIONS_KILL_AFTER:-$((RANDOM % (FORWARD_COUNT - 1) + 1))}"
-if ! [[ "$KILL_AFTER" =~ ^[0-9]+$ ]] || [ "$KILL_AFTER" -lt 1 ] || [ "$KILL_AFTER" -ge "$FORWARD_COUNT" ]; then
-  fail_phase "interrupt" "INVALID_KILL_TARGET" "E2E_MIGRATIONS_KILL_AFTER must be 1..$((FORWARD_COUNT - 1))."
-fi
-journal_count_live() {
-  # A reader may briefly see the database locked by the runner; that is not a count.
-  journal_count 2>/dev/null || printf -- '-1\n'
+# --- 3. Interrupt on both sides of a D1 commit ------------------------------
+# Polling the journal can miss the requested step. The child now stops inside
+# the actual apply loop, before it can launch the next Wrangler process.
+interrupt_at() {
+  local phase="$1" index="$2" exit_code=0 observed
+  # Collect Bash's expected signal diagnostic separately from the JSON stream.
+  { timeout 600s bun infra/migration-rehearsal.mjs interrupt "$index" "$RUN_ID" \
+    >"$PERSIST/$phase.log" 2>&1 || exit_code=$?; } 2>"$PERSIST/$phase.stderr"
+  observed="$(journal_count)" || fail_phase "$phase" "JOURNAL_UNREADABLE" "Could not read the stopped journal."
+  if [ "$exit_code" -ne 137 ] || ! grep -Fxq "interrupt $index" "$PERSIST/$phase.log" || [ "$observed" -ne "$index" ]; then
+    fail_phase "$phase" "INTERRUPTION_NOT_OBSERVED" "The runner did not stop at the selected boundary." \
+      "{\"journal_records\":$observed,\"kill_after\":$index,\"exit_code\":$exit_code}"
+  fi
+  emit "$phase" "pass" "OK" "SIGKILL and the stopped journal agree at the selected boundary" \
+    "{\"journal_records\":$observed,\"forward_migrations\":$FORWARD_COUNT,\"kill_after\":$index}"
 }
-setsid bun infra/migrate.mjs --env local --local-persist-to "$PERSIST" --apply \
-  >"$PERSIST/interrupted.log" 2>&1 &
-runner_pid=$!
-deadline=$(($(date +%s) + 600))
-while kill -0 "$runner_pid" 2>/dev/null && [ "$(date +%s)" -lt "$deadline" ]; do
-  if [ "$(journal_count_live)" -ge "$KILL_AFTER" ]; then break; fi
-  sleep 0.2
-done
-kill -KILL -- "-$runner_pid" 2>/dev/null || true
-wait "$runner_pid" 2>/dev/null || true
-# setsid must have made the runner its own group leader, or the kill above
-# missed the group and the "crash" never happened.
-if kill -0 -- "-$runner_pid" 2>/dev/null; then
-  fail_phase "interrupt" "RUNNER_GROUP_SURVIVED" "The runner's process group survived SIGKILL."
+interrupt_at "before-first-commit" 0
+if [ "$(state_digest)" != "$CHECKPOINT_DIGEST" ]; then
+  fail_phase "precommit" "BASELINE_CHANGED" "An interrupted first step changed the checkpointed database."
 fi
-# Give the killed group's sockets and file handles time to close.
-sleep 2
-interrupted_at="$(journal_count)"
-if [ "$interrupted_at" -le 0 ] || [ "$interrupted_at" -ge "$FORWARD_COUNT" ]; then
-  fail_phase "interrupt" "INTERRUPTION_NOT_OBSERVED" \
-    "The forward apply was not caught mid-run (journal held $interrupted_at of $FORWARD_COUNT)." \
-    "{\"journal_records\":$interrupted_at,\"forward_migrations\":$FORWARD_COUNT,\"kill_after\":$KILL_AFTER}"
-fi
-emit "interrupt" "pass" "OK" "forward apply SIGKILLed mid-run" \
-  "{\"journal_records\":$interrupted_at,\"forward_migrations\":$FORWARD_COUNT,\"kill_after\":$KILL_AFTER}"
+interrupt_at "interrupt" "$KILL_AFTER"
+interrupted_at="$KILL_AFTER"
+prefix="$(state_digest "$interrupted_at")" || fail_phase "interrupt" "JOURNAL_UNREADABLE" "Could not fingerprint the committed prefix."
 
 # --- 4. resume and idempotence -----------------------------------------------
 if ! resumed="$(bun infra/migrate.mjs --env local --local-persist-to "$PERSIST" --apply 2>&1)"; then
   code="$(printf '%s' "$resumed" | sed -n 's/.*"code":"\([A-Z_]*\)".*/\1/p' | head -1)"
   fail_phase "resume" "${code:-RESUME_FAILED}" \
     "The resumed apply after the crash failed; re-run infra/migrate.mjs on the retained database for the diagnostic." \
-    "{\"retained_database\":\"$PERSIST\"}"
+    "{\"retained_database\":\"e2e/artifacts/$RUN_ID\"}"
 fi
-resumed_applied="$(printf '%s' "$resumed" | tail -1 | python3 -c 'import json, sys; print(len(json.loads(sys.stdin.read())["applied"]))')"
+resumed_applied="$(printf '%s' "$resumed" | bun infra/migration-rehearsal.mjs verify "$interrupted_at" 2>/dev/null)" ||
+  fail_phase "resume" "INVALID_APPLY_RECEIPT" "The resumed steps differ from the exact pending suffix."
 if [ "$((interrupted_at + resumed_applied))" -ne "$FORWARD_COUNT" ]; then
   fail_phase "resume" "RESUME_INCOMPLETE" "The resumed apply did not finish exactly the remaining migrations." \
     "{\"journal_records_before\":$interrupted_at,\"applied\":$resumed_applied,\"forward_migrations\":$FORWARD_COUNT}"
 fi
+if [ "$(state_digest "$interrupted_at")" != "$prefix" ]; then
+  fail_phase "resume" "HISTORY_CHANGED" "A committed journal row changed during resume."
+fi
+before_repeat="$(state_digest)" || fail_phase "resume" "SNAPSHOT_UNREADABLE" "Could not fingerprint the resumed database."
 emit "resume" "pass" "OK" "the resumed apply finished exactly the remaining migrations" \
-  "{\"applied\":$resumed_applied}"
+  "{\"applied\":$resumed_applied,\"journal_prefix_sha256\":\"$prefix\",\"database_sha256\":\"$before_repeat\"}"
+
+if ! wrangler_local execute "$DATABASE_NAME" --command "$SENTINEL_DIGEST_SQL" --json 2>/dev/null |
+  python3 -c '
+import hashlib, json, sys
+result, = json.load(sys.stdin)
+rows = [[row["kind"], row["sponsor_id"], row["created_at"], row["last_seen_at"]]
+        for row in result["results"]]
+if result["success"] is not True or hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest() != sys.argv[1]:
+    sys.exit(1)
+' "$SENTINEL_BEFORE" 2>/dev/null; then
+  fail_phase "smoke" "SENTINEL_READ_FAILED" "Local D1 could not return both original sentinel rows after resume."
+fi
+emit "smoke" "pass" "OK" "Local D1 returned the original sponsor and problem" \
+  "{\"sentinel_digest\":\"$SENTINEL_BEFORE\"}"
 
 if ! again="$(bun infra/migrate.mjs --env local --local-persist-to "$PERSIST" --apply 2>&1)"; then
   fail_phase "idempotent" "SECOND_APPLY_FAILED" "The second apply after the resume failed."
 fi
-again_applied="$(printf '%s' "$again" | tail -1 | python3 -c 'import json, sys; print(len(json.loads(sys.stdin.read())["applied"]))')"
+again_applied="$(printf '%s' "$again" | bun infra/migration-rehearsal.mjs verify "$FORWARD_COUNT" 2>/dev/null)" ||
+  fail_phase "idempotent" "INVALID_APPLY_RECEIPT" "The second result did not confirm an empty plan at the expected head."
 if [ "$again_applied" -ne 0 ]; then
   fail_phase "idempotent" "NOT_IDEMPOTENT" "The second apply applied migrations again."
 fi
-emit "idempotent" "pass" "OK" "the second apply applied nothing (the runner re-verified lineage at the pinned head)"
+if [ "$(state_digest)" != "$before_repeat" ]; then
+  fail_phase "idempotent" "DATABASE_CHANGED" "Catalog, journal or data changed on the second apply."
+fi
+emit "idempotent" "pass" "OK" "the second apply preserved the catalog, journal, counters and data" \
+  "{\"applied\":0,\"database_sha256\":\"$before_repeat\"}"
 
 # --- 5. invariants -----------------------------------------------------------
 SENTINEL_AFTER="$(sentinel_digest)" || fail_phase "invariants" "SENTINEL_LOST" "A sentinel row did not survive the forward migration."
@@ -274,4 +319,4 @@ emit "invariants" "pass" "OK" "journal is the exact forward suffix; sentinels un
   "$(printf '%s' "$invariant" | python3 -c 'import json, sys; d = json.loads(sys.stdin.read()); d.pop("problems"); print(json.dumps(d))')"
 
 emit "summary" "pass" "OK" "forward migration survived a mid-run crash, resumed, and is idempotent on a real local D1" \
-  "{\"retained_database\":\"$PERSIST\"}"
+  "{\"retained_database\":\"e2e/artifacts/$RUN_ID\"}"

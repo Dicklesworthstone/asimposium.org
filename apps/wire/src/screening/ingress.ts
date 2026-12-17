@@ -21,6 +21,11 @@ import {
 
 const SCREENING_DECISION_CHANGED_MARKER = "SCREENING_DECISION_CHANGED";
 
+// A clean evaluation can race with a newly retained §9.1 human review.
+// Apply the same rule as screenPublicCandidate inside both writers' batches.
+const PENDING_BOUNDARY_REVIEW = `(c.state = 'pending' AND (c.boundary_review_json IS NOT NULL
+  OR (c.outcome = 'quarantine' AND c.coarse_category = 'dual-use-boundary')))`;
+
 export function isScreeningDecisionChangedError(error: unknown): boolean {
   return (
     error instanceof Error &&
@@ -189,7 +194,7 @@ export function screeningPublicationStatement(
  * without borrowing the subject Fellow's graduated posture.
  *
  * An operator-release receipt requires that exact released case; an ordinary
- * model pass must not overrule its rejected case. Eventless losing attempts
+ * model pass cannot overrule a rejection or pending boundary review. Eventless losing attempts
  * are no-ops, so the check never prevents replay of a committed receipt.
  */
 export function screeningDecisionGuardStatement(
@@ -211,14 +216,13 @@ export function screeningDecisionGuardStatement(
             SELECT 1 FROM sponsor_screening_cases c
             WHERE c.sponsor_id = ?2 AND c.problem_id = ?3
               AND c.input_digest = ?4 AND c.context_digest = ?5
-              AND c.state = 'rejected'
-              AND (
+              AND (${PENDING_BOUNDARY_REVIEW} OR (c.state = 'rejected' AND (
                 c.decided_by <> ?8
                 OR EXISTS (
                   SELECT 1 FROM sponsor_screening_case_appeals a
                   WHERE a.case_id = c.case_id AND a.state = 'upheld'
                 )
-              )) END)
+              )))) END)
           THEN 1 ELSE json_extract('[]', '$[${SCREENING_DECISION_CHANGED_MARKER}]') END`,
       )
       .bind(
@@ -244,14 +248,13 @@ export function screeningDecisionGuardStatement(
           SELECT 1 FROM screening_cases c
           WHERE c.fellow_id = ?2 AND c.problem_id = ?3
             AND c.input_digest = ?4 AND c.context_digest = ?5
-            AND c.state = 'rejected'
-            AND (
+            AND (${PENDING_BOUNDARY_REVIEW} OR (c.state = 'rejected' AND (
               c.decided_by <> ?8
               OR EXISTS (
                 SELECT 1 FROM screening_case_appeals a
                 WHERE a.case_id = c.case_id AND a.state = 'upheld'
               )
-            )) END)
+            )))) END)
         THEN 1 ELSE json_extract('[]', '$[${SCREENING_DECISION_CHANGED_MARKER}]') END`,
     )
     .bind(

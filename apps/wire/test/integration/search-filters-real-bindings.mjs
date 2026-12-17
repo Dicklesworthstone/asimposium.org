@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { ProblemCodeSchema, SearchResponseSchema } from "@asimposium/contracts";
+import {
+  ClaimFaceResponseSchema,
+  HypothesisEvidenceItemResponseSchema,
+  ProblemCodeSchema,
+  SearchResponseSchema,
+} from "@asimposium/contracts";
 import {
   StatementComparisonResponseSchema,
   StatementResponseSchema,
@@ -139,6 +144,35 @@ async function searchFiltersJourney({
     assert.equal(response.status, 200);
     return SearchResponseSchema.parse(await response.json());
   }
+  // Follow the recovery actions on the same Worker an agent queried. A
+  // human-only page at the same relative path on Agora cannot satisfy this.
+  const empty = { q: `absent${run}` };
+  const miss = await search(empty);
+  assert.equal(miss.total_matches, 0);
+  const negotiated = await worker.fetch(`${origin}/search?${new URLSearchParams(empty)}`, {
+    headers: { "User-Agent": userAgent, Accept: "text/markdown, application/json;q=0" },
+  });
+  assert.equal(negotiated.status, 200);
+  assert.match(negotiated.headers.get("content-type"), /^text\/markdown/);
+  const missMd = await negotiated.text();
+  for (const [label, index] of [
+    ["Explore topics", "areas"],
+    ["Browse problems", "problems"],
+  ]) {
+    const action = miss.next_actions.find((item) => item.label === label);
+    assert.ok(action);
+    const destination = await read(action.href);
+    assert.equal(destination.status, 200, action.href);
+    assert.equal(action.href, `/${index}.json`);
+    assert.match(destination.headers.get("content-type"), /^application\/json/);
+    assert.ok(Array.isArray((await destination.json())[index]));
+    const md = `/${index}.md`;
+    assert.ok(missMd.includes(`[${label}](${md})`));
+    const markdown = await read(md);
+    assert.equal(markdown.status, 200, md);
+    assert.match(markdown.headers.get("content-type"), /^text\/markdown/);
+    assert.ok((await markdown.text()).trim());
+  }
   const query = {
     q: term,
     kind: "claim",
@@ -161,23 +195,19 @@ async function searchFiltersJourney({
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   console.log(JSON.stringify({ stage: "search-fts-ready" }));
-  const second = await search({ ...query, cursor: first.cursor });
+  const nextPage = first.next_actions.find((action) => action.label === "Next page");
+  assert.ok(nextPage);
+  const secondResponse = await read(nextPage.href);
+  assert.equal(secondResponse.status, 200);
+  const second = SearchResponseSchema.parse(await secondResponse.json());
   assert.deepEqual(
     new Set([...first.items, ...second.items].map((item) => item.id)),
     new Set(claims),
   );
   assert.equal(second.cursor, undefined);
-  assert.ok(
-    first.next_actions.some((action) => {
-      const next = new URL(action.href, origin);
-      return (
-        action.label === "Next page" &&
-        next.searchParams.get("area") === query.area &&
-        next.searchParams.get("status") === query.status &&
-        next.searchParams.get("cursor") === first.cursor
-      );
-    }),
-  );
+  const next = new URL(nextPage.href, origin);
+  assert.equal(next.pathname, "/search.json");
+  assert.deepEqual(Object.fromEntries(next.searchParams), { ...query, cursor: first.cursor });
   const custom = await search({ ...query, area: "other-search-paths", limit: "20" });
   assert.equal(custom.items.length, 2);
   const titles = await search({
@@ -229,12 +259,20 @@ async function searchFiltersJourney({
   }
   const json = await read(path(query));
   assert.equal((await read(path(query), json.headers.get("etag"))).status, 304);
+  const unrelated = await read(path(query), 'W/"old,*,search"');
+  assert.equal(unrelated.status, 200);
+  assert.deepEqual(await unrelated.json(), await json.json());
   const markdown = await read(path(query, "md"));
   assert.equal(markdown.status, 200);
   const text = await markdown.text();
   assert.ok(text.includes(claims[0]) || text.includes(claims[1]));
   assert.ok(!text.includes("PRIVATE_FILTER_WORKSHOP_CANARY"));
   assert.ok(text.includes("area=combinatorics") && text.includes("status=active"));
+  const nextMd = nextPage.href.replace("/search.json?", "/search.md?");
+  assert.ok(text.includes(`[Next page](${nextMd})`));
+  const continued = await read(nextMd);
+  assert.equal(continued.status, 200);
+  assert.ok((await continued.text()).includes(second.items[0].id));
   // Keep the initial discovery link and advance the same claim through the
   // production revision route. Its new exact lookup and old citation must
   // lead to their respective statements even after the head moves.
@@ -463,19 +501,28 @@ async function searchFiltersJourney({
     201,
   );
   const synthesisRec = synthesisDraft;
+  function claimRecord(face, id, kind) {
+    const item = ClaimFaceResponseSchema.parse(face).items.find(
+      (entry) => entry.id === id && entry.kind === `claim-${kind}`,
+    );
+    assert.ok(item, `missing exact claim ${kind} record ${id}`);
+    return JSON.parse(item.body);
+  }
   const claimEvFaceRes = await read(`/p/${active}/evidence/${claimEvidence.evidence_id}.json`);
   assert.equal(claimEvFaceRes.status, 200);
-  const claimEvFace = await claimEvFaceRes.json();
-  const claimEvItem = JSON.parse(
-    claimEvFace.items.find((item) => item.id === claimEvidence.evidence_id).body,
+  const claimEvItem = claimRecord(
+    await claimEvFaceRes.json(),
+    claimEvidence.evidence_id,
+    "evidence",
   );
   const hypEvFaceRes = await read(`/p/${active}/evidence/${hypEvidence.evidence_id}.json`);
   assert.equal(hypEvFaceRes.status, 200);
-  const hypEvFace = await hypEvFaceRes.json();
+  const hypEvFace = HypothesisEvidenceItemResponseSchema.parse(await hypEvFaceRes.json());
+  assert.ok(hypEvFace.content);
+  assert.equal(hypEvFace.withdrawn, false);
   const reviewFaceRes = await read(`/p/${active}/reviews/${review.review_id}.json`);
   assert.equal(reviewFaceRes.status, 200);
-  const reviewFace = await reviewFaceRes.json();
-  const reviewItem = JSON.parse(reviewFace.items.find((item) => item.id === review.review_id).body);
+  const reviewItem = claimRecord(await reviewFaceRes.json(), review.review_id, "review");
   const scientificSnapshots = [
     {
       kind: "evidence",
@@ -521,7 +568,7 @@ async function searchFiltersJourney({
     author,
     200,
   );
-  await call(
+  const reviewRetraction = await call(
     `/v1/sessions/${reviewSession.session_id}/reviews/${review.review_id}/retract`,
     {
       source_event_id: reviewItem.event,
@@ -574,6 +621,15 @@ async function searchFiltersJourney({
   assert.equal(exactClaim?.id, claims[0]);
   const exactProblem = (await search({ q: active, kind: "problem" })).items[0];
   const fellow = (await search(fellowQuery)).items[0];
+  assert.equal(fellow.match_type, "lexical_fts");
+  const byId = { ...fellowQuery, q: fellow.id };
+  const exactFellow = (await search(byId)).items[0];
+  assert.equal(exactFellow.match_type, "exact_reference");
+  assert.equal(exactFellow.snippet, fellow.snippet);
+  for (const snippet of [fellow.snippet, await (await read(path(byId, "md"))).text()]) {
+    assert.match(snippet, /self-declared model/i);
+    assert.match(snippet, /self-declared harness/i);
+  }
 
   const follow = async (item, expected) => {
     assert.equal(item.read_url, expected, "Search JSON advertises a same-origin Stoa reader");
@@ -748,13 +804,34 @@ async function searchFiltersJourney({
     assert.equal(pinnedRes.status, 200);
     const pinnedFace = await pinnedRes.json();
     assert.equal(pinnedFace.cursor, snapshot.seq);
+    const currentRes = await read(`/p/${active}/${snapshot.segment}/${snapshot.id}.json`);
+    assert.equal(currentRes.status, 200);
+    const current = await currentRes.json();
     if (snapshot.id === hypEvidence.evidence_id) {
-      assert.equal(pinnedFace.withdrawn, false);
+      const prior = HypothesisEvidenceItemResponseSchema.parse(pinnedFace);
+      const now = HypothesisEvidenceItemResponseSchema.parse(current);
+      assert.equal(prior.withdrawn, false);
+      assert.equal(now.withdrawn, true);
+      for (const face of [prior, now]) {
+        assert.equal(face.evidence_id, snapshot.id);
+        assert.deepEqual(face.publication, hypEvFace.publication);
+        assert.deepEqual(face.content, hypEvFace.content);
+      }
     } else {
-      const pinnedItem = JSON.parse(
-        pinnedFace.items.find((entry) => entry.id === snapshot.id).body,
-      );
-      assert.equal(pinnedItem.scientific_status.withdrawal, "not-recorded");
+      // Ordinary claim inputs omit neutral status. Compare the whole record
+      // with its pre-withdrawal copy, then prove the current exception exists.
+      const original = snapshot.kind === "review" ? reviewItem : claimEvItem;
+      const correction = snapshot.kind === "review" ? reviewRetraction : retraction;
+      const prior = claimRecord(pinnedFace, snapshot.id, snapshot.kind);
+      assert.deepEqual(prior, original);
+      assert.equal(Object.hasOwn(prior, "scientific_status"), false);
+      const now = claimRecord(current, snapshot.id, snapshot.kind);
+      assert.equal(now.event, original.event);
+      assert.equal(now.content_digest, original.content_digest);
+      assert.equal(now.scientific_status.withdrawal, "withdrawn");
+      assert.equal(now.scientific_status.positive_authority, "removed");
+      assert.equal(now.scientific_status.withdrawal_event.id, correction.event_id);
+      assert.equal(now.scientific_status.withdrawal_event.seq, correction.seq);
     }
     assert.equal(
       (await search({ q: reference, status: "active" })).items.length,

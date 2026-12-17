@@ -87,25 +87,10 @@ if [[ "$TARGET" != "staging" ]]; then
 fi
 
 # Staging target: refuse production origins fail-closed with exit 78.
-if ! e2e_validate_staging_origin "ASIMPOSIUM_STAGING_AGORA_BASE_URL"; then
-  origin_rc=$?
-  if [[ "$origin_rc" -eq 2 ]]; then
-    e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_AGORA_BASE_URL_MISSING" "$REPRODUCE"
-  else
-    e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "STAGING_AGORA_BASE_URL_INVALID" "$REPRODUCE"
-  fi
-  exit 78
-fi
+REPRODUCE+=" --target staging"
+e2e_require_staging_origin AGORA 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
 
-if ! e2e_validate_staging_origin "ASIMPOSIUM_STAGING_AGENT_BASE_URL"; then
-  origin_rc=$?
-  if [[ "$origin_rc" -eq 2 ]]; then
-    e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_AGENT_BASE_URL_MISSING" "$REPRODUCE"
-  else
-    e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "STAGING_AGENT_BASE_URL_INVALID" "$REPRODUCE"
-  fi
-  exit 78
-fi
+e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
 
 if [[ -z "${ASIMPOSIUM_GALLERY_GOOGLE_USER:-}" || -z "${ASIMPOSIUM_GALLERY_SECOND_GOOGLE_USER:-}" ]]; then
   e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_GOOGLE_TEST_USERS_UNPROVISIONED" "$REPRODUCE"

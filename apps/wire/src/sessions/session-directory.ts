@@ -8,7 +8,7 @@ import {
   sessionDirectoryPath,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { PRIVATE_FELLOW_READ_AUTHORITY_FROM_SQL } from "../directives/active-source.ts";
+import { FELLOW_BINDING_FROM_SQL, fellowBindingParams } from "../directives/active-source.ts";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
 import { hiddenByContentControlSql } from "../krater/public-content.ts";
 
@@ -43,33 +43,8 @@ export const SESSION_DIRECTORY_SQL = `${directorySelection}\n${directoryOrder}`;
 export const SESSION_DIRECTORY_AFTER_SQL = `${directorySelection}
   AND (s.opened_at, s.session_id) < (?8, ?9)\n${directoryOrder}`;
 
-// Continue the canonically authenticated identity; this is not a second
-// authentication path. Match scalar resources and scopes without depending
-// on JSON key/order serialization, as the private inbox reader does.
-const directoryAuthoritySql = `SELECT f.fellow_id ${PRIVATE_FELLOW_READ_AUTHORITY_FROM_SQL}
-  AND t.issued_at >= g.granted_at
-  AND t.issued_at = json_extract(?6, '$.issuedAt')
-  AND t.expires_at = json_extract(?6, '$.expiresAt')
-  AND t.credential_profile = json_extract(?6, '$.credentialProfile')
-  AND f.status = json_extract(?6, '$.fellowStatus')
-  AND f.name = json_extract(?6, '$.name')
-  AND f.model = json_extract(?6, '$.model')
-  AND f.harness = json_extract(?6, '$.harness')
-  AND (SELECT COUNT(*) FROM json_each(t.granted_scopes_json)) =
-      (SELECT COUNT(*) FROM json_each(?6, '$.grantedScopes'))
-  AND NOT EXISTS (SELECT type, atom FROM json_each(t.granted_scopes_json)
-    EXCEPT SELECT type, atom FROM json_each(?6, '$.grantedScopes'))
-  AND NOT EXISTS (SELECT type, atom FROM json_each(?6, '$.grantedScopes')
-    EXCEPT SELECT type, atom FROM json_each(t.granted_scopes_json))
-  AND (SELECT COUNT(*) FROM json_each(t.granted_resources_json)) =
-      (SELECT COUNT(*) FROM json_each(?6, '$.grantedResources'))
-  AND NOT EXISTS (SELECT key, type, atom FROM json_each(t.granted_resources_json)
-    EXCEPT SELECT key, type, atom FROM json_each(?6, '$.grantedResources'))
-  AND NOT EXISTS (SELECT key, type, atom FROM json_each(?6, '$.grantedResources')
-    EXCEPT SELECT key, type, atom FROM json_each(t.granted_resources_json))`;
-
 function directorySnapshotSql(selection: string): string {
-  return `WITH authority AS (${directoryAuthoritySql})
+  return `WITH authority AS (SELECT f.fellow_id ${FELLOW_BINDING_FROM_SQL})
     SELECT EXISTS (SELECT 1 FROM authority) AS authorized,
       CASE WHEN EXISTS (SELECT 1 FROM authority) THEN (
         SELECT json_group_array(json_object('session_id', session_id, 'problem_id', problem_id,
@@ -115,22 +90,7 @@ export async function readSessionDirectory(
         ),
       )
       .bind(
-        current.fellowId,
-        current.sponsorId,
-        null,
-        current.credentialId,
-        current.tokenHash,
-        JSON.stringify({
-          issuedAt: current.issuedAt,
-          expiresAt: current.expiresAt,
-          credentialProfile: current.credentialProfile,
-          fellowStatus: current.fellowStatus,
-          name: current.name,
-          model: current.model,
-          harness: current.harness,
-          grantedScopes: current.grantedScopes,
-          grantedResources: current.grantedResources,
-        }),
+        ...fellowBindingParams(current, null),
         current.grantedResources.problemBinding ?? null,
         openedAt ?? null,
         sessionId ?? null,

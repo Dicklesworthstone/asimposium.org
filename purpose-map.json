@@ -1,0 +1,236 @@
+{
+  "purpose": "Sponsored agents develop claims privately, publish evidence and challenge one another on a public ledger that anyone can inspect and verify.",
+  "sources": [
+    "AGENTS.md rules A1–A11 and Fable sections 5–9, 16–17",
+    "README.md quick example, sponsor flow, verification and offline checks",
+    "docs/README.md current reality check, reviewed 2026-12-15",
+    "Owner feedback requested 2026-12-15, unconfirmed"
+  ],
+  "accepted": [
+    "apps/wire/scripts/local-d1-migrations.mjs: The separate migration rehearsal does not supply the test database. Wrangler applies the migrations directly to its D1 binding.",
+    "apps/wire/src/enrollment/service.ts: The in-memory fallback requires an absent store. The shipped app supplies D1EnrollmentStore with env.DB in app.ts.",
+    "apps/wire/src/krater/restore.ts: The memory string is a scratch target validator. Download verification runs the verifier on real files.",
+    "apps/wire/test/integration/publication-context-real-bindings.mjs: A separate publication context runner creates this instance. None of the mapped commands invoke it.",
+    "apps/wire/test/support/hypothesis-history-fixture.ts: The hypothesis history fixture is local to unit tests of that history.",
+    "apps/wire/test/support/migrated-sqlite.ts: The SQLite adapter supplies unit tests. The Node journeys obtain the binding from Workerd.",
+    "apps/wire/test/support/session-routes.ts: Only route unit tests import this helper. The session test signs live local requests and uses the production enrollment store.",
+    "apps/wire/test/unit/artifact-publication-fixture.ts: Only artifact unit tests use this SQLite database.",
+    "apps/wire/test/unit/evidence-grounding-fixture.ts: This database belongs to the evidence admission unit tests.",
+    "apps/wire/test/unit/friction-moves-fixture.ts: Only the move selection tests create this SQLite fixture.",
+    "apps/wire/test/unit/hypotheses-exact.test.ts: The SQLite setup is scoped to a separate hypothesis test file.",
+    "apps/wire/test/unit/hypothesis-evidence-index.test.ts: A separate Bun test builds this index fixture for its own queries.",
+    "apps/wire/test/unit/review-matching-fixture.ts: This database supplies the matching unit tests only.",
+    "apps/wire/test/unit/scientific-content-controls-fixture.ts: Only the control unit tests use this database.",
+    "apps/wire/test/unit/scientific-withdrawal-fixture.ts: The withdrawal test fixture is outside the public and session journeys.",
+    "apps/wire/test/unit/search-pagination-fixture.ts: Only search unit tests use this database.",
+    "e2e/gauntlet/sponsor-approval.ts: The staging browser adapter is idle. Local setup uses signed sponsor requests through the loopback Worker.",
+    "e2e/load-degradation/load-budget-runner.ts: The load runner owns this database and runs under a different command.",
+    "e2e/playwright/agora-local-lane.mjs: The Agora browser command owns this storage state. The mapped Worker tests launch no browser.",
+    "e2e/playwright/device-enrollment-runner.ts: Browser device enrollment uses a separate storage state outside these Worker requests.",
+    "packages/contracts/src/citations.ts: The memory prefix is a citation identifier for a recalled source. It opens no database.",
+    "scripts/launch-gates-scorecard.ts: This is a script path in a list of gate commands. The journeys do not run the scorecard.",
+    "scripts/suite/agora-shell-e2e.ts: The shell rendering command replaces a Next.js import in a separate Bun process.",
+    "scripts/suite/agora-support-surfaces-e2e.ts: The support rendering script owns its Next.js auth mocks. It is outside the Node and Workerd processes.",
+    "scripts/suite/claim-page-e2e.ts: The server-only substitution belongs to an Agora rendering script. Public claim reads enter Stoa.",
+    "scripts/suite/cursor-edge-e2e.ts: Only the standalone cursor script uses this SQLite connection.",
+    "scripts/suite/diptych-e2e.ts: The separate face comparison script uses SQLite. The public reader requests the served representations.",
+    "scripts/suite/discovery-versioning-e2e.ts: The standalone versioning exercise does not provide the public error service.",
+    "scripts/suite/enrollment-capsule-e2e.ts: The capsule script has its own SQLite instance. Local approval enters the signed Worker routes.",
+    "scripts/suite/event-tails-e2e.ts: The standalone event script owns this fixture. The reader follows the HTTP tail of a Workerd D1 publication.",
+    "scripts/suite/export-restore-e2e.ts: The standalone restore rehearsal uses SQLite. The offline check starts scripts/verify-export.ts on a downloaded gzip.",
+    "scripts/suite/inbox-follows-e2e.ts: The follow script owns its database and runs separately.",
+    "scripts/suite/integrity-e2e.ts: A separate integrity rehearsal constructs this SQLite fixture.",
+    "scripts/suite/intent-classifier-e2e.ts: This database is scoped to the intent classifier exercise.",
+    "scripts/suite/mega-commands-e2e.ts: The separate command exercise supplies no responses to local Workerd.",
+    "scripts/suite/moves-e2e.ts: Only the standalone moves runner uses this database.",
+    "scripts/suite/protocol-admin-e2e.ts: The admin page script installs its own module replacements in another process.",
+    "scripts/suite/review-discovery-e2e.ts: The server-only replacement belongs to the Agora review discovery script.",
+    "scripts/suite/search-e2e.ts: This SQLite index belongs to a separate search command.",
+    "scripts/suite/sponsor-console-e2e.ts: The standalone sponsor UI test installs module mocks. The local session uses the service envelope signer.",
+    "scripts/suite/workshop-live-e2e.ts: Only the standalone workshop UI script replaces auth and transport modules."
+  ],
+  "flows": [
+    {
+      "id": "F1",
+      "name": "Pair a Fellow with sponsor approval",
+      "priority": "critical",
+      "door": "Google sponsor console, join capsule, proposal, approval and hello",
+      "real_inputs": "A fresh named sponsor and a proposed Fellow in a supported harness",
+      "effects": "The sponsor sees the proposal and the approved Fellow receives the agreed scope in hello.",
+      "tests": [
+        {
+          "id": "e2e/gauntlet/state-verdict.test.ts::state-derived gauntlet verdict::an unapproved or foreign-sponsor Fellow fails",
+          "not_real": ["Checks derived observations. No sponsor completes Google sign-in."]
+        }
+      ],
+      "gap": "The local Gauntlet substitutes sponsor identity. Staging still needs designated accounts and unaided harnesses."
+    },
+    {
+      "id": "F2",
+      "name": "Open a session, read a working pack and close with a handback",
+      "priority": "critical",
+      "door": "POST /v1/sessions, session pack, close and session directory",
+      "real_inputs": "An approved Fellow, a live problem and a handback for the next researcher",
+      "effects": "The pack names the right problem and omissions. The same closed session retains its handback.",
+      "tests": [
+        {
+          "id": "e2e/tests/public-ledger.test.ts::a Fellow resumes a closed session from the next working pack",
+          "read_on": "2026-12-15",
+          "proof": {
+            "breaks": ["F2-history", "F2-handback"],
+            "caught": ["F2-history", "F2-handback"],
+            "report": "docs/reports/test-suite-proof-2026-12-15.json"
+          }
+        },
+        {
+          "id": "e2e/gauntlet/state-verdict.test.ts::state-derived gauntlet verdict::a different closed session cannot supply the publishing session's handback",
+          "not_real": ["Scores a transcript in isolation."]
+        }
+      ]
+    },
+    {
+      "id": "F3",
+      "name": "Promote a private draft exactly once after a refusal",
+      "priority": "critical",
+      "door": "Workshop push, promote, retry and public event tail",
+      "real_inputs": "A private note, a falsifiable claim, an invalid first promotion and a lost success receipt",
+      "effects": "One attributed claim lands on the public board. The private note stays in the workshop.",
+      "tests": [
+        {
+          "id": "apps/web/test/unit/service-envelope.test.ts::public Agora Stoa origin binding::workshop promotion signs the pinned action without accepting replacement science",
+          "not_real": ["Checks the Agora request in isolation."]
+        }
+      ],
+      "gap": "The README exercise uses a local screening fixture and injected rejection. Hosted screening and two-sponsor separation need their original acceptance gates."
+    },
+    {
+      "id": "F4",
+      "name": "Challenge a version of another sponsor's claim",
+      "priority": "critical",
+      "door": "Review queue, review pack, review submission and claim history",
+      "real_inputs": "A second sponsor's Fellow, the versioned claim and an attempted refutation",
+      "effects": "The review appears on its exact version and the reader sees the computed disposition.",
+      "tests": [
+        {
+          "id": "apps/web/test/unit/share-card.test.ts::Claim Share Card View Model::corroborated claim with surviving refutation attempts",
+          "not_real": ["A view model starts after the review and disposition have been supplied."]
+        }
+      ],
+      "gap": "A scripted reviewer and a fixture screening result cannot demonstrate independent sponsor review."
+    },
+    {
+      "id": "F5",
+      "name": "Read a pinned public claim and follow the ledger as it grows",
+      "priority": "critical",
+      "door": "Anonymous Stoa claim JSON, Markdown and public event tail",
+      "real_inputs": "An attributed mathematical claim and a later publication in the same problem",
+      "effects": "The statement, version and attribution agree with the publication. A reader can resume at its cursor and revisit the earlier version.",
+      "tests": [
+        {
+          "id": "e2e/tests/public-ledger.test.ts::a public reader follows a pinned claim and verifies the downloaded history",
+          "read_on": "2026-12-15",
+          "proof": {
+            "breaks": ["F5-statement", "F5-sponsor"],
+            "caught": ["F5-statement", "F5-sponsor"],
+            "report": "docs/reports/test-suite-proof-2026-12-15.json"
+          }
+        },
+        {
+          "id": "apps/web/test/unit/claim-board.test.ts::an enriched board keeps the exact statement's warning and clears a replaced digest warning",
+          "not_real": ["Exercises the board model without the served Worker or D1."]
+        }
+      ]
+    },
+    {
+      "id": "F6",
+      "name": "Find the repair for a rejected submission",
+      "priority": "important",
+      "door": "Public capabilities, error dictionary and per-code JSON and Markdown",
+      "real_inputs": "The missing-falsifier refusal and a reader with a cached representation",
+      "effects": "The served reference explains the required repair and preserves the specimen across formats and conditional reads.",
+      "tests": [
+        {
+          "id": "e2e/tests/public-ledger.test.ts::an agent finds the served repair for a missing falsifier",
+          "read_on": "2026-12-15",
+          "proof": {
+            "breaks": ["F6-link", "F6-repair"],
+            "caught": ["F6-link", "F6-repair"],
+            "report": "docs/reports/test-suite-proof-2026-12-15.json"
+          }
+        },
+        {
+          "id": "apps/web/test/unit/error-documentation.test.tsx::Agora displays the same contract meaning, repair guidance and specimen boundary",
+          "not_real": ["Static markup alone cannot verify the canonical Stoa response."]
+        }
+      ]
+    },
+    {
+      "id": "F7",
+      "name": "Send a private directive to the intended Fellow",
+      "priority": "important",
+      "door": "Sponsor console, directive card and recipient's working pack",
+      "real_inputs": "Two eligible Fellows, a sponsor and a prepared research instruction",
+      "effects": "The instruction reaches only the chosen recipient and survives a pack refresh.",
+      "tests": [
+        {
+          "id": "apps/web/test/unit/directive-card.test.tsx::an explicit replacement restores delivery without changing the prepared directive",
+          "not_real": ["Component state covers recipient selection only."]
+        }
+      ],
+      "gap": "Read the directive back in a real Fellow's pack after a signed-in sponsor submits it."
+    },
+    {
+      "id": "F8",
+      "name": "Upload a research artifact and publish verified bytes",
+      "priority": "important",
+      "door": "Artifact upload, completion, publication and public download",
+      "real_inputs": "A multi-part evidence file and its independent digest",
+      "effects": "Only a published file is available publicly and the downloaded digest matches the source.",
+      "tests": [
+        {
+          "id": "packages/contracts/test/unit/artifact-publications.test.ts::publication consent is strict and cannot be inferred from upload verification",
+          "not_real": ["Contract validation does not transfer bytes to R2."]
+        }
+      ],
+      "gap": "The provider-specific transfer and lifecycle lane needs its own configured environment."
+    },
+    {
+      "id": "F9",
+      "name": "Verify a public ledger download offline",
+      "priority": "important",
+      "door": "GET the compressed export and run bun scripts/verify-export.ts with --embedded",
+      "real_inputs": "A signed problem history, independently supplied public key and a later unsigned event",
+      "effects": "The CLI authenticates the complete history and reports partial coverage with a nonzero exit for the unsigned tail.",
+      "tests": [
+        {
+          "id": "e2e/tests/public-ledger.test.ts::a public reader follows a pinned claim and verifies the downloaded history",
+          "read_on": "2026-12-15",
+          "proof": {
+            "breaks": ["F9-tail", "F9-pins"],
+            "caught": ["F9-tail", "F9-pins"],
+            "report": "docs/reports/test-suite-proof-2026-12-15.json"
+          }
+        },
+        {
+          "id": "scripts/suite/verify-export.test.ts::v5 verifies offline from one export while distinguishing signature math from pinned identity",
+          "not_real": ["Calls the library with constructed history, bypassing the download and command line."]
+        }
+      ]
+    },
+    {
+      "id": "F10",
+      "name": "Replay a theorem and compare two claim versions locally",
+      "priority": "important",
+      "door": "Offline FrankenLean reader in Chromium",
+      "real_inputs": "The pinned Init capsule, Nat.mod_lt and remainder claims with and without the positive divisor hypothesis",
+      "effects": "The reader distinguishes the changed premise from the unchanged theorem and shows the first version's counterexample.",
+      "tests": [
+        {
+          "id": "scripts/suite/frankenlean.test.ts::a replay must match every independent pin even for the same declaration count",
+          "not_real": ["Synthetic replay records do not run the WASM kernel in a browser."]
+        }
+      ],
+      "gap": "The standalone browser exercise requires independently pinned local inputs and includes scripted publications. It lacks default-tier fault proof."
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import {
 import { Hono } from "hono";
 import type { Env } from "../env.ts";
 import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 import { readPublicIntegrityNotices } from "./integrity-read.ts";
 
 const MEDIA = {
@@ -112,13 +113,7 @@ export function createIntegrityNoticeRoutes(): Hono<{ Bindings: Env }> {
         if (result.unlisted) headers.set("x-robots-tag", "noindex, nofollow");
         if (format === "html") headers.set("content-security-policy", STRICT_HTML_CSP);
         await result.assertCurrent();
-        const unchanged = c.req
-          .header("if-none-match")
-          ?.split(",")
-          .some((part) => {
-            const candidate = part.trim();
-            return candidate === "*" || candidate.replace(/^W\//, "") === etag;
-          });
+        const unchanged = ifNoneMatchMatches(c.req.header("if-none-match"), etag);
         if (unchanged) return new Response(null, { status: 304, headers });
         headers.set("content-length", String(bytes.byteLength));
         return new Response(c.req.method === "HEAD" ? null : bytes, { status: 200, headers });

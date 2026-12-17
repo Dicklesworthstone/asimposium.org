@@ -450,16 +450,22 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
     const badDb = failedAllDb();
 
     await expect(hiddenTargets(badDb, "P-1")).rejects.toThrow("Content control read failed");
-    await expect(listOperatorAudit(badDb, 10)).rejects.toThrow("Operator audit read failed");
+    await expect(listOperatorAudit(badDb, "usr_operator", 10)).rejects.toThrow(
+      "Operator audit read failed",
+    );
     await expect(listModerationLog(badDb, 0, 10)).rejects.toThrow("Moderation log read failed");
     await expect(sponsorPostures(badDb, "SP-1")).rejects.toThrow("SCREENING_POSTURE_UNAVAILABLE");
     await expect(sponsorScreeningCases(badDb, "SP-1")).rejects.toThrow(
       "Screening case read failed",
     );
     await expect(operatorScreeningAppeals(badDb)).rejects.toThrow("Screening appeal read failed");
-    await expect(queryIntegrityCases(badDb, { limit: 10 })).rejects.toThrow(
-      "INTEGRITY_READ_FAILED",
-    );
+    await expect(
+      queryIntegrityCases(
+        badDb,
+        { limit: 10 },
+        { actorClass: "operator", actorId: "usr_operator" },
+      ),
+    ).rejects.toThrow("INTEGRITY_READ_FAILED");
     await expect(readPublicIntegrityNotices(badDb, "P-1")).rejects.toThrow("INTEGRITY_READ_FAILED");
 
     await expect(
@@ -737,7 +743,7 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
     const badBatch = failedBatchOf(0);
 
     await expect(listPendingCases(badBatch)).rejects.toThrow("D1 batch failed");
-    await expect(listPendingReports(badBatch)).rejects.toThrow("D1 batch failed");
+    await expect(listPendingReports(badBatch, "usr_operator")).rejects.toThrow("D1 batch failed");
     await expect(readProjectionSnapshot(badBatch, "P-TEST1")).rejects.toThrow(
       "PROJECTION_SNAPSHOT_UNAVAILABLE",
     );

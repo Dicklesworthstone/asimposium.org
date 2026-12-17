@@ -8,7 +8,7 @@ import {
 } from "@asimposium/contracts";
 import { redactEventContent } from "../../src/krater/krater.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
-import { addApprovedFellow, fixture } from "./session-routes.test.ts";
+import { addApprovedFellow, fixture } from "../support/session-routes.ts";
 
 // Mounted production commands over migrated SQLite with a synthetic screen.
 // These regressions do not attest to native D1 or deployed screening providers.

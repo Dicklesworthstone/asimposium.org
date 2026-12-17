@@ -2,16 +2,29 @@
 /**
  * W10.9 Ceremony Regression Metric (`asimposiumorg-m5s`, Fable R-22 / §16.1).
  *
- * Tracks `tokens_to_first_valid_post` across Cold-Agent Gauntlet summary JSON
- * files against the 25,000-token median budget and reports trend deltas cleanly
- * for CI output. Never fabricates green when no receipts exist.
+ * Compare complete staging output streams in chronological order. Keep
+ * failed costs visible without including them in the completion trend.
  *
  * Usage:
  *   bun scripts/ceremony-trend-check.ts --receipts <file1.json> [<file2.json> ...] \
  *     [--budget-tokens 25000] [--max-regression-pct 15]
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { HARNESS_ADAPTERS } from "../e2e/gauntlet/adapters.ts";
+import {
+  GAUNTLET_MAX_MEDIAN_TOKENS,
+  GAUNTLET_MIN_HARNESS_COUNT,
+  GAUNTLET_PASS_FRACTION,
+  GAUNTLET_POLICY,
+  GAUNTLET_REQUIRED_ATTEMPTS,
+  GAUNTLET_TOKEN_BOUNDARY,
+  type GauntletResult,
+  medianTokens,
+  scoreGauntlet,
+} from "../e2e/gauntlet/scorecard.ts";
+import { GAUNTLET_STAGES } from "../e2e/gauntlet/state-verdict.mjs";
 
 export interface GauntletCeremonyPoint {
   readonly run_id: string;
@@ -37,43 +50,197 @@ export interface CeremonyTrendReport {
   readonly points: readonly GauntletCeremonyPoint[];
 }
 
-function median(values: readonly number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  if (sorted.length % 2 === 1) return sorted[mid] ?? 0;
-  return Math.round(((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2);
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function extractCeremonyPoint(
-  raw: unknown,
-  fallbackId: string,
-): GauntletCeremonyPoint | null {
-  if (raw === null || typeof raw !== "object") return null;
-  const doc = raw as Record<string, unknown>;
-  const tokenVal =
-    typeof doc.median_tokens_to_first_valid_post === "number"
-      ? doc.median_tokens_to_first_valid_post
-      : typeof doc.tokens_to_first_valid_post === "number"
-        ? doc.tokens_to_first_valid_post
-        : typeof doc.median_tokens === "number"
-          ? doc.median_tokens
-          : null;
-  if (tokenVal === null || !Number.isFinite(tokenVal) || tokenVal <= 0) {
+function count(n: unknown): n is number {
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+}
+
+function wholeSessionCost(row: Record<string, unknown>) {
+  const value = row.whole_session_tokens;
+  const tokens = row.harness === "claude-code" && record(value) ? value.total : value;
+  if (!count(tokens) || tokens === 0) return null;
+  const details = row.whole_session_token_usage;
+  if (!record(details) || details.scope !== "whole_session" || details.totalTokens !== tokens)
     return null;
+  return tokens;
+}
+
+function reconciled(row: Record<string, unknown>): boolean {
+  const u = row.first_promotion_token_usage;
+  if (row.tokens_used === 0) return u === null && row.completed === false;
+  const whole = wholeSessionCost(row);
+  if (
+    !record(u) ||
+    u.scope !== GAUNTLET_TOKEN_BOUNDARY ||
+    !count(u.requests) ||
+    !u.requests ||
+    !count(u.inputTokens) ||
+    !count(u.outputTokens) ||
+    !count(u.totalTokens) ||
+    !count(u.uncachedTokens) ||
+    u.totalTokens !== row.tokens_used ||
+    whole === null ||
+    u.totalTokens > whole
+  )
+    return false;
+  if (row.harness === "claude-code" && u.source === "claude_request_spans")
+    return (
+      count(u.cacheCreationInputTokens) &&
+      count(u.cacheReadInputTokens) &&
+      u.uncachedTokens === u.inputTokens + u.outputTokens + u.cacheCreationInputTokens &&
+      u.totalTokens === u.uncachedTokens + u.cacheReadInputTokens
+    );
+  return (
+    row.harness === "codex" &&
+    u.source === "codex_websocket_intervals" &&
+    count(u.cachedInputTokens) &&
+    count(u.cacheWriteInputTokens) &&
+    count(u.reasoningOutputTokens) &&
+    u.cachedInputTokens <= u.inputTokens &&
+    u.cacheWriteInputTokens <= u.inputTokens &&
+    u.reasoningOutputTokens <= u.outputTokens &&
+    u.totalTokens === u.inputTokens + u.outputTokens &&
+    u.uncachedTokens === u.totalTokens - u.cachedInputTokens
+  );
+}
+
+// Retain only comparable costs and a safe diagnosis. Never forward input paths,
+// identities, boards, error strings or provider payloads to CI.
+export function readCeremonyStream(text: string | null) {
+  const rows: Record<string, unknown>[] = [];
+  const costs = {
+    observed_attempts: 0,
+    observed_session_tokens: 0,
+    failed_attempt_session_tokens: 0,
+    missing_session_costs: 0,
+  };
+  const reject = (status: string) => ({ status, ...costs, point: null });
+  if (text === null) return reject("missing");
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const row: unknown = JSON.parse(line);
+      if (!record(row)) return reject("malformed");
+      rows.push(row);
+      if (row.type === "attempt") {
+        costs.observed_attempts++;
+        const tokens = wholeSessionCost(row);
+        if (tokens === null) costs.missing_session_costs++;
+        else {
+          costs.observed_session_tokens += tokens;
+          if (row.completed === false) costs.failed_attempt_session_tokens += tokens;
+        }
+      }
+    } catch {
+      return reject("malformed");
+    }
   }
+  if (rows.some((row) => row.status === "blocked")) return reject("blocked");
+  const first = rows.shift();
+  if (!first) return reject("incomplete");
+  if (first.code !== "GAUNTLET_STAGING_CLAIM_OPPORTUNITIES") return reject("legacy");
+  const b = first.binding;
+  if (
+    !record(b) ||
+    b.environment !== "staging" ||
+    typeof b.run_id !== "string" ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(b.run_id) ||
+    /asimp_ag_/i.test(b.run_id) ||
+    typeof b.recorded_at !== "string" ||
+    !Number.isFinite(Date.parse(b.recorded_at)) ||
+    new Date(b.recorded_at).toISOString() !== b.recorded_at ||
+    typeof b.evaluator_revision !== "string" ||
+    !/^[a-f0-9]{40}$/.test(b.evaluator_revision) ||
+    b.policy !== GAUNTLET_POLICY ||
+    b.token_boundary !== GAUNTLET_TOKEN_BOUNDARY
+  )
+    return reject("unverified_run");
+  // The shell wrapper may append its terminal diagnostic to the CLI stream.
+  const terminal = rows.at(-1);
+  if (terminal?.suite === "cold-agent-gauntlet") {
+    rows.pop();
+    if (terminal.status !== rows.at(-1)?.status || terminal.code !== rows.at(-1)?.code)
+      return reject("wrapper_mismatch");
+  }
+  const summary = rows.pop();
+  if (
+    first.status !== "conditional" ||
+    summary?.type !== "scorecard" ||
+    rows.length !== GAUNTLET_REQUIRED_ATTEMPTS
+  )
+    return reject("incomplete");
+  const required = Math.ceil(GAUNTLET_PASS_FRACTION * GAUNTLET_REQUIRED_ATTEMPTS);
+  if (
+    first.assigned_attempts !== rows.length ||
+    first.required_completions !== required ||
+    !count(first.measurable_attempts) ||
+    first.measurable_attempts > rows.length ||
+    !count(first.potentially_scorable) ||
+    first.potentially_scorable < required ||
+    first.potentially_scorable > first.measurable_attempts ||
+    !isDeepStrictEqual(b, summary.binding)
+  )
+    return reject("mismatched_run");
+  const attempts: GauntletResult[] = [];
+  for (const [index, row] of rows.entries()) {
+    if (row.type !== "attempt" || row.attempt_index !== index || !isDeepStrictEqual(row.binding, b))
+      return reject("mismatched_attempt");
+    if (
+      typeof row.harness !== "string" ||
+      !HARNESS_ADAPTERS.some((a) => a.harness === row.harness) ||
+      typeof row.stage_reached !== "string" ||
+      typeof row.completed !== "boolean" ||
+      !count(row.tokens_used) ||
+      !reconciled(row)
+    )
+      return reject("unaccounted_usage");
+    const completed =
+      row.tokens_used > 0 &&
+      row.offered_move_followed === true &&
+      row.stage_reached === "closed" &&
+      isDeepStrictEqual(row.reached, GAUNTLET_STAGES) &&
+      isDeepStrictEqual(row.missing, []) &&
+      isDeepStrictEqual(row.failures, []);
+    if (completed !== row.completed) return reject("completion_mismatch");
+    attempts.push({
+      attemptIndex: index,
+      harness: row.harness,
+      tokensUsed: row.tokens_used,
+      completed,
+      stageReached: row.stage_reached,
+    });
+  }
+  const score = scoreGauntlet(attempts);
+  if (
+    summary.total !== score.total ||
+    summary.completed !== score.completed ||
+    summary.required_attempts !== GAUNTLET_REQUIRED_ATTEMPTS ||
+    !isDeepStrictEqual(summary.harnesses, score.harnesses) ||
+    summary.median_tokens !== score.medianTokens ||
+    summary.passed !== score.passed ||
+    summary.status !== (score.passed ? "pass" : "fail") ||
+    summary.code !== (score.passed ? "GAUNTLET_STAGING_PASS" : "GAUNTLET_STAGING_FAILED")
+  )
+    return reject("scorecard_mismatch");
+  if (
+    score.completed / score.total < GAUNTLET_PASS_FRACTION ||
+    score.harnesses.length < GAUNTLET_MIN_HARNESS_COUNT
+  )
+    return reject("insufficient_completions");
   return {
-    run_id: typeof doc.run_id === "string" ? doc.run_id : fallbackId,
-    recorded_at:
-      typeof doc.recorded_at === "string"
-        ? doc.recorded_at
-        : typeof doc.generated_at === "string"
-          ? doc.generated_at
-          : "unknown",
-    tokens_to_first_valid_post: Math.round(tokenVal),
-    ...(typeof doc.completed_sessions === "number"
-      ? { completed_sessions: doc.completed_sessions }
-      : {}),
-    ...(typeof doc.total_sessions === "number" ? { total_sessions: doc.total_sessions } : {}),
+    status: score.passed ? "comparable" : "over-budget",
+    ...costs,
+    point: {
+      run_id: b.run_id,
+      recorded_at: b.recorded_at,
+      evaluator_revision: b.evaluator_revision,
+      tokens_to_first_valid_post: score.medianTokens,
+      completed_sessions: score.completed,
+      total_sessions: score.total,
+    },
   };
 }
 
@@ -110,9 +277,7 @@ export function evaluateCeremonyTrend(
   const previous = prevPoint ? prevPoint.tokens_to_first_valid_post : null;
   const deltaTokens = previous !== null ? latest - previous : null;
   const deltaPct =
-    previous !== null && previous > 0
-      ? Number((((latest - previous) / previous) * 100).toFixed(2))
-      : null;
+    previous !== null && previous > 0 ? ((latest - previous) * 100) / previous : null;
 
   let status: CeremonyTrendReport["status"] = "within-budget";
   if (latest > budgetTokens) {
@@ -131,26 +296,43 @@ export function evaluateCeremonyTrend(
     previous_tokens: previous,
     delta_tokens: deltaTokens,
     delta_pct: deltaPct,
-    median_tokens: median(values),
+    median_tokens: medianTokens(values),
     min_tokens: Math.min(...values),
     max_tokens: Math.max(...values),
     points: ordered,
   };
 }
 
-export function loadCeremonyPointsFromFiles(paths: readonly string[]): GauntletCeremonyPoint[] {
+export function compareCeremonyStreams(
+  inputs: readonly (string | null)[],
+  options?: { budgetTokens?: number; maxRegressionPct?: number },
+) {
   const points: GauntletCeremonyPoint[] = [];
-  for (const filePath of paths) {
-    if (!existsSync(filePath)) continue;
-    try {
-      const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-      const point = extractCeremonyPoint(parsed, filePath);
-      if (point) points.push(point);
-    } catch {
-      // Skip malformed non-receipt files; caller inspects run_count honestly.
+  const seen = new Set<string>();
+  const observations = inputs.map((input) => {
+    const observation = readCeremonyStream(input);
+    const point = observation.point;
+    if (point) {
+      if (seen.has(point.run_id) || (points.at(-1)?.recorded_at ?? "") >= point.recorded_at)
+        return { ...observation, status: "duplicate_or_reordered", point: null };
+      seen.add(point.run_id);
+      points.push(point);
     }
-  }
-  return points;
+    return observation;
+  });
+  const trend = evaluateCeremonyTrend(points, options);
+  const latest = observations.at(-1);
+  if (latest && !latest.point)
+    return {
+      ...trend,
+      status: "blocked",
+      latest_tokens: null,
+      previous_tokens: trend.latest_tokens,
+      delta_tokens: null,
+      delta_pct: null,
+      observations,
+    };
+  return { ...trend, observations };
 }
 
 if (import.meta.main) {
@@ -163,8 +345,12 @@ if (import.meta.main) {
     const arg = argv[i];
     if (arg === "--budget-tokens") {
       budgetTokens = Number(argv[++i] ?? "");
-      if (!Number.isFinite(budgetTokens) || budgetTokens <= 0) {
-        console.error("ERROR: --budget-tokens must be a positive finite number.");
+      if (
+        !Number.isFinite(budgetTokens) ||
+        budgetTokens <= 0 ||
+        budgetTokens > GAUNTLET_MAX_MEDIAN_TOKENS
+      ) {
+        console.error("ERROR: --budget-tokens must be positive and at most 25000.");
         process.exit(2);
       }
     } else if (arg === "--max-regression-pct") {
@@ -190,9 +376,15 @@ if (import.meta.main) {
     }
   }
 
-  const points = loadCeremonyPointsFromFiles(files);
-  const report = evaluateCeremonyTrend(points, { budgetTokens, maxRegressionPct });
+  const inputs = files.map((path) => {
+    try {
+      return readFileSync(path === "-" ? 0 : path, "utf8");
+    } catch {
+      return null;
+    }
+  });
+  const report = compareCeremonyStreams(inputs, { budgetTokens, maxRegressionPct });
   console.log(JSON.stringify(report, null, 2));
-  if (report.status === "no-receipts") process.exit(78);
+  if (report.status === "no-receipts" || report.status === "blocked") process.exit(78);
   process.exit(report.status === "within-budget" ? 0 : 1);
 }

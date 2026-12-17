@@ -74,7 +74,17 @@ describe("citation publication authority", () => {
 });
 
 describe("exact citation mentions", () => {
-  for (const text of ["L-1@2", "[L-1@2]", "See (L-1@2).", "Use L-1@2, then test."]) {
+  for (const text of [
+    "L-1@2",
+    "[L-1@2]",
+    "See (L-1@2).",
+    "Use L-1@2, then test.",
+    "See L-1@2. This is the next sentence.",
+    "See L-1@2.\nΔ follows.",
+    "See L-1@2. 𝒙 follows.",
+    "A local [L-1@2](https://example.invalid/) label.",
+    "[Source](https://example.invalid/archive)[L-1@2]",
+  ]) {
     test(`recognizes pinned mention ${text}`, () => {
       assert.equal(mentionsCitation(text, "L-1", 2), true);
     });
@@ -94,6 +104,12 @@ describe("exact citation mentions", () => {
     "L-1@2é",
     "𝒙L-1@2",
     "https://example.invalid/L-1@2",
+    "https://example.invalid/?source=L-1@2",
+    "https://example.invalid/doc#L-1@2",
+    "[chapter](HTTPS://example.invalid/book?p=2&ref=L-1@2)",
+    "[chapter](/catalogue?source=L-1@2)",
+    "//example.invalid/catalogue#L-1@2",
+    "L-1@2.𝒙",
     "file.L-1@2",
     "L-1@2.json",
     "%L-1@2",
@@ -107,9 +123,12 @@ describe("exact citation mentions", () => {
     assert.equal(mentionsCitation("[L-1]", "L-1", 2, true), true);
     assert.equal(mentionsCitation("[L-10]", "L-1", 2, true), false);
     assert.equal(mentionsCitation("[L-1@3]", "L-1", 2, true), false);
+    assert.equal(mentionsCitation("See L-1. This is background.", "L-1", 2, true), true);
+    assert.equal(mentionsCitation("https://example.invalid/?key=L-1", "L-1", 2, true), false);
   });
   test("later matching token survives an earlier near miss", () => {
     assert.equal(mentionsCitation("[L-10@2], [L-1@3], then [L-1@2]", "L-1", 2), true);
+    assert.equal(mentionsCitation("https://example.invalid/#L-1@2 then L-1@2.", "L-1", 2), true);
   });
   test("refuses invalid target versions and does not interpret IDs as regex", () => {
     assert.equal(mentionsCitation("L-1@2", "L-.*", 2), false);

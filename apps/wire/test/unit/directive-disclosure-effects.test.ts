@@ -8,9 +8,11 @@ import {
   sha256Hex,
   writeLedgerEvent,
 } from "../../src/krater/krater.ts";
+import { RETRY_SCIENCE_MAX_EVENTS } from "../../src/ledger/dead-end-retry-science.ts";
 import { loadDeadEndRetryPage } from "../../src/ledger/dead-end-retry-service.ts";
 import { prepareDeadEndTriggers } from "../../src/ledger/dead-ends.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
+import { loadPublicRetryMove } from "../../src/mega-commands/public-retry-moves.ts";
 import {
   DISCLOSURE_PROBLEM,
   DISCLOSURE_SPONSOR,
@@ -323,12 +325,61 @@ test("accepted disclosure queues its exact claim version once and delivers the n
   const retries = await loadDeadEndRetryPage(f.db, DISCLOSURE_PROBLEM, receipt.seq);
   expect(retries.omitted).toEqual([]);
   expect(retries.items).toHaveLength(1);
-  expect(retries.items[0]).toMatchObject({
+  const [retry] = retries.items;
+  if (!retry) throw new Error("Expected a verified retry after the disclosure.");
+  expect(retry).toMatchObject({
     dead_end_id: "DE-ROUTE",
     firing: { event_id: receipt.event_id, seq: receipt.seq },
   });
+  for (const global of [false, true]) {
+    const selection = await loadPublicRetryMove(f.db, DISCLOSURE_PROBLEM, receipt.seq, global);
+    expect(selection.degraded).toBe(false);
+    expect(selection.move?.refs).toEqual([DISCLOSURE_PROBLEM, "DE-ROUTE", "C-1"]);
+    expect(selection.references).toHaveLength(3);
+    expect(selection.references.find((pin) => pin.kind === "directive-disclosure")).toEqual({
+      kind: "directive-disclosure",
+      id: receipt.event_id,
+      version: receipt.revision,
+      ...retry.firing,
+    });
+  }
   expect(await deliverDispositionChanges(f.db)).toMatchObject({ examined: 0, notices: 0 });
   expect(f.sql.query("SELECT event_id FROM dead_end_fired_triggers").all()).toHaveLength(1);
+});
+
+test("a disclosure still delivers standing when the scientific history exceeds the retry budget", async () => {
+  const f = await fixture();
+  await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+  // One claim, two pieces of evidence, two reviews. Cross the retry limit by
+  // exactly one scientific row while keeping the standing computation valid.
+  for (let count = 5; count <= RETRY_SCIENCE_MAX_EVENTS; count++) {
+    await publish(f, "evidence", `E-context-${count}`, {
+      bears_on_kind: "claim",
+      bears_on_id: "C-1",
+      bears_on_version: 1,
+      direction: "informs",
+      kind: "argument",
+      mode: "confirmatory",
+      computed_class: "citation",
+      body_md: `Additional context for the finite argument, case ${count}.`,
+    });
+  }
+  f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
+  const { receipt } = await attest(f, "unlock-long-history");
+  expect(await standing(f)).toMatchObject({ disposition: "strongly-supported" });
+  expect(await deliverDispositionChanges(f.db)).toMatchObject({
+    examined: 1,
+    changed: 1,
+    notices: 1,
+    failed: 0,
+  });
+  expect(
+    f.sql
+      .query("SELECT notice_type,target_id FROM fellow_inbox_notices WHERE caused_by_event_id = ?")
+      .all(receipt.event_id),
+  ).toEqual([{ notice_type: "disposition_change", target_id: "C-1" }]);
+  expect(f.sql.query("SELECT * FROM dead_end_fired_triggers").all()).toEqual([]);
+  expect(await deliverDispositionChanges(f.db)).toMatchObject({ examined: 0, notices: 0 });
 });
 
 test("withdrawal notifies its accepted revision without inventing a historical standing transition", async () => {
@@ -390,6 +441,9 @@ test("withdrawing the final disclosure removes the live retry without erasing it
   ]);
   for (const cursor of [accepted.receipt.seq, withdrawn.receipt.seq]) {
     expect((await loadDeadEndRetryPage(f.db, DISCLOSURE_PROBLEM, cursor)).items).toEqual([]);
+    const selection = await loadPublicRetryMove(f.db, DISCLOSURE_PROBLEM, cursor, true);
+    expect(selection.move).toBeNull();
+    expect(selection.references).toEqual([]);
   }
 });
 

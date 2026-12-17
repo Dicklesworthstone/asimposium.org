@@ -71,6 +71,7 @@ import { hiddenPublicFaceProblem, validatedProblem as problem } from "./http/env
 import { logPublicFace } from "./http/face-log";
 import { handleHealth } from "./http/health";
 import { redactPathname } from "./http/redact";
+import { ifNoneMatchMatches } from "./http/representation";
 import { varyOnAccept } from "./http/vary";
 import { createInboxRouter } from "./inbox/router";
 import { createCheckpointFaceRoutes } from "./krater/checkpoint-face.ts";
@@ -339,14 +340,6 @@ const PUBLIC_SCHEMA_ROUTES: readonly {
 
 const capabilitiesBody = (origin: string, readiness: ReadinessStatus): string =>
   `${JSON.stringify(generateCapabilitiesDocument(origin, readiness))}\n`;
-
-function ifNoneMatchMatches(value: string | null, etag: string): boolean {
-  if (value === null) return false;
-  return value.split(",").some((candidate) => {
-    const normalized = candidate.trim();
-    return normalized === "*" || normalized === etag || normalized === `W/${etag}`;
-  });
-}
 
 function responseForHead(request: Request, response: Response): Response {
   return request.method === "HEAD"
@@ -904,6 +897,7 @@ function enrollmentStack(env: Env, options: CreateAppOptions): EnrollmentStack |
   // A tuple encoding is unambiguous even when one credential contains spaces.
   const credentialKey = JSON.stringify([
     env.ENROLLMENT_REPLAY_KEY ?? "",
+    env.EMAIL_ACTION_LINK_SECRET ?? null,
     // Missing is an intentionally quiet, unavailable sponsor plane. An empty
     // present binding is malformed and must be parsed/logged as such; collapsing
     // both to "" would let a cached missing-config stack bypass that boundary.
@@ -952,7 +946,12 @@ function enrollmentStack(env: Env, options: CreateAppOptions): EnrollmentStack |
     service = new EnrollmentService({
       stoaOrigin,
       agoraOrigin,
-      store: options.createEnrollmentStore?.(env) ?? new D1EnrollmentStore(env.DB),
+      store:
+        options.createEnrollmentStore?.(env) ??
+        new D1EnrollmentStore(env.DB, {
+          AGORA_ORIGIN: agoraOrigin,
+          EMAIL_ACTION_LINK_SECRET: env.EMAIL_ACTION_LINK_SECRET,
+        }),
       clock: options.enrollmentClock,
       replayProtector,
     });

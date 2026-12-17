@@ -19,7 +19,11 @@ interface AcceptedMediaRange {
 }
 
 /** Split an HTTP list outside quoted strings, retaining escapes for later validation. */
-function splitHeaderList(header: string, delimiter: "," | ";"): string[] {
+function splitHeaderList(
+  header: string,
+  delimiter: "," | ";",
+  syntax: "quoted-string" | "entity-tag" = "quoted-string",
+): string[] {
   const values: string[] = [];
   let current = "";
   let quoted = false;
@@ -30,7 +34,7 @@ function splitHeaderList(header: string, delimiter: "," | ";"): string[] {
       escaped = false;
       continue;
     }
-    if (quoted && character === "\\") {
+    if (syntax === "quoted-string" && quoted && character === "\\") {
       current += character;
       escaped = true;
       continue;
@@ -66,7 +70,7 @@ function acceptedMediaRanges(accept: string): readonly AcceptedMediaRange[] {
 export function selectMediaFace<Face extends string>(
   accept: string,
   media: Readonly<Record<Face, string>>,
-  fallback: Face,
+  fallback: NoInfer<Face>,
 ): Face {
   const ranges = acceptedMediaRanges(accept);
   let selected = fallback;
@@ -95,11 +99,12 @@ export function selectMediaFace<Face extends string>(
   return selected;
 }
 
-/** GET uses weak comparison: W/"tag" and "tag" refer to the same face. */
+/** GET uses weak comparison. Commas and backslashes are literal inside
+ * entity tags. Only a standalone asterisk selects any representation. */
 export function ifNoneMatchMatches(header: string | null | undefined, etag: string): boolean {
   if (header == null) return false;
-  return splitHeaderList(header, ",").some((candidate) => {
-    if (candidate === "*") return true;
+  if (header.trim() === "*") return true;
+  return splitHeaderList(header, ",", "entity-tag").some((candidate) => {
     const opaque = candidate.startsWith("W/") ? candidate.slice(2) : candidate;
     return opaque === etag;
   });

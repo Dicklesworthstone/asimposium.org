@@ -64,11 +64,13 @@ function localD1(
       query,
       async run() {
         const statement = sqlite.prepare(query);
-        if (/^\s*SELECT\b/i.test(query) || /\bRETURNING\b/i.test(query)) {
+        // Batched reads can begin with WITH. Inspect SQLite's result columns
+        // and only attribute changes to a statement with a RETURNING clause.
+        if (statement.columnNames.length > 0) {
           const rows = statement.all(...(values as any[]));
-          const changes = /^\s*SELECT\b/i.test(query)
-            ? 0
-            : (sqlite.query("SELECT changes() AS n").get() as { n: number }).n;
+          const changes = /\bRETURNING\b/i.test(query)
+            ? (sqlite.query("SELECT changes() AS n").get() as { n: number }).n
+            : 0;
           return {
             success: true,
             results: rows,

@@ -5,11 +5,42 @@ import {
   generateReportsSchema,
   REPORTS_SCHEMA_ID,
   ReportRequestSchema,
+  SponsorReportReceiptSchema,
+  SponsorReportSubmissionSchema,
   SponsorReportsRequestSchema,
   SponsorReportsResponseSchema,
   sponsorReportsMatchRequest,
 } from "../../src/moderation.ts";
 import { parseModerationControlTarget } from "../../src/moderation-targets.ts";
+import invalidFeedback from "../fixtures/invalid/status-feedback-note.json";
+import feedback from "../fixtures/valid/status-feedback.json";
+
+test("the signed sponsor can report a misread status without opening a conduct case", () => {
+  const schemas = JSON.parse(generateReportsSchema()).properties;
+  const ajv = new Ajv2020({ strict: false });
+  const request = ajv.compile(schemas.status_feedback_request);
+  const receipt = ajv.compile(schemas.status_feedback_receipt);
+  expect(ReportRequestSchema.safeParse(feedback).success).toBe(false);
+  expect(SponsorReportSubmissionSchema.safeParse(feedback).success).toBe(true);
+  expect(request(feedback)).toBe(true);
+  for (const bad of [
+    invalidFeedback,
+    { ...feedback, target: "C-1@1" },
+    { ...feedback, sponsor_id: "usr_forged" },
+  ]) {
+    expect(request(bad)).toBe(false);
+    expect(SponsorReportSubmissionSchema.safeParse(bad).success).toBe(false);
+  }
+  const ordinary = { ...feedback, reason: "other", note: "This was not a false-solved report." };
+  expect(SponsorReportSubmissionSchema.safeParse(ordinary).success).toBe(true);
+  expect(request(ordinary)).toBe(false);
+  const saved = { ...feedback, status: "recorded", deduplicated: false };
+  expect(receipt(saved)).toBe(true);
+  expect(SponsorReportReceiptSchema.safeParse(saved).success).toBe(true);
+  expect(SponsorReportReceiptSchema.safeParse({ ...saved, target_hidden: true }).success).toBe(
+    false,
+  );
+});
 
 const stamp = "2026-11-22T12:00:00.000Z";
 const report = (id: number) => ({

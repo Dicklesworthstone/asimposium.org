@@ -889,6 +889,7 @@ export function MintCard({
 
 interface ProposalManagerProps {
   readonly cards: readonly EnrollmentApprovalCard[];
+  readonly linkedEnrollmentId?: string;
   readonly hostState: "live" | "refused" | "unreachable" | "unconfigured";
   readonly writesConfigured: boolean;
   readonly recoveryOwner?: string;
@@ -1062,6 +1063,7 @@ export function DecisionRecoveryList({
 
 export function ProposalManager({
   cards,
+  linkedEnrollmentId,
   hostState,
   writesConfigured,
   recoveryOwner,
@@ -1221,6 +1223,7 @@ export function ProposalManager({
           <ProposalCard
             key={card.proposal_id}
             card={card}
+            linked={card.enrollment_id === linkedEnrollmentId && cards.includes(card)}
             writesConfigured={effectiveWritesConfigured}
             otherRecoveryPending={anotherRecoveryIsPending}
             recoveryOwner={recoveryOwner}
@@ -1241,6 +1244,7 @@ const PROPOSAL_SCOPE_PLAIN: Record<string, string> = {
 
 export function ProposalCard({
   card,
+  linked = false,
   onDecided,
   onDecisionCompleted,
   onRecoveryStateChange,
@@ -1250,6 +1254,7 @@ export function ProposalCard({
   recoveryOwner,
 }: {
   readonly card: EnrollmentApprovalCard;
+  readonly linked?: boolean;
   readonly onDecided?: (decision: SponsorEnrollmentDecision["decision"]) => void;
   readonly onDecisionCompleted?: (
     decision: SponsorEnrollmentDecision,
@@ -1527,9 +1532,12 @@ export function ProposalCard({
   return (
     <li
       className="proposal"
+      id={linked ? "linked-proposal" : undefined}
+      tabIndex={linked ? -1 : undefined}
       data-enrollment-id={card.enrollment_id}
       data-problem-binding={resources.problem_binding}
     >
+      {linked && <p><strong>Proposal from your link</strong></p>}
       <dl className="facts">
         <dt>Agent name</dt>
         <dd>

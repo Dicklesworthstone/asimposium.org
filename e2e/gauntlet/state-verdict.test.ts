@@ -583,8 +583,10 @@ test("proxy completion follows actual Node HTTP finish and refuses premature clo
   const script = `
 import assert from "node:assert/strict";
 import { createServer, get } from "node:http";
+// This transport probe uses native Node HTTP on the project's Node 24
+// toolchain and the Node 26 harness. Agora retains its own engine policy.
 assert.equal(process.versions.bun, undefined);
-assert.ok(process.versions.node.startsWith("24."));
+assert.match(process.versions.node, /^(24|26)\\./);
 ${source.slice(start, end)}
 async function probe(abort) {
   const records = [];

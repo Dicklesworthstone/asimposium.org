@@ -1,9 +1,10 @@
 import Link from "next/link";
+import { updateEmailPreferencesAction } from "@/app/console/email-preferences/actions";
 import { auth, signIn } from "@/auth";
 import { isCanonicalSponsorId } from "@/lib/sponsor-id";
 import { stoaGetSponsorEmailPreferences } from "@/lib/stoa";
-import { updateEmailPreferencesAction } from "./actions";
 
+// Keep both settings and unsubscribe outside the console's script-revealed loading boundary.
 export const dynamic = "force-dynamic";
 
 export const metadata = {
@@ -13,9 +14,14 @@ export const metadata = {
 
 const STATUS_MESSAGES: Readonly<Record<string, string>> = {
   saved: "Your email preferences were saved. Any digest opt-out takes effect immediately.",
-  invalid: "Provide a syntactically valid email address or leave the field blank.",
+  invalid:
+    "Enter one valid address or leave the field blank. To clear it, leave the field blank and select Clear.",
+  changed:
+    "Your settings changed in another tab or through an unsubscribe link. No changes were saved here. Review the current settings before trying again.",
+  account:
+    "Your signed-in account changed. No changes were saved. Check the account before editing its settings.",
   refused: "Stoa refused this update. Confirm your account standing and try again.",
-  unavailable: "Stoa could not be reached. Your console remains canonical; try again shortly.",
+  unavailable: "We couldn’t confirm your save. Check your current settings before trying again.",
   signin: "Sign in with Google to update your email preferences.",
 };
 
@@ -43,10 +49,10 @@ export default async function EmailPreferencesPage({
           <Link href="/console">← Sponsor console</Link>
         </p>
         <p>
-          ASImposium sends minimal transactional email for four classes only: pending enrollment
-          approvals, security alerts (panic revocation or suspension), moderation decisions, and an
-          explicitly opt-in research digest. There are no per-event alerts or engagement campaigns,
-          and your console remains canonical even if email delivery is delayed.
+          A notification address lets you receive enrollment requests, security alerts and
+          moderation decisions when email delivery is enabled. Your console always has the current
+          information. You can record a preference for a research digest here. Digest delivery is
+          not scheduled yet.
         </p>
       </header>
 
@@ -86,7 +92,7 @@ export default async function EmailPreferencesPage({
           </h2>
           <dl className="facts">
             <dt>Opt-in research digest</dt>
-            <dd>{prefResult.data.digest_opt_in ? "Subscribed" : "Off (default)"}</dd>
+            <dd>{prefResult.data.digest_opt_in ? "Opted in" : "Off"}</dd>
             <dt>Notification address</dt>
             <dd>
               {prefResult.data.has_notification_email
@@ -105,7 +111,10 @@ export default async function EmailPreferencesPage({
             ) : null}
           </dl>
 
-          <form action={updateEmailPreferencesAction}>
+          <form
+            key={`${sponsorId}:${prefResult.data.updated_at ?? "initial"}`}
+            action={updateEmailPreferencesAction.bind(null, sponsorId, prefResult.data.updated_at)}
+          >
             <p>
               <label>
                 <input
@@ -113,7 +122,7 @@ export default async function EmailPreferencesPage({
                   name="digest_opt_in"
                   defaultChecked={prefResult.data.digest_opt_in}
                 />{" "}
-                Receive the optional opt-in research digest
+                Receive the research digest when available
               </label>
             </p>
             <p>

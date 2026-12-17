@@ -7,8 +7,10 @@
  * and scores strictly from server-derived state + anonymous public faces.
  */
 
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
 import { validateStagingOrigin } from "../playwright/target-surfaces.helpers.ts";
+import { GAUNTLET_POLICY, GAUNTLET_TOKEN_BOUNDARY } from "./scorecard.ts";
 import { parseSponsorApprovalRoster, StagingApprovalUnavailable } from "./sponsor-approval.ts";
 import {
   parseJoinUrlsFile,
@@ -76,6 +78,10 @@ async function main(): Promise<void> {
     return finish(0, "GAUNTLET_SPONSOR_ROSTER_EXPORTED");
   }
 
+  const runId = process.env.GAUNTLET_RUN_ID ?? crypto.randomUUID();
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(runId) || /asimp_ag_/i.test(runId))
+    return report(64, "GAUNTLET_RUN_ID_INVALID");
+  let binding: Record<string, string> | undefined;
   try {
     const outcome = await runStagingCohort({
       targetOrigin: originCheck.origin,
@@ -98,7 +104,25 @@ async function main(): Promise<void> {
         }
       },
       emit: (record) => {
-        process.stdout.write(`${JSON.stringify(record)}\n`);
+        // Bind only the actual evaluator stream. Scripted and loopback
+        // rehearsals cannot become comparable hosted observations.
+        if (record.code === "GAUNTLET_STAGING_CLAIM_OPPORTUNITIES") {
+          const revision = spawnSync("git", ["rev-parse", "HEAD"], {
+            cwd: import.meta.dir,
+            encoding: "utf8",
+          }).stdout?.trim();
+          if (!revision || !/^[0-9a-f]{40}$/.test(revision))
+            throw new StagingApprovalUnavailable("GAUNTLET_EVALUATOR_REVISION_UNAVAILABLE");
+          binding = {
+            run_id: runId,
+            recorded_at: new Date().toISOString(),
+            evaluator_revision: revision,
+            policy: GAUNTLET_POLICY,
+            token_boundary: GAUNTLET_TOKEN_BOUNDARY,
+            environment: allowLoopback ? "rehearsal" : "staging",
+          };
+        }
+        process.stdout.write(`${JSON.stringify(binding ? { ...record, binding } : record)}\n`);
       },
     });
     finish(outcome.exitCode, outcome.code);

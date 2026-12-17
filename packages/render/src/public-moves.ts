@@ -1,4 +1,7 @@
 import {
+  DeadEndIdSchema,
+  DeadEndRetryWhenSchema,
+  deadEndRetryPaths,
   isTrustedStoaOrigin,
   type NextMoveCandidate,
   type PublicMovesResponse,
@@ -17,12 +20,75 @@ function moves(problem: PublicProblemMoves): NextMoveCandidate[] {
   return problem.primary_move ? [problem.primary_move, ...problem.alternatives] : [];
 }
 
+/** A retry has four ordered sources. Only link the complete set when the
+ * supplied GETs agree with the original publication, firing and condition. */
+function retryReads(
+  move: NextMoveCandidate,
+  problem: PublicProblemMoves,
+  preparation: Record<string, unknown>,
+): readonly string[] {
+  const { problem_id: id, captured_cursor: cursor } = problem;
+  const source = preparation.dead_end_pin as Record<string, unknown> | undefined;
+  const firing = preparation.firing_pin as Record<string, unknown> | undefined;
+  const target = DeadEndIdSchema.safeParse(source?.dead_end_id);
+  const trigger = DeadEndRetryWhenSchema.safeParse(preparation.retry_when);
+  const published = source?.seq;
+  const fired = firing?.seq;
+  if (
+    !target.success ||
+    !trigger.success ||
+    preparation.problem_id !== id ||
+    preparation.captured_cursor !== cursor ||
+    move.refs[0] !== id ||
+    move.refs[1] !== target.data ||
+    typeof published !== "number" ||
+    typeof fired !== "number" ||
+    !Number.isSafeInteger(published) ||
+    !Number.isSafeInteger(fired) ||
+    published < 1 ||
+    published >= fired ||
+    fired > cursor ||
+    !Array.isArray(preparation.additional_reads) ||
+    preparation.additional_reads.length !== 3
+  )
+    return [];
+  const { paths, conditionRef } = deadEndRetryPaths(
+    id,
+    cursor,
+    target.data,
+    published,
+    fired,
+    trigger.data,
+  );
+  if (move.refs[2] !== conditionRef) return [];
+  const reads: unknown[] = [preparation.read_first, ...preparation.additional_reads];
+  return paths.every((path, i) => {
+    const read = reads[i] as Record<string, unknown> | undefined;
+    return read?.method === "GET" && read.path === path;
+  })
+    ? paths
+    : [];
+}
+
+const RETRY_READ_LABELS = [
+  "Read the original dead end",
+  "Check its publication event",
+  "Check the event that triggered the retry",
+  "Read the condition in context",
+];
+
+function readLabel(move: NextMoveCandidate, index: number): string {
+  if (move.move === "retry-dead-end") return RETRY_READ_LABELS[index] ?? "Read related source";
+  return index === 0 ? "Read scientific source" : "Read related source";
+}
+
 /** Only canonical public GET paths become links. Generic contract records may
  * contain arbitrary data, so HTML escaping alone is not URL validation. */
-function publicReads(move: NextMoveCandidate, problem: PublicProblemMoves): string[] {
+function publicReads(move: NextMoveCandidate, problem: PublicProblemMoves): readonly string[] {
   const { problem_id: problemId, captured_cursor: cursor } = problem;
   const preparation = move.contract.preparation as Record<string, unknown> | undefined;
   if (!preparation) return [];
+  if (move.move === "retry-dead-end") return retryReads(move, problem, preparation);
   const additional = Array.isArray(preparation.additional_reads)
     ? preparation.additional_reads
     : [];
@@ -108,10 +174,7 @@ function moveMarkdown(move: NextMoveCandidate, index: number, problem: PublicPro
     "",
     `References: ${move.refs.map(safeInlineProse).join(", ")}.`,
     "",
-    ...publicReads(move, problem).map(
-      (path, index) =>
-        `[${index === 0 ? "Read scientific source" : "Read related source"}](${path})`,
-    ),
+    ...publicReads(move, problem).map((path, index) => `[${readLabel(move, index)}](${path})`),
     "",
     `${delimiter}json`,
     body,
@@ -161,7 +224,7 @@ function moveHtml(
     publicReads(move, problem)
       .map(
         (path, readIndex) =>
-          `<p><a href="${escapeHtml(origin + path)}">${readIndex === 0 ? "Read scientific source" : "Read related source"}</a></p>`,
+          `<p><a href="${escapeHtml(origin + path)}">${readLabel(move, readIndex)}</a></p>`,
       )
       .join("") +
     (handoffHref?.startsWith("/console?")

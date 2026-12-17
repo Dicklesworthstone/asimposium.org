@@ -26,17 +26,7 @@ function PromotionReceipt({
   );
 }
 
-/** Every control waits for the Worker's receipt; draft bytes never enter a form. */
-export function WorkshopCardActions({
-  sponsorId,
-  fellowId,
-  problemId,
-  workshopId,
-  version,
-  objectState,
-  isReplacement,
-  publicationKind,
-}: {
+interface WorkshopCardProps {
   readonly sponsorId: string;
   readonly fellowId: string;
   readonly problemId: string;
@@ -45,16 +35,26 @@ export function WorkshopCardActions({
   readonly objectState: "open" | "archived" | "discarded";
   readonly isReplacement: boolean;
   readonly publicationKind: "claim" | "hypothesis" | "evidence" | "review" | "dead-end" | undefined;
+}
+
+export function WorkshopCardActions(props: WorkshopCardProps) {
+  const submitAction = applyWorkshopAction.bind(null, props.sponsorId, {
+    problem_id: props.problemId,
+    fellow_id: props.fellowId,
+    workshop_id: props.workshopId,
+    expected_workshop_version: props.version,
+  });
+  return <WorkshopForm {...props} submitAction={submitAction} />;
+}
+
+/** Every control waits for the Worker's receipt. Draft bytes never enter a form. */
+function WorkshopForm({
+  sponsorId, fellowId, problemId, workshopId, version, objectState, isReplacement,
+  publicationKind, submitAction,
+}: WorkshopCardProps & {
+  readonly submitAction: (state: WorkshopActionState, data: FormData) => Promise<WorkshopActionState>;
 }) {
-  const [state, formAction, pending] = useActionState(
-    applyWorkshopAction.bind(null, sponsorId, {
-      problem_id: problemId,
-      fellow_id: fellowId,
-      workshop_id: workshopId,
-      expected_workshop_version: version,
-    }),
-    INITIAL_STATE,
-  );
+  const [state, formAction, pending] = useActionState(submitAction, INITIAL_STATE);
   const promoted =
     state.status === "committed" &&
     state.receipt.action === "promote" &&

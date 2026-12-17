@@ -518,6 +518,13 @@ await runLocalWorkerJourney(
         assert.deepEqual(await state(), active);
       }
     }
+    async function directoryGenerations() {
+      const rows = await env.DB.prepare(
+        "SELECT problem_id, generation, published_generation FROM problem_open_needs ORDER BY problem_id",
+      ).all();
+      assert.ok(rows.success);
+      return rows.results;
+    }
     async function assertTransition(action, key, type, nextStatus) {
       const before = await state();
       const face = await worker.fetch(`${origin}/p/${id}.json`, {
@@ -569,12 +576,41 @@ await runLocalWorkerJourney(
       assert.equal(digest.problem_status, nextStatus);
       await assertDigestLifecycle(nextStatus);
       assert.equal((await call(`/v1/problems/${id}`)).problem.status, nextStatus);
+      assert.deepEqual(await state(), after);
+      // The directory repairs pending rankings. Migration 0167 advances the
+      // global cursor once per published generation, independently of replay.
+      const pending = await directoryGenerations();
+      assert.ok(
+        pending.some((row) => row.problem_id === id && row.published_generation < row.generation),
+      );
       assert.equal(
         (await call("/problems.json")).problems.find((item) => item.id === id).status,
         nextStatus,
       );
+      const published = await directoryGenerations();
+      assert.equal(published.length, pending.length);
+      // The retired problem has zero weight by definition. With the rest of
+      // this directory already current, the terminal read needs no repair.
+      if (nextStatus === "retired") assert.deepEqual(published, pending);
+      let advances = 0;
+      for (const [index, row] of published.entries()) {
+        const prior = pending[index];
+        assert.equal(row.problem_id, prior.problem_id);
+        assert.equal(row.generation, prior.generation);
+        if (row.problem_id === id && nextStatus !== "retired")
+          assert.equal(row.published_generation, row.generation);
+        if (row.published_generation !== prior.published_generation) {
+          assert.ok(row.published_generation > prior.published_generation);
+          assert.equal(row.published_generation, row.generation);
+          advances++;
+        }
+      }
+      const indexed = await state();
+      assert.deepEqual(indexed, { ...after, cursor: after.cursor + advances });
       assert.deepEqual(await govern(action, key), response);
-      assert.deepEqual(await state(), after);
+      assert.deepEqual(await state(), indexed);
+      assert.deepEqual(await directoryGenerations(), published);
+      console.log(JSON.stringify({ stage: "lifecycle-directory-replay", nextStatus, advances }));
       return response;
     }
     const beforeDisclosure = await state();

@@ -261,16 +261,26 @@ async function readSource(db: D1Database, report: ReportDetailRow): Promise<Admi
 export async function readOperatorReportDetail(
   db: D1Database,
   reportId: string,
+  operatorId: string,
 ): Promise<AdminReportDetail | undefined> {
-  if (!AdminReportIdSchema.safeParse(reportId).success) return undefined;
+  if (!operatorId?.trim() || !AdminReportIdSchema.safeParse(reportId).success) return undefined;
+  // Exclude ineligible readers before fetching the note or following a source
+  // pin. A broken source must not turn a hidden report into a distinct error.
   const report = await db
     .prepare(`SELECT report_id, problem_id, target_kind, target_ref, reason, note,
     reporter_class, status, created_at, resolved_at, resolution_reason, source_event_id, source_digest, source_ref,
     (SELECT i.case_id FROM integrity_cases i WHERE i.report_id = reports.report_id) AS integrity_case_id
-    FROM reports WHERE report_id = ?`)
-    .bind(reportId)
+    FROM reports WHERE report_id = ? AND ${INTEGRITY_REPORT_ACCESS_SQL}`)
+    .bind(reportId, operatorId)
     .first<ReportDetailRow>();
   if (report === null) return undefined;
+  const source = await readSource(db, report);
+  // A transfer or a new correction can change eligibility while fetching the pin.
+  if (
+    report.reason === "integrity" &&
+    (await operatorReportAccess(db, reportId, operatorId)) !== "allowed"
+  )
+    return undefined;
   return AdminReportDetailSchema.parse({
     report: {
       report_id: report.report_id,
@@ -284,15 +294,51 @@ export async function readOperatorReportDetail(
     problem_id: report.problem_id,
     target_ref: report.target_ref,
     note: report.note,
-    source: await readSource(db, report),
+    source,
     resolved_at: report.resolved_at,
     resolution_reason: report.resolution_reason,
     ...(report.integrity_case_id === null ? {} : { integrity_case_id: report.integrity_case_id }),
   });
 }
 
-export async function operatorReportDetail(db: D1Database, reportId: string): Promise<Response> {
-  const detail = await readOperatorReportDetail(db, reportId);
+// Reports, cases and audit rows share one eligibility check. An appeal clears
+// the current correction list, so use the immutable decisions as well. A
+// transfer or redaction does not remove the original event's attribution.
+export const INTEGRITY_REPORT_ACCESS_SQL = `(reports.reason <> 'integrity' OR NOT EXISTS (
+  SELECT 1 FROM (SELECT ? AS operator_id) reviewer
+  LEFT JOIN events source ON source.id = reports.source_event_id
+  WHERE reviewer.operator_id = reports.reporter_sponsor_id
+     OR reviewer.operator_id = source.actor_sponsor_id
+     OR EXISTS (SELECT 1 FROM enrollment_fellows f
+       WHERE f.fellow_id IN (reports.reporter_fellow_id, source.actor_fellow_id)
+         AND f.sponsor_id = reviewer.operator_id)
+     OR EXISTS (
+       SELECT 1 FROM integrity_cases ic
+       JOIN integrity_case_actions a ON a.case_id = ic.case_id AND a.kind = 'resolved'
+       JOIN json_each(a.body_json, '$.corrections') pin
+       JOIN events correction ON correction.id = json_extract(pin.value, '$.event_id')
+       LEFT JOIN enrollment_fellows author ON author.fellow_id = correction.actor_fellow_id
+       WHERE ic.report_id = reports.report_id
+         AND reviewer.operator_id IN (correction.actor_sponsor_id, author.sponsor_id)
+     )
+))`;
+
+export async function operatorReportAccess(db: D1Database, reportId: string, operatorId: string) {
+  if (!operatorId?.trim()) return "conflict";
+  const row = await db
+    .prepare(`SELECT ${INTEGRITY_REPORT_ACCESS_SQL} AS allowed FROM reports WHERE report_id = ?`)
+    .bind(operatorId, reportId)
+    .first<{ allowed: number }>();
+  if (row === null) return "missing";
+  return row.allowed === 1 ? "allowed" : "conflict";
+}
+
+export async function operatorReportDetail(
+  db: D1Database,
+  reportId: string,
+  operatorId: string,
+): Promise<Response> {
+  const detail = await readOperatorReportDetail(db, reportId, operatorId);
   const response =
     detail === undefined
       ? validatedProblem({

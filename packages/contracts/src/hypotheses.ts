@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { BatchEventCauseSchema, MAX_CAUSED_BY_PER_MEMBER } from "./batch.ts";
-import { ProblemIndexTimestampSchema, PublicLedgerProblemIdSchema } from "./ledger.ts";
+import {
+  ClaimFaceQuerySchema,
+  ProblemIndexTimestampSchema,
+  PublicLedgerProblemIdSchema,
+} from "./ledger.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import {
   EvidenceRequestSchema,
@@ -173,6 +177,25 @@ export const HypothesesResponseSchema = z
       context.addIssue({ code: "custom", message: "inconsistent hypothesis read accounting" });
   });
 export type HypothesesResponse = z.infer<typeof HypothesesResponseSchema>;
+
+const IndexedEvidenceId = z.string().regex(/^E-[0-9A-HJKMNP-TV-Z]{1,78}(?![\s\S])/);
+
+/** Evidence reads have a narrower cursor range than hypothesis history.
+ * Never substitute the latest withdrawal state for an unreachable snapshot. */
+export function hypothesisEvidenceItemPath(
+  problemId: string,
+  evidenceId: string,
+  cursor: number,
+  format: "md" | "json",
+): string | null {
+  if (
+    !IndexedEvidenceId.safeParse(evidenceId).success ||
+    !ClaimFaceQuerySchema.safeParse({ through: String(cursor) }).success
+  )
+    return null;
+  return `/p/${encodeURIComponent(problemId)}/evidence/${encodeURIComponent(evidenceId)}.${format}?through=${cursor}`;
+}
+
 /** Source-verified navigation, not a scientific standing or replication count.
  * The projection locates events; missing index rows require projection repair
  * or the separate event export, not a false promise of exhaustive discovery. */
@@ -191,13 +214,19 @@ export const HypothesisEvidenceIndexResponseSchema = z
       .array(
         z
           .object({
-            evidence_id: z.string().regex(/^E-[0-9A-HJKMNP-TV-Z]{1,78}(?![\s\S])/),
+            evidence_id: IndexedEvidenceId,
             publication: Envelope,
             direction: EvidenceVocabulary.direction,
             kind: EvidenceVocabulary.kind,
             mode: EvidenceVocabulary.mode,
             withdrawn: z.boolean(),
-            read_url: z.string().min(1).max(512),
+            read_url: z
+              .string()
+              .min(1)
+              .max(512)
+              .describe(
+                "Relative JSON link with through set to the index cursor. Current visibility rules still apply.",
+              ),
             screening_notice: ScreeningPublicationNoticeSchema.optional(),
           })
           .strict(),
@@ -215,7 +244,12 @@ export const HypothesisEvidenceIndexResponseSchema = z
     const ids = new Set<string>(),
       events = new Set<string>();
     for (const [index, item] of face.evidence.entries()) {
-      const expected = `/p/${encodeURIComponent(face.problem_id)}/evidence/${item.evidence_id}.json`;
+      const expected = hypothesisEvidenceItemPath(
+        face.problem_id,
+        item.evidence_id,
+        face.cursor,
+        "json",
+      );
       if (
         item.publication.seq <= previous ||
         item.publication.seq > face.scanned_through ||

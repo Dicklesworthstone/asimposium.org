@@ -40,7 +40,7 @@ function face() {
         kind: "argument",
         mode: "exploratory",
         withdrawn: true,
-        read_url: "/p/P-DEMO/evidence/E-2.json",
+        read_url: "/p/P-DEMO/evidence/E-2.json?through=10",
       },
     ],
     omitted: ["index_scope", "content_unavailable", "page_limit"],
@@ -88,6 +88,15 @@ test("each evidence index entry preserves its own screening notice on both readi
   assert.ok(
     renderHypothesisEvidenceIndexHtml(value).includes('data-screening-notice="screening-warning"'),
   );
+});
+test("an unsupported cut cannot produce a latest or null reading link", () => {
+  const value = { ...face(), cursor: 1_000_000_000_000_000 };
+  const md = renderHypothesisEvidenceIndexMarkdown(value);
+  const html = renderHypothesisEvidenceIndexHtml(value);
+  assert.ok(md.includes("snapshot link unavailable"));
+  assert.ok(html.includes("snapshot link unavailable"));
+  assert.doesNotMatch(md, /\]\((?:null|\/p\/P-DEMO\/evidence\/)/);
+  assert.doesNotMatch(html, /href="(?:null|\/p\/P-DEMO\/evidence\/)/);
 });
 test("a caller-supplied read_url cannot become an executable reading link", () => {
   const value = face();

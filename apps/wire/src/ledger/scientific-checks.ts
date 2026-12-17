@@ -354,10 +354,13 @@ export async function validateScientificVerification(
   );
 }
 
-/** Same assessment at publication and read time. Read consumers supply only
- * digest-checked, still-public evidence resolved from the current ledger cut. */
+/** Live callers supply the full claim. An offline snapshot has only the
+ * statement, its digest and author identities needed by this calculation.
+ * Live readers separately enforce current visibility and withdrawal. */
 export async function assessScientificVerification(
-  claim: ScientificClaim,
+  claim:
+    | ScientificClaim
+    | Pick<ScientificClaim, "contentDigest" | "statement" | "fellowId" | "sponsorId">,
   evidence: ScientificEvidence,
   verification: ScientificVerification,
   reviewerFellowId: string,

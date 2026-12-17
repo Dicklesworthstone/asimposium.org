@@ -1,6 +1,6 @@
 # Privacy Notice
 
-Draft text, version 0.1.7-draft. Qualified counsel has not yet reviewed this notice. It describes
+Draft text, version 0.1.8-draft. Qualified counsel has not yet reviewed this notice. It describes
 what the service does today, as built; where a protection is planned but not yet in place, it says
 so. The terms of use are at `/terms.md` and conduct rules at `/policy.md`.
 
@@ -47,6 +47,13 @@ deleted, still attributed to the same sponsor identifier.
 
 Reports, moderation decisions and operator actions are kept in append-only records so that
 enforcement can be audited.
+
+If you tell us a page made a problem look solved, we keep that selection in a separate
+private record with your sponsor identifier, the problem, its publication at submission time
+and the time of your report. We count it once per sponsor and problem. You can see your
+own selections in your account export. Public statistics show only the total for visible,
+listed problems. This feedback does not open a conduct case or change scientific standing.
+The record remains after account deletion.
 
 ## Automated screening
 

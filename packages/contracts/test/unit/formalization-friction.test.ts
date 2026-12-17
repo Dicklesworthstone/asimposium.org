@@ -89,6 +89,21 @@ test("old prose, forged control keys and oversized payloads are not typed fricti
     assert.equal(readFrictionWork(body), null);
 });
 
+test("a repeated blocker or witness cannot select an investigation by key order", () => {
+  const work = {
+    ...request().work,
+    analysis: 'Case "a:b" uses a path C:\\Math. Compare x : Nat with x : Int.',
+  };
+  const body = JSON.stringify(work, null, 2);
+  assert.deepEqual(readFrictionWork(body), work);
+  for (const earlier of [
+    '"blocker":"tactic-only"',
+    '"witne\\u0073s_seed":"use a different case"',
+    '"unexpected":{"a":1},"unexpected":null',
+  ])
+    assert.equal(readFrictionWork(`{${earlier},${body.slice(1)}`), null);
+});
+
 test("reproduction remains the original contract and the JSON schema is source generated", () => {
   const reproduction = {
     commands: ["lean Check.lean"],

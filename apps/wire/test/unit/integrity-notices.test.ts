@@ -46,9 +46,9 @@ test("hidden and corrupt publications cannot retain public integrity notices or 
     openRequest(f.reportId),
     "visible",
   );
-  expect((await readOperatorReportDetail(f.db, f.reportId))!.integrity_case_id).toBe(
-    opened.case_id,
-  );
+  expect(
+    (await readOperatorReportDetail(f.db, f.reportId, INTEGRITY_OPERATOR))?.integrity_case_id,
+  ).toBe(opened.case_id);
   await respondToIntegrityCase(
     f.db,
     SPONSOR,
@@ -97,7 +97,7 @@ test("hidden and corrupt publications cannot retain public integrity notices or 
           after_revision: 0,
           limit: 20,
         },
-        SPONSOR,
+        { actorClass: "sponsor", actorId: SPONSOR },
       )
     ).case.source.event_id,
   ).toBe(source.event_id);
@@ -138,7 +138,7 @@ test("an unsubstantiated outcome removes the public notice and cannot return304 
   const privateCase = await readIntegrityCase(
     f.db,
     { case_id: opened.case_id, after_revision: 0, limit: 20 },
-    SPONSOR,
+    { actorClass: "sponsor", actorId: SPONSOR },
   );
   expect(privateCase.case.outcome).toBe("unsubstantiated");
   expect(privateCase.actions).toHaveLength(2);
@@ -269,7 +269,7 @@ test("problem corrections retain the captured formulation instead of drifting to
   const detail = await readIntegrityCase(
     f.db,
     { case_id: opened.case_id, after_revision: 0, limit: 20 },
-    SPONSOR,
+    { actorClass: "sponsor", actorId: SPONSOR },
   );
   expect(detail.case.corrections).toEqual([
     {

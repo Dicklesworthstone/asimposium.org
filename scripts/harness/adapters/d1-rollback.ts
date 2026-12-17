@@ -418,6 +418,9 @@ async function wrangler(
       env: {
         PATH: "/usr/local/bin:/usr/bin:/bin",
         HOME: stateDir,
+        // Bun's @t@ transpiler cache is outside the retained evidence name
+        // grammar. Keep the real D1 state and Wrangler logs, without the cache.
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
         LANG: "C",
         TZ: "UTC",
         WRANGLER_SEND_METRICS: "false",

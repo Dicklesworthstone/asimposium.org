@@ -16,11 +16,13 @@
  *    projections, calibration, ranking, or honors.
  */
 
+import { z } from "zod";
 import {
   containsCredentialShape,
   REDACTED_TOKEN,
   redactCredentials,
 } from "../../../../packages/contracts/src/diagnostic-safety.ts";
+import { ReadinessRevisionSchema } from "../../../../packages/contracts/src/readiness.ts";
 import { assertNoStatsAntiMetrics } from "../../../../packages/contracts/src/stats.ts";
 import { redactPathname } from "../http/redact.ts";
 
@@ -470,7 +472,7 @@ export function buildOpsTelemetryRecord(input: {
     correlation: input.correlation,
     timing_ms: safeTiming,
     retries: Math.trunc(safeRetries),
-    sink_ack: input.sink_ack ?? true,
+    sink_ack: input.sink_ack ?? false,
   };
 
   const serialized = JSON.stringify(record);
@@ -478,6 +480,11 @@ export function buildOpsTelemetryRecord(input: {
     throw new Error("OPS2A_TELEMETRY_CREDENTIAL_LEAK_REFUSED");
   }
   return record;
+}
+
+export function telemetryRevision(raw: string | undefined): string {
+  const parsed = ReadinessRevisionSchema.safeParse(raw);
+  return parsed.success ? parsed.data : "unavailable";
 }
 
 // -----------------------------------------------------------------------------
@@ -502,6 +509,7 @@ export interface LaunchAlertDefinition {
   readonly decision_changed: string;
 }
 
+export const OUTBOX_ALERT_AGE_SECONDS = 300;
 export const LAUNCH_ALERT_DEFINITIONS: readonly LaunchAlertDefinition[] = [
   {
     id: "ALERT_ERROR_SPIKE",
@@ -534,11 +542,11 @@ export const LAUNCH_ALERT_DEFINITIONS: readonly LaunchAlertDefinition[] = [
   {
     id: "ALERT_OUTBOX_OLDEST_AGE",
     severity: "high",
-    threshold_description: "Oldest pending D1 outbox row age > 300 seconds",
+    threshold_description: `Oldest pending Krater job or current Herald wake age >= ${OUTBOX_ALERT_AGE_SECONDS} seconds per queue`,
     runbook_path: "docs/runbooks/outbox-backlog.md",
     dedupe_window_seconds: 300,
     consumer: "krater operator",
-    decision_changed: "Run ops-outbox-reconcile and inspect KraterOutboxDrainer DO alarm health.",
+    decision_changed: "Check the Krater drainer alarm or Herald retries for the affected queue.",
   },
   {
     id: "ALERT_D1_STORAGE_CEILING",
@@ -552,7 +560,8 @@ export const LAUNCH_ALERT_DEFINITIONS: readonly LaunchAlertDefinition[] = [
   {
     id: "ALERT_BACKUP_FAILURE",
     severity: "critical",
-    threshold_description: "Consecutive nightly backup or deletion-journal failures >= 1",
+    threshold_description:
+      "At least one ledger, database or deletion journal backup has an unresolved failure",
     runbook_path: "docs/runbooks/nightly-ledger-backups.md",
     dedupe_window_seconds: 900,
     consumer: "backup operator",
@@ -563,13 +572,14 @@ export const LAUNCH_ALERT_DEFINITIONS: readonly LaunchAlertDefinition[] = [
 
 export interface LaunchAlertMetricsSnapshot {
   readonly observed_at_ms: number;
-  readonly request_count: number;
-  readonly error_5xx_count: number;
-  readonly post_revocation_acceptances: number;
-  readonly quarantine_backlog_count: number;
-  readonly outbox_oldest_age_seconds: number;
-  readonly d1_storage_pct: number;
-  readonly consecutive_backup_failures: number;
+  // A missing observation cannot establish recovery.
+  readonly request_count: number | null;
+  readonly error_5xx_count: number | null;
+  readonly post_revocation_acceptances: number | null;
+  readonly quarantine_backlog_count: number | null;
+  readonly outbox_oldest_age_seconds: number | null;
+  readonly d1_storage_pct: number | null;
+  readonly consecutive_backup_failures: number | null;
   readonly correlation_request_id?: string | null;
   readonly correlation_outbox_id?: string | null;
 }
@@ -587,12 +597,43 @@ export interface AlertTransitionEvent {
 }
 
 interface ActiveAlertState {
-  firing: boolean;
   lastNotifiedMs: number;
+  requestId: string | null;
+  outboxId: string | null;
 }
 
-function assertFiniteNonNegative(name: string, value: number): void {
-  if (!Number.isFinite(value) || value < 0) {
+export interface LaunchAlertState {
+  readonly observedAtMs: number;
+  readonly active: readonly [LaunchAlertId, ActiveAlertState][];
+}
+
+// Only the private cron-to-DO handoff carries this result. Disabled jobs,
+// leases held by a peer and in-progress exports supply no recovery evidence.
+const backupOutcome = z.enum(["failed", "complete", "unknown"]);
+export const BackupObservationSchema = z.strictObject({
+  observed_at_ms: z.number().int().nonnegative(),
+  ledger: backupOutcome,
+  database: backupOutcome,
+  journal: backupOutcome,
+});
+export type BackupObservation = z.infer<typeof BackupObservationSchema>;
+const backupJobs = ["ledger", "database", "journal"] as const;
+type BackupJob = (typeof backupJobs)[number];
+
+export function unresolvedBackups(
+  sample: BackupObservation,
+  previous: readonly BackupJob[] = [],
+): BackupJob[] {
+  return backupJobs.filter(
+    (job) => sample[job] === "failed" || (sample[job] === "unknown" && previous.includes(job)),
+  );
+}
+
+function assertMetric(name: string, value: number | null, integer = true): void {
+  if (
+    value !== null &&
+    (value < 0 || !(integer ? Number.isSafeInteger(value) : Number.isFinite(value)))
+  ) {
     throw new RangeError(`ALERT_SNAPSHOT_INVALID_METRIC:${name}`);
   }
 }
@@ -600,33 +641,40 @@ function assertFiniteNonNegative(name: string, value: number): void {
 function extractAlertObservation(
   id: LaunchAlertId,
   m: LaunchAlertMetricsSnapshot,
-): { readonly breached: boolean; readonly value: number } {
+): { readonly breached: boolean; readonly value: number } | null {
   switch (id) {
     case "ALERT_ERROR_SPIKE": {
-      const rate = m.request_count >= 20 ? Math.min(1, m.error_5xx_count / m.request_count) : 0;
+      if (m.request_count === null || m.request_count < 20 || m.error_5xx_count === null)
+        return null;
+      const rate = m.error_5xx_count / m.request_count;
       return { breached: rate > 0.05, value: Math.round(rate * 10_000) / 100 };
     }
     case "ALERT_REVOCATION_NOT_EFFECTIVE":
+      if (m.post_revocation_acceptances === null) return null;
       return {
         breached: m.post_revocation_acceptances > 0,
         value: m.post_revocation_acceptances,
       };
     case "ALERT_QUARANTINE_BACKLOG":
+      if (m.quarantine_backlog_count === null) return null;
       return {
         breached: m.quarantine_backlog_count > 20,
         value: m.quarantine_backlog_count,
       };
     case "ALERT_OUTBOX_OLDEST_AGE":
+      if (m.outbox_oldest_age_seconds === null) return null;
       return {
-        breached: m.outbox_oldest_age_seconds > 300,
+        breached: m.outbox_oldest_age_seconds >= OUTBOX_ALERT_AGE_SECONDS,
         value: m.outbox_oldest_age_seconds,
       };
     case "ALERT_D1_STORAGE_CEILING":
+      if (m.d1_storage_pct === null) return null;
       return {
         breached: m.d1_storage_pct > 60,
         value: m.d1_storage_pct,
       };
     case "ALERT_BACKUP_FAILURE":
+      if (m.consecutive_backup_failures === null) return null;
       return {
         breached: m.consecutive_backup_failures >= 1,
         value: m.consecutive_backup_failures,
@@ -639,72 +687,78 @@ function extractAlertObservation(
  * suppression, and automatic recovery transitions.
  */
 export class LaunchAlertEvaluator {
-  private readonly states = new Map<LaunchAlertId, ActiveAlertState>();
+  private readonly states: Map<LaunchAlertId, ActiveAlertState>;
+  private observedAtMs: number;
+
+  constructor(previous?: LaunchAlertState) {
+    this.states = new Map(previous?.active);
+    this.observedAtMs = previous?.observedAtMs ?? -1;
+  }
+
+  snapshot(): LaunchAlertState {
+    return { observedAtMs: this.observedAtMs, active: [...this.states] };
+  }
 
   evaluate(snapshot: LaunchAlertMetricsSnapshot): {
     readonly notifications: readonly AlertTransitionEvent[];
     readonly deduped: readonly LaunchAlertId[];
     readonly active_alerts: readonly LaunchAlertId[];
   } {
-    assertFiniteNonNegative("observed_at_ms", snapshot.observed_at_ms);
-    assertFiniteNonNegative("request_count", snapshot.request_count);
-    assertFiniteNonNegative("error_5xx_count", snapshot.error_5xx_count);
-    assertFiniteNonNegative("post_revocation_acceptances", snapshot.post_revocation_acceptances);
-    assertFiniteNonNegative("quarantine_backlog_count", snapshot.quarantine_backlog_count);
-    assertFiniteNonNegative("outbox_oldest_age_seconds", snapshot.outbox_oldest_age_seconds);
-    assertFiniteNonNegative("d1_storage_pct", snapshot.d1_storage_pct);
-    assertFiniteNonNegative("consecutive_backup_failures", snapshot.consecutive_backup_failures);
+    if (!Number.isSafeInteger(snapshot.observed_at_ms) || snapshot.observed_at_ms < 0)
+      throw new RangeError("ALERT_SNAPSHOT_INVALID_METRIC:observed_at_ms");
+    assertMetric("request_count", snapshot.request_count);
+    assertMetric("error_5xx_count", snapshot.error_5xx_count);
+    if (
+      (snapshot.request_count === null) !== (snapshot.error_5xx_count === null) ||
+      (snapshot.error_5xx_count ?? 0) > (snapshot.request_count ?? 0)
+    )
+      throw new RangeError("ALERT_SNAPSHOT_INVALID_METRIC:error_5xx_count");
+    assertMetric("post_revocation_acceptances", snapshot.post_revocation_acceptances);
+    assertMetric("quarantine_backlog_count", snapshot.quarantine_backlog_count);
+    assertMetric("outbox_oldest_age_seconds", snapshot.outbox_oldest_age_seconds, false);
+    assertMetric("d1_storage_pct", snapshot.d1_storage_pct, false);
+    assertMetric("consecutive_backup_failures", snapshot.consecutive_backup_failures);
 
     const notifications: AlertTransitionEvent[] = [];
     const deduped: LaunchAlertId[] = [];
 
+    if (snapshot.observed_at_ms <= this.observedAtMs)
+      return { notifications, deduped, active_alerts: [...this.states.keys()].sort() };
+    this.observedAtMs = snapshot.observed_at_ms;
     for (const def of LAUNCH_ALERT_DEFINITIONS) {
       const obs = extractAlertObservation(def.id, snapshot);
-      const prev = this.states.get(def.id) ?? { firing: false, lastNotifiedMs: 0 };
-
-      if (obs.breached) {
-        const dedupeMs = def.dedupe_window_seconds * 1_000;
-        const elapsed = snapshot.observed_at_ms - prev.lastNotifiedMs;
-        // If clock stepped backwards (elapsed < 0), treat as expired dedupe rather than suppressing alerts.
-        const withinDedupe = prev.firing && elapsed >= 0 && elapsed < dedupeMs;
-        if (withinDedupe) {
-          deduped.push(def.id);
-        } else {
-          this.states.set(def.id, { firing: true, lastNotifiedMs: snapshot.observed_at_ms });
-          notifications.push({
-            alert_id: def.id,
-            state: "firing",
-            severity: def.severity,
-            runbook_path: def.runbook_path,
-            observed_value: obs.value,
-            threshold_description: def.threshold_description,
-            observed_at_ms: snapshot.observed_at_ms,
-            correlation_request_id: snapshot.correlation_request_id ?? null,
-            correlation_outbox_id: snapshot.correlation_outbox_id ?? null,
-          });
-        }
-      } else if (prev.firing) {
-        this.states.set(def.id, { firing: false, lastNotifiedMs: snapshot.observed_at_ms });
-        notifications.push({
-          alert_id: def.id,
-          state: "recovered",
-          severity: def.severity,
-          runbook_path: def.runbook_path,
-          observed_value: obs.value,
-          threshold_description: def.threshold_description,
-          observed_at_ms: snapshot.observed_at_ms,
-          correlation_request_id: snapshot.correlation_request_id ?? null,
-          correlation_outbox_id: snapshot.correlation_outbox_id ?? null,
-        });
+      const prev = this.states.get(def.id);
+      if (!obs || (!obs.breached && !prev)) continue;
+      if (
+        obs.breached &&
+        prev &&
+        snapshot.observed_at_ms - prev.lastNotifiedMs < def.dedupe_window_seconds * 1000
+      ) {
+        deduped.push(def.id);
+        continue;
       }
+      const incident = prev ?? {
+        requestId: snapshot.correlation_request_id ?? null,
+        outboxId:
+          def.id === "ALERT_OUTBOX_OLDEST_AGE" ? (snapshot.correlation_outbox_id ?? null) : null,
+      };
+      if (obs.breached)
+        this.states.set(def.id, { ...incident, lastNotifiedMs: snapshot.observed_at_ms });
+      else this.states.delete(def.id);
+      notifications.push({
+        alert_id: def.id,
+        state: obs.breached ? "firing" : "recovered",
+        severity: def.severity,
+        runbook_path: def.runbook_path,
+        observed_value: obs.value,
+        threshold_description: def.threshold_description,
+        observed_at_ms: snapshot.observed_at_ms,
+        correlation_request_id: incident.requestId,
+        correlation_outbox_id: incident.outboxId,
+      });
     }
 
-    const activeAlerts = [...this.states.entries()]
-      .filter(([, s]) => s.firing)
-      .map(([id]) => id)
-      .sort();
-
-    return { notifications, deduped, active_alerts: activeAlerts };
+    return { notifications, deduped, active_alerts: [...this.states.keys()].sort() };
   }
 }
 
@@ -761,11 +815,11 @@ export const METRIC_CONSUMER_CATALOG: readonly MetricConsumerEntry[] = [
       "Diagnose brittle artifact/environment specs in computational reproduction problems.",
   },
   {
-    id: "quality.dead_ends_with_retry_predicate",
+    id: "quality.review_supply_depth",
     family: "QUALITY",
     visibility: "public-stats",
-    consumer: "Protocol validator (P6) maintainer",
-    decision_changed: "Confirm dead-end quality gate prevents low-substance null farming.",
+    consumer: "Sponsors looking for review work",
+    decision_changed: "Recruit for reviewable claims whose eligible pool is empty.",
   },
   {
     id: "ergonomics.idempotent_writes_recorded",

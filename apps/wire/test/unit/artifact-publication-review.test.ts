@@ -36,7 +36,7 @@ import {
   operatorQuarantineCase,
   operatorQuarantineQueue,
 } from "../../src/moderation/operator-http.ts";
-import { decideScreeningCase, supersedePendingCase } from "../../src/moderation/store.ts";
+import { decideScreeningCase } from "../../src/moderation/store.ts";
 import { publicationFixture } from "./artifact-publication-fixture.ts";
 
 async function queued() {
@@ -471,10 +471,13 @@ for (const state of ["rejected", "superseded"] as const) {
         reason: "The complete material remains inappropriate for publication.",
       });
     else {
-      const c = f.sql
-        .query("SELECT input_digest FROM screening_cases WHERE case_id=?")
-        .get(caseId) as { input_digest: string };
-      await supersedePendingCase(f.db, f.actor.fellowId, f.problem, c.input_digest);
+      // Seed a historical supersession. Live writers must recheck the hold
+      // inside the publication transaction before making this transition.
+      f.sql
+        .query(`UPDATE screening_cases SET state='superseded', decided_at=?,
+          decided_by='platform:symposiarch', decision_reason='Historical supersession.'
+          WHERE case_id=? AND state='pending'`)
+        .run(new Date().toISOString(), caseId);
     }
     assert.equal((await job(f)).review_state, state);
     await assert.rejects(() => retry(f), /CONFLICT/);

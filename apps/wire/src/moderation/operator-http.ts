@@ -30,12 +30,14 @@ import {
   ScreeningCoarseCategorySchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
+import type { NotificationConfig } from "../email/transactional-email.ts";
 import { validatedProblem } from "../http/envelope";
 import {
   screeningContextUnavailableProblem,
   storedPublicationContextIsVisible,
 } from "../screening/publication-context";
 import { type OperatorCommand, runOperatorCommand } from "./operator-command.ts";
+import { operatorReportAccess } from "./report-detail.ts";
 import {
   applyOperatorControl,
   decideScreeningCase,
@@ -176,6 +178,7 @@ export async function operatorQuarantineDecision(
   operatorId: string,
   request: AdminQuarantineDecisionRequest,
   idempotencyKey: string,
+  notifications?: NotificationConfig,
 ): Promise<Response> {
   return runOperatorCommand(
     db,
@@ -204,27 +207,45 @@ export async function operatorQuarantineDecision(
           reason: request.reason,
         },
         command,
+        notifications,
       );
       if (!result.ok) {
+        if (result.reason === "reviewer") {
+          const refusal = validatedProblem({
+            status: 403,
+            code: "MODERATION_STATE_CONFLICT",
+            title: "Independent review required",
+            detail: "An affected sponsor cannot decide this case. The hold remains in place.",
+            fixHint: "Leave the case in the queue for a different operator to review.",
+            rule: "A5",
+            extensions: {
+              schema: SCREENING_SCHEMA,
+              example: { method: "GET", path: "/v1/operators/quarantine" },
+            },
+          });
+          refusal.headers.set("cache-control", "private, no-store");
+          return refusal;
+        }
         return result.reason === "not-found"
           ? notFound({
               case_id: request.case_id,
               decision: request.decision,
               reason: request.reason,
             })
-          : stateConflict("This case was already decided. Nothing was changed.", {
-              case_id: request.case_id,
-              decision: request.decision,
-              reason: request.reason,
-            });
+          : stateConflict(
+              result.reason === "changed"
+                ? "The screening result changed. Review the updated case before deciding."
+                : "This case was already decided. Nothing was changed.",
+              { case_id: request.case_id, decision: request.decision, reason: request.reason },
+            );
       }
       return privateJson(command.receipt(result.auditEventId, result.decidedAt));
     },
   );
 }
 
-export async function operatorReportsQueue(db: D1Database): Promise<Response> {
-  const { rows, totalPending } = await listPendingReports(db);
+export async function operatorReportsQueue(db: D1Database, operatorId: string): Promise<Response> {
+  const { rows, totalPending } = await listPendingReports(db, operatorId);
   return privateJson(
     AdminReportsQueueResponseSchema.parse({
       reports: rows.map((row) => ({
@@ -247,7 +268,16 @@ export async function operatorReportResolution(
   request: AdminReportResolutionRequest,
   idempotencyKey: string,
 ): Promise<Response> {
-  return runOperatorCommand(
+  // Check before replay or a state-specific error can disclose a hidden
+  // report. The write also checks each affected row in its transaction.
+  const example = {
+    report_id: request.report_id,
+    resolution: request.resolution,
+    reason: "Describe the evidence for this decision.",
+  };
+  if ((await operatorReportAccess(db, request.report_id, operatorId)) !== "allowed")
+    return notFound(example);
+  const response = await runOperatorCommand(
     db,
     {
       operatorId,
@@ -276,11 +306,6 @@ export async function operatorReportResolution(
         command,
       );
       if (!result.ok) {
-        const example = {
-          report_id: request.report_id,
-          resolution: request.resolution,
-          reason: request.reason,
-        };
         return result.reason === "not-found"
           ? notFound(example)
           : stateConflict(
@@ -295,6 +320,11 @@ export async function operatorReportResolution(
       return privateJson(command.receipt(result.auditEventId, result.resolvedAt));
     },
   );
+  // Eligibility may change while reading an existing receipt, even when
+  // this call executed no mutation and therefore ran no write guard.
+  return (await operatorReportAccess(db, request.report_id, operatorId)) === "allowed"
+    ? response
+    : notFound(example);
 }
 
 /**
@@ -386,8 +416,8 @@ async function applyContentControlCommand(
   return privateJson(command.receipt(result.auditEventId, result.appliedAt));
 }
 
-export async function operatorAuditHistory(db: D1Database): Promise<Response> {
-  const rows = await listOperatorAudit(db);
+export async function operatorAuditHistory(db: D1Database, operatorId: string): Promise<Response> {
+  const rows = await listOperatorAudit(db, operatorId);
   const events: AdminAuditEvent[] = rows.map((row) => ({
     event_id: row.event_id,
     timestamp: row.created_at,

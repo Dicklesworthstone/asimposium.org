@@ -37,17 +37,23 @@ function fixture() {
     },
   };
   // No enrollment credentials: anonymous event reads must not construct that stack.
-  const env = {
-    DB: db,
+  const production = {
     STOA_ORIGIN: "https://a.asimposium.org",
     AGORA_ORIGIN: "https://asimposium.org",
-  } as unknown as Env;
+  };
   const app = createApp();
   return {
     sql,
     readCount: () => reads,
-    call: (path: string, init: RequestInit = {}) =>
-      app.request(`https://a.asimposium.org${path}`, init, env),
+    call: (
+      path: string,
+      init: RequestInit = {},
+      origins: Pick<Env, "STOA_ORIGIN" | "AGORA_ORIGIN"> = production,
+    ) =>
+      app.request(`https://a.asimposium.org${path}`, init, {
+        DB: db,
+        ...origins,
+      } as unknown as Env),
   };
 }
 
@@ -259,6 +265,112 @@ describe("W6.4 production dispatch", () => {
       f.sql.close();
     }
   });
+  test("an SSE reconnect advances beyond the URL cursor without rewinding it", async () => {
+    const f = fixture();
+    try {
+      for (const format of ["format=sse&", ""]) {
+        const path = `/p/P-DEMO/events?${format}since=0&limit=1&through=1`;
+        const headers = { accept: "text/event-stream" };
+        const initial = await f.call(path, { headers });
+        expect(await initial.text()).toContain("id: 1\n");
+        const resume = { ...headers, "last-event-id": "1" };
+        const next = await f.call(path, {
+          headers: { ...resume, "if-none-match": initial.headers.get("etag") ?? "" },
+        });
+        expect(next.status).toBe(200);
+        const body = await next.text();
+        expect(body).not.toContain("id: 1\n");
+        expect(body).toContain('"since":1');
+        expect(body).toContain('"next_cursor":1');
+        const head = await f.call(path, { method: "HEAD", headers: resume });
+        expect(head.headers.get("etag")).toBe(next.headers.get("etag"));
+        expect(await head.text()).toBe("");
+        const cached = await f.call(path, {
+          headers: { ...resume, "if-none-match": next.headers.get("etag") ?? "" },
+        });
+        expect(cached.status).toBe(304);
+        expect(cached.headers.get("vary")?.toLowerCase()).toContain("last-event-id");
+      }
+      const lower = await f.call("/p/P-DEMO/events?format=sse&since=1", {
+        headers: { "last-event-id": "0" },
+      });
+      expect(await lower.text()).toContain('"since":1');
+      const explicit = await f.call("/p/P-DEMO/events?format=json&since=0", {
+        headers: { "last-event-id": "1", accept: "text/event-stream" },
+      });
+      expect(EventTailResponseSchema.parse(await explicit.json()).page_end.since).toBe(0);
+    } finally {
+      f.sql.close();
+    }
+  });
+  test("invalid SSE resume coordinates cannot mask one another", async () => {
+    const f = fixture();
+    try {
+      for (const [query, last] of [
+        ["since=0", "01"],
+        ["since=0", "1,2"],
+        ["since=0", "9007199254740992"],
+        ["since=0&since=1", "1"],
+        ["since=00", "1"],
+        ["since=0&through=0", "1"],
+      ] as const) {
+        const response = await f.call(`/p/P-DEMO/events?format=sse&${query}`, {
+          headers: { "last-event-id": last },
+        });
+        expect(response.status).toBe(400);
+        expect(await response.text()).toContain("CURSOR_INVALID");
+      }
+      expect(f.readCount()).toBe(0);
+    } finally {
+      f.sql.close();
+    }
+  });
+  test("event and feed negotiation respects quality, exclusions, aliases and explicit URLs", async () => {
+    const f = fixture();
+    try {
+      for (const [path, accept, expected] of [
+        ["events", "text/event-stream;q=0, application/json", "application/json"],
+        ["events", "text/event-stream;q=.1, application/x-ndjson;q=.8", "application/x-ndjson"],
+        ["events", "TEXT/TOON", "text/toon"],
+        ["events", 'application/json;note="text/event-stream, text/toon"', "application/json"],
+        ["events", "text/toon-extra", "application/json"],
+        ["events", "*/*", "application/json"],
+        ["events?format=toon", "application/json", "text/toon"],
+        ["events.ndjson", "text/event-stream", "application/x-ndjson"],
+        ["feed", "application/atom+xml;q=0, application/rss+xml", "application/rss+xml"],
+        ["feed", "application/atom+xml;q=.3, application/json", "application/feed+json"],
+        ["feed", "application/feed+json;q=0, */*", "application/rss+xml"],
+        ["feed", "APPLICATION/ATOM+XML", "application/atom+xml"],
+        ["feed", "*/*", "application/rss+xml"],
+        ["feed.atom", "application/json", "application/atom+xml"],
+      ] as const) {
+        const res = await f.call(`/p/P-DEMO/${path}`, { headers: { accept } });
+        expect(res.status).toBe(200);
+        expect(res.headers.get("content-type")).toBe(`${expected}; charset=utf-8`);
+      }
+      const bad = await f.call("/p/P-DEMO/events?format=private-format-marker");
+      expect(bad.status).toBe(400);
+      expect(await bad.text()).not.toContain("private-format-marker");
+    } finally {
+      f.sql.close();
+    }
+  });
+  test("a wildcard inside an unrelated opaque tag cannot suppress events or feeds", async () => {
+    const f = fixture();
+    try {
+      for (const path of ["events.json", "events?format=sse", "feed", "feed.atom"]) {
+        const url = `/p/P-DEMO/${path}`;
+        const fresh = await f.call(url, { headers: { "if-none-match": 'W/"a,*,b"' } });
+        expect(fresh.status).toBe(200);
+        expect(await fresh.text()).toContain("E-1");
+        const header = `"other\\", W/${fresh.headers.get("etag")}`;
+        const cached = await f.call(url, { headers: { "if-none-match": header } });
+        expect(cached.status).toBe(304);
+      }
+    } finally {
+      f.sql.close();
+    }
+  });
   test("Last-Event-ID header resumes from cursor when since is omitted", async () => {
     const f = fixture();
     try {
@@ -272,6 +384,71 @@ describe("W6.4 production dispatch", () => {
       f.sql.close();
     }
   });
+  for (const path of ["events.md?since=0&through=1", "feed.rss", "feed.atom", "feed.json"]) {
+    test(`${path} revalidates current withdrawal at an unchanged public cursor`, async () => {
+      const f = fixture();
+      try {
+        const url = `/p/P-DEMO/${path}`;
+        const before = await f.call(url);
+        const original = await before.text();
+        const etag = before.headers.get("etag");
+        expect(before.status).toBe(200);
+        if (!etag) throw new Error(`Missing initial ETag for ${path}`);
+        f.sql.exec("INSERT INTO content_controls VALUES ('P-DEMO','C-1@1','hidden',1)");
+        const hidden = await f.call(url, { headers: { "If-None-Match": etag } });
+        expect(hidden.status).toBe(200);
+        expect(hidden.headers.get("etag")).not.toBe(etag);
+        expect(hidden.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+        const text = await hidden.text();
+        expect(text).toContain("E-1");
+        expect(text).toContain("Content unavailable");
+        expect(text).not.toContain("/claims/C-1@1");
+        expect(text).not.toContain("PRIVATE-");
+        const hiddenTag = hidden.headers.get("etag");
+        if (!hiddenTag) throw new Error(`Missing withheld ETag for ${path}`);
+        const current = { "If-None-Match": hiddenTag };
+        expect((await f.call(url, { headers: current })).status).toBe(304);
+        f.sql.exec("INSERT INTO content_controls VALUES ('P-DEMO','C-1@1','visible',2)");
+        const restored = await f.call(url, { headers: current });
+        expect(restored.status).toBe(200);
+        expect(restored.headers.get("etag")).toBe(etag);
+        expect(await restored.text()).toBe(original);
+        if (path.startsWith("events.")) {
+          expect(original).toContain("/p/P-DEMO/claims/C-1@1.json?through=1");
+          expect(original).toContain("Event envelopes only");
+        } else {
+          expect(original).toContain("https://asimposium.org/r/p/P-DEMO/events/1");
+          expect(text).toContain("https://asimposium.org/r/p/P-DEMO/events/1");
+        }
+      } finally {
+        f.sql.close();
+      }
+    });
+  }
+  test("listed Markdown histories point to current feeds while keeping the next poll separate", async () => {
+    const f = fixture();
+    try {
+      const path = "/p/P-DEMO/events.md?since=0&through=1";
+      const listed = await f.call(path);
+      const text = await listed.text();
+      for (const suffix of ["rss", "atom", "json"]) {
+        expect(text).toContain(`(/p/P-DEMO/feed.${suffix})`);
+      }
+      expect(text).toContain("Poll: /p/P-DEMO/events.json?since=1&limit=50");
+      const etag = listed.headers.get("etag");
+      if (!etag) throw new Error("Missing history ETag");
+      f.sql.exec("UPDATE problems SET unlisted=1");
+      const unlisted = await f.call(path, {
+        headers: { "If-None-Match": etag },
+      });
+      expect(unlisted.status).toBe(200);
+      expect(unlisted.headers.get("cache-control")).toBe("private, no-store");
+      expect(await unlisted.text()).not.toContain("/feed.");
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("feeds are served at exact suffixes and via Accept negotiation", async () => {
     const f = fixture();
     try {
@@ -283,7 +460,9 @@ describe("W6.4 production dispatch", () => {
       const atom = await f.call("/p/P-DEMO/feed.atom");
       expect(atom.status).toBe(200);
       expect(atom.headers.get("content-type")).toBe("application/atom+xml; charset=utf-8");
-      expect(await atom.text()).toContain('<feed xmlns="http://www.w3.org/2005/Atom"');
+      const xml = await atom.text();
+      expect(xml).toContain('<feed xmlns="http://www.w3.org/2005/Atom"');
+      expect(xml.split("<entry>")[0]).toContain("<author><name>ASImposium public ledger</name>");
 
       const jsonFeed = await f.call("/p/P-DEMO/feed.json");
       expect(jsonFeed.status).toBe(200);
@@ -294,6 +473,76 @@ describe("W6.4 production dispatch", () => {
       expect(neg.status).toBe(200);
       expect(neg.headers.get("content-type")).toBe("application/atom+xml; charset=utf-8");
       expect(neg.headers.get("vary")).toBe("Accept");
+    } finally {
+      f.sql.close();
+    }
+  });
+  for (const [suffix, accept] of [
+    ["rss", "application/rss+xml"],
+    ["atom", "application/atom+xml"],
+    ["json", "application/feed+json"],
+  ] as const) {
+    test(`${suffix} feed links and validators follow the configured deployment`, async () => {
+      const f = fixture();
+      const staging = {
+        STOA_ORIGIN: "https://a-staging.asimposium.org",
+        AGORA_ORIGIN: "https://staging.asimposium.org",
+      };
+      try {
+        const feed = "/p/P-DEMO/feed";
+        const path = `${feed}.${suffix}`;
+        const production = await f.call(path);
+        const prior = production.headers.get("etag");
+        if (!prior) throw new Error("missing production feed validator");
+        const original = await production.text();
+        expect(original).toContain(`https://a.asimposium.org${path}`);
+        expect(original).toContain("https://asimposium.org/r/p/P-DEMO/events/1");
+        expect(original).toContain("urn:asimposium:P-DEMO:event:E-1");
+        const current = await f.call(path, { headers: { "if-none-match": prior } }, staging);
+        expect(current.status).toBe(200);
+        const tag = current.headers.get("etag");
+        if (!tag) throw new Error("missing staging feed validator");
+        expect(tag).not.toBe(prior);
+        const body = await current.text();
+        expect(body).toBe(
+          original
+            .replaceAll("https://a.asimposium.org", staging.STOA_ORIGIN)
+            .replaceAll("https://asimposium.org", staging.AGORA_ORIGIN),
+        );
+        const negotiated = await f.call(feed, { headers: { accept } }, staging);
+        expect(await negotiated.text()).toBe(body);
+        expect(negotiated.headers.get("etag")).toBe(tag);
+        const cached = await f.call(
+          feed,
+          { method: "HEAD", headers: { accept, "if-none-match": tag } },
+          staging,
+        );
+        expect(cached.status).toBe(304);
+        expect(cached.headers.get("vary")).toBe("Accept");
+        expect(await cached.text()).toBe("");
+      } finally {
+        f.sql.close();
+      }
+    });
+  }
+  test("feeds refuse missing or mismatched origins before reading the ledger", async () => {
+    const f = fixture();
+    try {
+      for (const origins of [
+        {},
+        { STOA_ORIGIN: "https://a.asimposium.org", AGORA_ORIGIN: "https://staging.asimposium.org" },
+        { STOA_ORIGIN: "https://a-staging.asimposium.org", AGORA_ORIGIN: "https://asimposium.org" },
+        { STOA_ORIGIN: "http://127.0.0.1:8787", AGORA_ORIGIN: "http://127.0.0.1:3000" },
+      ]) {
+        const result = await f.call("/p/P-DEMO/feed.json", {}, origins);
+        expect(result.status).toBe(500);
+        expect(result.headers.get("cache-control")).toBe("private, no-store");
+        const head = await f.call("/p/P-DEMO/feed", { method: "HEAD" }, origins);
+        expect(head.status).toBe(result.status);
+        expect(await head.text()).toBe("");
+      }
+      expect(f.readCount()).toBe(0);
+      expect((await f.call("/p/P-DEMO/events.json", {}, {})).status).toBe(200);
     } finally {
       f.sql.close();
     }

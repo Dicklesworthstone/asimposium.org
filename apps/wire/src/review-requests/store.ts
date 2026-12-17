@@ -84,7 +84,8 @@ SELECT r.*, last.version, last.action, last.occurred_at AS updated_at,
   CASE WHEN json_extract(j,'$.history') = 0 AND last.action = 'accept'
     AND r.reviewer_id = json_extract(j,'$.fellow')
     THEN (SELECT s.session_id FROM sessions s
-      WHERE s.fellow_id = r.reviewer_id AND s.problem_id = r.problem_id AND s.closed_at IS NULL)
+      WHERE s.fellow_id = r.reviewer_id AND s.problem_id = r.problem_id AND s.closed_at IS NULL
+        AND s.idle_close_at > strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(j,'$.now') / 1000.0,'unixepoch'))
     END AS reviewer_session_id
   FROM input, review_requests r
   JOIN review_request_events last ON last.request_id = r.request_id

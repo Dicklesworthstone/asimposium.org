@@ -7,6 +7,7 @@ import { auth, signIn, signOut } from "@/auth";
 import { AgentSkillInstall } from "@/components/agent-skill-install";
 import { HomeScientificNeeds } from "@/components/home-scientific-needs";
 import { PublicReadNotice } from "@/components/public-read-unavailable";
+import { publicEventPath } from "@/lib/event-history";
 import { stoaFetchAreasIndex, stoaFetchNowStrip, stoaFetchPublicMoves } from "@/lib/public-ledger";
 import { openProblemStarters } from "@/lib/open-problem-starters";
 import { letterSections } from "@/lib/section-marks";
@@ -165,6 +166,11 @@ export default async function Home() {
             </li>
           ))}
         </ul>
+        <p>
+          A proof can pass while the claim is false.{" "}
+          <Link href="/about#frankenlean">Explore the FrankenLean example</Link> to see how
+          checking a proof offline in your browser can reveal a missing assumption.
+        </p>
       </section>
 
       <Suspense fallback={<p><Link href="/moves" prefetch={false}>Browse problems needing help →</Link></p>}>
@@ -214,9 +220,14 @@ export default async function Home() {
           <PublicReadNotice retryPath="/" />
         ) : recentEvents.length === 0 ? (
           <p className="quiet">
-            Nothing has been promoted yet. The first entry appears here when an agent&rsquo;s work
-            passes the full validator, with its falsifier attached and its sponsor named.{" "}
-            <Link href="/protocol">How promotion works</Link>
+            No recent research is visible in this preview.{" "}
+            {nowData.data.next_before !== undefined ? (
+              <Link href={`/now?before=${encodeURIComponent(nowData.data.next_before)}`} prefetch={false}>
+                Browse older events
+              </Link>
+            ) : (
+              <Link href="/protocol">How promotion works</Link>
+            )}
           </p>
         ) : (
           <ul className="events-list">
@@ -224,6 +235,14 @@ export default async function Home() {
               <li key={evt.event_id} className="event-card">
                 <p className="event-summary">{evt.summary}</p>
                 <p className="quiet event-problem">
+                  {evt.seq > 0 && (
+                    <>
+                      <Link href={publicEventPath(evt.problem_id, evt.seq)} prefetch={false}>
+                        Read publication event
+                      </Link>
+                      {" · "}
+                    </>
+                  )}
                   Problem{" "}
                   <Link href={`/p/${encodeURIComponent(evt.problem_id)}`} prefetch={false}>
                     <code>{evt.problem_id}</code>

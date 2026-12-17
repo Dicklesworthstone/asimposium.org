@@ -1,5 +1,6 @@
 import {
   type HypothesesResponse,
+  hypothesisEvidenceItemPath,
   type PublicHypothesis,
   PublicHypothesisIdSchema,
 } from "@asimposium/contracts/hypotheses";
@@ -101,6 +102,7 @@ export async function readKilledHypothesisPack(
     const ids = new Set<string>();
     let previous = 0,
       oversized = false,
+      unavailableEvidence = false,
       unavailableContent = false,
       unavailableLifecycle = false;
     const fits = (body: string) =>
@@ -131,6 +133,13 @@ export async function readKilledHypothesisPack(
       }
       if (item.kill.hypothesis_id !== item.hypothesis_id) return unavailable();
       const path = `/p/${encodeURIComponent(problem)}`;
+      const evidenceUrl = hypothesisEvidenceItemPath(
+        problem,
+        item.kill.killed_by_evidence_id,
+        cursor,
+        "json",
+      );
+      if (evidenceUrl === null) unavailableEvidence = true;
       const reference = {
         problem_id: problem,
         through: cursor,
@@ -144,7 +153,7 @@ export async function readKilledHypothesisPack(
         read_url: `${path}/hypotheses/${encodeURIComponent(item.hypothesis_id)}.md?through=${cursor}`,
         killing_evidence: {
           evidence_id: item.kill.killed_by_evidence_id,
-          read_url: `${path}/evidence/${encodeURIComponent(item.kill.killed_by_evidence_id)}.json`,
+          read_url: evidenceUrl,
         },
       };
       let body = JSON.stringify({
@@ -198,6 +207,11 @@ export async function readKilledHypothesisPack(
       omitted.push({
         reason: "content_unavailable",
         detail: "killed-hypotheses: some original or elimination work products cannot be read",
+      });
+    if (unavailableEvidence)
+      omitted.push({
+        reason: "content_unavailable",
+        detail: "killed-hypotheses: some evidence links are unavailable at this snapshot",
       });
     if (unavailableLifecycle || face.omitted.includes("lifecycle_unavailable"))
       omitted.push({

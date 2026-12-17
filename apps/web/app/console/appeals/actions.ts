@@ -10,6 +10,8 @@ import { isCanonicalSponsorId } from "@/lib/sponsor-id";
 export interface AppealActionState {
   message: string;
   receipt?: ScreeningAppealReceipt;
+  // Only a dispatched or terminal attempt locks the form. Local validation
+  // leaves this unset so the user can correct the input immediately.
   retryable?: boolean;
 }
 export async function submitAppealAction(
@@ -31,15 +33,15 @@ export async function submitAppealAction(
   const key = form.get("idempotency_key");
   if (!parsed.success || typeof key !== "string" || !/^[A-Za-z0-9._-]{1,160}$/.test(key))
     return {
-      message: "Use the selected case and a private explanation of 20 to 2,000 characters.",
-      retryable: false,
+      message: "Use the selected case and a private explanation of 20 to 2,000 characters after trimming spaces.",
     };
   try {
     const result = await stoaSubmitScreeningAppeal(sponsorId, parsed.data, key);
     if (result.ok)
       return {
-        message:
-          "Your appeal is recorded. A different operator will review it; the submission remains unpublished.",
+        message: result.data.state === "pending"
+          ? "Your appeal is recorded. A different operator will review it. The submission remains unpublished."
+          : "Your appeal is recorded and has been decided. Reload this case for the outcome and next steps.",
         receipt: result.data,
       };
     if (result.reason === "refused" && result.status !== undefined && result.status < 500)

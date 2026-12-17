@@ -1,3 +1,5 @@
+import { ifNoneMatchMatches } from "../http/representation.ts";
+
 export const REVIEW_QUEUE_MAX_RESPONSE_BYTES = 1024 * 1024;
 export const REVIEW_QUEUE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 export type ReviewQueueFormat = "json" | "md" | "html";
@@ -29,9 +31,7 @@ export async function reviewQueueResponse(
     vary: "Accept, Accept-Encoding",
     etag,
   };
-  const matches = (request.headers.get("if-none-match") ?? "")
-    .split(",")
-    .some((value) => value.trim() === etag || value.trim() === `W/${etag}` || value.trim() === "*");
+  const matches = ifNoneMatchMatches(request.headers.get("if-none-match"), etag);
   return matches
     ? new Response(null, { status: 304, headers })
     : new Response(request.method === "HEAD" ? null : body, { status: 200, headers });

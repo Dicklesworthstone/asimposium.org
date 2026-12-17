@@ -8,7 +8,7 @@ import {
 } from "@asimposium/contracts";
 import { writeLedgerEvent } from "../../src/krater/krater.ts";
 import { normHash, sha256Hex } from "../../src/split/policy.ts";
-import { fixture } from "./session-routes.test.ts";
+import { fixture } from "../support/session-routes.ts";
 
 const PROBLEM = "P-4DSP";
 type RacePoint = "after-context-read" | "before-commit";

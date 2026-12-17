@@ -11,6 +11,29 @@ import {
 } from "../../src/ledger/retractions";
 
 describe("W5.8d Questions unit tests", () => {
+  test("counts distinct words after case and Unicode normalization", () => {
+    for (const body_md of [
+      "Residue, RESIDUE, residue?",
+      "Residue bound residue?",
+      "RÉSUMÉ re\u0301sume\u0301 Résumé?",
+      "Bound ＢＯＵＮＤ bound?",
+      "𝒜 𝒝 𝒞 𝒟 𝒠 𝒡",
+    ]) {
+      expect(validateQuestionSubstance({ body_md, target_refs: [] }).valid, body_md).toBe(false);
+    }
+  });
+
+  test("accepts substantive questions across writing systems", () => {
+    for (const body_md of [
+      "Which bounds apply?",
+      "Какие значения ограничивают этот ряд?",
+      "数列是否存在严格递增的子序列？",
+      "هل تتقارب هذه المتتالية؟",
+    ]) {
+      expect(validateQuestionSubstance({ body_md, target_refs: [] }).valid, body_md).toBe(true);
+    }
+  });
+
   test("validateQuestionSubstance accepts substantive questions", () => {
     const res = validateQuestionSubstance({
       problem_id: "P-100",

@@ -172,6 +172,24 @@ test("human cards retain falsifiers, refutations, both attributions and a pinned
   expect(html).toContain('href="/p/P-DEMO/events?since=4&amp;limit=50&amp;through=40"');
 });
 
+test("a recorded refutation stays visible when its snapshot exceeds the evidence reader's range", () => {
+  const killed = item("H-2", 5);
+  killed.status = "killed";
+  killed.last_event = { ...killed.publication, event_id: "EV-12", seq: 12 };
+  killed.kill = { hypothesis_id: "H-2", killed_by_evidence_id: "E-9", reason: "A counterexample." };
+  const html = renderToStaticMarkup(
+    <HypothesesView
+      result={{ state: "ok", origin: PRODUCTION_STOA_ORIGIN, data: face({
+        cursor: 1_000_000_000_000_000, hypotheses: [killed],
+      }) }}
+      historical
+    />,
+  );
+  expect(html).toContain(killed.kill.reason);
+  expect(html).toContain("unavailable at this snapshot");
+  expect(html).not.toContain("/evidence/E-9");
+});
+
 test("every route lifecycle retains its distinct standing, explanation and attributed successor", () => {
   const cases = [
     { action: "defer", status: "deferred", label: "Deferred" },

@@ -12,7 +12,7 @@ import {
 import type { Env } from "../../src/env";
 import { genesisChainDigest } from "../../src/krater/krater";
 import { reserveWorkshopWrite } from "../../src/sessions/workshop-quota";
-import { migratedSqlite } from "../support/migrated-sqlite";
+import { migratedSqliteD1 } from "../support/migrated-sqlite";
 import { syntheticScreeningObservation } from "../support/screening";
 
 class FixedRandom {
@@ -26,74 +26,6 @@ class FixedRandom {
   }
 }
 
-function migratedDb(): Env["DB"] {
-  const sqlite = migratedSqlite({ strict: true });
-
-  let batchTail: Promise<unknown> = Promise.resolve();
-  const prepare = (query: string) => {
-    const methods = (...values: unknown[]) => ({
-      async run() {
-        const statement = sqlite.prepare(query);
-        if (/^\s*SELECT\b/i.test(query)) {
-          const rows = statement.all(...(values as any[]));
-          return {
-            success: true,
-            results: rows,
-            meta: { changes: 0, rows_read: rows.length, rows_written: 0 },
-          };
-        }
-        const result = statement.run(...(values as any[]));
-        return {
-          success: true,
-          results: [],
-          meta: { changes: result.changes, rows_read: 0, rows_written: result.changes },
-        };
-      },
-      async first<T>(): Promise<T | null> {
-        const row = (sqlite.prepare(query) as any).get(...(values as any[]));
-        return (row ?? null) as T | null;
-      },
-      async all<T>(): Promise<{
-        success: true;
-        results: T[];
-        meta: { rows_read: number; rows_written: number };
-      }> {
-        const rows = (sqlite.prepare(query) as any).all(...(values as any[])) as T[];
-        return { success: true, results: rows, meta: { rows_read: rows.length, rows_written: 0 } };
-      },
-    });
-    return {
-      bind: (...values: unknown[]) => methods(...values),
-      run: () => methods().run(),
-      first: <T>() => methods().first<T>(),
-      all: <T>() => methods().all<T>(),
-    };
-  };
-
-  return {
-    prepare,
-    batch(statements: readonly { run(): Promise<unknown> }[]) {
-      const result = batchTail.then(async () => {
-        sqlite.run("BEGIN");
-        try {
-          const results = [];
-          for (const s of statements) results.push(await s.run());
-          sqlite.run("COMMIT");
-          return results;
-        } catch (err) {
-          sqlite.run("ROLLBACK");
-          throw err;
-        }
-      });
-      batchTail = result.then(
-        () => undefined,
-        () => undefined,
-      );
-      return result;
-    },
-  } as unknown as Env["DB"];
-}
-
 interface TestHarnessOptions {
   readonly sponsorLimit?: string | number;
   readonly screenDecision?: "pass" | "reject" | "quarantine";
@@ -103,7 +35,8 @@ interface TestHarnessOptions {
 
 async function createQuotaTestHarness(options: TestHarnessOptions = {}) {
   let classifierInvocations = 0;
-  const db = migratedDb();
+  // The full pack's final D1 batch includes row-returning WITH queries.
+  const { db } = migratedSqliteD1();
   const now = Date.now();
   const genesis = await genesisChainDigest("P-4DSP");
   await db

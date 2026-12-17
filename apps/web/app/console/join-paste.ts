@@ -1,11 +1,25 @@
 import { parseProblemWorkMove, problemWorkMoveText, type ProblemWorkMove } from "@/lib/problem-work";
 import {
+  EnrollmentIdSchema,
   EnrollmentProblemBindingSchema,
   type MintEnrollmentRequest,
   parseStoaJoinUrl,
   stoaHelloUrl,
 } from "@asimposium/contracts";
 import { parseReviewHandoff, reviewDirectiveText, type ReviewHandoff } from "@/lib/review-handoff";
+
+/** A notice selects a card already visible to the sponsor. Preserve only the
+ * enrollment ID across sign-in. Neither query field grants access or consent. */
+export function enrollmentNoticeFromQuery(
+  query: Readonly<Record<string, string | readonly string[] | undefined>>,
+): string | undefined {
+  if (
+    Object.keys(query).some((key) => key !== "ref" && key !== "sig") ||
+    (query.sig !== undefined && typeof query.sig !== "string")
+  ) return undefined;
+  const parsed = EnrollmentIdSchema.safeParse(query.ref);
+  return parsed.success ? parsed.data : undefined;
+}
 
 /** The source problem is a navigation suggestion, never enrollment authority.
  * Reject repeated query values and arbitrary redirect destinations. */

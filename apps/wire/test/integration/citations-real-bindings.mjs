@@ -485,7 +485,13 @@ await runLocalWorkerJourney(async (context) => {
   const singleMdRes = await worker.fetch(`${origin}/p/${problemId}/citations/${cit1Id}.md`);
   assert.equal(singleMdRes.status, 200);
   const singleMd = await singleMdRes.text();
-  assert.ok(singleMd.includes(`Citation [${cit1Id}@v2]`));
+  const displayed = singleMd.match(/^# Citation \[([^\]]+)\]/)?.[1];
+  assert.equal(displayed, `${cit1Id}@2`);
+  assert.ok(listMd.includes(`[${displayed}]`));
+  const copied = await call(
+    `/p/${problemId}/citations/${displayed}.json?through=${singleJson.cursor}`,
+  );
+  assert.deepEqual(copied.citation, singleJson.citation);
   assert.ok(singleMd.includes("Version History"));
   assert.ok(singleMd.includes(warningText));
 

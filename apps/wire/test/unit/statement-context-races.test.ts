@@ -9,7 +9,7 @@ import {
 } from "@asimposium/contracts";
 import { writeLedgerEvent } from "../../src/krater/krater.ts";
 import { normHash, sha256Hex } from "../../src/split/policy.ts";
-import { addApprovedFellow, fixture } from "./session-routes.test.ts";
+import { addApprovedFellow, fixture } from "../support/session-routes.ts";
 
 type RacePoint = "after-admission" | "before-screening" | "before-commit" | "before-session-open";
 

@@ -173,7 +173,7 @@ fi
 staging_status=0
 # Capture the terminal code on fd 3 while streaming the runner's stdout on fd 4.
 {
-  staging_code="$(bun "$repository_root/e2e/gauntlet/run-gauntlet.ts" --wrapper-diagnostic 3>&1 >&4 4>&-)" || staging_status=$?
+  staging_code="$(GAUNTLET_RUN_ID="$run_id" bun "$repository_root/e2e/gauntlet/run-gauntlet.ts" --wrapper-diagnostic 3>&1 >&4 4>&-)" || staging_status=$?
 } 4>&1
 if [[ ! "$staging_code" =~ ^[A-Z][A-Z0-9_]{0,79}$ ]]; then staging_code=""; fi
 case "$staging_status" in

@@ -1,6 +1,7 @@
 import { CursorResponseSchema } from "@asimposium/contracts";
 import type { Env } from "../env";
 import { validatedProblem } from "../http/envelope";
+import { ifNoneMatchMatches } from "../http/representation";
 
 /** The cursor is a public invalidation hint, never an enrollment operation or
  * a per-problem scientific cursor. Keep its only dependency the D1 authority. */
@@ -20,7 +21,7 @@ export async function publicCursorResponse(request: Request, db: Env["DB"]): Pro
       "content-type": "text/plain; charset=utf-8",
       etag,
     };
-    if (cursorEtagMatches(request.headers.get("if-none-match"), etag)) {
+    if (ifNoneMatchMatches(request.headers.get("if-none-match"), etag)) {
       return new Response(null, { status: 304, headers });
     }
     return new Response(request.method === "HEAD" ? null : body, { headers });
@@ -32,15 +33,6 @@ export async function publicCursorResponse(request: Request, db: Env["DB"]): Pro
 export async function cursorEtag(body: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
   return `"${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}"`;
-}
-
-export function cursorEtagMatches(value: string | null, etag: string): boolean {
-  return (
-    value?.split(",").some((part) => {
-      const candidate = part.trim();
-      return candidate === "*" || candidate === etag || candidate === `W/${etag}`;
-    }) ?? false
-  );
 }
 
 export function cursorUnavailable(): Response {

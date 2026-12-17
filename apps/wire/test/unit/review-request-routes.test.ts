@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   CreateReviewRequestSchema,
+  REVIEW_REQUESTS_SCHEMA_ID,
   RespondReviewRequestSchema,
   ReviewRequestsQuerySchema,
   ReviewRequestsResponseSchema,
@@ -103,6 +104,7 @@ for (const composed of [false, true]) {
   test(`invitation routes preserve authentication and strict queries (session composition=${composed})`, async () => {
     let authorized = false,
       reads = 0;
+    let release: unknown = { authorized: 1, visible: 1 };
     const binding = {
       fellowId: AUTHOR,
       grantedResources: {},
@@ -126,7 +128,8 @@ for (const composed of [false, true]) {
           bind() {
             return {
               async first() {
-                return { id: "P-DEMO", unlisted: 0 };
+                if (release instanceof Error) throw release;
+                return release;
               },
               async all() {
                 return { results: [] };
@@ -150,6 +153,17 @@ for (const composed of [false, true]) {
     expect(reads).toBe(0);
     authorized = true;
     const headers = { authorization: "Bearer unit-test-binding" };
+    for (const method of ["GET", "HEAD", "POST"]) {
+      const response = await send(root, {
+        method,
+        headers: { ...headers, "asimp-service-envelope": "wrong-class" },
+      });
+      expect(response.status).toBe(403);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      if (method === "HEAD") expect(await response.text()).toBe("");
+      else expect(await response.json()).toMatchObject({ code: "WRONG_PRINCIPAL" });
+    }
+    expect(reads).toBe(0);
     const list = await send(root, { headers });
     expect(list.status).toBe(200);
     expect(ReviewRequestsResponseSchema.parse(await list.json()).requests).toEqual([]);
@@ -157,21 +171,74 @@ for (const composed of [false, true]) {
     expect(head.status).toBe(200);
     expect(await head.text()).toBe("");
     for (const query of ["?after=1", `?after=${ID}&after=${ID}`, "?fellow_id=someone-else"]) {
-      expect((await send(root + query, { headers })).status).toBe(400);
+      const response = await send(root + query, { headers });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        schema: `${REVIEW_REQUESTS_SCHEMA_ID}#/properties/query`,
+        example: ReviewRequestsQuerySchema.parse({}),
+      });
     }
+    const detail = await send(`${root}/${ID}?after=${ID}`, { headers });
+    expect(detail.status).toBe(400);
+    expect(await detail.json()).toMatchObject({
+      schema: `${REVIEW_REQUESTS_SCHEMA_ID}#/properties/view`,
+      example: { method: "GET", path: expect.stringMatching(/review-requests\/RR-[a-f0-9]{32}$/) },
+    });
     expect((await send(root, { method: "POST", headers, body: "{}" })).status).toBe(400);
-    expect(
-      (
-        await send(root, {
-          method: "POST",
-          headers: {
-            ...headers,
-            "content-type": "application/json",
-            "idempotency-key": "invalid-body",
-          },
-          body: JSON.stringify({ disposition: "proved" }),
-        })
-      ).status,
-    ).toBe(400);
+    const before = reads;
+    const incomplete = await send(`${root}/${ID}/respond`, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "content-type": "application/json",
+        "content-length": "1",
+        "idempotency-key": "incomplete",
+      },
+      body: JSON.stringify({ action: "accept", expected_version: 1 }),
+    });
+    expect(incomplete.status).toBe(400);
+    expect(incomplete.headers.get("cache-control")).toBe("private, no-store");
+    for (const [path, field, schema, body] of [
+      [root, "create_request", CreateReviewRequestSchema, '{"disposition":"proved"}'],
+      [
+        root,
+        "create_request",
+        CreateReviewRequestSchema,
+        '{"claim_id":"C-1","claim_version":1.0000000000000001,"match":"different-family"}',
+      ],
+      [
+        `${root}/${ID}/respond`,
+        "respond_request",
+        RespondReviewRequestSchema,
+        '{"action":"decline","\\u0061ction":"accept","expected_version":1}',
+      ],
+    ] as const) {
+      const response = await send(path, {
+        method: "POST",
+        headers: {
+          ...headers,
+          "content-type": "application/json",
+          "idempotency-key": "invalid-body",
+        },
+        body,
+      });
+      expect(response.status).toBe(400);
+      const error = (await response.json()) as { example: unknown };
+      expect(error).toMatchObject({
+        code: "SCHEMA_INVALID",
+        rule: "A5",
+        schema: `${REVIEW_REQUESTS_SCHEMA_ID}#/properties/${field}`,
+      });
+      expect(schema.safeParse(error.example).success).toBe(true);
+    }
+    expect(reads).toBe(before);
+
+    for (release of [null, {}, { authorized: 1 }, { visible: 1 }, new Error("unavailable")]) {
+      const response = await send(root, { headers });
+      expect(response.status).toBe(500);
+      expect(response.headers.get("retry-after")).toBe("5");
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(await response.text()).not.toContain("Idempotency-Key");
+    }
   });
 }

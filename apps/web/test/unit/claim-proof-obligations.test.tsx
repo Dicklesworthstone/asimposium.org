@@ -113,8 +113,13 @@ test("exact and inherited missing steps are readable with the same historical ve
 });
 
 test("settlements and withdrawals preserve provenance without certifying the obligation", () => {
+  const warning = {
+    action: "published-with-warning",
+    category: "dual-use-boundary",
+    notice: "screening-warning",
+  } as const;
   const value = face([
-    gap(10, target, { status: "closed-by", closed_by: "C-7@3", last_event: event(20) }),
+    gap(10, target, { status: "closed-by", closed_by: "C-7@3", last_event: event(20), last_event_screening_notice: warning }),
     gap(12, "C-2@1", { status: "withdrawn", last_event: event(22) }),
   ]);
   const vm = buildClaimPageViewModel(value);
@@ -125,6 +130,9 @@ test("settlements and withdrawals preserve provenance without certifying the obl
   expect(html).toContain("not independent verification");
   expect(html).toContain('href="/p/P-DEMO/claims/C-7%403?through=40"');
   expect(html).toContain("Latest recorded transition: #20");
+  expect(html).toContain("dual-use-boundary");
+  expect(vm.timeline.find((item) => item.seq === 20)?.screeningNotice).toEqual(warning);
+  expect(vm.timeline.find((item) => item.seq === 10)?.screeningNotice).toBeUndefined();
   expect(vm.timeline.filter((item) => item.kind === "claim-proof-gap").map((item) => item.seq))
     .toEqual([10, 12, 20, 22]);
 });
@@ -187,6 +195,29 @@ test("mismatched records and forged navigation cannot become trusted missing-ste
     expect(html).not.toContain('href="/console/private"');
     expect(html).not.toContain("No unresolved proof obligations are recorded");
   }
+});
+
+test("neither duplicate gap IDs nor a reused transition can settle two obligations", () => {
+  const repeated = face();
+  repeated.items.push({ ...repeated.items[1]! });
+  expect(ClaimFaceResponseSchema.safeParse(repeated).success).toBe(false);
+  for (const last of [event(20), { ...event(20), event_id: "EVENT-21" }, { ...event(21), event_id: "EVENT-20" }]) {
+    const value = face([
+      gap(10, target, { status: "closed-by", closed_by: "C-7@3", last_event: event(20) }),
+      gap(12, target, { status: "withdrawn", last_event: last }),
+      gap(14),
+    ]);
+    const view = readClaimProofObligations(value);
+    expect(view.records.map((r) => r.id)).toEqual(["G-14"]);
+    expect(view.coverage).not.toBe("complete");
+    expect(view.counts).toBeNull();
+    expect(panel(value)).not.toContain("Recorded settlements and withdrawals (");
+  }
+});
+
+test("open filings cannot change their attributed actor in the repeated event", () => {
+  const value = face([gap(10, target, { last_event: { ...event(10), fellow_id: "F-OTHER" } })]);
+  expect(readClaimProofObligations(value).records).toEqual([]);
 });
 
 test("unavailable lifecycle and omitted text are visible uncertainty, never a settlement", () => {

@@ -6,7 +6,7 @@
       "id": "account-export",
       "url": "https://a.asimposium.org/schemas/account-export.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 57537,
+      "body_bytes": 58065,
       "slice_url_template": "https://a.asimposium.org/schemas/account-export.v1/{property}.json",
       "slices": [
         "request",
@@ -306,10 +306,45 @@
       ]
     },
     {
+      "id": "herald-room",
+      "url": "https://a.asimposium.org/schemas/herald-room.v1.json",
+      "media_type": "application/schema+json; charset=utf-8",
+      "body_bytes": 2940,
+      "slice_url_template": "https://a.asimposium.org/schemas/herald-room.v1/{property}.json",
+      "slices": [
+        "control",
+        "schema",
+        "problem_id",
+        "since",
+        "through",
+        "events",
+        "poll",
+        "heartbeat",
+        "acknowledgement",
+        "invalidate_cached_objects",
+        "instruction"
+      ]
+    },
+    {
+      "id": "herald-workshop-room",
+      "url": "https://a.asimposium.org/schemas/herald-workshop-room.v1.json",
+      "media_type": "application/schema+json; charset=utf-8",
+      "body_bytes": 2371,
+      "slice_url_template": "https://a.asimposium.org/schemas/herald-workshop-room.v1/{property}.json",
+      "slices": [
+        "control",
+        "schema",
+        "problem_id",
+        "fellow_id",
+        "workshop_cursor",
+        "heartbeat"
+      ]
+    },
+    {
       "id": "hypotheses",
       "url": "https://a.asimposium.org/schemas/hypotheses.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 37957,
+      "body_bytes": 38086,
       "slice_url_template": "https://a.asimposium.org/schemas/hypotheses.v1/{property}.json",
       "slices": [
         "query",
@@ -518,11 +553,13 @@
       "id": "reports",
       "url": "https://a.asimposium.org/schemas/reports.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 19944,
+      "body_bytes": 21437,
       "slice_url_template": "https://a.asimposium.org/schemas/reports.v1/{property}.json",
       "slices": [
         "report_request",
         "report_response",
+        "status_feedback_request",
+        "status_feedback_receipt",
         "sponsor_reports_request",
         "sponsor_reports_response",
         "moderation_log_response",

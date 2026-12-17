@@ -1,4 +1,5 @@
 import {
+  isTrustedStoaOrigin,
   SPONSOR_WORKSHOP_ROOM_TICKET_MAX_RESPONSE_BYTES,
   SponsorIdSchema,
   SponsorWorkshopRoomTicketRequestSchema,
@@ -39,14 +40,8 @@ function wsRoomUrl(
   fellowId: string,
   problemId: string,
 ): string | null {
-  const base = stoaOrigin?.trim() || "https://a.asimposium.org";
-  let parsed: URL;
-  try {
-    parsed = new URL(base);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  if (!isTrustedStoaOrigin(stoaOrigin)) return null;
+  const parsed = new URL(stoaOrigin);
   parsed.protocol = parsed.protocol === "https:" ? "wss:" : "ws:";
   parsed.pathname = "/v1/workshop-room";
   parsed.search = new URLSearchParams({ fellow: fellowId, problem: problemId }).toString();

@@ -3,7 +3,7 @@ import { ProblemDocumentSchema, SessionOpenResponseSchema } from "@asimposium/co
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import { EnrollmentService } from "../../src/enrollment/service.ts";
 import { createSessionRouter } from "../../src/sessions/router.ts";
-import { fixture } from "./session-routes.test.ts";
+import { fixture } from "../support/session-routes.ts";
 
 // Reuse the migrated SQLite route fixture and canonical credential store.
 // These deterministic concurrency cases are unit proof, not Workerd/D1 proof.

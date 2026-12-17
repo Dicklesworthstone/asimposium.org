@@ -1,4 +1,5 @@
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import { CURRENT_LEASE_WARNING_SQL } from "../sessions/lease-warnings.ts";
 import { VISIBLE_CITATION_REUSE_NOTICE_SQL } from "./citation-reuse-notices.ts";
 import { VISIBLE_CLAIM_NOTICE_SQL } from "./claim-notices.ts";
 import { VISIBLE_HYPOTHESIS_NOTICE_SQL } from "./hypothesis-notices.ts";
@@ -193,10 +194,12 @@ export const VISIBLE_INBOX_NOTICE_SQL = `(
 AND ((${VISIBLE_QUESTION_ANSWER_NOTICE_SQL} AND ${VISIBLE_RESEARCH_IMPACT_SQL})
   AND ${VISIBLE_CITATION_REUSE_NOTICE_SQL})`;
 
-/** Expiry ends inbox actionability, not durable history or cursor allocation.
+/** A notice stops being actionable at expiry or when its lease term ends.
  * Bind one captured request time after any visibility bindings. */
-export const UNEXPIRED_INBOX_NOTICE_SQL = `(fellow_inbox_notices.expires_at IS NULL
-  OR fellow_inbox_notices.expires_at > ?)`;
+export const UNEXPIRED_INBOX_NOTICE_SQL = `(
+  (fellow_inbox_notices.expires_at IS NULL OR fellow_inbox_notices.expires_at > ?)
+  AND ${CURRENT_LEASE_WARNING_SQL}
+)`;
 
 export const INBOX_UNACKNOWLEDGED_SQL = `
   SELECT COUNT(*) AS unack FROM fellow_inbox_notices

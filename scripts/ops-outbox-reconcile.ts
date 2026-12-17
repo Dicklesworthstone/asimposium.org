@@ -10,26 +10,43 @@
 
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
+import { OUTBOX_LAUNCH_KINDS } from "../apps/wire/src/krater/outbox-consumers.ts";
 import {
+  type OldestPendingAgeAlert,
+  type OldestPendingAgeStatus,
   OUTBOX_OLDEST_PENDING_AGE_ALERT_THRESHOLD_MS,
-  OUTBOX_PENDING_SNAPSHOT_SQL,
   oldestPendingAge,
   oldestPendingAgeAlert,
-  type PendingOutboxSnapshot,
+  pendingRoomAge,
+  QUEUE_SNAPSHOT_SQL,
+  type QueueSnapshot,
 } from "../apps/wire/src/krater/outbox-do.ts";
 import { PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL } from "../apps/wire/src/krater/public-content.ts";
 
-export interface OutboxReconcileReport {
+interface QueueReport {
+  readonly pending: number;
+  readonly oldest_pending_age_ms: number | null;
+  readonly oldest_pending_age_status: OldestPendingAgeStatus;
+  readonly oldest_pending_age_alert: OldestPendingAgeAlert;
+}
+
+function queueReport(pending: number, age: ReturnType<typeof oldestPendingAge>): QueueReport {
+  return {
+    pending,
+    oldest_pending_age_ms: age.ageMs,
+    oldest_pending_age_status: age.status,
+    oldest_pending_age_alert: oldestPendingAgeAlert(age.ageMs, age.status),
+  };
+}
+
+export interface OutboxReconcileReport extends QueueReport {
   readonly mode: "dry-run";
   readonly observed_at: string;
   readonly sqlite_path: string;
-  readonly pending: number;
+  readonly rooms: { readonly public: QueueReport; readonly workshop: QueueReport };
   readonly quarantined_count: number;
   readonly by_kind_pending: Readonly<Record<string, number>>;
   readonly by_kind_quarantined: Readonly<Record<string, number>>;
-  readonly oldest_pending_age_ms: number | null;
-  readonly oldest_pending_age_status: string;
-  readonly oldest_pending_age_alert: string;
   readonly oldest_pending_age_alert_threshold_ms: number;
   readonly unindexed_public_claims: number;
 }
@@ -40,32 +57,27 @@ export function inspectOutboxDb(
   nowMs = Date.now(),
 ): OutboxReconcileReport {
   const nowIso = new Date(nowMs).toISOString();
-  const snapshot = db
-    .prepare(OUTBOX_PENDING_SNAPSHOT_SQL)
-    .get(nowIso) as PendingOutboxSnapshot | null;
+  const snapshot = db.prepare(QUEUE_SNAPSHOT_SQL).get(nowIso) as QueueSnapshot | null;
   if (!snapshot) throw new Error("OUTBOX_SNAPSHOT_UNAVAILABLE");
-  const age = oldestPendingAge(snapshot, nowMs);
-  const alert = oldestPendingAgeAlert(age.ageMs, age.status);
 
-  const pendingByKindRows = db
+  // Malformed kinds are themselves a quarantine reason. Group them before
+  // they leave SQLite so neither arbitrary text nor object keys escape.
+  const kinds = db
     .prepare(
-      "SELECT kind, COUNT(*) AS n FROM outbox WHERE state = 'pending' AND quarantined_at IS NULL GROUP BY kind ORDER BY kind ASC",
+      `SELECT CASE WHEN kind IN (${OUTBOX_LAUNCH_KINDS.map(() => "?").join(",")})
+                   THEN kind ELSE 'unknown' END AS job_kind,
+              quarantined_at IS NOT NULL AS quarantined, COUNT(*) AS n
+         FROM outbox WHERE state = 'pending'
+        GROUP BY job_kind, quarantined ORDER BY job_kind, quarantined`,
     )
-    .all() as { kind: string; n: number }[];
-  const quarantinedByKindRows = db
-    .prepare(
-      "SELECT kind, COUNT(*) AS n FROM outbox WHERE quarantined_at IS NOT NULL GROUP BY kind ORDER BY kind ASC",
-    )
-    .all() as { kind: string; n: number }[];
-
-  const byKindPending: Record<string, number> = {};
-  for (const r of pendingByKindRows) byKindPending[r.kind] = r.n;
-  const byKindQuarantined: Record<string, number> = {};
-  let quarantinedTotal = 0;
-  for (const r of quarantinedByKindRows) {
-    byKindQuarantined[r.kind] = r.n;
-    quarantinedTotal += r.n;
-  }
+    .all(...OUTBOX_LAUNCH_KINDS) as { job_kind: string; quarantined: number; n: number }[];
+  const breakdown = (quarantined: 0 | 1) =>
+    Object.fromEntries(
+      kinds.filter((row) => row.quarantined === quarantined).map((row) => [row.job_kind, row.n]),
+    );
+  const byKindPending = breakdown(0);
+  const byKindQuarantined = breakdown(1);
+  const quarantinedTotal = Object.values(byKindQuarantined).reduce((sum, n) => sum + n, 0);
 
   const gap = db
     .prepare(
@@ -84,13 +96,20 @@ export function inspectOutboxDb(
     mode: "dry-run",
     observed_at: nowIso,
     sqlite_path: sqlitePath,
-    pending: snapshot.count,
+    ...queueReport(snapshot.count, oldestPendingAge(snapshot, nowMs)),
+    rooms: {
+      public: queueReport(
+        snapshot.public_count,
+        pendingRoomAge(snapshot.first_public, snapshot.last_public, nowMs),
+      ),
+      workshop: queueReport(
+        snapshot.workshop_count,
+        pendingRoomAge(snapshot.first_workshop, snapshot.last_workshop, nowMs),
+      ),
+    },
     quarantined_count: quarantinedTotal,
     by_kind_pending: byKindPending,
     by_kind_quarantined: byKindQuarantined,
-    oldest_pending_age_ms: age.ageMs,
-    oldest_pending_age_status: age.status,
-    oldest_pending_age_alert: alert,
     oldest_pending_age_alert_threshold_ms: OUTBOX_OLDEST_PENDING_AGE_ALERT_THRESHOLD_MS,
     unindexed_public_claims: gap.n,
   };
@@ -98,11 +117,12 @@ export function inspectOutboxDb(
 
 export function inspectOutboxSqlite(sqlitePath: string, nowMs = Date.now()): OutboxReconcileReport {
   if (!existsSync(sqlitePath)) {
-    throw new Error(`SQLITE_PATH_NOT_FOUND: ${sqlitePath}`);
+    throw new Error("SQLITE_PATH_NOT_FOUND");
   }
   const db = new Database(sqlitePath, { readonly: true });
   try {
-    return inspectOutboxDb(db, sqlitePath, nowMs);
+    // Hold one read view across the age, kind and search queries.
+    return db.transaction(() => inspectOutboxDb(db, sqlitePath, nowMs))();
   } finally {
     db.close();
   }
@@ -118,7 +138,13 @@ function parseArgs(argv: readonly string[]): {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? "";
     if (arg === "--help" || arg === "-h") help = true;
-    else if (arg === "--sqlite") sqlitePath = argv[++i] ?? null;
+    else if (
+      arg === "--sqlite" &&
+      sqlitePath === null &&
+      argv[i + 1] &&
+      !argv[i + 1]?.startsWith("-")
+    )
+      sqlitePath = argv[++i] ?? null;
     else if (arg === "--dry-run" || arg === "--json") continue;
     else return { sqlitePath: null, help: false, unknownArg: arg };
   }
@@ -128,7 +154,7 @@ function parseArgs(argv: readonly string[]): {
 if (import.meta.main) {
   const args = parseArgs(process.argv.slice(2));
   if (args.unknownArg !== null) {
-    console.error(JSON.stringify({ error: "UNKNOWN_ARGUMENT", argument: args.unknownArg }));
+    console.error(JSON.stringify({ error: "UNKNOWN_ARGUMENT" }));
     process.exit(2);
   }
   if (args.help || !args.sqlitePath) {
@@ -147,7 +173,12 @@ if (import.meta.main) {
     console.error(JSON.stringify({ error: "OUTBOX_SNAPSHOT_UNAVAILABLE" }));
     process.exit(2);
   }
-  console.log(JSON.stringify(report, null, 2));
-  if (report.oldest_pending_age_alert === "degraded") process.exit(2);
-  process.exit(report.oldest_pending_age_alert === "at-or-above-threshold" ? 1 : 0);
+  // The operator's local path is not part of the incident record.
+  const { sqlite_path: _path, ...output } = report;
+  console.log(JSON.stringify(output, null, 2));
+  const alerts = [report, report.rooms.public, report.rooms.workshop].map(
+    (q) => q.oldest_pending_age_alert,
+  );
+  if (alerts.includes("degraded")) process.exit(2);
+  process.exit(alerts.includes("at-or-above-threshold") ? 1 : 0);
 }

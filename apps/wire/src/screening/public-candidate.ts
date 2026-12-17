@@ -412,6 +412,23 @@ export async function screenPublicCandidate(
       screeningHoldResponse("provider-unavailable", decided.case_id)
     );
   }
+  // §9.1 assigns borderline cases to a trained reviewer. A fresh model
+  // verdict cannot clear that hold. Outage recovery and ordinary rescreening
+  // still run below. Keep the category private under quarantine-first.
+  if (
+    decided?.state === "pending" &&
+    decided.outcome === "quarantine" &&
+    decided.coarse_category === "dual-use-boundary"
+  ) {
+    const posture = await quarantineFirst(env, input, holdContext);
+    if (posture === undefined)
+      return screeningHoldResponse("provider-unavailable", decided.case_id);
+    return screeningHoldResponse(
+      "dual-use-boundary",
+      decided.case_id,
+      posture ? "quarantine-first" : undefined,
+    );
+  }
   // Do not buy a model decision while a required publication authority read
   // is unavailable. The work remains a private, retryable held candidate.
   if ((await quarantineFirst(env, input, holdContext)) === undefined) {

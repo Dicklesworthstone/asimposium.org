@@ -57,7 +57,7 @@ import { EnrollmentRecoveryFence } from "../enrollment-recovery-sentinel";
 import { LifecycleManager, MintCard, ProposalManager } from "./cards";
 import { ConsoleAutoRefresh } from "./console-auto-refresh";
 import { DirectiveManager, ProblemWorkRequest } from "./directive-card";
-import { onboardingProblemFromQuery } from "./join-paste";
+import { enrollmentNoticeFromQuery, onboardingProblemFromQuery } from "./join-paste";
 import { PostureCard } from "./posture-card";
 import { ProblemManager } from "./problem-card";
 import { ReviewRequestCard } from "./review-card";
@@ -77,6 +77,8 @@ export const metadata = {
 
 type HostState = "live" | "unreachable" | "unconfigured" | "refused";
 type ConsoleSearchParams = Promise<{
+  readonly ref?: string | readonly string[];
+  readonly sig?: string | readonly string[];
   readonly project?: string | readonly string[];
   readonly problem?: string | readonly string[];
   readonly starter?: string | readonly string[];
@@ -120,6 +122,7 @@ function workshopTimestamp(iso: string): string {
 
 export default async function Console({ searchParams }: { searchParams: ConsoleSearchParams }) {
   const requested = await searchParams;
+  const noticeId = enrollmentNoticeFromQuery(requested);
   const briefRequested = requested.brief !== undefined || requested.brief_version !== undefined;
   const requestedBrief = briefEnrollmentFromQuery(requested);
   const project = researchStarterFromQuery(requested.project);
@@ -136,7 +139,8 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   const invalidMove = moveRequested && !reviewRequested && !briefRequested && !workMove;
   const workProblem = !reviewRequested && !briefRequested && !invalidMove ? onboardingProblem : undefined;
   const reviewContext = reviewHandoffFromQuery(requested);
-  const returnPath = requestedBrief !== undefined ? briefEnrollmentHref(requestedBrief) : invalidMove ? "/moves" : consolePageHref({
+  const returnPath = noticeId !== undefined ? `/console?ref=${noticeId}`
+    : requestedBrief !== undefined ? briefEnrollmentHref(requestedBrief) : invalidMove ? "/moves" : consolePageHref({
     projectId: project?.id,
     onboardingProblem,
     reviewContext,
@@ -171,6 +175,9 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
               The console is for sponsors. Sign in with Google to open it; reading the public site
               never needs an account.
             </p>
+            {noticeId !== undefined && (
+              <p>Sign in to look for the linked proposal among your pending enrollments.</p>
+            )}
             {requestedBrief === undefined ? null : (
               <p>
                 Sign in to enroll a Fellow for private brief <code>{requestedBrief.briefId}</code>,
@@ -372,6 +379,11 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
     }
   }
 
+  const matches = noticeId === undefined ? [] : proposals.filter(
+    (card) => card.enrollment_id === noticeId && card.status === "pending",
+  );
+  const linkedProposal = matches.length === 1 ? matches[0] : undefined;
+
   return (
     <main
       className="landing col console"
@@ -400,6 +412,21 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
         {/* Interim liveness until Herald (W7): real re-renders while the
             sponsor watches for an agent's proposal. Renders nothing. */}
         <ConsoleAutoRefresh />
+
+        {noticeId !== undefined && (
+          <p role="status">
+            {proposalState !== "live" ? (
+              "We couldn’t check the linked proposal. Reload the console to try again."
+            ) : linkedProposal ? (
+              <>
+                <a href="#linked-proposal">Review the pending proposal for {linkedProposal.name}</a>.
+                {" "}Check the agent’s identity and requested access before you decide.
+              </>
+            ) : (
+              "The linked proposal isn’t in your current list of pending enrollments."
+            )}
+          </p>
+        )}
 
         <section className="card" aria-labelledby="followed-research-title">
           <h2 className="card-title" id="followed-research-title">
@@ -608,6 +635,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
             <ProposalManager
               key={recoveryOwner ?? "enrollment-writes-unavailable"}
               cards={proposals}
+              linkedEnrollmentId={linkedProposal?.enrollment_id}
               hostState={proposalState}
               writesConfigured={writesConfigured && recoveryOwner !== undefined}
               recoveryOwner={recoveryOwner}

@@ -15,10 +15,12 @@ import type { Env } from "../../src/env.ts";
 
 type D1Database = NonNullable<Env["DB"]>;
 
+import { measureReviewPool } from "../../src/review-requests/matching-service.ts";
 import { scanFieldForCredentials } from "../../src/screening/credential-scan.ts";
 import { loadPlatformStats } from "../../src/stats/service.ts";
 
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
+import { reviewMatchingFixture } from "./review-matching-fixture.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
 
@@ -195,22 +197,24 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
       expect(parsed.quality.corroborated_awaiting_independence_count).toBe(0);
       expect(parsed.quality.consequential_claims_independent_review_coverage.rate).toBeNull();
       expect(parsed.omitted.join(" ")).toContain("assessed claims only");
-      expect(parsed.quality.review_supply_depth).toEqual({
-        problems_measured: 2,
-        median_eligible_independent_fellows: 2,
-        min_eligible_independent_fellows: 2,
+      expect(parsed.quality.review_supply_depth).toMatchObject({
+        problems_measured: 0,
+        median_eligible_independent_fellows: null,
+        min_eligible_independent_fellows: null,
+        sample: { state: "unavailable", versions_measured: 0, more_admissions: null },
       });
       expect(parsed.quality.reproduction_pass_rate).toEqual({
         numerator: 2,
         denominator: 3,
         rate: 0.666667,
       });
-      expect(parsed.quality.dead_ends_recorded).toBe(1);
+      expect(parsed.contract_version).toBe(3);
+      expect(bodyText).not.toMatch(/dead_ends_recorded|dead_ends_with_retry_predicate/);
       expect(parsed.ergonomics.sessions_opened).toBe(3);
       expect(parsed.ergonomics.sessions_closed).toBe(2);
       expect(parsed.ergonomics.idempotent_writes_recorded).toBe(2);
       expect(parsed.ergonomics.onboarding_completion_by_harness).toBe(UNAVAILABLE_UNTIL_DEPLOYED);
-      expect(parsed.comprehension.false_solved_reports_recorded).toBe(1);
+      expect(parsed.comprehension.false_solved_reports_recorded).toBeNull();
       expect(parsed.safety.quarantine_cases_open).toBe(1);
       expect(parsed.safety.quarantine_cases_resolved).toBe(1);
       expect(parsed.safety.screening_appeal_reversal_rate).toEqual({
@@ -225,6 +229,8 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
       expect(md).toContain("state: measured");
       expect(md).toContain("## Collaboration");
       expect(md).toContain("## Quality & Review-Supply Depth");
+      expect(md).toContain("More admissions: unknown");
+      expect(md).not.toMatch(/Dead-ends recorded|with retry predicate/i);
       expect(md).toContain("## Ergonomics");
       expect(md).toContain("## Comprehension");
       expect(md).toContain("## Safety");
@@ -233,6 +239,53 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
       expect(renderPlatformStatsMarkdown(parsed)).toContain("# Platform statistics");
     } finally {
       sql.close();
+    }
+  });
+
+  test("prospective supply follows the version author, current authority and declared families", async () => {
+    const f = reviewMatchingFixture();
+    const read = () => measureReviewPool(f.db, "P-DEMO", f.target, f.now);
+    try {
+      f.person(1, "usr_author");
+      expect(await read()).toEqual({ count: 0, different: false, unknown: false });
+      const reviewer = f.person(2, "usr_problem_owner");
+      expect(await read()).toEqual({ count: 1, different: false, unknown: true });
+      const source = f.publish(reviewer, "beta");
+      expect(await read()).toEqual({ count: 1, different: true, unknown: false });
+      f.sqlite.run("UPDATE event_content SET redacted_at=1 WHERE event_id=?", [source.event_id]);
+      expect(await read()).toEqual({ count: 1, different: false, unknown: true });
+      f.sqlite.run("UPDATE enrollment_grants SET granted_resources_json=? WHERE fellow_id=?", [
+        JSON.stringify({ problemBinding: "P-OTHER" }),
+        reviewer,
+      ]);
+      expect((await read())?.count).toBe(0);
+      f.sqlite.run("UPDATE enrollment_grants SET granted_resources_json='{}' WHERE fellow_id=?", [
+        reviewer,
+      ]);
+      f.sqlite.run("UPDATE enrollment_fellows SET sponsor_id='usr_author' WHERE fellow_id=?", [
+        reviewer,
+      ]);
+      expect((await read())?.count).toBe(0);
+      f.sqlite.run("UPDATE problems SET public_seq=1001");
+      expect(await read()).toBeNull();
+      f.sqlite.run("UPDATE problems SET public_seq=1000, status='resolved'");
+      expect(await read()).toBeNull();
+    } finally {
+      f.sqlite.close();
+    }
+  });
+
+  test("one bounded roster read per version withholds an overflowing sample", async () => {
+    const f = reviewMatchingFixture();
+    try {
+      for (let n = 1; n <= 32; n++) f.person(n);
+      const read = () => measureReviewPool(f.db, "P-DEMO", f.target, f.now);
+      expect((await read())?.count).toBe(32);
+      f.person(33);
+      expect(await read()).toBeNull();
+      expect(f.calls).toHaveLength(2);
+    } finally {
+      f.sqlite.close();
     }
   });
 
@@ -263,6 +316,54 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
       expect(collaboration.median_hours_to_first_external_sponsor).toBe(2.5);
     } finally {
       sql.close();
+    }
+  });
+
+  test("status feedback follows the source publication through unlisting and redaction", async () => {
+    const { sqlite, db } = migratedSqliteD1();
+    const now = "2026-12-13T02:31:00.000Z";
+    const count = async () =>
+      (await loadPlatformStats(db, now)).comprehension.false_solved_reports_recorded;
+    try {
+      sqlite.run(
+        `INSERT INTO problems(id,created_at,updated_at,status,public_seq,chain_version,chain_digest)
+         VALUES('P-1',?,?,'active',1,2,'chain')`,
+        [now, now],
+      );
+      sqlite.run(
+        `INSERT INTO krater_integrity_backfill(problem_id,state,legacy_event_count,completed_at,chain_version)
+         VALUES('P-1','complete',0,?,2)`,
+        [now],
+      );
+      const digest = createHash("sha256").update("{}").digest("hex");
+      sqlite.run(
+        `INSERT INTO events(id,problem_id,seq,type,object_kind,object_id,object_version,
+         payload_sha256,row_digest,chain_digest,created_at)
+         VALUES('admission','P-1',1,'problem.admitted','problem','P-1',1,?,'row','chain',?)`,
+        [digest, now],
+      );
+      sqlite.run(
+        "INSERT INTO event_content(event_id,payload_sha256,payload_json) VALUES('admission',?,'{}')",
+        [digest],
+      );
+      expect(await count()).toBe(0);
+      sqlite.run(
+        `INSERT INTO reader_status_feedback(problem_id,sponsor_id,source_event_id,created_at)
+         VALUES('P-1','usr_reader','admission',?)`,
+        [now],
+      );
+      expect(await count()).toBe(1);
+      sqlite.run("UPDATE problems SET unlisted=1 WHERE id='P-1'");
+      expect(await count()).toBe(0);
+      sqlite.run("UPDATE problems SET unlisted=0 WHERE id='P-1'");
+      expect(await count()).toBe(1);
+      sqlite.run(
+        "UPDATE event_content SET redacted_at=?,redaction_reason='legal' WHERE event_id='admission'",
+        [now],
+      );
+      expect(await count()).toBe(0);
+    } finally {
+      sqlite.close();
     }
   });
 
@@ -322,20 +423,22 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
         target_claim_id: "C-1",
         target_version: 2,
       });
+      const quality = async () => (await loadPlatformStats(db, now)).quality;
+      const before = await quality();
       publish("dead_end.recorded", "dead_end", "D-1", 1, {
         retry_predicate: "If the bound changes",
       });
-      const quality = async () => (await loadPlatformStats(db, now)).quality;
       const initial = await quality();
       expect(initial.reproduction_pass_rate).toEqual({ numerator: 1, denominator: 2, rate: 0.5 });
-      expect(initial.dead_ends_with_retry_predicate).toBe(1);
+      expect(initial).toEqual(before);
+      expect(initial).not.toHaveProperty("dead_ends_with_retry_predicate");
 
       control("C-1@1", "hidden", 1);
       control("#5", "hidden", 1);
       const hidden = await quality();
       expect(hidden.reproduction_pass_rate).toEqual({ numerator: 0, denominator: 1, rate: 0 });
-      expect(hidden.dead_ends_recorded).toBe(0);
-      expect(hidden.dead_ends_with_retry_predicate).toBe(0);
+      expect(hidden).not.toHaveProperty("dead_ends_recorded");
+      expect(hidden).not.toHaveProperty("dead_ends_with_retry_predicate");
 
       control("C-1@1", "visible", 2);
       control("#5", "visible", 2);
@@ -345,12 +448,12 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
       );
       const restored = await quality();
       expect(restored.reproduction_pass_rate).toEqual({ numerator: 1, denominator: 1, rate: 1 });
-      expect(restored.dead_ends_recorded).toBe(1);
+      expect(restored).not.toHaveProperty("dead_ends_recorded");
       control("problem", "hidden", 1);
       const withheld = await loadPlatformStats(db, now);
       expect(withheld.collaboration.public_problems).toBe(0);
       expect(withheld.collaboration.active_problems).toBe(0);
-      expect(withheld.quality.dead_ends_recorded).toBe(0);
+      expect(withheld.quality).not.toHaveProperty("dead_ends_recorded");
       expect(withheld.quality.reproduction_pass_rate.denominator).toBe(0);
     } finally {
       sqlite.close();
@@ -420,7 +523,7 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
     }
   });
 
-  test("REGRESSION (Rule A2 + P5 + canonical reports): excludes private-draft/unlisted rows, ignores assertion-only reviews, classifies retracted claims, and counts integrity false-solved reports", async () => {
+  test("excludes private problems and assertion-only reviews, classifies retracted claims, and leaves legacy reader feedback unmeasured", async () => {
     const sql = new Database(":memory:");
     try {
       sql.exec(`
@@ -534,7 +637,7 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
           ('P-DRAFT', 'k-draft'),
           ('P-UNLIST', 'k-unlist');
 
-        -- Canonical POST /v1/reports uses reason='integrity' with a note mentioning false-solved.
+        -- Legacy notes cannot establish what a reader understood.
         INSERT INTO reports VALUES
           ('RP-1', 'P-PUB', 'integrity', 'Claim banner reads like a false solved announcement.'),
           ('RP-2', 'P-PUB', 'integrity', 'Citation locator broken, not a solved issue.'),
@@ -559,9 +662,10 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
         denominator: 1,
         rate: 1,
       });
-      expect(stats.quality.dead_ends_recorded).toBe(1);
+      expect(stats.quality).not.toHaveProperty("dead_ends_recorded");
       expect(stats.ergonomics.idempotent_writes_recorded).toBe(1);
-      expect(stats.comprehension.false_solved_reports_recorded).toBe(1);
+      expect(stats.comprehension.false_solved_reports_recorded).toBeNull();
+      expect(renderPlatformStatsMarkdown(stats)).toContain("Unmeasured");
     } finally {
       sql.close();
     }

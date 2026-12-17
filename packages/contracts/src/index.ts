@@ -113,6 +113,7 @@ export {
   CanonicalJsonError,
   type CanonicalJsonRefusal,
   canonicalJson,
+  parseUnambiguousJson,
 } from "./canonical-json.ts";
 export {
   type AssociatedClaimRef,
@@ -214,7 +215,9 @@ export {
   DeadEndsListQuerySchema,
   type DeadEndsListResponse,
   DeadEndsListResponseSchema,
+  deadEndRetryPaths,
   deadEndsQueryString,
+  deadEndTargetPath,
   MAX_DEAD_ENDS_PER_PAGE,
   type RecordDeadEndRequest,
   RecordDeadEndRequestSchema,
@@ -805,6 +808,10 @@ export {
   SponsorPostureClearRequestSchema,
   type SponsorPostureClearResponse,
   SponsorPostureClearResponseSchema,
+  type SponsorReportReceipt,
+  SponsorReportReceiptSchema,
+  type SponsorReportSubmission,
+  SponsorReportSubmissionSchema,
   type SponsorReportSummary,
   SponsorReportSummarySchema,
   type SponsorReportsCursor,
@@ -815,6 +822,8 @@ export {
   SponsorReportsResponseSchema,
   type SponsorScreeningPostureResponse,
   SponsorScreeningPostureResponseSchema,
+  StatusFeedbackReceiptSchema,
+  StatusFeedbackRequestSchema,
   sponsorReportsMatchRequest,
 } from "./moderation.ts";
 export {
@@ -1503,6 +1512,7 @@ export {
   WorkshopReviseRequestSchema,
 } from "./sessions.ts";
 export * from "./sponsor-activity.ts";
+export * from "./sponsor-email-preferences.ts";
 export * from "./sponsor-follows.ts";
 export * from "./statements.ts";
 export {

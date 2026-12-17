@@ -7,9 +7,31 @@ export interface StagingJoinEntry {
   readonly enrollmentId: string;
   readonly secret: string;
   readonly problemId: string;
+  readonly statementVersion?: number;
   readonly sponsorId: string;
   readonly harness: string;
 }
+
+type ClaimOpportunity =
+  | { state: "first" | "replacement"; version: number }
+  | { state: "open_claim" | "lifecycle" | "unknown" };
+export function inspectClaimOpportunity(
+  origin: string,
+  problem: string,
+  allowLoopback?: boolean,
+): Promise<ClaimOpportunity>;
+export function assessClaimOpportunities(
+  entries: readonly StagingJoinEntry[],
+  observations: ReadonlyMap<string, ClaimOpportunity>,
+): {
+  status: "conditional" | "blocked";
+  assigned_attempts: number;
+  measurable_attempts: number;
+  potentially_scorable: number;
+  required_completions: number;
+  reasons: Record<string, number>;
+  permissions: "unverified_until_approval";
+};
 
 export type StagingApproval = (ctx: {
   readonly enrollmentId: string;

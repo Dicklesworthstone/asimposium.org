@@ -22,6 +22,7 @@ import {
   OUTBOX_QUARANTINE_RECLAIM_BATCH_SIZE,
   oldestPendingAge,
   oldestPendingAgeAlert,
+  pendingRoomAge,
   validateOutboxRow,
 } from "./outbox-do";
 import { TestableKraterOutboxDrainer } from "./outbox-do-testable";
@@ -1147,7 +1148,15 @@ describe("Krater outbox Durable Object contracts", () => {
     expect(staleWrap.status).toBe(404);
     expect(await staleWrap.json()).toEqual({ code: "KRATER_OUTBOX_ROUTE_NOT_FOUND" });
 
-    for (const pathname of ["/nudge", "/drain-now"] as const) {
+    for (const pathname of ["/nudge", "/drain-now", "/observe", "/backup-observation"] as const) {
+      for (const method of ["GET", "HEAD", "PUT"]) {
+        const response = await harness.productionDrainer.fetch(
+          new Request(`https://krater-outbox.internal${pathname}`, { method }),
+        );
+        expect(response.status).toBe(404);
+        expect(row.state).toBe("pending");
+        expect(harness.alarmAt()).toBeNull();
+      }
       for (const mode of ["none", "fail-once", "hold-before-ack"] as const) {
         const refused = await harness.productionDrainer.fetch(
           new Request(`https://krater-outbox.internal${pathname}`, {
@@ -2339,6 +2348,37 @@ test("PLANTED: production SQLite snapshot excludes malformed lexical minima and 
     });
   } finally {
     sqlite.close();
+  }
+});
+
+test("room age uses the oldest outstanding generation and fails closed on clock errors", () => {
+  const now = 1_800_000_000_000;
+  const due = now - OUTBOX_OLDEST_PENDING_AGE_ALERT_THRESHOLD_MS;
+  expect(pendingRoomAge(null, null, now)).toEqual({ status: "empty", ageMs: 0 });
+  expect(pendingRoomAge(now, now, now)).toEqual({ status: "measured", ageMs: 0 });
+  for (const offset of [-1, 0, 1]) {
+    const { ageMs, status } = pendingRoomAge(due + offset, now, now);
+    expect(oldestPendingAgeAlert(ageMs, status)).toBe(
+      offset > 0 ? "below-threshold" : "at-or-above-threshold",
+    );
+  }
+  expect(pendingRoomAge(due, now + 1, now)).toEqual({
+    ageMs: null,
+    status: "degraded-future-timestamp",
+  });
+  for (const [first, last] of [
+    [null, now],
+    [now, null],
+    [-1, now],
+    [0, now],
+    [now, due],
+    [1.5, now],
+    [due, Number.MAX_SAFE_INTEGER + 1],
+  ] as const) {
+    expect(pendingRoomAge(first, last, now)).toEqual({
+      ageMs: null,
+      status: "degraded-invalid-timestamp",
+    });
   }
 });
 

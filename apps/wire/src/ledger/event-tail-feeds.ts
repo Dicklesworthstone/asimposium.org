@@ -1,5 +1,6 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope";
+import { ifNoneMatchMatches } from "../http/representation";
 import {
   type ProblemExportEvent,
   PUBLIC_EXPORT_FORMAT,
@@ -102,10 +103,7 @@ async function buildPublicExportResponse(
   });
   if (noindex) headers.set("x-robots-tag", "noindex, nofollow");
 
-  const matched = request.headers
-    .get("if-none-match")
-    ?.split(",")
-    .some((value) => ["*", etag, `W/${etag}`].includes(value.trim()));
+  const matched = ifNoneMatchMatches(request.headers.get("if-none-match"), etag);
   if (matched) return new Response(null, { status: 304, headers });
   return new Response(request.method === "HEAD" ? null : bytes, {
     status: 200,

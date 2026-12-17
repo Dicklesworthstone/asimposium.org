@@ -7,6 +7,7 @@ import { renderReviewListHtml, renderReviewListMarkdown } from "@asimposium/rend
 import { Hono } from "hono";
 import type { Env } from "../env.ts";
 import { DETAIL_NO_PUBLIC_PROBLEM, STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 import { loadReviewsList, ReviewsListReadError } from "./reviews-list-read.ts";
 
 function refusal(kind: "query" | "not-found" | "unavailable", method: string): Response {
@@ -110,9 +111,7 @@ export function createReviewListRoutes(): Hono<{ Bindings: Env }> {
         if (result.unlisted) headers.set("x-robots-tag", "noindex, nofollow");
         if (format === "html") headers.set("content-security-policy", STRICT_HTML_CSP);
         await result.assertCurrent();
-        const matches = (c.req.header("if-none-match") ?? "")
-          .split(",")
-          .some((value) => [etag, `W/${etag}`, "*"].includes(value.trim()));
+        const matches = ifNoneMatchMatches(c.req.header("if-none-match"), etag);
         return new Response(matches || c.req.method === "HEAD" ? null : body, {
           status: matches ? 304 : 200,
           headers,

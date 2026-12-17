@@ -112,6 +112,32 @@ export function parseEventTailQuery(params: URLSearchParams): EventTailQuery | u
   };
 }
 
+/** One problem-local ledger position, including an unavailable publication. */
+export function publicEventPath(problemId: string, sequence: number): string {
+  return `/r/p/${encodeURIComponent(problemId)}/events/${sequence}`;
+}
+
+export const EVENT_FEED_MEDIA_TYPES = {
+  rss: "application/rss+xml",
+  atom: "application/atom+xml",
+  json: "application/feed+json",
+} as const;
+
+export type EventFeedFormat = keyof typeof EVENT_FEED_MEDIA_TYPES;
+
+/** Feed subscriptions follow the current head, even from a pinned history. */
+export function eventFeedPath(problemId: string, format: EventFeedFormat): string {
+  return `/p/${encodeURIComponent(problemId)}/feed.${format}`;
+}
+
+export function eventFeedLinks(problemId: string) {
+  return (["rss", "atom", "json"] as const).map((format) => ({
+    label: format === "json" ? "JSON Feed" : format === "atom" ? "Atom" : "RSS",
+    type: EVENT_FEED_MEDIA_TYPES[format],
+    path: eventFeedPath(problemId, format),
+  }));
+}
+
 export function eventTailPath(
   problem: string,
   format: "json" | "ndjson" | "md",

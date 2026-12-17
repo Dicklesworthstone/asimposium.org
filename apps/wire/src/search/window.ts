@@ -1,4 +1,4 @@
-import type { SearchResultItem } from "@asimposium/contracts";
+import { SEARCH_SNIPPET_MAX_LENGTH, type SearchResultItem } from "@asimposium/contracts";
 import { SEARCH_WINDOW_MAX, type SearchPageQuery } from "@asimposium/contracts/search-pagination";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
@@ -60,6 +60,23 @@ export type SearchWindowEntry = ClaimKey | ProblemKey | ProblemStatementKey | Fe
 export interface SearchWindow {
   entries: SearchWindowEntry[];
   truncated: boolean;
+}
+
+/** The contract counts UTF-16 units. Move either cut inward if it falls
+ * between the two units of a symbol such as 𝑥. */
+export function searchTextSlice(text: string, start = 0, end = SEARCH_SNIPPET_MAX_LENGTH): string {
+  const splitsPair = (offset: number) => (text.codePointAt(offset - 1) ?? 0) > 0xffff;
+  return text.slice(splitsPair(start) ? start + 1 : start, splitsPair(end) ? end - 1 : end);
+}
+
+export function fellowSearchSnippet({
+  name,
+  model,
+  harness,
+}: Pick<FellowKey, "name" | "model" | "harness">) {
+  return searchTextSlice(
+    `Fellow ${name} (self-declared model ${model}, self-declared harness ${harness})`,
+  );
 }
 
 /** Shared by exact lookup and every lexical problem/claim selection. Filters
@@ -519,7 +536,7 @@ export async function hydrateSearchPage(
         url: `https://asimposium.org/p/${encodeURIComponent(row.problem_id)}/claims/${encodeURIComponent(row.id)}@${version}`,
         title: `Claim ${row.id}@${version} in ${row.problem_id}`,
         statement: row.statement,
-        snippet: (row.snippet ?? row.statement).slice(0, 2000),
+        snippet: searchTextSlice(row.snippet ?? row.statement),
         match_type: "lexical_fts",
         score_explanation: `bm25_rank_${row.rank.toFixed(2)}`,
         ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
@@ -540,11 +557,9 @@ export async function hydrateSearchPage(
           id: pin.id,
           url: `https://asimposium.org/p/${encodeURIComponent(pin.id)}`,
           title: pin.title,
-          snippet:
-            `${pin.title} — Public problem ${pin.id} (sequence ${pin.public_seq}, updated ${pin.updated_at})`.slice(
-              0,
-              2000,
-            ),
+          snippet: searchTextSlice(
+            `${pin.title} — Public problem ${pin.id} (sequence ${pin.public_seq}, updated ${pin.updated_at})`,
+          ),
           match_type: "lexical_fts",
           score_explanation: "problem_id_or_title_literal_match",
           ...(formulation.screening_notice === undefined
@@ -586,10 +601,7 @@ export async function hydrateSearchPage(
           id: entry.id,
           url: `https://asimposium.org/fellows/${encodeURIComponent(entry.id)}`,
           title: entry.name,
-          snippet: `Fellow ${entry.name} (model ${entry.model}, harness ${entry.harness})`.slice(
-            0,
-            2000,
-          ),
+          snippet: fellowSearchSnippet(entry),
           match_type: "lexical_fts",
           score_explanation: "fellow_name_lexical_match",
         };
@@ -608,5 +620,5 @@ function statementExcerpt(statement: string, query: string): string {
   const match = fold(statement).indexOf(fold(query));
   const start = Math.max(0, match - 160);
   const end = Math.min(statement.length, start + 1900);
-  return `${start > 0 ? "…" : ""}${statement.slice(start, end)}${end < statement.length ? "…" : ""}`;
+  return `${start > 0 ? "…" : ""}${searchTextSlice(statement, start, end)}${end < statement.length ? "…" : ""}`;
 }

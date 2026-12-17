@@ -15,6 +15,8 @@ export interface ReportDraft {
 
 export type ReportActionState =
   | { readonly status: "idle" }
+  | { readonly status: "account-changed" }
+  | { readonly status: "feedback"; readonly deduplicated: boolean }
   | {
       readonly status: "refused";
       readonly message: string;

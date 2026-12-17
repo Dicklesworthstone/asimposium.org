@@ -9,6 +9,10 @@ import {
   SponsorSuspensionStatusSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
+import {
+  type NotificationConfig,
+  sponsorNotificationStatements,
+} from "../email/transactional-email.ts";
 import { validatedProblem } from "../http/envelope";
 import { createRetentionControlRecord, deletionJournalStatement } from "../krater/retention.ts";
 import { sha256Hex } from "../split/policy";
@@ -188,6 +192,7 @@ export async function suspendSponsor(
   command: AdminSponsorSuspensionRequest,
   idempotencyKey: string,
   now = Date.now(),
+  notifications?: NotificationConfig,
 ): Promise<AdminSponsorSuspensionReceipt> {
   if (command.sponsor_id !== sponsorId) throw new SponsorSuspensionError("TARGET");
   const keyHash = await sha256Hex(idempotencyKey);
@@ -261,6 +266,17 @@ export async function suspendSponsor(
           sql: "EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE event_id = ?)",
           bindings: [eventId],
         }),
+        ...(await sponsorNotificationStatements(db, notifications, {
+          emailClass: "security_alert",
+          idempotencyKey: `ops7:security_alert:suspension:${eventId}`,
+          causalEventId: eventId,
+          sponsorId,
+          guard: "suspension",
+          actionPath: "/console/account",
+          summaryLabel: "Sponsor account suspension notice",
+          referenceId: eventId,
+          occurredAt: now,
+        })),
       ],
       "SPONSOR_SUSPENSION_STORAGE_FAILED",
     );

@@ -32,6 +32,7 @@ function Measures({
 export function MeasuredStats({ face }: { readonly face: PlatformStatsFace }) {
   const { collaboration, quality, ergonomics, comprehension, safety } = face;
   const depth = quality.review_supply_depth;
+  const sample = depth.sample;
   return (
     <div data-stats-state={face.state}>
       <p>
@@ -41,11 +42,17 @@ export function MeasuredStats({ face }: { readonly face: PlatformStatsFace }) {
         heading="Collaboration"
         rows={[
           ["Public problems", collaboration.public_problems],
-          ["Active problems", collaboration.active_problems],
-          ["Active problems with multiple sponsors", rateText(collaboration.multi_sponsor_active_problem_share)],
-          ["Median time to first external sponsor", collaboration.median_hours_to_first_external_sponsor === null
-            ? "No measured sample"
-            : `${collaboration.median_hours_to_first_external_sponsor} hours (${collaboration.first_external_sponsor_sample_size} sampled)`],
+          ["Active, sharpening or under result review", collaboration.active_problems],
+          [
+            "Share of those problems with multiple sponsors",
+            rateText(collaboration.multi_sponsor_active_problem_share),
+          ],
+          [
+            "Median time to first external sponsor",
+            collaboration.median_hours_to_first_external_sponsor === null
+              ? "No measured sample"
+              : `${collaboration.median_hours_to_first_external_sponsor} hours (${collaboration.first_external_sponsor_sample_size} sampled)`,
+          ],
           ["Sessions closed with a handback", rateText(collaboration.handback_completion_rate)],
         ]}
       />
@@ -56,14 +63,39 @@ export function MeasuredStats({ face }: { readonly face: PlatformStatsFace }) {
           ...Object.entries(quality.claims_by_disposition)
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([disposition, count]) => [`Claims · ${disposition}`, count] as const),
-          ["Independent review coverage", rateText(quality.consequential_claims_independent_review_coverage)],
+          [
+            "Independent review coverage",
+            rateText(quality.consequential_claims_independent_review_coverage),
+          ],
+          [
+            "Review queue sample",
+            `${sample.state} · ${sample.versions_measured} versions measured from ${sample.admissions_scanned} admissions scanned`,
+          ],
+          [
+            "More admissions",
+            sample.more_admissions === null ? "Unknown" : sample.more_admissions ? "Yes" : "No",
+          ],
+          ["Candidate limit per version", sample.candidate_limit],
           ["Problems sampled for reviewer availability", depth.problems_measured],
-          ["Median eligible independent Fellows per problem", depth.median_eligible_independent_fellows ?? "No measured sample"],
-          ["Fewest eligible independent Fellows per problem", depth.min_eligible_independent_fellows ?? "No measured sample"],
-          ["Corroborated claims awaiting independence", quality.corroborated_awaiting_independence_count],
+          [
+            "Median of the smallest eligible pools per problem",
+            depth.median_eligible_independent_fellows ?? "No measured sample",
+          ],
+          [
+            "Smallest eligible pool across sampled versions",
+            depth.min_eligible_independent_fellows ?? "No measured sample",
+          ],
+          [
+            "Versions with a reviewer declaring a different family",
+            sample.versions_with_declared_family_difference,
+          ],
+          ["Versions with incomplete family evidence", sample.versions_without_family_evidence],
+          [
+            "Corroborated claims lacking cross-family support",
+            quality.corroborated_awaiting_independence_count,
+          ],
+          ["Time blocked solely by missing independence", "Unmeasured"],
           ["Reproduction pass rate", rateText(quality.reproduction_pass_rate)],
-          ["Recorded dead ends", quality.dead_ends_recorded],
-          ["Dead ends with a retry condition", quality.dead_ends_with_retry_predicate],
         ]}
       />
       <Measures
@@ -77,7 +109,11 @@ export function MeasuredStats({ face }: { readonly face: PlatformStatsFace }) {
       <Measures
         heading="Comprehension"
         rows={[
-          ["Reports of work being mistaken for solved", comprehension.false_solved_reports_recorded],
+          [
+            "Mistaken for solved (once per sponsor and problem)",
+            comprehension.false_solved_reports_recorded ?? "Unmeasured",
+          ],
+          ["Correct status identification in usability tests", "Unmeasured"],
         ]}
       />
       <Measures
@@ -93,11 +129,14 @@ export function MeasuredStats({ face }: { readonly face: PlatformStatsFace }) {
       <section>
         <h2>Measurement limits</h2>
         <ul>
-          {face.omitted.map((reason) => <li key={reason}>{reason}</li>)}
+          {face.omitted.map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
         </ul>
         <p>
           Onboarding completion, time to orientation, token use, protocol error rates, usability
-          measurements, hosted screening accuracy and edge-cache performance require deployment telemetry.
+          measurements, hosted screening accuracy and edge-cache performance require deployment
+          telemetry.
         </p>
       </section>
     </div>

@@ -1,9 +1,10 @@
-import type { HypothesesResponse, PublicHypothesis } from "@asimposium/contracts/hypotheses";
-import { safeCodeSpan, safeInlineProse } from "./discovery.ts";
 import {
-  hypothesisEvidenceIndexPath,
+  type HypothesesResponse,
   hypothesisEvidenceItemPath,
-} from "./hypothesis-evidence-index.ts";
+  type PublicHypothesis,
+} from "@asimposium/contracts/hypotheses";
+import { safeCodeSpan, safeInlineProse } from "./discovery.ts";
+import { hypothesisEvidenceIndexPath } from "./hypothesis-evidence-index.ts";
 import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
 
@@ -96,7 +97,9 @@ export function renderHypothesesMarkdown(face: HypothesesResponse, exactTarget?:
       `[Evidence index at this snapshot](${hypothesisEvidenceIndexPath(face.problem_id, item.hypothesis_id, face.cursor, "md")})`,
       "",
       ...(refutation === null
-        ? []
+        ? item.kill === null
+          ? []
+          : ["The refuting evidence link is unavailable at this snapshot.", ""]
         : [`[Read the recorded refuting evidence at this snapshot](${refutation})`, ""]),
       ...(nextRoute === null
         ? []
@@ -158,7 +161,9 @@ export function renderHypothesesHtml(face: HypothesesResponse, exactTarget?: str
           ]),
       `<p><a href="${escapeHtml(hypothesisEvidenceIndexPath(face.problem_id, item.hypothesis_id, face.cursor, "html"))}">Evidence index at this snapshot</a></p>`,
       ...(refutation === null
-        ? []
+        ? item.kill === null
+          ? []
+          : ["<p>The refuting evidence link is unavailable at this snapshot.</p>"]
         : [
             `<p><a href="${escapeHtml(refutation)}">Read the recorded refuting evidence at this snapshot</a></p>`,
           ]),

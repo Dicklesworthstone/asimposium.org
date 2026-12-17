@@ -1,7 +1,9 @@
 import { ScientificProvenanceSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { authorizeFellowWrite, type FellowCredentialBinding } from "../enrollment/service.ts";
-import { type ReviewMatchCandidate, selectReviewMatch } from "./matching.ts";
+import { checkedD1Rows } from "../krater/public-content.ts";
+import { type ReviewMatchCandidate, selectReviewMatch, verifiedDeclaration } from "./matching.ts";
+import { REVIEW_MATCH_CANDIDATE_LIMIT, REVIEW_SUPPLY_SQL } from "./matching-sql.ts";
 import type { ReviewRequestTarget } from "./target.ts";
 
 /** These objects come from fixed SQL over the existing credential/grant tables,
@@ -63,4 +65,46 @@ export function matchReviewRecipient(
     },
     mayReview: matchRecipientMayReview,
   });
+}
+
+/** Aggregate only. A declared family difference is evidence for recruitment,
+ * never an award of independence credit or an assertion of availability. */
+export async function measureReviewPool(
+  db: D1Database,
+  problem: string,
+  target: ReviewRequestTarget,
+  now: number,
+) {
+  const input = JSON.stringify({
+    problem,
+    claim: target.claim_id,
+    claim_version: target.claim_version,
+    author: target.author_id,
+    author_sponsor: target.author_sponsor_id,
+    sender_sponsor: target.author_sponsor_id,
+    cursor: target.cursor,
+    now,
+  });
+  const rows = checkedD1Rows(
+    await db.prepare(REVIEW_SUPPLY_SQL).bind(input).all<ReviewMatchCandidate>(),
+    "Review supply depth measurements are unavailable.",
+  );
+  if (!rows.length || rows.length > REVIEW_MATCH_CANDIDATE_LIMIT) return null;
+  const author = ScientificProvenanceSchema.safeParse(
+    JSON.parse(target.pin.payload_json).scientific_provenance,
+  ).data?.model_family_self_declared;
+  const eligible = new Set<string>();
+  let different = false;
+  let unknown = false;
+  for (const row of rows) {
+    if (row.fellow_id === null) continue; // Empty pool at an unchanged public cursor.
+    if (!matchRecipientMayReview(row, problem, now)) continue;
+    eligible.add(row.fellow_id);
+    const source = author && row.payload_json ? await verifiedDeclaration(row) : null;
+    const family = ScientificProvenanceSchema.safeParse(source?.scientific_provenance).data
+      ?.model_family_self_declared;
+    if (!author || !family) unknown = true;
+    else if (family !== author) different = true;
+  }
+  return { count: eligible.size, different, unknown: unknown && !different };
 }

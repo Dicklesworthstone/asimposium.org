@@ -6,6 +6,7 @@ import {
   type EventTailPage,
   type PublicEventEnvelope,
 } from "../../../../packages/contracts/src/event-tail-model.ts";
+import { DISCOVERY_ORIGINS as origins } from "../../src/discovery/discovery.ts";
 import {
   eventTailFeedResponse,
   renderEventTailAtom,
@@ -76,7 +77,7 @@ describe("public feed freshness and deterministic validators", () => {
       const input = page();
       Object.freeze(input.events);
       const before = JSON.stringify(input);
-      const body = render("P-DEMO", input);
+      const body = render(origins, input);
       assert.ok(body.indexOf("event:E-3") < body.indexOf("event:E-2"));
       assert.ok(body.indexOf("event:E-2") < body.indexOf("event:E-1"));
       assert.equal(JSON.stringify(input), before);
@@ -84,7 +85,7 @@ describe("public feed freshness and deterministic validators", () => {
   }
   test("Atom updated reflects the newest visible timestamp, not the first item", () => {
     const input = page([event(1), event(3), { ...event(2), seq: 4 }]);
-    const feed = renderEventTailAtom("P-DEMO", input);
+    const feed = renderEventTailAtom(origins, input);
     assert.equal(feed.match(/<updated>(.*?)<\/updated>/)?.[1], "2026-09-03T00:00:00.000Z");
   });
   for (const events of [
@@ -102,12 +103,12 @@ describe("public feed freshness and deterministic validators", () => {
     test(`Atom has stable empty/undisclosed output (${events.length})`, async () => {
       const input = page(events);
       const url = "https://a.asimposium.org/p/P-DEMO/feed.atom";
-      const first = await eventTailFeedResponse(new Request(url), "P-DEMO", input, "atom", false);
+      const first = await eventTailFeedResponse(new Request(url), origins, input, "atom", false);
       const etag = first.headers.get("etag");
       await delay(10);
       const second = await eventTailFeedResponse(
         new Request(url, { headers: { "if-none-match": String(etag) } }),
-        "P-DEMO",
+        origins,
         input,
         "atom",
         false,
@@ -129,9 +130,9 @@ describe("public feed freshness and deterministic validators", () => {
         body_omitted: "undisclosed_event",
       },
     ]);
-    assert.equal(JSON.parse(renderEventTailJsonFeed("P-DEMO", input)).items.length, 1);
+    assert.equal(JSON.parse(renderEventTailJsonFeed(origins, input)).items.length, 1);
     assert.equal(
-      renderEventTailAtom("P-DEMO", input).match(/<updated>(.*?)<\/updated>/)?.[1],
+      renderEventTailAtom(origins, input).match(/<updated>(.*?)<\/updated>/)?.[1],
       "2026-09-01T00:00:00.000Z",
     );
   });
@@ -139,14 +140,7 @@ describe("public feed freshness and deterministic validators", () => {
     test(`${format} keeps HEAD, weak 304 and unlisted cache metadata consistent`, async () => {
       const url = "https://a.asimposium.org/p/P-DEMO/feed";
       const input = page();
-      const get = await eventTailFeedResponse(
-        new Request(url),
-        "P-DEMO",
-        input,
-        format,
-        true,
-        true,
-      );
+      const get = await eventTailFeedResponse(new Request(url), origins, input, format, true, true);
       const body = await get.text();
       assert.equal(
         Number(get.headers.get("content-length")),
@@ -154,7 +148,7 @@ describe("public feed freshness and deterministic validators", () => {
       );
       const head = await eventTailFeedResponse(
         new Request(url, { method: "HEAD" }),
-        "P-DEMO",
+        origins,
         input,
         format,
         true,
@@ -164,7 +158,7 @@ describe("public feed freshness and deterministic validators", () => {
       assert.deepEqual([...head.headers], [...get.headers]);
       const conditional = await eventTailFeedResponse(
         new Request(url, { headers: { "if-none-match": `"other", W/${get.headers.get("etag")}` } }),
-        "P-DEMO",
+        origins,
         input,
         format,
         true,

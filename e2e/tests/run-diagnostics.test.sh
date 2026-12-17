@@ -162,6 +162,162 @@ for malformed_origin in \
 done
 unset ASIMPOSIUM_TEST_STAGING_ORIGIN
 
+# Exercise each caller, including the second origin on the human plane. Even
+# valid preview hosts must stop before transport without provisioned accounts.
+check_staging_diagnostic() {
+  local lane="$1" plane="$2" value="$3" expected_status="$4" expected_code="$5"
+  local output rc=0
+  local -a preview=()
+  local -a mode=(--target staging)
+  case "$lane" in
+    error-recovery|processor-audit|ops-runbooks) mode=(--staging) ;;
+  esac
+  if [[ "$plane" == AGENT && "$lane" == human-plane ]]; then
+    preview+=("ASIMPOSIUM_STAGING_AGORA_BASE_URL=https://agora.example")
+  fi
+  if [[ "$plane" == AGENT && "$lane" == processor-audit ]]; then
+    preview+=("ASIMPOSIUM_STAGING_AGORA_BASE_URL=https://staging.asimposium.org")
+  fi
+  if [[ "$plane" == AGORA && "$lane" == processor-audit ]]; then
+    preview+=("ASIMPOSIUM_STAGING_AGENT_BASE_URL=https://a-staging.asimposium.org")
+  fi
+  if [[ -n "$value" ]]; then
+    preview+=("ASIMPOSIUM_STAGING_${plane}_BASE_URL=$value")
+  fi
+  output="$(env -i PATH="$PATH" HOME="$HOME" "${preview[@]}" \
+    bash "$repository_root/scripts/e2e-$lane.sh" "${mode[@]}" 2>&1)" || rc=$?
+  [[ "$rc" == 78 && "$output" == *"\"status\":\"$expected_status\""* \
+    && "$output" == *"\"code\":\"$expected_code\""* \
+    && "$output" == *"\"reproduce\":\"bash scripts/e2e-$lane.sh ${mode[*]}\""* \
+    && "$output" != *"https://"* && "$output" != *"canary"* ]] \
+    || fail "STAGING_DIAGNOSTIC_${lane}_${plane}_${expected_code}"
+}
+for lane in seed-ladder seed-frontier dual-use-review reports-appeals integrity-cases observability human-plane error-recovery processor-audit ops-runbooks; do
+  for plane in AGENT AGORA; do
+    [[ "$plane" == AGENT || "$lane" == human-plane || "$lane" == processor-audit ]] || continue
+    check_staging_diagnostic "$lane" "$plane" "" blocked "STAGING_${plane}_BASE_URL_MISSING"
+    for invalid in "https://a.asimposium.org" "https://preview.example/path#canary"; do
+      check_staging_diagnostic "$lane" "$plane" "$invalid" fail "STAGING_${plane}_BASE_URL_INVALID"
+    done
+  done
+  case "$lane" in
+    seed-ladder) blocked_code="STAGING_SEED_CREDENTIALS_UNPROVISIONED" ;;
+    dual-use-review|reports-appeals|integrity-cases|observability)
+      label="${lane//-/_}"
+      prefix="${label%_review}"
+      check_staging_diagnostic "$lane" AGENT "https://preview.example" fail "${prefix^^}_STAGING_ORIGIN_UNRECOGNIZED"
+      check_staging_diagnostic "$lane" AGENT "https://a-staging.asimposium.org" blocked "STAGING_${label^^}_REQUIRES_OPS3_DEPLOY"
+      continue
+      ;;
+    seed-frontier)
+      check_staging_diagnostic "$lane" AGENT "https://preview.example" fail FRONTIER_STAGING_ORIGIN_UNRECOGNIZED
+      check_staging_diagnostic "$lane" AGENT "https://a-staging.asimposium.org" blocked STAGING_FRONTIER_CREDENTIALS_UNPROVISIONED
+      continue
+      ;;
+    human-plane) blocked_code="STAGING_GOOGLE_TEST_USERS_UNPROVISIONED" ;;
+    processor-audit)
+      for plane in AGENT AGORA; do
+        check_staging_diagnostic "$lane" "$plane" "https://preview.example" fail PROCESSOR_AUDIT_STAGING_ORIGIN_UNRECOGNIZED
+      done
+      check_staging_diagnostic "$lane" AGENT "https://a-staging.asimposium.org" blocked STAGING_PROCESSOR_CANARY_NOT_PROVISIONED
+      continue
+      ;;
+    ops-runbooks)
+      check_staging_diagnostic "$lane" AGENT "https://preview.example" fail OPS_RUNBOOK_STAGING_ORIGIN_UNRECOGNIZED
+      check_staging_diagnostic "$lane" AGENT "https://a-staging.asimposium.org" blocked STAGING_OPS_RUNBOOK_DRILL_NOT_PROVISIONED
+      continue
+      ;;
+    error-recovery) blocked_code="STAGING_ERROR_RECOVERY_NOT_PROVISIONED" ;;
+    *) label="${lane//-/_}"; blocked_code="STAGING_${label^^}_REQUIRES_OPS3_DEPLOY" ;;
+  esac
+  check_staging_diagnostic "$lane" AGENT "https://preview.example" blocked "$blocked_code"
+done
+
+check_runbook_arguments() {
+  local output rc=0
+  output="$(env -i PATH="$PATH" HOME="$HOME" bash "$repository_root/scripts/e2e-ops-runbooks.sh" "$@" 2>&1)" || rc=$?
+  [[ "$rc" == 2 && "$output" == *OPS_RUNBOOK_ARGUMENT_INVALID* && "$output" != *canary* ]] \
+    || fail OPS_RUNBOOK_ARGUMENT_INVALID
+}
+check_runbook_arguments --staging --local
+check_runbook_arguments --local --staging
+check_runbook_arguments --staging --staging
+check_runbook_arguments --staging --help
+check_runbook_arguments --canary
+
+check_processor_arguments() {
+  local output rc=0
+  output="$(env -i PATH="$PATH" HOME="$HOME" bash "$repository_root/scripts/e2e-processor-audit.sh" "$@" 2>&1)" || rc=$?
+  [[ "$rc" == 2 && "$output" == *PROCESSOR_AUDIT_ARGUMENT_INVALID* && "$output" != *canary* ]] \
+    || fail PROCESSOR_AUDIT_ARGUMENT_INVALID
+}
+check_processor_arguments --staging --local
+check_processor_arguments --local --staging
+check_processor_arguments --staging --staging
+check_processor_arguments --staging --help
+check_processor_arguments --canary
+
+check_mail_refusal() {
+  local expected="$1" code="$2" output rc=0
+  shift 2
+  output="$(env -i PATH="$PATH" HOME="$HOME" bash "$repository_root/scripts/e2e-transactional-email.sh" "$@" 2>&1)" || rc=$?
+  [[ "$rc" == "$expected" && "$output" == *"$code"* && "$output" != *canary* ]] || fail "$code"
+}
+check_mail_refusal 78 STAGING_EMAIL_SINK_NOT_PROVISIONED --staging
+check_mail_refusal 2 EMAIL_ARGUMENT_INVALID --staging --local
+check_mail_refusal 2 EMAIL_ARGUMENT_INVALID --canary
+
+# Never pass host credentials into release guard tests. Even correct pins
+# may only reach a blocked decision in this environment.
+check_seed_refusal() {
+  local expected_rc="$1" expected_code="$2" output rc=0 expected_status=fail
+  shift 2
+  if [[ "$expected_rc" == 78 ]]; then expected_status=blocked; fi
+  output="$(env -i PATH="$PATH" HOME="$HOME" bash "$repository_root/scripts/e2e-seed-ladder.sh" "$@" 2>&1)" || rc=$?
+  [[ "$rc" == "$expected_rc" && "$output" == *"\"status\":\"$expected_status\""* \
+    && "$output" == *"\"code\":\"$expected_code\""* && "$output" != *canary* ]] \
+    || fail "SEED_GUARD_${expected_code}"
+}
+production_seed=(--target production --mode production-seed)
+check_seed_refusal 2 PRODUCTION_SEED_TARGET_REQUIRED --mode production-seed
+for target in staging local canary; do
+  check_seed_refusal 2 PRODUCTION_SEED_TARGET_REQUIRED --target "$target" --mode production-seed
+done
+check_seed_refusal 2 SEED_MODE_CONFLICT --target production
+check_seed_refusal 2 SEED_MODE_CONFLICT --target staging --expected-rev canary
+check_seed_refusal 2 SEED_DUPLICATE_OPTION --target staging "${production_seed[@]}"
+check_seed_refusal 2 SEED_DUPLICATE_OPTION "${production_seed[@]}" --mode verify
+check_seed_refusal 2 SEED_DUPLICATE_OPTION "${production_seed[@]}" --expected-rev canary --expected-rev replacement
+check_seed_refusal 2 SEED_DUPLICATE_OPTION "${production_seed[@]}" --expected-manifest-sha256 canary --expected-manifest-sha256 replacement
+check_seed_refusal 2 SEED_OPTION_VALUE_REQUIRED "${production_seed[@]}" --expected-rev
+check_seed_refusal 2 SEED_UNKNOWN_OPTION --canary
+check_seed_refusal 2 PRODUCTION_SEED_PINS_REQUIRED "${production_seed[@]}"
+seed_manifest=docs/seed/rungs-1-5/manifest.json
+seed_sha="$(sha256sum < "$repository_root/$seed_manifest" | cut -d' ' -f1)"
+check_seed_refusal 2 PRODUCTION_SEED_PIN_FORMAT_INVALID "${production_seed[@]}" \
+  --expected-rev 1234567 --expected-manifest-sha256 "$seed_sha"
+printf -v wrong_revision '%040d' 0
+printf -v wrong_digest '%064d' 0
+check_seed_refusal 2 PRODUCTION_SEED_PIN_FORMAT_INVALID "${production_seed[@]}" \
+  --expected-rev "$wrong_revision" --expected-manifest-sha256 canary
+if [[ -d "$repository_root/.git" ]]; then
+  seed_rev="$(git -C "$repository_root" rev-parse --verify HEAD)"
+  check_seed_refusal 2 PRODUCTION_SEED_REVISION_MISMATCH "${production_seed[@]}" \
+    --expected-rev "$wrong_revision" --expected-manifest-sha256 "$seed_sha"
+  check_seed_refusal 2 PRODUCTION_SEED_MANIFEST_DIGEST_DRIFT "${production_seed[@]}" \
+    --expected-rev "$seed_rev" --expected-manifest-sha256 "$wrong_digest"
+  if git -C "$repository_root" diff --quiet HEAD -- "$seed_manifest"; then
+    check_seed_refusal 78 PRODUCTION_SEED_CREDENTIALS_UNPROVISIONED "${production_seed[@]}" \
+      --expected-rev "${seed_rev^^}" --expected-manifest-sha256 "${seed_sha^^}"
+  else
+    check_seed_refusal 2 PRODUCTION_SEED_MANIFEST_DIGEST_DRIFT "${production_seed[@]}" \
+      --expected-rev "$seed_rev" --expected-manifest-sha256 "$seed_sha"
+  fi
+else
+  check_seed_refusal 2 PRODUCTION_SEED_REVISION_UNAVAILABLE "${production_seed[@]}" \
+    --expected-rev "$wrong_revision" --expected-manifest-sha256 "$seed_sha"
+fi
+
 temporary_root="$(make_test_root "asimposium-e2e-artifact")" || fail "TEMPORARY_FIXTURE_UNAVAILABLE"
 mkdir -p "$temporary_root/e2e" "$temporary_root/outside" || fail "TEMPORARY_FIXTURE_LAYOUT_FAILED"
 

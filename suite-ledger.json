@@ -1,0 +1,24 @@
+{
+  "optional_tier": {
+    "command": "bun run test:optional",
+    "runs_when": "Before release via bash scripts/gates.sh --optional on a host with Playwright Chromium. The gate also exercises the README session.",
+    "review_by": "2027-02-01"
+  },
+  "entries": [
+    {
+      "match": "scripts/suite/verify-export.test.ts::v5 verifies offline from one export while distinguishing signature math from pinned identity",
+      "action": "keep",
+      "reason": "Checks independent key identity. The downloaded-history journey also exercises the process exit status and advancing signatures."
+    },
+    {
+      "match": "e2e/gauntlet/state-verdict.test.ts::*",
+      "action": "keep",
+      "reason": "Rejects false completion when the publishing and closed sessions differ. A successful handback on a fresh local board does not cover scoring mistakes."
+    },
+    {
+      "match": "apps/wire/test/unit/session-routes.test.ts::*",
+      "action": "keep",
+      "reason": "Registration belongs in one file. Consumers import the fixture helpers from test/support so file isolation no longer registers the same assertions repeatedly."
+    }
+  ]
+}

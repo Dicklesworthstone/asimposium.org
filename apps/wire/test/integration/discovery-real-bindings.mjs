@@ -369,7 +369,9 @@ async function runDiscovery() {
             WORKSHOP_PUSH_BODY_INVALID: "workshop_push_request",
             PROMOTE_BODY_INVALID: "promote_request",
             REVIEW_BODY_INVALID: "review_request",
-            EVIDENCE_BODY_INVALID: "evidence_request",
+            EVIDENCE_BODY_INVALID: path.startsWith("/v1/sessions/")
+              ? "evidence_submission"
+              : "evidence_request",
           }[expectedCode];
     assert.ok(
       refused.schema === `https://a.asimposium.org/schemas/sessions.v1/${property}.json`,
@@ -382,13 +384,24 @@ async function runDiscovery() {
     assert.match(schemaResponse.headers.get("content-type"), /^application\/schema\+json/);
     const linked = await schemaResponse.json();
     assert.ok(linked.$id === refused.schema, "the served request schema must identify itself");
-    function rootHasField(schema) {
+    function rootHasField(schema, field) {
       return (
-        Object.hasOwn(schema.properties ?? {}, expectedField) ||
-        ["anyOf", "oneOf", "allOf"].some((kind) => schema[kind]?.some(rootHasField))
+        Object.hasOwn(schema.properties ?? {}, field) ||
+        ["anyOf", "oneOf", "allOf"].some((kind) =>
+          schema[kind]?.some((branch) => rootHasField(branch, field)),
+        )
       );
     }
-    assert.ok(rootHasField(linked), "the linked schema must describe the request body directly");
+    assert.ok(
+      rootHasField(linked, expectedField),
+      "the linked schema must describe the request body directly",
+    );
+    if (expectedCode === "EVIDENCE_BODY_INVALID")
+      assert.equal(
+        rootHasField(linked, "workshop_id"),
+        path.startsWith("/v1/sessions/"),
+        "only session evidence accepts a saved workshop draft",
+      );
     const { [typo]: value, ...remaining } = body;
     return { ...remaining, [fields[0]]: value };
   }

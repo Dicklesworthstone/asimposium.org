@@ -20,6 +20,7 @@ import {
 import { type Context, Hono } from "hono";
 import type { Env } from "../env";
 import { problem as problemDocument } from "../http/envelope";
+import { ifNoneMatchMatches } from "../http/representation";
 import { loadAreaDetail, loadAreasIndex } from "./areas-service";
 import { createErrorDictionaryRoutes } from "./error-dictionary-router";
 import { loadFellowCard } from "./fellow-service";
@@ -33,14 +34,6 @@ const DISCOVERY_CACHE_CONTROL = "public, max-age=60, s-maxage=60, stale-while-re
 const WITHDRAWABLE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 
 type FaceType = "json" | "markdown" | "html";
-
-function ifNoneMatchMatches(value: string | undefined, etag: string): boolean {
-  if (value === undefined) return false;
-  return value.split(",").some((candidate) => {
-    const normalized = candidate.trim();
-    return normalized === "*" || normalized === etag || normalized === `W/${etag}`;
-  });
-}
 
 async function computeStrongEtag(face: FaceType, body: string): Promise<string> {
   const digest = await crypto.subtle.digest(

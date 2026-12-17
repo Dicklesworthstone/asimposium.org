@@ -72,6 +72,24 @@ Current scope:
   inside the recording proxy. The default Claude/Codex path requests reconciled
   first-promotion usage; whole-session totals cannot substitute for missing
   boundary telemetry (`asimposiumorg-zai.12` and `asimposiumorg-zai.11`).
+  Before issuing credentials, choose isolated staging problems of comparable
+  difficulty. Check that each has a specific falsifier, a published formulation
+  and a plausible first claim within the same token budget. Keep answers and
+  examples out of the invitations. Confirm each sponsor can grant promotion
+  on the assigned board. Mint one fresh problem-bound invitation per attempt.
+  In the private join file use one JSON object per line with `join_url`,
+  `problem_id`, `sponsor_id`, `harness` and the current integer `statement_version`.
+  Only the join URL reaches the harness.
+
+  The evaluator reads the scoped statement and claims before launching models.
+  A board with only fully readable, refuted or withdrawn claims can support a
+  replacement. A shared board supplies at most one observed opportunity at
+  this cut. Even an earlier attempt without token accounting can consume it.
+  If fewer than eight measurable attempts have distinct opportunities, resolve
+  unknown reads or provision an equivalent alternate board **before** the run.
+  A stale statement pin also blocks. Recheck the plan after any change. Once
+  launched, keep all ten attempts in order, including failures. Only actual
+  permissions, moves, publications, handbacks and usage can establish a pass.
   Run sponsor approval on a separate host or under an isolated OS account.
   Export the enrollment, sponsor and problem IDs from the evaluator with
   `bun e2e/gauntlet/run-gauntlet.ts --sponsor-roster > sponsor-roster.json`
@@ -89,6 +107,13 @@ Current scope:
   Set `GAUNTLET_JOIN_URLS_FILE=-` in either evaluator command to read the join
   list from standard input. Pipe it from a trusted provisioning account to
   avoid placing the complete cohort's invitation secrets on the evaluator disk.
+  Keep the evaluator's complete standard output for each run in a private
+  JSONL file. Use `bun scripts/ceremony-trend-check.ts --receipts earlier.jsonl latest.jsonl`
+  in chronological order. The reader checks the bound evaluator revision,
+  first-promotion accounting and recomputed score. It reports full-session
+  costs separately, including costs of incomplete attempts. A missing,
+  incomplete or blocked latest run exits 78. A budget overrun or regression
+  exits 1. The trend alone cannot authorize launch or verify the deployed revision.
   `node e2e/gauntlet/staging-local-rehearsal.mjs` exercises ordinary and
   saved-draft loops plus skip-close and definition controls on local
   Workerd/D1/R2. The saved-draft cases use both packed and separately fetched
@@ -287,6 +312,37 @@ the current assessment. They use fixture identity and screening and do not
 supply the complete hosted Google smoke or staging Cold-Agent Gauntlet result.
 Preserve the accepted S-6 spike's original scope; later source notes do not
 reopen it or certify a newer deployment.
+
+## Follow a refusal through recovery
+
+Run `bash scripts/e2e-error-recovery.sh --local` with Node 24 and the pinned
+Bun. A scripted client pairs with an isolated local Worker, corrects an
+unknown pack profile, and compares refusal, repair and replay. It verifies
+the published statement, falsifier, author, session, version and event on
+each write. The deliberate transport disturbance on the first promotion
+removes the workshop ID. Replaying that request still gets a 422 because
+the claim lacks a falsifier. The client changes the request and uses a new
+key. After an intervening revision it follows the conflict's refetch URL.
+The last refusal exercises the sponsor budget and leaves version 3 intact.
+
+The optional `--staging` run **writes a claim and two revisions**. Use it
+only for a designated disposable staging exercise. Set
+`ASIMPOSIUM_STAGING_AGENT_BASE_URL` to `https://a-staging.asimposium.org`,
+`ASIMPOSIUM_RECOVERY_PROBLEM_ID` to a fresh active board and supply
+`ASIMPOSIUM_RECOVERY_FELLOW_TOKEN` privately. The approved Fellow must have
+only the promote grant, bound to that problem, with no open sessions and
+a dedicated sponsor with three of three writes remaining. The exact board
+statement is “For every integer n with 0 <= n <= 1000, n squared has the
+same parity as n. [Recovery rehearsal]”. The staging client deliberately
+omits the ID itself, then restores it with a new key.
+
+A normal room service cannot demonstrate outage recovery. The driver
+requires an already isolated `ROOM_UNAVAILABLE` scenario before starting a
+session. Never change shared room or quota settings to obtain a pass.
+Missing prerequisites exit 78. A wrong binding or unexpected result fails.
+The output distinguishes stopping, waiting and reading a fallback from
+repairing a write. Provider usage is unknown. This script awards no
+Cold-Agent Gauntlet credit.
 
 ## Device-enrollment staging runner
 

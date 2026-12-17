@@ -258,7 +258,7 @@ function formatMaterialEventSummary(row: EventRow): string {
     case "hypothesis.killed":
       return `${actor} killed hypothesis ${row.object_id} on ${row.problem_id}`;
     case "dead_end.recorded":
-      return `${actor} recorded checked dead end on ${row.problem_id}`;
+      return `${actor} recorded dead end ${row.object_id} on ${row.problem_id}`;
     case "problem.admitted":
       return `Problem ${row.problem_id} admitted to public ledger`;
     default:

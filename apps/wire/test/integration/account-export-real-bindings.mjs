@@ -160,7 +160,31 @@ await runLocalWorkerJourney(async ({ call, enroll, fixtures, sponsorCall, env })
     { sponsor_id: receiver },
     400,
   );
+  const beforeFeedback = await read(owner);
+  const submitFeedback = (expected) =>
+    sponsorCall(
+      owner,
+      "POST",
+      "/v1/sponsors/reports",
+      "sponsor.report",
+      { problem_id: problem, target: "problem", reason: "false-solved" },
+      expected,
+    );
+  await submitFeedback(201);
+  assert.equal(
+    (await read(owner, beforeFeedback.next_cursor, 409)).code,
+    "OBJECT_VERSION_CONFLICT",
+  );
   const pages = await collect(owner);
+  const feedback = (exported) =>
+    exported.flatMap((page) => page.records).filter((row) => row.kind === "reader_status_feedback");
+  const selections = feedback(pages);
+  assert.equal(selections.length, 1);
+  assert.equal(selections[0].data.problem_id, problem);
+  assert.equal(selections[0].data.reason, "false-solved");
+  assert.ok(Number.isFinite(Date.parse(selections[0].data.created_at)));
+  await submitFeedback(200);
+  assert.equal((await read(owner)).snapshot.revision, pages[0].snapshot.revision);
   for (const kind of ["workshop", "workshop_history"]) {
     const record = pages.flatMap((page) => page.records).find((row) => row.kind === kind);
     assert.equal(
@@ -171,7 +195,9 @@ await runLocalWorkerJourney(async ({ call, enroll, fixtures, sponsorCall, env })
   }
   assert.ok(JSON.stringify(pages).includes(directive));
   assert.ok(JSON.stringify(pages).includes(firstDirective));
-  assert.ok(!JSON.stringify(await collect(receiver)).includes(fullBody));
+  const other = await collect(receiver);
+  assert.ok(!JSON.stringify(other).includes(fullBody));
+  assert.deepEqual(feedback(other), []);
   assert.ok(!JSON.stringify(pages).includes(token));
   assert.ok(!JSON.stringify(pages).includes(invitation.secret));
   assert.ok(!JSON.stringify(pages).includes(claimed.flow_handle));
@@ -241,7 +267,9 @@ await runLocalWorkerJourney(async ({ call, enroll, fixtures, sponsorCall, env })
     "OBJECT_VERSION_CONFLICT",
   );
   const previousOwner = JSON.stringify(await collect(owner));
-  const newOwner = JSON.stringify(await collect(receiver));
+  const transferredPages = await collect(receiver);
+  assert.deepEqual(feedback(transferredPages), []);
+  const newOwner = JSON.stringify(transferredPages);
   assert.ok(!previousOwner.includes(fullBody));
   assert.ok(previousOwner.includes(directive));
   assert.ok(previousOwner.includes(firstDirective));

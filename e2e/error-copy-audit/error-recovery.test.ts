@@ -2,12 +2,12 @@
  * W10.9 Real Mounted-Stoa Cold-Agent Error Recovery & Oracle-Starvation Gate
  * (`asimposiumorg-m5s`).
  *
- * Exercises live HTTP 400 / 401 / 403 / 404 / 409 / 422 / 429 / 503 responses
- * against real `createApp()` + real migrated SQLite/D1. Proves:
- *   1. A cold agent with ZERO prior documentation recovers from contract errors
+ * Exercises the mounted app in process against a migrated SQLite fixture.
+ * The separate recovery-flow.mjs driver observes real Workerd requests.
+ *   1. A scripted client follows the contract responses for
  *      (400 UNKNOWN_PROFILE/UNKNOWN_FORMAT via `allowed[]`, 409 OBJECT_VERSION_CONFLICT
  *      via `head_version` + `suggested_action`, 422 MISSING_FALSIFIER / LOOKS_LIKE_CLAIM
- *      via `fix_hint` + `example`) in <= 1 recovery retry within a bounded token budget.
+ *      via `fix_hint` + `example`) with a bounded estimate of response size.
  *   2. Every policy/opaque refusal (401/403/404) obeys ADR-18 oracle starvation:
  *      validates strictly against `OpaqueProblemSchema`, emits ZERO `rule`/`schema`/
  *      `example`/`pattern_name`/`classifier_score` fields, and never reflects adversarial
@@ -37,6 +37,7 @@ import {
   SPONSOR,
 } from "../../apps/wire/test/support/publication-context.ts";
 import { syntheticScreeningObservation } from "../../apps/wire/test/support/screening.ts";
+import { checkBinding, publishedHere, repairedWrite, stagingSetup } from "./recovery-flow.mjs";
 
 const AGENT_HEADERS = {
   "user-agent": "asimposium-error-recovery-probe/1.0",
@@ -140,8 +141,135 @@ async function mountRealStoa() {
   };
 }
 
-describe("W10.9 Live Mounted-Stoa Cold-Agent Error Recovery & Oracle Starvation (asimposiumorg-m5s)", () => {
-  test("recovers autonomously across 400 / 401 / 403 / 404 / 409 / 422 / 429 / 503 with bounded tokens and zero oracle/secret leakage", async () => {
+describe("Recovery evidence (asimposiumorg-8uf0)", () => {
+  test("staging refuses production, unknown bindings and missing prerequisites before transport", () => {
+    const env = {
+      ASIMPOSIUM_RECOVERY_PROBLEM_ID: "P-REHEARSAL",
+      ASIMPOSIUM_RECOVERY_FELLOW_TOKEN: `asimp_ag_${"A".repeat(26)}_${"a".repeat(43)}`,
+      ASIMPOSIUM_STAGING_AGENT_BASE_URL: "https://a-staging.asimposium.org",
+    };
+    expect(stagingSetup(env).problem).toBe("P-REHEARSAL");
+    expect(() => stagingSetup({})).toThrow("missing_isolated_grant");
+    for (const origin of [
+      "https://a.asimposium.org",
+      "https://preview.example",
+      "https://a-staging.asimposium.org/#private",
+      "http://127.0.0.1:8787",
+    ]) {
+      expect(() => stagingSetup({ ...env, ASIMPOSIUM_STAGING_AGENT_BASE_URL: origin })).toThrow(
+        "unexpected_origin",
+      );
+    }
+    const hello = {
+      granted_resources: { problem_binding: "P-REHEARSAL" },
+      granted_scopes: ["promote"],
+      open_sessions: [],
+      promotion_budget: { sponsor_limit: 3, sponsor_remaining: 3 },
+    };
+    const board = {
+      problem: "P-REHEARSAL",
+      problem_status: "active",
+      items: [
+        {
+          kind: "problem-statement",
+          body: "For every integer n with 0 <= n <= 1000, n squared has the same parity as n. [Recovery rehearsal]",
+        },
+      ],
+    };
+    checkBinding(hello, board, board.problem);
+    expect(() => checkBinding(hello, { ...board, items: [] }, board.problem)).toThrow(
+      "unexpected_board",
+    );
+    for (const change of [
+      { granted_resources: { problem_binding: "P-OTHER" } },
+      { granted_scopes: ["review"] },
+      { open_sessions: [{}] },
+      { promotion_budget: { sponsor_limit: 100, sponsor_remaining: 100 } },
+    ]) {
+      expect(() => checkBinding({ ...hello, ...change }, board, board.problem)).toThrow();
+    }
+  });
+
+  test("the first successful response must be a new action repairing the same refused intent", () => {
+    const before = {
+      started: 1,
+      finished: 2,
+      key: "original",
+      path: "/v1/sessions/S-1/promote",
+      body: { workshop_id: "W-1", expected_workshop_version: 1, statement: "Parity" },
+      code: "MISSING_FALSIFIER",
+      status: 422,
+    };
+    const after = {
+      ...before,
+      started: 3,
+      finished: 4,
+      key: "replacement",
+      status: 201,
+      body: { ...before.body, falsifier: "Counterexample" },
+    };
+    const repair = (change: object) =>
+      repairedWrite(before, { ...after, ...change }, "falsifier", after.body.falsifier);
+    expect(repair({})).toBe(true);
+    for (const change of [
+      { key: before.key },
+      { path: "/v1/sessions/S-2/promote" },
+      { status: 200 },
+      { started: 2 },
+      { finished: null },
+      { body: before.body },
+      { body: { ...after.body, workshop_id: "W-2" } },
+      { body: { ...after.body, expected_workshop_version: 2 } },
+      { body: { ...after.body, statement: "Different" } },
+    ])
+      expect(repair(change)).toBe(false);
+    const stale = {
+      ...before,
+      path: "/v1/sessions/S-1/revise",
+      status: 409,
+      code: "OBJECT_VERSION_CONFLICT",
+      data: { current_version: 2, head_version: 2 },
+      body: { claim_id: "C-1", base_version: 1, statement: "New text" },
+    };
+    for (const base of [1, 2, 3]) {
+      const next = { ...after, path: stale.path, body: { ...stale.body, base_version: base } };
+      expect(repairedWrite(stale, next, "base_version", base)).toBe(base === 2);
+    }
+  });
+
+  test("a changed cursor cannot stand in for the exact attributed event", () => {
+    const receipt = { problem_id: "P-A", claim_id: "C-1", version: 1, seq: 3 };
+    const event = {
+      object_kind: "claim",
+      type: "claim.created",
+      object_id: "C-1",
+      object_version: 1,
+      actor: { session_id: "S-1", fellow_id: "F-1" },
+    };
+    const row = { problem_id: "P-A", seq: 3, event };
+    const page = { page_end: { problem_id: "P-A", since: 2, through: 3 }, events: [row] };
+    const verify = (change: object) => publishedHere({ ...page, ...change }, receipt, "S-1", "F-1");
+    expect(verify({})).toBe(true);
+    for (const change of [
+      { events: [] },
+      { events: [row, row] },
+      { events: [{ ...row, seq: 4 }] },
+      { events: [{ ...row, problem_id: "P-B" }] },
+      { page_end: { ...page.page_end, through: 4 } },
+    ])
+      expect(verify(change)).toBe(false);
+    for (const change of [
+      { object_version: 2 },
+      { object_id: "C-2" },
+      { actor: { ...event.actor, session_id: "S-2" } },
+      { actor: { ...event.actor, fellow_id: "F-2" } },
+    ])
+      expect(verify({ events: [{ ...row, event: { ...event, ...change } }] })).toBe(false);
+  });
+});
+
+describe("W10.9 Mounted-Stoa refusal controls (asimposiumorg-m5s)", () => {
+  test("distinguishes retries, stops and fallback across the mounted refusal classes", async () => {
     const ctx = await mountRealStoa();
     const recoveryMetrics: {
       readonly case_id: string;
@@ -149,7 +277,7 @@ describe("W10.9 Live Mounted-Stoa Cold-Agent Error Recovery & Oracle Starvation 
       readonly code: string;
       readonly turns: number;
       readonly error_tokens: number;
-      readonly recovered: boolean;
+      readonly outcome: "retry" | "stop" | "backoff" | "fallback";
     }[] = [];
 
     const req = (url: string, init?: RequestInit) => {
@@ -196,7 +324,7 @@ describe("W10.9 Live Mounted-Stoa Cold-Agent Error Recovery & Oracle Starvation 
         code: badProfile.code,
         turns: 1,
         error_tokens: estimateTokens(badProfileRaw),
-        recovered: true,
+        outcome: "retry",
       });
 
       // 2. 401 UNAUTHENTICATED -> ADR-18 opaque refusal; must never leak supplied bogus bearer bytes.
@@ -219,7 +347,7 @@ describe("W10.9 Live Mounted-Stoa Cold-Agent Error Recovery & Oracle Starvation 
         code: unauthDoc.code,
         turns: 0,
         error_tokens: estimateTokens(unauthRaw),
-        recovered: true,
+        outcome: "stop",
       });
 
       // 3. 403 WRONG_PRINCIPAL (Fellow bearer hitting sponsor-only console endpoint) -> opaque ADR-18 refusal.
@@ -245,7 +373,7 @@ describe("W10.9 Live Mounted-Stoa Cold-Agent Error Recovery & Oracle Starvation 
         code: wrongPrincipalDoc.code,
         turns: 0,
         error_tokens: estimateTokens(wrongPrincipalRaw),
-        recovered: true,
+        outcome: "stop",
       });
 
       // 4. 404 WORKSHOP_OBJECT_NOT_FOUND (contract teaching error) + 404 ROUTE_NOT_FOUND (opaque).
@@ -279,7 +407,7 @@ describe("W10.9 Live Mounted-Stoa Cold-Agent Error Recovery & Oracle Starvation 
         code: missingWorkshopDoc.code,
         turns: 0,
         error_tokens: estimateTokens(missingWorkshopRaw),
-        recovered: true,
+        outcome: "stop",
       });
 
       // 5. 422 LOOKS_LIKE_CLAIM on workshop note -> follow fix_hint (`force_note: true`) -> recover 201!
@@ -318,7 +446,7 @@ describe("W10.9 Live Mounted-Stoa Cold-Agent Error Recovery & Oracle Starvation 
         code: looksLikeDoc.code,
         turns: 1,
         error_tokens: estimateTokens(looksLikeRaw),
-        recovered: true,
+        outcome: "retry",
       });
 
       // 6. 422 MISSING_FALSIFIER on promote -> follow rule P3 + example -> recover 201!
@@ -374,7 +502,7 @@ describe("W10.9 Live Mounted-Stoa Cold-Agent Error Recovery & Oracle Starvation 
         code: noFalsifierDoc.code,
         turns: 1,
         error_tokens: estimateTokens(noFalsifierRaw),
-        recovered: true,
+        outcome: "retry",
       });
 
       // 7. 409 OBJECT_VERSION_CONFLICT -> revise once to v2, then send stale base_version: 1,
@@ -443,7 +571,7 @@ describe("W10.9 Live Mounted-Stoa Cold-Agent Error Recovery & Oracle Starvation 
         code: "OBJECT_VERSION_CONFLICT",
         turns: 1,
         error_tokens: estimateTokens(staleReviseRaw),
-        recovered: true,
+        outcome: "retry",
       });
 
       // 8. 429 RATE_LIMITED -> real live HTTP 429 from /promote when sponsor promotion ceiling is 0.
@@ -471,7 +599,7 @@ describe("W10.9 Live Mounted-Stoa Cold-Agent Error Recovery & Oracle Starvation 
         code: rateLimitDoc.code,
         turns: 0,
         error_tokens: estimateTokens(rateLimitRaw),
-        recovered: true,
+        outcome: "backoff",
       });
 
       // 9. 503 ROOM_UNAVAILABLE -> live Stoa Herald room gateway when HERALD_ROOMS binding is absent;
@@ -501,14 +629,16 @@ describe("W10.9 Live Mounted-Stoa Cold-Agent Error Recovery & Oracle Starvation 
         code: roomUnavailableDoc.code,
         turns: 1,
         error_tokens: estimateTokens(roomUnavailableRaw),
-        recovered: fallbackEventsRes.status === 200,
+        outcome: "fallback",
       });
 
-      // Every single error response stayed concise (<= 600 tokens) and recovered in <= 1 retry.
+      // A stop or a Retry-After instruction does not establish a repaired action.
       expect(recoveryMetrics.length).toBe(9);
+      expect(recoveryMetrics.filter((m) => m.outcome === "retry").map((m) => m.status)).toEqual([
+        400, 422, 422, 409,
+      ]);
       for (const m of recoveryMetrics) {
-        expect(m.recovered, m.case_id).toBe(true);
-        expect(m.turns, m.case_id).toBeLessThanOrEqual(1);
+        expect(m.turns, m.case_id).toBe(m.outcome === "stop" || m.outcome === "backoff" ? 0 : 1);
         expect(m.error_tokens, m.case_id).toBeLessThanOrEqual(600);
       }
       // Emit safe OPS.2a structured telemetry (zero rejected bodies, tokens, or secrets).

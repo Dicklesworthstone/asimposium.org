@@ -21,9 +21,14 @@ import {
   resolveIntegrityCase,
   respondToIntegrityCase,
 } from "../../src/moderation/integrity-store.ts";
-import { readOperatorReportDetail } from "../../src/moderation/report-detail.ts";
+import { operatorAuditHistory } from "../../src/moderation/operator-http.ts";
+import {
+  operatorReportDetail,
+  readOperatorReportDetail,
+} from "../../src/moderation/report-detail.ts";
 import {
   currentContentControl,
+  listOperatorAudit,
   listPendingReports,
   resolveReport,
 } from "../../src/moderation/store.ts";
@@ -446,9 +451,14 @@ function beforeBatch(db: D1Database, hook: () => Promise<void>): D1Database {
   } as D1Database;
 }
 
+const operatorReader = { actorClass: "operator", actorId: INTEGRITY_OPERATOR } as const;
+const sponsorReader = { actorClass: "sponsor", actorId: SPONSOR } as const;
+const unrelatedReader = { actorClass: "sponsor", actorId: "usr_integrity_other" } as const;
+
 test("integrity review pins the original source, records a sponsor response and one independent appeal without changing science", async () => {
   const f = await setup();
-  const originalSource = (await readOperatorReportDetail(f.db, f.reportId))!.source;
+  const originalSource = (await readOperatorReportDetail(f.db, f.reportId, INTEGRITY_OPERATOR))
+    ?.source;
   const correction = await f.publish("C-1", 2);
   const publicState = f.state();
   const request = openRequest(f.reportId);
@@ -456,20 +466,22 @@ test("integrity review pins the original source, records a sponsor response and 
   expect(await openIntegrityCase(f.db, INTEGRITY_OPERATOR, request, "open-one")).toEqual(opened);
   expect(opened).toMatchObject({ revision: 1, state: "open", appeals_used: 0 });
   expect(count(f, "integrity_cases")).toBe(1);
-  expect((await listPendingReports(f.db)).totalPending).toBe(0);
-  const own = await queryIntegrityCases(f.db, { limit: 20 }, SPONSOR);
+  expect((await listPendingReports(f.db, INTEGRITY_OPERATOR)).totalPending).toBe(0);
+  const own = await queryIntegrityCases(f.db, { limit: 20 }, sponsorReader);
   expect(own.cases.map((item) => item.case_id)).toEqual([opened.case_id]);
-  expect((await queryIntegrityCases(f.db, { limit: 20 }, "usr_integrity_other")).cases).toEqual([]);
+  expect((await queryIntegrityCases(f.db, { limit: 20 }, unrelatedReader)).cases).toEqual([]);
   const read = { case_id: opened.case_id, after_revision: 0, limit: 20 };
-  const detail = await readIntegrityCase(f.db, read, SPONSOR);
+  const detail = await readIntegrityCase(f.db, read, sponsorReader);
   expect(detail.case.source.target_ref).toBe("C-1@1");
-  if (originalSource.state !== "available") throw new Error("Expected retained source");
+  if (originalSource?.state !== "available") throw new Error("Expected retained source");
   expect(detail.case.source.event_id).toBe(originalSource.event_id);
   expect(JSON.stringify(detail)).not.toContain("PRIVATE_REPORTER_NOTE");
   expect(JSON.stringify(detail)).not.toContain(INTEGRITY_REPORTER);
   expect("report_id" in detail).toBe(false);
-  expect(await readIntegrityCase(f.db, read)).toMatchObject({ report_id: f.reportId });
-  await expect(readIntegrityCase(f.db, read, "usr_integrity_other")).rejects.toThrow("NOT_FOUND");
+  expect(await readIntegrityCase(f.db, read, operatorReader)).toMatchObject({
+    report_id: f.reportId,
+  });
+  await expect(readIntegrityCase(f.db, read, unrelatedReader)).rejects.toThrow("NOT_FOUND");
 
   const response = { case_id: opened.case_id, expected_revision: 1, response: INTEGRITY_RESPONSE };
   const responded = await respondToIntegrityCase(f.db, SPONSOR, response, "response-one");
@@ -495,7 +507,7 @@ test("integrity review pins the original source, records a sponsor response and 
   expect(resolved).toMatchObject({ revision: 3, state: "resolved", appeals_used: 0 });
   expect(reportState(f, f.reportId)).toBe("dismissed");
   await f.publish("C-1", 3);
-  const corrected = await readIntegrityCase(f.db, read, SPONSOR);
+  const corrected = await readIntegrityCase(f.db, read, sponsorReader);
   expect(corrected.case.corrections).toMatchObject([
     {
       target_ref: "C-1@2",
@@ -516,7 +528,7 @@ test("integrity review pins the original source, records a sponsor response and 
   );
   expect(appeal).toMatchObject({ revision: 4, state: "open", action: "appealed", appeals_used: 1 });
   expect(reportState(f, f.reportId)).toBe("pending");
-  const reopened = await readIntegrityCase(f.db, read, SPONSOR);
+  const reopened = await readIntegrityCase(f.db, read, sponsorReader);
   expect(reopened.case).toMatchObject({ outcome: null, rationale: null, corrections: [] });
   await expect(
     resolveIntegrityCase(
@@ -552,7 +564,7 @@ test("integrity review pins the original source, records a sponsor response and 
   expect(f.state()).toEqual(scienceAfterNewVersion);
   expect(publicState.events).toHaveLength(2);
   expect(count(f, "content_controls")).toBe(0);
-  const all = await readIntegrityCase(f.db, read, SPONSOR);
+  const all = await readIntegrityCase(f.db, read, sponsorReader);
   expect(all.actions.map((item) => item.kind)).toEqual([
     "opened",
     "response",
@@ -562,9 +574,9 @@ test("integrity review pins the original source, records a sponsor response and 
   ]);
   expect(count(f, "integrity_case_actions")).toBe(5);
   expect(count(f, "integrity_command_receipts")).toBe(5);
-  const firstPage = await readIntegrityCase(f.db, { ...read, limit: 2 }, SPONSOR);
+  const firstPage = await readIntegrityCase(f.db, { ...read, limit: 2 }, sponsorReader);
   expect(firstPage).toMatchObject({ has_more: true, next_after_revision: 2 });
-  const secondPage = await readIntegrityCase(f.db, { ...read, after_revision: 2 }, SPONSOR);
+  const secondPage = await readIntegrityCase(f.db, { ...read, after_revision: 2 }, sponsorReader);
   expect(secondPage.actions.map((item) => item.revision)).toEqual([3, 4, 5]);
   const auditAndNotices = JSON.stringify({
     audit: f.sql.query("SELECT reason FROM operator_audit").all(),
@@ -635,9 +647,115 @@ test("known subject, reporter and correction-author conflicts cannot be waived b
     ),
   ).rejects.toThrow("SOURCE_UNAVAILABLE");
   expect(
-    (await readIntegrityCase(f.db, { case_id: opened.case_id, after_revision: 0, limit: 20 })).case
-      .revision,
+    (
+      await readIntegrityCase(
+        f.db,
+        { case_id: opened.case_id, after_revision: 0, limit: 20 },
+        operatorReader,
+      )
+    ).case.revision,
   ).toBe(1);
+});
+
+test("audit history filters case IDs and private dismissal reasons before the limit", async () => {
+  const f = await setup();
+  await f.publish("C-2");
+  const other = await f.report("C-2@1", "usr_integrity_other");
+  const opened = await openIntegrityCase(
+    f.db,
+    INTEGRITY_OPERATOR,
+    openRequest(other.report_id),
+    "other-report",
+  );
+  const reason = "Private dismissal rationale for the reporting sponsor's allegation.";
+  expect(
+    (
+      await resolveReport(f.db, INTEGRITY_OPERATOR, {
+        reportId: f.reportId,
+        resolution: "dismiss",
+        reason,
+      })
+    ).ok,
+  ).toBe(true);
+  const audit = await operatorAuditHistory(f.db, INTEGRITY_REPORTER);
+  expect(audit.headers.get("cache-control")).toBe("private, no-store");
+  const body = await audit.text();
+  expect(body).not.toContain(f.reportId);
+  expect(body).not.toContain(reason);
+  expect(body).toContain(opened.case_id);
+  expect(await listOperatorAudit(f.db, INTEGRITY_REPORTER, 1)).toMatchObject([
+    { target_id: opened.case_id },
+  ]);
+  expect(await listOperatorAudit(f.db, SPONSOR)).toEqual([]);
+  expect(await listOperatorAudit(f.db, INTEGRITY_OPERATOR)).toMatchObject([
+    { target_id: f.reportId, reason },
+    { target_id: opened.case_id },
+  ]);
+  expect(count(f, "operator_audit")).toBe(2);
+});
+
+test("an appeal cannot drop a prior correction author's conflict, even across a transfer", async () => {
+  const f = await setup();
+  const opened = await openIntegrityCase(f.db, INTEGRITY_OPERATOR, openRequest(f.reportId), "open");
+  const fellow = "F-CORRECTION";
+  f.sql
+    .query(`INSERT INTO enrollment_fellows
+      (fellow_id,sponsor_id,name,model,harness,created_at) VALUES(?,?,?,?,?,?)`)
+    .run(fellow, INTEGRITY_APPEAL_OPERATOR, "correction", "model", "harness", Date.now());
+  await f.publish("C-2", 1, { fellow, sponsor: INTEGRITY_APPEAL_OPERATOR });
+  await resolveIntegrityCase(
+    f.db,
+    INTEGRITY_OPERATOR,
+    {
+      ...resolveRequest(opened.case_id, 1),
+      correction_refs: [{ problem_id: PROBLEM, target_ref: "C-2@1" }],
+    },
+    "corrected",
+  );
+  await respondToIntegrityCase(
+    f.db,
+    SPONSOR,
+    { case_id: opened.case_id, expected_revision: 2, response: INTEGRITY_RESPONSE },
+    "appeal",
+  );
+  const request = resolveRequest(opened.case_id, 3);
+  const next = "usr_integrity_other";
+  const changed = beforeBatch(f.db, async () => {
+    const now = Date.now();
+    f.sql
+      .query(`INSERT INTO sponsor_fellow_transfers
+        (transfer_id,fellow_id,source_sponsor_id,target_sponsor_id,status,transfer_manifest_json,
+         request_digest,created_at,expires_at,resolved_at)
+        VALUES(?,?,?,?,'accepted','{}',?,?,?,?)`)
+      .run(
+        `TRF-${"B".repeat(26)}`,
+        fellow,
+        INTEGRITY_APPEAL_OPERATOR,
+        next,
+        "b".repeat(64),
+        now,
+        now + 1000,
+        now,
+      );
+    f.sql
+      .query("UPDATE enrollment_fellows SET sponsor_id = ? WHERE fellow_id = ?")
+      .run(next, fellow);
+  });
+  await expect(resolveIntegrityCase(changed, next, request, "race")).rejects.toThrow("CONFLICT");
+  for (const actorId of [INTEGRITY_APPEAL_OPERATOR, next]) {
+    const reader = { actorClass: "operator", actorId } as const;
+    expect((await queryIntegrityCases(f.db, { limit: 1 }, reader)).cases).toEqual([]);
+    expect((await operatorReportDetail(f.db, f.reportId, actorId)).status).toBe(404);
+    expect(await listOperatorAudit(f.db, actorId)).toEqual([]);
+    await expect(resolveIntegrityCase(f.db, actorId, request, "appealed")).rejects.toThrow(
+      "NOT_FOUND",
+    );
+  }
+  expect(count(f, "integrity_case_actions")).toBe(3);
+  expect(count(f, "integrity_command_receipts")).toBe(3);
+  expect(count(f, "operator_audit")).toBe(2);
+  const accepted = await resolveIntegrityCase(f.db, "usr_independent", request, "independent");
+  expect(accepted.revision).toBe(4);
 });
 
 test("three integrity allegations do not hide a public claim; generic uphold cannot bypass a case", async () => {
@@ -661,10 +779,55 @@ test("three integrity allegations do not hide a public claim; generic uphold can
     }),
   ).toMatchObject({ ok: false, reason: "integrity-case-owned" });
   expect(
-    (await readIntegrityCase(f.db, { case_id: opened.case_id, after_revision: 0, limit: 20 })).case
-      .state,
+    (
+      await readIntegrityCase(
+        f.db,
+        { case_id: opened.case_id, after_revision: 0, limit: 20 },
+        operatorReader,
+      )
+    ).case.state,
   ).toBe("open");
   expect(count(f, "content_controls")).toBe(0);
+});
+
+test("an integrity case cannot prolong an unrelated community visibility hold", async () => {
+  for (const state of ["pending", "confirmed"]) {
+    const f = await setup();
+    const opened = await openIntegrityCase(
+      f.db,
+      INTEGRITY_OPERATOR,
+      openRequest(f.reportId),
+      "case",
+    );
+    if (state === "confirmed") {
+      await resolveIntegrityCase(
+        f.db,
+        INTEGRITY_OPERATOR,
+        { ...resolveRequest(opened.case_id, 1), outcome: "confirmed" },
+        "decision",
+      );
+    }
+    const spam = await f.report("C-1@1", "usr_first_reader", "spam");
+    await f.report("C-1@1", "usr_second_reader", "spam");
+    await f.report("C-1@1", "usr_third_reader", "spam");
+    expect(await currentContentControl(f.db, PROBLEM, "C-1")).toMatchObject({
+      visibility: "hidden",
+      source: "community-reports",
+    });
+    expect(
+      (
+        await resolveReport(f.db, INTEGRITY_OPERATOR, {
+          reportId: spam.report_id,
+          resolution: "dismiss",
+          reason: "The independent spam allegations do not support a hold.",
+        })
+      ).ok,
+    ).toBe(true);
+    expect((await currentContentControl(f.db, PROBLEM, "C-1"))?.visibility).toBe("visible");
+    expect(
+      (await readOperatorReportDetail(f.db, f.reportId, INTEGRITY_OPERATOR))?.report.status,
+    ).toBe(state === "pending" ? "pending" : "upheld");
+  }
 });
 
 test("a case and generic dismissal cannot both win a stale report snapshot", async () => {

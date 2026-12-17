@@ -441,7 +441,6 @@ export async function reviewRequestView(
   }
   let openSession: ReviewRequestView["next_actions"][number] | undefined;
   if (
-    !statement &&
     status === "accepted" &&
     !session.success &&
     !recovery &&
@@ -453,18 +452,27 @@ export async function reviewRequestView(
       // Acceptance does not keep a session alive or preserve a write grant.
       // Current token AND Fellow grants must still permit this recipient's
       // review before advertising the ordinary, independently guarded opener.
-      const authz = await authorizeRequest(
-        detail.db,
-        detail.actor,
-        receipt.problem_id,
-        "review",
-        now,
-      );
+      await authorizeRequest(detail.db, detail.actor, receipt.problem_id, "review", now);
+      // The original content can remain readable after statement drift.
+      // Apply the same exact-target checks as acceptance before suggesting
+      // a fresh session. Recorded reviews and opt-outs need no new session.
+      const current = statement
+        ? await readStatementReviewRequestTarget(
+            detail.db,
+            receipt.problem_id,
+            receipt.statement_version,
+          )
+        : await readReviewRequestTarget(
+            detail.db,
+            receipt.problem_id,
+            receipt.claim_id,
+            receipt.claim_version,
+          );
       if (
-        "status" in authz &&
-        ["active", "dormant", "under-result-review"].includes(authz.status) &&
-        authz.admission_mode !== null &&
-        authz.admission_mode !== "archived-read-only"
+        current.pin.event_id === identity.event_id &&
+        current.pin.digest === identity.digest &&
+        current.author_id === receipt.author_id &&
+        current.author_sponsor_id === row.author_sponsor_id
       ) {
         const body = SessionOpenRequestSchema.parse({
           problem_id: receipt.problem_id,
@@ -473,7 +481,7 @@ export async function reviewRequestView(
         openSession = {
           method: "POST",
           url: "/v1/sessions",
-          why: `Use ${JSON.stringify(body)} with a new Idempotency-Key. Then refresh this invitation for its exact review pack; opening grants no review authority.`,
+          why: `Use ${JSON.stringify(body)} with a new Idempotency-Key. Refresh this invitation for ${statement ? "the working pack and statement review" : "the exact review pack"}. The review route rechecks permission.`,
         };
       }
     } catch {

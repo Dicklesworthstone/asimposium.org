@@ -57,6 +57,7 @@ import {
   runMigrationCli,
   stripSqlComments,
 } from "./migrate.mjs";
+import { interruptionIndex, rehearsalPlan, verifyLocalApply } from "./migration-rehearsal.mjs";
 import {
   maskAbsolutePaths,
   selectEnvironment,
@@ -665,6 +666,85 @@ function remoteCliApplyFixtureRoot(name) {
 }
 
 const cases = [
+  {
+    name: "disposable rehearsal accepts only the local binding and exact interruption positions",
+    execute() {
+      const environments = validateEnvironments(repositoryRoot);
+      const local = selectEnvironment(environments, "local");
+      for (const target of [
+        selectEnvironment(environments, "production"),
+        selectEnvironment(environments, "staging"),
+        { ...local, may_hold_production_keys: true },
+        { ...local, d1: { ...local.d1, binding: "OTHER" } },
+        { ...local, d1: { ...local.d1, database_name: "asimposium-staging" } },
+        { ...local, d1: { ...local.d1, database_id: "unknown" } },
+      ])
+        assert.throws(() => rehearsalPlan(target), /REHEARSAL_TARGET_REFUSED/);
+      const { forward } = rehearsalPlan(local);
+      assert.equal(forward[0].sequence, 16);
+      assert.equal(interruptionIndex("0", forward.length), 0);
+      assert.equal(interruptionIndex("1", forward.length), 1);
+      for (const index of ["", "01", " 1", "2.5", "-1", "1e2", String(forward.length)])
+        assert.throws(() => interruptionIndex(index, forward.length), /INVALID_KILL_TARGET/);
+    },
+  },
+  {
+    name: "a resumed apply must match its exact prior head and every remaining step",
+    execute() {
+      const plan = rehearsalPlan();
+      const { forward } = plan;
+      const migrations = readMigrationDirectory(join(repositoryRoot, "db/migrations"));
+      const receipt = (start) => {
+        const head = forward[start - 1].sequence;
+        return {
+          suite: "d1-migration-plan",
+          status: "pass",
+          phase: "apply",
+          environment: "local",
+          environment_kind: "local",
+          d1_binding: "DB",
+          second_plan_idempotent: true,
+          head_before: head,
+          skipped: migrations
+            .slice(0, head)
+            .map(({ id }) => ({ id, reason: "bootstrap_baseline" })),
+          applied: forward.slice(start).map(({ id, digest }) => ({ id, digest })),
+        };
+      };
+      const resumed = receipt(1);
+      const appliedCount = (value, start) => verifyLocalApply(JSON.stringify(value), plan, start);
+      assert.equal(appliedCount(resumed, 1), forward.length - 1);
+      assert.equal(appliedCount(receipt(forward.length), forward.length), 0);
+      const raw = JSON.stringify(resumed);
+      for (const text of [raw.slice(0, -1), raw + raw, `{"status":"fail",${raw.slice(1)}`])
+        assert.throws(() => verifyLocalApply(text, plan, 1), /INVALID_APPLY_RECEIPT/);
+      for (const index of [0, 14, 15]) {
+        const skipped = [...resumed.skipped];
+        skipped[index] = skipped[index + 1] ?? skipped[0];
+        assert.throws(() => appliedCount({ ...resumed, skipped }, 1), /SKIP_MISMATCH_AT_/);
+        skipped[index] = { ...resumed.skipped[index], reason: "already_applied" };
+        assert.throws(() => appliedCount({ ...resumed, skipped }, 1), /SKIP_MISMATCH_AT_/);
+      }
+      const [first, , ...rest] = resumed.applied;
+      for (const patch of [
+        { status: "fail" },
+        { phase: "plan" },
+        { environment: "production" },
+        { environment_kind: "remote" },
+        { d1_binding: "OTHER" },
+        { second_plan_idempotent: false },
+        { head_before: resumed.head_before - 1 },
+        { skipped: [] },
+        { skipped: [...resumed.skipped.slice(0, -1), resumed.skipped[0]] },
+        { applied: [] },
+        { applied: [first, first, ...rest] },
+        { applied: [{ ...first, digest: "unknown" }, ...resumed.applied.slice(1)] },
+      ])
+        assert.throws(() => appliedCount({ ...resumed, ...patch }, 1));
+      assert.throws(() => appliedCount(resumed, 2));
+      assert.throws(() => appliedCount(null, 1));
+    },
+  },
   {
     name: "0001-0015 historical baseline has literal immutable golden pins",
     execute() {

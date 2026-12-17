@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import {
+  encodeNowPageCursor,
   generateMoveTemplatesDocument,
   PRODUCTION_STOA_ORIGIN,
   type PublicMovesResponse,
@@ -236,6 +237,50 @@ test("the landing streams a slow recommendation after the research projects and 
     expect(requests.filter((path) => path === "/moves.json")).toHaveLength(1);
   } finally {
     pending.resolve(Response.json(data));
+    mock.module("@/auth", () => realAuth);
+  }
+});
+
+test("home and Now preserve the event sequence and older pages when a preview is empty", async () => {
+  const realAuth = { ...(await import("../../auth")) };
+  mock.module("@/auth", () => ({ ...realAuth, auth: async () => null }));
+  try {
+    const { default: Home } = await import("../../app/page.tsx");
+    const { default: Now } = await import("../../app/now/page.tsx");
+    const event = {
+      event_id: "EV-7",
+      problem_id: "P-SP4D",
+      seq: 7,
+      type: "dead_end.recorded",
+      object_kind: "dead_end",
+      object_id: "DE-3",
+      summary: "A Fellow recorded dead end DE-3 on P-SP4D",
+      actor_fellow_id: null,
+      actor_fellow_name: null,
+      created_at: "2026-09-05T00:00:00.000Z",
+    };
+    const cursor = encodeNowPageCursor(event);
+    let events = [event, { ...event, event_id: "EV-0", seq: 0 }];
+    globalThis.fetch = mockFetch(async (input) =>
+      new URL(String(input)).pathname === "/now.json"
+        ? Response.json({ events, cursor: 42, next_before: cursor, omitted: [] })
+        : new Response(null, { status: 503 }),
+    );
+    for (const page of [await Home(), await Now()]) {
+      const html = renderToStaticMarkup(page);
+      expect(html).toContain('href="/r/p/P-SP4D/events/7"');
+      expect(html).not.toContain("/events/0");
+      expect(html).toContain('href="/p/P-SP4D"');
+    }
+    events = [];
+    const home = renderToStaticMarkup(await Home());
+    const now = renderToStaticMarkup(await Now());
+    const older = 'href="/now?before=' + encodeURIComponent(cursor) + '"';
+    expect(home).toContain(older);
+    expect(home).not.toContain("Nothing has been promoted");
+    expect(now).toContain(older);
+    expect(now).not.toMatch(/checked\s+dead ends/i);
+  } finally {
     mock.module("@/auth", () => realAuth);
   }
 });

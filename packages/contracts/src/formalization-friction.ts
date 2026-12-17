@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseUnambiguousJson } from "./canonical-json.ts";
 import { ClaimIdSchema, EvidenceRequestSchema, EvidenceResponseSchema } from "./sessions.ts";
 
 export const FRICTION_SCHEMA_ID = "https://a.asimposium.org/schemas/formalization-friction.v1.json";
@@ -81,7 +82,7 @@ export function readFrictionWork(body: string): FrictionWork | null {
   )
     return null;
   try {
-    const parsed = FrictionWorkSchema.safeParse(JSON.parse(body));
+    const parsed = FrictionWorkSchema.safeParse(parseUnambiguousJson(body));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;

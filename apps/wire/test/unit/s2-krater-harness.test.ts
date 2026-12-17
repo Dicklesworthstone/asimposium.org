@@ -111,6 +111,10 @@ const CONCURRENT_CAPTURE_TEST_TIMEOUT_MS = 25_000;
 // matrix is rapidly forking and reaping. The observer must still fail closed,
 // but its finite ceiling needs to sit outside that demonstrated contention.
 const S2_LIFECYCLE_PROCESS_SCAN_DEADLINE_MS = 15_000;
+// Startup alone exceeded ten seconds on one CPU (txlx). Publishing release
+// before any request prevents all four controllers from announcing readiness.
+// Once one arrives, keep the overlap window below its 15s release timeout.
+const EXIT_RACE_CONTROLLER_STARTUP_MS = 20_000;
 const EXIT_RACE_LOAD_BARRIER_WAIT_MS = 10_000;
 const LEGACY_POSTCONDITION_LOAD_BARRIER_WAIT_MS = 20_000;
 const CONCURRENT_LEGACY_TEST_TIMEOUT_MS =
@@ -578,16 +582,18 @@ function readExitRaceLoadReadyRecord(
 async function waitForExitRaceLoadReadyRecords(
   barrierRoot: string,
   tokens: readonly string[],
-  deadlineMs: number,
 ): Promise<ExitRaceLoadReadyRecord[]> {
-  const deadline = Date.now() + deadlineMs;
-  while (Date.now() < deadline) {
+  const startupDeadline = performance.now() + EXIT_RACE_CONTROLLER_STARTUP_MS;
+  let overlapDeadline: number | undefined;
+  while (performance.now() < (overlapDeadline ?? startupDeadline)) {
     const records = tokens.map((token) =>
       readExitRaceLoadReadyRecord(barrierRoot, token, tokens.length),
     );
     if (records.every((record): record is ExitRaceLoadReadyRecord => record !== undefined)) {
       return records;
     }
+    if (overlapDeadline === undefined && records.some((record) => record !== undefined))
+      overlapDeadline = performance.now() + EXIT_RACE_LOAD_BARRIER_WAIT_MS;
     await new Promise<void>((resolveWait) => setTimeout(resolveWait, 10));
   }
   const visibleTokens = tokens.filter(
@@ -595,6 +601,7 @@ async function waitForExitRaceLoadReadyRecords(
   );
   throw new Error(
     `exit-race load barrier timed out: ready=${visibleTokens.length}/${tokens.length}; ` +
+      `phase=${overlapDeadline === undefined ? "startup" : "overlap"}; ` +
       `tokens=${visibleTokens.join(",") || "none"}`,
   );
 }
@@ -4011,7 +4018,6 @@ printf 'state-holder %s scan-status %s\\n' "$holder" "$holder_status"
         const readyRecords = await waitForExitRaceLoadReadyRecords(
           barrierRoot,
           fixtures.map((fixture) => fixture.barrierToken),
-          EXIT_RACE_LOAD_BARRIER_WAIT_MS,
         );
         for (const readyRecord of readyRecords) {
           readyRecordsByToken.set(readyRecord.token, readyRecord);

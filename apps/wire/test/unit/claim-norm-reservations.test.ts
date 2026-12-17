@@ -10,7 +10,7 @@ import {
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
 import { normHash } from "../../src/split/policy.ts";
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
-import { addApprovedFellow, fixture, type LocalD1Options } from "./session-routes.test.ts";
+import { addApprovedFellow, fixture, type LocalD1Options } from "../support/session-routes.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const problem = "P-4DSP";

@@ -28,7 +28,7 @@ async function mint(sponsor = sponsorId) {
   return ticket.ticket;
 }
 
-function fixture(options: { lifetimeMs?: number; operationTimeoutMs?: number } = {}) {
+function fixture(options: { lifetimeMs?: number } = {}) {
   const used = new Set<string>();
   let cursor = 7;
   let allowed = true;
@@ -55,7 +55,11 @@ function fixture(options: { lifetimeMs?: number; operationTimeoutMs?: number } =
     refuse: roomRefusal,
     socketCount: () => 0,
     lifetimeMs: options.lifetimeMs ?? 2_000,
-    operationTimeoutMs: options.operationTimeoutMs ?? 1_000,
+    // Arm the short deadline only after the initial frame. Real ticket
+    // verification can take longer than 10 ms on a busy test worker.
+    get operationTimeoutMs() {
+      return stalled ? 10 : 1_000;
+    },
     pollIntervalMs: 5,
   });
   return {
@@ -75,6 +79,25 @@ function fixture(options: { lifetimeMs?: number; operationTimeoutMs?: number } =
 }
 
 describe("private workshop streamed-fetch fallback", () => {
+  test("invalid UTF-8 and duplicate auth keys fail without consuming the ticket", async () => {
+    const f = fixture();
+    const ticket = await mint();
+    const duplicate = `{"auth":"ignored","\\u0061uth":"${ticket}"}`;
+    for (const body of [new Uint8Array([0xff]), duplicate]) {
+      const malformed = new Request(route, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin },
+        body,
+      });
+      const response = await f.streams.fetch(malformed, scope);
+      expect(response.status).toBe(401);
+      expect(await response.text()).not.toContain(ticket);
+      expect(f.streams.count()).toBe(0);
+      expect(f.used.size).toBe(0);
+      expect(f.reads()).toBe(0);
+    }
+  });
+
   test("strict ticket auth refuses anonymous, extra fields, scope changes, other sponsors, and replay", async () => {
     const f = fixture();
     for (const body of [
@@ -122,13 +145,17 @@ describe("private workshop streamed-fetch fallback", () => {
   });
 
   test("stalled authority and unread request bodies cannot outlive their deadlines", async () => {
-    const f = fixture({ operationTimeoutMs: 10, lifetimeMs: 40 });
+    const f = fixture();
     const response = await f.streams.fetch(request({ auth: await mint() }), scope);
+    expect(response.status).toBe(200);
     const reader = response.body!.getReader();
-    await reader.read();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain(
+      "event: workshop-update",
+    );
     f.stall();
     expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: reconnect");
     expect((await reader.read()).done).toBe(true);
+    expect(f.reads()).toBe(2);
     expect(f.streams.count()).toBe(0);
     let cancelled = false;
     const unread = new ReadableStream<Uint8Array>({
@@ -144,7 +171,7 @@ describe("private workshop streamed-fetch fallback", () => {
     expect((await f.streams.fetch(slow, scope)).status).toBe(503);
     expect(cancelled).toBe(true);
     expect(f.streams.count()).toBe(0);
-  });
+  }, 1_500); // The 2 s stream lifetime must not mask a missing operation timeout.
 
   test("a hard lifetime and shared WebSocket sponsor caps bound stream work", async () => {
     const f = fixture({ lifetimeMs: 25 });
@@ -270,6 +297,45 @@ describe("private workshop streamed-fetch fallback", () => {
     expect(text).toContain("event: workshop-update");
     expect(text.match(/event: reconnect/g)?.length).toBe(1);
     expect(streams.count()).toBe(0);
+  });
+
+  test("a workshop head returned at the lifetime boundary cannot emit a late cursor", async () => {
+    let now = Date.now();
+    let reads = 0;
+    const streams = new WorkshopRoomStreams({
+      verifyWorkshopTicket: (ticket, at) =>
+        verifyWorkshopRoomTicket(ticket, { signingKey: KEY }, at),
+      consumeTicketNonce: async () => true,
+      workshopHead: async () => {
+        if (++reads === 2) now += 1_000;
+        return { cursor: reads };
+      },
+      refuse: roomRefusal,
+      socketCount: () => 0,
+      now: () => now,
+      lifetimeMs: 1_000,
+      pollIntervalMs: 5,
+    });
+    const response = await streams.fetch(request({ auth: await mint() }), scope);
+    const text = await response.text();
+    expect(text).toContain('"workshop_cursor":1');
+    expect(text).not.toContain('"workshop_cursor":2');
+    expect(text.match(/event: reconnect/g)?.length).toBe(1);
+    expect(reads).toBe(2);
+    expect(streams.count()).toBe(0);
+  });
+
+  test("a stalled workshop reader releases its slot without polling D1 again", async () => {
+    const f = fixture();
+    const response = await f.streams.fetch(request({ auth: await mint() }), scope);
+    try {
+      expect(response.status).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(f.reads()).toBe(1);
+      expect(f.streams.count()).toBe(0);
+    } finally {
+      await response.body?.cancel();
+    }
   });
 
   test("emits reconnect when private workshop cursor regresses behind announced head", async () => {

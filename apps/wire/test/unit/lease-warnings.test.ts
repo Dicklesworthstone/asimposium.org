@@ -2,11 +2,13 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { D1Database } from "@cloudflare/workers-types";
+import { UNEXPIRED_INBOX_NOTICE_SQL } from "../../src/inbox/follow-access.ts";
 import {
   LEASE_WARNING_SWEEP_LIMIT,
   LEASE_WARNING_WINDOW_MS,
   warnExpiringLeases,
 } from "../../src/sessions/lease-warnings.ts";
+import { installLeaseTable } from "../support/migrated-sqlite.ts";
 
 const NOW = Date.parse("2026-11-14T12:00:00.000Z");
 const iso = (offset = 0) => new Date(NOW + offset).toISOString();
@@ -24,10 +26,7 @@ function fixture() {
     INSERT INTO enrollment_fellows VALUES ('fellow-active', 'active'), ('fellow-paused', 'paused');
     INSERT INTO problems VALUES ('P-PUBLIC', 'active'), ('P-PRIVATE', 'private-draft');
     INSERT INTO sessions VALUES ('S-test');`);
-  const leases = migration("0056_leases_and_replay_scope.sql");
-  const start = leases.indexOf("CREATE TABLE leases (");
-  if (start < 0) throw new Error("The shipped lease table is required");
-  sql.exec(leases.slice(start));
+  installLeaseTable(sql);
   sql.exec(migration("0064_inbox_and_follows.sql"));
   let beforeBatch: (() => void) | undefined;
   const batches: number[] = [];
@@ -189,6 +188,50 @@ describe("lease expiry warning eligibility", () => {
       });
     });
   }
+
+  test("only the live term is actionable, with expiry exclusive to the millisecond", async () => {
+    await withFixture(async (f) => {
+      f.add("L-current", { deadline: 60_123 });
+      const current = (time: number) =>
+        f.sql
+          .query(`SELECT seq FROM fellow_inbox_notices WHERE ${UNEXPIRED_INBOX_NOTICE_SQL}`)
+          .all(time);
+      await warnExpiringLeases(f.db, { now: NOW });
+      expect(current(NOW + 60_122)).toEqual([{ seq: 1 }]);
+      expect(current(NOW + 60_123)).toEqual([]);
+      f.sql.query("UPDATE leases SET leased_until=?,status='challenged'").run(iso(120_456));
+      expect(current(NOW)).toEqual([]);
+      await warnExpiringLeases(f.db, { now: NOW });
+      expect(current(NOW)).toEqual([{ seq: 2 }]);
+      f.sql.exec("UPDATE leases SET status='released'");
+      expect(current(NOW)).toEqual([]);
+      f.add("L-replacement", { deadline: 120_456 });
+      expect(current(NOW)).toEqual([]);
+      await warnExpiringLeases(f.db, { now: NOW });
+      expect(current(NOW)).toEqual([{ seq: 3 }]);
+      expect(f.notices()).toHaveLength(3);
+    });
+  });
+
+  for (const change of [
+    "status='expired'",
+    "status='abandoned'",
+    "problem_id='P-PRIVATE'",
+    "fellow_id='fellow-paused'",
+  ])
+    test(`a changed lease cannot sustain a prior warning: ${change}`, async () => {
+      await withFixture(async (f) => {
+        f.add("L-changed");
+        await warnExpiringLeases(f.db, { now: NOW });
+        expect(f.notices()).toHaveLength(1);
+        f.sql.exec(`UPDATE leases SET ${change}`);
+        expect(
+          f.sql
+            .query(`SELECT seq FROM fellow_inbox_notices WHERE ${UNEXPIRED_INBOX_NOTICE_SQL}`)
+            .all(NOW),
+        ).toEqual([]);
+      });
+    });
 
   test("overlapping sweeps retain one notice for the same lease term", async () => {
     await withFixture(async (f) => {

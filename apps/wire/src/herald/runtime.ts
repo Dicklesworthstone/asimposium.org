@@ -12,7 +12,7 @@ import {
   type HeraldNamespace,
   workshopRoomSchemaReady,
 } from "./outbox.ts";
-import { publicRoomRoute, workshopRoomRoute } from "./room-controller.ts";
+import { publicRoomRoute, type RoomRefusal, workshopRoomRoute } from "./room-controller.ts";
 import { roomRefusal } from "./room-http.ts";
 
 /** Optional at the application boundary: legacy environments keep HTTP reads
@@ -86,11 +86,11 @@ export async function heraldRoomFetch(
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/v1/workshop-room") {
-    if (!["GET", "POST", "OPTIONS"].includes(request.method))
-      return roomRefusal("upgrade", request.method);
+    const refuse = (kind: RoomRefusal) => roomRefusal(kind, request.method, "workshop");
+    if (!["GET", "POST", "OPTIONS"].includes(request.method)) return refuse("upgrade");
     const cors =
       request.method === "GET" ? undefined : workshopStreamCors(request, env.AGORA_ORIGIN);
-    if (cors === null) return roomRefusal("auth", request.method);
+    if (cors === null) return refuse("auth");
     const reply = (response: Response): Response => {
       if (cors === undefined) return response;
       const headers = new Headers(response.headers);
@@ -106,10 +106,10 @@ export async function heraldRoomFetch(
       request.headers.has("x-fellow-id") ||
       request.headers.has("x-sponsor-id")
     ) {
-      return reply(roomRefusal("auth", request.method));
+      return reply(refuse("auth"));
     }
     const workshop = workshopRoomRoute(url);
-    if (workshop === undefined) return reply(roomRefusal("query", request.method));
+    if (workshop === undefined) return reply(refuse("query"));
     if (request.method === "OPTIONS") {
       const requestedHeaders = (request.headers.get("access-control-request-headers") ?? "")
         .split(",")
@@ -119,19 +119,18 @@ export async function heraldRoomFetch(
         request.headers.get("access-control-request-method") !== "POST" ||
         requestedHeaders.some((header) => header !== "content-type")
       )
-        return roomRefusal("auth", request.method);
+        return refuse("auth");
       return new Response(null, { status: 204, headers: cors });
     }
     try {
-      if (!env.HERALD_ROOMS) return reply(roomRefusal("unavailable", request.method));
-      if (!(await workshopRoomSchemaReady(env.DB)))
-        return reply(roomRefusal("unavailable", request.method));
+      if (!env.HERALD_ROOMS) return reply(refuse("unavailable"));
+      if (!(await workshopRoomSchemaReady(env.DB))) return reply(refuse("unavailable"));
       const response = await env.HERALD_ROOMS.get(
         env.HERALD_ROOMS.idFromName(workshopRoomName(workshop.fellowId, workshop.problemId)),
       ).fetch(request);
       return reply(response);
     } catch {
-      return reply(roomRefusal("unavailable", request.method));
+      return reply(refuse("unavailable"));
     }
   }
   const problem = publicRoomRoute(url.pathname);

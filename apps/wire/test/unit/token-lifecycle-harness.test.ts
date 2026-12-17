@@ -946,6 +946,15 @@ for (const current of FAULT_CASES) {
       expect(result.stdout).toContain(`"code":"${current.code}"`);
       expect(result.stdout).not.toContain('"code":"TOKEN_LIFECYCLE_LOCAL_PASSED"');
       expect(result.stdout).not.toContain('"record":"mounted-pack-performance-observation"');
+      if (current.plant === "TOKEN_LIFECYCLE_TEST_AUX_PID_REUSE") {
+        expect(result.stdout).toContain('"code":"TOKEN_LIFECYCLE_AUX_PID_REUSE_IDENTITY_DRIFT"');
+      }
+      if (current.plant === "TOKEN_LIFECYCLE_TEST_STATE_CENSUS_PARTIAL") {
+        expect(result.stdout).toContain('"stage":"state_census","reason":"missing_trailer"');
+        expect(result.stdout).toContain(
+          '"code":"TOKEN_LIFECYCLE_STATE_PROCESS_INSPECTION_UNAVAILABLE"',
+        );
+      }
       if (current.clientFailureLabel !== undefined || current.migrationRollback) {
         const stateDirectories = readdirSync(artifactRoot, { withFileTypes: true }).filter(
           (entry) => entry.isDirectory() && entry.name.startsWith("asimposium-token-lifecycle."),

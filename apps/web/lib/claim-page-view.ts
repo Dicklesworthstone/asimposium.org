@@ -3,12 +3,20 @@ import type {
   PublicClaimState,
   ScreeningPublicationNotice,
 } from "@asimposium/contracts";
-import { ClaimStatusBasisSchema } from "@asimposium/contracts";
+import {
+  ClaimStatusBasisSchema,
+  FormalArtifactSchema,
+  ScientificDigestSchema,
+  ScientificVerificationSchema,
+} from "@asimposium/contracts";
+import { FormalRecordIdSchema } from "@asimposium/contracts/formal-records";
 import { statementVersionPath } from "@asimposium/contracts/statements";
+import { formalObstruction, formalReviewSummary } from "@asimposium/render/formal-records";
 import {
   type ClaimProofObligationsView,
   readClaimProofObligations,
 } from "./claim-proof-obligations";
+import { sha256Hex } from "./service-envelope";
 
 type FaceItem = ClaimFaceResponse["items"][number];
 
@@ -304,9 +312,105 @@ export function parseJsonBody<T = Record<string, unknown>>(body: string): T | nu
   return null;
 }
 
+/** Only pair complete records already present in this bounded read. In
+ * particular, an evidence ID alone cannot carry a review across revisions. */
+export async function claimFormalRecords(face: ClaimFaceResponse) {
+  if (!face.items.some((item) => item.kind === "claim-evidence"))
+    return { leanRecords: [], obstructions: [] };
+  const state = face.claim_state;
+  const target = `${state.claim_id}@${state.version}`;
+  const read = (item: FaceItem): (Record<string, unknown> & { seq: number }) | undefined => {
+    const body = parseJsonBody(item.body);
+    if (
+      !body ||
+      item.scope !== "ledger" ||
+      item.neutralized.length ||
+      "scientific_status" in body ||
+      "content_omitted" in body ||
+      body.problem !== face.problem ||
+      !ScientificDigestSchema.safeParse(body.content_digest).success ||
+      typeof body.seq !== "number" ||
+      !Number.isSafeInteger(body.seq) ||
+      body.seq < 1 ||
+      body.seq > face.cursor
+    )
+      return;
+    return { ...body, seq: body.seq };
+  };
+  const root = face.items.find((item) => item.kind === "claim-detail" && item.id === target);
+  const claim = root && read(root);
+  if (
+    !claim ||
+    claim.claim_id !== state.claim_id ||
+    claim.version !== state.version ||
+    typeof claim.statement !== "string" ||
+    state.disposition === "withdrawn"
+  )
+    return { leanRecords: [], obstructions: [] };
+
+  const records = face.items.flatMap((item) => {
+    if (item.kind !== "claim-review" && item.kind !== "claim-evidence") return [];
+    if (!FormalRecordIdSchema.safeParse(item.id).success) return [];
+    const body = read(item);
+    return body && body.target === target && body.seq > claim.seq ? [{ item, body }] : [];
+  });
+  // Work is filed against the claim. A blocker can precede the first
+  // certificate or describe a different approach from the one it uses.
+  const obstructions = records.flatMap(({ item, body }) => {
+    if (item.kind !== "claim-evidence" || !item.id.startsWith("E-")) return [];
+    const report = formalObstruction(body);
+    return report ? [{ id: item.id, notice: item.screening_notice, ...report }] : [];
+  });
+  const reviews = records.flatMap(({ item, body }) => {
+    if (item.kind !== "claim-review" || !item.id.startsWith("R-")) return [];
+    const parsed = ScientificVerificationSchema.safeParse(body.verification);
+    if (!parsed.success || parsed.data.kind !== "formal-artifact") return [];
+    const report = parsed.data;
+    if (
+      report.target_digest !== claim.content_digest ||
+      report.statement_comparison.statement !== claim.statement
+    )
+      return [];
+    return [{ item, seq: body.seq, report }];
+  });
+  const entries = [];
+  for (const { item, body } of records) {
+    if (item.kind !== "claim-evidence" || !item.id.startsWith("E-")) continue;
+    const parsed = FormalArtifactSchema.safeParse(body.formal_artifact);
+    if (!parsed.success) continue;
+    const artifact = parsed.data;
+    const matches = reviews.filter(
+      ({ seq, report }) =>
+        seq > body.seq &&
+        report.evidence.evidence_id === item.id &&
+        report.evidence.digest === body.content_digest &&
+        report.compilation.toolchain === artifact.toolchain &&
+        report.statement_comparison.declaration === artifact.declaration,
+    );
+    const sourceDigest = matches.length
+      ? `sha256:${await sha256Hex(new TextEncoder().encode(artifact.source))}`
+      : null;
+    const reports = matches
+      .filter(({ report }) => report.artifact_digest === sourceDigest)
+      .map(({ item: review, report }) => ({
+        id: review.id,
+        notice: review.screening_notice,
+        summary: formalReviewSummary(report),
+        explanation: report.statement_comparison.explanation,
+      }));
+    entries.push({
+      id: item.id,
+      notice: item.screening_notice,
+      declaration: artifact.declaration,
+      reports,
+    });
+  }
+  return { leanRecords: entries, obstructions };
+}
+
 /** Read verified formulation metadata only for this exact claim and cursor.
  * Reconstruct links from identities; body-supplied URLs are never navigation. */
-function claimStatementContext(
+export function claimStatementContext(
   detail: ParsedClaimDetail | null,
   face: ClaimFaceResponse,
 ): ClaimPageViewModel["statementContext"] {
@@ -341,7 +445,7 @@ function claimStatementContext(
   };
 }
 
-function dependencyPath(
+export function dependencyPath(
   data: ParsedDependency,
   root: string,
   target: string,
@@ -372,10 +476,13 @@ function dependencyPath(
 
 /** This is display completeness, not an evidence grade. Missing records,
  * legacy faces and malformed summaries never establish an unconditional claim. */
-function dependencyScanCount(
-  detail: ParsedClaimDetail | null,
+export function dependencyScanCount(
+  detail: Pick<
+    ParsedClaimDetail,
+    "problem" | "claim_id" | "version" | "dependency_pins" | "dependency_closure"
+  > | null,
   face: ClaimFaceResponse,
-  dependencies: readonly DependencyRow[],
+  dependencies: readonly Pick<DependencyRow, "target" | "path">[],
 ): number | undefined {
   const value = detail?.dependency_closure;
   if (
@@ -443,7 +550,7 @@ const REVIEW_STATES = [
  * This validates display metadata; it never recomputes scientific standing or
  * derives support from the author's prose. Older faces keep the unknown view.
  */
-function dependencyAssessment(
+export function dependencyAssessment(
   value: unknown,
   problem: string,
   target: string,
@@ -758,6 +865,7 @@ export function buildClaimPageViewModel(
       gap.lastEvent.event_id === gap.filing.event_id ? [gap.filing] : [gap.filing, gap.lastEvent];
     for (const event of events) {
       const filed = event.event_id === gap.filing.event_id;
+      const notice = filed ? gap.screeningNotice : gap.settlementNotice;
       timelineEntries.push({
         seq: event.seq,
         eventId: event.event_id,
@@ -776,9 +884,7 @@ export function buildClaimPageViewModel(
         summary: filed
           ? (gap.obligation ?? "Obligation text omitted; read the pinned record.")
           : "Recorded lifecycle action; not independent verification of the missing step.",
-        ...(filed && gap.screeningNotice !== undefined
-          ? { screeningNotice: gap.screeningNotice }
-          : {}),
+        ...(notice === undefined ? {} : { screeningNotice: notice }),
       });
     }
   }

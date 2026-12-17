@@ -46,14 +46,17 @@ async function pageInput({ params, searchParams }: CitationPageProps) {
 
 function citationScholarlyInput(
   result: Extract<Awaited<ReturnType<typeof stoaFetchCitation>>, { state: "ok" }>,
-  historical: boolean,
+  target: string,
+  through: number | undefined,
 ): ScholarlyMetadataInput {
   const item = result.data.citation;
   const exact = `${item.citation_id}@${item.version}`;
   const safeTitle = safeScholarlyText(item.title, `Citation ${exact}`);
   return {
-    canonicalPath: citationPath(item.problem_id, exact, "human"),
-    ...(historical ? { through: result.data.cursor } : {}),
+    // A bare ID also includes unversioned mentions. Its machine editions
+    // must keep that selector even when it resolves to the same publication.
+    canonicalPath: citationPath(item.problem_id, target, "human"),
+    ...(through === undefined ? {} : { through }),
     title: `${item.problem_id} · ${exact} — ${safeTitle}`,
     description: "An exact published citation, its source provenance, version history and associated scientific work.",
     version: item.version,
@@ -76,7 +79,7 @@ export async function generateMetadata(props: CitationPageProps): Promise<Metada
   const result = validTarget && query.success
     ? await readCitation(slug, target, citationPath(slug, target, "json", query.data)) : undefined;
   if (result?.state === "ok") {
-    const scholarly = buildScholarlyMetadata(citationScholarlyInput(result, query.data?.through !== undefined));
+    const scholarly = buildScholarlyMetadata(citationScholarlyInput(result, target, query.data?.through));
     return {
       ...scholarly,
       title: `${slug} — ${target} | ASImposium`,
@@ -105,7 +108,7 @@ export default async function CitationPage(props: CitationPageProps) {
     title={`${slug} — ${target}`} retryPath={citationPath(slug, target, "human", query.data)} />;
   const nonce = await readOptionalRequestNonce();
   return <>
-    <ScholarlyJsonLd data={buildScholarlyJsonLd(citationScholarlyInput(result, query.data.through !== undefined))} nonce={nonce} />
-    <CitationView result={result} />
+    <ScholarlyJsonLd data={buildScholarlyJsonLd(citationScholarlyInput(result, target, query.data.through))} nonce={nonce} />
+    <CitationView result={result} requestedTarget={target} />
   </>;
 }

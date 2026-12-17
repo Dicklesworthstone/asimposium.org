@@ -115,6 +115,50 @@ describe("digest unsubscribe POST handler", () => {
     expect(response.headers.get("retry-after")).toBe("60");
   });
 
+  test("mixed or repeated provider fields never submit a browser confirmation", async () => {
+    const { unsubscribe, calls } = recorder(DONE);
+    for (const values of [["One-Click"], ["One-Click", "One-Click"], [""]]) {
+      const form = new FormData();
+      form.set("ref", "unsub-usr_different");
+      form.set("sig", SIG);
+      for (const value of values) form.append("List-Unsubscribe", value);
+      const request = new Request(HANDLER, { method: "POST", body: form });
+      expect((await handleDigestUnsubscribePost(request, unsubscribe)).status).toBe(400);
+    }
+    const crossed = new Request(HANDLER, {
+      method: "POST",
+      body: new URLSearchParams({ ref: "unsub-usr_different", sig: SIG }),
+    });
+    const response = await handleDigestUnsubscribePost(crossed, unsubscribe);
+    expect(response.headers.get("location")).toBe(`${DIGEST_UNSUBSCRIBE_PATH}?status=invalid`);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a complete provider form is required even when the request arrives in chunks", async () => {
+    const { unsubscribe, calls } = recorder(DONE);
+    const text = "List-Unsubscribe=One-Click";
+    const send = (parts: string[], length?: number) => {
+      const headers = new Headers({ "content-type": "application/x-www-form-urlencoded" });
+      if (length !== undefined) headers.set("content-length", String(length));
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const part of parts) controller.enqueue(new TextEncoder().encode(part));
+          controller.close();
+        },
+      });
+      return handleDigestUnsubscribePost(
+        new Request(HANDLER, { method: "POST", headers, body }),
+        unsubscribe,
+      );
+    };
+    expect((await send([text, "&", "x".repeat(16384)])).status).toBe(413);
+    expect((await send([text], text.length + 1)).status).toBe(400);
+    expect((await send([text], text.length - 1)).status).toBe(400);
+    expect(calls).toHaveLength(0);
+    expect((await send([text.slice(0, 5), text.slice(5)])).status).toBe(200);
+    expect(calls).toHaveLength(1);
+  });
+
   test("the confirmation form without JavaScript behaves like the server action", async () => {
     const form = new FormData();
     form.set("$ACTION_ID_7f00", "");

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { eventTailPath } from "./event-tail-model.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 
 const ClaimIdPattern = /^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,30}$/;
@@ -161,6 +162,52 @@ export function deadEndsQueryString(query: DeadEndsListQuery = {}): string {
   if (query.before !== undefined) parameters.set("before", query.before);
   if (query.limit !== undefined) parameters.set("limit", query.limit);
   return parameters.size === 0 ? "" : `?${parameters}`;
+}
+
+/** An individual publication can leave the current list after supersession. */
+export function deadEndTargetPath(
+  problem: string,
+  target: string,
+  face: "agora" | "html" | "json" | "md",
+): string {
+  const suffix = face === "agora" ? "" : `.${face}`;
+  return `/p/${encodeURIComponent(problem)}/dead-ends${suffix}${deadEndsQueryString({ target })}`;
+}
+
+/** Keep the selected move and both public renderers on the same exact reads.
+ * The original work is a current view. Each event page covers one sequence. */
+export function deadEndRetryPaths(
+  problem: string,
+  cursor: number,
+  deadEnd: string,
+  published: number,
+  fired: number,
+  trigger: DeadEndRetryWhen,
+) {
+  const prefix = `/p/${encodeURIComponent(problem)}`;
+  const event = (seq: number) =>
+    eventTailPath(problem, "json", { since: seq - 1, limit: 1, through: seq });
+  const conditionRef =
+    trigger.kind === "gap-closed"
+      ? trigger.gap_id
+      : trigger.kind === "claim-reaches"
+        ? trigger.claim_id
+        : problem;
+  const conditionPath =
+    trigger.kind === "gap-closed"
+      ? `${prefix}/gaps.md?through=${cursor}&target=${conditionRef}`
+      : trigger.kind === "claim-reaches"
+        ? `${prefix}/claims/${conditionRef}.md?through=${cursor}`
+        : `${prefix}.md`;
+  return {
+    conditionRef,
+    paths: [
+      deadEndTargetPath(problem, deadEnd, "md"),
+      event(published),
+      event(fired),
+      conditionPath,
+    ] as const,
+  };
 }
 
 /** Public dead ends list face: GET /p/:id/dead-ends.json. */

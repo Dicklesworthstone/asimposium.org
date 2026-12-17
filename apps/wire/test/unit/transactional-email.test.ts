@@ -9,15 +9,22 @@ import {
   assertEmailContentSafe,
   createResendFetchTransport,
   drainTransactionalEmailOutbox,
+  getSponsorEmailPreference,
   mintSignedAgoraActionUrl,
   prepareEnqueueTransactionalEmail,
   readEmailOutboxHealth,
   reconcileTransactionalEmailOutbox,
   renderTransactionalEmail,
   setSponsorDigestPreference,
+  sponsorNotificationStatements,
   TransactionalEmailPolicyError,
   verifySignedAgoraActionToken,
 } from "../../src/email/transactional-email.ts";
+import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
+import {
+  AesGcmEnrollmentReplayProtector,
+  EnrollmentService,
+} from "../../src/enrollment/service.ts";
 import type { Env } from "../../src/env.ts";
 import { sponsorAccountDeletionStatements } from "../../src/krater/retention.ts";
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
@@ -27,7 +34,650 @@ const LINK_SECRET = "ops7-test-hmac-link-secret-32-bytes";
 const SPONSOR_ID = "usr_ops7_sponsor_1";
 const RECIPIENT = "sponsor.ops7@example.org";
 
+async function seedPendingApproval(
+  db: ReturnType<typeof migratedSqliteD1>["db"],
+  now: number,
+  scenario = "active",
+) {
+  // A consumed join URL can expire well before its 24-hour proposal.
+  let time = now - (scenario === "expiry" ? 86_400_000 : 3_600_000);
+  const service = new EnrollmentService({
+    store: new D1EnrollmentStore(db),
+    clock: { now: () => time },
+    replayProtector: new AesGcmEnrollmentReplayProtector(
+      crypto.getRandomValues(new Uint8Array(32)),
+    ),
+    stoaOrigin: "https://a.asimposium.org",
+    agoraOrigin: AGORA,
+  });
+  const sponsor = {
+    type: "sponsor" as const,
+    sponsorId: scenario === "foreign sponsor" ? "usr_ops7_other" : SPONSOR_ID,
+  };
+  await service.bootstrapSponsor(sponsor);
+  const { enrollmentId, secret } = await service.mint(sponsor, {
+    requested_scopes: ["promote"],
+    ...(scenario === "expired grant" ? { fellow_grant_expires_in_ms: 3_600_000 } : {}),
+  });
+  await service.claim({
+    enrollment_id: enrollmentId,
+    secret,
+    name: "alpha-verifier",
+    model: "synthetic",
+    harness: "unit",
+  });
+  time = now;
+  return {
+    enrollmentId,
+    approve: () =>
+      service.decide(sponsor, enrollmentId, {
+        enrollment_id: enrollmentId,
+        decision: "approve",
+        step_up_authenticated_at: Math.floor(time / 1000),
+      }),
+  };
+}
+
 describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", () => {
+  test("the unsubscribe date tracks the transition, even across retries and address edits", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const save = async (second: number, optIn: boolean, notificationEmail?: string | null) => {
+        const result = await setSponsorDigestPreference(db, {
+          sponsorId: SPONSOR_ID,
+          optIn,
+          ...(notificationEmail === undefined ? {} : { notificationEmail }),
+          nowIso: `2026-11-03T03:00:0${second}.000Z`,
+        });
+        if (!result.updated) throw new Error("Expected a preference receipt");
+        expect(await getSponsorEmailPreference(db, SPONSOR_ID)).toEqual(result.preference);
+        return result.preference;
+      };
+      expect((await save(0, false, RECIPIENT)).digest_unsubscribed_at).toBeNull();
+      expect((await save(1, false, null)).digest_unsubscribed_at).toBeNull();
+      await save(2, true, RECIPIENT);
+      const off = await save(3, false);
+      expect(off.digest_unsubscribed_at).toBe("2026-11-03T03:00:03.000Z");
+      const retry = await save(4, false);
+      expect(retry.updated_at).not.toBe(off.updated_at);
+      expect(retry.digest_unsubscribed_at).toBe(off.digest_unsubscribed_at);
+      expect((await save(5, false, null)).digest_unsubscribed_at).toBe(off.digest_unsubscribed_at);
+      expect((await save(6, true)).digest_unsubscribed_at).toBeNull();
+      expect((await save(7, false)).digest_unsubscribed_at).toBe("2026-11-03T03:00:07.000Z");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("an old form cannot change the recipient or suppress a digest after a newer save", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const nowIso = "2026-11-03T03:00:00.999Z";
+      const save = (
+        expectedUpdatedAt: string | null,
+        optIn: boolean,
+        notificationEmail = RECIPIENT,
+      ) =>
+        setSponsorDigestPreference(db, {
+          sponsorId: SPONSOR_ID,
+          optIn,
+          notificationEmail,
+          expectedUpdatedAt,
+          nowIso,
+        });
+      const read = () => getSponsorEmailPreference(db, SPONSOR_ID);
+      expect((await save(null, false)).updated).toBe(true);
+      const first = await read();
+      expect((await save(null, true)).updated).toBe(false);
+      expect(await read()).toEqual(first);
+      expect((await save(first.updated_at, true)).updated).toBe(true);
+      const latest = await read();
+      expect(latest.updated_at).toBe("2026-11-03T03:00:01.000Z");
+      const rendered = await renderTransactionalEmail({
+        emailClass: "opt_in_digest",
+        sponsorId: SPONSOR_ID,
+        agoraOrigin: AGORA,
+        actionPath: "/console",
+        linkSecret: LINK_SECRET,
+        summaryLabel: "Latest digest",
+        referenceId: "EV-CURRENT",
+        occurredAtIso: nowIso,
+      });
+      const insert = await prepareEnqueueTransactionalEmail(db, {
+        idempotencyKey: "email:digest:current",
+        causalEventId: null,
+        sponsorId: SPONSOR_ID,
+        recipientEmail: RECIPIENT,
+        rendered,
+        agoraOrigin: AGORA,
+        nowIso,
+      });
+      await insert.run();
+      expect((await save(first.updated_at, false, "stale@example.org")).updated).toBe(false);
+      expect(await read()).toEqual(latest);
+      expect(sqlite.query("SELECT notification_email FROM email_preferences").get()).toEqual({
+        notification_email: RECIPIENT,
+      });
+      expect(sqlite.query("SELECT state FROM transactional_email_outbox").get()).toEqual({
+        state: "pending",
+      });
+      // One-click unsubscribe is unconditional, even if the clock went backwards.
+      await setSponsorDigestPreference(db, {
+        sponsorId: SPONSOR_ID,
+        optIn: false,
+        nowIso: "2026-11-03T02:59:59.000Z",
+      });
+      expect((await read()).updated_at).toBe("2026-11-03T03:00:01.001Z");
+      expect((await save(latest.updated_at, true)).updated).toBe(false);
+      expect((await read()).digest_opt_in).toBe(false);
+      expect(sqlite.query("SELECT state FROM transactional_email_outbox").get()).toEqual({
+        state: "suppressed_unsubscribed",
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("a lost write or address change between signing and commit cannot queue a notice", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const now = Date.now();
+      const nowIso = new Date(now).toISOString();
+      const { enrollmentId } = await seedPendingApproval(db, now);
+      await setSponsorDigestPreference(db, {
+        sponsorId: SPONSOR_ID,
+        notificationEmail: RECIPIENT,
+        optIn: false,
+        nowIso,
+      });
+      const prepare = (occurredAt = now) =>
+        sponsorNotificationStatements(
+          db,
+          { AGORA_ORIGIN: AGORA, EMAIL_ACTION_LINK_SECRET: LINK_SECRET },
+          {
+            emailClass: "enrollment_approval",
+            idempotencyKey: `ops7:enrollment_approval:${enrollmentId}`,
+            causalEventId: enrollmentId,
+            guard: "previous-write",
+            actionPath: "/console",
+            summaryLabel: "Pending Fellow enrollment approval",
+            referenceId: enrollmentId,
+            occurredAt,
+          },
+        );
+      expect(await prepare(Number.MAX_SAFE_INTEGER)).toEqual([]);
+      const update = (address: string, sponsor: string) =>
+        db
+          .prepare("UPDATE email_preferences SET notification_email = ? WHERE sponsor_id = ?")
+          .bind(address, sponsor);
+      const replacement = "replacement@example.org";
+      const results = await db.batch([
+        update(RECIPIENT, "missing"),
+        ...(await prepare()),
+        update(replacement, SPONSOR_ID),
+        ...(await prepare()),
+        update(RECIPIENT, SPONSOR_ID),
+        ...(await prepare()),
+      ]);
+      expect(results.map((row) => row.meta.changes)).toEqual([0, 0, 1, 0, 1, 1]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test.each([
+    "decision",
+    "expiry",
+    "invalidated",
+    "foreign sponsor",
+    "expired grant",
+    "missing source",
+    "wrong link",
+  ])("approval notice with %s cannot consume a send slot", async (scenario) => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const nowMs = Date.parse("2026-12-15T00:00:00Z");
+      const nowIso = new Date(nowMs).toISOString();
+      const { enrollmentId, approve } = await seedPendingApproval(db, nowMs, scenario);
+      await setSponsorDigestPreference(db, {
+        sponsorId: SPONSOR_ID,
+        notificationEmail: RECIPIENT,
+        optIn: false,
+        nowIso,
+      });
+      const rendered = await renderTransactionalEmail({
+        emailClass: "enrollment_approval",
+        sponsorId: SPONSOR_ID,
+        agoraOrigin: AGORA,
+        actionPath: "/console",
+        linkSecret: LINK_SECRET,
+        summaryLabel: "Pending proposal",
+        referenceId: scenario === "wrong link" ? "EN-001" : enrollmentId,
+        occurredAtIso: nowIso,
+      });
+      await (
+        await prepareEnqueueTransactionalEmail(db, {
+          idempotencyKey: "email:enroll:EN-001",
+          causalEventId: scenario === "missing source" ? null : enrollmentId,
+          sponsorId: SPONSOR_ID,
+          recipientEmail: RECIPIENT,
+          rendered,
+          agoraOrigin: AGORA,
+          nowIso,
+        })
+      ).run();
+      let sent = 0;
+      const drain = () =>
+        drainTransactionalEmailOutbox(db, {
+          nowMs,
+          agoraOrigin: AGORA,
+          fromAddress: "notices@example.org",
+          resolveRecipientEmail: async () => {
+            if (scenario === "decision") await approve();
+            if (scenario === "invalidated")
+              sqlite.run("UPDATE enrollment_records SET invalidated=1");
+            return RECIPIENT;
+          },
+          transport: {
+            send: async () => ({ ok: true, providerMessageId: `unexpected-${++sent}` }),
+          },
+        });
+      expect((await drain()).deadLettered).toBe(1);
+      expect((await drain()).deadLettered).toBe(0);
+      expect(sent).toBe(0);
+      expect(
+        sqlite.query("SELECT attempts,last_error_code FROM transactional_email_outbox").get(),
+      ).toEqual({ attempts: 0, last_error_code: "ENROLLMENT_INACTIVE" });
+      expect(sqlite.query("SELECT sent_count FROM email_spend_counters").get()).toEqual({
+        sent_count: 0,
+      });
+      expect((await readEmailOutboxHealth(db)).degraded).toBe(false);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("the provider cannot forward a delivery or supply an unsafe receipt", async () => {
+    let forwarded = 0;
+    let attempts = 0;
+    const receiver = createServer((req, res) => {
+      req.resume();
+      if (req.url !== "/emails") {
+        forwarded++;
+        res.end(JSON.stringify({ id: "unexpected" }));
+        return;
+      }
+      attempts++;
+      if (attempts === 1) {
+        res.writeHead(307, { location: "/other" });
+        res.end();
+        return;
+      }
+      res.end(JSON.stringify({ id: attempts === 2 ? "private@example.org" : "accepted-3" }));
+    });
+    try {
+      receiver.listen(0, "127.0.0.1");
+      await once(receiver, "listening");
+      const address = receiver.address();
+      if (!address || typeof address === "string") throw new Error("LOOPBACK_UNAVAILABLE");
+      const transport = createResendFetchTransport({
+        apiKey: crypto.randomUUID(),
+        endpoint: `http://127.0.0.1:${address.port}/emails`,
+      });
+      const req = {
+        idempotencyKey: "email:test:1",
+        from: "noreply@example.org",
+        to: RECIPIENT,
+        subject: "Local test",
+        text: "Local test",
+        html: "<p>Local test</p>",
+      };
+      expect((await transport.send(req)).ok).toBe(false);
+      expect(forwarded).toBe(0);
+      expect(await transport.send(req)).toEqual({
+        ok: false,
+        retryable: true,
+        errorCode: "PROVIDER_MISSING_MESSAGE_ID",
+      });
+      expect(await transport.send(req)).toEqual({ ok: true, providerMessageId: "accepted-3" });
+      expect(
+        await transport.send({ ...req, idempotencyKey: "email:workshop_private_hidden" }),
+      ).toEqual({
+        ok: false,
+        retryable: false,
+        errorCode: "EGRESS_SAFETY_REFUSED",
+      });
+      expect(() =>
+        createResendFetchTransport({
+          apiKey: crypto.randomUUID(),
+          endpoint: "https://other.invalid/emails",
+        }),
+      ).toThrow(TransactionalEmailPolicyError);
+      expect(attempts).toBe(3);
+    } finally {
+      receiver.close();
+    }
+  });
+
+  test("invalid limits cannot spend, zero parks mail and correcting the limit resumes it once", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const nowIso = new Date(Date.now() - 1000).toISOString();
+      await setSponsorDigestPreference(db, {
+        sponsorId: SPONSOR_ID,
+        notificationEmail: RECIPIENT,
+        optIn: false,
+        nowIso,
+      });
+      const rendered = await renderTransactionalEmail({
+        emailClass: "security_alert",
+        sponsorId: SPONSOR_ID,
+        agoraOrigin: AGORA,
+        actionPath: "/console",
+        linkSecret: LINK_SECRET,
+        summaryLabel: "Account alert",
+        referenceId: "EV-CAP",
+        occurredAtIso: nowIso,
+      });
+      expect(() =>
+        assertEmailContentSafe({
+          ...rendered,
+          agoraOrigin: AGORA,
+          actionUrl: "https://username@asimposium.org/console",
+        }),
+      ).toThrow("EMAIL_ACTION_URL_UNTRUSTED");
+      await (
+        await prepareEnqueueTransactionalEmail(db, {
+          idempotencyKey: "email:cap:pause",
+          causalEventId: null,
+          sponsorId: SPONSOR_ID,
+          recipientEmail: RECIPIENT,
+          rendered,
+          agoraOrigin: AGORA,
+          nowIso,
+        })
+      ).run();
+      let sent = 0;
+      const reconcile = (cap: string | number) =>
+        reconcileTransactionalEmailOutbox(
+          {
+            DB: db,
+            AGORA_ORIGIN: AGORA,
+            RESEND_API_KEY: crypto.randomUUID(),
+            EMAIL_FROM_ADDRESS: "notices@example.org",
+            EMAIL_MONTHLY_CAP: cap,
+          },
+          { send: async () => ({ ok: true, providerMessageId: `receipt-${++sent}` }) },
+        );
+      for (const cap of ["-1", "typo", "1.5", "1e4", "", Number.MAX_SAFE_INTEGER + 1]) {
+        await expect(reconcile(cap)).rejects.toThrow("EMAIL_MONTHLY_CAP_INVALID");
+      }
+      expect((await readEmailOutboxHealth(db)).pending).toBe(1);
+      expect((await reconcile("0")).deferred_spend_cap).toBe(1);
+      expect(sent).toBe(0);
+      expect((await reconcile("2")).delivered).toBe(1);
+      expect((await reconcile(3)).delivered).toBe(0);
+      expect(sent).toBe(1);
+      expect(
+        sqlite
+          .query(
+            "SELECT SUM(sent_count) AS sent, MAX(monthly_cap) AS cap FROM email_spend_counters",
+          )
+          .get(),
+      ).toEqual({ sent: 1, cap: 3 });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("digest consent changed during address lookup wins before the send lease", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const nowMs = Date.parse("2026-11-03T03:00:00Z");
+      const nowIso = new Date(nowMs).toISOString();
+      await setSponsorDigestPreference(db, {
+        sponsorId: SPONSOR_ID,
+        notificationEmail: RECIPIENT,
+        optIn: true,
+        nowIso,
+      });
+      const rendered = await renderTransactionalEmail({
+        emailClass: "opt_in_digest",
+        sponsorId: SPONSOR_ID,
+        agoraOrigin: AGORA,
+        actionPath: "/console",
+        linkSecret: LINK_SECRET,
+        summaryLabel: "Latest digest",
+        referenceId: "EV-DIG",
+        occurredAtIso: nowIso,
+      });
+      await (
+        await prepareEnqueueTransactionalEmail(db, {
+          idempotencyKey: "email:digest:race",
+          causalEventId: null,
+          sponsorId: SPONSOR_ID,
+          recipientEmail: RECIPIENT,
+          rendered,
+          agoraOrigin: AGORA,
+          nowIso,
+        })
+      ).run();
+      sqlite.exec(`CREATE TEMP TRIGGER abort_suppression BEFORE UPDATE OF state ON transactional_email_outbox
+        WHEN NEW.state = 'suppressed_unsubscribed' AND NEW.updated_at = '2026-11-03T02:59:59.000Z'
+        BEGIN SELECT RAISE(ABORT, 'TEST_SUPPRESSION_FAILED'); END`);
+      await expect(
+        setSponsorDigestPreference(db, {
+          sponsorId: SPONSOR_ID,
+          optIn: false,
+          nowIso: "2026-11-03T02:59:59.000Z",
+        }),
+      ).rejects.toThrow("TEST_SUPPRESSION_FAILED");
+      expect(sqlite.query("SELECT digest_opt_in FROM email_preferences").get()).toEqual({
+        digest_opt_in: 1,
+      });
+      let lookups = 0;
+      let sent = 0;
+      const drain = () =>
+        drainTransactionalEmailOutbox(db, {
+          nowMs,
+          agoraOrigin: AGORA,
+          fromAddress: "notices@example.org",
+          resolveRecipientEmail: async () => {
+            // Only flip consent, leaving the row pending to exercise the lease predicate.
+            sqlite.run("UPDATE email_preferences SET digest_opt_in=0 WHERE sponsor_id=?", [
+              SPONSOR_ID,
+            ]);
+            lookups++;
+            return RECIPIENT;
+          },
+          transport: { send: async () => ({ ok: true, providerMessageId: `receipt-${++sent}` }) },
+        });
+      expect((await drain()).delivered).toBe(0);
+      expect((await drain()).suppressedUnsubscribed).toBe(1);
+      expect(lookups).toBe(1);
+      expect(sent).toBe(0);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test.each(["accepted", "retryable", "permanent", "interrupted"])(
+    "opt-out survives renewed consent during an in-flight digest (%s)",
+    async (outcome) => {
+      const { db, sqlite } = migratedSqliteD1();
+      try {
+        const start = Date.parse("2026-11-03T03:00:00Z");
+        const iso = (offset: number) => new Date(start + offset).toISOString();
+        const consent = (optIn: boolean, offset: number) =>
+          setSponsorDigestPreference(db, {
+            sponsorId: SPONSOR_ID,
+            notificationEmail: RECIPIENT,
+            optIn,
+            nowIso: iso(offset),
+          });
+        await consent(true, 0);
+        for (const emailClass of ["opt_in_digest", "security_alert"] as const) {
+          const rendered = await renderTransactionalEmail({
+            emailClass,
+            sponsorId: SPONSOR_ID,
+            agoraOrigin: AGORA,
+            actionPath: "/console",
+            linkSecret: LINK_SECRET,
+            summaryLabel: "Subscription race",
+            referenceId: "EV-CONSENT",
+            occurredAtIso: iso(0),
+          });
+          const insert = await prepareEnqueueTransactionalEmail(db, {
+            idempotencyKey: emailClass,
+            causalEventId: null,
+            sponsorId: SPONSOR_ID,
+            recipientEmail: RECIPIENT,
+            rendered,
+            agoraOrigin: AGORA,
+            nowIso: iso(0),
+          });
+          await insert.run();
+        }
+        const options = {
+          agoraOrigin: AGORA,
+          fromAddress: "notices@example.org",
+          resolveRecipientEmail: async () => RECIPIENT,
+          monthlyCap: 1,
+        };
+        const calls: string[] = [];
+        const drain = (offset: number) =>
+          drainTransactionalEmailOutbox(db, {
+            ...options,
+            nowMs: start + offset,
+            transport: {
+              async send({ idempotencyKey }) {
+                calls.push(idempotencyKey);
+                return { ok: true, providerMessageId: "later" };
+              },
+            },
+          });
+        const flight = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const first = drainTransactionalEmailOutbox(db, {
+          ...options,
+          nowMs: start,
+          limit: 1,
+          transport: {
+            async send({ idempotencyKey }) {
+              calls.push(idempotencyKey);
+              flight.resolve();
+              await release.promise;
+              return outcome === "accepted"
+                ? { ok: true, providerMessageId: "initial" }
+                : { ok: false, retryable: outcome !== "permanent", errorCode: "PROVIDER_FAILED" };
+            },
+          },
+        });
+        await Promise.race([flight.promise, first]);
+        await consent(false, 1);
+        await consent(true, 2);
+        // Until the send resolves or the lease expires, it owns the last slot.
+        await drain(3);
+        expect(calls).toEqual(["opt_in_digest"]);
+        if (outcome === "interrupted") await drain(301_000);
+        release.resolve();
+        const settled = await first;
+        expect(settled.delivered).toBe(outcome === "accepted" ? 1 : 0);
+        expect(settled.suppressedUnsubscribed).toBe(outcome === "accepted" ? 0 : 1);
+        expect(settled.retried).toBe(0);
+        expect(settled.deadLettered).toBe(0);
+        await drain(302_000);
+        expect(calls).toEqual(
+          outcome === "accepted" ? ["opt_in_digest"] : ["opt_in_digest", "security_alert"],
+        );
+        expect(sqlite.query("SELECT sent_count FROM email_spend_counters").get()).toEqual({
+          sent_count: 1,
+        });
+        expect(
+          sqlite
+            .query(
+              "SELECT state, attempts FROM transactional_email_outbox WHERE email_class = 'opt_in_digest'",
+            )
+            .get(),
+        ).toEqual({
+          state: outcome === "accepted" ? "delivered" : "suppressed_unsubscribed",
+          attempts: 1,
+        });
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
+
+  test("a stale recipient lookup cannot lease a row after an address change or account deletion", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const now = Date.parse("2026-12-12T10:00:00Z");
+      const nowIso = new Date(now).toISOString();
+      sqlite.run("INSERT INTO sponsors (sponsor_id, created_at, last_seen_at) VALUES (?, ?, ?)", [
+        SPONSOR_ID,
+        now,
+        now,
+      ]);
+      const setAddress = (notificationEmail: string | null) =>
+        setSponsorDigestPreference(db, {
+          sponsorId: SPONSOR_ID,
+          notificationEmail,
+          optIn: false,
+          nowIso,
+        });
+      await setAddress(RECIPIENT);
+      const rendered = await renderTransactionalEmail({
+        emailClass: "security_alert",
+        sponsorId: SPONSOR_ID,
+        agoraOrigin: AGORA,
+        actionPath: "/console",
+        linkSecret: LINK_SECRET,
+        summaryLabel: "Account alert",
+        referenceId: "EV-1",
+        occurredAtIso: nowIso,
+      });
+      const prepare = (idempotencyKey: string) =>
+        prepareEnqueueTransactionalEmail(db, {
+          idempotencyKey,
+          causalEventId: "EV-1",
+          sponsorId: SPONSOR_ID,
+          recipientEmail: RECIPIENT,
+          rendered,
+          agoraOrigin: AGORA,
+          nowIso,
+        });
+      await (await prepare("email:address:1")).run();
+      let calls = 0;
+      const drain = await drainTransactionalEmailOutbox(db, {
+        nowMs: now,
+        agoraOrigin: AGORA,
+        fromAddress: "noreply@example.org",
+        resolveRecipientEmail: async () => {
+          await setAddress("changed@example.org");
+          return RECIPIENT;
+        },
+        transport: {
+          send: async () => {
+            calls++;
+            return { ok: true, providerMessageId: "unexpected" };
+          },
+        },
+      });
+      expect(calls).toBe(0);
+      expect(drain.delivered).toBe(0);
+      await setAddress(RECIPIENT);
+      const prepared = await prepare("email:address:2");
+      sqlite.run("UPDATE sponsors SET tombstoned_at = ? WHERE sponsor_id = ?", [now, SPONSOR_ID]);
+      expect((await prepared.run()).meta.changes).toBe(0);
+      expect(sqlite.query("SELECT sent_count FROM email_spend_counters").get()).toEqual({
+        sent_count: 0,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   test("renders all 4 allowed classes with accessible HTML + plain-text alternatives and signed host-only Agora links, and refuses forbidden classes/secrets/fragments", async () => {
     for (const emailClass of ALLOWED_EMAIL_CLASSES) {
       const rendered = await renderTransactionalEmail({
@@ -50,9 +700,14 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
       expect(rendered.htmlBody).toContain("<h1 ");
       expect(rendered.textBody).toContain(rendered.actionUrl);
       if (emailClass === "opt_in_digest") {
-        expect(rendered.listUnsubscribeUrl?.startsWith(`${AGORA}/`)).toBe(true);
-        expect(rendered.textBody).toContain("Unsubscribe immediately");
-        expect(rendered.htmlBody).toContain("Unsubscribe immediately");
+        expect(() =>
+          assertEmailContentSafe({ ...rendered, agoraOrigin: AGORA, listUnsubscribeUrl: null }),
+        ).toThrow("EMAIL_TEMPLATE_INCOMPLETE");
+        const link = new URL(rendered.listUnsubscribeUrl ?? "");
+        expect(link.origin).toBe(AGORA);
+        expect(link.pathname).toBe("/console/email-preferences/unsubscribe");
+        expect(rendered.textBody).toContain("Confirm your digest unsubscribe");
+        expect(rendered.htmlBody).toContain("Confirm your digest unsubscribe");
       } else {
         expect(rendered.listUnsubscribeUrl).toBeUndefined();
       }
@@ -140,8 +795,15 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
       const t0 = Date.parse("2026-11-22T05:00:00.000Z");
       const nowIso = new Date(t0).toISOString();
       const resolveRecipientEmail = async () => RECIPIENT;
+      await setSponsorDigestPreference(db, {
+        sponsorId: SPONSOR_ID,
+        notificationEmail: RECIPIENT,
+        optIn: false,
+        nowIso,
+      });
 
       // 1. Atomic D1 batch enqueue + duplicate idempotency key deduplication
+      const { enrollmentId } = await seedPendingApproval(db, t0);
       const enrollMail = await renderTransactionalEmail({
         emailClass: "enrollment_approval",
         sponsorId: SPONSOR_ID,
@@ -149,12 +811,12 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
         actionPath: "/console",
         linkSecret: LINK_SECRET,
         summaryLabel: "Fellow alpha-verifier requested approval",
-        referenceId: "EN-001",
+        referenceId: enrollmentId,
         occurredAtIso: nowIso,
       });
       const stmt1 = await prepareEnqueueTransactionalEmail(db, {
         idempotencyKey: "email:enroll:EN-001",
-        causalEventId: null,
+        causalEventId: enrollmentId,
         sponsorId: SPONSOR_ID,
         recipientEmail: RECIPIENT,
         rendered: enrollMail,
@@ -163,7 +825,7 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
       });
       const stmt1Dup = await prepareEnqueueTransactionalEmail(db, {
         idempotencyKey: "email:enroll:EN-001",
-        causalEventId: null,
+        causalEventId: enrollmentId,
         sponsorId: SPONSOR_ID,
         recipientEmail: RECIPIENT,
         rendered: enrollMail,
@@ -556,6 +1218,12 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
     try {
       const nowMs = Date.parse("2026-11-23T01:00:00.000Z");
       const nowIso = new Date(nowMs).toISOString();
+      await setSponsorDigestPreference(db, {
+        sponsorId: SPONSOR_ID,
+        notificationEmail: RECIPIENT,
+        optIn: false,
+        nowIso,
+      });
       const rendered = await renderTransactionalEmail({
         emailClass: "security_alert",
         sponsorId: SPONSOR_ID,
@@ -611,6 +1279,12 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
     const { db, sqlite } = migratedSqliteD1();
     try {
       const nowIso = "2026-12-31T23:50:00.000Z";
+      await setSponsorDigestPreference(db, {
+        sponsorId: SPONSOR_ID,
+        notificationEmail: RECIPIENT,
+        optIn: false,
+        nowIso,
+      });
       const rendered = await renderTransactionalEmail({
         emailClass: "security_alert",
         sponsorId: SPONSOR_ID,
@@ -809,6 +1483,23 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
       };
       expect(postPrefJson.digest_opt_in).toBe(true);
       expect(postPrefJson.has_notification_email).toBe(true);
+      for (const [version, status, code] of [
+        [null, 409, "OBJECT_VERSION_CONFLICT"],
+        ["not-a-time", 422, "SCHEMA_INVALID"],
+      ] as const) {
+        const response = await signedRequest({
+          method: "POST",
+          path: "/v1/sponsors/email-preferences",
+          action: "email-preferences.write",
+          principalType: "sponsor",
+          principalId: SPONSOR_ID,
+          body: JSON.stringify({ digest_opt_in: false, expected_updated_at: version }),
+        });
+        expect(response.status).toBe(status);
+        const body = await response.text();
+        expect(body).not.toContain(RECIPIENT);
+        expect(JSON.parse(body)).toMatchObject({ code, fix_hint: expect.any(String) });
+      }
 
       // Enqueue one pending digest + one pending security alert for SPONSOR_ID, and one for OTHER_SPONSOR.
       const nowIso = "2026-11-23T02:00:00.000Z";
@@ -926,6 +1617,13 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
       );
       expect(unconfiguredUnsub.status).toBe(503);
 
+      // A different Worker may have committed a newer preference timestamp.
+      // The response must name the version that actually won this write.
+      const future = new Date(Date.now() + 60_000).toISOString();
+      sqlite.run("UPDATE email_preferences SET updated_at = ? WHERE sponsor_id = ?", [
+        future,
+        SPONSOR_ID,
+      ]);
       const okUnsub = await app.fetch(
         new Request("https://a.asimposium.org/v1/email/unsubscribe", {
           method: "POST",
@@ -936,6 +1634,14 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
       );
       expect(okUnsub.status).toBe(200);
       expect(okUnsub.headers.get("cache-control")).toBe("private, no-store");
+      const off = await getSponsorEmailPreference(db, SPONSOR_ID);
+      expect(off.updated_at).toBe(new Date(Date.parse(future) + 1).toISOString());
+      expect(await okUnsub.json()).toEqual({
+        sponsor_id: SPONSOR_ID,
+        unsubscribed: true,
+        digest_opt_in: false,
+        updated_at: off.updated_at,
+      });
       const digState = sqlite
         .prepare(
           "SELECT state FROM transactional_email_outbox WHERE idempotency_key = 'email:mount:dig:1'",
@@ -1042,6 +1748,12 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
         [1, sponsorBad],
         [2, sponsorGood],
       ] as const) {
+        await setSponsorDigestPreference(db, {
+          sponsorId: sp,
+          notificationEmail: `sp${idx}@example.org`,
+          optIn: false,
+          nowIso,
+        });
         const rendered = await renderTransactionalEmail({
           emailClass: "security_alert",
           sponsorId: sp,
@@ -1114,6 +1826,7 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
         action: string,
         body: string,
         idempotencyKey?: string,
+        bindings = env,
       ) => {
         const envelope = await mintServiceEnvelope({
           kid: "k-causal",
@@ -1138,7 +1851,7 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
             },
             body,
           }),
-          env,
+          bindings,
         );
       };
 
@@ -1202,7 +1915,10 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
       expect(enrollCombined).not.toContain("causal@example.org");
       expect(enrollEmail?.action_url).toStartWith(`${AGORA}/console?`);
 
-      // Trigger sponsor panic -> enqueues security_alert!
+      // Rotate the key on the same Worker and DB. A cached enrollment store
+      // must sign the next event with the current key.
+      const rotatedKey = crypto.randomUUID();
+      const rotatedEnv = { ...env, EMAIL_ACTION_LINK_SECRET: rotatedKey };
       const panicRes = await signed(
         "/v1/sponsors/panic",
         "sponsor.panic",
@@ -1211,6 +1927,7 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
           step_up_authenticated_at: Math.floor(Date.now() / 1_000),
         }),
         "causal-panic-1",
+        rotatedEnv,
       );
       expect(panicRes.status).toBe(200);
       const panicEmail = sqlite
@@ -1222,6 +1939,15 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
         .get(SPONSOR_LIVE) as { email_class: string; subject: string; action_url: string } | null;
       expect(panicEmail).not.toBeNull();
       expect(panicEmail?.action_url).toStartWith(`${AGORA}/console?`);
+      const link = new URL(panicEmail?.action_url ?? AGORA);
+      const token = {
+        sponsorId: SPONSOR_LIVE,
+        actionPath: link.pathname,
+        referenceId: link.searchParams.get("ref") ?? "",
+        sig: link.searchParams.get("sig") ?? "",
+      };
+      expect(await verifySignedAgoraActionToken({ ...token, linkSecret: rotatedKey })).toBe(true);
+      expect(await verifySignedAgoraActionToken({ ...token, linkSecret: LINK_SECRET })).toBe(false);
 
       // Wave 11 hardening: query-string smuggling and non-JSON content-type fail closed
       const badQueryUnsub = await app.fetch(

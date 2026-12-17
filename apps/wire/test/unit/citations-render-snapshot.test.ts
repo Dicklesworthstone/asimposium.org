@@ -36,7 +36,9 @@ const face = SingleCitationResponseSchema.parse({
   associated_claims: [
     { claim_id: "C-3", version: 2, statement: "The boundary construction mentions L-1@2." },
   ],
-  associated_evidence: [],
+  associated_evidence: [
+    { evidence_id: "E-4", direction: "supports", computed_class: "citation", bears_on_id: "C-3" },
+  ],
   omitted: ["Some citation versions are unavailable in this public history."],
 });
 
@@ -60,6 +62,9 @@ for (const format of ["md", "html"] as const) {
     expect(body).toContain("Deliberate Omissions");
     const rendered = links(body, format);
     expect(rendered.some((url) => url.pathname === `/p/P-4DSP/claims/C-3@2.${format}`)).toBe(true);
+    expect(rendered.some((url) => url.pathname === "/p/P-4DSP/evidence/E-4.md")).toBe(true);
+    expect(body).toContain("C-3@2");
+    expect(body).not.toContain("@v2");
     expect(rendered.some((url) => url.pathname === `/p/P-4DSP/citations/L-1@1.${format}`)).toBe(
       true,
     );
@@ -96,6 +101,24 @@ for (const format of ["md", "html"] as const) {
       expect(url.searchParams.get("unanchored")).toBe("false");
       expect(url.searchParams.get("limit")).toBe("3");
     }
+  });
+
+  test(`citation ${format} keeps an unrecognized evidence reference as plain text`, () => {
+    const legacy = {
+      ...face,
+      associated_evidence: [
+        {
+          evidence_id: "legacy-4",
+          direction: "informs",
+          computed_class: "citation",
+          bears_on_id: "C-3",
+        },
+      ],
+    };
+    const render = format === "md" ? renderSingleCitationMarkdown : renderSingleCitationHtml;
+    const body = render("P-4DSP", legacy, face);
+    expect(body).toContain("legacy-4");
+    expect(links(body, format).some((url) => url.pathname.includes("/evidence/"))).toBe(false);
   });
 }
 
@@ -219,7 +242,11 @@ test("citation Content-Location preserves bare versus exact backlink semantics a
           fixture.env,
         );
         expect(rendered.status).toBe(200);
-        const formatLinks = links(await rendered.text(), format).filter((url) =>
+        const content = await rendered.text();
+        expect(content).toContain(
+          mentions ? "mentions of L-1 without a version" : "only mentions of L-1@1",
+        );
+        const formatLinks = links(content, format).filter((url) =>
           url.pathname.includes("/citations/"),
         );
         expect(formatLinks.length).toBeGreaterThanOrEqual(3);

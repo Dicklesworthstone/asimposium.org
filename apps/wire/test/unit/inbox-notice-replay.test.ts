@@ -13,6 +13,7 @@ import {
   notifyProblemFollowersOfStatementRevision,
 } from "../../src/inbox/store.ts";
 import { installEmptyDirectiveDisclosureTables } from "../support/directive-disclosure-read.ts";
+import { installLeaseTable } from "../support/migrated-sqlite.ts";
 import { statementRevisionEventPayload } from "../support/statements-fixture.ts";
 import { installCitationReuseReadSchema } from "./citation-reuse-schema.ts";
 
@@ -67,6 +68,7 @@ async function fixture(
   );
   installCitationReuseReadSchema(sql);
   installEmptyDirectiveDisclosureTables(sql);
+  installLeaseTable(sql);
   // Notice visibility requires the retained, same-problem publication it names.
   retainRevisionSource(sql, "E-revision");
   let failure = -1;

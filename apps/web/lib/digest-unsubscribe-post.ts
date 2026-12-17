@@ -1,4 +1,5 @@
-import { parseUnsubscribeQuery } from "./email-preferences";
+import { DIGEST_UNSUBSCRIBE_PATH, type DigestUnsubscribeRequest } from "@asimposium/contracts";
+import { parseDigestConfirmation, parseUnsubscribeQuery } from "./email-preferences";
 import {
   type PublicEmailUnsubscribeOutcome,
   stoaPublicEmailUnsubscribe,
@@ -6,21 +7,17 @@ import {
 
 /** The signed digest page. Stoa binds every unsubscribe signature to this path,
  * so the `List-Unsubscribe` URL in digest mail must keep pointing here. */
-export const DIGEST_UNSUBSCRIBE_PATH = "/console/email-preferences/unsubscribe";
+export { DIGEST_UNSUBSCRIBE_PATH };
 /** Route Handler that answers plain form POSTs to the signed page (see proxy.ts). */
 export const DIGEST_UNSUBSCRIBE_POST_PATH = "/console/email-preferences/unsubscribe/one-click";
 
 /** An RFC 8058 body is one short field; anything large is not an unsubscribe. */
 const MAX_UNSUBSCRIBE_BODY_BYTES = 16_384;
 
-type Unsubscribe = (input: {
-  readonly sponsor_id: string;
-  readonly ref: string;
-  readonly sig: string;
-}) => Promise<PublicEmailUnsubscribeOutcome>;
+type Unsubscribe = (input: DigestUnsubscribeRequest) => Promise<PublicEmailUnsubscribeOutcome>;
 
 function queryRecord(search: URLSearchParams): Record<string, string | readonly string[]> {
-  const record: Record<string, string | string[]> = {};
+  const record: Record<string, string | string[]> = Object.create(null);
   for (const key of new Set(search.keys())) {
     const values = search.getAll(key);
     record[key] = values.length === 1 ? (values[0] ?? "") : values;
@@ -62,8 +59,8 @@ function statusPage(status: "done" | "invalid" | "unavailable"): Response {
  *
  * - One-click body: the token comes from the signed URL query; the answer is a
  *   bare status for the provider (200, 400 for an unusable link, 503 to retry).
- * - Any other form body is the confirmation form submitted without JavaScript:
- *   its hidden ref/sig fields are used, exactly like the server action, and the
+ * - Only a form without a provider field can be a browser confirmation.
+ *   Its hidden ref/sig fields are used, exactly like the server action, and the
  *   browser is sent to the same status page.
  *
  * Stoa verifies the signature either way; nothing here grants authority.
@@ -74,20 +71,48 @@ export async function handleDigestUnsubscribePost(
 ): Promise<Response> {
   const declared = request.headers.get("content-length");
   if (declared !== null && !/^\d{1,15}$/.test(declared)) {
+    void request.body?.cancel().catch(() => undefined);
     return plain(400, "Content-Length must be a decimal byte count.");
   }
   if (declared !== null && Number(declared) > MAX_UNSUBSCRIBE_BODY_BYTES) {
+    void request.body?.cancel().catch(() => undefined);
     return plain(413, "Unsubscribe request body is too large.");
   }
   let form: FormData;
   try {
-    form = await request.formData();
+    // Parse only after the complete form fits, including chunked requests.
+    const reader = request.body?.getReader();
+    if (!reader) return plain(400, "Expected an unsubscribe form.");
+    const bytes = new Uint8Array(MAX_UNSUBSCRIBE_BODY_BYTES);
+    let size = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.byteLength > bytes.length - size) {
+          void reader.cancel().catch(() => undefined);
+          return plain(413, "Unsubscribe request body is too large.");
+        }
+        bytes.set(value, size);
+        size += value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    if (declared !== null && Number(declared) !== size)
+      return plain(400, "Unsubscribe form length differs from Content-Length.");
+    form = await new Response(bytes.subarray(0, size), {
+      headers: { "content-type": request.headers.get("content-type") ?? "" },
+    }).formData();
   } catch {
     return plain(400, "Expected a form body such as List-Unsubscribe=One-Click.");
   }
   const oneClick = form.getAll("List-Unsubscribe");
-  if (oneClick.length === 1 && oneClick[0] === "One-Click") {
-    const token = parseUnsubscribeQuery(queryRecord(new URL(request.url).searchParams));
+  const query = new URL(request.url).searchParams;
+  if (oneClick.length) {
+    if (oneClick.length !== 1 || oneClick[0] !== "One-Click" || form.has("ref") || form.has("sig"))
+      return plain(400, "Expected one List-Unsubscribe=One-Click field.");
+    const token = parseUnsubscribeQuery(queryRecord(query));
     if (token === undefined) return plain(400, "This unsubscribe link is not valid.");
     const outcome = await unsubscribe({
       sponsor_id: token.sponsorId,
@@ -100,13 +125,12 @@ export async function handleDigestUnsubscribePost(
       : plain(503, "Unsubscribe is temporarily unavailable. Retry later.", { "retry-after": "60" });
   }
 
-  const ref = form.getAll("ref");
-  const sig = form.getAll("sig");
-  const token =
-    ref.length === 1 && sig.length === 1 && typeof ref[0] === "string" && typeof sig[0] === "string"
-      ? parseUnsubscribeQuery({ ref: ref[0], sig: sig[0] })
-      : undefined;
+  const token = parseDigestConfirmation(form);
   if (token === undefined) return statusPage("invalid");
+  if (query.size) {
+    const link = parseUnsubscribeQuery(queryRecord(query));
+    if (link?.ref !== token.ref || link.sig !== token.sig) return statusPage("invalid");
+  }
   const outcome = await unsubscribe({
     sponsor_id: token.sponsorId,
     ref: token.ref,

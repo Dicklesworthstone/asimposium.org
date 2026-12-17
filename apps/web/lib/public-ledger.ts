@@ -333,13 +333,20 @@ export async function stoaFetchProblemFace(
   problemId: string,
   stoaOrigin: string | undefined = configuredStoaOrigin(),
 ): Promise<PublicRead<ProblemFaceResponse>> {
-  return readPublic(
+  if (!PublicLedgerProblemIdSchema.safeParse(problemId).success) {
+    return { state: "unavailable", reason: "invalid_response" };
+  }
+  const result = await readPublic(
     `/p/${encodeURIComponent(problemId)}.json`,
     stoaOrigin,
     ProblemFaceResponseSchema,
     0,
     "PROBLEM_NOT_FOUND",
   );
+  if (result.state === "ok" && result.data.problem !== problemId) {
+    return { state: "unavailable", reason: "invalid_response" };
+  }
+  return result;
 }
 
 /** Public scientific records, freshly revalidated so content withdrawal wins. */

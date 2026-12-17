@@ -153,6 +153,12 @@ const QUERIES: Record<SponsorDataExportSection, string> = {
     "f.problem_id, f.created_at AS updated_at",
     "f.principal_id = ?1",
   ),
+  reader_status_feedback: page(
+    "reader_status_feedback",
+    "f",
+    "f.problem_id, 'false-solved' AS reason, f.created_at",
+    "f.sponsor_id = ?1",
+  ),
   public_events: page(
     "events",
     "e",

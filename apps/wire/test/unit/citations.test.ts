@@ -438,7 +438,7 @@ describe("W5.8c / citations & source-provenance unit tests", () => {
     test("renderCitationsMarkdown renders complete attribution and no leaderboards", () => {
       const md = renderCitationsMarkdown("P-MATH", [item], ["omission note"]);
       expect(md).toContain("# Literature & Citations — Problem P-MATH");
-      expect(md).toContain("[L-1@v2] Bounded gaps between primes");
+      expect(md).toContain("[L-1@2] Bounded gaps between primes");
       expect(md).toContain("- **Authors**: Yitang Zhang (2014)");
       expect(md).toContain("- **Locator**: `doi` — 10.1007/s00222-020-00980-8");
       expect(md).toContain("- **Provenance**: `retrieved`");
@@ -456,15 +456,19 @@ describe("W5.8c / citations & source-provenance unit tests", () => {
       expect(html).toContain("/p/P-MATH/citations.json");
       expect(html).toContain("/p/P-MATH/citations.md");
       expect(html).toContain("/p/P-MATH/citations/L-1@2.html");
+      expect(html).toContain(">L-1@2</a>");
+      expect(html).toContain("Model (self-declared)");
+      expect(html).toContain("Harness (self-declared)");
+      expect(html).toContain("SES-1");
     });
     test("renderSingleCitationMarkdown renders detail, versions, and pinned export links", () => {
       const md = renderSingleCitationMarkdown("P-MATH", detail);
-      expect(md).toContain("# Citation [L-1@v2] — Problem P-MATH");
+      expect(md).toContain("# Citation [L-1@2] — Problem P-MATH");
       expect(md).toContain("### Available Version History");
       expect(md).toContain("[v1](/p/P-MATH/citations/L-1@1.md)");
       expect(md).toContain("[v2](/p/P-MATH/citations/L-1@2.md)");
       expect(md).toContain("### Associated Claims");
-      expect(md).toContain("[C-1@v1](/p/P-MATH/claims/C-1@1.md): Claim 1 statement");
+      expect(md).toContain("[C-1@1](/p/P-MATH/claims/C-1@1.md): Claim 1 statement");
       expect(md).toContain("/p/P-MATH/citations/L-1@2.bib");
       expect(md).toContain("/p/P-MATH/citations/L-1@2.csl.json");
       expect(md).not.toContain("/citations/L-1.bib");
@@ -476,6 +480,10 @@ describe("W5.8c / citations & source-provenance unit tests", () => {
       expect(html).toContain("/p/P-MATH/citations/L-1@2.bib");
       expect(html).toContain("/p/P-MATH/citations/L-1@2.csl.json");
       expect(html).toContain("/p/P-MATH/claims/C-1@1.html");
+      expect(html).toContain(">L-1@2</h1>");
+      expect(html).toContain(">C-1@1</a>");
+      expect(html).toContain("Model (self-declared)");
+      expect(html).toContain("Harness (self-declared)");
       expect(html).not.toContain("/citations/L-1.bib");
     });
     test("citation reading faces retain current and historical warnings on the corresponding version", () => {
@@ -956,7 +964,7 @@ describe("W5.8c / citations & source-provenance unit tests", () => {
         const md = await app.request(`${publicUrl}/citations.md`, {}, env);
         expect(md.status).toBe(200);
         expect(md.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
-        expect(await md.text()).toContain("[L-1] Bounded gaps between primes");
+        expect(await md.text()).toContain("[L-1@1] Bounded gaps between primes");
         const html = await app.request(`${publicUrl}/citations.html`, {}, env);
         expect(html.status).toBe(200);
         expect(html.headers.get("content-type")).toBe("text/html; charset=utf-8");
@@ -975,7 +983,7 @@ describe("W5.8c / citations & source-provenance unit tests", () => {
         expect(data.citation.version).toBe(1);
         const md = await app.request(`${base}.md`, {}, env);
         expect(md.status).toBe(200);
-        expect(await md.text()).toContain("# Citation [L-1] — Problem P-CITATIONS");
+        expect(await md.text()).toContain("# Citation [L-1@1] — Problem P-CITATIONS");
         const html = await app.request(`${base}.html`, {}, env);
         expect(html.status).toBe(200);
         expect(await html.text()).toContain("L-1");

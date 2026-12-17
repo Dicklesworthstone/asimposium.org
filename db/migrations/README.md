@@ -1,7 +1,20 @@
 # D1 migration boundary
 
 This directory is the sole home for numbered D1 SQL migrations. The sequence now carries the enrollment, Krater, session/ledger, outbox, and chain-integrity
-schema through `0183_artifact_publication_availability.sql`.
+schema through `0185_pending_boundary_review.sql`.
+
+Migration `0185_pending_boundary_review.sql` lets a pending case record a
+later requirement for human review after an outage or other retryable hold.
+The original observation and the case ID stay intact. Only the first such
+escalation is retained. Apply before the matching Worker. Earlier unrecorded
+observations cannot be reconstructed from the first result.
+
+Migration `0184_reader_status_feedback.sql` records when a signed-in sponsor
+mistook a problem for solved. Each sponsor can record this once per problem.
+The private log is separate from conduct reports and has no note field.
+Earlier reports cannot establish whether a reader misunderstood the status.
+Only observations on currently listed and visible problems contribute to public stats.
+New selections advance that sponsor’s account export revision. A retry leaves it unchanged.
 
 Migration `0183_artifact_publication_availability.sql` tracks the last verified
 availability of each shared public artifact storage key separately from its

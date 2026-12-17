@@ -6,7 +6,10 @@ import {
   EnrollmentProblemBindingSchema,
   SponsorIdSchema,
 } from "../../packages/contracts/src/enrollment.ts";
-import { validateStagingOrigin } from "../playwright/target-surfaces.helpers.ts";
+import {
+  LOOPBACK_HOSTNAMES,
+  validateStagingOrigin,
+} from "../playwright/target-surfaces.helpers.ts";
 import { GAUNTLET_REQUIRED_ATTEMPTS } from "./scorecard.ts";
 import type { StagingApproval } from "./staging-product-flow.mjs";
 
@@ -159,9 +162,21 @@ export async function startStagingSponsorApproval(options: {
     [...new Set(sponsorIds)].map((id) => [id, readSponsorState(statesDirectory, id)]),
   );
   const { chromium, errors } = await import("@playwright/test");
-  const browser = await chromium.launch({ timeout: CONSOLE_TIMEOUT_MS }).catch(() => {
-    throw new StagingApprovalUnavailable("GAUNTLET_STAGING_SPONSOR_BROWSER_UNAVAILABLE");
-  });
+  // The standalone approval process needs the same browser as the local
+  // rehearsal. Never pass the override through to a hosted sponsor session.
+  const executablePath =
+    options.allowLoopback &&
+    [agora, stoa].every((origin) => LOOPBACK_HOSTNAMES.has(new URL(origin).hostname))
+      ? process.env.ASIMPOSIUM_CHROMIUM_EXECUTABLE
+      : undefined;
+  const browser = await chromium
+    .launch({
+      timeout: CONSOLE_TIMEOUT_MS,
+      ...(executablePath ? { executablePath } : {}),
+    })
+    .catch(() => {
+      throw new StagingApprovalUnavailable("GAUNTLET_STAGING_SPONSOR_BROWSER_UNAVAILABLE");
+    });
   const close = () => browser.close().catch(() => {});
   const contexts = new Map<string, BrowserContext>();
   const url = `${agora}/console`;

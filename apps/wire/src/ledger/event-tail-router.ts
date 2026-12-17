@@ -1,27 +1,42 @@
 import {
+  EVENT_FEED_MEDIA_TYPES,
   EVENT_TAIL_PROBLEM_PATTERN,
   EVENT_TAIL_SCHEMA_ID,
+  type EventFeedFormat,
   EventTailQuerySchema,
   EventTailResponseSchema,
+  eventTailCursor,
   parseEventTailQuery,
 } from "@asimposium/contracts/event-tail";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import { configuredDiscoveryOrigins } from "../discovery/discovery";
 import type { Env } from "../env";
 import {
   DETAIL_NO_PUBLIC_PROBLEM,
   HINT_RETRY_UNCHANGED_CURSOR,
   validatedProblem,
 } from "../http/envelope";
+import { selectMediaFace } from "../http/representation";
 import { readPublicEventFeed } from "./event-feed-read";
 import { eventTailExportResponse, eventTailFeedResponse } from "./event-tail-feeds";
 import { eventTailResponse } from "./event-tail-http";
 import { EventTailReadError } from "./event-tail-read";
 import { type EventWaitRuntime, readPublicEventTailWithWait } from "./event-tail-wait";
 
+const tailMedia = {
+  json: "application/json",
+  sse: "text/event-stream",
+  ndjson: "application/x-ndjson",
+  toon: "text/toon",
+} as const;
+const feedMedia = {
+  ...EVENT_FEED_MEDIA_TYPES,
+  jsonAlias: "application/json",
+} as const;
+
 function refusal(
   kind: "query" | "missing" | "unavailable" | "unknown_format",
   method: string,
-  extra?: { format?: string },
 ): Response {
   let response: Response;
   if (kind === "query") {
@@ -45,7 +60,7 @@ function refusal(
       status: 400,
       code: "UNKNOWN_FORMAT",
       title: "Unknown event tail format",
-      detail: `Format '${extra?.format ?? ""}' is not supported. Supported formats: json, ndjson, toon, sse.`,
+      detail: "Supported event formats are json, ndjson, toon and sse.",
       fixHint: "Use format=json, format=ndjson, format=toon, or format=sse.",
       rule: "A1",
       extensions: {
@@ -90,95 +105,31 @@ export function createEventTailRoutes(
 ): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
 
-  // Formatted event tails
-  for (const format of ["json", "ndjson", "toon", "md"] as const) {
-    app.on(["GET", "HEAD"], `/p/:id/events.${format}`, async (c) => {
-      const id = c.req.param("id");
-      const url = new URL(c.req.url);
-      const params = new URLSearchParams(url.searchParams);
-      const lastEventId = c.req.header("last-event-id");
-      if (!params.has("since") && lastEventId !== undefined && lastEventId !== null) {
-        params.set("since", lastEventId);
-      }
-      const query = parseEventTailQuery(params);
-      if (
-        !EVENT_TAIL_PROBLEM_PATTERN.test(id) ||
-        query === undefined ||
-        !EventTailQuerySchema.safeParse(Object.fromEntries(params)).success
-      ) {
-        return refusal("query", c.req.method);
-      }
-      try {
-        const result = await readPublicEventTailWithWait(
-          c.env.DB,
-          id,
-          query,
-          c.req.raw,
-          options.waitRuntime,
-        );
-        if (result === null) return refusal("missing", c.req.method);
-        const page = EventTailResponseSchema.parse(result.page);
-        return await eventTailResponse(
-          c.req.raw,
-          page,
-          format,
-          result.unlisted,
-          query.wait ? result.waitOutcome : undefined,
-        );
-      } catch (error) {
-        return refusal(
-          error instanceof EventTailReadError && error.code === "CURSOR_INVALID"
-            ? "query"
-            : "unavailable",
-          c.req.method,
-        );
-      }
-    });
-  }
-
-  // Negotiated event tail
-  app.on(["GET", "HEAD"], "/p/:id/events", async (c) => {
-    const id = c.req.param("id");
-    const url = new URL(c.req.url);
-    const params = new URLSearchParams(url.searchParams);
-    if (params.getAll("format").length > 1) return refusal("query", c.req.method);
-    const formatParam = params.get("format");
-    params.delete("format");
-
-    let format: "json" | "ndjson" | "toon" | "sse" = "json";
-    if (formatParam !== null) {
-      if (
-        formatParam === "json" ||
-        formatParam === "ndjson" ||
-        formatParam === "toon" ||
-        formatParam === "sse"
-      ) {
-        format = formatParam;
-      } else {
-        return refusal("unknown_format", c.req.method, { format: formatParam });
-      }
-    } else {
-      const accept = c.req.header("accept") ?? "";
-      if (accept.includes("text/event-stream")) {
-        format = "sse";
-      } else if (accept.includes("application/x-ndjson")) {
-        format = "ndjson";
-      } else if (accept.includes("text/toon")) {
-        format = "toon";
-      }
-    }
-
-    const lastEventId = c.req.header("last-event-id");
-    if (!params.has("since") && lastEventId !== undefined && lastEventId !== null) {
-      params.set("since", lastEventId);
-    }
-    const query = parseEventTailQuery(params);
+  async function serveTail(
+    c: Context<{ Bindings: Env }>,
+    format: keyof typeof tailMedia | "md",
+    params: URLSearchParams,
+  ) {
+    const id = c.req.param("id") ?? "";
+    // Validate the original URL before applying a resume header. Replacing
+    // since in URLSearchParams first would hide repeated or malformed values.
+    const parsed = parseEventTailQuery(params);
     if (
       !EVENT_TAIL_PROBLEM_PATTERN.test(id) ||
-      query === undefined ||
+      parsed === undefined ||
       !EventTailQuerySchema.safeParse(Object.fromEntries(params)).success
     ) {
       return refusal("query", c.req.method);
+    }
+    let query = parsed;
+    const last = c.req.header("last-event-id");
+    if (last !== undefined && (format === "sse" || !params.has("since"))) {
+      // EventSource reconnects to its original URL. Keep since as the floor
+      // and advance only as far as the last event the browser received.
+      const resume = eventTailCursor(last);
+      if (resume === undefined || (parsed.through !== undefined && resume > parsed.through))
+        return refusal("query", c.req.method);
+      query = { ...parsed, since: Math.max(parsed.since, resume) };
     }
     try {
       const result = await readPublicEventTailWithWait(
@@ -205,50 +156,59 @@ export function createEventTailRoutes(
         c.req.method,
       );
     }
-  });
-
-  // Dedicated feeds: RSS, Atom, JSON Feed
-  for (const [suffix, format] of [
-    ["feed.rss", "rss"],
-    ["feed.atom", "atom"],
-    ["feed.json", "json"],
-  ] as const) {
-    app.on(["GET", "HEAD"], `/p/:id/${suffix}`, async (c) => {
-      const id = c.req.param("id");
-      if (!EVENT_TAIL_PROBLEM_PATTERN.test(id)) return refusal("missing", c.req.method);
-      try {
-        const result = await readPublicEventFeed(c.env.DB, id);
-        if (result === null) return refusal("missing", c.req.method);
-        const page = EventTailResponseSchema.parse(result.page);
-        return await eventTailFeedResponse(c.req.raw, id, page, format, result.unlisted);
-      } catch {
-        return refusal("unavailable", c.req.method);
-      }
-    });
   }
 
-  // Negotiated feed
-  app.on(["GET", "HEAD"], "/p/:id/feed", async (c) => {
-    const id = c.req.param("id");
+  for (const format of ["json", "ndjson", "toon", "md"] as const) {
+    app.on(["GET", "HEAD"], `/p/:id/events.${format}`, (c) =>
+      serveTail(c, format, new URL(c.req.url).searchParams),
+    );
+  }
+
+  app.on(["GET", "HEAD"], "/p/:id/events", (c) => {
+    const params = new URL(c.req.url).searchParams;
+    if (params.getAll("format").length > 1) return refusal("query", c.req.method);
+    const format =
+      params.get("format") ?? selectMediaFace(c.req.header("accept") ?? "", tailMedia, "json");
+    if (format !== "json" && format !== "ndjson" && format !== "toon" && format !== "sse")
+      return refusal("unknown_format", c.req.method);
+    params.delete("format");
+    return serveTail(c, format, params);
+  });
+
+  async function serveFeed(
+    c: Context<{ Bindings: Env }>,
+    format: EventFeedFormat,
+    varyAccept: boolean,
+  ) {
+    const id = c.req.param("id") ?? "";
     if (!EVENT_TAIL_PROBLEM_PATTERN.test(id)) return refusal("missing", c.req.method);
-    const accept = c.req.header("accept") ?? "";
-    let format: "rss" | "atom" | "json" = "rss";
-    if (accept.includes("application/atom+xml")) {
-      format = "atom";
-    } else if (
-      accept.includes("application/feed+json") ||
-      (accept.includes("application/json") && !accept.includes("application/rss+xml"))
-    ) {
-      format = "json";
-    }
+    // Readers persist absolute self and event links across refreshes. Use the
+    // same deployment pair as discovery, even behind a proxy or local harness.
+    const origins = configuredDiscoveryOrigins(c.env);
+    if (!origins) return refusal("unavailable", c.req.method);
     try {
       const result = await readPublicEventFeed(c.env.DB, id);
       if (result === null) return refusal("missing", c.req.method);
       const page = EventTailResponseSchema.parse(result.page);
-      return await eventTailFeedResponse(c.req.raw, id, page, format, result.unlisted, true);
+      return await eventTailFeedResponse(
+        c.req.raw,
+        origins,
+        page,
+        format,
+        result.unlisted,
+        varyAccept,
+      );
     } catch {
       return refusal("unavailable", c.req.method);
     }
+  }
+
+  for (const format of ["rss", "atom", "json"] as const) {
+    app.on(["GET", "HEAD"], `/p/:id/feed.${format}`, (c) => serveFeed(c, format, false));
+  }
+  app.on(["GET", "HEAD"], "/p/:id/feed", (c) => {
+    const selected = selectMediaFace(c.req.header("accept") ?? "", feedMedia, "rss");
+    return serveFeed(c, selected === "jsonAlias" ? "json" : selected, true);
   });
 
   // Export face: /p/:id/export.jsonl.gz

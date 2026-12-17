@@ -317,11 +317,28 @@ describe("mounted sponsor follow handlers", () => {
         }),
       });
       const env = { DB: f.db } as Env;
+      const headers = { "idempotency-key": "mounted", "content-type": "application/json" };
+      for (const body of [
+        '{"problem_id":"P-DEMO","following":false,"following":true}',
+        '{"problem_id":"P-OTHER","problem_\\u0069d":"P-DEMO","following":true}',
+      ]) {
+        const refused = await app.request(
+          "/v1/sponsors/follows",
+          { method: "POST", headers, body },
+          env,
+        );
+        expect(refused.status).toBe(422);
+        expect(refused.headers.get("cache-control")).toBe("private, no-store");
+        expect(await refused.json()).toMatchObject({ code: "SCHEMA_INVALID", rule: "A5" });
+        expect(count(f.sql, "problem_follows")).toBe(0);
+        expect(count(f.sql, "sponsor_follow_replays")).toBe(0);
+      }
+      // A corrected decision can reuse the same key.
       const post = await app.request(
         "/v1/sponsors/follows",
         {
           method: "POST",
-          headers: { "idempotency-key": "mounted", "content-type": "application/json" },
+          headers,
           body: JSON.stringify({ problem_id: "P-DEMO", following: true }),
         },
         env,

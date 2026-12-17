@@ -1,6 +1,7 @@
 import { isTrustedStoaOrigin } from "@asimposium/contracts";
 import type { Env } from "../env";
-import { cursorEtag, cursorEtagMatches, cursorUnavailable } from "./public-cursor";
+import { ifNoneMatchMatches } from "../http/representation";
+import { cursorEtag, cursorUnavailable } from "./public-cursor";
 
 export const PUBLIC_CURSOR_CACHE_MAX_AGE_MS = 5_000;
 export const PUBLIC_CURSOR_CACHE_IO_TIMEOUT_MS = 100;
@@ -173,7 +174,7 @@ function asResponse(value: Snapshot, request: Request, now: number): Response {
   // authoritative conditional semantics, including after moderation changes.
   headers.set("cache-control", "no-store");
   const etag = headers.get("etag") ?? "";
-  if (cursorEtagMatches(request.headers.get("if-none-match"), etag)) {
+  if (ifNoneMatchMatches(request.headers.get("if-none-match"), etag)) {
     return new Response(null, { status: 304, headers });
   }
   return new Response(request.method === "HEAD" ? null : value.body, { headers });
@@ -278,7 +279,7 @@ export function createPublicCursorCache(
               generation === state.generation &&
               age >= 0 &&
               age < PUBLIC_CURSOR_CACHE_MAX_AGE_MS &&
-              !cursorEtagMatches(
+              !ifNoneMatchMatches(
                 request.headers.get("if-none-match"),
                 snapshotHeaders(value).get("etag") ?? "",
               )

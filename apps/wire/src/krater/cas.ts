@@ -31,7 +31,7 @@ import {
   credentialRuns,
   hasCredentialShape,
   structuredCredentialRuns,
-} from "../screening/credential-scan";
+} from "../screening/credential-scan.ts";
 
 /** The R2 key prefix every CAS object lives under. */
 export const CAS_KEY_PREFIX = "cas/sha256/";

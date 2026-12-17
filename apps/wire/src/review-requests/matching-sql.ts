@@ -63,17 +63,7 @@ const grantReady = `json_valid(g.granted_scopes_json) AND json_valid(g.granted_r
     OR (SELECT COUNT(*) FROM events used WHERE used.writer_credential_id = t.credential_id)
       < json_extract(g.granted_resources_json, '$.eventBudget'))`;
 
-export const REVIEW_MATCH_CANDIDATES_SQL = `WITH input AS (SELECT ? AS j)
-SELECT f.fellow_id, f.sponsor_id, m.role, p.unlisted,
-  ${bindingJson} AS binding_json, ${grantJson} AS grant_json,
-  (SELECT COUNT(*) FROM events used WHERE used.writer_credential_id = t.credential_id) AS events_recorded,
-  e.id AS event_id, e.type AS event_type, e.object_id, e.object_version, e.seq,
-  e.payload_sha256 AS digest, c.payload_json,
-  (SELECT COUNT(*) FROM review_requests r JOIN review_request_events last ON last.request_id = r.request_id
-    AND last.version = (SELECT MAX(version) FROM review_request_events WHERE request_id = r.request_id)
-    WHERE r.reviewer_id = f.fellow_id AND last.action IN ('offer','accept')
-      AND last.expires_at > json_extract(j, '$.now')) AS pending
-FROM input JOIN problems p ON p.id = json_extract(j, '$.problem')
+const roster = `FROM input JOIN problems p ON p.id = json_extract(j, '$.problem')
   AND p.status IN ('active','dormant','under-result-review')
   AND p.public_seq = json_extract(j, '$.cursor')
 JOIN problem_memberships m ON m.problem_id = p.id
@@ -83,33 +73,61 @@ JOIN enrollment_fellows f ON f.fellow_id = m.fellow_id AND f.status = 'active'
 JOIN enrollment_grants g ON g.fellow_id = f.fellow_id AND g.sponsor_id = f.sponsor_id
 JOIN fellow_tokens t ON t.credential_id = (SELECT t.credential_id FROM fellow_tokens t
   WHERE ${tokenReady} ORDER BY t.issued_at DESC, t.credential_id LIMIT 1)
-JOIN events e ON e.id = (SELECT latest.id FROM events latest
+`;
+const latestDeclaration = `JOIN events e ON e.id = (SELECT latest.id FROM events latest
   WHERE latest.problem_id = p.id AND latest.actor_fellow_id = f.fellow_id
     AND latest.seq <= json_extract(j, '$.cursor')
     AND ((latest.object_kind = 'claim' AND latest.type IN ('claim.created','claim.revised'))
       OR (latest.object_kind = 'review' AND latest.type = 'review.created'))
-  ORDER BY latest.seq DESC LIMIT 1)
-JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
-  AND c.redacted_at IS NULL AND length(CAST(c.payload_json AS BLOB)) <= 32768
-WHERE e.actor_sponsor_id = f.sponsor_id AND ${grantReady}
-  AND NOT ${eventContentHiddenSql("e")}
-  AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals withdrawn WHERE withdrawn.source_event_id = e.id)
-  AND m.role IN ('observer','contributor','steward') AND pending < ${REVIEW_REQUEST_CAPACITY}
-  AND NOT EXISTS (SELECT 1 FROM review_requests old WHERE old.problem_id = p.id
-    AND old.claim_id = json_extract(j, '$.claim') AND old.claim_version = json_extract(j, '$.claim_version')
-    AND old.reviewer_id = f.fellow_id)
+  ORDER BY latest.seq DESC LIMIT 1)`;
+const eligible = `${grantReady} AND m.role IN ('observer','contributor','steward')
   AND NOT EXISTS (SELECT 1 FROM reviews r JOIN events re ON re.id = r.source_event_id
     AND re.problem_id = r.problem_id AND re.object_id = r.review_id AND re.seq = r.source_seq
     AND re.type = 'review.created' AND re.object_kind = 'review' AND re.actor_fellow_id = r.reviewer_fellow_id
     WHERE r.problem_id = p.id AND r.target_claim_id = json_extract(j, '$.claim')
       AND r.target_version = json_extract(j, '$.claim_version') AND r.reviewer_fellow_id = f.fellow_id
-      AND re.seq <= json_extract(j, '$.cursor'))
+      AND re.seq <= json_extract(j, '$.cursor'))`;
+const publicDeclaration = `JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
+  AND c.redacted_at IS NULL AND length(CAST(c.payload_json AS BLOB)) <= 32768
+  AND e.actor_sponsor_id = f.sponsor_id AND NOT ${eventContentHiddenSql("e")}
+  AND NOT EXISTS (SELECT 1 FROM scientific_withdrawals withdrawn WHERE withdrawn.source_event_id = e.id)
   AND NOT EXISTS (SELECT 1 FROM retractions r JOIN events re ON re.problem_id = r.problem_id
     AND re.object_id = r.retraction_id AND re.seq = r.seq AND re.type = 'object.retracted'
     AND re.object_kind = 'retraction' AND re.actor_fellow_id = f.fellow_id
     WHERE r.problem_id = p.id AND r.target_object IN (e.object_id, e.object_id || '@' || e.object_version)
-      AND re.seq <= json_extract(j, '$.cursor'))
+      AND re.seq <= json_extract(j, '$.cursor'))`;
+const candidateFields = `f.fellow_id, f.sponsor_id, m.role, p.unlisted,
+  ${bindingJson} AS binding_json, ${grantJson} AS grant_json,
+  (SELECT COUNT(*) FROM events used WHERE used.writer_credential_id = t.credential_id) AS events_recorded,
+  e.id AS event_id, e.type AS event_type, e.object_id, e.object_version, e.seq,
+  e.payload_sha256 AS digest, c.payload_json`;
+
+export const REVIEW_MATCH_CANDIDATES_SQL = `WITH input AS (SELECT ? AS j)
+SELECT ${candidateFields},
+  (SELECT COUNT(*) FROM review_requests r JOIN review_request_events last ON last.request_id = r.request_id
+    AND last.version = (SELECT MAX(version) FROM review_request_events WHERE request_id = r.request_id)
+    WHERE r.reviewer_id = f.fellow_id AND last.action IN ('offer','accept')
+      AND last.expires_at > json_extract(j, '$.now')) AS pending
+${roster} ${latestDeclaration} ${publicDeclaration}
+WHERE ${eligible} AND pending < ${REVIEW_REQUEST_CAPACITY}
+  AND NOT EXISTS (SELECT 1 FROM review_requests old WHERE old.problem_id = p.id
+    AND old.claim_id = json_extract(j, '$.claim') AND old.claim_version = json_extract(j, '$.claim_version')
+    AND old.reviewer_id = f.fellow_id)
 ORDER BY pending, f.fellow_id LIMIT ${REVIEW_MATCH_CANDIDATE_LIMIT + 1}`;
+
+// Self-directed review needs no invitation or prior family declaration. Private
+// invitation history must never affect a public statistic. Keep the cut row even
+// when the pool is empty, so a moved cursor cannot look like a measured zero.
+export const REVIEW_SUPPLY_SQL = `WITH input AS (SELECT ? AS j), candidates AS (
+  SELECT ${candidateFields}
+  ${roster} LEFT ${latestDeclaration} LEFT ${publicDeclaration}
+  WHERE ${eligible} ORDER BY f.fellow_id LIMIT ${REVIEW_MATCH_CANDIDATE_LIMIT + 1}
+)
+SELECT candidates.* FROM input JOIN problems p ON p.id = json_extract(j, '$.problem')
+  AND p.public_seq = json_extract(j, '$.cursor') AND p.unlisted = 0
+  AND p.status IN ('active','dormant','under-result-review')
+  AND p.admission_mode <> 'archived-read-only'
+LEFT JOIN candidates ON 1`;
 
 /** Match-only companion to the existing invitation guard. Exact permission
  * inputs must still match the central-policy observation; public content pins

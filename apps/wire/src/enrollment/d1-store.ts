@@ -28,8 +28,6 @@ import {
   type SponsorFellowTransferManifest,
   type SponsorFellowTransferRejectResponse,
   type SponsorFellowTransferSummary,
-  TRANSFER_TTL_MS,
-  type TransferId,
   type TransferStatus,
 } from "@asimposium/contracts";
 // D1 proves JSON syntax; these schemas prove that stored authority still obeys
@@ -37,6 +35,10 @@ import {
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 
 import { constantTimeEqual } from "../auth/canonical.ts";
+import {
+  type NotificationConfig,
+  sponsorNotificationStatements,
+} from "../email/transactional-email.ts";
 import { checkedD1Batch } from "../krater/public-content.ts";
 import {
   createRetentionControlRecord,
@@ -636,9 +638,11 @@ function lifecycleLeaseRetryDelay(eventId: string, attempt: number): number {
  */
 export class D1EnrollmentStore implements EnrollmentStore {
   readonly #db: D1Database;
+  readonly #notifications: NotificationConfig | undefined;
 
-  constructor(db: D1Database) {
+  constructor(db: D1Database, notifications?: NotificationConfig) {
     this.#db = db;
+    this.#notifications = notifications;
   }
 
   async #batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
@@ -784,8 +788,23 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ),
       ];
       if (idempotency !== undefined) statements.push(this.idempotencyStatement(idempotency));
+      // A lost claim changes neither proposal nor replay receipt. The notice
+      // must follow both, and its own optional insert can legitimately skip.
+      const required = statements.length;
+      statements.push(
+        ...(await sponsorNotificationStatements(this.#db, this.#notifications, {
+          emailClass: "enrollment_approval",
+          idempotencyKey: `ops7:enrollment_approval:${attempt.enrollmentId}`,
+          causalEventId: attempt.enrollmentId,
+          guard: "previous-write",
+          actionPath: "/console",
+          summaryLabel: `Pending Fellow enrollment approval (${attempt.enrollmentId})`,
+          referenceId: attempt.enrollmentId,
+          occurredAt: attempt.now,
+        })),
+      );
       const results = await this.#batch(statements);
-      if (results.every((result) => result.meta.changes >= 1)) return;
+      if (results.slice(0, required).every((result) => result.meta.changes >= 1)) return;
       await this.raceIfPresent(idempotency);
     } catch (error) {
       if (error instanceof EnrollmentError || error instanceof EnrollmentIdempotencyRaceError) {
@@ -2104,6 +2123,17 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ),
         replay,
         await this.revocationJournal({ sponsorId: attempt.sponsorId }, effectiveAt),
+        await sponsorNotificationStatements(this.#db, this.#notifications, {
+          emailClass: "security_alert",
+          idempotencyKey: `ops7:security_alert:panic:${attempt.eventId}`,
+          causalEventId: attempt.eventId,
+          sponsorId: attempt.sponsorId,
+          guard: "previous-write",
+          actionPath: "/console",
+          summaryLabel: "Emergency panic revocation completed",
+          referenceId: attempt.eventId,
+          occurredAt: effectiveAt,
+        }),
       );
       if (committed) return result;
       throw new EnrollmentPersistenceError();
@@ -3242,6 +3272,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     event: D1PreparedStatement,
     replay: EnrollmentIdempotencyWrite | undefined,
     journal: D1PreparedStatement | readonly D1PreparedStatement[] = [],
+    notifications: readonly D1PreparedStatement[] = [],
   ): Promise<boolean> {
     try {
       // The deletion-journal row (when any) goes FIRST: the idempotency insert
@@ -3255,6 +3286,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ...journalStatements,
         event,
         ...(replay === undefined ? [] : [this.idempotencyStatement(replay)]),
+        ...notifications,
       ]);
       // D1/SQLite may include AFTER-trigger projection writes in statement
       // metadata. The top-level event insert is a VALUES statement guarded by

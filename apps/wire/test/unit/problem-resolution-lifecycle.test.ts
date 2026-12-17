@@ -751,15 +751,15 @@ test("a full public page rechecks result science outside its event window before
     };
     const page = await readFullPack(f.db, {
       ...input,
+      captureRelease: (guard) => {
+        release = guard;
+      },
       publicFace: {
         preamble: "Historical publications with current source qualifications.",
         context: [],
         actions: [],
         omitted: [{ reason: "historical_publications" }],
         witnesses: [],
-        captureRelease: (guard) => {
-          release = guard;
-        },
       },
     });
     const record = JSON.parse(

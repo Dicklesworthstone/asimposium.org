@@ -1165,6 +1165,8 @@ describe("full public ledger packs", () => {
       await f.append("claim.created", "claim", "C-1", claim("C-1", "Original historical content"));
       await f.append("evidence.created", "evidence", "E-1", evidence());
       const original = await f.read({ through: 2 });
+      expect(original.records[0].content_url).toBe("/p/P-DEMO/claims/C-1@1.json?through=2");
+      expect(original.records[1].content_url).toBe("/p/P-DEMO/evidence/E-1.json?through=2");
       await f.append(
         "claim.revised",
         "claim",
@@ -1183,6 +1185,9 @@ describe("full public ledger packs", () => {
         expect(hidden.body).not.toBe(original.body);
         expect(hidden.records[index].content).toBe(null);
         expect(hidden.records[index].content_omitted).toBe("content_unavailable");
+        expect(hidden.records[index].content_url).toBeNull();
+        expect(hidden.records[index].publication.object_url).toBeNull();
+        expect(hidden.records[index].envelope_url).toBe(original.records[index].envelope_url);
         f.control(target, "visible");
         expect((await f.read({ through: 2 })).body).toBe(original.body);
       }

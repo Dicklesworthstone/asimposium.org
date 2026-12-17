@@ -1,13 +1,14 @@
 import { ProblemResolutionRecordSchema, SINGLE_TEAM_PROBLEM_NOTICE } from "@asimposium/contracts";
 import { citationsListPath } from "@asimposium/contracts/citations";
 import { evidenceListPath, reviewsListPath } from "@asimposium/contracts/research-lists";
-import { StatementVersionSelectorSchema } from "@asimposium/contracts/statements";
+import { StatementVersionSelectorSchema, statementVersionPath } from "@asimposium/contracts/statements";
 import { synthesesListPath } from "@asimposium/contracts/syntheses";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache, type ReactNode, Suspense } from "react";
 import { CitationOmissions, CitationSummary } from "@/components/citations-view";
+import { EventFeedLinks } from "@/components/event-history";
 import { ProblemClaimsBoard } from "@/components/problem-claims-board";
 import { ProblemRecentResearch, recentResearchQuery } from "@/components/problem-recent-research";
 import { ProblemRoster } from "@/components/problem-roster";
@@ -28,7 +29,7 @@ import {
   commentaryCursorFromQuery,
   commentaryPageHref,
 } from "@/lib/commentary-page";
-import { eventHistoryPath } from "@/lib/event-history";
+import { eventFeedAlternates, eventHistoryPath } from "@/lib/event-history";
 import { resolutionResultView } from "@/lib/problem-resolution-view";
 import {
   stoaFetchCitations,
@@ -189,7 +190,14 @@ export async function generateMetadata({ params }: ProblemPageProps): Promise<Me
   const ogImageUrl = `/p/${encodeURIComponent(slug)}/opengraph-image`;
   return {
     ...scholarly,
-    title: `${face.items.find((item) => item.kind === "problem-title")?.body ?? face.title} — ${SITE.name}`,
+    alternates: {
+      ...scholarly.alternates,
+      types: {
+        ...scholarly.alternates?.types,
+        ...(!result.noindex && eventFeedAlternates(face.problem, result.origin)),
+      },
+    },
+    title: `${shareData.title} — ${SITE.name}`,
     description: face.preamble,
     openGraph: {
       title: `${shareData.title} — ${SITE.name}`,
@@ -427,6 +435,19 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                 </article>
               ))}
               <p>
+                {formulationVersion.success && (
+                  <>
+                    <Link
+                      href={statementVersionPath(face.problem, formulationVersion.data, "human", {
+                        through: face.cursor,
+                      })}
+                      prefetch={false}
+                    >
+                      Read the full statement at this snapshot
+                    </Link>
+                    {" · "}
+                  </>
+                )}
                 <a href={`${stoaOrigin}/v1/problems/${encodeURIComponent(face.problem)}`}>
                   Read the complete current formulation (JSON)
                 </a>
@@ -678,6 +699,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                   excluded. If a complete archive is withheld or too large, use the event history
                   above.
                 </p>
+                {!result.noindex && <EventFeedLinks problemId={face.problem} origin={stoaOrigin} />}
               </section>
 
               <section aria-labelledby="syntheses-heading">

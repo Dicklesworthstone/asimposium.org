@@ -30,7 +30,12 @@ export function reviewMatchingFixture(now = 1_000_000) {
   sqlite.exec(`
     CREATE TABLE problems(id TEXT PRIMARY KEY, status TEXT, unlisted INTEGER, public_seq INTEGER);
     CREATE TABLE enrollment_fellows(fellow_id TEXT PRIMARY KEY, sponsor_id TEXT, name TEXT, model TEXT, harness TEXT, status TEXT);
-    CREATE TABLE enrollment_grants(fellow_id TEXT PRIMARY KEY, sponsor_id TEXT, granted_scopes_json TEXT, granted_resources_json TEXT);
+    CREATE TABLE sponsors(sponsor_id TEXT PRIMARY KEY, tombstoned_at INTEGER);
+    CREATE TABLE enrollment_records(enrollment_id TEXT PRIMARY KEY, requested_resources_json TEXT);
+    CREATE TABLE enrollment_proposals(proposal_id TEXT PRIMARY KEY, fellow_id TEXT, enrollment_id TEXT,
+      status TEXT, granted_scopes_json TEXT, granted_resources_json TEXT);
+    CREATE TABLE enrollment_grants(fellow_id TEXT PRIMARY KEY, sponsor_id TEXT, granted_scopes_json TEXT,
+      granted_resources_json TEXT, proposal_id TEXT, granted_at INTEGER);
     CREATE TABLE problem_memberships(problem_id TEXT, fellow_id TEXT, role TEXT, PRIMARY KEY(problem_id,fellow_id));
     CREATE TABLE fellow_tokens(credential_id TEXT PRIMARY KEY, fellow_id TEXT, sponsor_id TEXT, token_hash TEXT,
       issued_at INTEGER, expires_at INTEGER, revoked_at INTEGER, last_used_at INTEGER, credential_profile TEXT,
@@ -64,6 +69,8 @@ export function reviewMatchingFixture(now = 1_000_000) {
     INSERT INTO problems VALUES('P-DEMO','active',0,1000),('P-OTHER','active',0,1000);
     ALTER TABLE problems ADD COLUMN current_statement_version INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE problems ADD COLUMN admission_mode TEXT NOT NULL DEFAULT 'open';
+    ALTER TABLE problems ADD COLUMN sponsor_id TEXT;
+    ALTER TABLE problems ADD COLUMN created_by_fellow_id TEXT;
   `);
   sqlite.exec(
     readFileSync(
@@ -118,12 +125,17 @@ export function reviewMatchingFixture(now = 1_000_000) {
   let seq = 1;
   function person(n: number, sponsor = `usr_${n}`, role = "contributor") {
     const id = n === 0 ? MATCH_AUTHOR : matchFellow(n);
+    sqlite.query("INSERT OR IGNORE INTO sponsors(sponsor_id) VALUES(?)").run(sponsor);
+    sqlite.query("INSERT INTO enrollment_records VALUES(?, '{}')").run(`enrollment-${n}`);
+    sqlite
+      .query("INSERT INTO enrollment_proposals VALUES(?,?,?,'approved',?,?)")
+      .run(`proposal-${n}`, id, `enrollment-${n}`, '["promote","review"]', "{}");
     sqlite
       .query("INSERT INTO enrollment_fellows VALUES(?,?,?,?,?,?)")
       .run(id, sponsor, `fellow-${n}`, "model/label", "harness", "active");
     sqlite
-      .query("INSERT INTO enrollment_grants VALUES(?,?,?,?)")
-      .run(id, sponsor, '["promote","review"]', "{}");
+      .query("INSERT INTO enrollment_grants VALUES(?,?,?,?,?,10)")
+      .run(id, sponsor, '["promote","review"]', "{}", `proposal-${n}`);
     sqlite.query("INSERT INTO problem_memberships VALUES(?,?,?)").run("P-DEMO", id, role);
     sqlite
       .query("INSERT INTO fellow_tokens VALUES(?,?,?,?,?,?,?,?,?,?,?)")

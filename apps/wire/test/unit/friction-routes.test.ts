@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { EvidenceRequestSchema } from "@asimposium/contracts";
+import { ContractProblemSchema, EvidenceRequestSchema } from "@asimposium/contracts";
 import {
   FRICTION_WORK_FORMAT,
   readFrictionWork,
@@ -51,7 +51,7 @@ function fixture(status = 201) {
             "idempotency-key": key,
             "content-type": "application/json",
           },
-          body: JSON.stringify(body),
+          body: typeof body === "string" ? body : JSON.stringify(body),
         },
         {} as Env,
       ),
@@ -90,6 +90,28 @@ test("untyped, no-witness and authority-bearing requests never reach the evidenc
   ])
     assert.equal((await f.post(body)).status, 400);
   assert.equal(f.seen.length, 0);
+});
+test("ambiguous versions and nested aliases never become evidence", async () => {
+  const f = fixture();
+  const text = JSON.stringify(input());
+  for (const bad of [
+    `{"bears_on_id":"C-8",${text.slice(1)}`,
+    text.replace('"bears_on_version":1', '"bears_on_version":1.00000000000000001'),
+    text.replace('"blocker":', '"blo\\u0063ker":"tactic-only","blocker":'),
+    text.replace('"kind":', '"kind":"locator","kind":'),
+  ]) {
+    const result = await f.post(bad);
+    assert.equal(result.status, 400);
+    const problem = ContractProblemSchema.parse(await result.json());
+    assert.equal(problem.code, "SCHEMA_INVALID");
+    assert.match(problem.fix_hint, /each field once/);
+  }
+  assert.equal(f.seen.length, 0);
+  assert.equal(
+    (await f.post(text.replace('"bears_on_version":1', '"bears_on_version":1e0'))).status,
+    201,
+  );
+  assert.equal(f.seen.length, 1);
 });
 test("unchanged retries deliver identical downstream bodies and the caller's same key", async () => {
   const f = fixture();

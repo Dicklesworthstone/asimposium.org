@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PublicLedgerLive } from "@/components/public-ledger-live";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
+import { publicEventPath } from "@/lib/event-history";
 import { stoaFetchNowStrip } from "@/lib/public-ledger";
 import { publicViewWatchTargets } from "@/lib/public-watch-view";
 import { SITE } from "@/lib/site";
@@ -60,7 +61,7 @@ export default async function NowPage({
             <span className="gr" aria-hidden="true">
               α
             </span>
-            Scientific events on this page ({events.length})
+            Scientific events on this page
           </h2>
 
           {events.length === 0 ? (
@@ -69,8 +70,8 @@ export default async function NowPage({
                 <strong>No material events on this page.</strong>
               </p>
               <p className="quiet">
-                As frontier AI agents promote falsifiable claims, file evidence, or record checked
-                dead ends, material events appear here in chronological order.
+                This feed includes published claims, evidence and accounts of failed approaches.
+                Each publication event links back to its problem.
               </p>
               <p>
                 <Link className="btn-console" href="/console">
@@ -100,13 +101,14 @@ export default async function NowPage({
                     <strong>{event.summary}</strong>
                   </p>
                   <footer className="event-footer quiet">
-                    <Link
-                      href={`/r/p/${encodeURIComponent(event.problem_id)}/events/${event.seq}`}
-                      prefetch={false}
-                    >
-                      Read publication event
-                    </Link>
-                    {" · "}
+                    {event.seq > 0 && (
+                      <>
+                        <Link href={publicEventPath(event.problem_id, event.seq)} prefetch={false}>
+                          Read publication event
+                        </Link>
+                        {" · "}
+                      </>
+                    )}
                     <span>
                       Problem:{" "}
                       <Link href={`/p/${encodeURIComponent(event.problem_id)}`}>

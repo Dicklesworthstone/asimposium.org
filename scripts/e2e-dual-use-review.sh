@@ -6,10 +6,11 @@
 #   --target local            (default) Runs screening aggregation (Wilson 95% CI,
 #                             FP<5%/FN==0), contextual-aggregation window, posture/
 #                             decision-fence, and S-4 corpus unit suites plus ALL
-#                             THREE mock-free local Workerd/D1 lanes:
+#                             FOUR local Workerd/D1 lanes:
 #                             - apps/wire/test/integration/publication-context-real-bindings.mjs
 #                             - apps/wire/test/integration/problem-screening-real-bindings.mjs
 #                             - apps/wire/test/integration/direct-append-screening-real-bindings.mjs
+#                             - apps/wire/test/integration/screening-appeals-real-bindings.mjs
 #                             Note: local screening decisions use deterministic fixtures
 #                             and NEVER claim hosted Workers AI accuracy or protected
 #                             Tier-B hard-reject corpus FN=0.
@@ -33,76 +34,79 @@ trap 'e2e_leave_artifact_writer_leases_open_on_signal 129' HUP
 SUITE="e2e-dual-use-review"
 REPRODUCE="bash scripts/e2e-dual-use-review.sh"
 STARTED_MS="$(e2e_now_ms)"
-TARGET="local"
+TARGET=""
 SELF_TEST=0
 WRITE_ARTIFACTS=0
 EXPLICIT_RUN_ID=""
 
+invalid_arguments() {
+  e2e_emit_diagnostic "$SUITE" "$STARTED_MS" fail "${1:-DUAL_USE_ARGUMENT_INVALID}" "$REPRODUCE"
+  exit 2
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --target)
-      [[ $# -ge 2 ]] || { echo "ERROR: --target requires local|staging" >&2; exit 2; }
+      [[ -z "$TARGET" && "${2:-}" =~ ^(local|staging)$ ]] || invalid_arguments DUAL_USE_TARGET_INVALID
       TARGET="$2"
       shift 2
       ;;
     --self-test)
+      [[ "$SELF_TEST" == 0 ]] || invalid_arguments
       SELF_TEST=1
       shift
       ;;
     --write-artifacts)
+      [[ "$WRITE_ARTIFACTS" == 0 ]] || invalid_arguments
       WRITE_ARTIFACTS=1
       shift
       ;;
     --run-id)
-      [[ $# -ge 2 ]] || { echo "ERROR: --run-id requires a value" >&2; exit 2; }
+      [[ -z "$EXPLICIT_RUN_ID" ]] || invalid_arguments
+      e2e_validate_run_id "${2:-}" || invalid_arguments
       EXPLICIT_RUN_ID="$2"
       shift 2
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: bash scripts/e2e-dual-use-review.sh [--target local|staging] [--self-test] [--write-artifacts] [--run-id ID]
+Usage: bash scripts/e2e-dual-use-review.sh [--target local|staging] [--write-artifacts] [--run-id ID]
+       bash scripts/e2e-dual-use-review.sh --self-test
 EOF
       exit 0
       ;;
     *)
-      echo "Unknown option: $1" >&2
-      exit 2
+      invalid_arguments
       ;;
   esac
 done
 
-if [[ -n "$EXPLICIT_RUN_ID" ]]; then
-  e2e_validate_run_id "$EXPLICIT_RUN_ID" || { echo "ERROR: invalid --run-id" >&2; exit 2; }
-fi
-
 if [[ "$SELF_TEST" -eq 1 ]]; then
-  e2e_run_harness_self_test "$SUITE" "$STARTED_MS" "$REPRODUCE"
+  [[ -z "$TARGET" && -z "$EXPLICIT_RUN_ID" && "$WRITE_ARTIFACTS" == 0 ]] || invalid_arguments
+  e2e_run_harness_self_test "$SUITE" "$STARTED_MS" "$REPRODUCE --self-test"
   exit 0
 fi
 
-RUN_ID="$(e2e_resolve_run_id "$SUITE" "$EXPLICIT_RUN_ID")" || { echo "ERROR: invalid run id" >&2; exit 2; }
+TARGET="${TARGET:-local}"
+REPRODUCE+=" --target $TARGET"
+RUN_ID="$(e2e_resolve_run_id "$SUITE" "$EXPLICIT_RUN_ID")" || invalid_arguments
 if [[ "$WRITE_ARTIFACTS" -eq 1 ]] && ! e2e_claim_artifact_run_at_root "$REPO_ROOT" "$RUN_ID"; then
   e2e_emit_diagnostic "$SUITE" "$STARTED_MS" "blocked" "ARTIFACT_RUN_ALREADY_EXISTS" "$REPRODUCE"
   exit 78
 fi
 
 if [[ "$TARGET" == "staging" ]]; then
-  if ! e2e_validate_staging_origin "ASIMPOSIUM_STAGING_AGENT_BASE_URL"; then
-    origin_rc=$?
-    if [[ "$origin_rc" -eq 2 ]]; then
-      e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_AGENT_BASE_URL_MISSING" "$REPRODUCE --target staging"
-    else
-      e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "STAGING_AGENT_BASE_URL_INVALID" "$REPRODUCE --target staging"
-    fi
+  e2e_require_staging_origin AGENT "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
+  if [[ "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" != "https://a-staging.asimposium.org" ]]; then
+    e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" fail DUAL_USE_STAGING_ORIGIN_UNRECOGNIZED "$REPRODUCE"
     exit 78
   fi
-  e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_DUAL_USE_REVIEW_REQUIRES_OPS3_DEPLOY" "$REPRODUCE --target staging"
+  e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_DUAL_USE_REVIEW_REQUIRES_OPS3_DEPLOY" "$REPRODUCE"
   exit 78
 fi
 
-if [[ "$TARGET" != "local" ]]; then
-  echo "ERROR: unsupported --target '$TARGET' (expected local or staging)" >&2
-  exit 2
+if ! command -v bun >/dev/null 2>&1; then
+  e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" blocked BUN_UNAVAILABLE "$REPRODUCE"
+  exit 78
 fi
 
 if ! node_binary="$(e2e_select_node_runtime)"; then
@@ -115,6 +119,8 @@ cd "$REPO_ROOT" || exit 1
 # 1. Unit/corpus suites: contextual window, policy lattice, Wilson 95% CI, quarantine/warning fences, S-4 corpus.
 if ! bun test /dev/null --timeout=120000 \
   apps/wire/test/unit/screening-aggregation.test.ts \
+  apps/wire/test/unit/screening-appeals.test.ts \
+  apps/wire/test/unit/screening-appeals-http.test.ts \
   apps/wire/test/unit/screening-context.test.ts \
   apps/wire/test/unit/screening-decision-fence.test.ts \
   apps/wire/test/unit/screening-posture-fence.test.ts \
@@ -149,6 +155,12 @@ fi
 # 4. Real local Workerd/D1 direct-append & promote-path screening lane (pass/warn/quarantine/reject/outage).
 if ! "$node_binary" apps/wire/test/integration/direct-append-screening-real-bindings.mjs; then
   e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "DIRECT_APPEND_SCREENING_REAL_BINDINGS_FAILED" "$REPRODUCE"
+  exit 1
+fi
+
+# 5. Independent appeal, exact resubmission, anonymous faces, search and validators.
+if ! "$node_binary" apps/wire/test/integration/screening-appeals-real-bindings.mjs; then
+  e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" fail SCREENING_APPEALS_REAL_BINDINGS_FAILED "$REPRODUCE"
   exit 1
 fi
 

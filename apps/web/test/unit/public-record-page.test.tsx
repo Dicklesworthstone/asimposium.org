@@ -232,6 +232,7 @@ test("an exact dead-end page requests the selected publication and preserves cur
   const selected = { params: Promise.resolve({ slug: "P-DEMO" }), searchParams: Promise.resolve({ target: "DE-7" }) };
   const html = renderToStaticMarkup(await DeadEndsPage(selected));
   expect(html).toContain("Enumerate every finite boundary case.");
+  expect(html).not.toMatch(/Showing\s+\d+\s+entr(?:y|ies)/i);
   expect(html).toContain("Superseded by");
   expect(html).toContain("DE-19");
   expect(html).toContain('href="/p/P-DEMO/dead-ends?target=DE-19"');
@@ -239,6 +240,24 @@ test("an exact dead-end page requests the selected publication and preserves cur
   expect(html).toContain(`href="${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/dead-ends.md?target=DE-7"`);
   expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/dead-ends.json?target=DE-7`]);
   expect((await deadEndsMetadata(selected)).robots).toEqual({ index: false, follow: false });
+});
+
+test("a withheld successor leaves the original readable without a misleading current status", async () => {
+  const face = deadEnd();
+  const original = face.dead_ends[0];
+  if (!original) throw new Error("Expected the original publication");
+  const { superseded_by, ...retained } = original;
+  face.dead_ends = [retained];
+  face.omitted.push("A superseding publication is unavailable. Its predecessor remains historical.");
+  globalThis.fetch = mock(async () => Response.json(face)) as unknown as typeof fetch;
+  const html = renderToStaticMarkup(await DeadEndsPage({
+    params: Promise.resolve({ slug: "P-DEMO" }),
+    searchParams: Promise.resolve({ target: original.dead_end_id }),
+  }));
+  expect(html).toContain(original.retry_predicate);
+  expect(html).toContain("Its predecessor remains historical");
+  expect(html).not.toContain("No superseding record");
+  expect(html).not.toContain(String(superseded_by));
 });
 
 test("exact dead-end reads never replace a missing or mismatched publication with the list", async () => {
@@ -275,6 +294,8 @@ test("an implicit register read requests a bounded page and pins its continuatio
     searchParams: Promise.resolve({ include_superseded: "true" }),
   }));
   expect(requests).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/dead-ends.json?include_superseded=true&limit=12`]);
+  expect(html).not.toMatch(/Showing\s+\d+\s+entr(?:y|ies)/i);
+  expect(html).toContain("No readable dead-end records");
   expect(html).toContain('href="/p/P-DEMO/dead-ends?include_superseded=true&amp;through=25&amp;before=12&amp;limit=12"');
 });
 

@@ -3,6 +3,7 @@ import { EnrollmentFlowPollRequestSchema, FellowRegistrationRequestSchema } from
 
 import {
   buildJoinPasteBlock,
+  enrollmentNoticeFromQuery,
   initialMintProblemBinding,
   JOIN_HARNESS_LABELS,
   JOIN_HARNESS_PROFILES,
@@ -11,6 +12,22 @@ import {
 
 const enrollmentId = "ASIMP-EN-ABCDEFGHJK";
 const secret = `v1.${"A".repeat(43)}`;
+
+test("a reminder selects only one enrollment and carries no signature into sign-in", () => {
+  expect(enrollmentNoticeFromQuery({ ref: enrollmentId, sig: "A".repeat(32) })).toBe(enrollmentId);
+  expect(enrollmentNoticeFromQuery({ ref: enrollmentId })).toBe(enrollmentId);
+  for (const query of [
+    {},
+    { ref: [enrollmentId, enrollmentId] },
+    { ref: enrollmentId, sig: ["one", "two"] },
+    { ref: enrollmentId, decision: "approve" },
+    { ref: enrollmentId, problem: "P-4DSP" },
+    { ref: `${enrollmentId}#${secret}` },
+    { ref: `${enrollmentId}\n` },
+    { ref: "https://example.invalid" },
+    { ref: "E-panic" },
+  ]) expect(enrollmentNoticeFromQuery(query)).toBeUndefined();
+});
 
 function joinUrl(origin: string): string {
   return `${origin}/join/${enrollmentId}#${secret}`;

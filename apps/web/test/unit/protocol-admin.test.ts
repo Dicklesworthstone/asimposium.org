@@ -2,13 +2,12 @@ import { afterAll, describe, expect, mock, test } from "bun:test";
 
 mock.module("server-only", () => ({}));
 
-import { renderToStaticMarkup } from "react-dom/server";
-
 import {
   assertNoScientificDispositionOverride,
   ScientificDispositionOverrideProhibitedError,
 } from "@asimposium/contracts";
 import { getDocument, getProtocolJson, getProtocolRules } from "@asimposium/protocol";
+import { renderToStaticMarkup } from "react-dom/server";
 
 const { default: AboutPage } = await import("../../app/about/page");
 const { default: AdminPage, metadata: adminMetadata } = await import("../../app/admin/page");
@@ -94,6 +93,48 @@ describe("W8.8c Human Protocol Pages & Thin Audited Admin", () => {
       expect(html).toContain("The Diptych Doctrine (Rule A1)");
       expect(html).toContain(`data-canonical-digest="${doc.digest}"`);
       expect(html).toContain("One configured origin");
+    });
+
+    test("the offline replay example and the handbook teach the same limits", async () => {
+      const html = renderToStaticMarkup(await AboutPage());
+      const handbook = getDocument("handbook").body;
+      const section = html.split('id="frankenlean"')[1]?.split("</section>")[0] ?? "";
+      expect(section).toContain("Nat.mod_lt");
+      expect(section).toContain("0 % 0 = 0");
+      expect(section).toContain("0 &lt; y");
+      for (const phrase of [
+        "One-theorem-two-claims.html",
+        "Check version 1 locally",
+        "Open version 2",
+        "Read limiting premise",
+        "Read cited version",
+        "Missing proof step",
+        "Compare with a saved claim",
+        "Later claim JSON",
+        "What happened later?",
+        "Withdrawn filing",
+        "Open study",
+        "Check locally",
+        "Prepare study",
+        "Save study JSON",
+        "SHA-256",
+      ]) {
+        expect(section).toContain(phrase);
+        expect(handbook).toContain(phrase);
+      }
+      expect(section).toContain("WebAssembly");
+      expect(section).toContain("independent reviewer");
+      expect(section).not.toContain("<button");
+      expect(handbook).toContain("formal.json?through=<cursor>&target=<evidence>");
+      expect(handbook).toContain("--later-claim FILE");
+      expect(handbook).toContain("snapshot.later");
+      expect(handbook).toContain("snapshot.later.proof_obligations");
+      expect(handbook).toContain("snapshot.later.premises.changes");
+      expect(handbook).toContain("Nat.mod_lt");
+      expect(handbook).toContain("Replay alone leaves public standing unchanged");
+      const guide = handbook.match(/\[FrankenLean pilot guide\]\(([^)]+)\)/)?.[1];
+      expect(guide).toBeDefined();
+      expect(section).toContain(`href="${guide}"`);
     });
 
     test("/moderation renders canonical policy, contract notices, and accurate 15-minute step-up", async () => {
@@ -200,7 +241,9 @@ describe("W8.8c Human Protocol Pages & Thin Audited Admin", () => {
       expect(html).toContain("Audited Content Controls");
       expect(html).toContain("Area Rename &amp; Maintenance");
       expect(html).toContain("Immutable Audit Log");
-      expect(html).toContain("Administrative tools cannot alter, waive, or falsify scientific dispositions");
+      expect(html).toContain(
+        "Administrative tools cannot alter, waive, or falsify scientific dispositions",
+      );
     });
 
     test("structural impossibility: disposition override throws ScientificDispositionOverrideProhibitedError", () => {

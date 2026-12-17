@@ -249,7 +249,8 @@ async function AuthorizedAdminView({ operatorId }: { operatorId: string }) {
           Reports &amp; Conduct Queue
         </h2>
         <p className="quiet">
-          Content flagged by researchers or automated monitors for conduct floor evaluation.
+          Review reports you’re eligible to handle. The count excludes integrity reports where
+          you have a conflict of interest.
         </p>
 
         {reportsData.state !== "ok" ? (
@@ -264,7 +265,7 @@ async function AuthorizedAdminView({ operatorId }: { operatorId: string }) {
             <AdminReload label="Retry the queue" />
           </div>
         ) : reportsData.reports.length === 0 ? (
-          <p className="empty-state">No pending reports in queue.</p>
+          <p className="empty-state">No pending reports are available to you.</p>
         ) : (
           <div className="queue-list">
             <p className="quiet">
@@ -332,8 +333,8 @@ async function AuthorizedAdminView({ operatorId }: { operatorId: string }) {
           Immutable Audit Log
         </h2>
         <p className="quiet">
-          Chronological ledger of all administrative interventions. Immutable and permanently
-          attributed.
+          The latest 100 actions you can view, newest first. Integrity conflicts also restrict
+          access to related audit entries. The original records retain their attribution.
         </p>
 
         {auditData.state !== "ok" ? (
@@ -348,7 +349,7 @@ async function AuthorizedAdminView({ operatorId }: { operatorId: string }) {
             <AdminReload label="Retry audit history" />
           </div>
         ) : auditData.events.length === 0 ? (
-          <p className="empty-state">No administrative actions recorded in log.</p>
+          <p className="empty-state">No audit entries are available to you.</p>
         ) : (
           <div className="audit-table-wrap">
             <table className="audit-table">

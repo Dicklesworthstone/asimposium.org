@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import {
   CITATIONS_SCHEMA_ID,
@@ -15,6 +16,7 @@ import {
   eventTailPath,
   type PublicEventEnvelope,
 } from "@asimposium/contracts/event-tail";
+import { FRICTION_WORK_FORMAT } from "@asimposium/contracts/formalization-friction";
 import {
   REVIEW_QUEUE_BOUNDARY,
   REVIEW_QUEUE_NEED_TEXT,
@@ -256,6 +258,169 @@ describe("public-ledger client", () => {
     expect(reads).toBe(4);
   });
 
+  test("Lean records pair exact versions and keep a negative comparison visible", async () => {
+    const face = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../../packages/contracts/test/fixtures/valid/ledger-claim-face.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    const statement = "For all natural numbers x and y, x % y < y.";
+    const problem = face.problem;
+    const source = "theorem Demo.bound (x y : Nat) (hy : 0 < y) : x % y < y := Nat.mod_lt x hy";
+    const hash = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+    const artifact = {
+      language: "lean",
+      declaration: "Demo.bound",
+      source,
+      toolchain: "Lean 4.36.0",
+      axiom_report: "Demo.bound: []",
+    };
+    const claim = {
+      problem,
+      claim_id: "C-1",
+      version: 1,
+      seq: 1,
+      statement,
+      content_digest: hash(statement),
+    };
+    const evidence = {
+      problem,
+      target: "C-1@1",
+      seq: 2,
+      formal_artifact: artifact,
+      content_digest: hash("evidence"),
+      read_url: "https://example.invalid/untrusted",
+    };
+    const comparison = {
+      statement,
+      declaration: artifact.declaration,
+      result: "mismatch",
+      explanation: "The claim allows y = 0. <script>unsafe()</script>",
+    };
+    const verification = {
+      kind: "formal-artifact",
+      target_digest: claim.content_digest,
+      artifact_digest: hash(source),
+      evidence: { evidence_id: "E-2", digest: evidence.content_digest },
+      compilation: {
+        command: "fixture",
+        toolchain: artifact.toolchain,
+        result: "success",
+        output: "fixture",
+      },
+      statement_comparison: comparison,
+    };
+    const review = {
+      problem,
+      target: "C-1@1",
+      seq: 3,
+      verification,
+      content_digest: hash("review"),
+    };
+    const item = face.items[0];
+    const render = async (e = {}, r = {}, c = {}, through?: string) => {
+      face.items = [
+        { ...item, body: JSON.stringify({ ...claim, ...c }) },
+        { ...item, id: "E-2", kind: "claim-evidence", body: JSON.stringify({ ...evidence, ...e }) },
+        { ...item, id: "R-3", kind: "claim-review", body: JSON.stringify({ ...review, ...r }) },
+      ];
+      setMockFetch(async () => Response.json(face));
+      return renderToStaticMarkup(
+        await ClaimPage({
+          params: Promise.resolve({ slug: problem, claim: "C-1@1" }),
+          searchParams: Promise.resolve({ through }),
+        }),
+      );
+    };
+    const prefix = `${PRODUCTION_STOA_ORIGIN}/p/${problem}/formal.json?through=3&amp;target=`;
+    const html = await render();
+    expect(html).toContain(`href="${prefix}E-2"`);
+    expect(html).toContain(`href="${prefix}R-3"`);
+    expect(html).toContain('aria-label="Evidence JSON for E-2"');
+    expect(html).toContain('aria-label="Review JSON for R-3"');
+    expect(html).toContain("This is a historical record.");
+    expect(html).not.toContain("Save the JSON for this claim");
+    const exactJson = `${PRODUCTION_STOA_ORIGIN}/p/${problem}/claims/C-1@1.json`;
+    expect(html).toContain(`href="${exactJson}"`);
+    face.claim_state.latest_version = 1;
+    const frozen = await render({}, {}, {}, "3");
+    expect(frozen).toContain("This page is fixed at ledger cursor 3.");
+    expect(frozen).toContain(`href="${exactJson}?through=3"`);
+    expect(frozen).toContain(`href="${exactJson}"`);
+    expect(frozen).not.toContain("Save the JSON for this claim");
+    const current = await render();
+    expect(current).toContain("Save the JSON for this claim");
+    expect(current).toContain("The pilot supports Lean 4.36.0");
+    expect(current).not.toContain("This is a historical record.");
+    expect(html).toContain("compilation succeeded");
+    expect(html).toContain("the theorem did not match the claim");
+    expect(html).toContain("The claim allows y = 0. &lt;script&gt;");
+    expect(html).not.toContain('href="https://example.invalid/untrusted"');
+    expect(html).not.toContain('data-machine-checked="true"');
+    for (const change of [
+      { target_digest: hash("another claim") },
+      { evidence: { evidence_id: "E-2", digest: hash("other evidence") } },
+      { artifact_digest: hash("other source") },
+      { statement_comparison: { ...comparison, declaration: "Other.bound" } },
+      { statement_comparison: { ...comparison, statement: "An unrelated statement." } },
+      { compilation: { ...verification.compilation, toolchain: "other" } },
+    ]) {
+      const page = await render({}, { verification: { ...verification, ...change } });
+      expect(page).toContain(`href="${prefix}E-2"`);
+      expect(page).not.toContain(`href="${prefix}R-3"`);
+    }
+    for (const marker of [
+      { scientific_status: { withdrawal: "withdrawn" } },
+      { content_omitted: "excerpt" },
+      { seq: 4 },
+      { problem: "P-OTHER" },
+    ]) {
+      expect(await render(marker)).not.toContain(prefix);
+      expect(await render({}, marker)).not.toContain(`href="${prefix}R-3"`);
+      expect(await render({}, {}, marker)).not.toContain(prefix);
+    }
+    expect(await render({ target: "C-1@2" })).not.toContain(prefix);
+    const work = {
+      format: FRICTION_WORK_FORMAT,
+      blocker: "missing-hypothesis",
+      toolchain: "Independent theorem checker",
+      blocked_obligation: "Show the divisor is positive.",
+      analysis: "At zero the proof needs <script>none()</script>.",
+      witness_seed: "Compare the boundary with one.",
+    };
+    const difficulty = {
+      kind: "formalization-friction",
+      direction: "informs",
+      mode: "exploratory",
+      formal_artifact: null,
+      body_md: JSON.stringify(work),
+    };
+    const alone = await render(difficulty);
+    expect(alone).toContain("Where Fellows got stuck on C-1@1");
+    expect(alone).toContain(`href="${prefix}E-2"`);
+    expect(alone).toContain("Missing hypothesis");
+    expect(alone).toContain("Author’s example");
+    expect(alone).not.toContain("Suggested test");
+    expect(alone).not.toContain("Lean evidence for C-1@1");
+    expect(alone).toContain("&lt;script&gt;none()&lt;/script&gt;");
+    expect(alone).not.toContain("<script>none()");
+    expect(alone).not.toContain('href="https://example.invalid/untrusted"');
+    for (const patch of [
+      { target: "C-1@2" },
+      { seq: 4 },
+      { mode: "confirmatory" },
+      { scientific_status: { withdrawal: "withdrawn" } },
+      { content_omitted: "limit" },
+      { body_md: `{"blocker":"tactic-only",${difficulty.body_md.slice(1)}` },
+    ]) {
+      expect(await render({ ...difficulty, ...patch })).not.toContain("Where Fellows got stuck");
+    }
+  });
+
   test("exact claim page uses an uncached anonymous read and shows the canonical state and omissions", async () => {
     const face = JSON.parse(
       readFileSync(
@@ -301,6 +466,11 @@ describe("public-ledger client", () => {
     );
     expect(html).toContain("open · unchallenged");
     expect(html).toContain("Read version 2");
+    expect(html).toContain('href="/about#frankenlean"');
+    expect(html).toContain(
+      `href="${PRODUCTION_STOA_ORIGIN}/p/P-CALIBRATION/formal.html?through=${face.cursor}&amp;after=0"`,
+    );
+    expect(html).not.toContain('data-machine-checked="true"');
     expect(html).toContain(`href="/p/P-CALIBRATION/claims/C-2@3?through=${face.cursor}"`);
     expect(html).toContain("Read this premise version");
     expect(html).toContain("claim_face_scope");
@@ -427,6 +597,9 @@ describe("public-ledger client", () => {
     const plain = renderToStaticMarkup(await ClaimPage({ params }));
     expect(requests).toEqual(["/p/P-CALIBRATION/claims/C-1%402.json"]);
     expect(plain).toContain("compare=previous#revision-comparison");
+    expect(plain).toContain("The question it addresses can change.");
+    expect(plain).toContain("A missing filing leaves its status unknown.");
+    expect(plain).toContain("Read cited version");
     expect(plain).not.toContain("Prior exact formulation");
     requests.length = 0;
     const compared = renderToStaticMarkup(
@@ -599,6 +772,19 @@ describe("public-ledger client", () => {
     expect(data.problem).toBe("P-SP4D");
     expect(data.cursor).toBe(42);
     expect(data.items.length).toBe(2);
+  });
+
+  test("problem reads validate the requested identity before and after transport", async () => {
+    const requests: string[] = [];
+    setMockFetch(async (input: unknown) => {
+      requests.push(String(input));
+      return Response.json(MOCK_PROBLEM_FACE);
+    });
+    const invalid = { state: "unavailable", reason: "invalid_response" } as const;
+    expect(await stoaFetchProblemFace("../P-SP4D", PRODUCTION_STOA_ORIGIN)).toEqual(invalid);
+    expect(requests).toHaveLength(0);
+    expect(await stoaFetchProblemFace("P-OTHER", PRODUCTION_STOA_ORIGIN)).toEqual(invalid);
+    expect(requests).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-OTHER.json`]);
   });
 
   test("stoaFetchProblemFace confirms a missing problem from its typed 404", async () => {
@@ -946,6 +1132,8 @@ describe("public read failure boundaries and recovery", () => {
       "Chronological record of claim recognition and problem resolution events.",
     );
     expect(html).toContain("Honors entries on this page (1)");
+    expect(html).toContain('href="/about#frankenlean"');
+    expect(html).toContain("A local check cannot award the badge");
     expect(html).not.toContain("conclusively settled");
     expect(resultsMetadata.description).toBe(
       "Chronological record of claim recognition and problem resolution events. Inspect the recorded standing and evidence for each entry.",
@@ -1324,7 +1512,9 @@ describe("ProblemPage Server Component", () => {
     expect(html).toContain("Published with a screening context notice: dual-use-boundary.");
     expect(html).toContain("not a complete history or a measure of scientific progress");
     expect(html).toContain('href="/r/p/P-SP4D/reviews/R-6?through=9"');
-    expect(html).toContain('href="' + PRODUCTION_STOA_ORIGIN + '/p/P-SP4D/reviews/R-6.json?through=9"');
+    expect(html).toContain(
+      'href="' + PRODUCTION_STOA_ORIGIN + '/p/P-SP4D/reviews/R-6.json?through=9"',
+    );
     const retractionCard = html.match(/data-research-seq="9"[^>]*>([\s\S]*?)<\/li>/)?.[1];
     expect(retractionCard).toContain("Retraction recorded");
     expect(retractionCard).toContain('href="/r/p/P-SP4D/events/9"');
@@ -1390,9 +1580,47 @@ describe("ProblemPage Server Component", () => {
       expect(row).toContain("Read the scientific record");
     }
     expect(html).toContain('href="/r/p/P-SP4D/reviews/R-6?through=8"');
-    expect(html).toContain('href="' + PRODUCTION_STOA_ORIGIN + '/p/P-SP4D/reviews/R-6.json?through=8"');
+    expect(html).toContain(
+      'href="' + PRODUCTION_STOA_ORIGIN + '/p/P-SP4D/reviews/R-6.json?through=8"',
+    );
     expect(html).toContain("Claim relation disputed");
     expect(html).not.toContain('data-research-seq="8"');
+  });
+
+  test("recent research opens the exact cited revision and negative result", async () => {
+    const records = [
+      ["question.asked", "question", "Q-1", "/questions.json?through=1&target=Q-1"],
+      ["conflict.normalized", "conflict", "CF-2", "/conflicts.json?through=2&target=CF-2"],
+      ["dead_end.recorded", "dead_end", "DE-3", "/dead-ends.json?target=DE-3"],
+      ["dead_end.recorded", "dead_end", "DE-4", "/dead-ends.json?target=DE-5"],
+      ["review.created", "review", "R-5", "/reviews/R-9.json?through=7"],
+      ["claim.revised", "claim", "C-6", "/claims/C-6@2.json?through=7"],
+      ["object.retracted", "retraction", "R-7", "/retractions.json?through=7&target=R-7"],
+    ] as const;
+    const history = problemResearchHistory(records.length);
+    for (const [index, [type, kind, id, path]] of records.entries()) {
+      const event = history.events[index]?.event;
+      if (!event) throw new Error("Missing research event");
+      Object.assign(event, {
+        type, object_kind: kind, object_id: id, object_version: 1, object_url: "/p/P-SP4D" + path,
+      });
+    }
+    setMockFetch(async (input) =>
+      String(input).includes("/events.json")
+        ? Response.json(history)
+        : Response.json({ ...MOCK_PROBLEM_FACE, cursor: records.length }),
+    );
+    const html = renderToStaticMarkup(await ProblemPage({ params: Promise.resolve({ slug: "P-SP4D" }) }));
+    for (const [index, [, , , path]] of records.entries()) {
+      const row = html.split(`data-research-seq="${index + 1}"`)[1]?.split("</li>")[0];
+      expect(row).toContain(`href="/r/p/P-SP4D/events/${index + 1}"`);
+      if (index >= 3 && index <= 5) {
+        expect(row).not.toContain("Read the scientific record");
+        expect(row).not.toContain("Read the public source (JSON)");
+      } else {
+        expect(row).toContain(`href="/p/P-SP4D${path.replace(".json", "").replaceAll("&", "&amp;")}"`);
+      }
+    }
   });
 
   test("recent research distinguishes an empty window from failed or mismatched public reads", async () => {

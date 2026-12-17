@@ -76,32 +76,36 @@ function refusal(error: IntegrityCaseError): Response {
           "Authenticate again through the operator console. Keep the original key and decision intent when retrying.",
       }),
     );
-  const status =
-    error.code === "NOT_FOUND" || error.code === "SOURCE_UNAVAILABLE"
-      ? 404
-      : error.code === "REVIEWER"
-        ? 403
-        : 409;
+  // WRITE_REFUSED is an authorization refusal. Contract repair fields would
+  // invalidate its problem document and turn the refusal into a server error.
+  if (error.code === "REVIEWER")
+    return privateResponse(
+      validatedProblem({
+        status: 403,
+        code: "WRITE_REFUSED",
+        title: "An independent operator is required",
+        detail: "This operator cannot make the requested integrity decision.",
+        fixHint:
+          "Ask an eligible independent operator to review the case. An appeal requires a different operator from the original resolver.",
+      }),
+    );
+  const status = error.code === "NOT_FOUND" || error.code === "SOURCE_UNAVAILABLE" ? 404 : 409;
   const code =
     error.code === "NOT_FOUND"
       ? "MODERATION_TARGET_NOT_FOUND"
       : error.code === "SOURCE_UNAVAILABLE"
         ? "REPORT_TARGET_NOT_FOUND"
-        : error.code === "REVIEWER"
-          ? "WRITE_REFUSED"
-          : error.code === "IDEMPOTENCY"
-            ? "IDEMPOTENCY_CONFLICT"
-            : "OBJECT_VERSION_CONFLICT";
+        : error.code === "IDEMPOTENCY"
+          ? "IDEMPOTENCY_CONFLICT"
+          : "OBJECT_VERSION_CONFLICT";
   const detail =
-    error.code === "REVIEWER"
-      ? "A known relationship to the subject, reporter or a correction's author prevents this operator decision. An appeal also requires a different operator from the original resolver."
-      : error.code === "SOURCE_UNAVAILABLE"
-        ? "The exact reported publication or a correction source could not be verified. Nothing was changed."
-        : error.code === "NOT_FOUND"
-          ? "No case or eligible integrity report is available to this principal."
-          : error.code === "IDEMPOTENCY"
-            ? "This key already identifies a different integrity command."
-            : "The case revision, report eligibility or allowed lifecycle changed. A resolved case permits one sponsor appeal; its second outcome is final within this workflow.";
+    error.code === "SOURCE_UNAVAILABLE"
+      ? "The exact reported publication or a correction source could not be verified. Nothing was changed."
+      : error.code === "NOT_FOUND"
+        ? "No case or eligible integrity report is available to this principal."
+        : error.code === "IDEMPOTENCY"
+          ? "This key already identifies a different integrity command."
+          : "The case revision, report eligibility or allowed lifecycle changed. A resolved case permits one sponsor appeal; its second outcome is final within this workflow.";
   return privateResponse(
     validatedProblem({
       status,
@@ -109,9 +113,7 @@ function refusal(error: IntegrityCaseError): Response {
       title: "The integrity review request could not be applied",
       detail,
       fixHint:
-        error.code === "REVIEWER"
-          ? "Have an eligible independent operator review the case. A conflict declaration cannot override a recorded relationship."
-          : "Reload the private case or report. Use the current revision for a new action, or retain the exact intent and key when retrying the original action. Claim correction references must include @version.",
+        "Reload the private case or report. Use the current revision for a new action, or retain the exact intent and key when retrying the original action. Claim correction references must include @version.",
       rule: "A5",
       extensions: { schema: INTEGRITY_CASES_SCHEMA_ID, example: EXAMPLE },
     }),
@@ -219,12 +221,16 @@ export function createIntegrityCaseRouter(
         const parsed = route.schema.safeParse(body);
         if (!parsed.success)
           return invalid("The signed body has missing, invalid or unsupported fields.");
+        const reader = {
+          actorClass: route.operator ? "operator" : "sponsor",
+          actorId: principalId,
+        } as const;
         if (route.kind === "query")
           return json(
             await queryIntegrityCases(
               options.db,
               IntegrityCaseQuerySchema.parse(parsed.data),
-              route.operator ? undefined : principalId,
+              reader,
             ),
           );
         if (route.kind === "read")
@@ -232,7 +238,7 @@ export function createIntegrityCaseRouter(
             await readIntegrityCase(
               options.db,
               IntegrityCaseReadRequestSchema.parse(parsed.data),
-              route.operator ? undefined : principalId,
+              reader,
             ),
           );
         const key = c.req.header("idempotency-key");

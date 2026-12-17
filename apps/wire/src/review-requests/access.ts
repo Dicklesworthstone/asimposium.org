@@ -1,3 +1,6 @@
+import type { D1Database } from "@cloudflare/workers-types";
+import { FELLOW_BINDING_FROM_SQL, fellowBindingParams } from "../directives/active-source.ts";
+import type { FellowCredentialBinding } from "../enrollment/service.ts";
 import { hiddenByContentControlSql } from "../krater/public-content.ts";
 
 /** A known unlisted problem is not an invitation to inspect its private
@@ -31,4 +34,30 @@ export function reviewRequestReadAccessSql(
   return `${problemAlias}.status <> 'private-draft'
     AND NOT ${hiddenByContentControlSql(`${problemAlias}.id`, "'problem'")}
     AND (${problemAlias}.unlisted = 0 OR ${reviewRequestMemberSql(`${problemAlias}.id`, fellow, now)})`;
+}
+
+/** Recheck the original credential immediately before releasing private data.
+ * Views (including empty pages) also require current problem access. A receipt
+ * can still be recovered after leaving the roster or opting out. */
+export async function reviewRequestReleaseRefusal(
+  db: D1Database,
+  binding: FellowCredentialBinding,
+  problem: string,
+  resource: "view" | "receipt",
+): Promise<"missing" | "auth" | "unavailable" | undefined> {
+  const visible =
+    resource === "receipt"
+      ? "1"
+      : `EXISTS (SELECT 1 FROM problems p WHERE p.id = ?3
+        AND ${reviewRequestReadAccessSql("p", "?1", "unixepoch('subsec') * 1000")})`;
+  const row = await db
+    .prepare(`SELECT EXISTS (SELECT 1 ${FELLOW_BINDING_FROM_SQL}
+        AND NOT EXISTS (SELECT 1 FROM enrollment_fellow_security s
+          WHERE s.fellow_id = t.fellow_id AND s.family_revoked_through >= t.issued_at)
+      ) AS authorized, ${visible} AS visible`)
+    .bind(...fellowBindingParams(binding, problem))
+    .first<{ authorized: number; visible: number }>();
+  if (row?.visible === 0) return "missing";
+  if (row?.authorized === 0) return "auth";
+  return row?.authorized === 1 && row.visible === 1 ? undefined : "unavailable";
 }

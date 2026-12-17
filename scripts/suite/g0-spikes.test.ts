@@ -1108,6 +1108,7 @@ const descriptorTargets = () => readdirSync("/proc/self/fd").flatMap((entry) => 
 });
 let injected = false;
 let exitObserved = false;
+const startup = { spawned: false, polls: 0, expired: false, injectedAfterExit: false };
 const signalsAfterExit = [];
 const kill = process.kill;
 process.kill = function(pid, signal) {
@@ -1120,11 +1121,15 @@ const injectedError = () => Object.assign(new Error("UNTRUSTED_PROCESS_ERROR_MES
 const emit = ChildProcess.prototype.emit;
 ChildProcess.prototype.emit = function(event, ...args) {
   const result = emit.call(this, event, ...args);
-  if (gcGuard && event === "spawn" && this.spawnargs[0] === "unshare") appendGuards();
+  if (event === "spawn" && this.spawnargs[0] === "unshare") {
+    startup.spawned = true;
+    if (gcGuard) appendGuards();
+  }
   if (this.spawnargs[0] === "unshare" && event === "exit") {
     exitObserved = true;
     if (afterExit && !gcGuard) {
       injected = true;
+      startup.injectedAfterExit = true;
       this.emit("error", injectedError());
     }
   }
@@ -1132,11 +1137,15 @@ ChildProcess.prototype.emit = function(event, ...args) {
     const child = this;
     const deadline = Date.now() + 150;
     const inject = () => {
+      startup.polls++;
       if (existsSync(started)) {
         injected = true;
+        startup.injectedAfterExit = exitObserved;
         child.emit("error", injectedError());
       } else if (Date.now() < deadline) {
         setTimeout(inject, 1);
+      } else {
+        startup.expired = true;
       }
     };
     setTimeout(inject, 1);
@@ -1177,7 +1186,7 @@ const guardStates = guards.map(({ fd, dev, ino }) => {
 const remainingDescriptors = descriptorTargets();
 console.log(JSON.stringify({
   summary, record: JSON.parse(formatG0Summary(summary, ${JSON.stringify(root)})),
-  injected, signals_after_exit: signalsAfterExit, started: existsSync(started),
+  startup, exitObserved, injected, signals_after_exit: signalsAfterExit, started: existsSync(started),
   delayed_side_effect: existsSync(${JSON.stringify(sentinel)}),
   unrelated_finished: existsSync(${JSON.stringify(unrelatedMarker)}),
   unrelated_exit: await unrelatedExit,
@@ -1218,8 +1227,22 @@ process.exit(0);
             }),
           );
         }
-        expect(observation.injected).toBe(!fault.gcGuard);
-        expect(observation.started).toBe(true);
+        // A missed injection says nothing about cleanup. Preserve the marker,
+        // polling and runner outcome even when the first assertion stops the test.
+        const result: G0SpikeResult = observation.summary.results[0];
+        const startup = JSON.stringify({
+          ...observation.startup,
+          exited: observation.exitObserved,
+          started: observation.started,
+          injected: observation.injected,
+          outcome: result.code,
+          durationMs: result.durationMs,
+          errorStage: result.processError?.stage,
+        });
+        expect(observation.injected, startup).toBe(!fault.gcGuard);
+        expect(observation.started, startup).toBe(true);
+        if (!fault.gcGuard)
+          expect(observation.startup.injectedAfterExit, startup).toBe(fault.afterExit);
         expect(observation.delayed_side_effect).toBe(false);
         expect(observation.unrelated_finished).toBe(true);
         expect(observation.unrelated_exit).toBe(0);

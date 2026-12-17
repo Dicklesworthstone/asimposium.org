@@ -14,32 +14,63 @@ export function ScreeningAppealForm({
   retryKey: string;
   operator?: boolean;
 }) {
+  // Bind above the component React retries when a native POST restores state.
+  const submitAction = operator
+    ? decideAppealAction.bind(null, principalId)
+    : submitAppealAction.bind(null, principalId);
+  return (
+    <AppealFields
+      key={`${principalId}:${targetId}`}
+      submitAction={submitAction}
+      operator={operator}
+      targetId={targetId}
+      retryKey={retryKey}
+    />
+  );
+}
+
+function AppealFields({ submitAction, operator, targetId, retryKey }: {
+  submitAction: (state: AppealActionState, form: FormData) => Promise<AppealActionState>;
+  operator: boolean;
+  targetId: string;
+  retryKey: string;
+}) {
   const [key] = useState(retryKey),
-    [locked, setLocked] = useState(false),
     [decision, setDecision] = useState("");
   // Server Actions reset uncontrolled fields even when the returned outcome is
   // ambiguous. Preserve every command field beside its retained retry key.
   const [reviewText, setReviewText] = useState(""),
     [confirmed, setConfirmed] = useState(false);
-  const action = operator
-    ? decideAppealAction.bind(null, principalId)
-    : submitAppealAction.bind(null, principalId);
-  const [state, formAction, pending] = useActionState<AppealActionState, FormData>(action, {
+  const [state, formAction, pending] = useActionState<AppealActionState, FormData>(submitAction, {
     message: "",
   });
+  const locked = pending || !!state.receipt || state.retryable !== undefined;
+  const reload = operator
+    ? `/admin/appeals?appeal=${encodeURIComponent(targetId)}`
+    : `/console/appeals?case=${encodeURIComponent(targetId)}`;
+  // A full navigation has lost the in-memory text, decision and retry key.
+  // Never label a fresh submission as an unchanged retry.
+  if (state.retryable && !reviewText) {
+    return (
+      <p role="status">
+        The response could not be confirmed.{" "}
+        <a href={reload}>Check the current case before submitting again.</a>
+      </p>
+    );
+  }
   return (
-    <form action={formAction} onSubmit={() => setLocked(true)} className="stack">
+    <form action={formAction} className="stack">
       <input type="hidden" name={operator ? "appeal_id" : "case_id"} value={targetId} />
       <input type="hidden" name="idempotency_key" value={key} />
       {operator ? (
         <>
-          <input type="hidden" name="decision" value={decision} />
+          {locked && <input type="hidden" name="decision" value={decision} />}
           <fieldset disabled={pending || locked}>
             <legend>Appellate decision</legend>
             <label>
               <input
                 type="radio"
-                name="decision_choice"
+                name="decision"
                 value="release"
                 required
                 checked={decision === "release"}
@@ -50,7 +81,7 @@ export function ScreeningAppealForm({
             <label>
               <input
                 type="radio"
-                name="decision_choice"
+                name="decision"
                 value="uphold"
                 required
                 checked={decision === "uphold"}
@@ -116,9 +147,7 @@ export function ScreeningAppealForm({
       ) : null}
       {locked ? (
         <p>
-          <a href={operator ? "/admin/appeals" : "/console/appeals"}>
-            Reload the current case list
-          </a>
+          <a href={reload}>Reload this case</a>
         </p>
       ) : null}
     </form>

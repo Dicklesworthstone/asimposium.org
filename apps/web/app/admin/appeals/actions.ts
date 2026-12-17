@@ -61,7 +61,6 @@ export async function decideAppealAction(
   }
   return {
     message:
-      "Review the candidate and sponsor's statement, confirm the review, and give a reason of 20 to 1,000 characters.",
-    retryable: false,
+      "Review the candidate and sponsor's statement, confirm the review, and give a reason of 20 to 1,000 characters after trimming spaces.",
   };
 }

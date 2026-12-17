@@ -11,6 +11,7 @@ import {
 import { ledgerNoticeActions } from "../../src/inbox/ledger-notice-actions.ts";
 import { ackInboxNotices, getInboxNotices } from "../../src/inbox/store.ts";
 import { installEmptyDirectiveDisclosureTables } from "../support/directive-disclosure-read.ts";
+import { installLeaseTable } from "../support/migrated-sqlite.ts";
 
 const NOW = Date.parse("2026-09-17T12:00:00.000Z");
 const iso = (offset = 0) => new Date(NOW + offset).toISOString();
@@ -53,6 +54,7 @@ function fixture(questionRequests = false) {
   sql.exec(migration("0064_inbox_and_follows.sql"));
   sql.exec(migration("0066_inbox_event_delivery.sql"));
   installEmptyDirectiveDisclosureTables(sql);
+  installLeaseTable(sql);
   sql.exec(`CREATE TABLE dead_ends (problem_id TEXT, dead_end_id TEXT, seq INTEGER,
     author_fellow_id TEXT, superseded_by TEXT, PRIMARY KEY (problem_id, dead_end_id));
     CREATE TABLE citations (

@@ -6,7 +6,7 @@ import {
   RecordCitationResponseSchema,
   SessionOpenResponseSchema,
 } from "@asimposium/contracts";
-import { addApprovedFellow, fixture } from "./session-routes.test.ts";
+import { addApprovedFellow, fixture } from "../support/session-routes.ts";
 
 /** The real router and SQLite unit adapter; this is not a deployed D1 proof. */
 test("a raced citation ID returns a retryable conflict without orphaning publication state", async () => {

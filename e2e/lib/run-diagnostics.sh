@@ -249,6 +249,21 @@ e2e_validate_staging_origin() {
   esac
 }
 
+# Preserve the original validation result and the caller's selected mode.
+# Never emit the configured origin, even when it is malformed.
+e2e_require_staging_origin() {
+  local plane="$1" write="$2" run="$3" suite="$4" started="$5" reproduce="$6"
+  local rc=0
+  case "$plane" in AGENT|AGORA) ;; *) return 78 ;; esac
+  e2e_validate_staging_origin "ASIMPOSIUM_STAGING_${plane}_BASE_URL" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    2) e2e_emit_and_optionally_record "$write" "$run" "$suite" "$started" blocked "STAGING_${plane}_BASE_URL_MISSING" "$reproduce" ;;
+    *) e2e_emit_and_optionally_record "$write" "$run" "$suite" "$started" fail "STAGING_${plane}_BASE_URL_INVALID" "$reproduce" ;;
+  esac
+  return 78
+}
+
 # This fixture was published and independently reviewed through the staging product.
 # Preview and local databases need their own fixtures or explicit overrides.
 e2e_canonical_staging_smoke_problem() {

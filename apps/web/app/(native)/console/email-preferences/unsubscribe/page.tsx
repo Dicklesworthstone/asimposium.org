@@ -1,6 +1,6 @@
+import { confirmDigestUnsubscribeAction } from "@/app/console/email-preferences/unsubscribe/actions";
 import { UnsubscribeDigestView } from "@/components/unsubscribe-digest-view";
 import { parseUnsubscribeQuery } from "@/lib/email-preferences";
-import { confirmDigestUnsubscribeAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 

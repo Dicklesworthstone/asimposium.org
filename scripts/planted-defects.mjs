@@ -29,8 +29,83 @@ import { fileURLToPath } from "node:url";
 
 const LANE = (name) => ["node", `apps/wire/test/integration/${name}-real-bindings.mjs`];
 const UNIT = (file) => ["bun", "test", "--timeout=120000", file];
+const LEDGER_JOURNEY = (pattern) => [
+  "bun",
+  "test",
+  "/dev/null",
+  "--timeout=120000",
+  "e2e/tests/public-ledger.test.ts",
+  "--test-name-pattern",
+  pattern,
+];
 
 export const PLANTS = [
+  // Keep the IDs aligned with purpose-map.json and the recorded clean controls.
+  {
+    id: "F2-history",
+    bead: "snpe",
+    file: "apps/wire/src/sessions/session-directory.ts",
+    find: "'closed_at', closed_at)) FROM",
+    replace: "'closed_at', NULL)) FROM",
+    command: LEDGER_JOURNEY("a Fellow resumes"),
+  },
+  {
+    id: "F2-handback",
+    bead: "snpe",
+    file: "apps/wire/src/sessions/router-core.ts",
+    find: "body: handback.handback,",
+    replace: "body: handback.handback.slice(0, 10),",
+    command: LEDGER_JOURNEY("a Fellow resumes"),
+  },
+  {
+    id: "F5-statement",
+    bead: "snpe",
+    file: "apps/wire/src/sessions/ledger-pack.ts",
+    find: "projected.statement = payload.statement;\n            if (statementContext !== undefined)",
+    replace:
+      "projected.statement = payload.falsifier;\n            if (statementContext !== undefined)",
+    command: LEDGER_JOURNEY("a public reader"),
+  },
+  {
+    id: "F5-sponsor",
+    bead: "snpe",
+    file: "apps/wire/src/sessions/ledger-pack.ts",
+    find: "'fellow', e.actor_fellow_id, 'sponsor', e.actor_sponsor_id,",
+    replace: "'fellow', e.actor_fellow_id, 'sponsor', e.actor_fellow_id,",
+    command: LEDGER_JOURNEY("a public reader"),
+  },
+  {
+    id: "F6-link",
+    bead: "snpe",
+    file: "apps/wire/src/discovery/discovery.ts",
+    find: `error_dictionary: \`\${origin}/errors.json\`,`,
+    replace: `error_dictionary: \`\${origin}/errors.md\`,`,
+    command: LEDGER_JOURNEY("an agent finds"),
+  },
+  {
+    id: "F6-repair",
+    bead: "snpe",
+    file: "apps/wire/src/discovery/error-dictionary-router.ts",
+    find: "? renderErrorDocumentationMarkdown(data)",
+    replace: "? data.title",
+    command: LEDGER_JOURNEY("an agent finds"),
+  },
+  {
+    id: "F9-tail",
+    bead: "snpe",
+    file: "scripts/verify-export.ts",
+    find: "process.exit(result.ok && journalOk ? 0 : 1);",
+    replace: "process.exit(journalOk ? 0 : 1);",
+    command: LEDGER_JOURNEY("a public reader"),
+  },
+  {
+    id: "F9-pins",
+    bead: "snpe",
+    file: "scripts/verify-export.ts",
+    find: 'trustedKeys = JSON.parse(readFileSync(keysPath, "utf8"));',
+    replace: "trustedKeys = [];",
+    command: LEDGER_JOURNEY("a public reader"),
+  },
   {
     id: "conflict-sql-pre-0054",
     bead: "codz",
@@ -533,9 +608,8 @@ export const PLANTS = [
     id: "lease-warning-repeats-per-sweep",
     bead: "1e7",
     file: "apps/wire/src/sessions/lease-warnings.ts",
-    find: "  SELECT 'N-lease-expiry-' || l.lease_id || '-' || l.leased_until, l.fellow_id, l.problem_id,",
-    replace:
-      "  SELECT 'N-lease-expiry-' || l.lease_id || '-' || l.leased_until || '-' || ?, l.fellow_id, l.problem_id,",
+    find: "  SELECT ${WARNING_ID_SQL}, l.fellow_id, l.problem_id,",
+    replace: "  SELECT ${WARNING_ID_SQL} || '-' || ?, l.fellow_id, l.problem_id,",
     also: [
       {
         find: ".bind(now, lease.lease_id, lease.leased_until, from, until),",
@@ -659,9 +733,8 @@ export const PLANTS = [
     id: "rss-drops-an-event",
     bead: "yv6",
     file: "apps/wire/src/ledger/event-feed-http.ts",
-    find: "export function renderEventTailRss(problemId: string, page: EventTailPage): string {\n  const items = page.events\n    .filter((e) => e.event !== null)",
-    replace:
-      "export function renderEventTailRss(problemId: string, page: EventTailPage): string {\n  const items = page.events\n    .filter((e, index) => e.event !== null && index > 0)",
+    find: "const items = feedItems(origins, page)",
+    replace: "const items = feedItems(origins, page).slice(0, -1)",
     command: LANE("event-tails"),
   },
   {
@@ -1790,8 +1863,9 @@ export const PLANTS = [
     // Legacy unsupported kinds are blocked by both the dispatcher and its
     // transactional target guard. Reintroduce the unconditional-hide defect
     // across both current guards; supported hypothesis hides stay legitimate.
-    find: "  if (HIDEABLE_TARGET_KINDS.has(report.target_kind)) {",
-    replace: "  if (true) {",
+    // Target the kind check alone. Integrity reports retain their own path.
+    find: "HIDEABLE_TARGET_KINDS.has(report.target_kind)",
+    replace: "true",
     also: [
       {
         file: "apps/wire/src/moderation/target.ts",

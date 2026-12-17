@@ -733,9 +733,9 @@ describe("shared sponsor accounting is a mandatory admission dependency", () => 
     // Reproduce an incomplete migration rather than mocking a policy result.
     await db.prepare("DROP TABLE sponsor_commentary_attempt_reservations").run();
 
-    await expect(
-      getRemainingBudget(db, { ...principal, sponsorLimit: 60 }),
-    ).rejects.toThrow("sponsor_commentary_attempt_reservations");
+    await expect(getRemainingBudget(db, { ...principal, sponsorLimit: 60 })).rejects.toThrow(
+      "sponsor_commentary_attempt_reservations",
+    );
     await expect(
       checkAndReserveQuota(db, {
         ...principal,

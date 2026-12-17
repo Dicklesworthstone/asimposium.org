@@ -9,14 +9,13 @@
  *    SQLite row-read counting, and local p95 measurements for Fable §15
  *    budgets. Always tagged `environment: "local-loopback"` (never pretends
  *    to measure hosted Cloudflare edge TTFB).
- *  - Live staging probe (`--live --base-url <url>`):
- *    Probes a deployed Stoa origin and emits a `StagingS2CostReceipt` shape
- *    for `scripts/verify-cost-model.ts`. Fails closed with exit 78
- *    (`LOAD_STAGING_UNCONFIGURED`) when `--base-url` is missing.
+ *  - Live staging reads require the canonical staging origin. Client
+ *    timings cannot establish Worker CPU, D1 costs or S-2 acceptance.
  */
 
 import { Database } from "bun:sqlite";
-import type { D1Database } from "@cloudflare/workers-types";
+import { ProblemIdSchema } from "@asimposium/contracts";
+import type { Env } from "../../apps/wire/src/env.ts";
 import { publicCursorResponse } from "../../apps/wire/src/herald/public-cursor.ts";
 import {
   createPublicCursorCache,
@@ -25,15 +24,15 @@ import {
 import { composePack } from "../../packages/render/src/pack-composer.ts";
 import { renderAllFaces } from "../../packages/render/src/render.ts";
 import { FABLE_SECTION_15_BUDGETS } from "../../scripts/verify-cost-model.ts";
+import {
+  computeLatencyDistribution,
+  type LatencyDistributionMs,
+  pollFellows,
+  readCursor,
+  SUSTAINED_POLLING,
+} from "./fellow-polling.ts";
 
-export interface LatencyDistributionMs {
-  readonly samples: number;
-  readonly min_ms: number;
-  readonly p50_ms: number;
-  readonly p95_ms: number;
-  readonly p99_ms: number;
-  readonly max_ms: number;
-}
+export { computeLatencyDistribution, type LatencyDistributionMs };
 
 export interface LocalLoadBenchmarkReport {
   readonly schema: "asimposium.w10-7-load-report.v1";
@@ -71,23 +70,23 @@ export interface LocalLoadBenchmarkReport {
   readonly all_local_p95_within_fable_ceilings: boolean;
 }
 
-export function computeLatencyDistribution(samplesMs: readonly number[]): LatencyDistributionMs {
-  if (samplesMs.length === 0) {
-    return { samples: 0, min_ms: 0, p50_ms: 0, p95_ms: 0, p99_ms: 0, max_ms: 0 };
+/** Drain a concurrent wave before reading its timings or closing the database.
+ * Any rejected request invalidates the distribution, even above the p95 cut. */
+export async function settleLoadWave(wave: readonly Promise<void>[]) {
+  const results = await Promise.allSettled(wave);
+  let failed = 0;
+  let cancelled = 0;
+  let timedOut = 0;
+  for (const result of results) {
+    if (result.status !== "rejected") continue;
+    if (result.reason?.name === "AbortError") cancelled++;
+    else if (result.reason?.name === "TimeoutError") timedOut++;
+    else failed++;
   }
-  const sorted = [...samplesMs].sort((a, b) => a - b);
-  const pick = (q: number) => {
-    const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * q) - 1));
-    return Number((sorted[idx] ?? 0).toFixed(3));
-  };
-  return {
-    samples: sorted.length,
-    min_ms: Number((sorted[0] ?? 0).toFixed(3)),
-    p50_ms: pick(0.5),
-    p95_ms: pick(0.95),
-    p99_ms: pick(0.99),
-    max_ms: Number((sorted[sorted.length - 1] ?? 0).toFixed(3)),
-  };
+  if (failed || cancelled || timedOut)
+    throw new Error(
+      `LOAD_SAMPLE_INCOMPLETE attempted=${wave.length} measured=${wave.length - failed - cancelled - timedOut} failed=${failed} cancelled=${cancelled} timeouts=${timedOut} outstanding=0`,
+    );
 }
 
 /**
@@ -129,7 +128,7 @@ export function createMemoryCursorCache(): PublicCursorCache & {
  * row reads, row writes, and real SQLite execution latency are measured honestly.
  */
 export function createCountingSqliteD1(sqlite: Database): {
-  readonly db: D1Database;
+  readonly db: Env["DB"];
   readonly counters: { queries: number; rowsRead: number; rowsWritten: number };
 } {
   const counters = { queries: 0, rowsRead: 0, rowsWritten: 0 };
@@ -166,7 +165,7 @@ export function createCountingSqliteD1(sqlite: Database): {
     prepare(sql: string) {
       return makeStmt(sql);
     },
-  } as unknown as D1Database;
+  } as unknown as Env["DB"];
 
   return { db, counters };
 }
@@ -228,10 +227,23 @@ export async function runLocalLoadBenchmarks(
     readonly budgetIterations?: number;
   } = {},
 ): Promise<LocalLoadBenchmarkReport> {
-  const fellowCount = options.fellowCount ?? 100;
-  const pollsPerFellow = options.pollsPerFellow ?? 6;
-  const viralLurkerRequests = options.viralLurkerRequests ?? 10_000;
-  const budgetIterations = options.budgetIterations ?? 40;
+  const {
+    fellowCount = 100,
+    pollsPerFellow = 6,
+    viralLurkerRequests = 10_000,
+    budgetIterations = 40,
+  } = options;
+  const totalPolls = fellowCount * pollsPerFellow;
+  for (const [name, value] of Object.entries({
+    fellowCount,
+    pollsPerFellow,
+    viralLurkerRequests,
+    budgetIterations,
+    totalPolls,
+  })) {
+    if (!Number.isSafeInteger(value) || value < 1 || value > 0xffff_ffff)
+      throw new RangeError(`LOAD_CONFIGURATION_INVALID ${name}`);
+  }
 
   const sqlite = seedLocalLedgerDb();
   try {
@@ -262,6 +274,7 @@ export async function runLocalLoadBenchmarks(
         const t0 = performance.now();
         const req = new Request(`${origin}/cursor`, { method: "GET" });
         const resp = await pollCursorCache.fetch(req, env, (r) => publicCursorResponse(r, db));
+        if (!resp.ok) throw new Error(`LOAD_CURSOR_FAILED status=${resp.status}`);
         await resp.text();
         cursorSamples.push(performance.now() - t0);
 
@@ -273,7 +286,6 @@ export async function runLocalLoadBenchmarks(
       }
     }
 
-    const totalPolls = fellowCount * pollsPerFellow;
     const totalD1RowsRead = counters.rowsRead - rowsBeforePoll;
     const avgRowsPerPoll = Number((totalD1RowsRead / totalPolls).toFixed(3));
     // Fable §15 model: 45M polls/mo at 1,000 Fellows × avgRowsPerPoll vs 25B D1 included reads
@@ -306,10 +318,11 @@ export async function runLocalLoadBenchmarks(
             stormOriginReads += 1;
             return publicCursorResponse(r, db);
           });
+          if (!resp.ok) throw new Error(`LOAD_CURSOR_FAILED status=${resp.status}`);
           await resp.text();
           stormLatencies.push(performance.now() - t0);
         });
-        await Promise.all(wave);
+        await settleLoadWave(wave);
       }
       dispatched += batchSize;
     }
@@ -404,7 +417,6 @@ export async function runLocalLoadBenchmarks(
             method: "GET",
             url: "/p/P-4DSP.json",
             why: "inspect problem",
-            priority: 1,
             public_read: true,
           },
         ],
@@ -451,12 +463,12 @@ export async function runLocalLoadBenchmarks(
     }
 
     const budgets = {
-      cursor: computeLatencyDistribution(stormLatencies),
-      cached_face_ttfb: computeLatencyDistribution(cachedFaceMs),
-      uncached_digest: computeLatencyDistribution(uncachedDigestMs),
-      pack_composition: computeLatencyDistribution(packCompMs),
-      delta_200: computeLatencyDistribution(delta200Ms),
-      write_commit: computeLatencyDistribution(writeCommitMs),
+      cursor: computeLatencyDistribution(stormLatencies, viralLurkerRequests),
+      cached_face_ttfb: computeLatencyDistribution(cachedFaceMs, budgetIterations),
+      uncached_digest: computeLatencyDistribution(uncachedDigestMs, budgetIterations),
+      pack_composition: computeLatencyDistribution(packCompMs, budgetIterations),
+      delta_200: computeLatencyDistribution(delta200Ms, budgetIterations),
+      write_commit: computeLatencyDistribution(writeCommitMs, budgetIterations),
     };
 
     const allWithin =
@@ -480,8 +492,8 @@ export async function runLocalLoadBenchmarks(
         avg_d1_rows_read_per_poll: avgRowsPerPoll,
         projected_monthly_rows_read_at_1k_fellows: projectedMonthlyRowsRead,
         d1_included_monthly_rows_read: 25_000_000_000,
-        cursor_latency_ms: computeLatencyDistribution(cursorSamples),
-        delta_latency_ms: computeLatencyDistribution(deltaSamples),
+        cursor_latency_ms: computeLatencyDistribution(cursorSamples, totalPolls),
+        delta_latency_ms: computeLatencyDistribution(deltaSamples, totalPolls),
       },
       viral_cursor_storm: {
         total_lurker_requests: viralLurkerRequests,
@@ -500,6 +512,7 @@ export async function runLocalLoadBenchmarks(
   }
 }
 
+const STAGING_ORIGIN = "https://a-staging.asimposium.org";
 const FORBIDDEN_PROD_HOSTS = new Set([
   "asimposium.org",
   "www.asimposium.org",
@@ -507,83 +520,125 @@ const FORBIDDEN_PROD_HOSTS = new Set([
   "artifacts.asimposium.org",
 ]);
 
+function refuse(code: string, exit: 2 | 78): never {
+  console.error(JSON.stringify({ status: exit === 78 ? "blocked" : "fail", code }));
+  process.exit(exit);
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   let live = false;
-  let baseUrl = "";
+  let sustained = false;
+  let baseUrl: string | undefined;
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === "--live") live = true;
-    else if (argv[i] === "--base-url") baseUrl = argv[++i] ?? "";
-    else if (argv[i] === "--help" || argv[i] === "-h") {
+    if (argv[i] === "--live" && !live) live = true;
+    else if (argv[i] === "--sustained" && !sustained) sustained = true;
+    else if (argv[i] === "--base-url" && baseUrl === undefined) {
+      baseUrl = argv[++i];
+      if (!baseUrl || baseUrl.startsWith("-")) refuse("LOAD_ARGUMENT_INVALID", 2);
+    } else if ((argv[i] === "--help" || argv[i] === "-h") && argv.length === 1) {
       console.log(
-        "Usage: bun e2e/load-degradation/load-budget-runner.ts [--live --base-url https://a-staging.asimposium.org]",
+        "Usage: bun e2e/load-degradation/load-budget-runner.ts [--live --base-url https://a-staging.asimposium.org [--sustained]]",
       );
       process.exit(0);
     } else {
-      console.error(`ERROR: unknown argument '${argv[i]}'`);
-      process.exit(2);
+      refuse("LOAD_ARGUMENT_INVALID", 2);
     }
   }
+  if (!live && (baseUrl !== undefined || sustained)) refuse("LOAD_ARGUMENT_INVALID", 2);
 
   if (live) {
-    if (!baseUrl || !/^https?:\/\//.test(baseUrl)) {
-      console.error(
-        JSON.stringify({
-          status: "blocked",
-          code: "LOAD_STAGING_UNCONFIGURED",
-          detail:
-            "Live staging load mode requires --base-url https://a-staging.asimposium.org (blocked on operator deploy authority asimposiumorg-rs5n).",
-        }),
-      );
-      process.exit(78);
-    }
+    if (!baseUrl) refuse("LOAD_STAGING_UNCONFIGURED", 78);
     let parsedHost = "";
     try {
       parsedHost = new URL(baseUrl).hostname.toLowerCase();
     } catch {
-      console.error(
-        JSON.stringify({
-          status: "fail",
-          code: "LOAD_STAGING_URL_INVALID",
-          detail: "Malformed --base-url value.",
-        }),
-      );
-      process.exit(2);
+      refuse("LOAD_STAGING_URL_INVALID", 2);
     }
-    if (FORBIDDEN_PROD_HOSTS.has(parsedHost)) {
+    if (FORBIDDEN_PROD_HOSTS.has(parsedHost)) refuse("LOAD_PRODUCTION_ORIGIN_REFUSED", 78);
+    if (baseUrl !== STAGING_ORIGIN) refuse("LOAD_STAGING_ORIGIN_UNRECOGNIZED", 78);
+    const read = (path: string, signal: AbortSignal) =>
+      fetch(STAGING_ORIGIN + path, {
+        headers: {
+          "User-Agent":
+            "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)",
+        },
+        signal,
+        redirect: "manual",
+        credentials: "omit",
+      });
+    if (sustained) {
+      const problem = ProblemIdSchema.safeParse(process.env.ASIMPOSIUM_LOAD_PROBLEM_ID);
+      if (!problem.success || process.env.ASIMPOSIUM_STAGING_AGENT_BASE_URL !== STAGING_ORIGIN)
+        refuse("LOAD_STAGING_WORKLOAD_UNCONFIGURED", 78);
+      const run = crypto.randomUUID();
+      const start = performance.now();
+      for (const [phase, schedule] of [
+        ["warmup", { clients: 1, rounds: 1, intervalMs: 100 }],
+        ["baseline", { clients: 4, rounds: 2, intervalMs: 400 }],
+        ["burst", { clients: 12, rounds: 1, intervalMs: 100, burst: true }],
+        ["sustained", SUSTAINED_POLLING],
+        ["recovery", { clients: 4, rounds: 1, intervalMs: 400 }],
+      ] as const) {
+        try {
+          const result = await pollFellows(read, problem.data, {
+            ...SUSTAINED_POLLING,
+            ...schedule,
+          });
+          console.log(
+            JSON.stringify({
+              schema: "asimposium.w10-7-polls.v1",
+              run,
+              phase,
+              base_url: STAGING_ORIGIN,
+              problem_id: problem.data,
+              client_timings: result,
+            }),
+          );
+        } catch (error) {
+          console.error(
+            JSON.stringify({
+              status: "fail",
+              run,
+              phase,
+              elapsed_ms: performance.now() - start,
+              code:
+                error instanceof Error && /^LOAD_[A-Z_]+(?: [a-z]+=[0-9]+)*$/.test(error.message)
+                  ? error.message
+                  : "LOAD_STAGING_READ_FAILED",
+            }),
+          );
+          process.exitCode = 1;
+          return;
+        }
+      }
+      // Client reads alone cannot attest to billing, service times, or recovery.
       console.error(
-        JSON.stringify({
-          status: "blocked",
-          code: "LOAD_PRODUCTION_ORIGIN_REFUSED",
-          detail: `Refusing to run load probe against canonical production host '${parsedHost}'.`,
-        }),
+        JSON.stringify({ status: "blocked", run, code: "LOAD_SERVICE_COUNTERS_UNAVAILABLE" }),
       );
-      process.exit(78);
+      process.exitCode = 78;
+      return;
     }
-    const cleanBase = baseUrl.replace(/\/$/, "");
     const samples: number[] = [];
     for (let i = 0; i < 20; i += 1) {
       const t0 = performance.now();
-      const resp = await fetch(`${cleanBase}/cursor`, { signal: AbortSignal.timeout(10_000) });
-      if (!resp.ok) {
+      try {
+        await readCursor(await read("/cursor", AbortSignal.timeout(10_000)));
+      } catch {
         console.error(
-          JSON.stringify({
-            status: "fail",
-            code: "LIVE_CURSOR_PROBE_FAILED",
-            http_status: resp.status,
-          }),
+          JSON.stringify({ status: "fail", code: "LIVE_CURSOR_PROBE_FAILED", sample: i }),
         );
-        process.exit(1);
+        process.exitCode = 1;
+        return;
       }
-      await resp.text();
       samples.push(performance.now() - t0);
     }
     console.log(
       JSON.stringify(
         {
           schema: "asimposium.w10-7-live-cursor-probe.v1",
-          base_url: cleanBase,
-          cursor_latency_ms: computeLatencyDistribution(samples),
+          base_url: STAGING_ORIGIN,
+          cursor_latency_ms: computeLatencyDistribution(samples, 20),
         },
         null,
         2,

@@ -115,6 +115,26 @@ await runLocalWorkerJourney(
       (await open({ upgrade: "websocket", authorization: "Bearer asimp_ag_bogus" })).status,
       401,
     );
+    const publicRefusal = await worker.fetch(`${origin}/p/${problem}/room/sse?since=00`, {
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(publicRefusal.status, 400);
+    const publicProblem = await publicRefusal.json();
+    assert.equal(publicProblem.example.path, "/p/P-DEMO/room/sse?since=0");
+    assert.ok(!publicProblem.fix_hint.includes("send an active Fellow bearer"));
+    const checkNoticeSchema = async (id, control) => {
+      const url = new URL(id);
+      assert.equal(url.origin, "https://a.asimposium.org");
+      const response = await worker.fetch(origin + url.pathname, {
+        headers: { "User-Agent": userAgent },
+      });
+      assert.equal(response.status, 200);
+      const doc = await response.json();
+      assert.equal(doc.$id, id);
+      assert.equal(doc.properties.control.const, control);
+      assert.equal(doc.additionalProperties, false);
+    };
+    await checkNoticeSchema(publicProblem.schema, "resync");
     const anonUpgraded = await open({
       upgrade: "websocket",
       "sec-websocket-protocol": PROTOCOL,
@@ -556,7 +576,19 @@ await runLocalWorkerJourney(
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get("access-control-allow-origin"), agoraOrigin);
     assert.equal(preflight.headers.has("access-control-allow-credentials"), false);
-    assert.equal((await privateOpen()).status, 401, "anonymous stream has no private access");
+    const anonymousStream = await privateOpen();
+    assert.equal(anonymousStream.status, 401, "anonymous stream has no private access");
+    assert.match((await anonymousStream.json()).fix_hint, /ticket/);
+    const malformedScope = await worker.fetch(`${privateUrl}&extra=private-marker`, {
+      method: "POST",
+      headers: { "User-Agent": userAgent, origin: agoraOrigin, "content-type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(malformedScope.status, 400);
+    assert.equal(malformedScope.headers.get("access-control-allow-origin"), agoraOrigin);
+    const privateProblem = await malformedScope.json();
+    assert.ok(!JSON.stringify(privateProblem).includes("private-marker"));
+    assert.match(privateProblem.example.path, /^\/v1\/workshop-room\?/);
     await ticketFor("usr_herald_viewer", workshopScope, 404);
     const otherTicket = await ticketFor("usr_herald_viewer", {
       fellow_id: viewerFellow.fellow_id,
@@ -613,6 +645,8 @@ await runLocalWorkerJourney(
       assert.equal(first.data.fellow_id, authorFellow.fellow_id);
       assert.equal(first.data.problem_id, problem);
       assert.equal(first.data.workshop_cursor, minted.workshop_cursor);
+      assert.equal(first.data.schema, privateProblem.schema);
+      await checkNoticeSchema(first.data.schema, "workshop-update");
       assert.equal(
         (await privateOpen(minted.ticket)).status,
         401,

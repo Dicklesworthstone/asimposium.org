@@ -500,6 +500,15 @@ export function prepareScientificDispositions(
 export async function foldScientificRows(
   rows: readonly ScientificRow[],
 ): Promise<ScientificDisposition> {
+  return (await foldScientificHistory(rows)).standing;
+}
+
+/** Atomic retry planning needs to distinguish historical inputs from live
+ * ones using the exact withdrawals recognized by this fold. Keep these
+ * private event identities out of the disposition returned to readers. */
+export async function foldScientificHistory(
+  rows: readonly ScientificRow[],
+): Promise<{ standing: ScientificDisposition; withdrawnEvents: ReadonlySet<string> }> {
   if (
     rows.some(
       (row) => row.source_projection_mismatch !== undefined && row.source_projection_mismatch !== 0,
@@ -1303,7 +1312,7 @@ export async function foldScientificRows(
       });
     }
   }
-  return {
+  const standing: ScientificDisposition = {
     ...folded,
     lastTransition: verifiedTransition,
     disposition:
@@ -1319,4 +1328,5 @@ export async function foldScientificRows(
     ...(noveltyClaim ? { novelty } : {}),
     ...(refutationFollowups.length > 0 ? { refutationFollowups } : {}),
   };
+  return { standing, withdrawnEvents: withdrawn.withdrawnEvents };
 }

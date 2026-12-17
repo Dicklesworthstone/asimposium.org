@@ -43,6 +43,10 @@ export const GAUNTLET_PASS_FRACTION = 0.8;
 export const GAUNTLET_MAX_MEDIAN_TOKENS = 25_000;
 export const GAUNTLET_MIN_HARNESS_COUNT = 3;
 
+// Bind the producer and the trend reader to the same decision rule.
+export const GAUNTLET_POLICY = `gc-v1/${GAUNTLET_REQUIRED_ATTEMPTS}/${GAUNTLET_PASS_FRACTION}/${GAUNTLET_MIN_HARNESS_COUNT}/${GAUNTLET_MAX_MEDIAN_TOKENS}`;
+export const GAUNTLET_TOKEN_BOUNDARY = "first_promotion";
+
 const KNOWN_HARNESSES = new Set(HARNESS_ADAPTERS.map((adapter) => adapter.harness));
 
 /** The median of a set of token counts (the per-attempt budget measure). */

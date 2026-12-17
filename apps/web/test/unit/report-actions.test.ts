@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import type { ReportRequest, ReportResponse } from "@asimposium/contracts";
+import type {
+  ReportResponse,
+  SponsorReportReceipt,
+  SponsorReportSubmission,
+} from "@asimposium/contracts";
 import type { ReportActionState, ReportTarget } from "../../lib/report-submission";
 import type { StoaCall } from "../../lib/stoa";
 
@@ -56,7 +60,7 @@ if (process.env.ASIMPOSIUM_REPORT_ACTION_TEST_CHILD !== import.meta.path) {
         );
       if (exitCode !== 0) throw new Error(`Report action assertions failed:\n${stdout}\n${stderr}`);
       expect(exitCode).toBe(0);
-      expect(stderr).toMatch(/\b10 pass\b/);
+      expect(stderr).toMatch(/\b11 pass\b/);
       expect(stderr).toMatch(/\b0 fail\b/);
     } finally {
       clearTimeout(deadline);
@@ -71,10 +75,10 @@ if (process.env.ASIMPOSIUM_REPORT_ACTION_TEST_CHILD !== import.meta.path) {
     let realStoa: typeof import("../../lib/stoa");
     let submit: typeof import("../../app/report/actions").reportContentAction;
     let sponsor: string | null = SPONSOR;
-    let result: StoaCall<ReportResponse> = { ok: true, data: RECEIPT };
+    let result: StoaCall<SponsorReportReceipt> = { ok: true, data: RECEIPT };
     let failAuth = false;
     let throwAfterDispatch = false;
-    const calls: { sponsor: string; request: ReportRequest; key: string }[] = [];
+    const calls: { sponsor: string; request: SponsorReportSubmission; key: string }[] = [];
 
     beforeAll(async () => {
       realAuth = { ...(await import("../../auth")) };
@@ -88,7 +92,11 @@ if (process.env.ASIMPOSIUM_REPORT_ACTION_TEST_CHILD !== import.meta.path) {
       }));
       mock.module("@/lib/stoa", () => ({
         ...realStoa,
-        stoaSponsorReport: async (principal: string, request: ReportRequest, key: string) => {
+        stoaSponsorReport: async (
+          principal: string,
+          request: SponsorReportSubmission,
+          key: string,
+        ) => {
           calls.push({ sponsor: principal, request, key });
           if (throwAfterDispatch) throw new Error("Response lost after the report committed");
           return result;
@@ -113,7 +121,11 @@ if (process.env.ASIMPOSIUM_REPORT_ACTION_TEST_CHILD !== import.meta.path) {
       }));
       mock.module("@/lib/stoa", () => ({
         ...realStoa,
-        stoaSponsorReport: async (principal: string, request: ReportRequest, key: string) => {
+        stoaSponsorReport: async (
+          principal: string,
+          request: SponsorReportSubmission,
+          key: string,
+        ) => {
           calls.push({ sponsor: principal, request, key });
           if (throwAfterDispatch) throw new Error("Response lost after the report committed");
           return result;
@@ -127,13 +139,17 @@ if (process.env.ASIMPOSIUM_REPORT_ACTION_TEST_CHILD !== import.meta.path) {
     });
 
     test("authentication and account changes cannot dispatch a report for the wrong sponsor", async () => {
-      for (const value of [null, "someone@example.test", "usr_changed_account"]) {
+      for (const value of [null, "someone@example.test"]) {
         sponsor = value;
         const state = await submit(SPONSOR, TARGET, { status: "idle" }, form());
         expect(state.status).toBe("refused");
         if (state.status === "refused")
           expect(state.draft.note).toBe("Inspect the source citation anchor.");
       }
+      sponsor = "usr_changed_account";
+      expect(await submit(SPONSOR, TARGET, { status: "idle" }, form())).toEqual({
+        status: "account-changed",
+      });
       expect(calls).toEqual([]);
     });
 
@@ -155,6 +171,28 @@ if (process.env.ASIMPOSIUM_REPORT_ACTION_TEST_CHILD !== import.meta.path) {
       file.set("note", new File(["not a text field"], "note.txt"));
       expect((await submit(SPONSOR, TARGET, { status: "idle" }, file)).status).toBe("refused");
       expect(calls).toEqual([]);
+    });
+
+    test("status feedback is note-free and its receipt cannot confirm a conduct report", async () => {
+      const target = { problem_id: TARGET.problem_id, target: "problem" } as const;
+      const feedback = { ...target, reason: "false-solved" } as const;
+      const idle = { status: "idle" } as const;
+      const send = () => submit(SPONSOR, target, idle, form(feedback.reason, ""));
+      expect((await submit(SPONSOR, target, idle, form(feedback.reason, "Private"))).status).toBe(
+        "refused",
+      );
+      expect((await submit(SPONSOR, TARGET, idle, form(feedback.reason, ""))).status).toBe(
+        "refused",
+      );
+      expect(calls).toHaveLength(0);
+      result = { ok: true, data: { ...RECEIPT, ...target } };
+      expect((await send()).status).toBe("refused");
+      result = { ok: true, data: { ...feedback, status: "recorded", deduplicated: false } };
+      expect(await send()).toEqual({ status: "feedback", deduplicated: false });
+      expect(calls[1]?.request).toEqual(feedback);
+      expect(calls[1]?.key).toEqual(calls[0]?.key);
+      expect((await submit(SPONSOR, target, idle, form())).status).toBe("refused");
+      expect(calls[2]?.key).not.toEqual(calls[0]?.key);
     });
 
     test("an authentication service exception retains the private draft for a safe retry", async () => {
@@ -216,14 +254,15 @@ if (process.env.ASIMPOSIUM_REPORT_ACTION_TEST_CHILD !== import.meta.path) {
         note: "Inspect the source citation anchor.",
       });
       throwAfterDispatch = false;
-      result = { ok: true, data: { ...RECEIPT, deduplicated: true } };
+      const receipt = { ...RECEIPT, deduplicated: true };
+      result = { ok: true, data: receipt };
       const recovered = await submit(
         SPONSOR,
         TARGET,
         first,
         form(first.draft.reason, first.draft.note),
       );
-      expect(recovered).toEqual({ status: "committed", receipt: result.data });
+      expect(recovered).toEqual({ status: "committed", receipt });
       expect(calls[0]).toEqual(calls[1]);
     });
 

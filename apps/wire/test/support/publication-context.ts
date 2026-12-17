@@ -21,7 +21,9 @@ export const OTHER = "F-OTHER";
 export const SPONSOR = "usr_context";
 export const SESSION = "S-CONTEXT";
 export const NOW = () => new Date().toISOString();
-export async function publicationContextFixture() {
+export async function publicationContextFixture(
+  afterRead?: (text: string) => Promise<void> | void,
+) {
   const sql = migratedSqlite();
   type Statement = D1PreparedStatement & { text: string; values: (string | number | null)[] };
   const execute = (text: string, values: (string | number | null)[]) => {
@@ -41,10 +43,14 @@ export async function publicationContextFixture() {
         return prepare(text, bound);
       },
       async first() {
-        return sql.query(text).get(...values) ?? null;
+        const row = sql.query(text).get(...values) ?? null;
+        if (afterRead) await afterRead(text);
+        return row;
       },
       async all() {
-        return execute(text, values);
+        const rows = execute(text, values);
+        if (afterRead) await afterRead(text);
+        return rows;
       },
       async run() {
         return execute(text, values);

@@ -51,7 +51,7 @@ export async function seedCitations(target) {
   assert.equal(draft.status, 201, "private citation-associated claim draft");
   const claim = await fellowPost(target, `${path}/promote`, {
     workshop_id: draft.body.workshop_id, kind: "conjecture",
-    statement: `For every integer n in 0..1000, the product n(n+1) is even, using the argument recorded in ${ids[0]}@1.`,
+    statement: `For every integer n in 0..1000, the product n(n+1) is even, using the argument recorded in ${ids[0]}@1. The notation follows ${ids[0]}. The catalogue URL is https://literature.example.org/?q=${ids[1]}@1`,
     falsifier: "An integer n in 0..1000 for which the product n(n+1) has odd parity.",
   }, author.token);
   assert.equal(claim.status, 201, `citation-associated claim: ${claim.body.code ?? ""}`);
@@ -68,6 +68,11 @@ export async function seedCitations(target) {
   assert.equal(current.citation.version, 2);
   const original = await readSource(target, citationPath(problemId, `${ids[0]}@1`, "json", { through: current.cursor }), SingleCitationResponseSchema);
   assert.ok(original.associated_claims.some((item) => item.claim_id === claim.body.claim_id), "immutable associated claim reference");
+  const correctedPin = await readSource(target, citationPath(problemId, `${ids[0]}@2`, "json", { through: current.cursor }), SingleCitationResponseSchema);
+  assert.ok(current.associated_claims.some((item) => item.claim_id === claim.body.claim_id), "a bare citation retains the general mention");
+  assert.equal(correctedPin.associated_claims.length, 0, "the original claim did not cite the correction");
+  const urlOnly = await readSource(target, citationPath(problemId, ids[1], "json", { through: current.cursor }), SingleCitationResponseSchema);
+  assert.equal(urlOnly.associated_claims.length, 0, "a query value does not cite a local publication");
   const event = await target.env.DB.prepare(
     "SELECT id FROM events WHERE problem_id = ? AND object_id = ? AND object_version = 1 AND type = 'citation.recorded'",
   ).bind(problemId, ids[0]).first();
@@ -134,6 +139,22 @@ export async function citationsBrowsing({ page, agora, target, fixture, mode, re
     await page.getByRole("heading", { name: `${ids[0]}@2`, level: 1, exact: true }).count() === 1 &&
       (await page.locator(`article[id="${ids[0]}-v2"]`).innerText()).includes(CORRECTED_EXCERPT) &&
       await page.locator('section[aria-labelledby="citation-history"] a').filter({ hasText: `${ids[0]}@1 ·` }).count() === 1);
+  const references = page.locator('section[aria-labelledby="citation-references"]');
+  const sourceHref = await page.getByRole("link", { name: "Canonical JSON", exact: true }).getAttribute("href");
+  const sourcePath = citationPath(problemId, ids[0], "json", { through: currentCursor });
+  assert.equal(sourceHref, target.origin + sourcePath);
+  const general = await readSource(target, sourcePath, SingleCitationResponseSchema);
+  record(`${mode} citations: unversioned references agree with the linked JSON and Markdown`,
+    general.associated_claims.some((item) => item.claim_id === claimId) &&
+      await references.getByRole("link", { name: `${claimId}@1`, exact: true }).count() === 1 &&
+      await page.getByRole("link", { name: "Canonical Markdown", exact: true }).getAttribute("href") ===
+        target.origin + citationPath(problemId, ids[0], "md", { through: currentCursor }));
+  await page.getByRole("link", { name: "Link to this version and snapshot", exact: true }).click();
+  await page.waitForURL(`${agora.origin}${citationPath(problemId, `${ids[0]}@2`, "human", { through: currentCursor })}`);
+  record(`${mode} citations: opening the exact correction excludes a general mention`,
+    await references.getByRole("link", { name: `${claimId}@1`, exact: true }).count() === 0 &&
+      await page.getByRole("link", { name: "Canonical JSON", exact: true }).getAttribute("href") ===
+        target.origin + citationPath(problemId, `${ids[0]}@2`, "json", { through: currentCursor }));
   await page.locator('section[aria-labelledby="citation-history"] a').filter({ hasText: `${ids[0]}@1 ·` }).click();
   await page.waitForURL(`${agora.origin}${citationPath(problemId, `${ids[0]}@1`, "human", { through: currentCursor })}`);
   record(`${mode} citations: history opens the original version at the later snapshot`,

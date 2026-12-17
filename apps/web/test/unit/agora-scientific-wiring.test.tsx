@@ -397,6 +397,36 @@ describe("OpenGraph image routes: HTTP 404/503 status, no-store, and incident ma
     expect(resultsUnavailable.headers.get("x-robots-tag")).toBe("noindex, nofollow");
   });
 
+  test("failed reads never turn unverified route text into a share card", async () => {
+    const transport = mock(async () => new Response("down", { status: 502 }));
+    globalThis.fetch = transport as unknown as typeof fetch;
+    const slug = "P-UNVERIFIED";
+    const claim = "C-999";
+    for (const response of [
+      await problemOg.default({ params: Promise.resolve({ slug: "UNVERIFIED text" }) }),
+      await claimOg.default({ params: Promise.resolve({ slug, claim: "%ZZUNVERIFIED" }) }),
+      await claimOg.default({ params: Promise.resolve({ slug, claim: "UNVERIFIED text" }) }),
+    ]) {
+      expect(response.status).toBe(400);
+      expect(await response.text()).not.toContain("UNVERIFIED");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    }
+    expect(transport).not.toHaveBeenCalled();
+    for (const response of [
+      await problemOg.default({ params: Promise.resolve({ slug }) }),
+      await claimOg.default({ params: Promise.resolve({ slug, claim }) }),
+    ]) {
+      expect(response.status).toBe(503);
+      expect(await response.text()).not.toContain("UNVERIFIED");
+      expect(response.headers.get("content-type")).toContain("text/plain");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    }
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(ogRendered).toHaveLength(0);
+  });
+
   test("claim OG route passes canonical incident_freeze marker into rendered card", async () => {
     const face = ClaimFaceResponseSchema.parse({
       schema: "asimposium.claim-face.v1",
@@ -570,6 +600,11 @@ describe("New Agora routes: /areas, /p/[slug]/retractions, /p/[slug]/moves, /sta
     expect(html).toContain("66.7% (2/3)");
     expect(html).toContain("No rate available (0/0)");
     expect(html).toContain("Claims · corroborated");
+    expect(html).toContain("partial · 4 versions measured from 8 admissions scanned");
+    expect(html).toContain("Versions with incomplete family evidence");
+    expect(html).toContain("Time blocked solely by missing independence");
+    expect(html).not.toContain("Recorded dead ends");
+    expect(html).not.toContain("Dead ends with a retry condition");
     expect(html).toContain(measuredStats.omitted[0] ?? "missing omission");
     expect(html).toContain(`${PRODUCTION_STOA_ORIGIN}/stats.json`);
   });

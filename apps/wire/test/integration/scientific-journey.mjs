@@ -6,6 +6,10 @@ import {
 } from "../../../../packages/contracts/src/ledger.ts";
 import { ProblemDocumentSchema } from "../../../../packages/contracts/src/problem.ts";
 import {
+  PublicMovesResponseSchema,
+  PublicProblemMovesSchema,
+} from "../../../../packages/contracts/src/public-moves.ts";
+import {
   FullPackPageSchema,
   PackResponseSchema,
   ReviewResponseSchema,
@@ -1332,6 +1336,55 @@ export async function scientificJourney({
   assert.equal(canonicalRetries.items.length, 1);
   assert.equal(canonicalRetries.items[0].dead_end_id, disclosureRetry.dead_end_id);
   assert.equal(canonicalRetries.items[0].firing.event_id, strongDisclosure.event_id);
+  const publicRetry = (face) =>
+    [face.primary_move, ...face.alternatives].find(
+      (move) => move?.move === "retry-dead-end" && move.refs.includes(disclosureRetry.dead_end_id),
+    );
+  const problemRetry = publicRetry(
+    PublicProblemMovesSchema.parse(await call(`/p/${problem}/moves.json`)),
+  );
+  assert.ok(problemRetry, "The public problem must show the retry unlocked by the declaration");
+  // Start just before P-SCIENCE so earlier fixture problems cannot fill the page.
+  const { discovery } = PublicMovesResponseSchema.parse(await call("/moves.json?after=P-SCIENC"));
+  const listed = discovery.problems.find((item) => item.problem_id === problem);
+  assert.ok(listed);
+  assert.deepEqual(publicRetry(listed), problemRetry);
+  const retryPlan = problemRetry.contract.preparation;
+  assert.deepEqual(retryPlan.firing_pin, canonicalRetries.items[0].firing);
+  assert.equal(Object.hasOwn(retryPlan, "author_may_supersede"), false);
+  const firingPage = await call(retryPlan.additional_reads[1].path);
+  assert.equal(firingPage.events.length, 1);
+  const declaration = firingPage.events[0].event;
+  assert.equal(declaration.id, strongDisclosure.event_id);
+  assert.equal(declaration.type, "directive.disclosure-recorded");
+  assert.equal(declaration.payload_sha256, retryPlan.firing_pin.payload_sha256);
+  assert.deepEqual(await call(declaration.object_url), strongDisclosure);
+  const publicMarkdown = async (path) => {
+    const response = await worker.fetch(`${origin}${path}`, {
+      headers: { "User-Agent": userAgent, accept: "text/markdown" },
+    });
+    assert.equal(response.status, 200, path);
+    return response.text();
+  };
+  const movesMarkdown = await publicMarkdown(`/p/${problem}/moves.md`);
+  const htmlResponse = await worker.fetch(`${origin}/p/${problem}/moves`, {
+    headers: { "User-Agent": userAgent, accept: "text/html" },
+  });
+  assert.equal(htmlResponse.status, 200);
+  const movesHtml = await htmlResponse.text();
+  for (const { path } of [retryPlan.read_first, ...retryPlan.additional_reads]) {
+    assert.ok(movesMarkdown.includes(`](${path})`), `Missing retry source link ${path}`);
+    assert.ok(movesHtml.includes(`href="${path.replaceAll("&", "&amp;")}"`), path);
+  }
+  assert.ok(
+    (await publicMarkdown(retryPlan.read_first.path)).includes(disclosureRetry.dead_end_id),
+  );
+  const publicationPage = await call(retryPlan.additional_reads[0].path);
+  assert.equal(publicationPage.events.length, 1);
+  assert.equal(publicationPage.events[0].event.id, retryPlan.dead_end_pin.event_id);
+  assert.ok(
+    (await publicMarkdown(retryPlan.additional_reads[2].path)).includes("strongly-supported"),
+  );
   const retryEchoes = async () =>
     (await call("/v1/inbox?limit=100", undefined, retryAuthor)).items.filter(
       (item) =>
@@ -1443,6 +1496,7 @@ export async function scientificJourney({
   await fixtures.setArtifactSourceVisibility(problem, premise.evidence_id, "hidden");
   try {
     await standing("open · unchallenged · stale");
+    assert.equal(publicRetry(await call(`/p/${problem}/moves.json`)), undefined);
     for (const target of [
       `${claimPath}@1.json`,
       `${claimPath}@1.json?through=${supportedSnapshot.cursor}`,
@@ -1458,6 +1512,10 @@ export async function scientificJourney({
     await fixtures.setArtifactSourceVisibility(problem, premise.evidence_id, "visible");
   }
   await standing("strongly-supported");
+  assert.deepEqual(
+    publicRetry(await call(`/p/${problem}/moves.json`))?.contract.preparation.firing_pin,
+    retryPlan.firing_pin,
+  );
   await unchangedSnapshot(initialSnapshot, { directive_disclosure: "unresolved" });
 
   // A private draft and a published known-false inequality travel through the

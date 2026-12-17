@@ -55,6 +55,13 @@ export default async function ReportPage({ searchParams }: ReportPageProps) {
         ) : target !== null ? (
           <section className="card">
             <h2>Sign in to report this public record</h2>
+            {target.target === "problem" && (
+              <p>
+                Did the page make this problem look solved? After signing in, you can send
+                feedback about its status. That selection leaves the problem visible and opens
+                no conduct case.
+              </p>
+            )}
             <p>
               Reports are private and attributed to an accountable sponsor. Sign in with Google to
               report{" "}

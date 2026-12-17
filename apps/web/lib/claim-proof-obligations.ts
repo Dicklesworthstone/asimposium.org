@@ -1,4 +1,10 @@
-import { type ClaimFaceResponse, GapFileRequestSchema } from "@asimposium/contracts";
+import {
+  canonicalJson,
+  type ClaimFaceResponse,
+  GapFileRequestSchema,
+  GapTransitionRequestSchema,
+  ScreeningPublicationNoticeSchema,
+} from "@asimposium/contracts";
 import { type ProofGapEvent, ProofGapEventSchema } from "@asimposium/contracts/proof-gaps";
 import { proofGapClosingPath, proofGapPagePath } from "./proof-gap-view";
 
@@ -18,6 +24,7 @@ export interface ClaimProofObligationView {
   readonly filing: ProofGapEvent;
   readonly lastEvent: ProofGapEvent;
   readonly screeningNotice?: FaceItem["screening_notice"];
+  readonly settlementNotice?: FaceItem["screening_notice"];
 }
 
 export interface ClaimProofObligationsView {
@@ -102,24 +109,27 @@ function obligation(face: ClaimFaceResponse, item: FaceItem): ClaimProofObligati
   )
     return null;
   const status = value.status as GapStatus;
+  const notice = ScreeningPublicationNoticeSchema.optional().safeParse(value.last_event_screening_notice);
   if (
-    (status === "open" &&
-      (last.data.event_id !== filing.data.event_id ||
-        last.data.seq !== filing.data.seq ||
-        last.data.payload_sha256 !== filing.data.payload_sha256)) ||
+    !notice.success ||
+    (notice.data !== undefined && status !== "closed-by" && status !== "withdrawn") ||
+    (status === "open" && canonicalJson(last.data) !== canonicalJson(filing.data)) ||
     ((status === "closed-by" || status === "withdrawn") &&
       (last.data.seq <= filing.data.seq || last.data.event_id === filing.data.event_id)) ||
     (status === "closed-by"
-      ? typeof value.closed_by !== "string" ||
-        !value.closed_by.trim() ||
-        value.closed_by.length > 80
+      ? !GapTransitionRequestSchema.safeParse({
+          gap_id: item.id,
+          outcome: status,
+          closed_by: value.closed_by,
+        }).success
       : value.closed_by !== null)
   )
     return null;
   const content = GapFileRequestSchema.safeParse(value.content);
   if (
     content.success
-      ? `${content.data.target_claim_id}@${content.data.target_version}` !== value.target
+      ? "content_omitted" in value ||
+        `${content.data.target_claim_id}@${content.data.target_version}` !== value.target
       : value.content !== null || value.content_omitted !== "whole-record-size-limit"
   )
     return null;
@@ -145,6 +155,7 @@ function obligation(face: ClaimFaceResponse, item: FaceItem): ClaimProofObligati
     filing: filing.data,
     lastEvent: last.data,
     ...(item.screening_notice === undefined ? {} : { screeningNotice: item.screening_notice }),
+    ...(notice.data === undefined ? {} : { settlementNotice: notice.data }),
   };
 }
 
@@ -201,19 +212,32 @@ function inventory(face: ClaimFaceResponse) {
 
 export function readClaimProofObligations(face: ClaimFaceResponse): ClaimProofObligationsView {
   const items = face.items.filter((item) => item.kind === "claim-proof-gap");
-  const records: ClaimProofObligationView[] = [];
-  const seen = new Set<string>();
+  const candidates: ClaimProofObligationView[] = [];
+  const owner = new Map<number | string, ClaimProofObligationView>();
+  const conflicts = new Set<ClaimProofObligationView>();
   let unavailable = items.length > 8;
   for (const item of items.slice(0, 8)) {
     const gap = obligation(face, item);
-    if (gap === null || seen.has(item.id)) {
+    if (gap === null) {
       unavailable = true;
       continue;
     }
-    seen.add(item.id);
-    records.push(gap);
+    // A single ledger event can belong to only one filing. Neither record
+    // wins by appearing first, even if the outer item IDs are distinct.
+    for (const event of [gap.filing, gap.lastEvent]) {
+      for (const key of [event.seq, event.event_id]) {
+        const prior = owner.get(key);
+        if (prior && prior !== gap) {
+          conflicts.add(prior);
+          conflicts.add(gap);
+        } else owner.set(key, gap);
+      }
+    }
+    candidates.push(gap);
   }
-  let summary = inventory(face);
+  const records = candidates.filter((gap) => !conflicts.has(gap));
+  if (conflicts.size > 0) unavailable = true;
+  let summary = conflicts.size > 0 ? null : inventory(face);
   const unresolved = records.filter((gap) => gap.status === "open" || gap.status === "unavailable");
   const after = summary?.after;
   if (

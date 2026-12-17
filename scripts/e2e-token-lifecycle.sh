@@ -226,6 +226,8 @@ readonly -a EXPECTED_MIGRATIONS=(
   "0181_artifact_availability_generations.sql"
   "0182_directive_disclosure_retry_notices.sql"
   "0183_artifact_publication_availability.sql"
+  "0184_reader_status_feedback.sql"
+  "0185_pending_boundary_review.sql"
 )
 
 if [[ -z "${TMPDIR:-}" || "${TMPDIR}" == "/tmp" ]]; then
@@ -1041,7 +1043,13 @@ bounded_process_snapshot() {
 state_owned_processes() {
   local snapshot
   [[ -n "${STATE_DIR}" ]] || return 0
-  snapshot="$(bounded_process_snapshot)" || return 1
+  snapshot="$(bounded_process_snapshot)" || {
+    case "$?" in
+      124) return 124 ;;
+      125) return 125 ;;
+      *) return 10 ;;
+    esac
+  }
   TOKEN_LIFECYCLE_STATE_SCAN="${STATE_DIR}" \
     TOKEN_LIFECYCLE_STATE_CENSUS_NONCE="${STATE_CENSUS_NONCE}" \
     TOKEN_LIFECYCLE_CONTROLLER_PID="$$" \
@@ -1054,6 +1062,11 @@ state_owned_processes() {
       chomp($begin, $end);
       my $nonce = $ENV{"TOKEN_LIFECYCLE_STATE_CENSUS_NONCE"};
       exit 3 unless $begin eq "TOKEN_LIFECYCLE_STATE_CENSUS_V1_BEGIN\t$nonce";
+      # A complete controller row without a trailer is the precise fault
+      # planted by TOKEN_LIFECYCLE_TEST_STATE_CENSUS_PARTIAL.
+      exit 6 if !@framed && $end =~ /^\s*(\d+)\s+(\d+)\s+/ &&
+        $1 eq $ENV{"TOKEN_LIFECYCLE_CONTROLLER_PID"} &&
+        $2 eq $ENV{"TOKEN_LIFECYCLE_CONTROLLER_PGID"};
       my ($marker, $seen_nonce, $seen_rows, $seen_digest, @extra) = split(/\t/, $end, -1);
       exit 4 unless $marker eq "TOKEN_LIFECYCLE_STATE_CENSUS_V1_END" &&
         $seen_nonce eq $nonce && $seen_rows =~ /^\d+$/ && $seen_rows == @framed &&
@@ -1068,6 +1081,28 @@ state_owned_processes() {
       }
       exit 5 unless $controller_rows == 1;
     ' <<<"${snapshot}"
+}
+
+# Preserve the terminal code without printing any process arguments. Only a
+# verified truncated frame satisfies the partial-census negative control.
+report_state_census_failure() {
+  local reason
+  case "$1" in
+    124) reason=timeout ;;
+    125) reason=size_limit ;;
+    10) reason=collection ;;
+    5) reason=controller ;;
+    6)
+      reason=missing_trailer
+      if [[ "${TOKEN_LIFECYCLE_TEST_STATE_CENSUS_PARTIAL:-0}" == "1" ]]; then
+        emit "{\"suite\":\"${SUITE}\",\"assertion\":\"state_census_exit_zero_partial_after_anchor_missing_completion_refused\",\"status\":\"pass\"}"
+      fi
+      ;;
+    2|3|4) reason=invalid_frame ;;
+    *) reason=inspection ;;
+  esac
+  emit "{\"suite\":\"${SUITE}\",\"stage\":\"state_census\",\"reason\":\"${reason}\"}"
+  fail "TOKEN_LIFECYCLE_STATE_PROCESS_INSPECTION_UNAVAILABLE"
 }
 
 # 0 when the file consists only of lsof "can't stat() <fs> file system <mount>"
@@ -1250,11 +1285,14 @@ stop_auxiliary_child() {
   if [[ -z "${expected_identity}" && -n "${current}" && "${current}" == *"${marker}"* ]]; then
     expected_identity="${current}"
   fi
-  if [[ -z "${expected_identity}" \
-    || "${current}" != "${expected_identity}" \
-    || "${current}" != *"${marker}"* ]]; then
-    fail "TOKEN_LIFECYCLE_${label}_IDENTITY_DRIFT"
+  if [[ -z "${expected_identity}" || -z "${current}" || "${current}" != *"${marker}"* ]]; then
+    fail "TOKEN_LIFECYCLE_${label}_IDENTITY_UNAVAILABLE"
     return 1
+  fi
+  if [[ "${current}" != "${expected_identity}" ]]; then
+    # Only an observed mismatch can satisfy the PID-reuse control.
+    fail "TOKEN_LIFECYCLE_${label}_IDENTITY_DRIFT"
+    return 2
   fi
 
   if ! kill -TERM "${pid}" 2>/dev/null; then
@@ -1627,7 +1665,7 @@ start_detached_state_plant() {
   (( deadline > SCRIPT_DEADLINE )) && deadline="${SCRIPT_DEADLINE}"
   while (( SECONDS < deadline )); do
     state_processes="$(state_owned_processes)" || {
-      fail "TOKEN_LIFECYCLE_STATE_PROCESS_INSPECTION_UNAVAILABLE"
+      report_state_census_failure "$?"
       return 1
     }
     if [[ -n "${state_processes}" ]]; then
@@ -1641,20 +1679,25 @@ start_detached_state_plant() {
 }
 
 run_auxiliary_pid_reuse_plant() {
-  local signal_record deadline wait_status
+  local signal_record release deadline wait_status
   [[ "${TOKEN_LIFECYCLE_TEST_AUX_PID_REUSE:-0}" == "1" ]] || return 0
   AUX_REUSE_MARKER="token-lifecycle-aux-reuse-$(${BUN} --eval 'console.log(crypto.randomUUID())')"
   signal_record="${STATE_DIR}/aux-reuse.signal"
+  release="${STATE_DIR}/aux-reuse.release"
+  # Stay alive through both identity reads, including when ps is slow. The
+  # alarm bounds the child even if the parent exits before releasing it.
   perl -e '
-    my ($marker, $signal_record) = @ARGV;
+    my ($marker, $signal_record, $release) = @ARGV;
     $SIG{"TERM"} = sub {
       open(my $record, ">", $signal_record) or die "signal-record";
       print $record "TERM\n";
       close($record);
       exit 91;
     };
-    select(undef, undef, undef, 1.0);
-  ' "${AUX_REUSE_MARKER}" "${signal_record}" >/dev/null 2>&1 &
+    alarm(10);
+    until (-f $release) { select(undef, undef, undef, 0.01); }
+    alarm(0);
+  ' "${AUX_REUSE_MARKER}" "${signal_record}" "${release}" >/dev/null 2>&1 &
   AUX_REUSE_PID=$!
   AUX_REUSE_IDENTITY="$(capture_auxiliary_identity \
     "${AUX_REUSE_PID}" "${AUX_REUSE_MARKER}")" || {
@@ -1666,8 +1709,15 @@ run_auxiliary_pid_reuse_plant() {
     "${AUX_REUSE_IDENTITY} planted-reused-start-time" "${AUX_REUSE_MARKER}"; then
     fail "TOKEN_LIFECYCLE_AUX_PID_REUSE_NOT_REFUSED"
     return 1
+  elif [[ "$?" != 2 ]]; then
+    fail "TOKEN_LIFECYCLE_AUX_PID_REUSE_DRIFT_UNPROVEN"
+    return 1
   fi
 
+  (set -C; : >"${release}") || {
+    fail "TOKEN_LIFECYCLE_AUX_PID_REUSE_RELEASE_FAILED"
+    return 1
+  }
   deadline=$((SECONDS + 3))
   (( deadline > SCRIPT_DEADLINE )) && deadline="${SCRIPT_DEADLINE}"
   if wait_for_process_absence "${AUX_REUSE_PID}" "${deadline}"; then
@@ -1898,10 +1948,7 @@ stop_worker() {
     return 1
   fi
   state_processes="$(state_owned_processes)" || {
-    if [[ "${TOKEN_LIFECYCLE_TEST_STATE_CENSUS_PARTIAL:-0}" == "1" ]]; then
-      emit "{\"suite\":\"${SUITE}\",\"assertion\":\"state_census_exit_zero_partial_after_anchor_missing_completion_refused\",\"status\":\"pass\"}"
-    fi
-    fail "TOKEN_LIFECYCLE_STATE_PROCESS_INSPECTION_UNAVAILABLE"
+    report_state_census_failure "$?"
     return 1
   }
   [[ -z "${state_processes}" ]] || {

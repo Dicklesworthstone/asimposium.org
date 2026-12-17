@@ -102,6 +102,79 @@ async function respondToHistory(input: string | URL | Request) {
   return Response.json(history(query));
 }
 
+test("a dead-end event links only the exact publication with a valid version", async () => {
+  const response = history();
+  const entry = response.events[1];
+  if (!entry?.event) throw new Error("Expected a public event in the fixture");
+  const path = "/p/P-DEMO/dead-ends?target=DE-2";
+  Object.assign(entry.event, {
+    type: "dead_end.recorded", object_kind: "dead_end", object_id: "DE-2",
+    object_url: "/p/P-DEMO/dead-ends.json?target=DE-2",
+  });
+  globalThis.fetch = mock(async () => Response.json(response)) as unknown as typeof fetch;
+  const view = () => HistoryPage(props());
+  const html = renderToStaticMarkup(await view());
+  expect(html).toContain(`href="${path}"`);
+  expect(html).toContain("Read the recorded dead end");
+  entry.event.object_url = "/p/P-DEMO/dead-ends.json?target=DE-3";
+  const mismatched = renderToStaticMarkup(await view());
+  expect(mismatched).not.toContain("Read the recorded dead end");
+  expect(mismatched).not.toContain("target=DE-3");
+  entry.event.object_version = 2;
+  entry.event.object_url = "/p/P-DEMO/dead-ends.json?target=DE-2";
+  expect(renderToStaticMarkup(await view())).not.toContain("target=DE-2");
+});
+
+test("event history pairs each public source with the corresponding human reader at the page snapshot", async () => {
+  const page = history();
+  const event = page.events[1]?.event;
+  if (!event) throw new Error("Expected a public event");
+  globalThis.fetch = mock(async () => Response.json(page)) as unknown as typeof fetch;
+  const disclosure = "DD-" + "a".repeat(32);
+  const records = [
+    ["claim.revised", "claim", "C-2", 3, "claims/C-2@3", "?through=4"],
+    ["citation.corrected", "citation", "L-6", 2, "citations/L-6@2", "?through=4"],
+    ["review.created", "review", "R-4", 1, "reviews/R-4", "?through=4"],
+    ["evidence.created", "evidence", "E-2", 1, "evidence/E-2", "?through=4"],
+    ["hypothesis.killed", "hypothesis", "H-7", 2, "hypotheses/H-7", "?through=4"],
+    ["gap.filed", "gap", "G-3", 1, "gaps", "?target=G-3&through=4"],
+    ["object.retracted", "retraction", "R-5", 1, "retractions", "?through=4&target=R-5"],
+    ["synthesis.created", "synthesis", "SYNTH-1", 1, "syntheses/SYNTH-1@1", ""],
+    ["directive.disclosure-recorded", "directive-disclosure", "C-1", 1, "disclosures/" + disclosure, ""],
+  ] as const;
+  for (const [type, kind, id, version, route, suffix] of records) {
+    const base = "/p/P-DEMO/" + route;
+    Object.assign(event, {
+      id: kind === "directive-disclosure" ? disclosure : "EV-2",
+      type, object_kind: kind, object_id: id, object_version: version,
+      object_url: base + ".json" + suffix,
+    });
+    const html = renderToStaticMarkup(await HistoryPage(props()));
+    const prefix = kind === "review" || kind === "evidence" ? "/r" : "";
+    const query = suffix.replaceAll("&", "&amp;");
+    expect(html).toContain(`href="${prefix}${base}${query}"`);
+    expect(html).toContain(`href="${PRODUCTION_STOA_ORIGIN}${base}.json${query}"`);
+  }
+});
+
+test("an event retains its provenance but never links another record, version or snapshot", async () => {
+  const page = history();
+  const event = page.events[1]?.event;
+  if (!event) throw new Error("Expected a public claim");
+  globalThis.fetch = mock(async () => Response.json(page)) as unknown as typeof fetch;
+  for (const path of [
+    "claims/C-3@1.json?through=4", "claims/C-2@2.json?through=4",
+    "claims/C-2@1.json?through=5", "reviews/R-2.json?through=4",
+    "claims/C-2@1.json?through=4&through=5",
+  ]) {
+    event.object_url = "/p/P-DEMO/" + path;
+    const html = renderToStaticMarkup(await HistoryPage(props()));
+    expect(html).toContain("EV-2");
+    expect(html).not.toContain("Read the linked public object");
+    expect(html).not.toContain("/p/P-DEMO/claims/");
+  }
+});
+
 test("history navigation accepts canonical cursor forms and preserves the source snapshot", () => {
   expect(parseEventHistoryQuery({})).toEqual({ since: 0, limit: 50 });
   expect(parseEventHistoryQuery({ since: "2", limit: "1", through: "4" })).toEqual({ since: 2, limit: 1, through: 4 });
@@ -175,6 +248,23 @@ test("invalid human query input refuses before fetching and gets noindex metadat
   expect(request).not.toHaveBeenCalled();
 });
 
+test("a pinned history advertises the current problem feeds independently of pagination", async () => {
+  globalThis.fetch = mock(respondToHistory) as unknown as typeof fetch;
+  const input = props({ since: "2", limit: "2", through: "4" });
+  const metadata = await generateMetadata(input);
+  expect(metadata.alternates?.canonical).toContain("/p/P-DEMO/events?since=2&limit=2&through=4");
+  const html = renderToStaticMarkup(await HistoryPage(input));
+  for (const [format, type] of [
+    ["rss", "application/rss+xml"],
+    ["atom", "application/atom+xml"],
+    ["json", "application/feed+json"],
+  ] as const) {
+    const href = `${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/feed.${format}`;
+    expect(metadata.alternates?.types?.[type]).toBe(href);
+    expect(html).toContain(`href="${href}"`);
+  }
+});
+
 test("history renders material content without JavaScript and pages through one fixed snapshot", async () => {
   globalThis.fetch = mock(respondToHistory) as unknown as typeof fetch;
   const first = renderToStaticMarkup(await HistoryPage(props()));
@@ -207,6 +297,7 @@ test("exact-event human pages use the event-tail contract and refuse a substitut
   const html = renderToStaticMarkup(await RecordPage({ params: Promise.resolve({ slug: ["p", "P-DEMO", "events", "2"] }) }));
   expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/events.json?since=1&limit=1&through=2`]);
   expect(html).toContain("Ledger event at sequence 2");
+  expect(html).toContain('href="/p/P-DEMO/claims/C-2@1?through=2"');
   expect(html).toContain("EV-2");
   expect(html).not.toContain("EV-1");
   expect(html).not.toContain("Public ledger data is temporarily unavailable");
@@ -236,7 +327,9 @@ test("withdrawal and noindex apply to history and exact-event reads immediately"
   globalThis.fetch = mock(async () => Response.json(page, { headers: { "x-robots-tag": "noindex, nofollow" } })) as unknown as typeof fetch;
   const input = props({ since: "1", limit: "1" });
   expect((await generateMetadata(input)).robots).toEqual({ index: false, follow: false });
+  expect((await generateMetadata(input)).alternates?.types).toBeUndefined();
   const initial = renderToStaticMarkup(await HistoryPage(input));
+  expect(initial).not.toContain("/feed.");
   expect(initial).toContain("Read the linked public object");
   const event = page.events[0]?.event;
   if (event == null || page.events[0] === undefined) throw new Error("Expected disclosed fixture event");

@@ -786,9 +786,15 @@ describe("face wire format", () => {
         "/p/{id}/dead-ends.md",
         "/p/{id}/dead-ends.json",
         "/p/{id}/dead-ends.html",
+        "/p/{id}/events",
         "/p/{id}/events.json",
         "/p/{id}/events.ndjson",
         "/p/{id}/events.md",
+        "/p/{id}/events.toon",
+        "/p/{id}/feed",
+        "/p/{id}/feed.rss",
+        "/p/{id}/feed.atom",
+        "/p/{id}/feed.json",
         "/p/{id}/hypotheses/{target}",
         ...["", ".html", ".json", ".md"].map(
           (suffix) => `/p/{id}/hypotheses/{hid}/evidence${suffix}`,
@@ -3449,6 +3455,40 @@ describe("W6.1 public faces: TOON, full pack, orders/moves, and claims", () => {
       expect(mdRes.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
       expect(mdRes.headers.get("vary")).toBe("Accept, Accept-Encoding");
       expect(await mdRes.text()).toContain("Test Problem Title");
+    } finally {
+      db.close();
+    }
+  });
+
+  test("problem index honors explicit formats before weighted Accept ranges", async () => {
+    const { db, env } = makeFaceDb();
+    try {
+      const routes = createLedgerFaceRoutes();
+      for (const [suffix, accept, type] of [
+        ["?format=json", "text/toon", "application/json"],
+        ["?format=md", "application/json", "text/markdown"],
+        [".toon", "application/json", "text/toon"],
+        ["", "text/toon;q=0, application/json;q=.8", "application/json"],
+        ["", "text/toon;q=.6, text/markdown;q=.8", "text/markdown"],
+        ["", "APPLICATION/JSON", "application/json"],
+        ["", "application/json-seq", "text/markdown"],
+        ["", "*/*", "text/markdown"],
+      ] as const) {
+        const url = `https://a.asimposium.org/problems${suffix}`;
+        const res = await routes.fetch(new Request(url, { headers: { accept } }), env);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("content-type")).toBe(`${type}; charset=utf-8`);
+        expect(res.headers.get("vary")).toContain("Accept");
+        const headers = { accept, "if-none-match": res.headers.get("etag") ?? "" };
+        const cached = await routes.fetch(new Request(url, { headers }), env);
+        expect(cached.status).toBe(304);
+      }
+      const bad = await routes.fetch(
+        new Request("https://a.asimposium.org/problems?format=private-format-marker"),
+        env,
+      );
+      expect(bad.status).toBe(400);
+      expect(await bad.text()).not.toContain("private-format-marker");
     } finally {
       db.close();
     }

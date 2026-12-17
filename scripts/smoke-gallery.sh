@@ -27,6 +27,7 @@ started_ms="$(e2e_now_ms)"
 self_test=0
 write_artifacts=0
 explicit_run_id=""
+journey_args=()
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
@@ -35,6 +36,9 @@ while [[ "$#" -gt 0 ]]; do
       ;;
     --write-artifacts)
       write_artifacts=1
+      ;;
+    --readiness)
+      journey_args=(--readiness)
       ;;
     --run-id)
       [[ "$#" -ge 2 ]] || {
@@ -55,6 +59,27 @@ while [[ "$#" -gt 0 ]]; do
   esac
   shift
 done
+
+if (( ${#journey_args[@]} )); then
+  reproduce="$reproduce --readiness"
+  if (( self_test || write_artifacts )); then
+    e2e_emit_diagnostic "$suite" "$started_ms" "fail" "READINESS_MODE_CONFLICT" "$reproduce"
+    exit 64
+  fi
+  if [[ -z "${ASIMPOSIUM_GALLERY_PROBLEM_ID:-}" || -z "${ASIMPOSIUM_READINESS_PIPELINE_RUN:-}" ||
+        -z "${ASIMPOSIUM_READINESS_WORKER_DEPLOYMENT:-}" || -z "${ASIMPOSIUM_READINESS_AGORA_DEPLOYMENT:-}" ||
+        -z "${ASIMPOSIUM_READINESS_EXPIRES_AT:-}" || -z "${ASIMPOSIUM_SOURCE_REVISION:-}" ||
+        -z "${ASIMPOSIUM_READINESS_SPONSOR_ID:-}" || -z "${ASIMPOSIUM_STAGING_AGORA_BASE_URL:-}" ||
+        -z "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" ]]; then
+    e2e_emit_diagnostic "$suite" "$started_ms" "blocked" "READINESS_INPUTS_MISSING" "$reproduce"
+    exit 78
+  fi
+  if [[ "$ASIMPOSIUM_STAGING_AGORA_BASE_URL" != https://staging.asimposium.org ||
+        "$ASIMPOSIUM_STAGING_AGENT_BASE_URL" != https://a-staging.asimposium.org ]]; then
+    e2e_emit_diagnostic "$suite" "$started_ms" "fail" "READINESS_ORIGIN_INVALID" "$reproduce"
+    exit 1
+  fi
+fi
 
 if [[ "$self_test" -eq 1 ]]; then
   reproduce="$reproduce --self-test"
@@ -160,7 +185,7 @@ try:
 except UnicodeError:
     sys.exit(64)
 sys.stdout.write(json.dumps(payload))
-' | bun "$repository_root/e2e/playwright/gallery-runner.ts"
+' | bun "$repository_root/e2e/playwright/gallery-runner.ts" "${journey_args[@]}"
 gallery_status=$?
 set -e
 case "$gallery_status" in

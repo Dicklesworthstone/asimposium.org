@@ -481,6 +481,21 @@ async function claimsListJourney({ call, enroll, worker, env, origin, userAgent 
   });
   assert.equal(negotiated.headers.get("content-type"), "text/toon; charset=utf-8");
   assert.equal(await negotiated.text(), capturedToon.body);
+  const weighted = await worker.fetch(`${origin}/p/${problem}/claims${suffix}`, {
+    headers: {
+      "User-Agent": userAgent,
+      accept: "application/json;q=0, text/html;q=0.25, text/toon",
+    },
+  });
+  assert.equal(weighted.headers.get("content-type"), "text/toon; charset=utf-8");
+  assert.equal(weighted.headers.get("etag"), toonEtag);
+  assert.equal(await weighted.text(), capturedToon.body);
+  const byQuery = await worker.fetch(`${origin}/p/${problem}/claims${suffix}&format=json`, {
+    headers: { "User-Agent": userAgent, accept: "text/toon", "if-none-match": toonEtag },
+  });
+  assert.equal(byQuery.status, 200);
+  assert.equal(byQuery.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.deepEqual(await byQuery.json(), capturedToon.face);
   const forcedJson = await call(`/p/${problem}/claims.json${suffix}&format=toon`);
   assert.deepEqual(forcedJson, capturedToon.face);
   const unknownFormat = ContractProblemSchema.parse(

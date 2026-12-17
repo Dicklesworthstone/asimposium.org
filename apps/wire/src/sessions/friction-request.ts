@@ -1,4 +1,4 @@
-import type { EvidenceRequest } from "@asimposium/contracts";
+import { type EvidenceRequest, parseUnambiguousJson } from "@asimposium/contracts";
 
 export const FRICTION_REQUEST_MAX_BYTES = 98304;
 export class FrictionRequestError extends Error {
@@ -31,7 +31,7 @@ export function prepareFrictionEvidenceRequest(
     throw new FrictionRequestError();
   let body: string;
   try {
-    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    const value = parseUnambiguousJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     body = JSON.stringify(encode(value));
   } catch {
     throw new FrictionRequestError();

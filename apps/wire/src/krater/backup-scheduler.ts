@@ -7,7 +7,12 @@
  * These are private per-problem ledger exports, not full SQL/account backups.
  * ARTIFACTS is the private bucket; no backup bytes enter PUBLIC_ARTIFACTS.
  */
-import { PublicLedgerProblemIdSchema } from "@asimposium/contracts";
+import {
+  canonicalJson,
+  PublicLedgerProblemIdSchema,
+  ReadinessRevisionSchema,
+  readinessEnvironmentForOrigin,
+} from "@asimposium/contracts";
 import type { R2Bucket, R2Object } from "@cloudflare/workers-types";
 import { z } from "zod";
 import type { Env } from "../env.ts";
@@ -53,9 +58,87 @@ const StateSchema = z
   })
   .strict();
 type RunState = z.infer<typeof StateSchema>;
+
+// Existing daily receipts predate release identity. They remain valid for
+// deduplication but cannot qualify a specific hosted deployment.
+const ReportSource = z
+  .object({
+    origin: z.string().refine((origin) => readinessEnvironmentForOrigin(origin) !== undefined),
+    revision: ReadinessRevisionSchema,
+  })
+  .strict();
+
+function ledgerReport(state: RunState, source?: z.infer<typeof ReportSource>) {
+  return {
+    format: "asimposium.nightly-ledger-backup.v1",
+    ...state,
+    scope: "published-problem-ledger-only",
+    archive_layout: "single-or-segmented-v1",
+    limit_scope: "per-tick",
+    limits: SCHEDULED_BACKUP_LIMITS,
+    ...(source ? { source } : {}),
+  };
+}
+
+/** Only the terminal conditional cursor selects the winning report. An
+ * abandoned writer can legitimately leave other receipts under the date. */
+function reportKey(state: RunState) {
+  const key = state.reportKey;
+  const owner = key
+    ?.split("/")
+    .at(-1)
+    ?.replace(/\.json$/, "");
+  if (
+    !z.uuid().safeParse(owner).success ||
+    key !== `backups/runs/${state.date}/${owner}.json` ||
+    state.lease !== null ||
+    state.pending !== null ||
+    state.status !== (state.failed === 0 ? "complete" : "incomplete") ||
+    state.startedAt.slice(0, 10) !== state.date ||
+    state.after !== state.upper
+  )
+    throw new Error("BACKUP_RUN_STATE_INVALID");
+  return key;
+}
+
+export function verifyLedgerBackupReport(control: unknown, report: unknown) {
+  const state = StateSchema.safeParse(control);
+  if (!state.success) throw new Error("BACKUP_RUN_STATE_INVALID");
+  const key = reportKey(state.data);
+  const source = ReportSource.optional().safeParse(
+    typeof report === "object" && report && "source" in report ? report.source : undefined,
+  );
+  if (
+    !source.success ||
+    canonicalJson(report) !== canonicalJson(ledgerReport(state.data, source.data))
+  )
+    throw new Error("BACKUP_REPORT_MISMATCH");
+  return {
+    key,
+    source: source.data,
+    date: state.data.date,
+    status: state.data.status,
+    written: state.data.written,
+  };
+}
+
+async function verifySelectedReport(bucket: R2Bucket, state: RunState) {
+  const object = await bucket.get(reportKey(state));
+  if (!object) throw new Error("BACKUP_REPORT_MISSING");
+  if (object.size > 16 * 1024) throw new Error("BACKUP_REPORT_INVALID");
+  const report: unknown = await object.json().catch(() => {
+    throw new Error("BACKUP_REPORT_INVALID");
+  });
+  verifyLedgerBackupReport(state, report);
+}
 type BackupEnv = Pick<
   Env,
-  "DB" | "ARTIFACTS" | "CHECKPOINT_SIGNING_KEY" | "CHECKPOINT_VERIFY_KEYS"
+  | "DB"
+  | "ARTIFACTS"
+  | "CHECKPOINT_SIGNING_KEY"
+  | "CHECKPOINT_VERIFY_KEYS"
+  | "STOA_ORIGIN"
+  | "ASIMPOSIUM_SOURCE_REVISION"
 >;
 
 export type BackupTickResult =
@@ -210,8 +293,10 @@ export async function runScheduledBackup(
   if (previous?.state.lease && previous.state.lease.expiresAt > now)
     return result(previous.state, "busy");
   if (previous && previous.state.date > today) throw new Error("BACKUP_CLOCK_REGRESSED");
-  if (previous && previous.state.status !== "running" && previous.state.date === today)
+  if (previous && previous.state.status !== "running" && previous.state.date === today) {
+    await verifySelectedReport(env.ARTIFACTS, previous.state);
     return result(previous.state, previous.state.status);
+  }
   const initial =
     previous && previous.state.status === "running" ? previous.state : await freshState(env, now);
   const state: RunState = {
@@ -243,18 +328,19 @@ export async function runScheduledBackup(
     };
     // Unique attempt key: an expired worker can leave an unreferenced receipt,
     // but cannot overwrite the receipt selected by a newer conditional cursor.
-    await env.ARTIFACTS.put(
-      complete.reportKey as string,
-      JSON.stringify({
-        format: "asimposium.nightly-ledger-backup.v1",
-        ...complete,
-        scope: "published-problem-ledger-only",
-        archive_layout: "single-or-segmented-v1",
-        limit_scope: "per-tick",
-        limits: SCHEDULED_BACKUP_LIMITS,
-      }),
-      { httpMetadata: { contentType: "application/json", cacheControl: "no-store" } },
+    const source = ReportSource.safeParse({
+      origin: env.STOA_ORIGIN,
+      revision: env.ASIMPOSIUM_SOURCE_REVISION,
+    });
+    const stored = await env.ARTIFACTS.put(
+      reportKey(complete),
+      JSON.stringify(ledgerReport(complete, source.success ? source.data : undefined)),
+      {
+        onlyIf: { etagDoesNotMatch: "*" },
+        httpMetadata: { contentType: "application/json", cacheControl: "no-store" },
+      },
     );
+    if (!stored) throw new Error("BACKUP_REPORT_COLLISION");
     return (await putState(env.ARTIFACTS, complete, owned.etag)) === null
       ? result(state, "lost-lease")
       : result(complete, complete.status as "complete" | "incomplete");

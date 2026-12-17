@@ -46,6 +46,9 @@ export interface FullPackInput {
   readonly requestedMaxTokens: number;
   readonly membership: PackMembership;
   readonly provenance?: SessionProvenance | null;
+  /** HTTP callers check the captured records after rendering and hashing,
+   * before sending either a body or a conditional response. */
+  readonly captureRelease?: (release: () => Promise<void>) => void;
   readonly publicFace?: {
     readonly preamble: string;
     readonly context: readonly PackCandidate[];
@@ -53,9 +56,6 @@ export interface FullPackInput {
     readonly omitted: ComposedPack["omitted"];
     readonly witnesses: readonly FullPackReadWitness[];
     readonly degraded?: ComposedPack["degraded"];
-    /** HTTP callers run this after hashing the rendered response so a 304
-     * cannot bypass the last current-visibility snapshot. */
-    readonly captureRelease?: (release: () => Promise<void>) => void;
   };
 }
 
@@ -132,22 +132,19 @@ function recordCandidate(
     through: input.through,
     limit: 1,
   });
-  const contentUrl =
-    event?.object_url ??
-    (event?.object_kind === "hypothesis" &&
-    /^H-[A-Za-z0-9][A-Za-z0-9._:-]{0,77}$/.test(event.object_id)
-      ? `/p/${encodeURIComponent(input.problem)}/hypotheses/${encodeURIComponent(event.object_id)}.json?through=${input.through}`
-      : event?.object_kind === "problem" &&
-          event.object_id === input.problem &&
-          ["problem.admitted", "problem.statement-revised"].includes(event.type)
-        ? `/p/${encodeURIComponent(input.problem)}/statements/${event.object_version}.json?through=${input.through}`
-        : null);
+  // Only the canonical tail supplies destinations. An unavailable body can
+  // still have a recorded URL, including after a failed digest check.
+  const publication =
+    event !== null && record.content_omitted === "content_unavailable"
+      ? { ...event, object_url: null }
+      : event;
+  const contentUrl = publication?.object_url ?? null;
   const omission = record.content_omitted ?? referenceReason ?? null;
   const body = JSON.stringify(
     referenceReason === undefined
       ? {
           seq: envelope.seq,
-          publication: event,
+          publication,
           content: record.content,
           content_omitted: omission,
           content_url: contentUrl,
@@ -242,7 +239,7 @@ function page(
         stable_prefix: 0,
         body: JSON.stringify(control),
         why_included:
-          "All public sequences, typed publication fields. Null content_url means no complete-body route is registered. Current controls still apply.",
+          "All public sequences, typed publication fields. A null content_url means no body link is available. Read envelope_url for provenance.",
       },
       ...(input.publicFace?.context.map((candidate, index) => ({
         ...candidate,
@@ -422,7 +419,7 @@ function composeFullPackPage(
 export async function readFullPack(db: D1Database, input: FullPackInput): Promise<ComposedPack> {
   const witnesses: FullPackReadWitness[] = [...(input.publicFace?.witnesses ?? [])];
   const capture =
-    input.publicFace === undefined
+    input.publicFace === undefined && input.captureRelease === undefined
       ? undefined
       : (sql: string, bindings: readonly (string | number | null)[], rows: readonly unknown[]) =>
           witnesses.push({ sql, bindings, rows });
@@ -446,7 +443,7 @@ export async function readFullPack(db: D1Database, input: FullPackInput): Promis
     capture,
   );
   const composed = composeFullPack(input, records);
-  if (input.publicFace !== undefined) {
+  if (capture !== undefined) {
     const release = async () => {
       const final = await db.batch(
         witnesses.map((witness) => db.prepare(witness.sql).bind(...witness.bindings)),
@@ -461,8 +458,8 @@ export async function readFullPack(db: D1Database, input: FullPackInput): Promis
       )
         throw new FullPackSourceChangedError();
     };
-    if (input.publicFace.captureRelease === undefined) await release();
-    else input.publicFace.captureRelease(release);
+    if (input.captureRelease === undefined) await release();
+    else input.captureRelease(release);
   }
   return composed;
 }

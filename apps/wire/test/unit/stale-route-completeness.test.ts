@@ -350,7 +350,7 @@ describe("stale-route admission runs in the publication transaction", () => {
       )
       .run(problem);
 
-  const check = (db: D1Database, references: string[]) => {
+  const check = async (db: D1Database, references: string[]) => {
     const [guard] = staleRouteAdmissionGuards(
       db,
       "p",
@@ -358,7 +358,8 @@ describe("stale-route admission runs in the publication transaction", () => {
       "publication",
     );
     if (!guard) throw new Error("missing admission guard");
-    return guard.first();
+    // The SQL emits one success value. A missing row also passes toBeDefined().
+    return Object.values((await guard.first()) ?? {});
   };
 
   for (const closure of [
@@ -385,9 +386,9 @@ describe("stale-route admission runs in the publication transaction", () => {
   test("a lost-head attempt without its event stays inert for Krater retry", async () => {
     const { sql, db } = fixture();
     retract(sql, "p", "C-90@1");
-    await expect(check(db, ["C-90@1"])).resolves.toBeDefined();
+    await expect(check(db, ["C-90@1"])).resolves.toEqual([1]);
     publication(sql, "other");
-    await expect(check(db, ["C-90@1"])).resolves.toBeDefined();
+    await expect(check(db, ["C-90@1"])).resolves.toEqual([1]);
   });
 
   test("live current pins and unknown non-route references remain admissible", async () => {
@@ -396,7 +397,7 @@ describe("stale-route admission runs in the publication transaction", () => {
     retract(sql, "p", "C-90@1");
     sql.exec("INSERT INTO hypotheses VALUES ('p', 'H-route', 'open')");
     publication(sql);
-    await expect(check(db, ["C-90", "C-90@3", "H-route", "G-unknown"])).resolves.toBeDefined();
+    await expect(check(db, ["C-90", "C-90@3", "H-route", "G-unknown"])).resolves.toEqual([1]);
     expect(staleRouteAdmissionGuards(db, "p", [], "publication")).toEqual([]);
   });
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProblemCodeSchema, ProblemPublicationPreviewSchema } from "@asimposium/contracts";
@@ -46,6 +47,7 @@ export const CHECKPOINT_PUBLIC_KEY_HEX = checkpointPublicHex;
 
 function createLocalWorkerHarness({
   scratch = false,
+  localEmail,
   operatorPrincipalIds = [LOCAL_OPERATOR_ID],
   databaseBackupDestinationSha256,
   artifactUploadSigning,
@@ -58,6 +60,14 @@ function createLocalWorkerHarness({
         // Wrangler's test secret overrides take precedence over workstation
         // .dev.vars. The signer must match this run's fresh public keyring.
         secrets: {
+          // Never use a developer's provider key for a scheduled local run.
+          RESEND_API_KEY: "",
+          ...(localEmail
+            ? {
+                EMAIL_ACTION_LINK_SECRET: localEmail.linkSecret,
+                LOCAL_EMAIL_PROBE: localEmail.probe,
+              }
+            : {}),
           ...(artifactUploadSigning
             ? { ARTIFACT_UPLOAD_SIGNING: JSON.stringify(artifactUploadSigning) }
             : {}),
@@ -115,6 +125,7 @@ function createLocalWorkerHarness({
           },
           rules: [{ type: "Text", globs: ["**/*.md", "**/*.txt"], fallthrough: true }],
           vars: {
+            ...(localEmail ? { LOCAL_EMAIL_PORT: String(localEmail.port) } : {}),
             STOA_ORIGIN: stoaOrigin,
             AGORA_ORIGIN: "https://staging.asimposium.org",
             SPONSOR_PROMOTION_RATE_LIMIT: "100",
@@ -156,7 +167,7 @@ export async function runLocalWorkerJourney(journey, options = {}) {
   const server = createLocalWorkerHarness(options);
   const releaseWranglerBuilder = retainWranglerBuilder();
   try {
-    await server.listen();
+    const { url } = await server.listen();
     console.log(JSON.stringify({ stage: "workerd-started" }));
     const worker = server.getWorker();
     await worker.applyD1Migrations("DB");
@@ -376,7 +387,7 @@ export async function runLocalWorkerJourney(journey, options = {}) {
       }
       assert.ok(
         (Array.isArray(expected) ? expected : [expected]).includes(response.status),
-        `${path}: signed sponsor call status=${response.status} expected=${expected} code=${code.success ? code.data : "unrecognized"} detail=${data?.detail}`,
+        `${route.split("?")[0]}: signed sponsor call status=${response.status} expected=${expected} code=${code.success ? code.data : "unrecognized"}`,
       );
       if (response.status >= 200 && response.status < 300) {
         assert.equal(response.headers.get("cache-control"), "private, no-store");
@@ -526,6 +537,7 @@ export async function runLocalWorkerJourney(journey, options = {}) {
       );
 
     const result = await journey({
+      localWorkerOrigin: url.origin,
       call,
       enroll,
       fixtures,
@@ -698,6 +710,59 @@ export async function runLocalWorkerJourney(journey, options = {}) {
       await releaseWranglerBuilder();
     }
   }
+}
+
+// Moderation assertions can contain private reports and operator decisions.
+// Report only a code location on failure. Do not claim success until the
+// shared replay, search, credential and trigger checks have also finished.
+export async function runModerationJourney(lane, journey, options) {
+  const started = performance.now();
+  const run = randomUUID();
+  const git = spawnSync("git", ["--git-dir=.git", "rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  const revision = git.stdout?.trim();
+  const identity = {
+    version: 1,
+    run_id: run,
+    base_revision: git.status === 0 && /^[a-f0-9]{40}$/.test(revision) ? revision : null,
+  };
+  let phase = "setup";
+  let retries = 0;
+  let difference = null;
+  try {
+    await runLocalWorkerJourney(async (context) => {
+      await journey(context, (name, attempts = 0) => {
+        phase = name;
+        retries += attempts;
+        return { ...identity, correlation_id: `${run}-${name}` };
+      });
+      phase = "postconditions";
+    }, options);
+    phase = "complete";
+  } catch (error) {
+    difference =
+      (error instanceof Error ? (error.stack ?? "") : "")
+        .split("\n")
+        .map((line) => /^\s+at .*test\/integration\/([\w.-]+\.mjs:\d+:\d+)/.exec(line)?.[1])
+        .find(Boolean) ?? phase;
+  }
+  console.log(
+    JSON.stringify({
+      ...identity,
+      stage: lane,
+      correlation_id: `${run}-summary`,
+      phase,
+      expected: "pass",
+      observed: difference === null ? "pass" : "fail",
+      elapsed_ms: Math.round(performance.now() - started),
+      retries,
+      first_difference: difference,
+    }),
+  );
+  if (difference !== null) throw new Error(`${lane} failed during ${phase} at ${difference}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

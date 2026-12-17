@@ -187,12 +187,22 @@ export function problem(input: ProblemInput): Response {
   });
 }
 
+// Keep only the validated catalog code for diagnostics. Never clone, log or
+// parse a refusal body here: it may contain examples drawn from a private draft.
+const problemCodes = new WeakMap<Response, ProblemCode>();
+
+export function validatedProblemCode(response: Response): ProblemCode | undefined {
+  return problemCodes.get(response);
+}
+
 export function validatedProblem(input: ValidatedProblemInput): Response {
   const headers = responseHeaders("application/problem+json; charset=utf-8", input.headers);
-  return new Response(jsonBody(validatedProblemEnvelope(input)), {
+  const response = new Response(jsonBody(validatedProblemEnvelope(input)), {
     status: input.status,
     headers,
   });
+  problemCodes.set(response, input.code);
+  return response;
 }
 
 /** Opaque response for a public face whose current visibility control hides it. */

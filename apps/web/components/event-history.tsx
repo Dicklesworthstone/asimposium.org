@@ -1,30 +1,52 @@
-import { eventRevisionSourcePath, type PublicEventEnvelope } from "@asimposium/contracts/event-tail";
+import { eventFeedLinks, type PublicEventEnvelope } from "@asimposium/contracts/event-tail";
 import Link from "next/link";
 import { ScreeningNotice } from "@/components/screening-notice";
-import { publicEventObjectPath, publicEventPath } from "@/lib/event-history";
+import { publicEventPath, publicEventSources } from "@/lib/event-history";
+
+export function EventFeedLinks({ problemId, origin }: { problemId: string; origin: string }) {
+  return (
+    <nav aria-label="Public event feeds">
+      <p>
+        Subscribe to recent public events in your feed reader. These feeds follow the latest
+        changes, even when you’re reading an earlier snapshot.
+      </p>
+      <ul className="record-entry-links">
+        {eventFeedLinks(problemId).map(({ label, type, path }) => (
+          <li key={type}>
+            <a href={origin + path} type={type} rel="alternate">{label}</a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+function readerLabel(kind: string) {
+  switch (kind) {
+    case "problem": return "Read the statement at this event";
+    case "question": return "Read the question at this event";
+    case "conflict": return "Read the conflict at this event";
+    case "dead_end": return "Read the recorded dead end";
+    case "protocol-conflict": return "Read the protocol conflict";
+    case "directive-disclosure": return "Read the sponsor disclosure";
+    case "gap": return "Read the proof gap";
+    default: return `Read the ${kind}`;
+  }
+}
 
 /** Public envelopes only. Event bodies and scientific standing are read from
  * the canonical object face; an actor snapshot never substitutes for authorship. */
 export function EventHistoryEntry({
   entry,
   origin,
+  through = entry.seq,
 }: {
   readonly entry: PublicEventEnvelope;
   readonly origin: string;
+  readonly through?: number;
 }) {
   const event = entry.event;
-  const objectPath = event === null || entry.body_omitted === "content_unavailable"
-    ? null
-    : publicEventObjectPath(entry.problem_id, event.object_url);
-  const revisionPath = event !== null && objectPath !== null &&
-    objectPath === eventRevisionSourcePath(entry.problem_id, entry.seq, event, "json")
-    ? eventRevisionSourcePath(entry.problem_id, entry.seq, event, "human")
-    : null;
-  const conflictPath = event?.object_kind === "protocol-conflict" &&
-    /^PC-[a-f0-9]{32}$/.test(event.object_id) &&
-    objectPath === `/p/${encodeURIComponent(entry.problem_id)}/protocol-conflicts/${event.object_id}.json`
-    ? objectPath.slice(0, -5)
-    : null;
+  const { objectPath, readerPath } = publicEventSources(entry, through);
   return (
     <article className="claim-card" id={`event-${entry.seq}`}>
       <h3>
@@ -56,8 +78,13 @@ export function EventHistoryEntry({
             <p className="quiet">The envelope does not include scientific content or a public object link.</p>
           ) : (
             <p>
-              {revisionPath === null ? null : <><Link href={revisionPath} prefetch={false}>Read the {event.object_kind === "problem" ? "statement" : event.object_kind} at this event</Link>{" · "}</>}
-              {conflictPath === null ? null : <><Link href={conflictPath} prefetch={false}>Read the protocol conflict</Link>{" · "}</>}
+              {readerPath !== null && (
+                <>
+                  <Link href={readerPath} prefetch={false}>
+                    {readerLabel(event.object_kind)}
+                  </Link>{" · "}
+                </>
+              )}
               <a href={`${origin}${objectPath}`}>Read the linked public object (JSON)</a>
             </p>
           )}

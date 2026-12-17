@@ -18,7 +18,8 @@ export async function publicationFixture(targetKind: "claim" | "hypothesis" = "c
   const sql = new Database(":memory:");
   sql.exec(`PRAGMA foreign_keys = ON;
   CREATE TABLE sponsors(sponsor_id TEXT PRIMARY KEY,tombstoned_at INTEGER);
-  CREATE TABLE private_draft_erasures(problem_id TEXT PRIMARY KEY);
+  CREATE TABLE private_draft_erasures(problem_id TEXT PRIMARY KEY,erased_at TEXT);
+  CREATE TABLE sponsor_suspension_events(sponsor_id TEXT PRIMARY KEY);
   CREATE TABLE enrollment_fellows(fellow_id TEXT PRIMARY KEY,sponsor_id TEXT,status TEXT);
   CREATE TABLE enrollment_grants(fellow_id TEXT PRIMARY KEY,sponsor_id TEXT,granted_scopes_json TEXT,granted_resources_json TEXT);
   CREATE TABLE fellow_tokens(credential_id TEXT PRIMARY KEY,fellow_id TEXT,sponsor_id TEXT,issued_at INTEGER,expires_at INTEGER,
@@ -102,12 +103,14 @@ export async function publicationFixture(targetKind: "claim" | "hypothesis" = "c
     "0106_current_artifact_publication_sources.sql",
     "0107_artifact_publication_retries.sql",
     "0128_artifact_publication_reviews.sql",
+    "0161_sponsor_commentary_screening.sql",
     "0165_public_content_availability_cursor.sql",
     "0171_artifact_publication_content_recovery.sql",
     "0177_artifact_publication_inventory.sql",
     "0179_artifact_interrupted_screening_review.sql",
     "0181_artifact_availability_generations.sql",
     "0183_artifact_publication_availability.sql",
+    "0185_pending_boundary_review.sql",
   ]) {
     sql.exec(
       readFileSync(new URL(`../../../../db/migrations/${migration}`, import.meta.url), "utf8"),

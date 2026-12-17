@@ -3,7 +3,7 @@ import {
   parseWorkshopRoomAuth,
   workshopRoomNotice,
 } from "../../../../packages/contracts/src/herald-room-model.ts";
-import type { HeraldRoomDependencies } from "./room-controller.ts";
+import type { HeraldRoomDependencies, RoomRefusal } from "./room-controller.ts";
 
 type WorkshopScope = { readonly fellowId: string; readonly problemId: string };
 interface WorkshopStreamDependencies
@@ -76,9 +76,13 @@ async function readAuth(request: Request, signal: AbortSignal): Promise<string |
       bytes.set(part.value, length);
       length += part.value.byteLength;
     }
-    return parseWorkshopRoomAuth(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)),
-    );
+    let message: string;
+    try {
+      message = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
+    } catch {
+      return undefined;
+    }
+    return parseWorkshopRoomAuth(message);
   } finally {
     signal.removeEventListener("abort", cancel);
     reader.releaseLock();
@@ -116,9 +120,9 @@ export class WorkshopRoomStreams {
     const now = deps.now ?? Date.now;
     const verifyWorkshopTicket = deps.verifyWorkshopTicket;
     const workshopHead = deps.workshopHead;
-    if (!verifyWorkshopTicket || !workshopHead) return deps.refuse("unavailable", request.method);
-    if (this.count() + deps.socketCount() >= LIMITS.connections)
-      return deps.refuse("capacity", request.method);
+    const refuse = (kind: RoomRefusal) => deps.refuse(kind, request.method, "workshop");
+    if (!verifyWorkshopTicket || !workshopHead) return refuse("unavailable");
+    if (this.count() + deps.socketCount() >= LIMITS.connections) return refuse("capacity");
     const connection = Symbol();
     this.connections.set(connection, null);
     let streaming = false;
@@ -146,12 +150,12 @@ export class WorkshopRoomStreams {
         deps.operationTimeoutMs ?? 4_000,
         request.signal,
       );
-      if (authorized === null) return deps.refuse("auth", request.method);
+      if (authorized === null) return refuse("auth");
       if (
         this.count(authorized.sponsorId) + deps.socketCount(authorized.sponsorId) >=
         LIMITS.perSponsor
       )
-        return deps.refuse("capacity", request.method);
+        return refuse("capacity");
       this.connections.set(connection, authorized.sponsorId);
       const controller = new AbortController();
       const abort = () => controller.abort();
@@ -198,12 +202,20 @@ export class WorkshopRoomStreams {
                 reconnect();
                 break;
               }
+              // One queued frame is the entire budget. A stalled consumer
+              // must not occupy a sponsor slot and keep polling private state.
+              if ((output.desiredSize ?? 0) <= 0) break;
               const head = await bounded(
                 () => workshopHead(authorized.sponsorId, scope.fellowId, scope.problemId),
                 deps.operationTimeoutMs ?? 4_000,
                 controller.signal,
               );
               alive(controller.signal);
+              const deliveredAt = now();
+              if (deliveredAt < current || deliveredAt - started >= lifetimeMs) {
+                reconnect();
+                break;
+              }
               if (head === null) {
                 enqueue('event: closed\ndata: {"reason":"access-ended"}\n\n');
                 break;
@@ -220,10 +232,10 @@ export class WorkshopRoomStreams {
                 )
                   break;
                 announced = head.cursor;
-                lastKeepalive = now();
-              } else if (now() - lastKeepalive >= 15_000) {
+                lastKeepalive = deliveredAt;
+              } else if (deliveredAt - lastKeepalive >= 15_000) {
                 if (!enqueue(": keepalive\n\n")) break;
-                lastKeepalive = now();
+                lastKeepalive = deliveredAt;
               }
             }
           } catch {
@@ -250,7 +262,7 @@ export class WorkshopRoomStreams {
         },
       });
     } catch {
-      return deps.refuse("unavailable", request.method);
+      return refuse("unavailable");
     } finally {
       if (!streaming) this.connections.delete(connection);
     }

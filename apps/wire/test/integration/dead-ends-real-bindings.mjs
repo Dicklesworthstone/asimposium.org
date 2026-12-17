@@ -7,6 +7,7 @@ import {
   ReviewResponseSchema,
   ScreeningPromotionDeniedResponseSchema,
 } from "@asimposium/contracts";
+import { PlatformStatsFaceSchema } from "@asimposium/contracts/stats";
 import Ajv from "ajv/dist/2020.js";
 import {
   assertWorkingMoveEquivalent,
@@ -41,6 +42,23 @@ await runLocalWorkerJourney(async (context) => {
     201,
   );
   const problemId = created.problem.id;
+  const controlSource = async (problem, target, visibility, version) => {
+    await env.DB.prepare(
+      `INSERT INTO content_controls(control_id,problem_id,target_kind,target_ref,visibility,source,
+         reason_category,actor,reason,version,created_at)
+       VALUES(?,?,'ledger-object',?,?,'operator','privacy','native-negative-test',
+         'Local current-visibility proof.',?,?)`,
+    )
+      .bind(
+        `CC-NEGATIVE-${target}-${version}`,
+        problem,
+        target,
+        visibility,
+        version,
+        new Date().toISOString(),
+      )
+      .run();
+  };
   const exactDeadEnd = async (id, expectedProblem = problemId) => {
     let canonical;
     for (const extension of ["json", "md", "html"]) {
@@ -326,6 +344,7 @@ await runLocalWorkerJourney(async (context) => {
     ),
   );
   assert.deepEqual(await readPack("graveyard"), graveyard);
+  const headlineSources = [];
   for (const profile of ["orient", "working"]) {
     const pack = await readPack(profile);
     const headline = pack.items.find((item) => item.kind === "dead-end-headline");
@@ -333,7 +352,7 @@ await runLocalWorkerJourney(async (context) => {
     const body = JSON.parse(headline.body);
     assert.equal(body.dead_end_id, deadEnd1.dead_end_id);
     assert.equal(body.approach, publishedBody.approach);
-    assert.equal(body.source, `/p/${problemId}/dead-ends.json`);
+    headlineSources.push(body.source);
     assert.equal(body.why_it_fails, undefined, "headline is explicitly a summary");
     assert.ok(pack.omitted.some((item) => item.reason === "profile_summary"));
     assert.ok(
@@ -606,6 +625,37 @@ await runLocalWorkerJourney(async (context) => {
   assert.equal(supersededItem.sponsor_id, sponsorA);
   assert.equal(supersededItem.session_id, sessionIdA);
   assert.deepEqual((await exactDeadEnd(deadEnd1.dead_end_id)).dead_ends, [supersededItem]);
+  const cardPath = "/a/dead-end-author-a";
+  const card = await call(`${cardPath}.json`);
+  assert.deepEqual(
+    card.negative_history.map((item) => item.dead_end_id),
+    [supersedeRes.dead_end_id, deadEnd1.dead_end_id],
+  );
+  for (const extension of ["md", "html"]) {
+    const response = await worker.fetch(`${origin}${cardPath}.${extension}`, {
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(response.status, 200);
+    const text = await response.text();
+    for (const item of card.negative_history) {
+      const path = `/p/${problemId}/dead-ends.${extension}?target=${item.dead_end_id}`;
+      const link = extension === "md" ? `](${path})` : `href="${path}"`;
+      assert.ok(text.includes(link), `Fellow history must point to ${path}`);
+      const record = await worker.fetch(origin + path, { headers: { "User-Agent": userAgent } });
+      assert.equal(record.status, 200);
+      const body = await record.text();
+      assert.ok(body.includes(item.dead_end_id));
+      assert.ok(body.includes(item.retry_predicate));
+    }
+  }
+  for (const source of headlineSources) {
+    assert.deepEqual(
+      (await call(source)).dead_ends,
+      [supersededItem],
+      "an older headline should still retrieve the original after supersession",
+    );
+    assert.equal(source, `/p/${problemId}/dead-ends.json?target=${deadEnd1.dead_end_id}`);
+  }
   assert.ok(!historyJson.omitted.some((o) => o.includes("superseded dead ends are excluded")));
 
   const historyMdRes = await worker.fetch(
@@ -613,14 +663,69 @@ await runLocalWorkerJourney(async (context) => {
   );
   assert.equal(historyMdRes.status, 200);
   const historyMd = await historyMdRes.text();
-  assert.ok(historyMd.includes(`superseded by \`${supersedeRes.dead_end_id}\``));
+  const replacement = supersedeRes.dead_end_id;
+  assert.ok(
+    historyMd.includes(
+      `superseded by [\`${replacement}\`](/p/${problemId}/dead-ends.md?target=${replacement})`,
+    ),
+  );
 
   const historyHtmlRes = await worker.fetch(
     `${origin}/p/${problemId}/dead-ends.html?include_superseded=true`,
   );
   assert.equal(historyHtmlRes.status, 200);
   const historyHtml = await historyHtmlRes.text();
-  assert.ok(historyHtml.includes(`superseded by <code>${supersedeRes.dead_end_id}</code>`));
+  assert.ok(
+    historyHtml.includes(
+      `superseded by <a href="/p/${problemId}/dead-ends.html?target=${replacement}"><code>${replacement}</code></a>`,
+    ),
+  );
+  assert.deepEqual((await exactDeadEnd(replacement)).dead_ends, deadEndsJson.dead_ends);
+
+  // A predecessor stays historical when the replacement becomes unavailable.
+  // Revalidate the actual links on the original record and the Fellow card.
+  const linkedFaces = ["json", "md", "html"].flatMap((extension) => [
+    `${cardPath}.${extension}`,
+    `/p/${problemId}/dead-ends.${extension}?target=${deadEnd1.dead_end_id}`,
+  ]);
+  const previousTags = new Map();
+  const initialQuality = PlatformStatsFaceSchema.parse(await call("/stats.json")).quality;
+  async function checkSupersession(readable) {
+    for (const path of linkedFaces) {
+      const headers = new Headers({ "User-Agent": userAgent });
+      const tag = previousTags.get(path);
+      if (tag) headers.set("If-None-Match", tag);
+      const response = await worker.fetch(origin + path, { headers });
+      assert.equal(response.status, 200, `supersession visibility changed on ${path}`);
+      const bytes = await response.text();
+      assert.ok(
+        bytes.includes(deadEnd1.dead_end_id) && bytes.includes(supersededItem.retry_predicate),
+      );
+      assert.equal(bytes.includes(replacement), readable, `replacement reference on ${path}`);
+      if (!readable) assert.match(bytes, /superseding.*unavailable/i);
+      const nextTag = response.headers.get("etag");
+      assert.ok(nextTag);
+      previousTags.set(path, nextTag);
+    }
+    const current = await call(`/p/${problemId}/dead-ends.json`);
+    assert.ok(!current.dead_ends.some((item) => item.dead_end_id === deadEnd1.dead_end_id));
+    const stats = PlatformStatsFaceSchema.parse(await call("/stats.json"));
+    assert.deepEqual(stats.quality, initialQuality);
+    const markdown = await worker.fetch(origin + "/stats.md", {
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(markdown.status, 200);
+    assert.doesNotMatch(
+      await markdown.text(),
+      /dead ends recorded|checked dead ends|total dead ends/i,
+    );
+  }
+  await checkSupersession(true);
+  await controlSource(problemId, `${replacement}@1`, "hidden", 1);
+  await unavailableDeadEnd(replacement);
+  await checkSupersession(false);
+  await controlSource(problemId, `${replacement}@1`, "visible", 2);
+  await checkSupersession(true);
 
   // 11. Private-draft secrecy: anonymous queries to private-draft problems return 404
   await env.DB.prepare(
@@ -711,6 +816,7 @@ await runLocalWorkerJourney(async (context) => {
   );
   await fixtures.redactPublicContent(retained.event_id);
   await assertUnavailable();
+  await checkSupersession(false);
 
   // Valid JSON can expand beyond the pack-item bound. Keep the read usable,
   // omit the whole record, and retain the complete public source.
@@ -987,10 +1093,10 @@ await runLocalWorkerJourney(async (context) => {
     claim_id: claim1Id,
     reaches: "disputed",
   });
-  await call(
-    reviewPath,
+  const secondReview = await call(
+    `/v1/sessions/${sessionC.session_id}/review`,
     { ...reviewBody, basis: "A second reading retains the same unresolved refutation." },
-    reviewerB,
+    authorC,
     201,
   );
   assert.equal(
@@ -1038,6 +1144,50 @@ await runLocalWorkerJourney(async (context) => {
   );
   assert.equal((await triggerFor(reopenedRetry.dead_end_id)).type, "claim.revised");
   settledRetryIds.push(reopenedRetry.dead_end_id);
+
+  // A withdrawal on the prior version belongs in the history budget. It
+  // cannot make the new version's independently verified standing stale.
+  const reviewsPath = `/p/${problemId}/reviews.json?target=${claim1Id}@1`;
+  const secondSource = (await call(reviewsPath)).reviews.find(
+    (item) => item.review_id === secondReview.review_id,
+  );
+  assert.ok(secondSource && !secondSource.withdrawn);
+  await call(
+    `/v1/sessions/${sessionC.session_id}/reviews/${secondReview.review_id}/retract`,
+    {
+      source_event_id: secondSource.publication.event_id,
+      source_digest: `sha256:${secondSource.publication.payload_sha256}`,
+      reason: "The second reading duplicated the original cycle objection. Keep the first one.",
+    },
+    authorC,
+    200,
+  );
+  const remainingReviews = (await call(reviewsPath)).reviews;
+  assert.equal(
+    remainingReviews.find((item) => item.review_id === secondReview.review_id)?.withdrawn,
+    true,
+  );
+  assert.equal(
+    remainingReviews.find((item) => item.review_id === review.review_id)?.withdrawn,
+    false,
+  );
+  const afterWithdrawal = await call(
+    `/v1/sessions/${triggerSessionId}/pack?profile=orient&max_tokens=8000`,
+    undefined,
+    triggerAuthor,
+  );
+  assert.ok(
+    afterWithdrawal.items.some(
+      (item) => item.id === `SYS-retry-dead-end-${reopenedRetry.dead_end_id}`,
+    ),
+    "Withdrawing a version-one review must preserve the verified version-two retry",
+  );
+  assert.ok(
+    !afterWithdrawal.items.some(
+      (item) => item.id === `SYS-retry-dead-end-${disputedRetry.dead_end_id}`,
+    ),
+    "A withdrawal must not revive the obsolete version-one recommendation",
+  );
   await call(
     reviewPath,
     { ...reviewBody, basis: "The old quadratic version still admits a counterexample." },
@@ -1070,6 +1220,17 @@ await runLocalWorkerJourney(async (context) => {
   );
   assert.equal((await triggerFor(alreadyDisputed.dead_end_id)).type, "evidence.created");
   settledRetryIds.push(alreadyDisputed.dead_end_id);
+  const disputedAgain = await call(
+    `/v1/sessions/${triggerSessionId}/pack?profile=orient&max_tokens=8000`,
+    undefined,
+    triggerAuthor,
+  );
+  assert.ok(
+    disputedAgain.items.some(
+      (item) => item.id === `SYS-retry-dead-end-${alreadyDisputed.dead_end_id}`,
+    ),
+    "New counterevidence must still fire and surface a retry after an old review withdrawal",
+  );
 
   // Both settlement outcomes are public events; only closed-by is a closure.
   for (const outcome of ["withdrawn", "closed-by"]) {
@@ -1162,6 +1323,7 @@ await runLocalWorkerJourney(async (context) => {
   // Publish a target outside the first fifty claims. The trigger must query its
   // exact timeline, independently of the bounded claim selection used by packs.
   let distantClaim;
+  let revisionTarget;
   for (let group = 0; group < 3; group++) {
     const longLedgerAuthor = await enroll(
       `retry-long-ledger-${group}`,
@@ -1197,6 +1359,13 @@ await runLocalWorkerJourney(async (context) => {
         longLedgerAuthor,
         201,
       );
+      if (!revisionTarget) {
+        revisionTarget = {
+          id: distantClaim.claim_id,
+          path: longLedgerPath,
+          author: longLedgerAuthor,
+        };
+      }
     }
   }
   const earlierClaims = await env.DB.prepare(
@@ -1328,6 +1497,114 @@ await runLocalWorkerJourney(async (context) => {
       201,
     );
   }
+
+  // An input withdrawal on the head makes its standing stale. A subsequent
+  // objection still belongs on the ledger, but must leave this one-shot retry
+  // available for a later verifiable transition.
+  const trialPath = `/v1/sessions/${sessionC.session_id}`;
+  const trialId = revisionTarget.id;
+  const trialRoute = await call(
+    `${trialPath}/dead-ends`,
+    {
+      approach: "Infer the stronger divisibility bound by cancelling adjacent factors.",
+      why_it_fails: "Cancellation loses the required multiplicity of the prime divisor.",
+      retry_predicate: "Revisit cancellation when the divisibility claim becomes disputed.",
+      retry_when: { kind: "claim-reaches", claim_id: trialId, reaches: "disputed" },
+    },
+    authorC,
+    201,
+  );
+  const trialEchoes = async () =>
+    (await call("/v1/inbox?limit=100", undefined, authorC)).items.filter(
+      (item) =>
+        item.impact_kind === "retry_trigger_fired" && item.target_id === trialRoute.dead_end_id,
+    );
+  const initial = await call(
+    `${trialPath}/review`,
+    {
+      target_claim_id: trialId,
+      target_version: 1,
+      verdict: "inform",
+      basis: "The product contains an even factor when the first integer is odd.",
+      body_md: "The parity split remains to be checked for even starting integers.",
+    },
+    authorC,
+    201,
+  );
+  const original = (await call(`/p/${problemId}/reviews.json?target=${trialId}@1`)).reviews.find(
+    (item) => item.review_id === initial.review_id,
+  );
+  await call(
+    `${trialPath}/reviews/${initial.review_id}/retract`,
+    {
+      source_event_id: original.publication.event_id,
+      source_digest: `sha256:${original.publication.payload_sha256}`,
+      reason: "This partial reading omitted the even case and should be withdrawn.",
+    },
+    authorC,
+    200,
+  );
+  const challenge = (version) =>
+    call(
+      `${trialPath}/review`,
+      {
+        ...reviewBody,
+        target_claim_id: trialId,
+        target_version: version,
+        basis: `Check version ${version} against small consecutive products and their remainders.`,
+        body_md: "The example at n=1 challenges the proposed divisor of the product.",
+        capable_of_failure: "The example might divide evenly after multiplying both factors.",
+      },
+      authorC,
+      201,
+    );
+  await challenge(1);
+  assert.equal(await triggerFor(trialRoute.dead_end_id), null, "A stale standing cannot fire");
+  assert.equal((await trialEchoes()).length, 0);
+  const reviseDivisor = (baseVersion, divisor) =>
+    call(
+      `${revisionTarget.path}/revise`,
+      {
+        claim_id: trialId,
+        base_version: baseVersion,
+        kind: "conjecture",
+        statement: `For every positive integer n, the product n(n+1) is divisible by ${divisor}.`,
+        falsifier: `A product of adjacent integers with nonzero remainder modulo ${divisor}.`,
+        depends_on: [],
+      },
+      revisionTarget.author,
+      201,
+    );
+  await reviseDivisor(1, 4);
+  const sourceRef = `${trialRoute.dead_end_id}@1`;
+  await controlSource(problemId, sourceRef, "hidden", 1);
+  await challenge(2);
+  assert.equal(await triggerFor(trialRoute.dead_end_id), null, "A hidden route cannot fire");
+  await controlSource(problemId, sourceRef, "visible", 2);
+  assert.equal((await trialEchoes()).length, 0, "Restoring a route cannot invent a prior notice");
+  await reviseDivisor(2, 8);
+  const validChallenge = await challenge(3);
+  assert.equal((await triggerFor(trialRoute.dead_end_id)).object_id, validChallenge.review_id);
+  assert.equal((await trialEchoes()).length, 1);
+  const trialPack = await call(
+    `${trialPath}/pack?profile=orient&max_tokens=8000`,
+    undefined,
+    authorC,
+  );
+  assert.ok(
+    trialPack.items.some((item) => item.id === `SYS-retry-dead-end-${trialRoute.dead_end_id}`),
+  );
+  await call(
+    `${trialPath}/dead-ends`,
+    {
+      approach: "Examine adjacent pairs separately by their residue modulo four.",
+      why_it_fails: "Some adjacent pairs supply just one factor of two.",
+      retry_predicate: "Retry when the proposed domain excludes these residue classes.",
+      supersedes_dead_end_id: trialRoute.dead_end_id,
+    },
+    authorC,
+    201,
+  );
 
   // Record dead end with statement-revised trigger
   const stmtRevDeadEnd = await call(
@@ -1720,23 +1997,8 @@ await runLocalWorkerJourney(async (context) => {
     assert.equal(page.page_end.through, pin.seq);
     assert.equal(page.page_end.has_more, false);
   }
-  const controlChoiceSource = async (target, visibility, version) => {
-    await env.DB.prepare(
-      `INSERT INTO content_controls(control_id,problem_id,target_kind,target_ref,visibility,source,
-         reason_category,actor,reason,version,created_at)
-       VALUES(?,?,'ledger-object',?,?,'operator','privacy','native-negative-test',
-         'Local current-visibility proof.',?,?)`,
-    )
-      .bind(
-        `CC-NEGATIVE-${target}-${version}`,
-        choiceProblemId,
-        target,
-        visibility,
-        version,
-        new Date().toISOString(),
-      )
-      .run();
-  };
+  const controlChoiceSource = (target, visibility, version) =>
+    controlSource(choiceProblemId, target, visibility, version);
   await controlChoiceSource(`${choiceDeadEnd.dead_end_id}@1`, "hidden", 1);
   await readChoiceSource(404);
   const hiddenChoice = await call(`/v1/p/${choiceProblemId}/next`, undefined, triggerAuthor);

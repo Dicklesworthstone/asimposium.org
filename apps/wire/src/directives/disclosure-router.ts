@@ -9,6 +9,7 @@ import { Hono } from "hono";
 import { parseExactJsonBytes } from "../auth/http.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 import { sha256Hex } from "../krater/krater.ts";
 import {
   scanFieldsForCredentials,
@@ -228,10 +229,7 @@ export function createPublicDirectiveDisclosureRouter(): Hono<{ Bindings: Env }>
         "x-content-type-options": "nosniff",
         ...(read.unlisted ? { "x-robots-tag": "noindex, nofollow" } : {}),
       };
-      const matched = (c.req.header("if-none-match") ?? "").split(",").some((tag) => {
-        const validator = tag.trim().replace(/^W\//, "");
-        return validator === etag || validator === "*";
-      });
+      const matched = ifNoneMatchMatches(c.req.header("if-none-match"), etag);
       return new Response(matched || c.req.method === "HEAD" ? null : body, {
         status: matched ? 304 : 200,
         headers,

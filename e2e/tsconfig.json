@@ -9,6 +9,9 @@
     "playwright/**/*.ts",
     "tests/**/*.ts",
     "screening/**/*.ts",
+    "load-degradation/**/*.ts",
+    "epistemic-corpus/**/*.ts",
+    "protocol-table/**/*.ts",
     "gauntlet/**/*.ts"
   ]
 }

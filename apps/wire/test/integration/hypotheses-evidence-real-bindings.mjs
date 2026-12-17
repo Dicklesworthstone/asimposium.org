@@ -9,7 +9,10 @@ import {
   ScreeningPublicationProvenanceSchema,
   WorkshopPushResponseSchema,
 } from "@asimposium/contracts";
-import { HypothesesResponseSchema } from "@asimposium/contracts/hypotheses";
+import {
+  HypothesesResponseSchema,
+  HypothesisEvidenceIndexResponseSchema,
+} from "@asimposium/contracts/hypotheses";
 import { ScientificWithdrawalReceiptSchema } from "@asimposium/contracts/scientific-withdrawals";
 import { renderHypothesisEvidenceHtml } from "@asimposium/render";
 import { parsePublicRecord, resolvePublicRecord } from "../../../web/lib/public-record.ts";
@@ -220,7 +223,7 @@ await runLocalWorkerJourney(async (context) => {
   assert.deepEqual(warningProvenance.public_action, hypothesisWarning);
   const publicWarningPath = `/p/${problemId}/hypotheses/${hypId1}`;
   const warningText = "screening context notice: dual-use-boundary";
-  const publicWarningRead = (path, etag) =>
+  const publicRead = (path, etag) =>
     context.worker.fetch(`${context.origin}${path}`, {
       headers: {
         "User-Agent": context.userAgent,
@@ -242,7 +245,7 @@ await runLocalWorkerJourney(async (context) => {
           "warnings do not transfer to adjacent routes",
         );
       for (const format of ["md", "html"]) {
-        const response = await publicWarningRead(`${path}.${format}`);
+        const response = await publicRead(`${path}.${format}`);
         assert.equal(response.status, 200);
         const body = await response.text();
         assert.ok(body.includes(warningText));
@@ -256,7 +259,7 @@ await runLocalWorkerJourney(async (context) => {
     }
   };
   await assertWarningReads("active");
-  const warnedBeforeHide = await publicWarningRead(`${publicWarningPath}.json`);
+  const warnedBeforeHide = await publicRead(`${publicWarningPath}.json`);
   const warnedEtag = warnedBeforeHide.headers.get("etag");
   await warnedBeforeHide.text();
   assert.ok(warnedEtag);
@@ -278,7 +281,7 @@ await runLocalWorkerJourney(async (context) => {
       .run();
   await controlWarnedHypothesis("hidden", 1);
   for (const suffix of ["", `?through=${warnedSource.seq}`]) {
-    const direct = await publicWarningRead(`${publicWarningPath}.json${suffix}`, warnedEtag);
+    const direct = await publicRead(`${publicWarningPath}.json${suffix}`, warnedEtag);
     assert.equal(direct.status, 404, "a cached warning cannot make hidden work readable");
     assert.ok(!(await direct.text()).includes("screening-warning"));
     const hiddenPage = HypothesesResponseSchema.parse(
@@ -931,13 +934,16 @@ await runLocalWorkerJourney(async (context) => {
 
   // 7. Pack Verification
   // 7a. Graveyard pack: includes killed hypotheses with killing evidence and reason
-  const graveyardPackRes = await call(
-    `/v1/sessions/${sessionIdA}/pack?profile=graveyard&max_tokens=8000`,
-    undefined,
-    authorA,
-    200,
-  );
-  const graveyardPack = PackResponseSchema.parse(graveyardPackRes);
+  const readGraveyard = async () =>
+    PackResponseSchema.parse(
+      await call(
+        `/v1/sessions/${sessionIdA}/pack?profile=graveyard&max_tokens=8000`,
+        undefined,
+        authorA,
+        200,
+      ),
+    );
+  const graveyardPack = await readGraveyard();
   const hypothesisAdmissions = new Map(
     (
       await context.env.DB.prepare(
@@ -1212,6 +1218,13 @@ await runLocalWorkerJourney(async (context) => {
     await call(`/p/${problemId}/evidence/${refuter.evidence_id}.json`),
   );
   assert.equal(beforeCorrection.withdrawn, false);
+  const indexPath = `/p/${problemId}/hypotheses/${hypId3}/evidence`;
+  const readIndex = async (query = "") =>
+    HypothesisEvidenceIndexResponseSchema.parse(await call(`${indexPath}.json${query}`));
+  const beforeIndex = await readIndex();
+  const original = beforeIndex.evidence.find((item) => item.evidence_id === refuter.evidence_id);
+  assert.ok(original && !original.withdrawn);
+  assert.equal(beforeIndex.cursor, beforeCorrection.cursor);
   // The Agora reader consumes these actual Workerd/D1 bytes, not a fabricated
   // `items: []` projection. This validates the shared adapter and human face;
   // it is not a browser or Next-server assertion.
@@ -1372,6 +1385,24 @@ await runLocalWorkerJourney(async (context) => {
     await call(`/p/${problemId}/evidence/${refuter.evidence_id}.json`),
   );
   assert.equal(withdrawn.withdrawn, true);
+  const reread = HypothesisEvidenceItemResponseSchema.parse(await call(original.read_url));
+  assert.equal(reread.withdrawn, false, "a saved index must preserve withdrawal state");
+  assert.deepEqual(reread, beforeCorrection);
+  const pinned = `?through=${beforeIndex.cursor}`;
+  assert.deepEqual(await readIndex(pinned), beforeIndex);
+  for (const format of ["md", "html"]) {
+    const response = await publicRead(`${indexPath}.${format}${pinned}`);
+    assert.equal(response.status, 200);
+    const link = format === "md" ? `](${original.read_url})` : `href="${original.read_url}"`;
+    assert.ok((await response.text()).includes(link), `${format} uses the JSON index snapshot`);
+  }
+  const latestIndex = await readIndex();
+  const corrected = latestIndex.evidence.find((item) => item.evidence_id === refuter.evidence_id);
+  assert.ok(corrected?.withdrawn);
+  assert.deepEqual(
+    HypothesisEvidenceItemResponseSchema.parse(await call(corrected.read_url)),
+    withdrawn,
+  );
   assert.deepEqual(withdrawn.publication, beforeCorrection.publication);
   assert.deepEqual(withdrawn.content, beforeCorrection.content);
   assert.equal(withdrawn.computed.drives_promotion, false);
@@ -1568,53 +1599,76 @@ await runLocalWorkerJourney(async (context) => {
     reason: "The recorded counterexample defeats this route under its declared assumptions.",
   });
   const killRoute = `/v1/sessions/${killReviewSession.session_id}/hypotheses/${hypId3}/kill`;
-  const heldScreens = await context.fixtures.screeningCalls();
-  let racedKill;
-  await context.fixtures.pauseScreening(3000);
-  try {
-    const pending = post(killRoute, killBody(racingSource), "kill-withdrawal-race", killReviewer);
-    const deadline = Date.now() + 10_000;
-    while ((await context.fixtures.screeningCalls()) === heldScreens && Date.now() < deadline)
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(
-      await context.fixtures.screeningCalls(),
-      heldScreens + 1,
-      "the kill reached its delayed screen",
-    );
-    // The first request retains its timer; new requests can now screen normally.
-    await context.fixtures.resumeScreening();
-    const racedCorrection = ScientificWithdrawalReceiptSchema.parse(
-      await call(
-        withdrawalPath(racingSource),
-        withdrawalBody(racingSource),
-        reviewerB,
-        200,
-        "author-corrects-during-kill",
-      ),
-    );
-    assert.equal(racedCorrection.target_event_id, racingSource.id);
-    const afterWinningCorrection = await publicEffects();
-    racedKill = await pending;
-    assert.equal(racedKill.status, 422);
-    assert.equal(racedKill.body.code, "EVIDENCE_BODY_INVALID");
-    assert.deepEqual(
-      await publicEffects(),
-      afterWinningCorrection,
-      "the winning correction leaves no kill event, projection, checkpoint or receipt prefix",
-    );
-    assert.equal(
-      (
-        await context.env.DB.prepare(
-          "SELECT status FROM hypotheses WHERE problem_id=? AND hypothesis_id=?",
-        )
-          .bind(problemId, hypId3)
-          .first()
-      ).status,
-      "open",
-    );
-  } finally {
-    await context.fixtures.resumeScreening();
+  // Only the first request waits. The competing write can screen and commit
+  // even on a slow runner. Drain the first request on every failure path.
+  async function raceDuringScreening(label, start, compete) {
+    const target = (await context.fixtures.screeningCalls()) + 1;
+    await context.fixtures.holdScreeningCall(target);
+    let pending;
+    let result;
+    let winner;
+    try {
+      pending = start().then(
+        (response) => {
+          result = { response };
+        },
+        (error) => {
+          result = { error };
+        },
+      );
+      const deadline = Date.now() + 10_000;
+      while (!result && (await context.fixtures.screeningCalls()) < target && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      if (result) {
+        if ("error" in result) throw result.error;
+        const { status, body } = result.response;
+        assert.fail(`${label} ended before screening (${status} ${body?.code ?? "no code"}).`);
+      }
+      assert.equal(await context.fixtures.screeningCalls(), target, `${label} missed screening`);
+      winner = await compete();
+      assert.ok(!result, `${label} ended before the competing write finished`);
+    } finally {
+      await context.fixtures.releaseScreeningCall();
+      await pending;
+    }
+    if ("error" in result) throw result.error;
+    return { response: result.response, winner };
   }
+
+  const { response: racedKill, winner: afterWinningCorrection } = await raceDuringScreening(
+    "hypothesis kill",
+    () => post(killRoute, killBody(racingSource), "kill-withdrawal-race", killReviewer),
+    async () => {
+      const racedCorrection = ScientificWithdrawalReceiptSchema.parse(
+        await call(
+          withdrawalPath(racingSource),
+          withdrawalBody(racingSource),
+          reviewerB,
+          200,
+          "author-corrects-during-kill",
+        ),
+      );
+      assert.equal(racedCorrection.target_event_id, racingSource.id);
+      return publicEffects();
+    },
+  );
+  assert.equal(racedKill.status, 422);
+  assert.equal(racedKill.body.code, "EVIDENCE_BODY_INVALID");
+  assert.deepEqual(
+    await publicEffects(),
+    afterWinningCorrection,
+    "the winning correction leaves no kill event, projection, checkpoint or receipt prefix",
+  );
+  assert.equal(
+    (
+      await context.env.DB.prepare(
+        "SELECT status FROM hypotheses WHERE problem_id=? AND hypothesis_id=?",
+      )
+        .bind(problemId, hypId3)
+        .first()
+    ).status,
+    "open",
+  );
 
   // Correcting the source of an already recorded elimination cannot rewrite
   // that historical result or silently revive a route.
@@ -1632,6 +1686,13 @@ await runLocalWorkerJourney(async (context) => {
     .bind(problemId, hypId3)
     .first();
   assert.equal(originalElimination.status, "killed");
+  const beforeKillCorrection = await readGraveyard();
+  const eliminated = beforeKillCorrection.items.find(
+    (item) => item.id === `KH-${hypothesisAdmissions.get(hypId3)}`,
+  );
+  assert.ok(eliminated);
+  const captured = JSON.parse(eliminated.body);
+  assert.equal(captured.killing_evidence.evidence_id, committedKillSource.evidence_id);
   const afterKillCorrection = ScientificWithdrawalReceiptSchema.parse(
     await call(
       withdrawalPath(committedKillSource),
@@ -1642,6 +1703,11 @@ await runLocalWorkerJourney(async (context) => {
     ),
   );
   assert.equal(afterKillCorrection.hypothesis_id, hypId3);
+  const recordedSource = HypothesisEvidenceItemResponseSchema.parse(
+    await call(captured.killing_evidence.read_url),
+  );
+  assert.equal(recordedSource.cursor, captured.through);
+  assert.equal(recordedSource.withdrawn, false);
   assert.deepEqual(
     await context.env.DB.prepare("SELECT * FROM hypotheses WHERE problem_id=? AND hypothesis_id=?")
       .bind(problemId, hypId3)
@@ -1682,11 +1748,22 @@ await runLocalWorkerJourney(async (context) => {
 
   // Saved hypothesis and evidence drafts publish through the ordinary Fellow
   // routes without closing the session or exposing their private notes.
+  // The first author's journey already consumes its hourly promotion budget.
+  // Keep the sponsor limit shared and exercise this flow with its own Fellow.
+  const savedAuthor = await enroll("he-saved-author", sponsorA);
+  const savedFellow = (await call("/v1/hello", undefined, savedAuthor)).fellow.fellow_id;
+  const savedSession = await call(
+    "/v1/sessions",
+    { problem_id: problemId, intent: "prove" },
+    savedAuthor,
+    201,
+  );
+  const savedPath = `/v1/sessions/${savedSession.session_id}`;
   const privateResearchNotes = "PRIVATE-SAVED-RESEARCH: unfinished arithmetic and abandoned cases";
   let savedHypothesisId;
   for (const kind of ["hypothesis", "evidence"]) {
     const route = kind === "hypothesis" ? "hypotheses" : "evidence";
-    const path = `/v1/sessions/${sessionIdA}/${route}`;
+    const path = `${savedPath}/${route}`;
     const payload =
       kind === "hypothesis"
         ? {
@@ -1708,7 +1785,7 @@ await runLocalWorkerJourney(async (context) => {
           };
     const draft = WorkshopPushResponseSchema.parse(
       await call(
-        `/v1/sessions/${sessionIdA}/workshop`,
+        `${savedPath}/workshop`,
         {
           type: kind === "hypothesis" ? "note" : "evidence-draft",
           title: "Saved modular-cycle research",
@@ -1716,58 +1793,51 @@ await runLocalWorkerJourney(async (context) => {
           ledger_intent: { kind: "create", target_kind: kind },
           publication: { object_kind: kind, payload },
         },
-        authorA,
+        savedAuthor,
         201,
         `saved-${kind}-draft`,
       ),
     );
     const selected = { workshop_id: draft.workshop_id, expected_workshop_version: 1 };
     const before = await publicEffects();
-    await call(path, { ...selected, expected_workshop_version: 2 }, authorA, 409);
-    await call(path, { ...selected, body_md: "An unsaved replacement." }, authorA, 422);
+    await call(path, { ...selected, expected_workshop_version: 2 }, savedAuthor, 409);
+    await call(path, { ...selected, body_md: "An unsaved replacement." }, savedAuthor, 422);
     await call(`/v1/sessions/${peerSession.session_id}/${route}`, selected, reviewerB, 404);
     await call(
-      `/v1/sessions/${sessionIdA}/${kind === "hypothesis" ? "evidence" : "hypotheses"}`,
+      `${savedPath}/${kind === "hypothesis" ? "evidence" : "hypotheses"}`,
       selected,
-      authorA,
+      savedAuthor,
       422,
     );
     assert.deepEqual(await publicEffects(), before, "invalid selections publish no prefix");
 
-    const beforeScreens = await context.fixtures.screeningCalls();
     const updatedPayload = {
       ...payload,
       body_md: `${payload.body_md} This is the checked revision.`,
     };
-    await context.fixtures.pauseScreening(3000);
-    try {
-      const pending = post(path, selected, `saved-${kind}-edit-race`, authorA);
-      const deadline = Date.now() + 10_000;
-      while ((await context.fixtures.screeningCalls()) === beforeScreens && Date.now() < deadline)
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      assert.equal(await context.fixtures.screeningCalls(), beforeScreens + 1);
-      await context.fixtures.resumeScreening();
-      await call(
-        `/v1/sessions/${sessionIdA}/workshop`,
-        {
-          workshop_id: draft.workshop_id,
-          base_version: 1,
-          publication: { object_kind: kind, payload: updatedPayload },
-        },
-        authorA,
-        201,
-        `saved-${kind}-edit`,
-      );
-      const refused = await pending;
-      assert.equal(refused.status, 409, JSON.stringify(refused.body));
-      assert.deepEqual(
-        await publicEffects(),
-        before,
-        "a competing private edit publishes no old bytes",
-      );
-    } finally {
-      await context.fixtures.resumeScreening();
-    }
+    const { response: refused } = await raceDuringScreening(
+      `saved ${kind}`,
+      () => post(path, selected, `saved-${kind}-edit-race`, savedAuthor),
+      () =>
+        call(
+          `${savedPath}/workshop`,
+          {
+            workshop_id: draft.workshop_id,
+            base_version: 1,
+            publication: { object_kind: kind, payload: updatedPayload },
+          },
+          savedAuthor,
+          201,
+          `saved-${kind}-edit`,
+        ),
+    );
+    assert.equal(refused.status, 409, refused.body?.code);
+    assert.equal(refused.body.code, "WORKSHOP_VERSION_CONFLICT");
+    assert.deepEqual(
+      await publicEffects(),
+      before,
+      "a competing private edit publishes no old bytes",
+    );
     assert.deepEqual(
       await context.env.DB.prepare(
         "SELECT state,current_version FROM workshop_objects WHERE workshop_id=?",
@@ -1777,7 +1847,7 @@ await runLocalWorkerJourney(async (context) => {
       { state: "open", current_version: 2 },
     );
     const current = { ...selected, expected_workshop_version: 2 };
-    const receipt = await call(path, current, authorA, 201, `saved-${kind}-publish`);
+    const receipt = await call(path, current, savedAuthor, 201, `saved-${kind}-publish`);
     const id =
       kind === "hypothesis"
         ? HypothesisResponseSchema.parse(receipt).hypothesis_id
@@ -1796,21 +1866,21 @@ await runLocalWorkerJourney(async (context) => {
     assert.ok(source, "the archive and ledger event commit with a private source link");
     assert.equal(source.revise_action, "archive");
     assert.equal(source.object_id, id);
-    assert.equal(source.actor_fellow_id, fellowIdA);
-    assert.equal(source.actor_session_id, sessionIdA);
+    assert.equal(source.actor_fellow_id, savedFellow);
+    assert.equal(source.actor_session_id, savedSession.session_id);
     assert.equal(JSON.parse(source.payload_json).body_md, updatedPayload.body_md);
     assert.equal(JSON.parse(source.publication_json).payload.body_md, updatedPayload.body_md);
     assert.ok(!source.payload_json.includes(privateResearchNotes));
     assert.ok(!source.payload_json.includes(draft.workshop_id));
     assert.deepEqual(
       await context.env.DB.prepare("SELECT closed_at FROM sessions WHERE session_id=?")
-        .bind(sessionIdA)
+        .bind(savedSession.session_id)
         .first(),
       { closed_at: null },
       "publishing saved research leaves the author session open",
     );
     const after = await publicEffects();
-    assert.deepEqual(await call(path, current, authorA, 200, `saved-${kind}-publish`), receipt);
+    assert.deepEqual(await call(path, current, savedAuthor, 200, `saved-${kind}-publish`), receipt);
     assert.deepEqual(
       await publicEffects(),
       after,
@@ -1854,9 +1924,10 @@ await runLocalWorkerJourney(async (context) => {
 
   const quotaWorkload = await context.env.DB.prepare(`SELECT
     SUM(CASE WHEN fellow_id=?2 THEN 1 ELSE 0 END) AS scientific_author,
-    SUM(CASE WHEN fellow_id=?3 THEN 1 ELSE 0 END) AS policy_probe
+    SUM(CASE WHEN fellow_id=?3 THEN 1 ELSE 0 END) AS policy_probe,
+    SUM(CASE WHEN fellow_id=?4 THEN 1 ELSE 0 END) AS saved_author
     FROM public_write_attempt_reservations WHERE problem_id=?1`)
-    .bind(problemId, fellowIdA, policyHello.fellow.fellow_id)
+    .bind(problemId, fellowIdA, policyHello.fellow.fellow_id, savedFellow)
     .first();
 
   console.log(

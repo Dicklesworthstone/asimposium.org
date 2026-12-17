@@ -13,6 +13,7 @@ import {
 } from "@asimposium/contracts";
 import { type Context, Hono } from "hono";
 import type { Env } from "../env";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 import { checkpointVerifyKeys } from "./checkpoint-signing.ts";
 import { checkedD1Rows } from "./public-content.ts";
 
@@ -25,15 +26,6 @@ async function strongEtag(face: string, body: string): Promise<string> {
     new TextEncoder().encode(`${face}\n${body}`),
   );
   return `"${[...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("")}"`;
-}
-
-function matches(header: string | null, etag: string): boolean {
-  return (
-    header?.split(",").some((candidate) => {
-      const value = candidate.trim();
-      return value === "*" || value === etag || value === `W/${etag}`;
-    }) ?? false
-  );
 }
 
 function readFace(
@@ -210,7 +202,7 @@ export function createCheckpointFaceRoutes(): Hono<{ Bindings: Env }> {
       "content-type":
         format === "json" ? "application/json; charset=utf-8" : "text/markdown; charset=utf-8",
     };
-    if (matches(c.req.header("if-none-match") ?? null, etag)) {
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), etag)) {
       return new Response(null, {
         status: 304,
         headers: { etag, "cache-control": headers["cache-control"] },

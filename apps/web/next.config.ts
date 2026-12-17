@@ -16,7 +16,11 @@ export function inlineScriptHashes(path: string): string[] {
         .digest("base64")}'`,
   );
 }
+// The root scripts import this module too. Importing NextConfig here would
+// apply Next's global ProcessEnv requirements to the entire toolchain.
 export interface AgoraNextConfig {
+  webpack?: <T extends { module: { rules: unknown[] } }>(config: T) => T;
+  turbopack?: { rules: Record<string, { type: "text" }> };
   reactStrictMode?: boolean;
   poweredByHeader?: boolean;
   headers?: () => Promise<
@@ -51,6 +55,22 @@ export function configuredRedirectStoaOrigin(
  */
 const nextConfig: AgoraNextConfig = {
   reactStrictMode: true,
+  // The registry hashes the original text. Keep the Webpack browser lane and
+  // the default Turbopack build on the same bytes as the Worker.
+  webpack(config) {
+    config.module.rules.push({
+      include: join(import.meta.dirname, "../../packages/protocol/assets"),
+      test: /\.(?:md|txt)$/,
+      type: "asset/source",
+    });
+    return config;
+  },
+  turbopack: {
+    rules: {
+      "packages/protocol/assets/*.md": { type: "text" },
+      "packages/protocol/assets/*.txt": { type: "text" },
+    },
+  },
   // §14.3: do not advertise the framework.
   poweredByHeader: false,
   async headers() {
@@ -80,11 +100,18 @@ const nextConfig: AgoraNextConfig = {
         ],
       },
       {
-        // Placed AFTER /(.*) so the specific route overrides Referrer-Policy:
-        // signed digest unsubscribe links carry an HMAC token in query params.
         source: "/console/email-preferences/unsubscribe",
         headers: [
           { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "private, no-store" },
+        ],
+      },
+      {
+        source: "/console/appeals",
+        // Omit the case and signed query even for same-site requests. Native
+        // form POSTs still need their Origin for Next's Server Action check.
+        headers: [
+          { key: "Referrer-Policy", value: "strict-origin" },
           { key: "Cache-Control", value: "private, no-store" },
         ],
       },

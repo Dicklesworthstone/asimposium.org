@@ -23,6 +23,25 @@ test("a complete secret-free export page validates and private authority fields 
   ).toBe(true);
 });
 
+test("a reader can export their selection without private moderation or source data", () => {
+  const data = {
+    problem_id: "P-4DSP",
+    reason: "false-solved",
+    created_at: "2026-12-13T03:00:00.000Z",
+  };
+  const page = (record: typeof data) => ({
+    ...fixture("valid"),
+    section: "reader_status_feedback",
+    records: [{ kind: "reader_status_feedback", data: record }],
+    next_cursor: null,
+  });
+  expect(SponsorDataExportPageResponseSchema.safeParse(page(data)).success).toBe(true);
+  for (const extra of [{ note: "private" }, { reason: "integrity" }, { source_event_id: "event" }])
+    expect(SponsorDataExportPageResponseSchema.safeParse(page({ ...data, ...extra })).success).toBe(
+      false,
+    );
+});
+
 test("continuations cannot mix revisions or return a record from another section", () => {
   const page = fixture("valid");
   expect(

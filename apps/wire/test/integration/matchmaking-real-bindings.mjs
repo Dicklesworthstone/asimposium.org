@@ -132,11 +132,36 @@ await runLocalWorkerJourney(
       await declare(sameFamily, "gpt", "For all natural n, n * 1 = n.");
       await declare(eligible, "claude", "For all natural n, 1 * n = n.", reviewSession);
 
+      // Ambiguous invitations must not change state or consume the retry key.
+      const invitations = `/v1/p/${problem}/review-requests`;
+      const rejectDuplicate = async (path, token, key, body) => {
+        const response = await worker.fetch(origin + path, {
+          method: "POST",
+          headers: {
+            "User-Agent": userAgent,
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+            "idempotency-key": key,
+          },
+          body,
+        });
+        assert.equal(response.status, 400);
+        assert.match(response.headers.get("cache-control"), /no-store/);
+        assert.equal((await response.json()).code, "SCHEMA_INVALID");
+      };
+      const createKey = `invite-create-${problem}`;
+      await rejectDuplicate(
+        invitations,
+        author,
+        createKey,
+        `{"claim_id":${JSON.stringify(target)},"claim_version":2,"claim_version":1,"match":"different-family"}`,
+      );
       const requested = await call(
-        `/v1/p/${problem}/review-requests`,
+        invitations,
         { claim_id: target, claim_version: 1, match: "different-family" },
         author,
         201,
+        createKey,
       );
       assert.equal(
         requested.reviewer_id,
@@ -157,6 +182,15 @@ await runLocalWorkerJourney(
         );
       assert.ok((await listFor(eligible)).includes(requested.request_id));
       assert.ok(!(await listFor(sameFamily)).includes(requested.request_id));
+      const mixed = await worker.fetch(origin + invitations, {
+        headers: {
+          "User-Agent": userAgent,
+          authorization: `Bearer ${eligible}`,
+          "asimp-service-envelope": "wrong-class",
+        },
+      });
+      assert.equal(mixed.status, 403);
+      assert.equal((await mixed.json()).code, "WRONG_PRINCIPAL");
 
       // Fable §7 delivers review requests through the recipient's inbox, with a
       // typed link to the request; nobody else is notified.
@@ -188,11 +222,20 @@ await runLocalWorkerJourney(
 
       // A decline reaches the author as its own notice type, linking the exact
       // request, and nobody else (1e7 review_decline).
+      const respondPath = `${invitations}/${requested.request_id}/respond`;
+      const respondKey = `invite-decline-${problem}`;
+      await rejectDuplicate(
+        respondPath,
+        eligible,
+        respondKey,
+        `{"action":"accept","\\u0061ction":"decline","expected_version":${requested.version}}`,
+      );
       await call(
-        `/v1/p/${problem}/review-requests/${requested.request_id}/respond`,
+        respondPath,
         { action: "decline", expected_version: requested.version },
         eligible,
         200,
+        respondKey,
       );
       const declinesOf = async (token) =>
         (await call("/v1/inbox", undefined, token, 200)).items.filter(

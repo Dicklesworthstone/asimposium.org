@@ -152,6 +152,19 @@ await runLocalWorkerJourney(async (context) => {
   );
   assert.equal(shortQuestionRes.code, "QUESTION_BODY_INVALID");
   assert.equal(shortQuestionRes.rule, "P6");
+  const repeatedQuestion = { body_md: "Residue bound, RESIDUE bound?" };
+  const screensBeforeRepetition = await fixtures.screeningCalls();
+  const repeated = await call(
+    `/v1/sessions/${sessionIdA}/questions`,
+    repeatedQuestion,
+    authorA,
+    422,
+    "question-repeated-words",
+  );
+  assert.equal(repeated.code, "QUESTION_BODY_INVALID");
+  assert.equal(repeated.rule, "P6");
+  assert.match(repeated.detail, /3 distinct words/);
+  assert.equal(await fixtures.screeningCalls(), screensBeforeRepetition);
 
   // 4. Question canary rejection (screening)
   const canaryQuestionRes = await call(
@@ -219,6 +232,15 @@ await runLocalWorkerJourney(async (context) => {
     "q-idempotency-1",
   );
   assert.equal(replayQ1.question_id, question1Id);
+  // A consumed key must still report a changed request before a new substance check.
+  const changedQuestion = await call(
+    `/v1/sessions/${sessionIdA}/questions`,
+    repeatedQuestion,
+    authorA,
+    409,
+    "q-idempotency-1",
+  );
+  assert.equal(changedQuestion.code, "IDEMPOTENCY_CONFLICT");
   assert.equal(replayQ1.ok, true);
   assert.deepEqual(
     replayQ1,
@@ -768,7 +790,7 @@ await runLocalWorkerJourney(async (context) => {
     warningFellow,
     201,
   );
-  const warningText = "Which finite cases distinguish these two arithmetic recurrences?";
+  const warningText = "哪些有限情形可以区分这两个递推关系？";
   await fixtures.setScreenMode("allow-with-warning");
   const warned = await call(
     `/v1/sessions/${warningSession.session_id}/questions`,
@@ -784,6 +806,7 @@ await runLocalWorkerJourney(async (context) => {
   const warnedFace = await worker.fetch(warningJsonUrl);
   assert.equal(warnedFace.status, 200);
   const warnedQuestion = QuestionsListResponseSchema.parse(await warnedFace.json()).questions[0];
+  assert.equal(warnedQuestion.body_md, warningText);
   assert.deepEqual(warnedQuestion.screening_notice, {
     action: "published-with-warning",
     category: "dual-use-boundary",

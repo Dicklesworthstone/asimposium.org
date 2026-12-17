@@ -6,6 +6,7 @@ import {
   screeningNoticeText,
 } from "@asimposium/render";
 import { STRICT_HTML_CSP } from "../http/envelope.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 
 export type HypothesisFace = "json" | "md" | "html";
 export function hypothesisPath(
@@ -183,9 +184,7 @@ export async function hypothesisResponse(
       "link",
       `<${hypothesisPath(face.problem_id, format, face.cursor, face.next_after)}>; rel="next"`,
     );
-  const matches = (request.headers.get("if-none-match") ?? "")
-    .split(",")
-    .some((value) => [etag, `W/${etag}`, "*"].includes(value.trim()));
+  const matches = ifNoneMatchMatches(request.headers.get("if-none-match"), etag);
   return new Response(matches || request.method === "HEAD" ? null : body, {
     status: matches ? 304 : 200,
     headers,

@@ -1,4 +1,5 @@
 import {
+  parseUnambiguousJson,
   SPONSOR_FOLLOW_LIMIT,
   SPONSOR_FOLLOW_PAGE_SIZE,
   SPONSOR_FOLLOWS_SCHEMA_ID,
@@ -130,7 +131,10 @@ export function createSponsorFollowRouter(
       );
     let value: unknown;
     try {
-      value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(verified.rawBody));
+      // Duplicate keys would silently choose one decision and reserve its replay key.
+      value = parseUnambiguousJson(
+        new TextDecoder("utf-8", { fatal: true }).decode(verified.rawBody),
+      );
     } catch {
       value = undefined;
     }

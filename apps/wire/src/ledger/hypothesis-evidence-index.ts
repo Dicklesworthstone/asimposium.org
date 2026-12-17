@@ -1,8 +1,9 @@
-import type {
-  HypothesisEvidenceIndexResponse,
-  PublicHypothesis,
+import {
+  type HypothesisEvidenceIndexResponse,
+  hypothesisEvidenceItemPath,
+  type PublicHypothesis,
+  PublicHypothesisIdSchema,
 } from "@asimposium/contracts/hypotheses";
-import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
 import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
@@ -201,31 +202,32 @@ export async function readHypothesisEvidenceIndex(
     scannedThrough = row.seq;
     const decoded = decode.evidence(await source(row.payload_json, row.payload_sha256));
     const pin = decode.envelope(envelopeInput(row));
+    const evidenceId = typeof row.evidence_id === "string" ? row.evidence_id : "";
+    const readUrl = hypothesisEvidenceItemPath(problemId, evidenceId, head.cursor, "json");
     if (
       !pin ||
       !decoded ||
       decoded.bears_on_kind !== "hypothesis" ||
       decoded.bears_on_id !== hypothesisId ||
-      typeof row.evidence_id !== "string" ||
-      !/^E-[0-9A-HJKMNP-TV-Z]{1,78}(?![\s\S])/.test(row.evidence_id)
+      readUrl === null
     ) {
       omitted.add(row.over_budget === 1 ? "payload_budget" : "content_unavailable");
       continue;
     }
-    if (ids.has(row.evidence_id) || events.has(pin.event_id) || pin.seq !== row.seq) fail();
-    ids.add(row.evidence_id);
+    if (ids.has(evidenceId) || events.has(pin.event_id) || pin.seq !== row.seq) fail();
+    ids.add(evidenceId);
     events.add(pin.event_id);
     const screeningNotice = publicationScreeningNotice(
       row.screening_provenance_json as string | null | undefined,
     );
     evidence.push({
-      evidence_id: row.evidence_id,
+      evidence_id: evidenceId,
       publication: pin,
       direction: decoded.direction,
       kind: decoded.kind,
       mode: decoded.mode,
       withdrawn: row.withdrawn === 1,
-      read_url: `/p/${encodeURIComponent(problemId)}/evidence/${row.evidence_id}.json`,
+      read_url: readUrl,
       ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
     });
   }

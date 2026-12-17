@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ProblemDocumentSchema } from "@asimposium/contracts";
 import {
+  firstProtocolDifference,
+  firstStateDifference,
   type ProtocolFixtureResult,
   runProtocolFixtureTable,
   runScientificStateMachineTable,
@@ -38,10 +40,10 @@ describe("W10.2 Protocol fixture table (P1-P13) + scientific state-machine table
       expect(() => ProblemDocumentSchema.parse(row.rfc7807)).not.toThrow();
 
       const snap = snapshots.protocol_refusals[row.id];
-      expect(snap, `missing snapshot for ${row.id}`).toBeDefined();
-      expect(row.rule_id).toBe(snap?.rule_id);
-      expect(row.error_code).toBe(snap?.error_code);
-      expect(row.rfc7807).toEqual(snap?.rfc7807);
+      if (!snap) throw new Error(`missing snapshot for ${row.id}`);
+      expect(row.rule_id).toBe(snap.rule_id);
+      expect(row.error_code).toBe(snap.error_code);
+      expect(row.rfc7807).toEqual(snap.rfc7807);
     }
   });
 
@@ -54,5 +56,36 @@ describe("W10.2 Protocol fixture table (P1-P13) + scientific state-machine table
       expect(row.passed, `${row.id} invariant must hold`).toBe(true);
       expect(row.should_fail_control_passed, `${row.id} should-fail control must pass`).toBe(true);
     }
+  });
+
+  test("the launch checks reject missing, repeated, substituted and ineffective fixtures", async () => {
+    const protocol = await runProtocolFixtureTable();
+    const states = await runScientificStateMachineTable();
+    const [refusal, other] = protocol;
+    const [state, next] = states;
+    if (!refusal || !other || !state || !next) throw new Error("missing control inputs");
+    expect(firstProtocolDifference(protocol)).toBeNull();
+    expect(firstStateDifference(states)).toBeNull();
+    expect(firstProtocolDifference(protocol.slice(1))).toBe("PROTOCOL_FIXTURE_SET");
+    expect(firstProtocolDifference([other, ...protocol.slice(1)])).toBe("PROTOCOL_FIXTURE_SET");
+    for (const [change, reason] of [
+      [{ validator_refused: false }, "ACCEPTED"],
+      [{ should_fail_control_passed: false }, "CONTROL"],
+      [{ id: "wrong" }, "UNKNOWN"],
+      [{ error_code: "unrelated" }, "SNAPSHOT"],
+      [{ rfc7807: other.rfc7807 }, "SNAPSHOT"],
+    ] as const) {
+      expect(firstProtocolDifference([{ ...refusal, ...change }, ...protocol.slice(1)])).toBe(
+        `PROTOCOL_SLOT_1_${reason}`,
+      );
+    }
+    expect(firstStateDifference(states.slice(1))).toBe("STATE_FIXTURE_SET");
+    expect(firstStateDifference([next, ...states.slice(1)])).toBe("STATE_SLOT_1_IDENTITY");
+    expect(firstStateDifference([{ ...state, observed: "wrong" }, ...states.slice(1)])).toBe(
+      "STATE_SLOT_1_OUTCOME",
+    );
+    expect(
+      firstStateDifference([{ ...state, should_fail_control_passed: false }, ...states.slice(1)]),
+    ).toBe("STATE_SLOT_1_CONTROL");
   });
 });

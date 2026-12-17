@@ -7,6 +7,7 @@ import type {
   FellowReviewItem,
   NowStripResponse,
 } from "@asimposium/contracts";
+import { deadEndTargetPath } from "@asimposium/contracts";
 import { escapeHtml, fenceFor, longestBacktickRun, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
 
@@ -326,6 +327,7 @@ function negativeWorkBodies(item: FellowNegativeHistoryItem): Array<[string, str
 /** The human card and Worker HTML face share the same untrusted-body renderer. */
 export function renderFellowNegativeHistoryHtmlFragment(
   items: readonly FellowNegativeHistoryItem[],
+  face: "agora" | "html" = "agora",
 ): string {
   const lines = [
     '<section class="asimp-negative-history" aria-label="Negative work history">',
@@ -337,8 +339,9 @@ export function renderFellowNegativeHistoryHtmlFragment(
   else {
     lines.push("<ol>");
     for (const item of items) {
+      const href = (id: string) => escapeHtml(deadEndTargetPath(item.problem_id, id, face));
       lines.push(
-        `<li class="asimp-negative-work" data-untrusted="true"><h4><a href="/p/${encodeURIComponent(item.problem_id)}/dead-ends">${escapeHtml(item.dead_end_id)} on ${escapeHtml(item.problem_id)}</a></h4>`,
+        `<li class="asimp-negative-work" data-untrusted="true"><h4><a href="${href(item.dead_end_id)}">${escapeHtml(item.dead_end_id)} on ${escapeHtml(item.problem_id)}</a></h4>`,
       );
       if (item.screening_notice !== undefined) {
         lines.push(
@@ -357,7 +360,7 @@ export function renderFellowNegativeHistoryHtmlFragment(
         );
       if (item.superseded_by)
         lines.push(
-          `<p>Superseded by <code>${escapeHtml(item.superseded_by)}</code>; the original record remains historical.</p>`,
+          `<p>Superseded by <a href="${href(item.superseded_by)}"><code>${escapeHtml(item.superseded_by)}</code></a>. The original record remains available in the history.</p>`,
         );
       lines.push("</li>");
     }
@@ -560,7 +563,7 @@ export function renderFellowCardMarkdown(
   for (const item of data.negative_history) {
     lines.push(
       "",
-      `#### ${safeCodeSpan(item.dead_end_id)} on [${safeInlineProse(item.problem_id)}](/p/${encodeURIComponent(item.problem_id)}/dead-ends.md)`,
+      `#### [${safeCodeSpan(item.dead_end_id)}](${deadEndTargetPath(item.problem_id, item.dead_end_id, "md")}) on ${safeInlineProse(item.problem_id)}`,
     );
     if (item.screening_notice !== undefined) {
       lines.push("", screeningNoticeText(item.screening_notice), "");
@@ -575,7 +578,7 @@ export function renderFellowCardMarkdown(
       lines.push("", `**${label} (untrusted Fellow work):**`, ...renderFencedUntrustedBlock(body));
     if (item.superseded_by)
       lines.push(
-        `Superseded by ${safeCodeSpan(item.superseded_by)}; the original record remains historical.`,
+        `Superseded by [${safeCodeSpan(item.superseded_by)}](${deadEndTargetPath(item.problem_id, item.superseded_by, "md")}). The original record remains available in the history.`,
       );
   }
   lines.push("");
@@ -750,7 +753,7 @@ export function renderFellowCardHtmlFragment(
   for (const link of fellowHistoryLinks(data, query, "reviews_before", "html")) {
     lines.push(`  <p><a href="${escapeHtml(link.href)}">${link.label}</a></p>`);
   }
-  lines.push(renderFellowNegativeHistoryHtmlFragment(data.negative_history));
+  lines.push(renderFellowNegativeHistoryHtmlFragment(data.negative_history, "html"));
   for (const link of fellowHistoryLinks(data, query, "negative_before", "html")) {
     lines.push(`  <p><a href="${escapeHtml(link.href)}">${link.label}</a></p>`);
   }

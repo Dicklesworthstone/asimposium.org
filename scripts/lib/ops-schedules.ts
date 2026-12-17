@@ -12,17 +12,25 @@
  *  - OG invalidation & synthesis staleness are OUTBOX CONSUMERS, never polling crons.
  */
 
-import { createHash } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { ReadinessRevisionSchema, STAGING_STOA_ORIGIN } from "@asimposium/contracts";
+import { containsCredentialShape } from "@asimposium/contracts/diagnostic-safety";
 import {
   BACKUP_LEASE_MS,
   BACKUP_RUN_KEY,
   SCHEDULED_BACKUP_LIMITS,
+  verifyLedgerBackupReport,
 } from "../../apps/wire/src/krater/backup-scheduler.ts";
 import { DATABASE_BACKUP_LEASE_KEY } from "../../apps/wire/src/krater/database-backup.ts";
 import {
   KraterRestoreRefusedError,
   validateScratchTarget,
 } from "../../apps/wire/src/krater/restore.ts";
+import { readEvidenceFile } from "../build-readiness-receipt.ts";
+import { readCeremonyStream } from "../ceremony-trend-check.ts";
 import { containsNeverLogMaterial, redactOpsValue } from "./ops-audit.ts";
 
 export type OpsScheduleJobId =
@@ -210,7 +218,11 @@ export function matchesUtcCron(parsed: ParsedCronExpr, utcDate: Date): boolean {
  * skip, or double-fire scheduled jobs.
  */
 export function nextUtcOccurrenceMs(expr: string, afterMs: number): number {
-  if (!Number.isSafeInteger(afterMs) || afterMs < 0) {
+  if (
+    !Number.isSafeInteger(afterMs) ||
+    afterMs < 0 ||
+    !Number.isFinite(new Date(afterMs).getTime())
+  ) {
     throw new Error("OPS_SCHEDULE_CLOCK_INVALID");
   }
   const parsed = parseUtcCronExpression(expr);
@@ -266,6 +278,8 @@ export function detectMissedSlots(
     | "page-operator-rerun"
     | "none";
 } {
+  if (!Number.isSafeInteger(nowMs) || !Number.isFinite(new Date(nowMs).getTime()))
+    throw new Error("OPS_SCHEDULE_CLOCK_INVALID");
   if (nowMs < lastCompletedMs) {
     throw new Error("OPS_SCHEDULE_CLOCK_REGRESSED");
   }
@@ -309,7 +323,7 @@ export function computeRetryDelayMs(
   seedKey: string,
 ): number | null {
   const spec = OPS_SCHEDULE_SPECS[jobId];
-  if (attempt < 1 || attempt > spec.max_retries) return null;
+  if (!Number.isInteger(attempt) || attempt < 1 || attempt > spec.max_retries) return null;
   const rawDelay = Math.min(spec.max_retry_ms, spec.base_retry_ms * 2 ** (attempt - 1));
   const digest = createHash("sha256").update(`${jobId}:${attempt}:${seedKey}`).digest();
   const unit = (digest.readUInt32BE(0) / 0xffffffff) * 2 - 1; // [-1, 1]
@@ -432,6 +446,9 @@ export class ScheduleCoordinator {
       !current ||
       current.owner !== lease.owner ||
       current.fencing_token !== lease.fencing_token ||
+      current.slot_utc !== lease.slot_utc ||
+      !Number.isSafeInteger(nowMs) ||
+      nowMs < current.acquired_at_ms ||
       current.expires_at_ms <= nowMs
     ) {
       return { ok: false, code: "LOST_LEASE" };
@@ -464,7 +481,8 @@ export class ScheduleCoordinator {
     if (
       !current ||
       current.owner !== lease.owner ||
-      current.fencing_token !== lease.fencing_token
+      current.fencing_token !== lease.fencing_token ||
+      current.slot_utc !== lease.slot_utc
     ) {
       return false;
     }
@@ -577,4 +595,292 @@ export function validateOperatorRerun(input: {
     backup_segment_limits: SCHEDULED_BACKUP_LIMITS,
     audited_reason: String(redactOpsValue(trimmedReason)),
   };
+}
+
+const lanes = ["backup-scheduler", "export-restore", "full-database-backup"] as const;
+type Lane = (typeof lanes)[number];
+
+/** Require the process owner's exit AND the actual delegated assertions.
+ * Never echo child logs, SQL, private paths or error text. */
+export function localScheduleResult(lane: Lane, exit: number | null, stdout: string) {
+  if (exit !== 0) return false;
+  const rows = stdout.split("\n").flatMap((line) => {
+    try {
+      const row = JSON.parse(line);
+      return row && typeof row === "object" ? [row] : [];
+    } catch {
+      return [];
+    }
+  });
+  if (
+    rows.some((r) => r.status === "fail" || r.status === "blocked") ||
+    !rows.some((r) => r.stage === "d1-migrated") ||
+    !rows.some((r) => r.stage === "projection-parity" && r.mismatched?.length === 0)
+  )
+    return false;
+  if (lane === "backup-scheduler")
+    return rows.some(
+      (r) =>
+        r.kind === "backup-scheduler-real-bindings" &&
+        r.status === "pass" &&
+        r.conditional_lease === "real-R2" &&
+        r.selected_report_verified === true &&
+        r.interrupted_resume === true &&
+        r.signed_archive === true &&
+        r.failure_does_not_skip_other_scopes === true,
+    );
+  if (lane === "export-restore")
+    return rows.some(
+      (r) =>
+        r.kind === "export-restore-real-bindings" &&
+        r.status === "pass" &&
+        r.visibility_controls_recovered === true &&
+        r.events > 0,
+    );
+  return (
+    rows.some(
+      (r) =>
+        r.stage === "full-database-current-controls-passed" &&
+        r.status === "pass" &&
+        r.preflight_empty_refusals > 0,
+    ) &&
+    rows.some(
+      (r) => r.stage === "full-database-backup-passed" && r.status === "pass" && r.statements > 0,
+    ) &&
+    rows.some((r) => r.stage === "full-database-cas-recovery-passed" && r.objects > 0) &&
+    rows.some(
+      (r) =>
+        r.stage === "database-backup-wrong-destination" &&
+        r.refused === true &&
+        r.public_objects === 0,
+    )
+  );
+}
+
+/** Inspect native outputs. In particular, dry-run inventory and recovery
+ * summaries can expose a fault but cannot prove hosted job delivery. */
+export function inspectScheduleOutputs(
+  read: (name: string) => string | null,
+  revision: string,
+  now: number,
+) {
+  const checked: OpsScheduleJobId[] = [];
+  const missing: OpsScheduleJobId[] = [];
+  if (!Number.isSafeInteger(now) || !Number.isFinite(new Date(now).getTime()))
+    throw new Error("OPS_SCHEDULE_CLOCK_INVALID");
+  for (const spec of Object.values(OPS_SCHEDULE_SPECS)) {
+    const id = spec.id;
+    const text = read(`${id}.${id === "weekly-staging-gauntlet" ? "jsonl" : "json"}`);
+    if (text === null) {
+      missing.push(id);
+      continue;
+    }
+    let observed: string;
+    if (id === "weekly-staging-gauntlet") {
+      const outcome = readCeremonyStream(text);
+      if (
+        outcome.status !== "comparable" ||
+        !outcome.point ||
+        outcome.point.evaluator_revision !== revision
+      )
+        throw new Error("OPS_SCHEDULE_GAUNTLET_UNVERIFIED");
+      observed = outcome.point.recorded_at;
+    } else {
+      const row = JSON.parse(text);
+      if (id === "nightly-backup") {
+        const cursor = read("nightly-v1.json");
+        const database = read("database-verification.json");
+        if (cursor === null || database === null) {
+          missing.push(id);
+          continue;
+        }
+        const verified = verifyLedgerBackupReport(JSON.parse(cursor), row);
+        const sql = JSON.parse(database);
+        if (
+          verified.source?.origin !== STAGING_STOA_ORIGIN ||
+          verified.source.revision !== revision ||
+          verified.status !== "complete" ||
+          sql.format !== "asimposium.database-backup.v2" ||
+          sql.status !== "verified" ||
+          sql.source?.origin !== STAGING_STOA_ORIGIN ||
+          sql.source.binding !== "DB" ||
+          sql.recovery !== "quarantined-scratch-only-current-deletion-controls-required" ||
+          !/^[a-f0-9]{64}$/.test(sql.sql_sha256) ||
+          !/^[a-f0-9]{64}$/.test(sql.schema_sha256) ||
+          !Number.isSafeInteger(sql.tables) ||
+          sql.tables < 1 ||
+          !Number.isSafeInteger(sql.statements) ||
+          sql.statements < 1 ||
+          !Number.isSafeInteger(sql.bytes) ||
+          sql.bytes < 1 ||
+          !Number.isFinite(Date.parse(sql.created_at)) ||
+          Date.parse(sql.created_at) > now ||
+          !sql.created_at.startsWith(`${verified.date}T`)
+        )
+          throw new Error("OPS_SCHEDULE_BACKUP_UNVERIFIED");
+        observed = row.startedAt;
+      } else if (id === "daily-artifact-inventory") {
+        if (
+          row.command !== "ops:artifact-inventory" ||
+          row.mode !== "dry-run" ||
+          row.sound !== true ||
+          !Number.isSafeInteger(row.matched_count) ||
+          row.matched_count < 0 ||
+          row.db_artifact_count !== row.matched_count ||
+          row.r2_object_count !== row.matched_count ||
+          ![
+            row.missing_in_r2,
+            row.orphaned_in_r2,
+            row.size_mismatches,
+            row.sha256_mismatches,
+          ].every((a) => Array.isArray(a) && a.length === 0)
+        )
+          throw new Error("OPS_SCHEDULE_INVENTORY_DIVERGENCE");
+        observed = row.checked_at;
+      } else {
+        if (
+          row.command !== "ops:backup-restore-smoke" ||
+          row.mode !== "dry-run" ||
+          row.target_quarantine_state !== "verified-ready-to-unquarantine" ||
+          row.export_chain_intact !== true ||
+          row.retention_journal_verified !== true ||
+          row.negative_probes_passed !== true ||
+          !Array.isArray(row.failures) ||
+          row.failures.length
+        )
+          throw new Error("OPS_SCHEDULE_RESTORE_UNVERIFIED");
+        validateScratchTarget(row.target_identifier);
+        observed = row.checked_at;
+      }
+    }
+    const time = Date.parse(observed);
+    if (!Number.isFinite(time) || time > now || nextUtcOccurrenceMs(spec.cron_utc, time) <= now)
+      throw new Error("OPS_SCHEDULE_STALE_REPORT");
+    checked.push(id);
+  }
+  return { checked, missing };
+}
+
+if (import.meta.main) {
+  const started = Date.now();
+  const root = resolve(import.meta.dir, "../..");
+  const [mode, id] = process.argv.slice(2);
+  const runId = mode === "local" ? randomUUID() : id;
+  const revision = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+  let phase = "input";
+  function report(status: "blocked" | "pass" | "fail", code: string, extra: object = {}) {
+    console.log(
+      JSON.stringify({
+        suite: "ops-schedules",
+        version: 1,
+        phase,
+        revision,
+        run_id: phase === "input" ? null : runId,
+        environment: mode === "local" ? "local" : "staging",
+        status,
+        code,
+        elapsed_ms: Date.now() - started,
+        retries: 0,
+        ...extra,
+      }),
+    );
+    process.exitCode = status === "pass" ? 0 : status === "blocked" ? 78 : 1;
+  }
+  try {
+    if (mode === "local") {
+      for (const lane of lanes) {
+        phase = lane;
+        const child = spawnSync("node", [`apps/wire/test/integration/${lane}-real-bindings.mjs`], {
+          cwd: root,
+          encoding: "utf8",
+          timeout: 300000,
+          maxBuffer: 2 * 1024 * 1024,
+          env: { PATH: process.env.PATH, HOME: process.env.HOME, WRANGLER_SEND_METRICS: "false" },
+        });
+        if (
+          (child.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ||
+          child.status === 78
+        ) {
+          report("blocked", "OPS_SCHEDULE_LOCAL_PREREQUISITE");
+          break;
+        }
+        if (!localScheduleResult(lane, child.status, child.stdout ?? "")) {
+          report("fail", "OPS_SCHEDULE_LOCAL_DIVERGENCE", {
+            expected_exit: 0,
+            observed_exit: child.status,
+          });
+          break;
+        }
+        report("pass", "OPS_SCHEDULE_LOCAL_BINDINGS_VERIFIED", {
+          hosted: false,
+          quarantined: true,
+        });
+      }
+    } else if (
+      mode !== "staging" ||
+      (runId &&
+        (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(runId) || containsCredentialShape(runId)))
+    )
+      report("fail", "OPS_SCHEDULE_RUN_INVALID");
+    else if (!runId || !process.env.ASIMPOSIUM_SOURCE_REVISION)
+      report("blocked", "OPS_SCHEDULE_REPORTS_MISSING");
+    else if (
+      !ReadinessRevisionSchema.safeParse(revision).success ||
+      revision !== process.env.ASIMPOSIUM_SOURCE_REVISION
+    )
+      report("fail", "OPS_SCHEDULE_REVISION_MISMATCH");
+    else {
+      phase = "retained-reports";
+      const directory = join(root, "e2e/artifacts", runId);
+      if (realpathSync(directory) !== directory) throw new Error("OPS_SCHEDULE_PATH_INVALID");
+      const outputs = inspectScheduleOutputs(
+        (name) => {
+          try {
+            return new TextDecoder("utf-8", { fatal: true }).decode(
+              readEvidenceFile(join(directory, name)),
+            );
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+            throw error;
+          }
+        },
+        revision,
+        Date.now(),
+      );
+      if (outputs.missing.length) report("blocked", "OPS_SCHEDULE_REPORTS_MISSING", outputs);
+      else {
+        phase = "public-discovery";
+        const response = await fetch(`${STAGING_STOA_ORIGIN}/capabilities`, {
+          redirect: "error",
+          signal: AbortSignal.timeout(15000),
+          headers: {
+            "User-Agent":
+              "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)",
+          },
+        });
+        if (
+          response.status !== 200 ||
+          ((await response.json()) as { origin?: unknown }).origin !== STAGING_STOA_ORIGIN
+        )
+          throw new Error("OPS_SCHEDULE_DISCOVERY_INVALID");
+        // No authenticated provider trigger, retry or delivery records are
+        // available via discovery. A set of output files cannot replace them.
+        phase = "provider-delivery";
+        report("blocked", "OPS_SCHEDULE_DELIVERY_UNVERIFIED", outputs);
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      report("blocked", "OPS_SCHEDULE_REPORTS_MISSING");
+    else
+      report(
+        "fail",
+        error instanceof Error && /^OPS_SCHEDULE_[A-Z_]+$/.test(error.message)
+          ? error.message
+          : "OPS_SCHEDULE_OBSERVATION_INVALID",
+      );
+  }
 }

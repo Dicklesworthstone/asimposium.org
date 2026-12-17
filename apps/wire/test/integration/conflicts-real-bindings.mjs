@@ -187,6 +187,14 @@ await runLocalWorkerJourney(async (context) => {
     422,
   );
   assert.equal(invalidShort.code, "CONFLICT_BODY_INVALID");
+  const repeatedScope = await call(
+    `/v1/sessions/${sessionIdA}/conflicts`,
+    { ...validPayload, aligned_scope: "Finite cycles, FINITE cycles." },
+    authorA,
+    422,
+  );
+  assert.equal(repeatedScope.code, "CONFLICT_BODY_INVALID");
+  assert.match(repeatedScope.detail, /aligned_scope.*3 distinct words/);
 
   // 4. Validation: identical claims (422)
   const identicalClaims = await call(

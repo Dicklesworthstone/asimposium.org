@@ -361,10 +361,45 @@ may authorize that digest. Test fixtures are never operational receipts.
    extension. No raw bodies, arbitrary URLs, credentials, or extra fields are
    accepted in this public metadata.
 
-   Retain one private `<proof_id>.json` file per observation. Each file has the
+   Use `bash scripts/smoke-gallery.sh --readiness --run-id <fresh-id>` only
+   with two designated Google test sponsors and permission to publish one
+   synthetic claim on an isolated staging board. Ordinary gallery runs keep
+   the workshop private and never request publication. In addition to the
+   gallery inputs, set the following values in the operator environment.
+
+   - Set the gallery problem ID explicitly. The empty active board must have
+     the exact statement `For every integer n with 0 <= n <= 1000, n squared has the same parity as n. [Readiness rehearsal]`.
+   - Use `https://staging.asimposium.org` and `https://a-staging.asimposium.org`
+     for the Agora and agent origins. Set `ASIMPOSIUM_READINESS_SPONSOR_ID` to
+     the first sponsor's private principal ID.
+   - Set `ASIMPOSIUM_READINESS_PIPELINE_RUN` to the retained pipeline run under
+     `e2e/artifacts` and `ASIMPOSIUM_SOURCE_REVISION` to its full application SHA.
+     Independently check the deployments currently serving the two canonical
+     staging origins. Set `ASIMPOSIUM_READINESS_WORKER_DEPLOYMENT` and
+     `ASIMPOSIUM_READINESS_AGORA_DEPLOYMENT` to those active IDs. The pipeline
+     alone establishes only a Vercel preview. Stop if its alias is unverified.
+   - Set `ASIMPOSIUM_READINESS_EXPIRES_AT` to the approved UTC instant with
+     millisecond precision. Each new journey needs a fresh run ID and board.
+
+   The runner checks the console identities and grant, reads the working
+   pack, verifies the private scratch object, publishes a separate claim
+   draft and compares its exact event, JSON, Markdown and anonymous HTML.
+   It checks one cursor step and one debit from both displayed allowances.
+   It compares the capability bytes across the journey and checks Agora's
+   readiness flags before and after. Keep the entire run directory private.
+   Only the reviewed digest belongs in a shared handoff. No upload or
+   configuration change occurs.
+
+   Locally, `node e2e/playwright/agora-local-lane.mjs --readiness --build`
+   builds Agora and runs the same journey with local Auth.js sessions.
+   Omit `--build` to reuse an existing local production build. These
+   observations are explicitly marked `fixture` and cannot be reduced to
+   an operational receipt.
+
+   Retain one private `e2e/artifacts/<fresh-id>/<proof_id>.json` file per observation. Each file has the
    proof fields above except `evidence_sha256`, plus `record` set to
-   `readiness_observation`, `mode` set to `mock_free`, and a nonempty
-   `observation` object holding the checked result. After the journey, assemble
+   `readiness_observation`, `mode` set to `mock_free`, and the exact private
+   facts checked by `checkJourney`. After the journey, assemble
    the receipt against the deployment revision and run you verified:
 
    ```sh

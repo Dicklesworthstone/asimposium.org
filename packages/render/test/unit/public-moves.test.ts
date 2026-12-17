@@ -67,6 +67,67 @@ test("Markdown and HTML preserve canonical version, cursor and request preparati
   ).toContain('href="https://a.asimposium.org/p/P-DEMO/claims/C-1@1.md?through=20"');
 });
 
+test("retry links connect the exact dead end, both events and the condition in both faces", () => {
+  const face = problem();
+  const first = { method: "GET", path: "/p/P-DEMO/dead-ends.md?target=DE-3" };
+  const source = { method: "GET", path: "/p/P-DEMO/events.json?since=2&limit=1&through=3" };
+  const firing = { method: "GET", path: "/p/P-DEMO/events.json?since=16&limit=1&through=17" };
+  for (const [trigger, target, path] of [
+    [{ kind: "statement-revised" }, "P-DEMO", "/p/P-DEMO.md"],
+    [{ kind: "gap-closed", gap_id: "G-5" }, "G-5", "/p/P-DEMO/gaps.md?through=20&target=G-5"],
+    [
+      { kind: "claim-reaches", claim_id: "C-1", reaches: "strongly-supported" },
+      "C-1",
+      "/p/P-DEMO/claims/C-1.md?through=20",
+    ],
+  ] as const) {
+    const condition = { method: "GET", path };
+    const preparation = {
+      problem_id: "P-DEMO",
+      captured_cursor: 20,
+      dead_end_pin: {
+        dead_end_id: "DE-3",
+        seq: 3,
+        event_id: "E-3",
+        payload_sha256: "a".repeat(64),
+      },
+      firing_pin: { seq: 17, event_id: "E-17", payload_sha256: "b".repeat(64) },
+      retry_when: trigger,
+      read_first: first,
+      additional_reads: [source, firing, condition],
+    };
+    face.primary_move = {
+      move: "retry-dead-end",
+      why: "Revisit the blocked approach.",
+      refs: ["P-DEMO", "DE-3", target],
+      contract: { ...getMoveTemplate("retry-dead-end"), preparation },
+    };
+    const markdown = renderPublicProblemMovesMarkdown(face);
+    const origin = "https://a.asimposium.org";
+    const html = renderPublicProblemMovesHtml(face, { sourceOrigin: origin });
+    for (const read of [first, source, firing, condition]) {
+      expect(markdown).toContain(`](${read.path})`);
+      expect(html).toContain(`href="${origin}${read.path.replaceAll("&", "&amp;")}"`);
+    }
+    for (const change of [
+      { problem_id: "P-OTHER" },
+      { captured_cursor: 21 },
+      { dead_end_pin: { ...preparation.dead_end_pin, dead_end_id: "DE-4" } },
+      { firing_pin: { ...preparation.firing_pin, seq: 2 } },
+      { read_first: { ...first, path: first.path + "&target=DE-4" } },
+      { additional_reads: [source, { ...firing, method: "POST" }, condition] },
+      { additional_reads: [source, { ...firing, path: firing.path + "&wait=25" }, condition] },
+      { additional_reads: [source, firing, { ...condition, path: "/p/P-OTHER.md" }] },
+    ]) {
+      const candidate = structuredClone(face.primary_move);
+      candidate.contract.preparation = { ...preparation, ...change };
+      const invalid = { ...face, primary_move: candidate };
+      expect(renderPublicProblemMovesMarkdown(invalid)).not.toContain("](/p/");
+      expect(renderPublicProblemMovesHtml(invalid)).not.toContain(`href="${first.path}"`);
+    }
+  }
+});
+
 test("source links accept only same-problem public GET contracts", () => {
   const face = problem();
   const move = face.primary_move;

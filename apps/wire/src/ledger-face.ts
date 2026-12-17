@@ -81,6 +81,7 @@ import {
   SCHEMA_BASE,
   STRICT_HTML_CSP,
 } from "./http/envelope";
+import { ifNoneMatchMatches, selectMediaFace } from "./http/representation";
 import { bibtexForClaim, CitationInputError, citeKeyFor, cslForClaim } from "./krater/citation";
 import { readEvents, sha256Hex } from "./krater/krater";
 import {
@@ -93,6 +94,7 @@ import { handleCitationsList, handleSingleCitation } from "./ledger/citations-ht
 import { ClaimsListReadError, loadClaimsList } from "./ledger/claims-list-read";
 import { handleConflictsList } from "./ledger/conflicts-http.ts";
 import {
+  DEAD_END_REPLACEMENT_OMISSION,
   loadProblemDeadEnds,
   renderDeadEndsHtmlFragment,
   renderDeadEndsMarkdown,
@@ -668,14 +670,6 @@ async function resolutionCandidates(db: Env["DB"], first: ProblemDigestRow) {
   };
 }
 
-function ifNoneMatchMatches(value: string | undefined, etag: string): boolean {
-  if (value === undefined) return false;
-  return value.split(",").some((candidate) => {
-    const normalized = candidate.trim();
-    return normalized === "*" || normalized === etag || normalized === `W/${etag}`;
-  });
-}
-
 async function strongEtag(face: string, body: string): Promise<string> {
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -1214,16 +1208,18 @@ async function handleDeadEndsList(
     return refuse(false);
   const before = query.data.before === undefined ? undefined : Number(query.data.before);
   const limit = Number(query.data.limit ?? MAX_DEAD_ENDS_PER_PAGE);
-  const { items, nextBefore, contentUnavailable } = await loadProblemDeadEnds(c.env.DB, problemId, {
+  const result = await loadProblemDeadEnds(c.env.DB, problemId, {
     through,
     limit,
     ...(before === undefined ? {} : { before }),
     includeSuperseded,
     target,
   });
+  const { items, nextBefore, contentUnavailable, replacementUnavailable } = result;
   if (target !== undefined && items.length !== 1) return refuse(true);
   const omitted = [
     ...(target === undefined ? [] : ["Other dead ends are omitted from this exact-target view."]),
+    ...(replacementUnavailable ? [DEAD_END_REPLACEMENT_OMISSION] : []),
     ...(contentUnavailable
       ? ["Recorded dead-end content is unavailable or could not be verified."]
       : []),
@@ -1384,14 +1380,14 @@ async function loadProblemFullFace(
     after: query.after,
     requestedMaxTokens: 8000,
     membership: "none",
+    captureRelease: (guard) => {
+      release = guard;
+    },
     publicFace: {
       preamble,
       context,
       witnesses,
       degraded: projectionDriftNotice(first.projection_drift_cursor),
-      captureRelease: (guard) => {
-        release = guard;
-      },
       actions: [
         ...(formulation === null
           ? []
@@ -1838,6 +1834,14 @@ function canonicalizeIndexTimestamp(ts: string): string {
 
 type ProblemIndexQuery = { after?: string; snapshot?: string; format?: string };
 
+// The first entry is also the default for an unrestricted Accept header.
+const problemIndexMedia = {
+  md: "text/markdown",
+  json: "application/json",
+  toon: "text/toon",
+} as const;
+const claimsListMedia = { ...problemIndexMedia, html: "text/html" } as const;
+
 class ProblemIndexContinuationError extends Error {}
 class ProblemIndexUnavailableError extends Error {}
 class ProblemIndexPendingError extends ProblemIndexUnavailableError {}
@@ -2053,7 +2057,7 @@ function parseIndexQuery(request: Request): ProblemIndexQuery | Response {
       status: 400,
       code: "UNKNOWN_FORMAT",
       title: "Unknown problem index format",
-      detail: `Format '${format}' is not supported. Supported formats: json, toon, md.`,
+      detail: "Supported problem index formats are json, toon and md.",
       fixHint: "Use format=json, format=toon, or format=md.",
       rule: "A1",
       extensions: {
@@ -2544,16 +2548,16 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
   app.on(["GET", "HEAD"], "/problems", async (c) => {
     const query = parseIndexQuery(c.req.raw);
     if (query instanceof Response) return query;
-    const accept = c.req.header("accept") ?? "";
-    const formatParam = new URL(c.req.url).searchParams.get("format");
+    const format =
+      query.format ?? selectMediaFace(c.req.header("accept") ?? "", problemIndexMedia, "md");
     const data = await readProblemIndex(c, query);
     if (data instanceof Response) return data;
 
-    if (formatParam === "toon" || accept.includes("text/toon")) {
+    if (format === "toon") {
       return renderProblemsToonResponse(c, data, query.after);
     }
 
-    if (formatParam === "json" || accept.includes("application/json")) {
+    if (format === "json") {
       const body = JSON.stringify(data);
       const etag = await strongEtag("json", body);
       const headers = {
@@ -3027,17 +3031,10 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
       }
       throw error;
     }
-    const accept = c.req.header("accept") ?? "";
     const format =
       forceFormat ??
       query.data.format ??
-      (accept.includes("application/json")
-        ? "json"
-        : accept.includes("text/html")
-          ? "html"
-          : accept.includes("text/toon")
-            ? "toon"
-            : "md");
+      selectMediaFace(c.req.header("accept") ?? "", claimsListMedia, "md");
     const face = result.face;
     let body: string;
     try {

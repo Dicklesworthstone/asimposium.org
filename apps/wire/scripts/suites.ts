@@ -149,6 +149,7 @@ async function packageIdentity(): Promise<{ name: string; version: string }> {
 
 async function runBunTests(
   dirs: readonly string[],
+  parallel = false,
 ): Promise<{ exitCode: number; duration: number }> {
   const started = performance.now();
   // Keep child diagnostics and failures visible. Compact ordinary test progress
@@ -156,7 +157,17 @@ async function runBunTests(
   const child = Bun.spawn({
     // Bun 1.3.8 can empty subprocess pipes in this workspace unless this
     // harmless device filter is present. The real suite roots follow it.
-    cmd: ["bun", "test", "--dots", "/dev/null", "--timeout=120000", ...dirs],
+    cmd: [
+      "bun",
+      "test",
+      "--dots",
+      "/dev/null",
+      "--timeout=120000",
+      // Isolate unit files and bound concurrency even on large builders.
+      // Native journeys and contract snapshots keep their serial execution.
+      ...(parallel ? ["--parallel=4"] : []),
+      ...dirs,
+    ],
     cwd: PACKAGE_ROOT,
     stdio: ["inherit", "inherit", "inherit"],
   });
@@ -417,7 +428,7 @@ async function runSuite(
     return BLOCKED_EXIT_CODE;
   }
 
-  const { exitCode, duration } = await runBunTests(suite.dirs);
+  const { exitCode, duration } = await runBunTests(suite.dirs, name === "unit");
 
   // An implemented suite reports only pass or fail. It never borrows the blocked code: a
   // suite that actually ran and went red is a regression, whatever else is unfinished.

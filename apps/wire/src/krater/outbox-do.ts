@@ -5,6 +5,17 @@ import type {
   DurableObjectState,
 } from "@cloudflare/workers-types";
 import type { HeraldNamespace } from "../herald/outbox.ts";
+import {
+  type BackupObservation,
+  BackupObservationSchema,
+  LaunchAlertEvaluator,
+  type LaunchAlertState,
+  OPS_TELEMETRY_SCHEMA,
+  OUTBOX_ALERT_AGE_SECONDS,
+  prepareRedactedSinkEvent,
+  telemetryRevision,
+  unresolvedBackups,
+} from "../observability/telemetry.ts";
 import { sha256Hex } from "./krater";
 import {
   dispatchExtendedOutboxConsumer,
@@ -22,11 +33,9 @@ export const OUTBOX_IDLE_RECONCILE_MS = 5 * 60 * 1_000;
 export const OUTBOX_ATTEMPT_RECLAIM_BATCH_SIZE = 8;
 export const OUTBOX_QUARANTINE_RECLAIM_BATCH_SIZE = 8;
 /**
- * Local observability threshold for an undrained durable outbox. This is a
- * typed status/evidence decision only; notification-provider delivery remains
- * an external deployment concern.
+ * The status face and the scheduled operator alert must agree at the boundary.
  */
-export const OUTBOX_OLDEST_PENDING_AGE_ALERT_THRESHOLD_MS = 5 * 60 * 1_000;
+export const OUTBOX_OLDEST_PENDING_AGE_ALERT_THRESHOLD_MS = OUTBOX_ALERT_AGE_SECONDS * 1_000;
 
 /**
  * CONSUMER REGISTRY (W2.5 — the documented set of outbox consumers).
@@ -94,6 +103,7 @@ export interface KraterOutboxNamespace {
 
 export interface KraterOutboxEnv {
   DB: D1Database;
+  ASIMPOSIUM_SOURCE_REVISION?: string;
   KRATER_OUTBOX?: KraterOutboxNamespace;
   AI?: Ai;
   HERALD_ROOMS?: HeraldNamespace;
@@ -175,11 +185,63 @@ SELECT COUNT(*) AS count,
        END), 0) AS future_timestamp_count
   FROM pending`;
 
+// The scheduled sampler and the read-only operator command use the same
+// snapshot. Never project room keys, including when inspecting a private queue.
+export const QUEUE_SNAPSHOT_SQL = `SELECT krater.*, public_rooms.*, workshops.*
+  FROM (${OUTBOX_PENDING_SNAPSHOT_SQL}) krater
+  CROSS JOIN (
+    SELECT COUNT(*) AS public_count, MIN(requested_at) AS first_public, MAX(requested_at) AS last_public
+    FROM herald_room_outbox WHERE generation > delivered_generation
+  ) public_rooms
+  CROSS JOIN (
+    SELECT COUNT(*) AS workshop_count, MIN(requested_at) AS first_workshop, MAX(requested_at) AS last_workshop
+    FROM herald_workshop_outbox WHERE generation > delivered_generation
+  ) workshops`;
+
+export interface QueueSnapshot extends PendingOutboxSnapshot {
+  public_count: number;
+  first_public: number | null;
+  last_public: number | null;
+  workshop_count: number;
+  first_workshop: number | null;
+  last_workshop: number | null;
+}
+
 export type OldestPendingAgeStatus =
   | "empty"
   | "measured"
   | "degraded-invalid-timestamp"
   | "degraded-future-timestamp";
+
+interface QueueObservation {
+  queue: "krater" | "herald-room" | "herald-workshop";
+  observed_at_ms: number;
+  age: { ageMs: number | null; status: OldestPendingAgeStatus };
+  outboxId?: string;
+  backlog?: number;
+  storagePct?: number;
+}
+
+// A room wake is coalesced by its producer. Only the timestamp of the
+// currently pending generation is authoritative. A future retry remains
+// pending, and an acknowledged generation never contributes to lag.
+export function pendingRoomAge(
+  oldest: number | null,
+  newest: number | null,
+  nowMs: number,
+): QueueObservation["age"] {
+  if (oldest === null && newest === null) return { ageMs: 0, status: "empty" };
+  if (
+    !isNonNegativeInteger(oldest) ||
+    !isNonNegativeInteger(newest) ||
+    oldest === 0 ||
+    oldest > newest ||
+    !isNonNegativeInteger(nowMs)
+  )
+    return { ageMs: null, status: "degraded-invalid-timestamp" };
+  if (newest > nowMs) return { ageMs: null, status: "degraded-future-timestamp" };
+  return { ageMs: nowMs - oldest, status: "measured" };
+}
 
 export type OldestPendingAgeAlert =
   | "not-pending"
@@ -239,7 +301,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 async function assertEmptyControlCommand(request: Request): Promise<void> {
-  if (request.method !== "POST") return;
   const raw = await request.text();
   if (raw.trim() === "") return;
   let parsed: unknown;
@@ -275,6 +336,22 @@ function emptyReclaimCounters(): ReclaimCounters {
 
 function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function assertPendingSnapshot(
+  row: PendingOutboxSnapshot | null | undefined,
+): asserts row is PendingOutboxSnapshot {
+  if (
+    !row ||
+    !isNonNegativeInteger(row.count) ||
+    !isNonNegativeInteger(row.invalid_timestamp_count) ||
+    !isNonNegativeInteger(row.future_timestamp_count) ||
+    row.invalid_timestamp_count + row.future_timestamp_count > row.count ||
+    (row.oldest !== null && typeof row.oldest !== "string") ||
+    (row.count === 0 && row.oldest !== null)
+  ) {
+    throw new Error("KRATER_OUTBOX_STATUS_SNAPSHOT_INVALID");
+  }
 }
 
 /** Keep derived diagnostic counters valid for every lifetime of the singleton DO. */
@@ -434,14 +511,17 @@ export class KraterOutboxDeadlineError extends Error {
  */
 export async function requestKraterOutbox(
   env: KraterOutboxEnv,
-  pathname: "/nudge" | "/drain-now" | "/status",
+  command: "/nudge" | "/drain-now" | "/status" | "/observe" | BackupObservation,
   deadlineMs?: number,
 ): Promise<Response> {
+  const pathname = typeof command === "string" ? command : "/backup-observation";
+  const body =
+    typeof command === "string" ? "{}" : JSON.stringify(BackupObservationSchema.parse(command));
   const buildRequest = (signal?: AbortSignal): Request =>
     new Request(`https://krater-outbox.internal${pathname}`, {
       method: pathname === "/status" ? "GET" : "POST",
       headers: pathname === "/status" ? undefined : { "content-type": "application/json" },
-      body: pathname === "/status" ? undefined : "{}",
+      body: pathname === "/status" ? undefined : body,
       ...(signal === undefined ? {} : { signal }),
     });
 
@@ -475,7 +555,7 @@ export async function requestKraterOutbox(
 /**
  * Durable retry owner exported by the shared Worker and mounted through the
  * environment-specific Wrangler configuration. Exposes only production control
- * paths (`/status`, `/nudge`, `/drain-now`) with zero test fault-injection
+ * paths for delivery, status and scheduled observations with zero test fault-injection
  * routes or parameters.
  */
 export class KraterOutboxDrainer {
@@ -493,12 +573,30 @@ export class KraterOutboxDrainer {
       if (pathname === "/status" && request.method === "GET") {
         return outboxJsonResponse(await this.status());
       }
-      if (pathname === "/nudge") {
+      if (pathname === "/backup-observation" && request.method === "POST") {
+        const result = BackupObservationSchema.safeParse(await request.json().catch(() => null));
+        if (!result.success || result.data.observed_at_ms > Date.now())
+          return outboxJsonResponse({ code: "KRATER_OUTBOX_COMMAND_INVALID" }, 400);
+        try {
+          return outboxJsonResponse(await this.recordAlerts(result.data));
+        } catch {
+          return outboxJsonResponse({ code: "KRATER_BACKUP_OBSERVATION_UNAVAILABLE" }, 503);
+        }
+      }
+      if (pathname === "/observe" && request.method === "POST") {
+        await assertEmptyControlCommand(request);
+        try {
+          return outboxJsonResponse(await this.observeQueues());
+        } catch {
+          return outboxJsonResponse({ code: "KRATER_QUEUE_OBSERVATION_UNAVAILABLE" }, 503);
+        }
+      }
+      if (pathname === "/nudge" && request.method === "POST") {
         await assertEmptyControlCommand(request);
         await this.setAlarm(OUTBOX_ALARM_BASE_MS);
         return outboxJsonResponse({ accepted: true }, 202);
       }
-      if (pathname === "/drain-now") {
+      if (pathname === "/drain-now" && request.method === "POST") {
         await assertEmptyControlCommand(request);
         return outboxJsonResponse(await this.drain("fetch"));
       }
@@ -513,6 +611,131 @@ export class KraterOutboxDrainer {
 
   async alarm(): Promise<void> {
     await this.drain("alarm");
+  }
+
+  // Run once per scheduled sweep, independently of delivery. Reading status
+  // and posting a ledger event must never advance the operator's alert state.
+  private async observeQueues() {
+    const observed = Date.now();
+    const result = await this.env.DB.prepare(`WITH observation AS (${QUEUE_SNAPSHOT_SQL})
+      SELECT observation.*,
+        (SELECT CAST(id AS TEXT) FROM outbox WHERE state = 'pending'
+          AND quarantined_at IS NULL AND created_at = observation.oldest ORDER BY id LIMIT 1) AS oldest_id,
+        (SELECT COUNT(*) FROM screening_cases WHERE state = 'pending') +
+        (SELECT COUNT(*) FROM sponsor_screening_cases WHERE state = 'pending') AS backlog
+      FROM observation`)
+      .bind(new Date(observed).toISOString())
+      .all<
+        QueueSnapshot & {
+          oldest_id: string | null;
+          backlog: number;
+        }
+      >();
+    const rows = checkedD1Rows(result, "KRATER_OBSERVATION_FAILED");
+    const [row] = rows;
+    assertPendingSnapshot(row);
+    if (rows.length !== 1 || !isNonNegativeInteger(row.backlog))
+      throw new Error("KRATER_OBSERVATION_INVALID");
+    const age = oldestPendingAge(row, observed);
+    if (age.status === "measured" && (!row.oldest_id || !OUTBOX_ROW_ID.test(row.oldest_id)))
+      throw new Error("KRATER_OBSERVATION_INVALID");
+    const bytes = result.meta?.size_after;
+    const recordQueue = async (sample: QueueObservation) => {
+      if (sample.age.ageMs === null)
+        console.warn("KRATER_QUEUE_AGE_UNAVAILABLE", sample.queue, sample.age.status);
+      return { ...(await this.recordAlerts(sample)), age_status: sample.age.status };
+    };
+    const [krater, room, workshop] = await Promise.all([
+      recordQueue({
+        queue: "krater",
+        observed_at_ms: observed,
+        age,
+        backlog: row.backlog,
+        ...(age.status === "measured" ? { outboxId: `OB-${row.oldest_id}` } : {}),
+        // Missing metadata cannot establish recovery against the 10 GB ceiling.
+        ...(isNonNegativeInteger(bytes) && bytes > 0
+          ? { storagePct: (bytes / 10_000_000_000) * 100 }
+          : {}),
+      }),
+      recordQueue({
+        queue: "herald-room",
+        observed_at_ms: observed,
+        age: pendingRoomAge(row.first_public, row.last_public, observed),
+      }),
+      recordQueue({
+        queue: "herald-workshop",
+        observed_at_ms: observed,
+        age: pendingRoomAge(row.first_workshop, row.last_workshop, observed),
+      }),
+    ]);
+    const results = [krater, room, workshop];
+    return {
+      request_id: krater.request_id,
+      rooms: { public: room, workshop },
+      active_alerts: [...new Set(results.flatMap((item) => item.active_alerts))].sort(),
+      transitions: results.reduce((total, item) => total + item.transitions, 0),
+      age_status: krater.age_status,
+    };
+  }
+
+  // Backup completion and queue sampling have independent clocks. Neither
+  // can acknowledge an incident or advance the watermark of the other.
+  private async recordAlerts(sample: BackupObservation | QueueObservation) {
+    const requestId = crypto.randomUUID();
+    const backup = "ledger" in sample;
+    // Keep the existing Krater key so an in-flight incident survives rollout.
+    const stream = backup ? "backup" : sample.queue === "krater" ? "queue" : sample.queue;
+    const key = `ops:${stream}-alerts:v1`;
+    const revision = telemetryRevision(this.env.ASIMPOSIUM_SOURCE_REVISION);
+    // Durable Object transactions can retry. Construct and scrub inside the
+    // transaction, then log only the winning transitions after it commits.
+    const observation = await this.state.storage.transaction(async (txn) => {
+      const prior = await txn.get<
+        LaunchAlertState & { failed?: ReturnType<typeof unresolvedBackups> }
+      >(key);
+      const failed = backup ? unresolvedBackups(sample, prior?.failed) : [];
+      const evaluator = new LaunchAlertEvaluator(prior);
+      const evaluated = evaluator.evaluate({
+        observed_at_ms: sample.observed_at_ms,
+        request_count: null,
+        error_5xx_count: null,
+        post_revocation_acceptances: null,
+        // One unresolved failure is sufficient. Reobserving a failed daily
+        // receipt on successive ticks does not count as more failed nights.
+        consecutive_backup_failures: backup ? (failed.length > 0 ? 1 : 0) : null,
+        quarantine_backlog_count: backup ? null : (sample.backlog ?? null),
+        outbox_oldest_age_seconds:
+          backup || sample.age.ageMs === null ? null : sample.age.ageMs / 1000,
+        d1_storage_pct: backup ? null : (sample.storagePct ?? null),
+        correlation_request_id: requestId,
+        correlation_outbox_id: backup ? null : (sample.outboxId ?? null),
+      });
+      const messages = evaluated.notifications.map((event) =>
+        JSON.stringify(
+          prepareRedactedSinkEvent("ops2a", {
+            facility: "OPS.2a",
+            schema_version: OPS_TELEMETRY_SCHEMA,
+            stage: "launch-alert",
+            plane: "stoa",
+            revision,
+            ...(!backup && event.alert_id === "ALERT_OUTBOX_OLDEST_AGE"
+              ? { queue: sample.queue }
+              : {}),
+            ...(backup ? { unresolved_backups: failed } : {}),
+            ...event,
+          }).payload,
+        ),
+      );
+      if (!prior || prior.observedAtMs < sample.observed_at_ms)
+        await txn.put(key, { ...evaluator.snapshot(), ...(backup ? { failed } : {}) });
+      return { messages, active: evaluated.active_alerts };
+    });
+    for (const message of observation.messages) console.log(message);
+    return {
+      request_id: requestId,
+      active_alerts: observation.active,
+      transitions: observation.messages.length,
+    };
   }
 
   protected isValidPhase(phase: string): boolean {
@@ -817,15 +1040,7 @@ export class KraterOutboxDrainer {
       OUTBOX_PENDING_SNAPSHOT_SQL,
       now,
     ).first<PendingOutboxSnapshot>();
-    if (
-      row === null ||
-      !isNonNegativeInteger(row.count) ||
-      !isNonNegativeInteger(row.invalid_timestamp_count) ||
-      !isNonNegativeInteger(row.future_timestamp_count) ||
-      (row.oldest !== null && typeof row.oldest !== "string")
-    ) {
-      throw new Error("KRATER_OUTBOX_STATUS_SNAPSHOT_INVALID");
-    }
+    assertPendingSnapshot(row);
     return row;
   }
 

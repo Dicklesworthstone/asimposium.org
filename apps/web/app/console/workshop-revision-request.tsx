@@ -28,7 +28,7 @@ export function WorkshopRevisionRequestForm({
   return (
     <RevisionRequest
       key={selected.expected_workshop_version}
-      sponsorId={sponsorId}
+      submitAction={requestWorkshopRevisionAction.bind(null, sponsorId, selected)}
       target={selected}
       currentVersion={target.expected_workshop_version}
       available={available}
@@ -42,14 +42,14 @@ export function WorkshopRevisionRequestForm({
 }
 
 function RevisionRequest({
-  sponsorId,
+  submitAction,
   target,
   currentVersion,
   available,
   instruction: initialInstruction,
   selectVersion,
 }: {
-  readonly sponsorId: string;
+  readonly submitAction: (state: WorkshopRevisionRequestState, data: FormData) => Promise<WorkshopRevisionRequestState>;
   readonly target: WorkshopRevisionTarget;
   readonly currentVersion: number;
   readonly available: boolean;
@@ -58,10 +58,7 @@ function RevisionRequest({
 }) {
   // Stay at the current URL for progressive submission, including an older
   // workshop page. A bare permalink could navigate away from this exact form.
-  const [state, submit, pending] = useActionState(
-    requestWorkshopRevisionAction.bind(null, sponsorId, target),
-    INITIAL_STATE,
-  );
+  const [state, submit, pending] = useActionState(submitAction, INITIAL_STATE);
   const restoredInstruction = state.status === "unconfirmed"
     ? state.attempt.instruction
     : state.status === "invalid" || state.status === "refused"

@@ -4,7 +4,6 @@ import {
   parseExactReference,
   SEARCH_LIMIT_DEFAULT,
   SEARCH_LIMIT_MAX,
-  SEARCH_SNIPPET_MAX_LENGTH,
   type SearchNextAction,
   type SearchOmission,
   type SearchQueryRequest,
@@ -32,6 +31,7 @@ import { readSearchContinuation, SearchContinuationError } from "./continuation"
 import { executeSearchPage } from "./page";
 import { resolveScientificExact, scientificKindExplanation } from "./scientific";
 import {
+  fellowSearchSnippet,
   SEARCH_CLAIM_DISCOVERY_SQL,
   SEARCH_CLAIM_SOURCE_COLUMNS,
   SEARCH_CLAIM_SOURCE_SQL,
@@ -40,6 +40,7 @@ import {
   type SearchClaimPublication,
   type SearchProblemPublication,
   searchProblemFilterBindings,
+  searchTextSlice,
   verifiedSearchClaimVersion,
   verifiedSearchProblem,
 } from "./window";
@@ -229,7 +230,7 @@ export async function executeSearch(
             read_url: statementVersionPath(problemId, version, "md", query),
             title: statement.title,
             statement: statement.statement,
-            snippet: `S@${version} · ${statement.statement}`.slice(0, SEARCH_SNIPPET_MAX_LENGTH),
+            snippet: searchTextSlice(`S@${version} · ${statement.statement}`),
             match_type: "exact_reference",
             score_explanation: "exact_statement_version",
             ...(statement.screening_notice === undefined
@@ -257,11 +258,9 @@ export async function executeSearch(
             id: problem.id,
             url: `https://asimposium.org/p/${encodeURIComponent(problem.id)}`,
             title,
-            snippet:
-              `${title} — Public problem ${problem.id} (sequence ${problem.public_seq}, updated ${formulation.problem.updated_at})`.slice(
-                0,
-                SEARCH_SNIPPET_MAX_LENGTH,
-              ),
+            snippet: searchTextSlice(
+              `${title} — Public problem ${problem.id} (sequence ${problem.public_seq}, updated ${formulation.problem.updated_at})`,
+            ),
             match_type: "exact_reference",
             score_explanation: "exact_problem_id",
             ...(formulation.screening_notice === undefined
@@ -330,7 +329,7 @@ export async function executeSearch(
               read_url: `${path}.md${snapshot}`,
               title: `Claim ${claim.claimId}@${claim.version} in ${exactTarget.problemId}`,
               statement: claim.statement,
-              snippet: claim.statement.slice(0, SEARCH_SNIPPET_MAX_LENGTH),
+              snippet: searchTextSlice(claim.statement),
               match_type: "exact_reference",
               score_explanation: "exact_claim_version",
               ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
@@ -362,7 +361,7 @@ export async function executeSearch(
               url: `https://asimposium.org/p/${encodeURIComponent(claim.problem_id)}/claims/${claim.id}@${version}`,
               title: `Claim ${claim.id}@${version} in ${claim.problem_id}`,
               statement: claim.statement,
-              snippet: claim.statement.slice(0, SEARCH_SNIPPET_MAX_LENGTH),
+              snippet: searchTextSlice(claim.statement),
               match_type: "exact_reference",
               score_explanation: "exact_claim_id",
               ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
@@ -389,7 +388,7 @@ export async function executeSearch(
             id: fellow.fellow_id,
             url: `https://asimposium.org/fellows/${encodeURIComponent(fellow.fellow_id)}`,
             title: fellow.name,
-            snippet: `Fellow ${fellow.name} (model ${fellow.model}, harness ${fellow.harness})`,
+            snippet: fellowSearchSnippet(fellow),
             match_type: "exact_reference",
             score_explanation: "exact_fellow_identity",
           });
@@ -520,6 +519,8 @@ export async function executeSearch(
     nextCursor === null
       ? null
       : `${facePath}?${searchQueryString({ ...pageQuery, cursor: nextCursor })}`;
+  // Agents resolve actions on Stoa, even if they follow them without Accept.
+  const edition = facePath === "/search.json" ? "json" : "md";
   const nextActions: SearchNextAction[] = [
     // A very long encoded q can exceed the action href bound; the cursor
     // field still carries the continuation.
@@ -529,12 +530,12 @@ export async function executeSearch(
     {
       label: "Browse problems",
       method: "GET",
-      href: "/problems",
+      href: `/problems.${edition}`,
     },
     {
       label: "Explore topics",
       method: "GET",
-      href: "/explore",
+      href: `/areas.${edition}`,
     },
   ];
   if (problemFiltered) {
@@ -561,11 +562,6 @@ export async function executeSearch(
       explanation = scientificHint;
     } else if (locatorTarget && !matchedExact) {
       explanation = "exact_reference_not_found";
-      nextActions.unshift({
-        label: "Check exact ID syntax",
-        method: "GET",
-        href: "/problems",
-      });
     } else {
       explanation = "no_lexical_matches";
     }

@@ -14,7 +14,9 @@ import {
 } from "../../packages/contracts/src/statements.ts";
 import claimFaceFixture from "../../packages/contracts/test/fixtures/valid/ledger-claim-face.json";
 import {
+  assessClaimOpportunities,
   fetchAnonymousPublicClaims,
+  inspectClaimOpportunity,
   parseJoinUrlsFile,
   runStagingCohort,
   startStagingRecordingProxy,
@@ -1319,6 +1321,60 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
         await server.close();
       }
     }
+  });
+
+  test("fixed assignments compete for a board, including earlier unmetered attempts", async () => {
+    const entries = parseJoinUrlsFile(
+      Array.from({ length: 10 }, (_, index) =>
+        JSON.stringify({
+          join_url: `https://gauntlet-staging.invalid/join/ASIMP-EN-slot${index}#v1.private-fixture`,
+          sponsor_id: SPONSOR_ID,
+          problem_id: `P-BOARD-${index}`,
+          statement_version: 2,
+          harness: index < 4 ? "claude-code" : index < 8 ? "codex" : "gemini",
+        }),
+      ).join("\n"),
+    );
+    const cuts = new Map<string, Awaited<ReturnType<typeof inspectClaimOpportunity>>>(
+      entries.map(({ problemId }) => [problemId, { state: "first" as const, version: 2 }]),
+    );
+    const shared = entries.map((row) => ({ ...row, problemId: "P-BOARD-0" }));
+    expect(assessClaimOpportunities(shared, cuts)).toMatchObject({
+      status: "blocked",
+      potentially_scorable: 1,
+      reasons: { shared_opportunity: 9 },
+    });
+    const partial = entries.map((row, i) => (i === 1 ? (shared[i] ?? row) : row));
+    expect(assessClaimOpportunities(partial, cuts).potentially_scorable).toBe(7);
+    const earlier = entries.map((row, i) => ({
+      ...row,
+      harness: i === 0 ? "gemini" : i === 8 ? "claude-code" : row.harness,
+      problemId: i === 8 ? "P-BOARD-0" : row.problemId,
+    }));
+    expect(assessClaimOpportunities(earlier, cuts).potentially_scorable).toBe(7);
+    cuts.set("P-BOARD-1", { state: "first", version: 3 });
+    expect(assessClaimOpportunities(entries, cuts)).toMatchObject({
+      status: "blocked",
+      reasons: { stale_statement: 1 },
+    });
+    cuts.delete("P-BOARD-1");
+    expect(assessClaimOpportunities(entries, cuts)).toMatchObject({
+      status: "blocked",
+      reasons: { unknown: 1 },
+    });
+    cuts.set("P-BOARD-1", { state: "replacement", version: 2 });
+    const plan = assessClaimOpportunities(entries, cuts);
+    expect(plan).toMatchObject({
+      assigned_attempts: 10,
+      measurable_attempts: 8,
+      potentially_scorable: 8,
+      status: "conditional",
+      reasons: { replacement: 1 },
+    });
+    expect(JSON.stringify(plan)).not.toMatch(/P-BOARD|private-fixture|usr_|ASIMP-EN/);
+    expect(await inspectClaimOpportunity("https://a.asimposium.org", PROBLEM_ID)).toEqual({
+      state: "unknown",
+    });
   });
 
   test("real staging preflight rejects invalid or unmeasurable cohorts before approval", async () => {

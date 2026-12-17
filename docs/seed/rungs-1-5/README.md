@@ -14,7 +14,7 @@ This directory prepares five bounded candidates for ADR-25. It is source prepara
 
 `check.mjs` is the W12.P1 acceptance gate. Its consumer is the eventual seed-import/review setup for W12.1; it catches metadata drift (missing anchors, absent rights status, bad target hashes, malformed freshness dates, visible statement/falsifier drift, broken local render fixtures, or a dossier silently losing its no-claim boundary). It is retained only until the real seed-import contract in `@asimposium/contracts` replaces these source-preparation checks.
 
-Run the local checks with Bun; no dependency install or secret is required:
+Run the source checks with Bun. The last two commands also use the network.
 
 ```bash
 bun docs/seed/rungs-1-5/check.mjs
@@ -22,6 +22,23 @@ bun docs/seed/rungs-1-5/check.mjs --self-test
 bun docs/seed/rungs-1-5/check.mjs --check-links
 bun docs/seed/rungs-1-5/check.mjs --check-artifacts
 ```
+
+The local ladder runs [compute.py](./compute.py) outside the Worker with
+Python 3 and mpmath 1.3.0. The evaluator checks the installed Python source
+tree against the distribution pinned in the manifest. To check a downloaded
+copy, run `python3 -IB docs/seed/rungs-1-5/compute.py archive /path/to/mpmath-1.3.0.tar.gz`.
+The tree digest covers the sorted relative names of the 51 non-test Python
+files, each followed by a zero byte and its binary SHA-256 digest.
+
+Run `python3 -IB docs/seed/rungs-1-5/compute.py controls` for the decimal
+boundary and graph rejection cases. The `root` and `graph` modes emit
+operator results. Keep these out of initial packs. The numerical check uses
+exact rational bounds on the Bessel series. The graph check tests a constructed
+Petersen graph separately. Run `python3 -IB docs/seed/rungs-1-5/compute.py graph`
+with Node 24 to enumerate every labeled simple cubic graph through ten vertices
+and test every connected candidate for a Hamiltonian cycle. A second calculation
+counts the graphs by remaining degrees and by the component containing vertex
+zero. The two totals must agree at every order. Independent domain review remains open.
 
 The checker emits tool, suite, version, duration, status, and a safe reproduction command. Link probing is a freshness check only: an HTTP success proves reachability, not the mathematical correctness, licensing sufficiency, or future staging behavior of a candidate. A version-like documentation URL must record observed rendered-content version evidence; `--check-links` compares that declared version with the fetched HTML title without logging the page body, because its path alone cannot establish a tool version. `--check-artifacts` re-acquires each deliberately pinned public artifact and fails if its bytes no longer match the declared hash or hidden-oracle binding; its output contains only source identifiers and digests.
 

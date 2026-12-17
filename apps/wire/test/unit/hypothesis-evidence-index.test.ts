@@ -181,7 +181,7 @@ check(
       ["supports", "refutes"],
     );
     assert.equal(r.face.evidence[0]?.publication.session_id, "S-ORIGINAL");
-    assert.equal(r.face.evidence[0]?.read_url, "/p/P-DEMO/evidence/E-2.json");
+    assert.equal(r.face.evidence[0]?.read_url, "/p/P-DEMO/evidence/E-2.json?through=3");
     assert.deepEqual(r.face.omitted, ["index_scope"]);
     assert.equal(JSON.stringify(r).includes("Measured observation"), false);
     assert.equal(JSON.stringify(r).includes("computed_class"), false);
@@ -256,6 +256,22 @@ check("new observations do not enter a continued historical index", async (f) =>
     ["E-10"],
   );
   assert.equal(next?.face.cursor, 10);
+  assert.equal(next?.face.evidence[0]?.read_url, "/p/P-DEMO/evidence/E-10.json?through=10");
+});
+check("an unreachable evidence snapshot is counted without a misleading latest link", async (f) => {
+  f.hypothesis();
+  f.evidence(2);
+  f.sql.exec("UPDATE problems SET public_seq=1000000000000000 WHERE id='P-DEMO'");
+  const page = await f.read();
+  assert.ok(page);
+  assert.equal(page.face.scanned, 1);
+  assert.deepEqual(page.face.evidence, []);
+  assert.ok(page.face.omitted.includes("content_unavailable"));
+  const last = await f.read({ through: 999_999_999_999_999 });
+  assert.equal(
+    last?.face.evidence[0]?.read_url,
+    "/p/P-DEMO/evidence/E-2.json?through=999999999999999",
+  );
 });
 check("older reference pages remain byte-identical after later observations", async (f) => {
   f.hypothesis();
@@ -270,8 +286,12 @@ check(
     f.hypothesis();
     const e = f.evidence(2);
     f.withdraw(3, "E-2", e);
-    assert.equal((await f.read())?.face.evidence[0]?.withdrawn, true);
-    assert.equal((await f.read({ through: 2 }))?.face.evidence[0]?.withdrawn, false);
+    const latest = (await f.read())?.face.evidence[0];
+    const original = (await f.read({ through: 2 }))?.face.evidence[0];
+    assert.equal(latest?.withdrawn, true);
+    assert.equal(latest.read_url, "/p/P-DEMO/evidence/E-2.json?through=3");
+    assert.equal(original?.withdrawn, false);
+    assert.equal(original.read_url, "/p/P-DEMO/evidence/E-2.json?through=2");
   },
 );
 for (const column of ["source_sha256", "event_sha256", "source_event_id", "target_object"])

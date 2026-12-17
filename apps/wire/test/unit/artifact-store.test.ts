@@ -1638,6 +1638,33 @@ test("metadata never returns the signed capability, credential, ciphertext or ve
   });
 });
 
+test("private status withholds metadata when the credential is revoked during progress lookup", async () => {
+  await withArtifactFixture(async (f) => {
+    const upload = await f.create();
+    await startArtifactResumable(f.db, f.bucket, actor, upload.upload_id, f.clock);
+    const path = `/v1/artifacts/${upload.upload_id}`;
+    const h = http(f);
+    const status = await h.call(path);
+    assert.equal(ArtifactStatusResponseSchema.parse(await status.json()).sha256, upload.sha256);
+    let revoked = false;
+    f.before((sql) => {
+      if (!sql.includes("FROM artifact_resumable_uploads")) return;
+      f.before(undefined);
+      f.sql
+        .query("UPDATE fellow_tokens SET revoked_at = ? WHERE credential_id = ?")
+        .run(f.clock(), actor.credentialId);
+      revoked = true;
+    });
+    const denied = await h.call(path);
+    assert.ok(revoked);
+    assert.equal(denied.status, 401);
+    assert.equal(denied.headers.get("cache-control"), "private, no-store");
+    const raw = await denied.text();
+    for (const value of [upload.upload_id, upload.sha256, f.declaration.sessionId])
+      assert.ok(!raw.includes(value));
+  });
+});
+
 test("private inventory recovers lost receipts with stable bounded owner-only pagination", async () => {
   await withArtifactFixture(async (f) => {
     const own = await Promise.all([
@@ -1881,10 +1908,15 @@ test("router claims only its canonical private paths", () => {
     assert.equal(artifactRoute(path), undefined);
 });
 
-function manifestRequest(body: RequestInit["body"], headers: Record<string, string> = {}): Request {
+function manifestRequest(
+  body: RequestInit["body"],
+  headers: Record<string, string> = {},
+  signal?: AbortSignal,
+): Request {
   return new Request("https://a.asimposium.org/v1/artifacts", {
     method: "POST",
     body,
+    signal,
     duplex: "half",
     headers: {
       authorization: "Bearer valid-test-token",
@@ -1935,20 +1967,73 @@ test("oversized and rejected manifest streams are cancelled rather than left upl
   });
 });
 
-test("a parked manifest stream reaches its deadline and releases the reader", async () => {
+test("a client abort interrupts a pending read even after a valid manifest", async () => {
   await withArtifactFixture(async (f) => {
     const h = http(f);
-    let cancelled = 0;
-    const stream = new ReadableStream<Uint8Array>({
+    const controller = new AbortController();
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode(JSON.stringify(h.manifest())));
+      },
+      pull() {
+        controller.abort();
+      },
       cancel() {
-        cancelled++;
+        cancelled = true;
       },
     });
-    const result = await h.raw(manifestRequest(stream));
-    assert.equal(result.status, 400);
-    assert.equal(cancelled, 1);
-    assert.equal(stream.locked, false);
+    const request = manifestRequest(body, {}, controller.signal);
+    assert.equal((await h.raw(request)).status, 400);
+    assert.equal(cancelled, true);
+    assert.equal(request.body?.locked, false);
     assert.equal(f.rows().length, 0);
+  });
+});
+
+test("a valid manifest and full part stalled before EOF cannot commit at the deadline", async () => {
+  await withArtifactFixture(async (f) => {
+    const h = http(f);
+    const upload = await f.create();
+    await startArtifactResumable(f.db, f.bucket, actor, upload.upload_id, f.clock);
+    let cancelled = 0;
+    const parked = (data?: Uint8Array) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (data) controller.enqueue(data);
+        },
+        cancel() {
+          cancelled++;
+        },
+      });
+    const empty = parked();
+    const manifest = parked(new TextEncoder().encode(JSON.stringify(h.manifest())));
+    const part = parked(bytes);
+    const [missing, declaration, receipt] = await Promise.all([
+      h.raw(manifestRequest(empty)),
+      h.raw(manifestRequest(manifest)),
+      h.raw(
+        new Request(`https://a.asimposium.org/v1/artifacts/${upload.upload_id}/parts/1`, {
+          method: "PUT",
+          body: part,
+          duplex: "half",
+          headers: {
+            authorization: "Bearer valid-test-token",
+            "content-type": "application/octet-stream",
+            "idempotency-key": "part-deadline",
+            "content-length": String(bytes.length),
+          },
+        } as RequestInit),
+      ),
+    ]);
+    assert.deepEqual([missing.status, declaration.status, receipt.status], [400, 400, 422]);
+    assert.equal(cancelled, 3);
+    assert.ok(!empty.locked && !manifest.locked && !part.locked);
+    assert.equal(f.rows().length, 1);
+    assert.deepEqual(f.writes, []);
+    const status = await h.call(`/v1/artifacts/${upload.upload_id}`);
+    const progress = ArtifactStatusResponseSchema.parse(await status.json()).resumable;
+    assert.deepEqual(progress?.uploaded_parts, []);
   });
 }, 15000);
 

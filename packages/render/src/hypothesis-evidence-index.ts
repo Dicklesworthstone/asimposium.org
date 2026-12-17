@@ -1,4 +1,7 @@
-import type { HypothesisEvidenceIndexResponse } from "@asimposium/contracts/hypotheses";
+import {
+  type HypothesisEvidenceIndexResponse,
+  hypothesisEvidenceItemPath,
+} from "@asimposium/contracts/hypotheses";
 import { safeCodeSpan, safeInlineProse } from "./discovery.ts";
 import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
@@ -13,14 +16,6 @@ export function hypothesisEvidenceIndexPath(
   after = 0,
 ): string {
   return `/p/${encodeURIComponent(problemId)}/hypotheses/${encodeURIComponent(hypothesisId)}/evidence.${format}?through=${cursor}&after=${after}`;
-}
-export function hypothesisEvidenceItemPath(
-  problemId: string,
-  evidenceId: string,
-  cursor: number,
-  format: "md" | "json",
-): string {
-  return `/p/${encodeURIComponent(problemId)}/evidence/${encodeURIComponent(evidenceId)}.${format}?through=${cursor}`;
 }
 function navigation(face: HypothesisEvidenceIndexResponse, format: "md" | "html") {
   return [
@@ -54,6 +49,9 @@ function navigation(face: HypothesisEvidenceIndexResponse, format: "md" | "html"
         ]),
   ];
 }
+function itemPath(face: HypothesisEvidenceIndexResponse, id: string) {
+  return hypothesisEvidenceItemPath(face.problem_id, id, face.cursor, "json");
+}
 export function renderHypothesisEvidenceIndexMarkdown(
   face: HypothesisEvidenceIndexResponse,
 ): string {
@@ -67,10 +65,14 @@ export function renderHypothesisEvidenceIndexMarkdown(
     "",
     `Scanned ${face.scanned} indexed publications through #${face.scanned_through}; snapshot #${face.cursor}.`,
     "",
-    ...face.evidence.map(
-      (item) =>
-        `[${safeInlineProse(item.evidence_id)}: recorded ${safeInlineProse(item.direction)}; ${item.withdrawn ? "withdrawn" : "no withdrawal recorded at this cut"}](${hypothesisEvidenceItemPath(face.problem_id, item.evidence_id, face.cursor, "json")})${item.screening_notice === undefined ? "" : `\n\n${screeningNoticeText(item.screening_notice)}\n`}`,
-    ),
+    ...face.evidence.map((item) => {
+      const path = itemPath(face, item.evidence_id);
+      const label = `${safeInlineProse(item.evidence_id)}: recorded ${safeInlineProse(item.direction)}; ${item.withdrawn ? "withdrawn" : "no withdrawal recorded at this cut"}`;
+      const link = path === null ? `${label} (snapshot link unavailable)` : `[${label}](${path})`;
+      return item.screening_notice === undefined
+        ? link
+        : `${link}\n\n${screeningNoticeText(item.screening_notice)}\n`;
+    }),
     ...(face.evidence.length === 0
       ? [
           "No readable indexed evidence in this page. Inspect the omissions and continuation; this does not prove no evidence exists.",
@@ -96,10 +98,15 @@ export function renderHypothesisEvidenceIndexHtml(face: HypothesisEvidenceIndexR
     `<section><h1>Evidence for ${escapeHtml(face.hypothesis_id)} — ${escapeHtml(face.problem_id)}</h1>`,
     `<p>${HYPOTHESIS_EVIDENCE_INDEX_NOTE}</p>`,
     `<p>Scanned ${face.scanned} indexed publications through #${face.scanned_through}; snapshot #${face.cursor}.</p>`,
-    ...face.evidence.map(
-      (item) =>
-        `<p><a href="${escapeHtml(hypothesisEvidenceItemPath(face.problem_id, item.evidence_id, face.cursor, "json"))}">${escapeHtml(item.evidence_id)}</a>: recorded ${escapeHtml(item.direction)}; ${item.withdrawn ? "withdrawn" : "no withdrawal recorded at this cut"}.</p>${item.screening_notice === undefined ? "" : `<aside role="note" data-screening-notice="${escapeHtml(item.screening_notice.notice)}">${escapeHtml(screeningNoticeText(item.screening_notice))}</aside>`}`,
-    ),
+    ...face.evidence.map((item) => {
+      const path = itemPath(face, item.evidence_id);
+      const id = escapeHtml(item.evidence_id);
+      const link =
+        path === null
+          ? `${id} (snapshot link unavailable)`
+          : `<a href="${escapeHtml(path)}">${id}</a>`;
+      return `<p>${link}: recorded ${escapeHtml(item.direction)}; ${item.withdrawn ? "withdrawn" : "no withdrawal recorded at this cut"}.</p>${item.screening_notice === undefined ? "" : `<aside role="note" data-screening-notice="${escapeHtml(item.screening_notice.notice)}">${escapeHtml(screeningNoticeText(item.screening_notice))}</aside>`}`;
+    }),
     ...(face.evidence.length === 0
       ? [
           "<p>No readable indexed evidence in this page. Inspect the omissions and continuation; this does not prove no evidence exists.</p>",

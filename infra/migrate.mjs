@@ -3710,7 +3710,7 @@ export function migrationCommandSql(migration, appliedAt) {
   return `${executableSql}\nINSERT INTO ${LEDGER_TABLE} (id, sequence, digest, applied_at) VALUES (${sqlLiteral(migration.id)}, ${migration.sequence}, ${sqlLiteral(migration.digest)}, ${sqlLiteral(appliedAt)});`;
 }
 
-async function applyLocalMigration(
+export async function applyLocalMigration(
   root,
   databaseName,
   migration,

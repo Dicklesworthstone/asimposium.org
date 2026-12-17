@@ -2,6 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ProblemDocumentSchema } from "@asimposium/contracts";
+import {
+  HERALD_ROOM_SCHEMA_ID,
+  HERALD_WORKSHOP_ROOM_SCHEMA_ID,
+} from "../../../../packages/contracts/src/herald-room-model.ts";
+import { createApp } from "../../src/app.ts";
 import type { RoomRefusal } from "../../src/herald/room-controller.ts";
 import { roomRefusal } from "../../src/herald/room-http.ts";
 import { HERALD_ROOM_SCHEMA_OBJECTS } from "../../src/herald/runtime.ts";
@@ -37,6 +42,44 @@ describe("Herald room refusals are valid canonical problem documents", () => {
   });
   test("the upgrade refusal advertises websocket", () => {
     expect(roomRefusal("upgrade", "GET").headers.get("upgrade")).toBe("websocket");
+  });
+  test("the room schema links resolve to conditional, public reads", async () => {
+    const app = createApp();
+    for (const url of [HERALD_ROOM_SCHEMA_ID, HERALD_WORKSHOP_ROOM_SCHEMA_ID]) {
+      const response = await app.request(url);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("application/schema+json");
+      const schema = (await response.json()) as { $id: string };
+      expect(schema.$id).toBe(url);
+      const etag = response.headers.get("etag");
+      expect(etag).toBeTruthy();
+      const head = await app.request(url, { method: "HEAD" });
+      expect(head.headers.get("etag")).toBe(etag);
+      expect(await head.text()).toBe("");
+      const cached = await app.request(url, { headers: { "if-none-match": etag ?? "" } });
+      expect(cached.status).toBe(304);
+    }
+  });
+
+  test("private room errors teach ticket recovery without pointing to the public ledger", async () => {
+    for (const kind of kinds) {
+      const response = roomRefusal(kind, "GET", "workshop");
+      const body = ProblemDocumentSchema.parse(await response.json());
+      expect(body.fix_hint).toContain("ticket");
+      expect(body.fix_hint).not.toContain("Fellow bearer");
+      expect(body.fix_hint).not.toContain("/events");
+      if (kind === "query" || kind === "missing") {
+        expect(body).toMatchObject({
+          schema: HERALD_WORKSHOP_ROOM_SCHEMA_ID,
+          example: { method: "GET", path: "/v1/workshop-room?fellow=F-DEMO&problem=P-DEMO" },
+        });
+      } else {
+        expect("schema" in body).toBe(false);
+      }
+      const head = roomRefusal(kind, "HEAD", "workshop");
+      expect(head.status).toBe(response.status);
+      expect(await head.text()).toBe("");
+    }
   });
 });
 

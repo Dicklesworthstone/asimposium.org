@@ -30,81 +30,86 @@ trap 'e2e_leave_artifact_writer_leases_open_on_signal 129' HUP
 SUITE="e2e-reports-appeals"
 REPRODUCE="bash scripts/e2e-reports-appeals.sh"
 STARTED_MS="$(e2e_now_ms)"
-TARGET="local"
+TARGET=""
 WITH_BROWSER=0
 SELF_TEST=0
 WRITE_ARTIFACTS=0
 EXPLICIT_RUN_ID=""
 
+invalid_arguments() {
+  e2e_emit_diagnostic "$SUITE" "$STARTED_MS" fail "${1:-REPORTS_APPEALS_ARGUMENT_INVALID}" "$REPRODUCE"
+  exit 2
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --target)
-      [[ $# -ge 2 ]] || { echo "ERROR: --target requires local|staging" >&2; exit 2; }
+      [[ -z "$TARGET" && "${2:-}" =~ ^(local|staging)$ ]] || invalid_arguments REPORTS_APPEALS_TARGET_INVALID
       TARGET="$2"
       shift 2
       ;;
     --with-browser)
+      [[ "$WITH_BROWSER" == 0 ]] || invalid_arguments
       WITH_BROWSER=1
       shift
       ;;
     --self-test)
+      [[ "$SELF_TEST" == 0 ]] || invalid_arguments
       SELF_TEST=1
       shift
       ;;
     --write-artifacts)
+      [[ "$WRITE_ARTIFACTS" == 0 ]] || invalid_arguments
       WRITE_ARTIFACTS=1
       shift
       ;;
     --run-id)
-      [[ $# -ge 2 ]] || { echo "ERROR: --run-id requires a value" >&2; exit 2; }
+      [[ -z "$EXPLICIT_RUN_ID" ]] || invalid_arguments
+      e2e_validate_run_id "${2:-}" || invalid_arguments
       EXPLICIT_RUN_ID="$2"
       shift 2
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: bash scripts/e2e-reports-appeals.sh [--target local|staging] [--with-browser] [--self-test] [--write-artifacts] [--run-id ID]
+Usage: bash scripts/e2e-reports-appeals.sh [--target local|staging] [--with-browser] [--write-artifacts] [--run-id ID]
+       bash scripts/e2e-reports-appeals.sh --self-test
 EOF
       exit 0
       ;;
     *)
-      echo "Unknown option: $1" >&2
-      exit 2
+      invalid_arguments
       ;;
   esac
 done
 
-if [[ -n "$EXPLICIT_RUN_ID" ]]; then
-  e2e_validate_run_id "$EXPLICIT_RUN_ID" || { echo "ERROR: invalid --run-id" >&2; exit 2; }
-fi
-
 if [[ "$SELF_TEST" -eq 1 ]]; then
-  e2e_run_harness_self_test "$SUITE" "$STARTED_MS" "$REPRODUCE"
+  [[ -z "$TARGET" && -z "$EXPLICIT_RUN_ID" && "$WRITE_ARTIFACTS" == 0 && "$WITH_BROWSER" == 0 ]] || invalid_arguments
+  e2e_run_harness_self_test "$SUITE" "$STARTED_MS" "$REPRODUCE --self-test"
   exit 0
 fi
 
-RUN_ID="$(e2e_resolve_run_id "$SUITE" "$EXPLICIT_RUN_ID")" || { echo "ERROR: invalid run id" >&2; exit 2; }
+TARGET="${TARGET:-local}"
+REPRODUCE+=" --target $TARGET"
+if [[ "$WITH_BROWSER" == 1 ]]; then REPRODUCE+=" --with-browser"; fi
+RUN_ID="$(e2e_resolve_run_id "$SUITE" "$EXPLICIT_RUN_ID")" || invalid_arguments
 if [[ "$WRITE_ARTIFACTS" -eq 1 ]] && ! e2e_claim_artifact_run_at_root "$REPO_ROOT" "$RUN_ID"; then
   e2e_emit_diagnostic "$SUITE" "$STARTED_MS" "blocked" "ARTIFACT_RUN_ALREADY_EXISTS" "$REPRODUCE"
   exit 78
 fi
 
 if [[ "$TARGET" == "staging" ]]; then
-  if ! e2e_validate_staging_origin "ASIMPOSIUM_STAGING_AGENT_BASE_URL"; then
-    origin_rc=$?
-    if [[ "$origin_rc" -eq 2 ]]; then
-      e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_AGENT_BASE_URL_MISSING" "$REPRODUCE --target staging"
-    else
-      e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "STAGING_AGENT_BASE_URL_INVALID" "$REPRODUCE --target staging"
-    fi
+  e2e_require_staging_origin AGENT "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit 78
+  if [[ "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" != "https://a-staging.asimposium.org" ]]; then
+    e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" fail REPORTS_APPEALS_STAGING_ORIGIN_UNRECOGNIZED "$REPRODUCE"
     exit 78
   fi
-  e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_REPORTS_APPEALS_REQUIRES_OPS3_DEPLOY" "$REPRODUCE --target staging"
+  e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_REPORTS_APPEALS_REQUIRES_OPS3_DEPLOY" "$REPRODUCE"
   exit 78
 fi
 
-if [[ "$TARGET" != "local" ]]; then
-  echo "ERROR: unsupported --target '$TARGET' (expected local or staging)" >&2
-  exit 2
+if ! command -v bun >/dev/null 2>&1; then
+  e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" blocked BUN_UNAVAILABLE "$REPRODUCE"
+  exit 78
 fi
 
 if ! node_binary="$(e2e_select_node_runtime)"; then
@@ -151,11 +156,11 @@ if [[ "$WITH_BROWSER" -eq 1 ]]; then
   case "$browser_status" in
     0) ;;
     78)
-      e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "REPORTS_APPEALS_BROWSER_UNAVAILABLE" "$REPRODUCE --with-browser"
+      e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "REPORTS_APPEALS_BROWSER_UNAVAILABLE" "$REPRODUCE"
       exit 78
       ;;
     *)
-      e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "REPORTS_APPEALS_BROWSER_FAILED" "$REPRODUCE --with-browser"
+      e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "REPORTS_APPEALS_BROWSER_FAILED" "$REPRODUCE"
       exit 1
       ;;
   esac

@@ -80,6 +80,19 @@ describe("W5.8a dead-ends unit tests", () => {
     expect(valid.valid).toBe(true);
   });
 
+  test("checks distinct words in each non-English dead-end field", () => {
+    const input = {
+      approach: "Перебрали все простые циклы графа.",
+      why_it_fails: "Число путей растёт слишком быстро.",
+      retry_predicate: "Уточнить верхнюю границу.",
+    };
+    expect(validateDeadEndSubstance(input)).toEqual({ valid: true });
+    for (const field of ["approach", "why_it_fails", "retry_predicate"]) {
+      const repeated = { ...input, [field]: "Цикл цикл графа ЦИКЛ" };
+      expect(validateDeadEndSubstance(repeated).valid).toBe(false);
+    }
+  });
+
   test("validateDeadEndSubstance refuses placeholder approaches", () => {
     const placeholders = ["failed", "n/a", "none", "test", "todo", "tbd"];
     for (const ph of placeholders) {
@@ -252,7 +265,9 @@ describe("W5.8a dead-ends unit tests", () => {
     expect(md).toContain("- **Session**: ses_abc_1");
     expect(md).toContain("- **Model (self-declared)**: gpt-5-pro");
     expect(md).toContain("- **Harness**: custom-runner/1.0");
-    expect(md).toContain("- **Status**: superseded by `DE-NEW`");
+    expect(md).toContain(
+      "- **Status**: superseded by [`DE-NEW`](/p/P-TEST/dead-ends.md?target=DE-NEW)",
+    );
   });
 
   test("renderDeadEndsHtmlFragment renders total attribution and superseded status", () => {
@@ -280,7 +295,7 @@ describe("W5.8a dead-ends unit tests", () => {
     expect(html).toContain("<strong>Model (self-declared):</strong> gpt-5-pro");
     expect(html).toContain("<strong>Harness:</strong> custom-runner/1.0");
     expect(html).toContain(
-      '<strong>Status:</strong> <span class="asimp-superseded">superseded by <code>DE-NEW</code></span>',
+      '<strong>Status:</strong> <span class="asimp-superseded">superseded by <a href="/p/P-TEST/dead-ends.html?target=DE-NEW"><code>DE-NEW</code></a></span>',
     );
   });
 

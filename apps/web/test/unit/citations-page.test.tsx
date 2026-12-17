@@ -117,6 +117,28 @@ test("exact citation page preserves the requested version, correction history, e
   expect(html).toContain('href="/r/p/P-DEMO/events/40"');
 });
 
+test("unversioned citation links retain bare mentions while bibliography exports pin the version", async () => {
+  const latest = detail({
+    citation: citation(2, 40),
+    associated_claims: [{ claim_id: "C-9", version: 2, statement: "See L-1. This cites the work." }],
+  });
+  globalThis.fetch = mock(async () => Response.json(latest)) as unknown as typeof fetch;
+  const input = exactProps("L-1", { through: "80" });
+  const html = renderToStaticMarkup(await CitationPage(input));
+  expect(html).toContain("See L-1. This cites the work.");
+  const source = `${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/citations/L-1`;
+  for (const format of ["md", "json"])
+    expect(html).toContain(`href="${source}.${format}?through=80"`);
+  for (const format of ["bib", "csl.json"])
+    expect(html).toContain(`href="${source}%402.${format}?through=80"`);
+  const canonical = "https://asimposium.org/p/P-DEMO/citations/L-1?through=80";
+  expect((await citationMetadata(input)).alternates).toMatchObject({
+    canonical,
+    types: { "application/json": `${source}.json?through=80`, "text/markdown": `${source}.md?through=80` },
+  });
+  expect(html).toContain(`"url":"${canonical}"`);
+});
+
 test("an exact citation remains readable outside the bounded history and omissions stay visible", async () => {
   globalThis.fetch = mock(async () => Response.json(detail({
     cursor: 300, citation: citation(205, 250), omitted: ["history_limit", "association_limit"],
@@ -172,7 +194,7 @@ test("model-memory and unanchored sources are distinct from declared retrieval a
   expect(html).not.toContain("<script>");
   expect(html).not.toContain("<img");
   expect(html).not.toContain('href="javascript:');
-  const associated = renderToStaticMarkup(<CitationView result={{ state: "ok", origin: PRODUCTION_STOA_ORIGIN,
+  const associated = renderToStaticMarkup(<CitationView requestedTarget="L-1@1" result={{ state: "ok", origin: PRODUCTION_STOA_ORIGIN,
     data: detail({ associated_claims: [{ claim_id: "https://attacker.example", version: 1, statement: "literal reference" }],
       associated_evidence: [{ evidence_id: "javascript:bad()", direction: "supports", computed_class: "citation", bears_on_id: "../private" }] }) }} />);
   expect(associated).not.toContain('href="https://attacker.example');

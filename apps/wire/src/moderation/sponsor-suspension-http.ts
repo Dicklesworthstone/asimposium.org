@@ -3,6 +3,7 @@ import {
   SPONSOR_SUSPENSION_SCHEMA_ID,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
+import type { NotificationConfig } from "../email/transactional-email.ts";
 import { validatedProblem } from "../http/envelope";
 import { scanFieldsForCredentials, secretShapedContentProblem } from "../screening/credential-scan";
 import {
@@ -44,6 +45,7 @@ function invalid(detail: string): Response {
 
 export async function sponsorSuspensionHttp(input: {
   db: D1Database;
+  notifications?: NotificationConfig;
   sponsorId: string;
   operatorId?: string;
   method: "GET" | "POST";
@@ -73,6 +75,8 @@ export async function sponsorSuspensionHttp(input: {
           input.operatorId,
           parsed.data,
           input.idempotencyKey,
+          Date.now(),
+          input.notifications,
         ),
       ),
     );

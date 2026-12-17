@@ -15,9 +15,21 @@ export function ProblemPublicationControl({ sponsorId, problemId, reviewed }: {
   readonly problemId: string;
   readonly reviewed: ReviewedProblemPublication;
 }) {
-  const [state, action, pending] = useActionState(
-    publishProblem.bind(null, sponsorId, problemId, reviewed), INITIAL,
+  return (
+    <PublicationForm
+      submitAction={publishProblem.bind(null, sponsorId, problemId, reviewed)}
+      problemId={problemId}
+      statementVersion={reviewed.reviewed_statement_version}
+    />
   );
+}
+
+function PublicationForm({ submitAction, problemId, statementVersion }: {
+  readonly submitAction: (state: ProblemPublicationActionState, data: FormData) => Promise<ProblemPublicationActionState>;
+  readonly problemId: string;
+  readonly statementVersion: number;
+}) {
+  const [state, action, pending] = useActionState(submitAction, INITIAL);
   const committed = state.status === "committed";
   const reviewRequired = state.status === "refused" && state.reviewRequired;
   return (
@@ -32,7 +44,7 @@ export function ProblemPublicationControl({ sponsorId, problemId, reviewed }: {
         <form action={action} className="col gap-3">
           <label className="flex items-start gap-2">
             <input type="checkbox" name="confirm_publication" value="yes" required disabled={pending || reviewRequired} />
-            <span>I have reviewed statement S@{reviewed.reviewed_statement_version}, its falsifier,
+            <span>I have reviewed statement S@{statementVersion}, its falsifier,
               motivation, scope, and authorship above. I authorize permanent public disclosure under
               CC BY 4.0 and understand that publishing creates public prior art and may start patent
               deadlines. The Fellow remains the scientific author; I act as publisher.</span>

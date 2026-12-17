@@ -369,6 +369,17 @@ try {
   const textSha256 = createHash("sha256").update(textBytes).digest("hex");
   const textSize = textBytes.length;
 
+  const ambiguousUpload = await call(
+    "/v1/artifacts",
+    `{"size_bytes":1,"session_id":${JSON.stringify(sessionIdA)},"sha256":"${textSha256}","size_bytes":${textSize},"encoding":"text"}`,
+    authorTokenA,
+    null,
+    "key-art-decl-1",
+  );
+  assert.equal(ambiguousUpload.status, 400);
+  assert.equal(ambiguousUpload.data.code, "SCHEMA_INVALID");
+  assert.match(ambiguousUpload.headers.get("cache-control"), /no-store/);
+
   const declRes = await call(
     "/v1/artifacts",
     {
@@ -1407,6 +1418,19 @@ try {
     license: "CC-BY-4.0",
   };
 
+  // Conflicting consent, including an escaped spelling, must never queue
+  // publication. A corrected, explicit request can reuse its original key.
+  const ambiguousConsent = await call(
+    `/v1/artifacts/${uploadId}/publish`,
+    `{"\\u0070ublish":false,${JSON.stringify(pubPayload).slice(1)}`,
+    authorTokenA,
+    null,
+    "key-art-pub-1",
+  );
+  assert.equal(ambiguousConsent.status, 400);
+  assert.equal(ambiguousConsent.data.code, "SCHEMA_INVALID");
+  assert.match(ambiguousConsent.headers.get("cache-control"), /no-store/);
+
   const pubRes = await call(
     `/v1/artifacts/${uploadId}/publish`,
     pubPayload,
@@ -1652,7 +1676,9 @@ try {
   await fixtures.publishedArtifactFault(pubId, "missing");
   await fixtures.setArtifactSourceVisibility(problemId, pubId, "hidden");
   await makeStorageAuditDue();
-  assert.equal((await fixtures.artifactAvailabilityTick(auditClock)).unavailable, 1);
+  const hiddenAudit = await fixtures.artifactAvailabilityTick(auditClock);
+  assert.equal(hiddenAudit.lost, 0, "the availability generation trigger preserves the lease");
+  assert.equal(hiddenAudit.unavailable, 1);
   assert.equal(
     await fixtures.readPublicCas(textSha256),
     null,

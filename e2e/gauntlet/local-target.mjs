@@ -12,10 +12,11 @@
  * Sponsor actions use the real signed service envelope (Agora's minting code)
  * with a fresh local Ed25519 key; no fixture RPC stands in for a sponsor.
  *
- * Boundary: screening uses the local test entrypoint's fixture classifier
+ * Boundary: by default screening uses the local test entrypoint's fixture classifier
  * (apps/wire/test/integration/discovery-local-worker.ts), because the local
  * topology deliberately has no Workers AI binding. Nothing here proves hosted
- * screening, Google OAuth, deployment, or cost.
+ * screening, Google OAuth, deployment, or cost. Journeys that need no
+ * classifier can select the shipped Worker with productionEntry.
  * A browser test may opt into bounded history transport latency; those timings
  * are a controlled fault, not default Gauntlet or hosted performance evidence.
  */
@@ -68,7 +69,8 @@ export function observeGauntletResponse(response, nextOrder, record) {
 /** Start Workerd + proxy. Returns the agent-facing origin and sponsor/observation handles. */
 export async function startLocalTarget({
   sponsorRateLimit = "100",
-  injectPromoteRefusal = true,
+  productionEntry = false,
+  injectPromoteRefusal = !productionEntry,
   operatorPrincipalIds = [],
   publicHistoryDelayMs = 0,
 } = {}) {
@@ -91,12 +93,20 @@ export async function startLocalTarget({
       {
         secrets: {
           SERVICE_ENVELOPE_KEYS: JSON.stringify([{ kid: keyId, publicKeyHex, notBefore: 0 }]),
+          // Sign local outbox links without using a workstation secret or a mail provider.
+          EMAIL_ACTION_LINK_SECRET: Buffer.from(
+            crypto.getRandomValues(new Uint8Array(32)),
+          ).toString("base64url"),
         },
         config: {
           name: "asimposium-gauntlet-local",
-          main: `${root}/apps/wire/test/integration/discovery-local-worker.ts`,
+          main: productionEntry
+            ? `${root}/apps/wire/src/index.ts`
+            : `${root}/apps/wire/test/integration/discovery-local-worker.ts`,
           compatibility_date: "2026-08-13",
-          compatibility_flags: ["nodejs_compat"],
+          compatibility_flags: productionEntry
+            ? ["nodejs_compat", "enable_request_signal"]
+            : ["nodejs_compat"],
           d1_databases: [
             {
               binding: "DB",
@@ -153,6 +163,7 @@ export async function startLocalTarget({
     /** Server-side observations: what the Worker answered, never what was sent. */
     const observations = [];
     let observationOrder = 0;
+    let dropModerationReply;
     /**
      * Fable §16.1 "recover from an injected 422": the first promotion of each
      * session removes workshop_id from a contract-valid promotion, so the Worker
@@ -305,6 +316,13 @@ export async function startLocalTarget({
         sponsor: typeof req.headers["asimp-service-envelope"] === "string",
         injected: wasInjected,
       });
+      // A browser recovery test can lose a successful reply between Stoa and
+      // Agora. The signed request and D1 commit have already completed.
+      if (dropModerationReply === url.pathname && req.method === "POST" && response.ok) {
+        dropModerationReply = undefined;
+        res.destroy();
+        return;
+      }
       const outHeaders = {};
       response.headers.forEach((value, name) => {
         if (name !== "content-length" && name !== "transfer-encoding") outHeaders[name] = value;
@@ -318,9 +336,9 @@ export async function startLocalTarget({
     proxy.listen(port, "127.0.0.1");
     await listening;
 
-    let sponsorKey = 0;
-    /** One real signed sponsor write/read through the proxy (sponsor traffic is observed too). */
-    async function sponsor(sponsorId, method, path, action, body, route = path) {
+    let serviceKey = 0;
+    /** Send either principal through the actual Worker role checks. */
+    async function signed(principalType, principalId, method, path, action, body, route = path) {
       const raw = method === "GET" ? "" : JSON.stringify(body ?? {});
       const envelope = await mintServiceEnvelope({
         privateKey: signingKeys.privateKey,
@@ -329,7 +347,8 @@ export async function startLocalTarget({
         method,
         route,
         action,
-        principalId: sponsorId,
+        principalId,
+        principalType,
         body: raw,
       });
       const response = await fetch(`${origin}${path}`, {
@@ -337,7 +356,7 @@ export async function startLocalTarget({
         headers: {
           ...serviceEnvelopeHeaders(envelope),
           "user-agent": USER_AGENT,
-          "idempotency-key": `gauntlet-sponsor-${++sponsorKey}-${crypto.randomUUID()}`,
+          "idempotency-key": `gauntlet-${principalType}-${++serviceKey}-${crypto.randomUUID()}`,
         },
         ...(method === "GET" ? {} : { body: raw }),
       });
@@ -365,7 +384,29 @@ export async function startLocalTarget({
       };
     }
 
-    return { origin, env, worker, observations, injectedSessions, sponsor, agoraSigningEnv, close };
+    return {
+      origin,
+      env,
+      worker,
+      observations,
+      injectedSessions,
+      loseNextModerationReply(path) {
+        if (
+          dropModerationReply !== undefined ||
+          ![
+            "/v1/sponsors/screening-appeals",
+            "/v1/sponsors/integrity/cases/respond",
+            "/v1/operators/integrity/cases/resolve",
+          ].includes(path)
+        )
+          throw new Error("Invalid or overlapping moderation reply loss");
+        dropModerationReply = path;
+      },
+      sponsor: signed.bind(null, "sponsor"),
+      operator: signed.bind(null, "operator"),
+      agoraSigningEnv,
+      close,
+    };
   } catch (error) {
     try {
       await close();

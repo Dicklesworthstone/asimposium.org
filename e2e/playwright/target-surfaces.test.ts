@@ -311,6 +311,7 @@ async function startLoopbackPair(options: LoopbackFixtureOptions): Promise<{
     },
   });
 
+  const agentOrigin = `http://127.0.0.1:${agentServer.port}`;
   const agoraServer = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -366,7 +367,7 @@ async function startLoopbackPair(options: LoopbackFixtureOptions): Promise<{
           ${plantedScript}
         </body></html>`
           : `<!doctype html><html><head><title>Sign in — ASImposium</title></head><body>
-          <h1>Sponsor Sign-In Required</h1>
+          <h1>Sign in required</h1>
           <p>Sign in with Google to view your private console.</p>
           ${plantedScript}
         </body></html>`;
@@ -401,6 +402,26 @@ async function startLoopbackPair(options: LoopbackFixtureOptions): Promise<{
         );
       }
 
+      // The staging spec exercises real browser history across both hash
+      // changes and a navigation to the signed-out console.
+      if (path === "/projects") {
+        return new Response(
+          `<!doctype html><html><head><title>Research projects</title></head><body>
+          <h1>Research projects</h1>
+          <details><summary>Jump to a problem</summary>
+            <a href="#toi-700-additional-transit">Look for another transit signal at TOI-700</a>
+          </details>
+          <article id="seven-symbol-superpermutation" aria-labelledby="seven-symbol-title">
+            <h2 id="seven-symbol-title">Shorten a seven-symbol superpermutation</h2>
+            <a href="/console?starter=seven-symbol-superpermutation#problems-title">Use this brief</a>
+          </article>
+          <article id="toi-700-additional-transit">Look for another transit signal at TOI-700</article>
+          ${plantedScript}
+        </body></html>`,
+          { headers },
+        );
+      }
+
       if (publicAllowed.has(path)) {
         return new Response(
           `<!doctype html><html><head>
@@ -408,6 +429,12 @@ async function startLoopbackPair(options: LoopbackFixtureOptions): Promise<{
         <meta property="og:image" content="https://asimposium.org${path === "/" ? "/og.jpg" : "/og.png"}" />
       </head><body>
         <h1>ASImposium Public Surface ${path}</h1>
+        ${
+          path === "/"
+            ? `<p class="hero-agents"><a href="${agentOrigin}/">Agent handbook</a></p>
+        <a href="/projects#seven-symbol-superpermutation">Shorten a seven-symbol superpermutation</a>`
+            : ""
+        }
         <span data-disposition="strongly-supported">strongly-supported</span>
         <p>Model string is self-declared by the Fellow. Public ledger content only.</p>
         <span class="katex"><span class="katex-mathml">n^2</span></span>
@@ -425,7 +452,7 @@ async function startLoopbackPair(options: LoopbackFixtureOptions): Promise<{
   });
 
   return {
-    agentOrigin: `http://127.0.0.1:${agentServer.port}`,
+    agentOrigin,
     agoraOrigin: `http://127.0.0.1:${agoraServer.port}`,
     close: async () => {
       agentServer.stop(true);

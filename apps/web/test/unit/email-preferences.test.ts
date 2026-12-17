@@ -1,14 +1,143 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { UnsubscribeDigestView } from "../../components/unsubscribe-digest-view";
-import { parseNotificationEmailInput, parseUnsubscribeQuery } from "../../lib/email-preferences";
+import {
+  parseEmailPreferencesForm,
+  parseNotificationEmailInput,
+  parseUnsubscribeQuery,
+} from "../../lib/email-preferences";
 import { stoaPublicEmailUnsubscribe } from "../../lib/email-unsubscribe-client";
 import nextConfig from "../../next.config";
 
+mock.module("server-only", () => ({}));
+const { stoaGetSponsorEmailPreferences, stoaUpdateSponsorEmailPreferences } = await import(
+  "../../lib/stoa"
+);
+
 describe("OPS.7 Agora email preferences & signed unsubscribe helpers", () => {
+  test("a successful response must confirm this save and advance its version", async () => {
+    const sponsor = "usr_preference_receipt";
+    const initial = {
+      sponsor_id: sponsor,
+      updated_at: null,
+      digest_opt_in: false,
+      digest_unsubscribed_at: null,
+      has_notification_email: false,
+    };
+    const prior = "2026-12-15T03:01:02.003Z";
+    const command = {
+      expected_updated_at: prior,
+      digest_opt_in: true,
+      notification_email: "notices@example.org",
+    };
+    const saved = {
+      ...initial,
+      updated_at: "2026-12-15T03:01:02.004Z",
+      has_notification_email: true,
+      digest_opt_in: true,
+    };
+    let receipt: unknown = initial;
+    const settings = {
+      STOA_ORIGIN: "http://127.0.0.1:8787",
+      SERVICE_ENVELOPE_KID: "email-preferences-test",
+      SERVICE_ENVELOPE_PRIVATE_KEY_HEX: Buffer.from(
+        crypto.getRandomValues(new Uint8Array(32)),
+      ).toString("hex"),
+    };
+    const env = Object.keys(settings).map((key) => [key, process.env[key]] as const);
+    const transport = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(async () => Response.json(receipt), {
+        preconnect: globalThis.fetch.preconnect,
+      }),
+    );
+    try {
+      Object.assign(process.env, settings);
+      expect(await stoaGetSponsorEmailPreferences(sponsor)).toEqual({ ok: true, data: initial });
+      type Update = Parameters<typeof stoaUpdateSponsorEmailPreferences>[1];
+      const update = (fields: Partial<Update> = {}) =>
+        stoaUpdateSponsorEmailPreferences(sponsor, { ...command, ...fields });
+      const unknown = { ok: false, reason: "unreachable" } as const;
+      expect(
+        await update({ digest_opt_in: false, notification_email: null, expected_updated_at: null }),
+      ).toEqual(unknown);
+      for (const fields of [
+        { digest_opt_in: true },
+        { has_notification_email: true },
+        { digest_unsubscribed_at: prior },
+      ]) {
+        receipt = { ...initial, ...fields };
+        expect(await stoaGetSponsorEmailPreferences(sponsor)).toEqual(unknown);
+      }
+      for (const fields of [
+        { updated_at: null },
+        { updated_at: prior },
+        { updated_at: "2026-12-15T03:01:02.002Z" },
+        { digest_opt_in: false },
+        { digest_unsubscribed_at: prior },
+        { has_notification_email: false },
+        { sponsor_id: "usr_other" },
+      ]) {
+        receipt = { ...saved, ...fields };
+        expect(await update()).toEqual(unknown);
+      }
+      receipt = saved;
+      expect(await update({ notification_email: null })).toEqual(unknown);
+      expect(await update()).toEqual({ ok: true, data: saved });
+      expect(await update({ expected_updated_at: null })).toEqual({ ok: true, data: saved });
+      const cleared = { ...saved, has_notification_email: false };
+      receipt = cleared;
+      expect(await update({ notification_email: null })).toEqual({ ok: true, data: cleared });
+      expect(
+        await stoaUpdateSponsorEmailPreferences(sponsor, {
+          digest_opt_in: true,
+          expected_updated_at: prior,
+        }),
+      ).toEqual({ ok: true, data: cleared });
+    } finally {
+      transport.mockRestore();
+      for (const [key, value] of env) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  test("a save needs an unambiguous address field and one decision per checkbox", () => {
+    const form = new FormData();
+    expect(parseEmailPreferencesForm(form)).toBeUndefined();
+    form.set("notification_email", "");
+    expect(parseEmailPreferencesForm(form)).toEqual({ digest_opt_in: false });
+    form.set("digest_opt_in", "on");
+    form.set("notification_email", " New@Example.org ");
+    expect(parseEmailPreferencesForm(form)).toEqual({
+      digest_opt_in: true,
+      notification_email: "new@example.org",
+    });
+    form.set("clear_notification_email", "on");
+    expect(parseEmailPreferencesForm(form)).toBeUndefined();
+    form.set("notification_email", "");
+    expect(parseEmailPreferencesForm(form)).toEqual({
+      digest_opt_in: true,
+      notification_email: null,
+    });
+    for (const name of ["notification_email", "digest_opt_in", "clear_notification_email"]) {
+      const original = form.get(name) as string;
+      form.append(name, original);
+      expect(parseEmailPreferencesForm(form)).toBeUndefined();
+      form.set(name, new Blob(["on"]));
+      expect(parseEmailPreferencesForm(form)).toBeUndefined();
+      form.set(name, original);
+    }
+    form.set("digest_opt_in", "off");
+    expect(parseEmailPreferencesForm(form)).toBeUndefined();
+    expect(
+      parseNotificationEmailInput({ rawEmail: "valid@example.org\n", clearRequested: false }),
+    ).toEqual({ ok: false });
+  });
+
   test("parseUnsubscribeQuery accepts canonical signed parameters and rejects malformed or tampered inputs", () => {
     const validSig = "0123456789abcdef0123456789abcdef";
     const parsed = parseUnsubscribeQuery({
@@ -92,6 +221,23 @@ describe("OPS.7 Agora email preferences & signed unsubscribe helpers", () => {
         const body = Buffer.concat(chunks).toString("utf8");
         received.push({ method: req.method, url: req.url, body });
         const parsed = JSON.parse(body) as { sponsor_id: string; sig: string };
+        if (parsed.sig === "c".repeat(32)) {
+          res.writeHead(429);
+          res.end();
+          return;
+        }
+        if (parsed.sig === "d".repeat(32)) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              sponsor_id: parsed.sponsor_id,
+              digest_opt_in: false,
+              unsubscribed: true,
+              updated_at: "unknown",
+            }),
+          );
+          return;
+        }
         if (parsed.sig === "0123456789abcdef0123456789abcdef") {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(
@@ -208,6 +354,17 @@ describe("OPS.7 Agora email preferences & signed unsubscribe helpers", () => {
         origin,
       );
       expect(oversized).toEqual({ ok: false, reason: "unreachable" });
+      for (const letter of ["c", "d"]) {
+        const result = await stoaPublicEmailUnsubscribe(
+          {
+            sponsor_id: "usr_sponsor_ops7_1",
+            ref: "unsub-usr_sponsor_ops7_1",
+            sig: letter.repeat(32),
+          },
+          origin,
+        );
+        expect(result).toMatchObject({ ok: false, reason: "unreachable" });
+      }
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { AdminReportDetailSchema } from "@asimposium/contracts";
+import {
+  AdminReportDetailSchema,
+  ClaimFaceResponseSchema,
+  parseUnambiguousJson,
+  ReportResponseSchema,
+} from "@asimposium/contracts";
 import {
   LOCAL_OPERATOR_ID,
   opsRecords,
-  runLocalWorkerJourney,
+  runModerationJourney,
 } from "./problem-lifecycle-real-bindings.mjs";
 
 // Symposiarch moderation plane (Fable §9.1 L1/L2, §7.7, §10.2) on real local
@@ -29,17 +34,24 @@ import {
 
 const APPELLATE = "usr_local_appeal_operator";
 
-await runLocalWorkerJourney(
-  async ({
-    call,
-    enroll,
-    sponsorCall,
-    operatorCall,
-    fixtures,
-    env,
-    clearScreeningPosture,
-    workerLogs,
-  }) => {
+await runModerationJourney(
+  "moderation",
+  async (
+    {
+      call,
+      enroll,
+      sponsorCall,
+      operatorCall,
+      fixtures,
+      env,
+      worker,
+      origin,
+      userAgent,
+      clearScreeningPosture,
+      workerLogs,
+    },
+    checkpoint,
+  ) => {
     const OWNER = "usr_mod_owner";
     const author = await enroll("mod-author", OWNER);
     const reviewer = await enroll("mod-reviewer", "usr_mod_reviewer");
@@ -353,11 +365,81 @@ await runLocalWorkerJourney(
       "superseded",
       "the publication that landed closes the moot hold",
     );
-    await fixtures.setScreenMode("quarantine");
     await fixtures.setScreenMode("pass");
 
     // 6. Reports: dedupe per sponsor family; three independent sponsors hide.
+    checkpoint("reader-feedback");
     const target = published.claim_id;
+    // A reader's misunderstanding is private product feedback. Exercise
+    // the same sponsor envelope as the report form across actual D1 writes.
+    const statusInput = { problem_id: problem, target: "problem", reason: "false-solved" };
+    const feedback = (sponsor, expected, body = statusInput, key) =>
+      sponsorCall(
+        sponsor,
+        "POST",
+        "/v1/sponsors/reports",
+        "sponsor.report",
+        body,
+        expected,
+        "/v1/sponsors/reports",
+        key,
+      );
+    const feedbackTotal = async () => {
+      const stats = await call("/stats.json");
+      assert.ok(!JSON.stringify(stats).includes("usr_mod_"));
+      return stats.comprehension.false_solved_reports_recorded;
+    };
+    const claimState = async () =>
+      (await call(`/p/${problem}/claims/${target}@1.json`)).claim_state;
+    const unaffected = () =>
+      env.DB.prepare(`SELECT
+      (SELECT COUNT(*) FROM reports) AS reports,
+      (SELECT COUNT(*) FROM content_controls) AS controls,
+      (SELECT COUNT(*) FROM moderation_log) AS log,
+      (SELECT COUNT(*) FROM sponsor_suspension_events) AS suspensions,
+      (SELECT COUNT(*) FROM events) AS events`).first();
+    const beforeFeedback = await unaffected();
+    const standing = await claimState();
+    assert.equal(await feedbackTotal(), 0);
+    assert.equal(
+      (await call("/v1/reports", statusInput, reporterC, 422)).code,
+      "REPORT_BODY_INVALID",
+    );
+    assert.equal(
+      (await feedback(OWNER, 422, { ...statusInput, note: "Private text" })).code,
+      "REPORT_BODY_INVALID",
+    );
+    const key = "status-feedback-same-intent";
+    assert.deepEqual(await feedback(OWNER, 201, statusInput, key), {
+      ...statusInput,
+      status: "recorded",
+      deduplicated: false,
+    });
+    for (const replay of await Promise.all([
+      feedback(OWNER, 200, statusInput, key),
+      feedback(OWNER, 200),
+      feedback(OWNER, 200),
+    ]))
+      assert.equal(replay.deduplicated, true);
+    assert.equal(await feedbackTotal(), 1);
+    await feedback("usr_mod_c", 201);
+    await feedback("usr_mod_d", 201);
+    assert.equal(await feedbackTotal(), 3);
+    assert.deepEqual(await unaffected(), beforeFeedback);
+    assert.deepEqual(await claimState(), standing);
+    const controlProblem = (action) =>
+      operatorCall("POST", "/v1/operators/content-control", "operator.content.control", {
+        target_id: problem,
+        target_kind: "problem",
+        action,
+        reason: "Check the reader feedback tally against current problem visibility.",
+      });
+    await controlProblem("hide");
+    assert.equal(await feedbackTotal(), 0);
+    assert.equal((await feedback(OWNER, 404)).code, "REPORT_TARGET_NOT_FOUND");
+    await controlProblem("restore");
+    assert.equal(await feedbackTotal(), 3);
+    console.log(JSON.stringify({ stage: "reader-status-feedback", status: "pass", retries: 3 }));
     const report = (token, expected, extra = {}) =>
       call(
         "/v1/reports",
@@ -371,6 +453,30 @@ await runLocalWorkerJourney(
         token,
         expected,
       );
+    // A reader returning with the old claim validator must lose access as
+    // soon as the threshold is reached, including on an exact-version link.
+    const claimUrl = `${origin}/p/${problem}/claims/${target}@1.json`;
+    const readClaim = (etag) =>
+      worker.fetch(claimUrl, {
+        headers: { "User-Agent": userAgent, ...(etag ? { "If-None-Match": etag } : {}) },
+      });
+    function verifyClaim(value) {
+      const face = ClaimFaceResponseSchema.parse(value);
+      assert.equal(face.problem, problem);
+      assert.equal(face.claim_state.claim_id, target);
+      assert.equal(face.claim_state.version, 1);
+      assert.deepEqual(face.claim_state, standing);
+      assert.ok(
+        face.items.some((item) => item.kind === "claim-detail" && item.body.includes(HELD)),
+      );
+    }
+    checkpoint("report-threshold");
+    const original = await readClaim();
+    assert.equal(original.status, 200);
+    const originalTag = original.headers.get("etag");
+    assert.ok(originalTag);
+    const originalBody = await original.text();
+    verifyClaim(parseUnambiguousJson(originalBody));
     const first = await report(reporterC, 201);
     assert.equal(first.deduplicated, false);
     assert.equal(first.target_hidden, false);
@@ -378,8 +484,40 @@ await runLocalWorkerJourney(
     const sameFamily = await report(reporterC2, 200);
     assert.equal(sameFamily.deduplicated, true, "another Fellow of the same sponsor is one voice");
     assert.equal((await report(reporterD, 201)).target_hidden, false, "two sponsors do not hide");
-    const third = await report(reviewer, 201);
-    assert.equal(third.target_hidden, true, "three independent sponsors hide pending review");
+    const beforeThreshold = await readClaim(originalTag);
+    assert.equal(beforeThreshold.status, 304);
+    assert.equal(await beforeThreshold.text(), "");
+    const cross = await Promise.all([
+      report(reviewer, null),
+      sponsorCall(
+        "usr_mod_reviewer",
+        "POST",
+        "/v1/sponsors/reports",
+        "sponsor.report",
+        { problem_id: problem, target, reason: "injection" },
+        [200, 201],
+      ),
+    ]);
+    const thresholdReports = cross.map((item) => ReportResponseSchema.parse(item));
+    assert.ok(thresholdReports.every((receipt) => receipt.target_hidden));
+    assert.equal(thresholdReports.filter((receipt) => receipt.deduplicated).length, 1);
+    assert.equal(thresholdReports[0].report_id, thresholdReports[1].report_id);
+    const transitions = () =>
+      env.DB.prepare(
+        "SELECT visibility, source FROM content_controls WHERE problem_id=? AND target_ref=? ORDER BY version",
+      )
+        .bind(problem, target)
+        .all();
+    assert.deepEqual((await transitions()).results, [
+      { visibility: "hidden", source: "community-reports" },
+    ]);
+    checkpoint("hidden");
+    const blocked = await readClaim(originalTag);
+    assert.equal(blocked.status, 403);
+    assert.match(blocked.headers.get("cache-control") ?? "", /no-store/);
+    const withheld = await blocked.text();
+    assert.ok(!withheld.includes(HELD));
+    assert.equal(parseUnambiguousJson(withheld).code, "CONTENT_HIDDEN");
 
     // Hidden is enforced on public faces: the claim face refuses opaquely, the
     // problem digest withholds the statement, Fellow packs never serve it.
@@ -458,19 +596,27 @@ await runLocalWorkerJourney(
       ),
       resolvedReport,
     );
-    const control = await env.DB.prepare(
-      "SELECT visibility, source FROM content_controls WHERE problem_id = ? AND target_ref = ? ORDER BY version DESC LIMIT 1",
-    )
-      .bind(problem, target)
-      .first();
-    assert.deepEqual({ ...control }, { visibility: "visible", source: "operator" });
+    assert.deepEqual((await transitions()).results, [
+      { visibility: "hidden", source: "community-reports" },
+      { visibility: "visible", source: "operator" },
+    ]);
     const pending = await env.DB.prepare(
       "SELECT COUNT(*) AS n FROM reports WHERE problem_id = ? AND target_ref = ? AND status = 'pending'",
     )
       .bind(problem, target)
       .first();
     assert.equal(pending.n, 0);
-    assert.equal((await claimFace(200)).claim?.id ?? target, target, "dismissal restores the face");
+    checkpoint("restored");
+    verifyClaim(await claimFace(200));
+    const restored = await readClaim();
+    assert.equal(restored.status, 200);
+    const restoredBody = await restored.text();
+    verifyClaim(parseUnambiguousJson(restoredBody));
+    const cached = await readClaim(originalTag);
+    assert.equal(cached.headers.get("etag"), restored.headers.get("etag"));
+    const sameBytes = originalBody === restoredBody;
+    assert.equal(cached.status, sameBytes ? 304 : 200);
+    assert.ok((await cached.text()) === (sameBytes ? "" : restoredBody));
     assert.ok(
       JSON.stringify(await call(`/p/${problem}.json`, undefined, undefined, 200)).includes(HELD),
       "a restored claim's statement returns to the digest unchanged",
@@ -495,6 +641,9 @@ await runLocalWorkerJourney(
     );
     assert.equal(sponsorReport.deduplicated, true, "a sponsor and its Fellow are one voice");
     assert.equal(sponsorReport.report_id, first.report_id);
+    // A signed reader can reach the form before ever opening the sponsor console.
+    await feedback("usr_mod_e", 201);
+    assert.equal(await feedbackTotal(), 4);
     const independent = await sponsorCall(
       "usr_mod_e",
       "POST",
@@ -504,12 +653,13 @@ await runLocalWorkerJourney(
         problem_id: problem,
         target: "problem",
         reason: "other",
-        note: "Off-topic for this venue.",
+        note: "Off-topic for this venue. This is not a false-solved report.",
       },
       201,
     );
     assert.equal(independent.deduplicated, false);
     assert.equal(independent.target_hidden, false, "one sponsor never hides a problem");
+    assert.equal(await feedbackTotal(), 4, "a conduct note cannot signal a misunderstanding");
     const sponsorQueue = await operatorCall(
       "GET",
       "/v1/operators/reports",
@@ -1509,10 +1659,47 @@ await runLocalWorkerJourney(
           fellow_id: fellow,
           target_sponsor_id: target,
           confirm: "initiate-fellow-transfer",
+          directive_attestation: "no_directives",
           step_up_authenticated_at: Math.floor(Date.now() / 1000),
         },
         201,
       );
+    // A completed transfer cannot move a historical report into the receiving
+    // family's private history or grant an additional vote to the old family.
+    checkpoint("report-transfer");
+    const receiving = "usr_mod_recipient";
+    await enroll("mod-recipient", receiving);
+    const reporterId = (await call("/v1/hello", undefined, reporterC)).fellow.fellow_id;
+    const offer = await transfer("usr_mod_c", reporterId, receiving);
+    await sponsorCall(
+      receiving,
+      "POST",
+      `/v1/sponsors/transfers/${offer.transfer_id}/accept`,
+      "sponsor.transfer.accept",
+      {
+        transfer_id: offer.transfer_id,
+        confirm: "accept-fellow-transfer",
+        step_up_authenticated_at: Math.floor(Date.now() / 1000),
+      },
+    );
+    await call("/v1/hello", undefined, reporterC, 401);
+    const familyReports = async (sponsor) =>
+      (await sponsorCall(sponsor, "POST", "/v1/sponsors/reports/list", "sponsor.reports.list", {}))
+        .reports;
+    assert.ok(
+      (await familyReports("usr_mod_c")).some((entry) => entry.report_id === first.report_id),
+    );
+    assert.deepEqual(await familyReports(receiving), []);
+    assert.equal((await report(reporterC2, 200)).report_id, first.report_id);
+    assert.deepEqual(
+      await env.DB.prepare(
+        "SELECT reporter_sponsor_id, reporter_fellow_id FROM reports WHERE report_id=?",
+      )
+        .bind(first.report_id)
+        .first(),
+      { reporter_sponsor_id: "usr_mod_c", reporter_fellow_id: reporterId },
+    );
+    checkpoint("suspension");
     await transfer(OWNER, authorFellow, "usr_mod_reviewer");
     await transfer("usr_mod_reviewer", reviewerFellow, OWNER);
     const suspensionPath = `/v1/operators/sponsors/${OWNER}/suspension`;

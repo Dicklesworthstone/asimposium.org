@@ -31,6 +31,7 @@ export const SPONSOR_DATA_EXPORT_SECTIONS = [
   "private_statements",
   "briefs",
   "follows",
+  "reader_status_feedback",
   "public_events",
 ] as const;
 export const SponsorDataExportSectionSchema = z.enum(SPONSOR_DATA_EXPORT_SECTIONS);
@@ -218,6 +219,11 @@ export const SponsorDataExportRecordSchema = z.discriminatedUnion("kind", [
     updated_at: timestamp,
   }),
   record("follows", { problem_id: ProblemIdSchema, following: z.boolean(), updated_at: ordinal }),
+  record("reader_status_feedback", {
+    problem_id: ProblemIdSchema,
+    reason: z.literal("false-solved"),
+    created_at: timestamp,
+  }),
   record("public_events", {
     event_id: identifier,
     problem_id: ProblemIdSchema,

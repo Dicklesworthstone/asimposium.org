@@ -19,6 +19,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
+import { ClaimsListResponseSchema } from "../../packages/contracts/src/claims-list.ts";
 import {
   EnrollmentApprovedResponseSchema,
   EnrollmentClaimResponseSchema,
@@ -28,7 +29,11 @@ import {
   FellowTokenSchema,
 } from "../../packages/contracts/src/enrollment.ts";
 import { FellowCardResponseSchema } from "../../packages/contracts/src/fellow-card.ts";
-import { ClaimFaceResponseSchema } from "../../packages/contracts/src/ledger.ts";
+import {
+  ClaimFaceResponseSchema,
+  ProblemFaceResponseSchema,
+  PublicLedgerProblemIdSchema,
+} from "../../packages/contracts/src/ledger.ts";
 import { ClaimIdSchema } from "../../packages/contracts/src/scientific-provenance.ts";
 import {
   PromoteRequestSchema,
@@ -41,7 +46,9 @@ import {
   WorkshopPushResponseSchema,
 } from "../../packages/contracts/src/sessions.ts";
 import {
+  StatementHistoryResponseSchema,
   StatementResponseSchema,
+  statementHistoryPath,
   statementVersionPath,
 } from "../../packages/contracts/src/statements.ts";
 import { HARNESS_ADAPTERS } from "./adapters.ts";
@@ -349,6 +356,7 @@ export function parseJoinUrlEntry(line, index, defaults = {}) {
   let joinUrl;
   let problemId = defaults.problemId ?? "";
   let sponsorId = defaults.sponsorId ?? "";
+  let statementVersion;
   let harness;
   if (trimmed.startsWith("{")) {
     let parsed;
@@ -361,6 +369,11 @@ export function parseJoinUrlEntry(line, index, defaults = {}) {
       throw new Error(`GAUNTLET_JOIN_URL_INVALID: line ${index + 1} missing join_url`);
     }
     joinUrl = parsed.join_url.trim();
+    if (parsed.statement_version !== undefined) {
+      if (!Number.isSafeInteger(parsed.statement_version) || parsed.statement_version < 1)
+        throw new Error(`GAUNTLET_JOIN_URL_INVALID: line ${index + 1} invalid statement version`);
+      statementVersion = parsed.statement_version;
+    }
     if (typeof parsed.problem_id === "string" && parsed.problem_id.trim() !== "") {
       problemId = parsed.problem_id.trim();
     }
@@ -406,6 +419,7 @@ export function parseJoinUrlEntry(line, index, defaults = {}) {
     problemId,
     sponsorId,
     harness: harness ?? defaultHarness,
+    ...(statementVersion === undefined ? {} : { statementVersion }),
   };
 }
 
@@ -1041,6 +1055,142 @@ function firstPromotion(snapshot, entry, publicClaims) {
   });
 }
 
+// Public evidence of an opportunity, never permission or an observed move. Do
+// not redeem invitations, probe private grants or put a board ID into a report.
+export async function inspectClaimOpportunity(origin, problem, allowLoopback = false) {
+  const unknown = { state: "unknown" };
+  const checked = validateStagingAgentOrigin(origin, { allowLoopback });
+  if (!checked.ok || !PublicLedgerProblemIdSchema.safeParse(problem).success) return unknown;
+  const signal = AbortSignal.timeout(15_000);
+  async function read(path, schema) {
+    const response = await fetch(checked.origin + path, {
+      headers: { accept: "application/json", "user-agent": USER_AGENT },
+      redirect: "error",
+      signal,
+    });
+    if (!response.ok) throw new Error("unavailable");
+    return schema.parse(await response.json());
+  }
+  try {
+    const base = `/p/${encodeURIComponent(problem)}`;
+    const face = await read(`${base}.json`, ProblemFaceResponseSchema);
+    if (face.problem !== problem) return unknown;
+    if (!["active", "dormant", "under-result-review"].includes(face.problem_status))
+      return { state: "lifecycle" };
+    const through = face.cursor;
+    const history = await read(
+      statementHistoryPath(problem, "json", { through }),
+      StatementHistoryResponseSchema,
+    );
+    const latest = history.statements.at(-1);
+    if (
+      !latest ||
+      history.problem_id !== problem ||
+      history.cursor !== through ||
+      history.after !== 0 ||
+      history.omitted.length
+    )
+      return unknown;
+    const exact = await read(
+      statementVersionPath(problem, latest.version, "json", { through }),
+      StatementResponseSchema,
+    );
+    if (
+      exact.problem_id !== problem ||
+      exact.cursor !== through ||
+      exact.statement.version !== latest.version ||
+      exact.statement.publication.payload_sha256 !== latest.publication.payload_sha256
+    )
+      return unknown;
+    const claims = new Set();
+    let after = 0;
+    for (;;) {
+      const page = await read(
+        `${base}/claims.json?through=${through}&after=${after}`,
+        ClaimsListResponseSchema,
+      );
+      if (
+        page.problem_id !== problem ||
+        page.cursor !== through ||
+        page.after !== after ||
+        page.omitted.some((reason) => reason !== "page_limit")
+      )
+        return unknown;
+      for (const { id, version, stale } of page.claims) {
+        // Same maximum as loadReplacementClaimMove. Never turn truncation
+        // or a hidden admission into a fresh first-claim slot.
+        if (stale || claims.has(id) || claims.size >= 16) return unknown;
+        claims.add(id);
+        const claim = await read(
+          closedClaimPath(problem, id, version, through),
+          ClaimFaceResponseSchema,
+        );
+        const head = claim.claim_state;
+        if (
+          claim.problem !== problem ||
+          claim.cursor !== through ||
+          head.claim_id !== id ||
+          head.version !== version ||
+          head.latest_version !== version ||
+          head.stale
+        )
+          return unknown;
+        if (!["refuted", "withdrawn"].includes(head.disposition)) return { state: "open_claim" };
+      }
+      if (page.next_after === null) break;
+      if (!page.claims.length || claims.size >= 16) return unknown;
+      after = page.next_after;
+    }
+    const current = await read(`${base}.json`, ProblemFaceResponseSchema);
+    if (
+      current.problem !== problem ||
+      current.cursor !== through ||
+      current.problem_status !== face.problem_status ||
+      current.fingerprint !== face.fingerprint
+    )
+      return unknown;
+    return { state: claims.size ? "replacement" : "first", version: latest.version };
+  } catch {
+    return unknown;
+  }
+}
+
+// Invitations are already fixed to a single problem. Both a first claim and
+// a replacement consume the one available move there. An earlier unmetered
+// harness can consume it too. No credit for hypothetical future withdrawals.
+export function assessClaimOpportunities(entries, observations) {
+  const reserved = new Set();
+  const reasons = {};
+  let measurable = 0;
+  let possible = 0;
+  for (const { problemId, harness, statementVersion } of entries) {
+    const metered = supportsFirstPromotionAccounting(harness);
+    if (metered) measurable++;
+    const observed = observations.get(problemId);
+    let reason = observed?.state ?? "unknown";
+    if (reason === "first" || reason === "replacement") {
+      if (statementVersion !== undefined && observed.version !== statementVersion)
+        reason = "stale_statement";
+      else if (reserved.has(problemId)) reason = "shared_opportunity";
+      else {
+        reserved.add(problemId);
+        if (metered) possible++;
+      }
+    }
+    reasons[reason] = (reasons[reason] ?? 0) + 1;
+  }
+  const required = Math.ceil(GAUNTLET_REQUIRED_ATTEMPTS * GAUNTLET_PASS_FRACTION);
+  return {
+    assigned_attempts: entries.length,
+    measurable_attempts: measurable,
+    potentially_scorable: possible,
+    required_completions: required,
+    reasons,
+    permissions: "unverified_until_approval",
+    status: possible >= required && !reasons.stale_statement ? "conditional" : "blocked",
+  };
+}
+
 /**
  * Execute a full staging Cold-Agent Gauntlet cohort (default 10 attempts across >= 3 harnesses).
  * Every attempt verdict comes strictly from `gauntletVerdict` over proxy + anonymous public facts.
@@ -1120,6 +1270,19 @@ export async function runStagingCohort({
       emit({ status: "blocked", code, prerequisites });
       return { ok: false, exitCode: 78, code, results, scorecard: null, attempts };
     }
+    const observations = new Map();
+    for (const { problemId } of entries) {
+      if (!observations.has(problemId))
+        observations.set(
+          problemId,
+          await inspectClaimOpportunity(upstreamOrigin, problemId, allowLoopback),
+        );
+    }
+    const preflight = assessClaimOpportunities(entries, observations);
+    const code = "GAUNTLET_STAGING_CLAIM_OPPORTUNITIES";
+    emit({ code, ...preflight });
+    if (preflight.status === "blocked")
+      return { ok: false, exitCode: 78, code, results, scorecard: null, attempts };
   }
   for (const entry of entries) {
     const proxy = await startStagingRecordingProxy({

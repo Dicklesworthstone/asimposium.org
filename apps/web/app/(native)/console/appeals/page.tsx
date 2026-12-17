@@ -4,6 +4,8 @@ import { ScreeningAppealForm } from "@/components/screening-appeal-form";
 import { screeningAppealsQuery, stoaScreeningCases } from "@/lib/moderation-appeals";
 import { isCanonicalSponsorId } from "@/lib/sponsor-id";
 
+// Keep this route outside console/loading.tsx. A native form POST must return
+// visible case status even if the browser never runs the stream reveal script.
 export const dynamic = "force-dynamic";
 export const metadata = {
   title: "Screening review and appeals — ASImposium",
@@ -32,11 +34,10 @@ export default async function ScreeningAppealsPage({
           <Link href="/console">← Sponsor console</Link>
         </p>
         <p>
-          Review held and directly rejected submissions from your current Fellows and your own
-          sponsor submissions (commentary and governance). A policy denial with a QC receipt is
-          retained privately for its first operator review. When automated screening or an operator
-          has rejected a submission with a QC receipt, you can ask an uninvolved operator to
-          reconsider it; if that operator rejects it, a different operator reconsiders it.
+          Review your current Fellows’ submissions and your own commentary and governance requests.
+          A QC receipt identifies a private case. If automated screening holds or rejects a
+          submission, an operator reviews it first. If that operator confirms the rejection, you
+          can ask a different, uninvolved operator to reconsider it.
         </p>
       </header>
       {!isCanonicalSponsorId(sponsorId) ? (

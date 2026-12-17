@@ -39,6 +39,23 @@ describe("W10.3 Epistemic control-fixture corpus + Rev 3.1 independence-manufact
     expect(negatives.every((d) => d.pass)).toBe(true);
   });
 
+  test("a computational search can specify a domain or a detection floor", () => {
+    const bounded = corpus.fixtures.find((fixture) => fixture.id === "EP-013");
+    if (!bounded) throw new Error("Missing bounded negative search");
+    for (const [scope, detection_floor, expected] of [
+      ["2 ≤ n ≤ 40", "", "computation"],
+      ["", "Detect residuals above 0.001", "computation"],
+      [" ", "\t", "heuristic"],
+    ] as const) {
+      const input = { ...bounded.input, scope, detection_floor };
+      const [decision] = evaluateEpistemicCorpus({ ...corpus, fixtures: [{ ...bounded, input }] });
+      expect(decision?.decision_path).toContain(`class=${expected}`);
+      expect(decision?.pass).toBe(expected === "computation");
+      if (expected === "heuristic")
+        expect(decision?.decision_path).toContain("p5_no_detection_floor_coerced_to_heuristic");
+    }
+  });
+
   test("SHOULD-FAIL CONTROL: mutating an expected outcome trips the regression harness loudly", () => {
     const mutated = {
       ...corpus,

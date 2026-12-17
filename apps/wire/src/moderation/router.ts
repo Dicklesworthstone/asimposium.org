@@ -14,9 +14,10 @@
 import {
   MODERATION_LOG_SCHEMA_ID,
   ModerationLogResponseSchema,
-  type ReportRequest,
   ReportRequestSchema,
   ReportResponseSchema,
+  SponsorReportSubmissionSchema,
+  StatusFeedbackReceiptSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { type Context, Hono } from "hono";
@@ -41,6 +42,7 @@ import {
   listModerationLog,
   REPORTS_PER_SPONSOR_PER_DAY,
   ReportRateLimitedError,
+  recordStatusFeedback,
 } from "./store.ts";
 import { resolveReportTarget } from "./target.ts";
 
@@ -70,7 +72,7 @@ function privateNoStore(response: Response): Response {
   return response;
 }
 
-function reportBodyInvalid(detail: string): Response {
+function reportBodyInvalid(detail: string, sponsor = false): Response {
   return privateNoStore(
     problem({
       status: 422,
@@ -78,7 +80,10 @@ function reportBodyInvalid(detail: string): Response {
       title: "The report does not match the contract",
       detail,
       fixHint:
-        "Send {problem_id, target, reason, note?}: target is 'problem' or a public object id such as C-12; reason is one of injection, safety, harassment, sexual-content, spam, privacy, integrity, other.",
+        "Send {problem_id, target, reason, note?}. Use 'problem' or a public object id such as C-12 for the target. Choose injection, safety, harassment, sexual-content, spam, privacy, integrity or other." +
+        (sponsor
+          ? " For status feedback use target 'problem', reason 'false-solved' and omit note."
+          : ""),
       rule: "A5",
       extensions: { schema: REPORTS_SCHEMA, example: REPORT_EXAMPLE },
     }),
@@ -96,20 +101,25 @@ export interface Reporter {
 /**
  * File one report for an authenticated reporter (Fable §9.1 L2). Shared by
  * the Fellow bearer route and the sponsor's signed-envelope route, so both
- * surfaces enforce one contract, one dedupe rule and one budget: a sponsor
- * and that sponsor's Fellows are a single accountable voice.
+ * a sponsor and that sponsor's Fellows share one conduct vote and budget.
+ * Only a signed sponsor can submit separate reader feedback.
  */
 export async function fileReportRequest(
   db: D1Database,
   reporter: Reporter,
   raw: unknown,
 ): Promise<Response> {
-  const result = ReportRequestSchema.safeParse(raw);
+  const result = (
+    reporter.reporterClass === "sponsor" ? SponsorReportSubmissionSchema : ReportRequestSchema
+  ).safeParse(raw);
   if (!result.success)
-    return reportBodyInvalid("The JSON body does not match the report contract.");
-  const parsed: ReportRequest = result.data;
+    return reportBodyInvalid(
+      "The JSON body does not match the report contract.",
+      reporter.reporterClass === "sponsor",
+    );
+  const parsed = result.data;
   // A note is private to the operator, but it is still stored bytes.
-  const secrets = scanFieldsForCredentials({ note: parsed.note });
+  const secrets = scanFieldsForCredentials({ note: "note" in parsed ? parsed.note : undefined });
   if (secrets.length > 0) {
     return secretShapedContentProblem(secrets, {
       ...REPORT_EXAMPLE,
@@ -141,6 +151,21 @@ export async function fileReportRequest(
       parsed.target,
       target.targetKind,
     );
+    if (parsed.reason === "false-solved") {
+      if (!source || target.targetKind !== "problem") throw new ReportSourceUnavailableError();
+      const deduplicated = await recordStatusFeedback(
+        db,
+        parsed.problem_id,
+        reporter.reporterSponsorId,
+        source,
+      );
+      return privateNoStore(
+        Response.json(
+          StatusFeedbackReceiptSchema.parse({ ...parsed, status: "recorded", deduplicated }),
+          { status: deduplicated ? 200 : 201 },
+        ),
+      );
+    }
     filed = await fileReport(db, {
       problemId: parsed.problem_id,
       targetKind: target.targetKind,

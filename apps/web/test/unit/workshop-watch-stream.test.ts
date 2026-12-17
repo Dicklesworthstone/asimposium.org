@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  WORKSHOP_WATCH_HEARTBEAT_MS,
   WORKSHOP_WATCH_INTERVAL_MS,
   WORKSHOP_WATCH_MAX_REFRESHES,
   WORKSHOP_WATCH_TIMEOUT_MS,
@@ -65,12 +66,15 @@ class Socket implements WorkshopWatchSocket {
     for (const listener of this.listeners.get(type) ?? []) listener(event);
   }
 }
-function fixture(websocket = true) {
+function fixture(
+  websocket = true,
+  options: { roomUrl?: string; ticketResponse?: (response: Response) => Response } = {},
+) {
   const clock = new Clock();
   const socket = new Socket();
   const states: WorkshopWatchState["status"][] = [];
   const refreshes: string[] = [];
-  const refresh = { allowed: true };
+  const refresh = { allowed: true, pauseAfterChange: false };
   const tickets: string[] = [];
   const streams: { url: string; init: RequestInit }[] = [];
   let output: ReadableStreamDefaultController<Uint8Array>;
@@ -102,17 +106,18 @@ function fixture(websocket = true) {
       if (String(input).endsWith("/room-ticket")) {
         const ticket = `${"a".repeat(63)}${tickets.length}.${"b".repeat(86)}`;
         tickets.push(ticket);
-        return Response.json(
+        const envelope = Response.json(
           {
             schema: "https://a.asimposium.org/schemas/sessions.v1.json",
             ...scope,
             ticket,
             expires_at: "2026-11-26T18:00:00.000Z",
             workshop_cursor: 7,
-            room_url: url,
+            room_url: options.roomUrl ?? url,
           },
           { headers: { "cache-control": "private, no-store" } },
         );
+        return options.ticketResponse?.(envelope) ?? envelope;
       }
       expect(String(input)).toBe(`/console/workshop/${scope.fellow_id}/${scope.problem_id}/cursor`);
       polls++;
@@ -146,7 +151,10 @@ function fixture(websocket = true) {
     problemId: scope.problem_id,
     renderedCursor: 7,
     runtime,
-    onState: ({ status }) => states.push(status),
+    onState: ({ status }) => {
+      states.push(status);
+      if (status === "refreshing" && refresh.pauseAfterChange) watch.setActive(false);
+    },
     onRefresh: (reason) => {
       if (reason === "change" && !refresh.allowed) return false;
       refreshes.push(reason);
@@ -206,6 +214,126 @@ function fixture(websocket = true) {
     },
   };
 }
+
+test("a ticket cannot open either transport on an unrelated secure host", async () => {
+  const f = fixture(true, { roomUrl: url.replace("a.asimposium.org", "outside.invalid") });
+  await f.start();
+  f.socket.fire("open");
+  expect(f.socket.sent).toEqual([]);
+  expect(f.streams).toHaveLength(0);
+  expect(f.polls()).toBe(1);
+  f.watch.stop();
+});
+
+test("staging and explicit loopback Stoa room URLs survive the SSE conversion", async () => {
+  for (const base of ["wss://a-staging.asimposium.org", "ws://127.0.0.1:8787"]) {
+    const roomUrl = url.replace("wss://a.asimposium.org", base);
+    const f = fixture(false, { roomUrl });
+    await f.start();
+    expect(f.streams[0]?.url).toBe(roomUrl.replace(/^ws/, "http"));
+    f.watch.stop();
+  }
+});
+
+test("cacheable or non-JSON ticket responses fall back to the same-origin cursor", async () => {
+  for (const header of ["cache-control", "content-type"]) {
+    const f = fixture(false, {
+      ticketResponse(response) {
+        response.headers.delete(header);
+        return response;
+      },
+    });
+    await f.start();
+    expect(f.streams).toHaveLength(0);
+    expect(f.polls()).toBe(1);
+    f.watch.stop();
+  }
+});
+
+for (const mode of ["oversized", "stalled"]) {
+  test(`${mode} ticket bodies are cancelled even when the transport ignores abort`, async () => {
+    let cancelled = 0;
+    const f = fixture(false, {
+      ticketResponse: (response) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              if (mode === "oversized") controller.enqueue(new Uint8Array(2049));
+            },
+            cancel() {
+              cancelled++;
+            },
+          }),
+          { headers: response.headers },
+        ),
+    });
+    await f.start();
+    if (mode === "stalled") await f.clock.advance(WORKSHOP_WATCH_TIMEOUT_MS);
+    expect(cancelled).toBe(1);
+    expect(f.streams).toHaveLength(0);
+    expect(f.polls()).toBe(1);
+    f.watch.stop();
+    expect(f.clock.timers.size).toBe(0);
+  });
+}
+
+test("ambiguous workshop cursors cannot acknowledge a change", async () => {
+  const f = fixture(false);
+  await f.start();
+  const data = `{"control":"workshop-update","fellow_id":"${scope.fellow_id}","problem_id":"${scope.problem_id}","workshop_cursor":7,"workshop_cursor":8}`;
+  await f.push(`event: workshop-update\ndata: ${data}\n\n`);
+  expect(f.refreshes).toEqual([]);
+  expect(f.polls()).toBe(1);
+  f.watch.stop();
+});
+
+test("workshop frames survive CRLF split between chunks and wait for a blank line", async () => {
+  const f = fixture(false);
+  await f.start();
+  const data = JSON.stringify({
+    control: "workshop-update",
+    fellow_id: scope.fellow_id,
+    problem_id: scope.problem_id,
+    workshop_cursor: 8,
+  });
+  await f.push("event: workshop-update\r");
+  await f.push(`\ndata: ${data}\r`);
+  await f.push("\n");
+  expect(f.refreshes).toEqual([]);
+  await f.push("\r");
+  await f.push("\n");
+  expect(f.refreshes).toEqual(["change"]);
+  expect(f.polls()).toBe(0);
+  f.watch.stop();
+});
+
+test("an incomplete SSE frame cannot extend the heartbeat deadline", async () => {
+  const f = fixture(false);
+  await f.start();
+  await f.notice(7);
+  await f.clock.advance(WORKSHOP_WATCH_HEARTBEAT_MS);
+  await f.push("event: workshop-update\ndata: ");
+  await f.clock.advance(WORKSHOP_WATCH_TIMEOUT_MS);
+  expect(f.cancelled()).toBe(1);
+  expect(f.polls()).toBe(1);
+  expect(f.refreshes).toEqual([]);
+  f.watch.stop();
+});
+
+test("pausing during a batch retires the remaining workshop frames", async () => {
+  const f = fixture(false);
+  await f.start();
+  f.refresh.pauseAfterChange = true;
+  const frame = (cursor: number) =>
+    `event: workshop-update\ndata: {"control":"workshop-update","fellow_id":"${scope.fellow_id}","problem_id":"${scope.problem_id}","workshop_cursor":${cursor}}\n\n`;
+  await f.push(frame(8) + frame(9));
+  expect(f.refreshes).toEqual(["change"]);
+  expect(f.states.at(-1)).toBe("paused");
+  expect(f.clock.timers.size).toBe(0);
+  expect(f.cancelled()).toBe(1);
+  expect(f.polls()).toBe(0);
+  f.watch.stop();
+});
 
 test("a quiet SSE stream retries deferred rendering without reminting tickets or polling", async () => {
   const f = fixture(false);

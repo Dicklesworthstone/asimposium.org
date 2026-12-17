@@ -1,13 +1,5 @@
-import {
-  BatchEventCauseSchema,
-  MAX_CAUSED_BY_PER_MEMBER,
-  RetractionIdSchema,
-  retractionsListPath,
-} from "@asimposium/contracts";
-import { eventRevisionSourcePath } from "@asimposium/contracts/event-tail";
-import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
-import { ProofGapIdSchema } from "@asimposium/contracts/proof-gaps";
-import { SynthesisIdSchema } from "@asimposium/contracts/syntheses";
+import { BatchEventCauseSchema, MAX_CAUSED_BY_PER_MEMBER } from "@asimposium/contracts";
+import { eventRevisionSourcePath, eventSnapshotSourcePath } from "@asimposium/contracts/event-tail";
 import {
   EVENT_TAIL_ID_PATTERN,
   EVENT_TAIL_MAX_BYTES,
@@ -112,6 +104,10 @@ const PUBLIC_TYPES: Readonly<Record<string, readonly string[]>> = {
     "problem.retired",
   ],
 };
+
+export function isPublicEventProducer(kind: string, type: string): boolean {
+  return Object.hasOwn(PUBLIC_TYPES, kind) && PUBLIC_TYPES[kind]?.includes(type) === true;
+}
 
 function publicProducerSql(alias: string): string {
   return `(${Object.entries(PUBLIC_TYPES)
@@ -258,61 +254,15 @@ function safeObjectId(value: unknown): value is string {
 }
 
 function publicObjectUrl(problemId: string, row: TailRow, through: number): string | null {
-  const prefix = `/p/${encodeURIComponent(problemId)}`;
   const revisionSource = eventRevisionSourcePath(problemId, row.seq, row, "json");
   if (revisionSource) return row.content_available === 1 ? revisionSource : null;
-  if (through > 999_999_999_999_999) return null;
-  if (row.object_kind === "directive-disclosure" && /^DD-[a-f0-9]{32}$/.test(row.id ?? "")) {
-    return `${prefix}/disclosures/${row.id}.json`;
-  }
-  if (row.object_kind === "protocol-conflict" && /^PC-[a-f0-9]{32}$/.test(row.object_id ?? ""))
-    return `${prefix}/protocol-conflicts/${row.object_id}.json`;
-  if (
-    row.object_kind === "claim" &&
-    (row.object_id?.length ?? 0) <= 47 &&
-    /^C-[0-9]+$/.test(row.object_id ?? "")
-  )
-    return `${prefix}/claims/${row.object_id}@${row.object_version}.json?through=${through}`;
-  if (
-    row.object_kind === "citation" &&
-    (row.object_id?.length ?? 0) <= 47 &&
-    /^L-[0-9]+$/.test(row.object_id ?? "")
-  )
-    return `${prefix}/citations/${row.object_id}@${row.object_version}.json?through=${through}`;
-  // The publication is immutable. Its standing must use the tail's captured cut.
-  if (
-    row.object_version === 1 &&
-    ((row.object_kind === "evidence" && /^E-[0-9A-HJKMNP-TV-Z]{1,78}$/.test(row.object_id ?? "")) ||
-      (row.object_kind === "review" && /^R-[0-9A-HJKMNP-TV-Z]{1,78}$/.test(row.object_id ?? "")))
-  )
-    return `${prefix}/${row.object_kind === "evidence" ? "evidence" : "reviews"}/${row.object_id}.json?through=${through}`;
-  if (row.object_kind === "hypothesis" && PublicHypothesisIdSchema.safeParse(row.object_id).success)
-    return `${prefix}/hypotheses/${row.object_id}.json?through=${through}`;
-  if (row.object_kind === "gap" && ProofGapIdSchema.safeParse(row.object_id).success)
-    return `${prefix}/gaps.json?target=${row.object_id}&through=${through}`;
-  if (
-    row.object_kind === "retraction" &&
-    row.object_version === 1 &&
-    RetractionIdSchema.safeParse(row.object_id).success
-  )
-    return retractionsListPath(problemId, "json", { target: row.object_id as string, through });
-  if (
-    row.object_kind === "synthesis" &&
-    row.object_version === 1 &&
-    SynthesisIdSchema.safeParse(row.object_id).success
-  )
-    return `${prefix}/syntheses/${row.object_id}@1.json`;
-  return null;
+  return eventSnapshotSourcePath(problemId, through, row, "json");
 }
 
 function publicEnvelope(row: TailRow, through: number): PublicEventEnvelope {
   const base = { record: "event" as const, problem_id: row.problem_id, seq: row.seq as number };
-  const types =
-    row.object_kind === null || !Object.hasOwn(PUBLIC_TYPES, row.object_kind)
-      ? undefined
-      : PUBLIC_TYPES[row.object_kind];
   if (
-    !types?.includes(row.type ?? "") ||
+    !isPublicEventProducer(row.object_kind ?? "", row.type ?? "") ||
     !safeId(row.id) ||
     !safeObjectId(row.object_id) ||
     !safeInteger(row.object_version) ||
@@ -402,15 +352,40 @@ function collectBoundedEnvelopes(rows: readonly TailRow[], through: number): Pub
   return events;
 }
 
-export async function readPublicEventTail(
+type TailCapture = (
+  sql: string,
+  bindings: readonly (string | number | null)[],
+  rows: readonly unknown[],
+) => void;
+
+export function readPublicEventTail(
   db: EventTailDatabase,
   problemId: string,
   query: EventTailQuery,
-  capture?: (
-    sql: string,
-    bindings: readonly (string | number | null)[],
-    rows: readonly unknown[],
-  ) => void,
+  capture?: TailCapture,
+) {
+  return readEventWindow(db, problemId, query, "page", capture);
+}
+
+/** Internal input for feeds and initial orientation. These projections need
+ * the newest events even when the full envelopes span multiple HTTP pages.
+ * Keep the same validated, contiguous read and per-envelope limits. */
+export function readRecentPublicEventWindow(
+  db: EventTailDatabase,
+  problemId: string,
+  through: number,
+  limit = EVENT_TAIL_MAX_EVENTS,
+) {
+  const query = { since: Math.max(0, through - limit), through, limit };
+  return readEventWindow(db, problemId, query, "recent");
+}
+
+async function readEventWindow(
+  db: EventTailDatabase,
+  problemId: string,
+  query: EventTailQuery,
+  mode: "page" | "recent",
+  capture?: TailCapture,
 ): Promise<{ page: EventTailPage; unlisted: boolean } | null> {
   if (
     !EVENT_TAIL_PROBLEM_PATTERN.test(problemId) ||
@@ -463,7 +438,11 @@ export async function readPublicEventTail(
     // Never produce a successful page_end for a missing/duplicated sequence.
     throw new EventTailReadError("EVENT_TAIL_UNAVAILABLE");
   }
-  const events = collectBoundedEnvelopes(rows.slice(0, query.limit), through);
+  const selected = rows.slice(0, query.limit);
+  const events =
+    mode === "recent"
+      ? selected.map((row) => publicEnvelope(row, through))
+      : collectBoundedEnvelopes(selected, through);
   const nextCursor = query.since + events.length;
   const hasMore = nextCursor < through;
   const wait = query.wait === undefined ? {} : { wait: query.wait };

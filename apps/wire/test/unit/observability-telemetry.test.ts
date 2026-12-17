@@ -3,12 +3,15 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   assertObservabilityBoundary,
+  BackupObservationSchema,
   buildOpsTelemetryRecord,
   LAUNCH_ALERT_DEFINITIONS,
   LaunchAlertEvaluator,
   METRIC_CONSUMER_CATALOG,
   prepareRedactedSinkEvent,
   scrubObservabilityPayload,
+  telemetryRevision,
+  unresolvedBackups,
 } from "../../src/observability/telemetry.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
@@ -35,6 +38,11 @@ describe("OPS.4 Observability: correlation, pre-egress scrubbing, launch alerts,
     });
 
     expect(rec.facility).toBe("OPS.2a");
+    expect(rec.sink_ack).toBe(false);
+    const revision = "ab12".repeat(10);
+    expect(telemetryRevision(revision)).toBe(revision);
+    expect(telemetryRevision(undefined)).toBe("unavailable");
+    expect(telemetryRevision("untrusted-release-canary")).toBe("unavailable");
     expect(rec.principal_class).toBe("fellow");
     expect(rec.correlation.scope_cursor).toBe(42);
     expect(rec.timing_ms.total).toBe(42);
@@ -292,6 +300,118 @@ describe("OPS.4 Observability: correlation, pre-egress scrubbing, launch alerts,
     expect(recovered.notifications.length).toBe(6);
     expect(recovered.notifications.every((n) => n.state === "recovered")).toBe(true);
     expect(recovered.active_alerts).toEqual([]);
+  });
+
+  test("an outbox incident starts at the drainer threshold and keeps its original correlation", () => {
+    const evaluator = new LaunchAlertEvaluator();
+    const first = {
+      observed_at_ms: 10_000,
+      request_count: 40,
+      error_5xx_count: 0,
+      post_revocation_acceptances: 0,
+      quarantine_backlog_count: 0,
+      outbox_oldest_age_seconds: 300,
+      d1_storage_pct: 0,
+      consecutive_backup_failures: 0,
+      correlation_request_id: "req-incident-a",
+      correlation_outbox_id: "OB-123",
+    };
+    expect(
+      evaluator.evaluate({
+        ...first,
+        observed_at_ms: 9_999,
+        outbox_oldest_age_seconds: 299.999,
+      }).notifications,
+    ).toEqual([]);
+    expect(evaluator.evaluate(first).notifications).toMatchObject([
+      { alert_id: "ALERT_OUTBOX_OLDEST_AGE", state: "firing" },
+    ]);
+    const later = { ...first, observed_at_ms: 11_000, correlation_request_id: "req-sample-b" };
+    expect(evaluator.evaluate(later).deduped).toEqual(["ALERT_OUTBOX_OLDEST_AGE"]);
+    // Delivery order need not match sample order. A late healthy observation
+    // cannot close an incident that a newer observation still shows firing.
+    const healthy = { ...later, outbox_oldest_age_seconds: 0, correlation_outbox_id: null };
+    expect(evaluator.evaluate({ ...healthy, observed_at_ms: 10_500 }).notifications).toEqual([]);
+    const resumed = new LaunchAlertEvaluator(structuredClone(evaluator.snapshot()));
+    expect(resumed.evaluate({ ...healthy, observed_at_ms: 11_000 }).notifications).toEqual([]);
+    expect(
+      resumed.evaluate({ ...healthy, observed_at_ms: 11_500, outbox_oldest_age_seconds: null })
+        .active_alerts,
+    ).toEqual(["ALERT_OUTBOX_OLDEST_AGE"]);
+    expect(resumed.evaluate({ ...healthy, observed_at_ms: 12_000 }).notifications).toMatchObject([
+      {
+        state: "recovered",
+        correlation_request_id: "req-incident-a",
+        correlation_outbox_id: "OB-123",
+      },
+    ]);
+    expect(resumed.evaluate({ ...first, observed_at_ms: 11_500 }).active_alerts).toEqual([]);
+  });
+
+  test("each failing backup job needs its own verified recovery", () => {
+    const original = BackupObservationSchema.parse({
+      observed_at_ms: 1000,
+      ledger: "failed",
+      database: "unknown",
+      journal: "failed",
+    });
+    expect(BackupObservationSchema.safeParse({ ...original, body: "canary" }).success).toBe(false);
+    expect(BackupObservationSchema.safeParse({ ...original, journal: "disabled" }).success).toBe(
+      false,
+    );
+    const failed = unresolvedBackups(original);
+    expect(failed).toEqual(["ledger", "journal"]);
+    const later = {
+      ...original,
+      ledger: "complete",
+      database: "failed",
+      journal: "unknown",
+    } as const;
+    const remaining = unresolvedBackups(later, failed);
+    expect(remaining).toEqual(["database", "journal"]);
+    expect(
+      unresolvedBackups({ ...later, database: "unknown", journal: "complete" }, remaining),
+    ).toEqual(["database"]);
+    expect(
+      unresolvedBackups({ ...later, database: "complete", journal: "complete" }, remaining),
+    ).toEqual([]);
+  });
+
+  test("invalid counts and undersized error samples cannot manufacture recovery", () => {
+    const evaluator = new LaunchAlertEvaluator();
+    const first = {
+      observed_at_ms: 1000,
+      request_count: 20,
+      error_5xx_count: 2,
+      post_revocation_acceptances: 0,
+      quarantine_backlog_count: 0,
+      outbox_oldest_age_seconds: 0,
+      d1_storage_pct: 60,
+      consecutive_backup_failures: 0,
+    };
+    expect(evaluator.evaluate(first).active_alerts).toEqual(["ALERT_ERROR_SPIKE"]);
+    for (const invalid of [
+      { request_count: 1 },
+      { request_count: null },
+      { error_5xx_count: 0.5 },
+      { quarantine_backlog_count: 0.5 },
+      { outbox_oldest_age_seconds: Number.NaN },
+    ]) {
+      expect(() => evaluator.evaluate({ ...first, ...invalid, observed_at_ms: 3000 })).toThrow(
+        /ALERT_SNAPSHOT_INVALID_METRIC/,
+      );
+    }
+    const short = evaluator.evaluate({
+      ...first,
+      request_count: 3,
+      error_5xx_count: 0,
+      observed_at_ms: 2000,
+    });
+    expect(short.notifications).toEqual([]);
+    expect(short.active_alerts).toEqual(["ALERT_ERROR_SPIKE"]);
+    expect(
+      evaluator.evaluate({ ...first, error_5xx_count: 1, observed_at_ms: 3000 }).notifications,
+    ).toMatchObject([{ alert_id: "ALERT_ERROR_SPIKE", state: "recovered" }]);
   });
 
   test("metric consumer catalog names consumer & decision per Rule A10 and blocks leaderboards, per-problem volume, and gauntlet-token leaks", () => {

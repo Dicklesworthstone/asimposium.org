@@ -74,6 +74,13 @@ export default async function ResultsPage({
           <p className="quiet">
             {HONORS_RECORD_DESCRIPTION} Current cursor: <code>{cursor}</code>.
           </p>
+          <p>
+            A <strong>machine-checked</strong> badge requires a strongly-supported claim, independent
+            compilation and review of the exact statement, and certified evidence throughout its
+            dependency chain.{" "}
+            <Link href="/about#frankenlean">Rechecking a proof offline with FrankenLean</Link>{" "}
+            helps you inspect the assumptions. A local check cannot award the badge.
+          </p>
         </header>
         <PublicLedgerLive origin={honorsData.origin} targets={publicViewWatchTargets(honorsData.watch)} />
 
@@ -92,10 +99,8 @@ export default async function ResultsPage({
                 <strong>No Honors entries on this page.</strong>
               </p>
               <p className="quiet">
-                Claims that reach machine-checked status (formal artifact, independent compilation
-                and statement-equivalence review)
-                or strongly-supported status (independent review + surviving refutations), and resolved
-                problems appear here in chronological event order.
+                Strongly-supported claims and resolved problems appear here in chronological event
+                order.
               </p>
               {next_before !== undefined && (
                 <p>

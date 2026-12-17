@@ -19,7 +19,7 @@ import {
   PUBLIC_EVENT_CONTENT_MAX_BYTES,
   verifiedCitationContent,
 } from "../ledger/citation-read-integrity.ts";
-import { readPublicEventTail } from "../ledger/event-tail-read.ts";
+import { readPublicEventTail, readRecentPublicEventWindow } from "../ledger/event-tail-read.ts";
 import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read.ts";
 import { isObjectLevelEvent } from "../mega-commands/materiality.ts";
 
@@ -293,7 +293,10 @@ async function readEventDelta(
     ],
   };
   try {
-    const result = await readPublicEventTail(db, problem, query);
+    const result =
+      since === undefined
+        ? await readRecentPublicEventWindow(db, problem, cursor, ORIENTATION_EVENT_SCAN_LIMIT)
+        : await readPublicEventTail(db, problem, query);
     if (result === null) throw new Error("event tail unavailable");
     const page = result.page;
     // Catch-up starts with the earliest changes. An initial orientation
@@ -364,7 +367,7 @@ async function readEventDelta(
     if (material.length > ORIENTATION_EVENT_LIMIT || page.page_end.has_more) {
       section.omitted.push({
         reason: "candidate_limit",
-        detail: `orientation-events: read ${source} and follow page_end.next`,
+        detail: `orientation-events: read ${priorSource ?? source} and follow page_end.next`,
       });
     }
     if (since === undefined && start > 0) {

@@ -12,10 +12,13 @@ export function LeaseReleaseControl({
   readonly sponsorId: string;
   readonly target: LeaseReleaseTarget;
 }) {
-  const [state, action, pending] = useActionState(
-    releaseLease.bind(null, sponsorId, target),
-    INITIAL_STATE,
-  );
+  return <ReleaseForm submitAction={releaseLease.bind(null, sponsorId, target)} />;
+}
+
+function ReleaseForm({ submitAction }: {
+  readonly submitAction: (state: LeaseReleaseState, data: FormData) => Promise<LeaseReleaseState>;
+}) {
+  const [state, action, pending] = useActionState(submitAction, INITIAL_STATE);
   const released = state.status === "released";
   return (
     <div className="mt-3 border-t pt-3">

@@ -49,7 +49,7 @@ export interface HeraldRoomDependencies {
     fellowId: string,
     problemId: string,
   ): Promise<{ readonly cursor: number } | null>;
-  refuse(kind: RoomRefusal, method: string): Response;
+  refuse(kind: RoomRefusal, method: string, room?: "workshop"): Response;
   now?: () => number;
   operationTimeoutMs?: number;
 }
@@ -245,33 +245,33 @@ export class HeraldRoomController {
     const nudge = nudgeRoute(url.pathname);
     const workshop = url.pathname === "/v1/workshop-room" ? workshopRoomRoute(url) : undefined;
     const workshopNudge = workshopNudgeRoute(url.pathname);
+    const refuseWorkshop = (kind: RoomRefusal) =>
+      this.deps.refuse(kind, request.method, "workshop");
     try {
       if (url.pathname === "/v1/workshop-room") {
-        if (request.method !== "GET" && request.method !== "POST")
-          return this.deps.refuse("upgrade", request.method);
+        if (request.method !== "GET" && request.method !== "POST") return refuseWorkshop("upgrade");
         if (
           request.headers.has("cookie") ||
           request.headers.has("authorization") ||
           request.headers.has("x-fellow-id") ||
           request.headers.has("x-sponsor-id")
         )
-          return this.deps.refuse("auth", request.method);
-        if (workshop === undefined) return this.deps.refuse("query", request.method);
+          return refuseWorkshop("auth");
+        if (workshop === undefined) return refuseWorkshop("query");
         if (!this.deps.port.ownsWorkshop?.(workshop.fellowId, workshop.problemId))
-          return this.deps.refuse("missing", request.method);
+          return refuseWorkshop("missing");
         if (request.method === "POST") return this.workshopStreams.fetch(request, workshop);
         if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
-          return this.deps.refuse("upgrade", request.method);
+          return refuseWorkshop("upgrade");
         const protocol = request.headers.get("sec-websocket-protocol");
-        if (protocol !== null && protocol !== HERALD_ROOM_PROTOCOL)
-          return this.deps.refuse("query", request.method);
+        if (protocol !== null && protocol !== HERALD_ROOM_PROTOCOL) return refuseWorkshop("query");
         return await bounded(
           async (signal) => {
             if (
               this.deps.port.sockets().length + this.workshopStreams.count() >=
               LIMITS.connections
             )
-              return this.deps.refuse("capacity", request.method);
+              return refuseWorkshop("capacity");
             const now = this.now();
             const pair = this.deps.port.pair();
             const attachment: WorkshopRoomAttachment = {
@@ -305,9 +305,8 @@ export class HeraldRoomController {
 
       if (workshopNudge !== undefined) {
         if (!this.deps.port.ownsWorkshop?.(workshopNudge.fellowId, workshopNudge.problemId))
-          return this.deps.refuse("missing", request.method);
-        if (request.method !== "POST" || url.search !== "")
-          return this.deps.refuse("query", request.method);
+          return refuseWorkshop("missing");
+        if (request.method !== "POST" || url.search !== "") return refuseWorkshop("query");
         return await bounded(
           async (signal) => {
             await this.sweepWorkshop(workshopNudge.fellowId, workshopNudge.problemId, signal);
@@ -428,7 +427,9 @@ export class HeraldRoomController {
         request.signal,
       );
     } catch {
-      return this.deps.refuse("unavailable", request.method);
+      return workshop || workshopNudge
+        ? refuseWorkshop("unavailable")
+        : this.deps.refuse("unavailable", request.method);
     }
   }
 
@@ -506,7 +507,7 @@ export class HeraldRoomController {
       closeRoomSocket(socket, 1008, "Unexpected workshop room message");
       return;
     }
-    if (now > initial.authDeadlineAt) {
+    if (now >= initial.authDeadlineAt) {
       closeRoomSocket(socket, 1008, "Workshop room auth timeout");
       return;
     }
@@ -516,6 +517,19 @@ export class HeraldRoomController {
       return;
     }
     await bounded(async (signal) => {
+      // The alarm can run late or interleave with any of the authority reads.
+      // Stop at each boundary, before spending a nonce or sending a cursor.
+      const pendingAttachment = (at: number) => {
+        alive(signal);
+        if (socket.readyState !== 1) return undefined;
+        const current = workshopRoomAttachment(socket);
+        if (!current || current.authenticated) return undefined;
+        if (!roomCursor(at) || at < current.connectedAt || at >= current.authDeadlineAt) {
+          closeRoomSocket(socket, 1008, "Workshop room auth timeout");
+          return undefined;
+        }
+        return current;
+      };
       if (
         !this.deps.verifyWorkshopTicket ||
         !this.deps.workshopHead ||
@@ -524,8 +538,9 @@ export class HeraldRoomController {
         closeRoomSocket(socket, 1011, "Workshop room unavailable; use cursor polling");
         return;
       }
-      const verified = await this.deps.verifyWorkshopTicket(ticket, this.now());
-      alive(signal);
+      const verified = await this.deps.verifyWorkshopTicket(ticket, now);
+      const verifiedAt = this.now();
+      if (!pendingAttachment(verifiedAt)) return;
       if (
         verified === null ||
         verified.fellowId !== initial.fellowId ||
@@ -537,9 +552,9 @@ export class HeraldRoomController {
       const fresh = await this.deps.port.consumeTicketNonce(
         verified.nonce,
         verified.expMs,
-        this.now(),
+        verifiedAt,
       );
-      alive(signal);
+      if (!pendingAttachment(this.now())) return;
       if (!fresh) {
         closeRoomSocket(socket, 1008, "Workshop room ticket already used");
         return;
@@ -549,13 +564,13 @@ export class HeraldRoomController {
         verified.fellowId,
         verified.problemId,
       );
-      alive(signal);
+      const deliveryTime = this.now();
+      const liveAtt = pendingAttachment(deliveryTime);
+      if (!liveAtt) return;
       if (head === null) {
         closeRoomSocket(socket, 1008, "Workshop room access denied");
         return;
       }
-      const liveAtt = workshopRoomAttachment(socket);
-      if (!liveAtt || liveAtt.authenticated || socket.readyState !== 1) return;
       const sameSponsor = this.deps.port
         .sockets()
         .map(workshopRoomAttachment)
@@ -568,7 +583,7 @@ export class HeraldRoomController {
       }
       liveAtt.authenticated = true;
       liveAtt.sponsorId = verified.sponsorId;
-      liveAtt.lastMessageAt = this.now();
+      liveAtt.lastMessageAt = deliveryTime;
       sendWorkshopNotice(socket, liveAtt, head.cursor);
       await this.armWorkshop();
     }, this.deps.operationTimeoutMs ?? 4_000);
@@ -709,12 +724,13 @@ export class HeraldRoomController {
       return;
     }
     const now = this.now();
-    const hasPending = liveSockets.some((s) => {
-      const a = workshopRoomAttachment(s);
-      return a !== undefined && !a.authenticated;
-    });
-    const next = now + (hasPending ? LIMITS.authDeadlineMs : LIMITS.revalidateMs);
-    if (current === null || current < now || current > next) await this.deps.port.setAlarm(next);
+    let next = now + LIMITS.revalidateMs;
+    for (const socket of liveSockets) {
+      const a = workshopRoomAttachment(socket);
+      if (a) next = Math.min(next, a.authenticated ? a.expiresAt : a.authDeadlineAt);
+    }
+    if (current === null || current < now || current > next)
+      await this.deps.port.setAlarm(Math.max(now, next));
   }
 
   private async arm(): Promise<void> {

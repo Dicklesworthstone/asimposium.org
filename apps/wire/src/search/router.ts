@@ -2,6 +2,7 @@ import { SearchQueryRequestSchema, type SearchResponse } from "@asimposium/contr
 import { type Context, Hono } from "hono";
 import type { Env } from "../env";
 import { validatedProblem as problemDocument } from "../http/envelope";
+import { ifNoneMatchMatches, selectMediaFace } from "../http/representation";
 import { SearchContinuationError, searchDigest } from "./continuation";
 import { renderSearchMarkdown } from "./markdown";
 import { executeSearch, LEXICAL_SEARCH_UNAVAILABLE } from "./service";
@@ -9,6 +10,7 @@ import { executeSearch, LEXICAL_SEARCH_UNAVAILABLE } from "./service";
 // Search excerpts share the claim faces' withdrawal boundary. A cached body
 // must revalidate before reuse rather than serve withdrawn scientific text.
 const PUBLIC_SEARCH_CACHE_CONTROL = "public, max-age=0, must-revalidate";
+const searchMedia = { markdown: "text/markdown", json: "application/json" } as const;
 
 // A cursor refusal never echoes the cursor or query and never confirms that
 // any result exists: it names only how to continue or restart.
@@ -46,14 +48,6 @@ function searchCursorRefusal(method: string, reason: "invalid" | "changed"): Res
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
     : response;
-}
-
-function ifNoneMatchMatches(value: string | undefined, etag: string): boolean {
-  if (value === undefined) return false;
-  return value.split(",").some((candidate) => {
-    const normalized = candidate.trim();
-    return normalized === "*" || normalized === etag || normalized === `W/${etag}`;
-  });
 }
 
 async function searchStrongEtag(face: "json" | "markdown", body: string): Promise<string> {
@@ -159,15 +153,12 @@ export function createSearchRoutes(): Hono<{ Bindings: Env }> {
         : response;
     }
 
-    // Determine target face: forced or negotiated
-    let targetFace: "json" | "markdown" = forcedFace ?? "markdown";
-    if (forcedFace === undefined) {
-      const accept = c.req.header("accept") ?? "";
-      const format = url.searchParams.get("format");
-      if (format === "json" || (!format && accept.includes("application/json"))) {
-        targetFace = "json";
-      }
-    }
+    const format = url.searchParams.get("format");
+    const requestedFace = format ? (format === "json" ? "json" : "markdown") : undefined;
+    const targetFace =
+      forcedFace ??
+      requestedFace ??
+      selectMediaFace(c.req.header("accept") ?? "", searchMedia, "markdown");
 
     const query = parseResult.data;
     observed.kind = query.kind;

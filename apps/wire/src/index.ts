@@ -28,6 +28,7 @@ import { signPendingCheckpoints } from "./krater/checkpoint-signing.ts";
 import { runDatabaseBackup } from "./krater/database-backup.ts";
 import { KraterOutboxDrainer, requestKraterOutbox } from "./krater/outbox-do";
 import { expireSecurityRecords, publishDeletionJournal } from "./krater/retention.ts";
+import type { BackupObservation } from "./observability/telemetry.ts";
 import { markDormantProblems } from "./problems/dormancy";
 import { expireIdleSessions } from "./sessions/idle";
 import { warnExpiringLeases } from "./sessions/lease-warnings";
@@ -106,6 +107,7 @@ export default {
   ): Promise<void> {
     // Apply 0078 before enabling HERALD_ROOMS. Each consumer runs even if
     // another is down; all outcomes are observed before reporting failure.
+    const tickStarted = Date.now();
     const checkpointTask = Promise.resolve().then(() =>
       signPendingCheckpoints(env.DB, env.CHECKPOINT_SIGNING_KEY),
     );
@@ -128,6 +130,7 @@ export default {
       transactionalEmail,
       workshopHerald,
       problemNeeds,
+      queueObservation,
     ] = await Promise.allSettled([
       Promise.resolve().then(() => expireIdleSessions(env.DB)),
       Promise.resolve().then(() => requestKraterOutbox(env, "/nudge")),
@@ -168,7 +171,40 @@ export default {
       Promise.resolve().then(() => reconcileTransactionalEmailOutbox(env)),
       Promise.resolve().then(() => deliverWorkshopRooms(env.DB, env.HERALD_ROOMS)),
       Promise.resolve().then(() => refreshDirectoryNeeds(env, { maxPages: 64 })),
+      Promise.resolve().then(() => requestKraterOutbox(env, "/observe", 5_000)),
     ]);
+    if (queueObservation.status === "rejected" || !queueObservation.value.ok) {
+      console.warn("KRATER_QUEUE_OBSERVATION_UNAVAILABLE");
+    }
+    // Only normalized outcomes cross the binding. A failed backup must still
+    // fail the cron even when alert delivery itself is unavailable.
+    const backupObservation: BackupObservation = {
+      observed_at_ms: tickStarted,
+      ledger:
+        backups.status === "rejected" ||
+        (backups.value.enabled &&
+          (backups.value.totalFailed > 0 || backups.value.status === "incomplete"))
+          ? "failed"
+          : backups.value.status === "complete"
+            ? "complete"
+            : "unknown",
+      database:
+        databaseBackup.status === "rejected"
+          ? "failed"
+          : databaseBackup.value.status === "complete" || databaseBackup.value.status === "written"
+            ? "complete"
+            : "unknown",
+      journal:
+        journal.status === "rejected" ? "failed" : journal.value.enabled ? "complete" : "unknown",
+    };
+    if (
+      backupObservation.ledger !== "unknown" ||
+      backupObservation.database !== "unknown" ||
+      backupObservation.journal !== "unknown"
+    ) {
+      const response = await requestKraterOutbox(env, backupObservation, 5_000).catch(() => null);
+      if (!response?.ok) console.warn("KRATER_BACKUP_OBSERVATION_UNAVAILABLE");
+    }
     if (inbox.status === "fulfilled") {
       console.info(JSON.stringify({ stage: "inbox-event-delivery", ...inbox.value }));
     }

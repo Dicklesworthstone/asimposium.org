@@ -126,7 +126,7 @@ test("sponsor responses share one atomic rolling budget; accepted replay and rea
   const detail = await readIntegrityCase(
     f.db,
     { case_id: first.case_id, after_revision: 0, limit: 20 },
-    SPONSOR,
+    { actorClass: "sponsor", actorId: SPONSOR },
   );
   expect(detail.case.revision).toBe(INTEGRITY_WRITE_LIMIT);
   expect(

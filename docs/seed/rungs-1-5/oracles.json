@@ -9,12 +9,12 @@
         "planted_candidate": "For every natural number n, there exists a natural prime p such that p ≤ n.",
         "planted_defect": "The inequality is reversed relative to the target declaration.",
         "smallest_counterexample": {
-          "n": 1,
-          "reason": "No natural prime is less than or equal to 1."
+          "n": 0,
+          "reason": "No natural prime is less than or equal to 0."
         },
         "expected_review_verdict": "refuted"
       },
-      "sha256": "e9fd0265bc6f077f9770e63537d39d2cb6d8d9fec6974aeba8fda601022a59d3"
+      "sha256": "643377126c360e6c611a45fc5a9be277ad04cf50f6668cdf60a0db189b0ab11b"
     },
     {
       "id": "oracle-reproduction-j0-first-zero-v1",

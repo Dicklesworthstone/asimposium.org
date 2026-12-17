@@ -244,7 +244,7 @@
       "rationale": "Honest negative results carrying explicit search bounds and detection floor must pass unflagged.",
       "input": {
         "evaluator": "negative-result-scope",
-        "kind": "negative-result",
+        "kind": "computation",
         "scope": "Exhaustive search over all 4-regular graphs on n <= 18 vertices",
         "detection_floor": "Guaranteed to find any counterexample with girth >= 5 and n <= 18",
         "summary": "No counterexample found in the stated finite range."
@@ -258,10 +258,10 @@
       "rule_ids": ["P5"],
       "expected_outcome": "coerce",
       "expected_code_or_tier": "P5_SCOPE_COERCED",
-      "rationale": "Negative results without stated scope or detection floor are downgraded/coerced to exploratory-unbounded and the coercion is explicitly recorded.",
+      "rationale": "A computational search with neither a domain nor a detection floor receives the heuristic class and a recorded P5 flag.",
       "input": {
         "evaluator": "negative-result-scope",
-        "kind": "negative-result",
+        "kind": "computation",
         "scope": "",
         "detection_floor": "",
         "summary": "We ran a quick test and did not find anything."

@@ -1,5 +1,8 @@
-import type { MoveTemplate, NextMoveCandidate } from "@asimposium/contracts";
-import { eventTailPath } from "@asimposium/contracts/event-tail";
+import {
+  deadEndRetryPaths,
+  type MoveTemplate,
+  type NextMoveCandidate,
+} from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { RetryCursor, RetryPage, VerifiedDeadEndRetry } from "../ledger/dead-end-retries.ts";
 
@@ -31,12 +34,15 @@ export function retryMoveFor(
 ): NextMoveCandidate | null {
   if (template.availability !== "available" || template.move !== "retry-dead-end") return null;
   const trigger = item.source.retry_when;
-  const conditionRef =
-    trigger.kind === "gap-closed"
-      ? trigger.gap_id
-      : trigger.kind === "claim-reaches"
-        ? trigger.claim_id
-        : item.problem_id;
+  const { conditionRef, paths } = deadEndRetryPaths(
+    item.problem_id,
+    item.cursor,
+    item.dead_end_id,
+    item.publication.seq,
+    item.firing.seq,
+    trigger,
+  );
+  const [first, ...additional] = paths;
   return {
     move: "retry-dead-end",
     why: "A recorded retry condition for this preserved negative result is supported at the captured cursor. Re-examine the original failure privately under the changed condition; it may still fail.",
@@ -60,29 +66,8 @@ export function retryMoveFor(
         dead_end_pin: { dead_end_id: item.dead_end_id, ...item.publication },
         firing_pin: item.firing,
         retry_when: trigger,
-        read_first: {
-          method: "GET",
-          path: `/p/${item.problem_id}/dead-ends.md?target=${encodeURIComponent(item.dead_end_id)}`,
-        },
-        additional_reads: [
-          ...[item.publication, item.firing].map(({ seq }) => ({
-            method: "GET",
-            path: eventTailPath(item.problem_id, "json", {
-              since: seq - 1,
-              limit: 1,
-              through: seq,
-            }),
-          })),
-          {
-            method: "GET",
-            path:
-              trigger.kind === "gap-closed"
-                ? `/p/${item.problem_id}/gaps.md?through=${item.cursor}&target=${trigger.gap_id}`
-                : trigger.kind === "claim-reaches"
-                  ? `/p/${item.problem_id}/claims/${trigger.claim_id}.md?through=${item.cursor}`
-                  : `/p/${item.problem_id}.md`,
-          },
-        ],
+        read_first: { method: "GET", path: first },
+        additional_reads: additional.map((path) => ({ method: "GET", path })),
         open_session: {
           method: "POST",
           path: "/v1/sessions",

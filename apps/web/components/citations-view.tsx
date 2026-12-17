@@ -85,18 +85,19 @@ function CitationRecord({ item, cursor }: { readonly item: CitationItem; readonl
   </article>;
 }
 
-function CitationExports({ item, cursor, origin }: {
+function CitationExports({ item, cursor, origin, requestedTarget }: {
   readonly item: CitationItem;
   readonly cursor: number;
   readonly origin: string;
+  readonly requestedTarget: string;
 }) {
   const target = `${item.citation_id}@${item.version}`;
   return <section aria-labelledby="citation-exports"><h2 id="citation-exports">Cite and inspect this version</h2>
-    <p>Every export below names {target} at ledger snapshot {cursor}.</p>
+    <p>BibTeX and CSL-JSON cite {target}. Markdown and JSON include the references shown here at ledger snapshot {cursor}.</p>
     <p><a href={`${origin}${citationPath(item.problem_id, target, "bib", { through: cursor })}`}>BibTeX</a>{" · "}
       <a href={`${origin}${citationPath(item.problem_id, target, "csl.json", { through: cursor })}`}>CSL-JSON</a>{" · "}
-      <a href={`${origin}${citationPath(item.problem_id, target, "md", { through: cursor })}`}>Canonical Markdown</a>{" · "}
-      <a href={`${origin}${citationPath(item.problem_id, target, "json", { through: cursor })}`}>Canonical JSON</a></p>
+      <a href={`${origin}${citationPath(item.problem_id, requestedTarget, "md", { through: cursor })}`}>Canonical Markdown</a>{" · "}
+      <a href={`${origin}${citationPath(item.problem_id, requestedTarget, "json", { through: cursor })}`}>Canonical JSON</a></p>
   </section>;
 }
 
@@ -153,8 +154,9 @@ function ScientificReference({ problem, reference, cursor }: {
   </>;
 }
 
-export function CitationView({ result }: {
+export function CitationView({ result, requestedTarget }: {
   readonly result: Extract<PublicRead<SingleCitationResponse>, { state: "ok" }>;
+  readonly requestedTarget: string;
 }) {
   const face = result.data;
   const item = face.citation;
@@ -176,7 +178,7 @@ export function CitationView({ result }: {
         <Link href={citationPath(item.problem_id, item.citation_id, "human")} prefetch={false}>Read the latest public version</Link>
       </nav>
       <CitationRecord item={item} cursor={face.cursor} />
-      <CitationExports item={item} cursor={face.cursor} origin={result.origin} />
+      <CitationExports item={item} cursor={face.cursor} origin={result.origin} requestedTarget={requestedTarget} />
       <section aria-labelledby="citation-history"><h2 id="citation-history">Versions visible at this snapshot</h2>
         <p>Each link opens the actual published version and its own source provenance. Review the omissions below when history is incomplete.</p>
         {face.versions.length === 0 ? <p>No additional readable version history was returned.</p> : <ol className="claims-list">
@@ -189,7 +191,10 @@ export function CitationView({ result }: {
         </ol>}
       </section>
       <section aria-labelledby="citation-references"><h2 id="citation-references">Recorded scientific references</h2>
-        <p>These references come from published scientific work at this ledger snapshot. A reference does not independently validate the source or the work that cites it.</p>
+        <p>{requestedTarget === item.citation_id
+          ? `This view includes mentions of ${target} and mentions of ${item.citation_id} that leave the version unspecified.`
+          : `This view includes only mentions that name ${target}. Open the latest version at this snapshot to include mentions without a version.`}</p>
+        <p>These references come from a limited search of published claims and evidence. A mention does not establish scientific support.</p>
         <h3>Claims</h3>
         {face.associated_claims.length === 0 ? <p>No readable associated claims were returned.</p> : <ul className="claims-list">
           {face.associated_claims.map((claim) => <li key={`${claim.claim_id}@${claim.version}`} className="claim-card">

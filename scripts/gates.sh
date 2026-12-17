@@ -8,7 +8,8 @@
 #
 # Usage:
 #   scripts/gates.sh              # static (typecheck+lint) + fast unit suites
-#   scripts/gates.sh --wire       # additionally the full wire unit gate (~15 min)
+#   scripts/gates.sh --wire       # full wire unit gate
+#   scripts/gates.sh --optional   # pre-release README, shell and browser rehearsal
 #   scripts/gates.sh --cli        # additionally cargo test for cli/
 #   scripts/gates.sh --all        # canonical full Bun suite, then cargo test
 #
@@ -22,6 +23,7 @@ cd "$REPO_ROOT"
 WANT_STATIC=0
 WANT_FAST=0
 WANT_WIRE=0
+WANT_OPTIONAL=0
 WANT_CLI=0
 WANT_FULL=0
 
@@ -35,13 +37,14 @@ for arg in "$@"; do
     --static) WANT_STATIC=1 ;;
     --fast) WANT_FAST=1 ;;
     --wire) WANT_WIRE=1 ;;
+    --optional) WANT_OPTIONAL=1 ;;
     --cli) WANT_CLI=1 ;;
     --all)
       WANT_FULL=1
       WANT_CLI=1
       ;;
     *)
-      echo "unknown option: $arg (use --static --fast --wire --cli --all)" >&2
+      echo "unknown option: $arg (use --static --fast --wire --optional --cli --all)" >&2
       exit 64
       ;;
   esac
@@ -84,7 +87,12 @@ if [[ "$WANT_FULL" == 0 && "$WANT_FAST" == 1 ]]; then
 fi
 
 if [[ "$WANT_FULL" == 0 && "$WANT_WIRE" == 1 ]]; then
-  phase "wire unit gate (real workerd)" bun run --filter @asimposium/wire test:unit
+  phase "wire unit gate" bun run --filter @asimposium/wire test:unit
+fi
+
+if [[ "$WANT_OPTIONAL" == 1 ]]; then
+  phase "README session on local Workerd" env CLOUDFLARE_CF_FETCH_ENABLED=false node e2e/gauntlet/readme-session.mjs
+  phase "S5 shell controls and Chromium rehearsal" bun run test:optional
 fi
 
 run_cargo_step() {

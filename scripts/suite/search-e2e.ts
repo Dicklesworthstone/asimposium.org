@@ -404,8 +404,8 @@ export async function runAllSearchE2EAssertions(): Promise<{
     if (json.explanation !== "exact_reference_not_found") {
       throw new Error(`expected explanation exact_reference_not_found, got ${json.explanation}`);
     }
-    const hasBrowseAction = json.next_actions.some((a) => a.href === "/problems");
-    if (!hasBrowseAction) throw new Error("missing /problems next action");
+    const browse = json.next_actions.find((a) => a.label === "Browse problems");
+    if (browse?.href !== "/problems.json") throw new Error("missing problem index action");
   });
 
   // Phase 6: Useful Zero-Result Recovery (No Lexical Matches)
@@ -427,8 +427,8 @@ export async function runAllSearchE2EAssertions(): Promise<{
       if (json.explanation !== "no_lexical_matches") {
         throw new Error(`expected explanation no_lexical_matches, got ${json.explanation}`);
       }
-      const hasExplore = json.next_actions.some((a) => a.href === "/explore");
-      if (!hasExplore) throw new Error("missing /explore next action");
+      const explore = json.next_actions.find((a) => a.label === "Explore topics");
+      if (explore?.href !== "/areas.json") throw new Error("missing area index action");
     },
   );
 

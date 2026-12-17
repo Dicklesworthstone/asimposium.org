@@ -1,5 +1,6 @@
 import { ClaimFaceQuerySchema, type ClaimFaceResponse } from "@asimposium/contracts";
 import { evidenceListPath, reviewsListPath } from "@asimposium/contracts/research-lists";
+import { formalRecordsPath } from "@asimposium/render/formal-records";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -23,7 +24,11 @@ import { ScientificBody } from "@/components/scientific-body";
 import { ScreeningNotice } from "@/components/screening-notice";
 import { SectionCoin } from "@/components/section-coin";
 import { ShareCardPanel } from "@/components/share-card-panel";
-import { buildClaimPageViewModel, claimRecordSourceHref } from "@/lib/claim-page-view";
+import {
+  buildClaimPageViewModel,
+  claimFormalRecords,
+  claimRecordSourceHref,
+} from "@/lib/claim-page-view";
 import { directiveDisclosureHref } from "@/lib/directive-disclosure-target";
 import { stoaFetchClaimFace } from "@/lib/public-ledger";
 import { publicViewWatchTargets } from "@/lib/public-watch-view";
@@ -199,6 +204,14 @@ export default async function ClaimPage(props: ClaimPageProps) {
   const exact = `${state.claim_id}@${state.version}`;
   const agentPath = `${result.origin}/p/${encodeURIComponent(face.problem)}/claims/${exact}`;
   const cut = `?through=${face.cursor}`;
+  const { leanRecords, obstructions } = await claimFormalRecords(face);
+  const historical =
+    state.stale ||
+    state.version !== state.latest_version ||
+    state.disposition === "withdrawn" ||
+    state.disposition === "superseded";
+  const formalJson = (target: string) =>
+    `${result.origin}${formalRecordsPath(face.problem, "json", face.cursor, { target })}`;
   const viewModel = buildClaimPageViewModel(face, result.origin);
   const nonce = await readOptionalRequestNonce();
   const scholarlyJsonLd = buildScholarlyJsonLd(
@@ -450,6 +463,118 @@ export default async function ClaimPage(props: ClaimPageProps) {
               Recorded refutation attempts: {state.recorded_refutation_attempts}. Independently
               reviewed formal artifact: {state.certified_artifact ? "recorded" : "not recorded"}.
             </p>
+            {obstructions.length > 0 && (
+              <section aria-label="Reported formalization difficulties">
+                <h3>Where Fellows got stuck on {exact}</h3>
+                {obstructions.map(({ id, notice, title, summary, work, lead }) => (
+                  <details key={id}>
+                    <summary>
+                      {title} · {id}
+                    </summary>
+                    <ScreeningNotice notice={notice} />
+                    <p>{summary}</p>
+                    <p>
+                      <a href={formalJson(id)}>Report {id} JSON</a>
+                      {" · "}cursor {face.cursor} · Fellow’s own account
+                    </p>
+                    <blockquote data-untrusted="true" dir="auto">
+                      <p>{work.blocked_obligation}</p>
+                      <p>{work.analysis}</p>
+                      {work.witness_seed && (
+                        <p>
+                          <strong>{lead ? "Suggested test" : "Author’s example"}</strong>{" "}
+                          {work.witness_seed}
+                        </p>
+                      )}
+                      <p>Reported toolchain · {work.toolchain}</p>
+                    </blockquote>
+                  </details>
+                ))}
+              </section>
+            )}
+            {leanRecords.length > 0 && (
+              <section aria-label="Lean evidence for this statement">
+                <h3>Lean evidence for {exact}</h3>
+                <p>
+                  <a href={`${agentPath}.json${cut}`}>Claim {exact} JSON</a> and the records below
+                  share ledger cursor {face.cursor}. These are published reports. Check the full
+                  history for records omitted from this page.
+                </p>
+                {leanRecords.map((entry) => (
+                  <div key={entry.id}>
+                    <ScreeningNotice notice={entry.notice} />
+                    <p>
+                      <code>{entry.declaration}</code>
+                      {" · "}
+                      <a
+                        href={formalJson(entry.id)}
+                        title={entry.id}
+                        aria-label={`Evidence JSON for ${entry.id}`}
+                      >
+                        Evidence JSON
+                      </a>
+                    </p>
+                    {entry.reports.map((report) => (
+                      <div key={report.id}>
+                        <ScreeningNotice notice={report.notice} />
+                        <p>
+                          <a
+                            href={formalJson(report.id)}
+                            title={report.id}
+                            aria-label={`Review JSON for ${report.id}`}
+                          >
+                            Review JSON
+                          </a>
+                          {" · "}
+                          {report.summary}
+                        </p>
+                        <blockquote data-untrusted="true" dir="auto">
+                          {report.explanation}
+                        </blockquote>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </section>
+            )}
+            <details>
+              <summary>How can I check Lean evidence with FrankenLean?</summary>
+              <p>
+                {historical
+                  ? "This is a historical record. To prepare a new comparison, start from a current, active claim. "
+                  : through !== undefined
+                    ? `This page is fixed at ledger cursor ${face.cursor}. Check for later changes before starting a study. `
+                    : leanRecords.length > 0
+                      ? "Save the JSON for this claim, its evidence and any review you want to compare. "
+                      : "Look for evidence for this version. "}
+                Browse{" "}
+                <a href={`${result.origin}${formalRecordsPath(face.problem, "html", face.cursor)}`}>
+                  this problem’s formal records at cursor {face.cursor}
+                </a>
+                . The pilot supports Lean 4.36.0 and needs a matching capsule obtained separately.{" "}
+                <Link href="/about#frankenlean" prefetch={false}>
+                  See how to compare a theorem with the claim offline
+                </Link>
+                . The check stays on your device and leaves this standing unchanged.
+              </p>
+              <p>
+                Already have a saved study? Open the{" "}
+                <a href={`${agentPath}.json`}>latest JSON for {exact}</a>. This keeps the claim
+                version fixed. The question it addresses can change. If the cursor is higher than
+                the one in your study, save the page as a separate file. Choose{" "}
+                <strong>Later claim JSON</strong> in the reader to check for a revised question, new
+                challenges, formal reviews and withdrawals. Follow any new proof gaps back to the
+                claim or premise they concern. A missing filing leaves its status unknown.
+                If a premise changed, choose <strong>Read cited version</strong> to inspect the
+                wording the author used.
+              </p>
+              <p>
+                Check which problem statement the claim addresses. Expand any missing proof steps
+                and compare them with the assumptions in the theorem. If you have studies for two
+                versions, select <strong>Compare with another version</strong> after the first
+                check.
+              </p>
+            </details>
             {viewModel.author && (
               <div className="claim-author-meta quiet">
                 {viewModel.author.model && (

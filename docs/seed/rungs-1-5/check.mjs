@@ -4,13 +4,11 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { candidateStatement, isMinimum, targetStatement } from "./calibration.mjs";
 
-// 1.8.0 closes two false-greens in 1.7.0: per-rung readiness was unconstrained,
-// so a single rung could read as validated under a globally pending report, and
-// the negative-verdict-condition and review-timestamp branches had no planted
-// control, so deleting either left the suite green. Reports and checker edits
-// that passed under 1.7.0 can fail here.
-const CHECK_VERSION = "1.8.0";
+// Bind the local arithmetic and witness evaluators alongside their source inputs.
+const CHECK_VERSION = "1.11.0";
+const userAgent = "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
 const root = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
 const checkLinks = args.has("--check-links");
@@ -578,6 +576,7 @@ async function probe(url) {
   try {
     let response = await fetch(url, {
       method: "HEAD",
+      headers: { "User-Agent": userAgent },
       redirect: "follow",
       signal: controller.signal,
     });
@@ -585,7 +584,7 @@ async function probe(url) {
       response = await fetch(url, {
         method: "GET",
         redirect: "follow",
-        headers: { Range: "bytes=0-0" },
+        headers: { Range: "bytes=0-0", "User-Agent": userAgent },
         signal: controller.signal,
       });
     }
@@ -632,6 +631,7 @@ async function checkDocumentationContentVersion(source) {
   try {
     const response = await fetch(source.url, {
       method: "GET",
+      headers: { "User-Agent": userAgent },
       redirect: "follow",
       signal: controller.signal,
     });
@@ -682,6 +682,7 @@ async function checkPinnedArtifacts(dossiers) {
     try {
       const response = await fetch(source.url, {
         method: "GET",
+        headers: { "User-Agent": userAgent },
         redirect: "follow",
         signal: controller.signal,
       });
@@ -815,27 +816,26 @@ function runPlantedDocumentationVersionDrift(fixture) {
 }
 
 function validateCalibrationPlant(dossier, oracle, location) {
-  if (!isObject(dossier) || typeof dossier.statement !== "string") {
+  if (dossier?.statement !== targetStatement) {
     diagnostic(
       "E_PLANTED_ERROR_TARGET",
       location,
-      "calibration target statement is absent or malformed",
+      "calibration target must retain the Nat domain, quantifiers and relation",
     );
     return;
   }
-  const expectedCandidate = dossier.statement.replace("n ≤ p", "p ≤ n");
-  if (oracle?.data?.planted_candidate !== expectedCandidate) {
+  if (oracle?.data?.planted_candidate !== candidateStatement) {
     diagnostic(
       "E_PLANTED_ERROR_NOT_REVERSED",
       location,
       "calibration oracle must contain the exact reversed-inequality candidate",
     );
   }
-  if (oracle?.data?.smallest_counterexample?.n !== 1) {
+  if (!isMinimum(oracle?.data?.smallest_counterexample)) {
     diagnostic(
       "E_PLANTED_ERROR_COUNTEREXAMPLE",
       location,
-      "calibration oracle must preserve n = 1 as the smallest counterexample",
+      "calibration witness or explanation disagrees with the Nat minimum",
     );
   }
   if (oracle?.data?.expected_review_verdict !== "refuted") {
@@ -1195,6 +1195,9 @@ const REVIEW_REPORT_PINNED_FILES = [
   // gates returned is worthless if the gates themselves can be rewritten without
   // the record noticing.
   "check.mjs",
+  "calibration.mjs",
+  "compute.py",
+  "cubic.mjs",
   "check.test.mjs",
 ];
 const REVIEW_DOMAIN_STATES = new Set(["not-performed", "performed"]);

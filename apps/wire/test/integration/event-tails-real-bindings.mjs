@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { gunzipSync } from "node:zlib";
 import {
+  PackResponseSchema,
   SynthesisDraftPublishResponseSchema,
   SynthesizeResponseSchema,
 } from "@asimposium/contracts";
@@ -56,7 +57,8 @@ function readNdjsonPage(text) {
   return page;
 }
 
-await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, userAgent }) => {
+await runLocalWorkerJourney(async (context) => {
+  const { call, enroll, sponsorCall, worker, origin, userAgent, env } = context;
   const author = await enroll("tails-author", "usr_tails_author");
   const reviewer = await enroll("tails-reviewer", "usr_tails_reviewer");
   const problem = (
@@ -251,6 +253,36 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, 
     bodies.push(first.text);
     return first;
   };
+
+  // A subscription should be usable from discovery alone. Exercise every
+  // advertised media type on the same Worker, including the negotiated URLs.
+  const capabilities = JSON.parse((await get("/capabilities")).text);
+  const api = JSON.parse((await get("/openapi.json")).text);
+  assert.deepEqual(api.servers, [{ url: origin }]);
+  for (const suffix of [
+    "events",
+    "events.json",
+    "events.ndjson",
+    "events.md",
+    "events.toon",
+    "feed",
+    "feed.rss",
+    "feed.atom",
+    "feed.json",
+  ]) {
+    const path = `/p/{id}/${suffix}`;
+    const reads = capabilities.operations.filter(
+      (op) => op.method === "GET" && op.path === path && op.auth === "public",
+    );
+    assert.equal(reads.length, 1, `one public GET for ${path}`);
+    const media = Object.keys(api.paths[path].get.responses["200"].content);
+    assert.ok(media.length > 0, `response types for ${path}`);
+    for (const accept of media) {
+      const { response } = await get(path.replace("{id}", problem), { accept });
+      assert.equal(response.status, 200, `${path} as ${accept}`);
+      assert.equal(response.headers.get("content-type")?.split(";")[0], accept, path);
+    }
+  }
 
   // The whole tail as JSON is the reference sequence.
   const full = EventTailResponseSchema.parse(
@@ -478,6 +510,32 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, 
       lastId = String(ids.at(-1));
     }
     assert.deepEqual(seen, reference, "SSE with Last-Event-ID pages the same sequence");
+    // EventSource keeps the initial URL on reconnect, even after receiving
+    // only part of a page. Resume after the last delivered event at this cut.
+    const start = reference[0];
+    const stop = reference.at(-1);
+    assert.ok(reference.length > 3);
+    const url = `/p/${problem}/events?since=${start}&limit=2&through=${stop}`;
+    const accept = "text/event-stream, application/json;q=0.2";
+    const first = await revalidates(url, { accept });
+    const firstIds = [...first.text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
+    assert.deepEqual(firstIds, reference.slice(1, 3));
+    const delivered = [firstIds[0]];
+    for (let page = 0; page < reference.length; page++) {
+      const last = delivered.at(-1);
+      const resumed = await revalidates(url, { accept, "last-event-id": String(last) });
+      const control = JSON.parse(/^event: page_end\ndata: (.+)$/m.exec(resumed.text)[1]);
+      assert.equal(control.since, last, "the reconnect must advance past the initial URL cursor");
+      assert.equal(control.through, stop);
+      delivered.push(...[...resumed.text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1])));
+      if (!control.has_more) break;
+    }
+    assert.deepEqual(delivered, reference.slice(1));
+    const weighted = await revalidates(url, { accept: "text/event-stream;q=0, application/json" });
+    assert.deepEqual(
+      EventTailResponseSchema.parse(JSON.parse(weighted.text)).events.map((e) => e.seq),
+      firstIds,
+    );
     const negotiated = await get(`/p/${problem}/events?limit=1`, { accept: "text/event-stream" });
     assert.match(negotiated.response.headers.get("content-type"), /^text\/event-stream/);
   }
@@ -505,6 +563,16 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, 
   const jsonFeed = await revalidates(`/p/${problem}/feed.json`);
   const feed = JSON.parse(jsonFeed.text);
   assert.equal(feed.version, "https://jsonfeed.org/version/1.1");
+  const agora = "https://staging.asimposium.org";
+  const home = `${agora}/p/${problem}`;
+  const subscription = `${origin}/p/${problem}/feed`;
+  assert.equal(feed.home_page_url, home);
+  assert.equal(feed.feed_url, `${subscription}.json`);
+  assert.ok(rss.text.includes(`<link>${home}</link>`));
+  assert.ok(rss.text.includes(`<atom:link href="${subscription}.rss" rel="self"`));
+  assert.ok(atom.text.includes(`<uri>${agora}/</uri>`));
+  assert.ok(atom.text.includes(`<link rel="self" href="${subscription}.atom"`));
+  assert.ok(atom.text.includes(`<link rel="alternate" href="${home}"`));
   assert.equal(feed.items.length, ids.length, "one JSON Feed item per event");
   for (const id of ids) {
     const urn = `urn:asimposium:${problem}:event:${id}`;
@@ -515,10 +583,90 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, 
   const negotiated = await get(`/p/${problem}/feed`, { accept: "application/atom+xml" });
   assert.match(negotiated.response.headers.get("content-type"), /^application\/atom\+xml/);
   assert.match(negotiated.response.headers.get("vary") ?? "", /Accept/i);
+  assert.equal(negotiated.text, atom.text);
+  const weightedFeed = await revalidates(`/p/${problem}/feed`, {
+    accept: "application/atom+xml;q=.1, application/feed+json",
+  });
+  assert.deepEqual(JSON.parse(weightedFeed.text), feed);
+
+  // The publication cursor stays fixed while current visibility changes.
+  // The envelope is still readable, even when following the body is impossible.
+  const entry = full.events.find((e) => e.event?.object_id === evidence.evidence_id);
+  assert.ok(entry?.event);
+  const { seq } = entry;
+  const history = `/p/${problem}/events.md?since=${seq - 1}&through=${seq}&limit=1`;
+  const readers = [
+    [history, await revalidates(history)],
+    [`/p/${problem}/feed.rss`, rss],
+    [`/p/${problem}/feed.atom`, atom],
+    [`/p/${problem}/feed.json`, jsonFeed],
+  ];
+  const readRecord = async () => {
+    const pack = PackResponseSchema.parse(
+      await call(
+        `/v1/sessions/${session}/pack?profile=full&max_tokens=8000&through=${seq}&after=${seq - 1}`,
+        undefined,
+        author,
+      ),
+    );
+    const item = pack.items.find((item) => item.kind === "full-event");
+    assert.ok(item);
+    const record = JSON.parse(item.body);
+    assert.equal(record.publication.id, entry.event.id);
+    return record;
+  };
+  const original = await readRecord();
+  assert.ok(original.content);
+  assert.equal(
+    original.content_url,
+    `/p/${problem}/evidence/${evidence.evidence_id}.json?through=${seq}`,
+  );
+  const control = async (visibility, version) => {
+    await env.DB.prepare(`INSERT INTO content_controls
+      (control_id,problem_id,target_kind,target_ref,visibility,source,reason_category,actor,reason,version,created_at)
+      VALUES (?,?,'ledger-object',?,?,'operator','privacy','event-tail-fixture',
+       'Exercise current controls on a frozen event.',?,?)`)
+      .bind(`CC-tail-${version}`, problem, `#${seq}`, visibility, version, new Date().toISOString())
+      .run();
+  };
+  await control("hidden", 1);
+  const withheldTags = new Map();
+  for (const [path, first] of readers) {
+    const hidden = await get(path, { "if-none-match": first.response.headers.get("etag") });
+    assert.equal(hidden.response.status, 200, `${path} changes when the source is withheld`);
+    assert.ok(hidden.text.includes(entry.event.id));
+    assert.match(hidden.text, /Content unavailable/);
+    assert.ok(!hidden.text.includes(`/evidence/${evidence.evidence_id}.json`));
+    const tag = hidden.response.headers.get("etag");
+    assert.ok(tag && tag !== first.response.headers.get("etag"));
+    withheldTags.set(path, tag);
+    bodies.push(hidden.text);
+  }
+  const hidden = await readRecord();
+  assert.equal(hidden.content_omitted, "content_unavailable");
+  assert.equal(hidden.content_url, null);
+  assert.equal(hidden.publication.object_url, null);
+  assert.equal(hidden.content, null);
+  assert.equal(hidden.envelope_url, original.envelope_url);
+  await control("visible", 2);
+  for (const [path, first] of readers) {
+    const restored = await get(path, { "if-none-match": withheldTags.get(path) });
+    assert.equal(restored.response.status, 200);
+    assert.equal(restored.text, first.text);
+    assert.equal(restored.response.headers.get("etag"), first.response.headers.get("etag"));
+  }
+  assert.deepEqual(await readRecord(), original);
+  const reader = `${agora}/r/p/${problem}/events/${seq}`;
+  assert.ok(rss.text.includes(`<link>${reader}</link>`));
+  assert.ok(atom.text.includes(`<link rel="alternate" href="${reader}"/>`));
+  assert.equal(
+    feed.items.find((item) => item.id === `urn:asimposium:${problem}:event:${entry.event.id}`)?.url,
+    reader,
+  );
 
   // Export parses and carries every public event.
   const exported = await worker.fetch(`${origin}/p/${problem}/export.jsonl.gz`, {
-    headers: { "User-Agent": userAgent },
+    headers: { "User-Agent": userAgent, "if-none-match": 'W/"old,*,export"' },
   });
   assert.equal(exported.status, 200);
   const exportText = gunzipSync(Buffer.from(await exported.arrayBuffer())).toString("utf8");
@@ -739,7 +887,7 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, 
       kind: "event-tails-real-bindings",
       status: "pass",
       events: reference.length,
-      formats: ["json", "ndjson", "toon", "sse", "rss", "atom", "json-feed", "export"],
+      formats: ["json", "ndjson", "toon", "md", "sse", "rss", "atom", "json-feed", "export"],
       long_poll: "changed-and-timeout",
       boundary:
         "local Workerd/D1; SSE pages end per page (no held stream); no external feed validator; no edge cache",

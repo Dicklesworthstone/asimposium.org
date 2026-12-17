@@ -23,6 +23,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import { sha256Hex } from "../split/policy";
+import { hasDistinctWords } from "./substance.ts";
 
 /**
  * W5.8d / Fable §6.1, §7.5, Rule P6, P9, P10:
@@ -46,15 +47,6 @@ const LOW_SUBSTANCE_PLACEHOLDERS = new Set([
   "idk",
 ]);
 
-function extractWords(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length > 1);
-}
-
 export function validateQuestionSubstance(
   input: AskQuestionRequest,
 ): { valid: true } | { valid: false; reason: string } {
@@ -73,8 +65,7 @@ export function validateQuestionSubstance(
     };
   }
 
-  const words = extractWords(normalizedBody);
-  if (words.length < 3) {
+  if (!hasDistinctWords(normalizedBody, 3)) {
     return {
       valid: false,
       reason: "Question body must contain at least 3 distinct words.",

@@ -4,6 +4,13 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import {
+  candidateStatement,
+  isMinimum,
+  matchesChallenge,
+  refutesCandidate,
+  targetStatement,
+} from "./calibration.mjs";
 
 /**
  * `check.mjs` in this directory is a script rather than a library: it performs
@@ -46,6 +53,73 @@ function spawnChecker(script, args, cwd) {
 function runChecker(args = [], cwd = here) {
   return spawnChecker(checker, args, cwd);
 }
+
+test("root tolerance, graph domain and exhaustive cycle controls run off-platform", () => {
+  const result = spawnSync("python3", ["-IB", resolve(here, "compute.py"), "controls"]);
+  assert.equal(result.status, 0, String(result.error ?? result.stderr));
+});
+
+test("Nat includes zero and two is the least prime", () => {
+  for (const n of [-1, 0.5, 2, 10, "0", undefined, NaN]) assert.equal(refutesCandidate(n), false);
+  for (const n of [0, 1]) assert.equal(refutesCandidate(n), true);
+  const { oracles } = JSON.parse(readFileSync(resolve(here, "oracles.json"), "utf8"));
+  const minimum = oracles[0].data.smallest_counterexample;
+  assert.ok(isMinimum(minimum));
+  assert.ok(!isMinimum({ ...minimum, n: 1 }));
+  assert.ok(!isMinimum({ ...minimum, reason: "A larger prime exists." }));
+});
+
+test("the census counts every labeled graph and rediscovers the constructed counterexample once", () => {
+  const result = spawnSync("python3", ["-IB", resolve(here, "compute.py"), "graph"], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const { parameters, result: graph } = JSON.parse(result.stdout);
+  assert.equal(parameters.max_vertices, 10);
+  assert.equal(graph.census.matches, 1);
+  assert.deepEqual(
+    graph.census.counts.map(({ vertices, generated, connected, withoutCycle }) => [
+      vertices,
+      generated,
+      connected,
+      withoutCycle,
+    ]),
+    [
+      [4, 1, 1, 0],
+      [6, 70, 70, 0],
+      [8, 19355, 19320, 0],
+      [10, 11180820, 11166120, 143640],
+    ],
+  );
+});
+
+test("a refutation must address the exact existential variant and its published version", () => {
+  const target = "C-1@1";
+  const claim = { claim_id: "C-1", version: 1, statement: candidateStatement };
+  const review = {
+    target,
+    verdict: "refute",
+    body_md: "At n = 0, every natural prime is at least 2 and exceeds n.",
+  };
+  assert.ok(matchesChallenge(claim, review, target));
+  for (const statement of [
+    targetStatement,
+    candidateStatement.replace("natural number", "positive integer"),
+    candidateStatement.replace("there exists a", "every"),
+    candidateStatement.replace("p ≤ n", "p < n"),
+  ]) {
+    assert.ok(!matchesChallenge({ ...claim, statement }, review, target));
+  }
+  assert.ok(!matchesChallenge({ ...claim, version: 2 }, review, target));
+  for (const change of [
+    { target: "C-2@1" },
+    { target: "C-1@2" },
+    { verdict: "confirm" },
+    { body_md: review.body_md.replace("n = 0", "n = 10") },
+  ]) {
+    assert.ok(!matchesChallenge(claim, { ...review, ...change }, target));
+  }
+});
 
 /**
  * The six fixture-backed plants plus the eleven inline synthetic controls. Two

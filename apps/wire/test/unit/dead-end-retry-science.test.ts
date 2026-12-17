@@ -5,7 +5,9 @@ import type { D1Database } from "@cloudflare/workers-types";
 import type { ReviewQueueScience } from "../../src/discovery/review-queue-read.ts";
 import type { RetryAdmission } from "../../src/ledger/dead-end-retries.ts";
 import {
+  fitsRetryHistory,
   RETRY_SCIENCE_BUDGET_SQL,
+  RETRY_SCIENCE_MAX_BYTES,
   verifyRetryClaimTransition,
 } from "../../src/ledger/dead-end-retry-science.ts";
 import type {
@@ -22,6 +24,8 @@ function fixture() {
     CREATE TABLE reviews(source_event_id TEXT,problem_id TEXT,review_id TEXT,source_seq INTEGER,target_claim_id TEXT);
     CREATE TABLE evidence(source_event_id TEXT,problem_id TEXT,evidence_id TEXT,source_seq INTEGER,bears_on_kind TEXT,bears_on_id TEXT);
     CREATE TABLE retractions(problem_id TEXT,retraction_id TEXT,seq INTEGER,author_fellow_id TEXT,target_object TEXT);
+    CREATE TABLE scientific_withdrawals(event_id TEXT,event_sha256 TEXT,problem_id TEXT,
+      retraction_id TEXT,target_object TEXT,fellow_id TEXT,seq INTEGER,source_event_id TEXT,claim_id TEXT);
     CREATE TABLE event_content(event_id TEXT,payload_sha256 TEXT,payload_json TEXT,redacted_at TEXT);
     CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,visibility TEXT,version INTEGER);`);
   const db = {
@@ -240,6 +244,54 @@ test("large claim histories are withheld before loading or folding bodies", asyn
   }
 });
 
+test("prospective history charges UTF-8 payload bytes and the separate statement copy", () => {
+  const f = fixture();
+  try {
+    const [claim, review] = f.rows;
+    assert.ok(claim && review);
+    const statement = "界".repeat(100);
+    const payload_json = JSON.stringify({ statement });
+    const used = Buffer.byteLength(payload_json) + Buffer.byteLength(statement);
+    const published = { ...claim, statement, payload_json };
+    const remaining = RETRY_SCIENCE_MAX_BYTES - used;
+    const pending = { ...review, payload_json: JSON.stringify("x".repeat(remaining - 2)) };
+    assert.equal(fitsRetryHistory([published, pending]), true);
+    assert.equal(fitsRetryHistory([{ ...published, statement: `${statement}!` }, pending]), false);
+    assert.equal(fitsRetryHistory([{ ...published, scientific_budget_exceeded: 1 }]), false);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("the canonical byte ceiling includes statement copies at every cut", async () => {
+  for (const exceededAt of [2, 3, 5]) {
+    const f = fixture();
+    try {
+      const prepare = f.science.prepare;
+      f.science.prepare = (...args) => {
+        const cursor = args[2];
+        const statement = prepare(...args);
+        return {
+          async all() {
+            const result = await statement.all<ScientificRow>();
+            return {
+              ...result,
+              results: result.results.map((row) => ({
+                ...row,
+                scientific_budget_exceeded: Number(cursor === exceededAt),
+              })),
+            };
+          },
+        } as ReturnType<ReviewQueueScience["prepare"]>;
+      };
+      assert.equal(await f.verify(), "unavailable");
+      assert.deepEqual(f.cuts, []);
+    } finally {
+      f.sql.close();
+    }
+  }
+});
+
 test("the byte budget cannot be bypassed by a small event count", async () => {
   const f = fixture();
   try {
@@ -271,6 +323,36 @@ test("unrelated claims, another problem and events after the cursor do not exhau
       "INSERT INTO events VALUES('foreign','P-OTHER',2,'claim.revised','claim','C-1','F-1','hash')",
     );
     assert.equal(await f.verify(), "holds");
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("review and evidence withdrawals consume the affected claim's retry budget only at their cuts", async () => {
+  const f = fixture();
+  try {
+    f.sql.exec(`
+      INSERT INTO events VALUES('E','P-DEMO',4,'evidence.created','evidence','E-4','F-1','hash');
+      INSERT INTO evidence VALUES('E','P-DEMO','E-4',4,'claim','C-1');
+      INSERT INTO events VALUES('X','P-DEMO',5,'object.retracted','retraction','X-5','F-2','hash');
+      INSERT INTO events VALUES('Y','P-DEMO',6,'object.retracted','retraction','X-6','F-1','hash');
+      INSERT INTO retractions VALUES('P-DEMO','X-5',5,'F-2','R-3'),('P-DEMO','X-6',6,'F-1','E-4');
+      INSERT INTO scientific_withdrawals VALUES
+        ('X','hash','P-DEMO','X-5','R-3','F-2',5,'R','C-1'),
+        ('Y','hash','P-DEMO','X-6','E-4','F-1',6,'E','C-1');
+      INSERT INTO event_content VALUES('X','hash','{}',NULL),('Y','hash','{}',NULL);
+    `);
+    const budget = (through: number, claim = "C-1") =>
+      f.db
+        .prepare(RETRY_SCIENCE_BUDGET_SQL)
+        .bind(JSON.stringify({ problem: "P-DEMO", claim, through }))
+        .first();
+    assert.deepEqual(await budget(4), { events: 3, bytes: 4 });
+    assert.deepEqual(await budget(5), { events: 4, bytes: 6 });
+    assert.deepEqual(await budget(6), { events: 5, bytes: 8 });
+    assert.deepEqual(await budget(6, "C-2"), { events: 0, bytes: 0 });
+    f.sql.exec("UPDATE scientific_withdrawals SET event_sha256='different' WHERE event_id='X'");
+    assert.deepEqual(await budget(6), { events: 4, bytes: 6 });
   } finally {
     f.sql.close();
   }

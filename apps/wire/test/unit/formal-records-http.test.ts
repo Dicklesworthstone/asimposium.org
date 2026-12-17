@@ -65,6 +65,31 @@ test("conditional reads accept weak matching validators and return bodyless 304"
     assert.equal(response.headers.get("etag"), get.headers.get("etag"));
   }
 });
+test("a comma and asterisk within a different tag cannot hide formal records", async () => {
+  const body = "published source";
+  const get = await formalRecordResponse(request(), body, "json", face, false);
+  const etag = get.headers.get("etag");
+  for (const [header, expected] of [
+    ['"previous,*,revision"', 200],
+    ['W/"previous,*,revision"', 200],
+    ['"other", W/"different"', 200],
+    [`"previous,*,revision", W/${etag}`, 304],
+    [`"ends-in-backslash\\", ${etag}`, 304],
+    ["*", 304],
+  ] as const) {
+    for (const method of ["GET", "HEAD"]) {
+      const res = await formalRecordResponse(
+        request(method, { "if-none-match": header }),
+        body,
+        "json",
+        face,
+        false,
+      );
+      assert.equal(res.status, expected, header);
+      assert.equal(await res.text(), method === "GET" && expected === 200 ? body : "");
+    }
+  }
+});
 test("representations cannot cross-validate even when their bytes coincide", async () => {
   const json = await formalRecordResponse(request(), "same bytes", "json", face, false);
   const html = await formalRecordResponse(

@@ -739,6 +739,45 @@ describe("KraterOutboxDrainer extended consumers, privacy fence, and semantic du
     sqlite.close();
   });
 
+  test("snapshot inspection keeps outstanding workshop retries separate from Krater jobs", () => {
+    const sqlite = migratedSqlite({ strict: true });
+    try {
+      const now = 1_800_000_000_000;
+      sqlite.run(
+        `INSERT INTO herald_workshop_outbox
+        (fellow_id, problem_id, generation, delivered_generation, requested_at, retry_at)
+        VALUES ('private-fellow', 'private-problem', 3, 2, ?, ?),
+               ('already-sent', 'private-problem', 2, 2, ?, 0)`,
+        [now - 300_000, now + 1000, now - 900_000],
+      );
+      const report = inspectOutboxDb(sqlite, ":memory:", now);
+      expect(report.pending).toBe(0);
+      expect(report.rooms.public.pending).toBe(0);
+      expect(report.rooms.workshop).toEqual({
+        pending: 1,
+        oldest_pending_age_ms: 300_000,
+        oldest_pending_age_status: "measured",
+        oldest_pending_age_alert: "at-or-above-threshold",
+      });
+      expect(JSON.stringify(report)).not.toContain("private-");
+      expect(
+        inspectOutboxDb(sqlite, ":memory:", now - 300_001).rooms.workshop.oldest_pending_age_alert,
+      ).toBe("degraded");
+      expect(
+        sqlite
+          .query(
+            "SELECT generation, delivered_generation FROM herald_workshop_outbox WHERE generation = 3",
+          )
+          .get(),
+      ).toEqual({
+        generation: 3,
+        delivered_generation: 2,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   test("POSITIVE 2 & 3: synthesis.staleness, og.invalidate, notification.fanout, screening.enrich execute idempotently + ops-outbox-reconcile dry-run", async () => {
     const sqlite = migratedSqlite({ strict: true });
     const db = localD1(sqlite);

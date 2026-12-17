@@ -9,7 +9,17 @@ import {
   PROBLEM_TYPE_PREFIX,
   ProblemDocumentSchema,
 } from "@asimposium/contracts";
-import { evaluateCeremonyTrend, extractCeremonyPoint } from "./ceremony-trend-check.ts";
+import {
+  GAUNTLET_POLICY,
+  GAUNTLET_TOKEN_BOUNDARY,
+  scoreGauntlet,
+} from "../e2e/gauntlet/scorecard.ts";
+import { GAUNTLET_STAGES } from "../e2e/gauntlet/state-verdict.mjs";
+import {
+  compareCeremonyStreams,
+  evaluateCeremonyTrend,
+  readCeremonyStream,
+} from "./ceremony-trend-check.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -215,10 +225,170 @@ describe("W10.9 Error-copy audit, refusal voice, oracle starvation, and ceremony
     ]);
     expect(overBudget.status).toBe("over-budget");
 
-    const extracted = extractCeremonyPoint(
-      { run_id: "gauntlet-7", generated_at: "2026-11-21T00:00:00Z", median_tokens: 21_400 },
-      "fallback",
-    );
-    expect(extracted?.tokens_to_first_valid_post).toBe(21_400);
+    const legacy = readCeremonyStream('{"completed":2,"total":10,"median_tokens":10000}');
+    expect(legacy.status).toBe("legacy");
+    expect(legacy.point).toBeNull();
+    const narrow = evaluateCeremonyTrend([
+      { run_id: "a", recorded_at: "2026-11-10T00:00:00Z", tokens_to_first_valid_post: 20_000 },
+      { run_id: "b", recorded_at: "2026-11-21T00:00:00Z", tokens_to_first_valid_post: 23_000.5 },
+    ]);
+    expect(narrow.status).toBe("regression-detected");
+  });
+
+  test("R-22 reads ordered staging events and isolates failed, incomplete and blocked costs", () => {
+    const synthetic = (day: number, credit: number, base: number, step = 1) => {
+      const binding = {
+        policy: GAUNTLET_POLICY,
+        token_boundary: GAUNTLET_TOKEN_BOUNDARY,
+        recorded_at: `2026-11-1${day}T00:00:00.000Z`,
+        run_id: `fixture-${day}`,
+        evaluator_revision: "b".repeat(40),
+        environment: "staging",
+      };
+      const facts = Array.from({ length: 10 }, (_, attemptIndex) => ({
+        attemptIndex,
+        harness: attemptIndex < 4 ? "claude-code" : attemptIndex < 8 ? "codex" : "gemini",
+        completed: attemptIndex < credit,
+        tokensUsed: attemptIndex < credit ? base + (attemptIndex >= 4 ? step : 0) : 0,
+        stageReached: attemptIndex < credit ? "closed" : "registered",
+      }));
+      const score = scoreGauntlet(facts);
+      const rows = facts.map(({ harness, attemptIndex, completed, stageReached, tokensUsed }) => {
+        const claude = harness === "claude-code";
+        const usage = {
+          scope: "first_promotion",
+          requests: 1,
+          totalTokens: tokensUsed,
+          inputTokens: tokensUsed - 1,
+          outputTokens: 1,
+          uncachedTokens: tokensUsed,
+          ...(claude
+            ? {
+                source: "claude_request_spans",
+                cacheCreationInputTokens: 0,
+                cacheReadInputTokens: 0,
+              }
+            : {
+                source: "codex_websocket_intervals",
+                cachedInputTokens: 0,
+                cacheWriteInputTokens: 0,
+                reasoningOutputTokens: 0,
+              }),
+        };
+        return {
+          type: "attempt",
+          binding,
+          attempt_index: attemptIndex,
+          harness,
+          completed,
+          stage_reached: stageReached,
+          tokens_used: tokensUsed,
+          offered_move_followed: completed,
+          whole_session_tokens: claude ? { total: 32_000 } : 32_000,
+          whole_session_token_usage: { scope: "whole_session", totalTokens: 32_000 },
+          first_promotion_token_usage: completed ? usage : null,
+          reached: completed ? GAUNTLET_STAGES : ["registered"],
+          missing: completed ? [] : GAUNTLET_STAGES.slice(1),
+          failures: completed ? [] : ["private diagnostic canary"],
+        };
+      });
+      return [
+        {
+          binding,
+          status: "conditional",
+          code: "GAUNTLET_STAGING_CLAIM_OPPORTUNITIES",
+          assigned_attempts: 10,
+          required_completions: 8,
+          potentially_scorable: 8,
+          measurable_attempts: 8,
+        },
+        ...rows,
+        {
+          type: "scorecard",
+          binding,
+          status: score.passed ? "pass" : "fail",
+          code: score.passed ? "GAUNTLET_STAGING_PASS" : "GAUNTLET_STAGING_FAILED",
+          required_attempts: 10,
+          total: score.total,
+          completed: score.completed,
+          median_tokens: score.medianTokens,
+          harnesses: score.harnesses,
+          passed: score.passed,
+        },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n");
+    };
+    const cli = (input: string) =>
+      Bun.spawnSync(["bun", "scripts/ceremony-trend-check.ts", "--receipts", "-"], {
+        stdin: Buffer.from(input),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    const valid = synthetic(1, 8, 20_000);
+    const failed = synthetic(2, 2, 10_000);
+    expect(
+      compareCeremonyStreams([synthetic(1, 8, 22_000), synthetic(2, 8, 18_500)]),
+    ).toMatchObject({
+      status: "within-budget",
+      run_count: 2,
+      delta_tokens: -3500,
+    });
+    expect(readCeremonyStream(valid).point?.tokens_to_first_valid_post).toBe(20_000.5);
+    expect(readCeremonyStream(failed)).toMatchObject({
+      status: "insufficient_completions",
+      observed_session_tokens: 320_000,
+      failed_attempt_session_tokens: 256_000,
+      point: null,
+    });
+    const exact = synthetic(3, 8, 25_000, 0);
+    expect(compareCeremonyStreams([exact])).toMatchObject({
+      status: "within-budget",
+      latest_tokens: 25_000,
+    });
+    expect(compareCeremonyStreams([synthetic(3, 8, 25_000)]).status).toBe("over-budget");
+    for (const duplicateOrReordered of [valid, synthetic(0, 8, 20_000)]) {
+      const report = compareCeremonyStreams([valid, duplicateOrReordered]);
+      expect(report.status).toBe("blocked");
+      expect(report.observations.at(-1)?.status).toBe("duplicate_or_reordered");
+      expect(report.latest_tokens).toBeNull();
+    }
+    const next = synthetic(2, 8, 20_000);
+    const outOfOrder = next.split("\n");
+    outOfOrder.splice(1, 2, ...outOfOrder.slice(1, 3).reverse());
+    for (const bad of [
+      null,
+      failed,
+      outOfOrder.join("\n"),
+      next.split("\n").slice(0, -1).join("\n"),
+      '{"status":"blocked"}',
+      "{}\n{",
+      next.replaceAll('"recorded_at"', '"unknown"'),
+      next.replace('"attempt_index":1', '"attempt_index":0'),
+      next.replace('"median_tokens":20000.5', '"median_tokens":20000'),
+      next.replace('"tokens_used":20000', '"tokens_used":1'),
+      next.replace('"scope":"first_promotion"', '"scope":"whole_session"'),
+      next.replace('"scope":"whole_session"', '"scope":"first_promotion"'),
+      next.replace('"totalTokens":32000', '"totalTokens":31999'),
+      next.replace("b".repeat(40), "c".repeat(40)),
+    ]) {
+      expect(readCeremonyStream(bad).point).toBeNull();
+      const report = compareCeremonyStreams([valid, bad]);
+      expect(report.status).toBe("blocked");
+      expect(report.latest_tokens).toBeNull();
+      expect(JSON.stringify(report)).not.toContain("private diagnostic canary");
+      if (bad !== null) {
+        const result = cli(bad);
+        expect(result.exitCode).toBe(78);
+        expect(result.stdout.toString()).not.toContain("private diagnostic canary");
+        expect(JSON.parse(result.stdout.toString())).toMatchObject({
+          status: "blocked",
+          latest_tokens: null,
+        });
+      }
+    }
+    expect(cli(valid).exitCode).toBe(0);
+    expect(cli(exact).exitCode).toBe(0);
+    expect(cli(synthetic(3, 8, 25_000)).exitCode).toBe(1);
   });
 });

@@ -198,15 +198,21 @@ function ClaimProofObligationCard({ gap }: { readonly gap: ClaimProofObligationV
           </span>
         ))}
       </p>
+      <ScreeningNotice notice={gap.screeningNotice} />
       {gap.obligation === null || gap.closesWhat === null ? (
         <p>The complete obligation text was omitted from this face. Read its pinned record.</p>
       ) : (
         <div data-untrusted="true">
-          <ScreeningNotice notice={gap.screeningNotice} />
           <h5>Missing step</h5>
           <ScientificBody body={gap.obligation} namespace={`obligation-${gap.id}`} />
           <h5>What closing it would establish</h5>
           <ScientificBody body={gap.closesWhat} namespace={`obligation-result-${gap.id}`} />
+        </div>
+      )}
+      {gap.settlementNotice && (
+        <div>
+          <h5>Notice for the recorded {gap.status === "withdrawn" ? "withdrawal" : "settlement"}</h5>
+          <ScreeningNotice notice={gap.settlementNotice} />
         </div>
       )}
       {gap.closedBy !== null && (

@@ -26,6 +26,7 @@ import {
   type ScientificContentIdentity,
   ScientificInputError,
 } from "./scientific-checks.ts";
+import { hasDistinctWords } from "./substance.ts";
 
 const CONFLICT_BADGE_BASE = "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium";
 const CONFLICT_PILL_CLASS =
@@ -53,15 +54,6 @@ const LOW_SUBSTANCE_PLACEHOLDERS = new Set([
   "unknown",
   "dispute",
 ]);
-
-function extractWords(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length > 1);
-}
 
 export function validateConflictSubstance(
   input: NormalizeConflictRequest,
@@ -96,8 +88,7 @@ export function validateConflictSubstance(
         reason: `${fieldName} contains only a low-substance placeholder.`,
       };
     }
-    const words = extractWords(trimmed);
-    if (words.length < 3) {
+    if (!hasDistinctWords(trimmed, 3)) {
       return {
         valid: false,
         reason: `${fieldName} must contain at least 3 distinct words.`,

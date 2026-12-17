@@ -2,6 +2,7 @@ import {
   type ClaimDependencyPin,
   ClaimDependencyPinsSchema,
   DeadEndIdSchema,
+  deadEndTargetPath,
   getMoveTemplate,
   NextMoveCandidateSchema,
   type PackProfile,
@@ -208,7 +209,7 @@ export async function readDeadEndPack(
           session_id: item.session_id,
           model_string_self_declared: item.model_string_self_declared,
           harness: item.harness,
-          source: `/p/${problemId}/dead-ends.json`,
+          source: deadEndTargetPath(problemId, item.dead_end_id, "json"),
         }
       : publication;
     const encoded = JSON.stringify(body);

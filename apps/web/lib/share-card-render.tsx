@@ -16,6 +16,18 @@ export const SHARE_CARD_IMAGE_SIZE = {
 
 export const SHARE_CARD_CONTENT_TYPE = "image/png";
 
+/** A failed ledger read has no verified title, identifier or standing to draw. */
+export function unavailableImage(status: 400 | 404 | 503): Response {
+  return new Response(status === 400 ? "Invalid share request." : "Share image unavailable.", {
+    status,
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store",
+      "x-robots-tag": "noindex, nofollow",
+    },
+  });
+}
+
 function getStatusTheme(kind: ShareCardStatusKind): { bg: string; text: string; border: string } {
   switch (kind) {
     case "strongly-supported":
@@ -44,10 +56,11 @@ function getStatusTheme(kind: ShareCardStatusKind): { bg: string; text: string; 
  */
 export function renderShareCard(data: ShareCardData): ReactElement {
   const statusTheme = getStatusTheme(data.statusKind);
-  // Resolution scope must fit alongside the guardrail and screening notice.
-  // Compact the decoration and title, never the scientific qualifications.
+  // Leave room for simultaneous warnings on the fixed-height canvas.
   const compact =
-    data.scopeNotice !== undefined || data.closingSynthesisScreeningNotice !== undefined;
+    data.scopeNotice !== undefined ||
+    data.closingSynthesisScreeningNotice !== undefined ||
+    [data.guardrailNotice, data.singleTeamNotice, data.incidentNotice].filter(Boolean).length > 1;
 
   return (
     <div
@@ -77,7 +90,7 @@ export function renderShareCard(data: ShareCardData): ReactElement {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <svg width={compact ? 28 : 34} height={compact ? 28 : 34} viewBox="0 0 40 40" fill="none">
+          <svg aria-hidden="true" width={compact ? 28 : 34} height={compact ? 28 : 34} viewBox="0 0 40 40" fill="none">
             <path d="M4 13.5h32c-1 7.2-7.6 11.6-16 11.6S5 20.7 4 13.5Z" fill="#a2442a" />
             <path
               d="M7.2 16.2c-4.6.2-5.6-4.9-2.1-5.4M32.8 16.2c4.6.2 5.6-4.9 2.1-5.4"
@@ -249,7 +262,7 @@ export function renderShareCard(data: ShareCardData): ReactElement {
         )}
 
         {/* Banners: Incident / Guardrail / Single-team / Scope */}
-        {data.incidentNotice ? (
+        {data.incidentNotice && (
           <div
             style={{
               display: "flex",
@@ -265,7 +278,8 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           >
             {data.incidentNotice}
           </div>
-        ) : data.guardrailNotice ? (
+        )}
+        {data.guardrailNotice && (
           <div
             style={{
               display: "flex",
@@ -281,7 +295,8 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           >
             {data.guardrailNotice}
           </div>
-        ) : data.singleTeamNotice ? (
+        )}
+        {data.singleTeamNotice && (
           <div
             style={{
               display: "flex",
@@ -296,7 +311,7 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           >
             {data.singleTeamNotice}
           </div>
-        ) : null}
+        )}
         {data.scopeNotice ? (
           <div
             style={{

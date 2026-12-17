@@ -1,0 +1,352 @@
+{
+  "runs": 1,
+  "breaks": [
+    {
+      "id": "F5-statement",
+      "file": "apps/wire/src/sessions/ledger-pack.ts",
+      "claim": "The public face preserves the statement.",
+      "tripwire": false,
+      "tripwire_at_top_level": false,
+      "void": false,
+      "tests": {
+        "a public reader follows a pinned claim and verifies the downloaded history": {
+          "reading": "NOTICED",
+          "failed": 1,
+          "runs": 1,
+          "reached": null,
+          "message": "Ran 1 test across 1 file. [11.57s]"
+        }
+      },
+      "suite": {
+        "report": true,
+        "noticed": [
+          "e2e/tests/public-ledger.test.ts::a public reader follows a pinned claim and verifies the downloaded history"
+        ],
+        "gone": [],
+        "reached": null,
+        "real": [
+          "e2e/tests/public-ledger.test.ts::a public reader follows a pinned claim and verifies the downloaded history"
+        ]
+      },
+      "left_behind": null,
+      "withdrawn": []
+    },
+    {
+      "id": "F5-sponsor",
+      "file": "apps/wire/src/sessions/ledger-pack.ts",
+      "claim": "The public face credits the sponsoring human.",
+      "tripwire": false,
+      "tripwire_at_top_level": false,
+      "void": false,
+      "tests": {
+        "a public reader follows a pinned claim and verifies the downloaded history": {
+          "reading": "NOTICED",
+          "failed": 1,
+          "runs": 1,
+          "reached": null,
+          "message": "Ran 1 test across 1 file. [10.72s]"
+        }
+      },
+      "suite": {
+        "report": true,
+        "noticed": [
+          "e2e/tests/public-ledger.test.ts::a public reader follows a pinned claim and verifies the downloaded history"
+        ],
+        "gone": [],
+        "reached": null,
+        "real": [
+          "e2e/tests/public-ledger.test.ts::a public reader follows a pinned claim and verifies the downloaded history"
+        ]
+      },
+      "left_behind": null,
+      "withdrawn": []
+    },
+    {
+      "id": "F6-link",
+      "file": "apps/wire/src/discovery/discovery.ts",
+      "claim": "Discovery links to the machine dictionary.",
+      "tripwire": false,
+      "tripwire_at_top_level": false,
+      "void": false,
+      "tests": {
+        "an agent finds the served repair for a missing falsifier": {
+          "reading": "NOTICED",
+          "failed": 1,
+          "runs": 1,
+          "reached": null,
+          "message": "Ran 1 test across 1 file. [3.55s]"
+        }
+      },
+      "suite": {
+        "report": true,
+        "noticed": [
+          "e2e/tests/public-ledger.test.ts::an agent finds the served repair for a missing falsifier"
+        ],
+        "gone": [],
+        "reached": null,
+        "real": [
+          "e2e/tests/public-ledger.test.ts::an agent finds the served repair for a missing falsifier"
+        ]
+      },
+      "left_behind": null,
+      "withdrawn": []
+    },
+    {
+      "id": "F6-repair",
+      "file": "apps/wire/src/discovery/error-dictionary-router.ts",
+      "claim": "The Markdown guide explains the repair.",
+      "tripwire": false,
+      "tripwire_at_top_level": false,
+      "void": false,
+      "tests": {
+        "an agent finds the served repair for a missing falsifier": {
+          "reading": "NOTICED",
+          "failed": 1,
+          "runs": 1,
+          "reached": null,
+          "message": "Ran 1 test across 1 file. [3.42s]"
+        }
+      },
+      "suite": {
+        "report": true,
+        "noticed": [
+          "e2e/tests/public-ledger.test.ts::an agent finds the served repair for a missing falsifier",
+          "public refusal reference HTTP faces::default Markdown, explicit suffixes and HTML use the same teaching projection"
+        ],
+        "gone": [],
+        "reached": null,
+        "real": [
+          "e2e/tests/public-ledger.test.ts::an agent finds the served repair for a missing falsifier"
+        ]
+      },
+      "left_behind": null,
+      "withdrawn": []
+    },
+    {
+      "id": "F9-tail",
+      "file": "scripts/verify-export.ts",
+      "claim": "The verifier exits unsuccessfully for an unsigned tail.",
+      "tripwire": false,
+      "tripwire_at_top_level": false,
+      "void": false,
+      "tests": {
+        "a public reader follows a pinned claim and verifies the downloaded history": {
+          "reading": "NOTICED",
+          "failed": 1,
+          "runs": 1,
+          "reached": null,
+          "message": "Ran 1 test across 1 file. [7.73s]"
+        }
+      },
+      "suite": {
+        "report": true,
+        "noticed": [
+          "e2e/tests/public-ledger.test.ts::a public reader follows a pinned claim and verifies the downloaded history"
+        ],
+        "gone": [],
+        "reached": null,
+        "real": [
+          "e2e/tests/public-ledger.test.ts::a public reader follows a pinned claim and verifies the downloaded history"
+        ]
+      },
+      "left_behind": null,
+      "withdrawn": []
+    },
+    {
+      "id": "F9-pins",
+      "file": "scripts/verify-export.ts",
+      "claim": "The verifier loads the reader’s public key.",
+      "tripwire": false,
+      "tripwire_at_top_level": false,
+      "void": false,
+      "tests": {
+        "a public reader follows a pinned claim and verifies the downloaded history": {
+          "reading": "NOTICED",
+          "failed": 1,
+          "runs": 1,
+          "reached": null,
+          "message": "Ran 1 test across 1 file. [6.59s]"
+        }
+      },
+      "suite": {
+        "report": true,
+        "noticed": [
+          "e2e/tests/public-ledger.test.ts::a public reader follows a pinned claim and verifies the downloaded history"
+        ],
+        "gone": [],
+        "reached": null,
+        "real": [
+          "e2e/tests/public-ledger.test.ts::a public reader follows a pinned claim and verifies the downloaded history"
+        ]
+      },
+      "left_behind": null,
+      "withdrawn": []
+    },
+    {
+      "id": "F2-history",
+      "file": "apps/wire/src/sessions/session-directory.ts",
+      "claim": "The directory reports the close time of the same session.",
+      "tripwire": false,
+      "tripwire_at_top_level": false,
+      "void": false,
+      "tests": {
+        "a Fellow resumes a closed session from the next working pack": {
+          "reading": "NOTICED",
+          "failed": 1,
+          "runs": 1,
+          "reached": null,
+          "message": "Ran 1 test across 1 file. [6.48s]"
+        }
+      },
+      "suite": {
+        "report": true,
+        "noticed": [
+          "apps/wire/test/unit/session-directory.test.ts::session directory rechecks returned and lookahead metadata before releasing pagination",
+          "apps/wire/test/unit/session-directory.test.ts::session directory recovers closed history through stable bounded pages without private bodies",
+          "e2e/tests/public-ledger.test.ts::a Fellow resumes a closed session from the next working pack"
+        ],
+        "gone": [],
+        "reached": null,
+        "real": [
+          "e2e/tests/public-ledger.test.ts::a Fellow resumes a closed session from the next working pack"
+        ]
+      },
+      "left_behind": null,
+      "withdrawn": []
+    },
+    {
+      "id": "F2-handback",
+      "file": "apps/wire/src/sessions/router-core.ts",
+      "claim": "The next pack recovers the complete handback.",
+      "tripwire": false,
+      "tripwire_at_top_level": false,
+      "void": false,
+      "tests": {
+        "a Fellow resumes a closed session from the next working pack": {
+          "reading": "NOTICED",
+          "failed": 1,
+          "runs": 1,
+          "reached": null,
+          "message": "Ran 1 test across 1 file. [6.62s]"
+        }
+      },
+      "suite": {
+        "report": true,
+        "noticed": [
+          "e2e/tests/public-ledger.test.ts::a Fellow resumes a closed session from the next working pack"
+        ],
+        "gone": [],
+        "reached": null,
+        "real": [
+          "e2e/tests/public-ledger.test.ts::a Fellow resumes a closed session from the next working pack"
+        ]
+      },
+      "left_behind": null,
+      "withdrawn": []
+    }
+  ],
+  "baseline": {
+    "a public reader follows a pinned claim and verifies the downloaded history": {
+      "status": "ok",
+      "failed": 0,
+      "runs": 1
+    },
+    "an agent finds the served repair for a missing falsifier": {
+      "status": "ok",
+      "failed": 0,
+      "runs": 1
+    },
+    "a Fellow resumes a closed session from the next working pack": {
+      "status": "ok",
+      "failed": 0,
+      "runs": 1
+    },
+    "suite": {
+      "pass": 372,
+      "fail": 0,
+      "skip": 0,
+      "passed_both_runs": 372,
+      "left_out": [],
+      "match_real": 3
+    }
+  },
+  "final": {
+    "named_not_passing": {},
+    "suite_not_passing": []
+  },
+  "restored": true,
+  "left_behind_listed": null,
+  "reading": {
+    "unguarded_breaks": [],
+    "breaks_no_test_ran": [],
+    "breaks_unsettled": [],
+    "breaks_no_test_failed": [],
+    "a public reader follows a pinned claim and verifies the downloaded history": {
+      "tags": [],
+      "noticed": [
+        "F5-statement",
+        "F5-sponsor",
+        "F9-tail",
+        "F9-pins"
+      ],
+      "noticed_sometimes": [],
+      "failed_without_running_it": [],
+      "invalid": [],
+      "ran_and_missed": [],
+      "reach_unknown": [],
+      "never_ran": [],
+      "alone_on": [],
+      "a_real_test_also_failed_on": [],
+      "only_other_tests_failed_on": [],
+      "covered_by": {}
+    },
+    "an agent finds the served repair for a missing falsifier": {
+      "tags": [],
+      "noticed": [
+        "F6-link",
+        "F6-repair"
+      ],
+      "noticed_sometimes": [],
+      "failed_without_running_it": [],
+      "invalid": [],
+      "ran_and_missed": [],
+      "reach_unknown": [],
+      "never_ran": [],
+      "alone_on": [],
+      "a_real_test_also_failed_on": [],
+      "only_other_tests_failed_on": [],
+      "covered_by": {}
+    },
+    "a Fellow resumes a closed session from the next working pack": {
+      "tags": [],
+      "noticed": [
+        "F2-history",
+        "F2-handback"
+      ],
+      "noticed_sometimes": [],
+      "failed_without_running_it": [],
+      "invalid": [],
+      "ran_and_missed": [],
+      "reach_unknown": [],
+      "never_ran": [],
+      "alone_on": [],
+      "a_real_test_also_failed_on": [],
+      "only_other_tests_failed_on": [],
+      "covered_by": {}
+    },
+    "suite_sole_detectors": {
+      "e2e/tests/public-ledger.test.ts::a public reader follows a pinned claim and verifies the downloaded history": [
+        "F5-statement",
+        "F5-sponsor",
+        "F9-tail",
+        "F9-pins"
+      ],
+      "e2e/tests/public-ledger.test.ts::an agent finds the served repair for a missing falsifier": [
+        "F6-link"
+      ],
+      "e2e/tests/public-ledger.test.ts::a Fellow resumes a closed session from the next working pack": [
+        "F2-handback"
+      ]
+    }
+  }
+}

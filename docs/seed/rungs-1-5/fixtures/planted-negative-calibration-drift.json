@@ -7,7 +7,10 @@
   "oracle": {
     "data": {
       "planted_candidate": "For every natural number n, there exists a natural prime p such that n ≤ p.",
-      "smallest_counterexample": { "n": 1 },
+      "smallest_counterexample": {
+        "n": 0,
+        "reason": "No natural prime is less than or equal to 0."
+      },
       "expected_review_verdict": "refuted"
     }
   },

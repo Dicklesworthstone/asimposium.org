@@ -10,6 +10,7 @@ import {
   authenticateServiceEnvelopeRequest,
   MAX_SERVICE_ENVELOPE_BODY_BYTES,
   parseAuthenticatedJsonBody,
+  readBoundedRequestBody,
   SERVICE_ENVELOPE_HEADER,
   type ServiceEnvelopeIngressOptions,
 } from "../../src/auth/http";
@@ -319,6 +320,88 @@ describe("pre-authentication request bodies are byte bounded", () => {
     expect(result.response.status).toBe(413);
     expect(await result.response.json()).toMatchObject({ code: "REQUEST_BODY_TOO_LARGE" });
   });
+
+  test("a signed request with a length mismatch does not consume its nonce", async () => {
+    for (const length of ["0", "1", "3"]) {
+      const h = await harness();
+      const first = await h.makeRequest("{}");
+      const retry = await h.makeRequest("{}");
+      retry.headers.set(SERVICE_ENVELOPE_HEADER, first.headers.get(SERVICE_ENVELOPE_HEADER)!);
+      first.headers.set("content-length", length);
+      const refused = await authenticateServiceEnvelopeRequest(first, h.options);
+      expect(refused.ok).toBe(false);
+      expect((await authenticateServiceEnvelopeRequest(retry, h.options)).ok).toBe(true);
+    }
+  });
+
+  test("a missing body only satisfies an omitted or zero byte count", async () => {
+    for (const length of [null, "0", "1"]) {
+      const request = new Request(origin, {
+        method: "POST",
+        headers: length === null ? {} : { "content-length": length },
+      });
+      expect((await readBoundedRequestBody(request)).ok).toBe(length !== "1");
+    }
+  });
+
+  test("bounded readers tolerate incidental empty chunks but stop a stream without progress", async () => {
+    for (const count of [2, 512]) {
+      let pulls = 0;
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (++pulls <= count) controller.enqueue(new Uint8Array());
+          else {
+            controller.enqueue(new TextEncoder().encode("{}"));
+            controller.close();
+          }
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      const request = new Request(origin, { method: "POST", body });
+      const result = await readBoundedRequestBody(request, 2);
+      if (count === 2) {
+        expect(result).toEqual({ ok: true, bytes: new TextEncoder().encode("{}") });
+        expect(cancelled).toBe(false);
+      } else {
+        expect(result).toEqual({ ok: false, reason: "malformed" });
+        expect(cancelled).toBe(true);
+        expect(pulls).toBeLessThan(count);
+      }
+      expect(body.locked).toBe(false);
+    }
+  });
+
+  for (const mode of ["before", "during", "timeout"]) {
+    test(`bounded stream interrupted ${mode} never accepts a valid prefix`, async () => {
+      const stop = new AbortController();
+      let cancelled = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("{}"));
+        },
+        cancel() {
+          cancelled++;
+          return new Promise<void>(() => {});
+        },
+      });
+      const request = new Request(origin, {
+        method: "POST",
+        body: stream,
+        signal: stop.signal,
+        headers: { "content-length": "2" },
+        duplex: "half",
+      } as RequestInit);
+      if (mode === "before") stop.abort();
+      const result = readBoundedRequestBody(request, 8, mode === "timeout" ? 15 : 5000);
+      if (mode === "during") setTimeout(() => stop.abort(), 5);
+      expect(await result).toEqual({ ok: false, reason: "malformed" });
+      expect(cancelled).toBe(1);
+      expect(stream.locked).toBe(false);
+    }, 1500);
+  }
 
   test("ambiguous lengths, compressed bodies, and stream failures fail closed", async () => {
     const h = await harness();
