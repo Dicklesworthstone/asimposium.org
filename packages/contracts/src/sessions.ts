@@ -254,6 +254,9 @@ export const SessionOpenRequestSchema = z
     /** Explicitly acknowledge the exact protocol read from hello or /protocol.md
      * in the same transaction as this new session. Omission never acknowledges. */
     protocol_digest: ProtocolAckRequestSchema.shape.protocol_digest.optional(),
+    /** Opt-in: compose and return a fresh working pack in the session-open response
+     * (never cached in idempotency replay storage; always freshly authorized). */
+    include_pack: z.literal("working").optional(),
   })
   .strict();
 export type SessionOpenRequest = z.infer<typeof SessionOpenRequestSchema>;
@@ -271,7 +274,7 @@ export type NextAction = z.infer<typeof NextActionSchema>;
  * The capsule tells agents never to construct session routes, so opening a
  * session must hand back the routes the loop needs: pack, workshop, close.
  */
-export const SessionOpenResponseSchema = z
+const SessionOpenBaseResponseSchema = z
   .object({
     session_id: SessionIdSchema,
     problem_id: ProblemIdSchema,
@@ -291,7 +294,6 @@ export const SessionOpenResponseSchema = z
       .min(1),
   })
   .strict();
-export type SessionOpenResponse = z.infer<typeof SessionOpenResponseSchema>;
 
 /** §7.3 pack profiles; unknown profile is UNKNOWN_PROFILE with the list. */
 export const PackProfileSchema = z.enum([
@@ -323,12 +325,19 @@ export const PackTargetQuerySchema = z
 export type PackTargetQuery = z.infer<typeof PackTargetQuerySchema>;
 
 /** A cursor filters the material-event tail of an orient/working pack.
- * Standing problem context stays present. URL values must be canonical
- * decimal integers; the route also refuses cursors beyond its captured head. */
+ * Standing problem context stays present unless base_digest matches the
+ * current standing-prefix SHA-256 digest (fail-closed fallback otherwise).
+ * URL values must be canonical decimal integers; the route also refuses
+ * cursors beyond its captured head. */
 export const PackSinceQuerySchema = z
   .object({
     profile: z.enum(["orient", "working"]),
     since: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    base_digest: z
+      .string()
+      .length(64)
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
   })
   .strict();
 export type PackSinceQuery = z.infer<typeof PackSinceQuerySchema>;
@@ -442,7 +451,7 @@ export type PackItem = z.infer<typeof PackItemSchema>;
 
 /** Recovery reads expose persisted state, never workshop or handback text.
  * Omitted fields name lifecycle capabilities that have no authoritative store yet. */
-export const SessionStatusResponseSchema = SessionOpenResponseSchema.extend({
+export const SessionStatusResponseSchema = SessionOpenBaseResponseSchema.extend({
   provenance: SessionProvenanceSchema.nullable(),
   closed_at: z.string().datetime().nullable(),
   lifecycle_state: z.enum(["open", "idle-deadline-passed", "closed"]),
@@ -452,7 +461,7 @@ export const SessionStatusResponseSchema = SessionOpenResponseSchema.extend({
   active_lease_count: z.number().int().nonnegative().nullable(),
   public_cursor: z.number().int().nonnegative(),
   workshop_cursor: z.number().int().nonnegative(),
-  next_actions: z.array(SessionOpenResponseSchema.shape.next_actions.element),
+  next_actions: z.array(SessionOpenBaseResponseSchema.shape.next_actions.element),
   omitted: z.array(
     z.enum([
       "close_reason",
@@ -657,6 +666,45 @@ export const PackResponseSchema = z
     }
   });
 export type PackResponse = z.infer<typeof PackResponseSchema>;
+
+/** Authenticated working pack embedded in session.open when include_pack='working'. */
+const SessionWorkingPackSchema = PackResponseContentsSchema.extend({
+  profile: z.literal("working"),
+  budget_tokens: z.union([
+    z.literal(800),
+    z.literal(1500),
+    z.literal(2500),
+    z.literal(4000),
+    z.literal(8000),
+  ]),
+  tokens_estimate: z.number().int().positive().max(8000),
+  provenance: SessionProvenanceSchema.nullable().optional(),
+  viewer: AuthenticatedPackViewerSchema,
+})
+  .strict()
+  .superRefine((pack, context) => {
+    if (pack.tokens_estimate > pack.budget_tokens) {
+      context.addIssue({
+        code: "custom",
+        path: ["tokens_estimate"],
+        message: "tokens_estimate must not exceed budget_tokens",
+      });
+    }
+    const itemTokens = pack.items.reduce((total, item) => total + item.tokens, 0);
+    if (itemTokens > pack.tokens_estimate) {
+      context.addIssue({
+        code: "custom",
+        path: ["items"],
+        message: "item token bounds must fit within tokens_estimate",
+      });
+    }
+  });
+
+export const SessionOpenResponseSchema = SessionOpenBaseResponseSchema.extend({
+  /** Present only when requested via include_pack='working' and freshly authorized. */
+  working_pack: SessionWorkingPackSchema.optional(),
+}).strict();
+export type SessionOpenResponse = z.infer<typeof SessionOpenResponseSchema>;
 
 /** §6.1/§7.2: the promoted object kinds the validator accepts in v1. */
 export const ClaimKindSchema = z.enum([

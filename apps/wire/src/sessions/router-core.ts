@@ -351,6 +351,7 @@ import {
   readTargetClaimPack,
 } from "./ledger-pack";
 import { readOrientationPack } from "./orientation-pack.ts";
+import { applyDeltaBaseMatch } from "./pack-delta.ts";
 import {
   type PendingClaimDependency,
   PendingClaimDependencyError,
@@ -3948,6 +3949,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (replay !== undefined) {
         // A receipt from the old permissive admission path is not a private grant.
         await requireSessionProblemAccess(db, parsed.data.problem_id, auth.binding);
+        if (parsed.data.include_pack === "working") {
+          const headers = new Headers(replay.headers);
+          headers.set("x-asimp-internal-include-pack", "working");
+          return new Response(replay.body, {
+            status: replay.status,
+            statusText: replay.statusText,
+            headers,
+          });
+        }
         return replay;
       }
       const declarationSecrets = scanFieldsForCredentials({
@@ -4207,7 +4217,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         // Diagnostic logging must never fail the request
       }
 
-      return privateNoStore(c.json(result.value, result.replayed ? 200 : 201));
+      const openResponse = privateNoStore(c.json(result.value, result.replayed ? 200 : 201));
+      if (parsed.data.include_pack === "working") {
+        openResponse.headers.set("x-asimp-internal-include-pack", "working");
+      }
+      return openResponse;
     } catch (error) {
       if (error instanceof SessionDeclarationMismatchError) {
         return privateNoStore(
@@ -4437,12 +4451,20 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       fullAfter = query.data.after;
     }
     const sinceParam = url.searchParams.get("since");
+    const baseDigestRaw = url.searchParams.get("base_digest");
     let since: number | undefined;
-    if (sinceParam !== null) {
-      const parsedSince = PackSinceQuerySchema.safeParse({ profile, since: Number(sinceParam) });
+    let baseDigestParam: string | undefined;
+    if (sinceParam !== null || baseDigestRaw !== null) {
+      const parsedSince = PackSinceQuerySchema.safeParse({
+        profile,
+        since: sinceParam === null ? Number.NaN : Number(sinceParam),
+        ...(baseDigestRaw === null ? {} : { base_digest: baseDigestRaw }),
+      });
       if (
+        sinceParam === null ||
         url.searchParams.getAll("since").length !== 1 ||
         !/^(?:0|[1-9][0-9]{0,15})$/.test(sinceParam) ||
+        (baseDigestRaw !== null && url.searchParams.getAll("base_digest").length !== 1) ||
         !parsedSince.success ||
         parsedSince.data.since > cursor
       ) {
@@ -4452,9 +4474,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             code: "CURSOR_INVALID",
             title: "Invalid orientation cursor",
             detail:
-              "since must be one canonical nonnegative safe integer no greater than the current problem cursor, on an orient or working pack.",
+              "since must be one canonical nonnegative safe integer no greater than the current problem cursor, on an orient or working pack; optional base_digest must be a 64-character lowercase SHA-256 hex digest paired with since.",
             fixHint:
-              "Read an orient pack without since, then use an observed problem cursor with profile=orient or profile=working. Event omissions link to complete cursor-safe tails.",
+              "Read an orient or working pack without since, then use an observed problem cursor (and optional x-asimp-base-digest header as base_digest) with profile=orient or profile=working. Event omissions link to complete cursor-safe tails.",
             rule: "A5",
             extensions: {
               schema: `${SESSIONS_V1_SCHEMA}/pack_since_query.json`,
@@ -4464,6 +4486,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         );
       }
       since = parsedSince.data.since;
+      baseDigestParam = parsedSince.data.base_digest;
     }
     let promotionBudget: RateLimitBudget | undefined;
     let privatePack: PrivateProblemPackSection | undefined;
@@ -4476,19 +4499,39 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       profile,
     };
     const packResponse = async (composed: ReturnType<typeof composePack>): Promise<Response> => {
-      const rendered = renderProjection(composedPackToProjection(composed), "json");
+      const deltaOutcome =
+        profile === "orient" || profile === "working"
+          ? await applyDeltaBaseMatch(composed, baseDigestParam, since)
+          : undefined;
+      let activeComposed = deltaOutcome?.composed ?? composed;
+      let rendered = renderProjection(composedPackToProjection(activeComposed), "json");
+      if (deltaOutcome?.mode === "delta") {
+        const deltaItemTokens = activeComposed.items.reduce(
+          (total, item) => total + item.tokens,
+          0,
+        );
+        const deltaEstimate = Math.max(
+          1,
+          Math.min(
+            activeComposed.budget_tokens,
+            Math.max(deltaItemTokens, Math.ceil(rendered.bytes / 4)),
+          ),
+        );
+        activeComposed = { ...activeComposed, tokens_estimate: deltaEstimate };
+        rendered = renderProjection(composedPackToProjection(activeComposed), "json");
+      }
       const parsed = JSON.parse(rendered.body);
       PackResponseSchema.parse(parsed);
       const body = JSON.stringify(parsed);
-      const itemTokenTotal = composed.items.reduce((total, item) => total + item.tokens, 0);
+      const itemTokenTotal = activeComposed.items.reduce((total, item) => total + item.tokens, 0);
       // Keep the composer's budget tied to the canonical rendering.
-      const est = Math.max(composed.tokens_estimate, Math.ceil(rendered.bytes / 4));
+      const est = Math.max(activeComposed.tokens_estimate, Math.ceil(rendered.bytes / 4));
       if (itemTokenTotal > est) {
         throw new Error("pack composer token estimate diverged from the canonical JSON face");
       }
       // Impact echo (1e7): authors of dead ends this pack actually served
       // learn so privately. Best effort; never changes the pack.
-      const servedDeadEnds = composed.items
+      const servedDeadEnds = activeComposed.items
         .filter((item) => item.kind === "dead-end" || item.kind === "dead-end-headline")
         .map((item) => item.id);
       if (servedDeadEnds.length > 0) {
@@ -4499,13 +4542,25 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         });
       }
       const etag = `"${await sha256Text(body)}"`;
-      const headers = {
+      const headers: Record<string, string> = {
         "cache-control": "private, no-store",
         "content-type": "application/json; charset=utf-8",
         etag,
         ...(selectedClaimLocation === undefined
           ? {}
           : { "content-location": selectedClaimLocation }),
+        ...(deltaOutcome === undefined ? {} : { "x-asimp-base-digest": deltaOutcome.baseDigest }),
+        ...(deltaOutcome?.mode === "delta"
+          ? {
+              "x-asimp-delta-mode": "delta",
+              "x-asimp-delta-since": String(deltaOutcome.since),
+            }
+          : deltaOutcome?.mode === "full-fallback"
+            ? {
+                "x-asimp-delta-mode": "full-fallback",
+                "x-asimp-delta-fallback-reason": deltaOutcome.fallbackReason,
+              }
+            : {}),
       };
       if (privatePack !== undefined) {
         let current = false;

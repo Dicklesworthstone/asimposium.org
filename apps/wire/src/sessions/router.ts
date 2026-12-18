@@ -1,4 +1,8 @@
-import { PackResponseSchema, PackTargetQuerySchema } from "@asimposium/contracts";
+import {
+  PackResponseSchema,
+  PackTargetQuerySchema,
+  SessionOpenResponseSchema,
+} from "@asimposium/contracts";
 import { Hono } from "hono";
 import { cancelUnconsumedRequestBody } from "../auth/http.ts";
 import { createProtocolConflictRouter } from "../directives/protocol-conflict-router.ts";
@@ -65,7 +69,77 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         headers: { "cache-control": "private, no-store", "retry-after": "5" },
       });
     }
-    return next();
+    await next();
+    if (
+      c.req.method === "POST" &&
+      c.res.headers.get("x-asimp-internal-include-pack") === "working"
+    ) {
+      // Clear from current c.res before replacing so Hono's `set res` header merge never re-attaches it.
+      c.res.headers.delete("x-asimp-internal-include-pack");
+      const resHeaders = new Headers(c.res.headers);
+      resHeaders.delete("x-asimp-internal-include-pack");
+      if (c.res.status === 200 || c.res.status === 201) {
+        const openedText = await c.res.text();
+        try {
+          const opened = SessionOpenResponseSchema.parse(JSON.parse(openedText));
+          const packUrl = new URL(
+            `/v1/sessions/${opened.session_id}/pack?profile=working`,
+            c.req.url,
+          );
+          const packHeaders = new Headers();
+          const authHeader = c.req.header("authorization");
+          if (authHeader !== undefined) packHeaders.set("authorization", authHeader);
+          let execution: Parameters<typeof app.fetch>[2];
+          try {
+            execution = c.executionCtx;
+          } catch {
+            execution = undefined;
+          }
+          const packRes = await app.fetch(
+            new Request(packUrl.toString(), { method: "GET", headers: packHeaders }),
+            c.env,
+            execution,
+          );
+          if (packRes.status === 200) {
+            const packJson = PackResponseSchema.parse(await packRes.json());
+            const combined = SessionOpenResponseSchema.parse({
+              ...opened,
+              working_pack: packJson,
+            });
+            for (const key of [
+              "x-asimp-base-digest",
+              "ratelimit-limit",
+              "ratelimit-remaining",
+              "ratelimit-reset",
+            ]) {
+              const val = packRes.headers.get(key);
+              if (val !== null) resHeaders.set(key, val);
+            }
+            resHeaders.set("cache-control", "private, no-store");
+            resHeaders.set("content-type", "application/json; charset=utf-8");
+            c.res = new Response(JSON.stringify(combined), {
+              status: c.res.status,
+              headers: resHeaders,
+            });
+            return;
+          }
+          resHeaders.set("x-asimp-include-pack-status", "deferred");
+        } catch {
+          resHeaders.set("x-asimp-include-pack-status", "deferred");
+        }
+        c.res = new Response(openedText, {
+          status: c.res.status,
+          headers: resHeaders,
+        });
+        return;
+      }
+      c.res = new Response(c.res.body, {
+        status: c.res.status,
+        statusText: c.res.statusText,
+        headers: resHeaders,
+      });
+    }
+    return;
   });
   // The nested writer first recovers an existing receipt. Only its final
   // uncaught 0099 abort becomes a teaching refusal; an uncertain outcome or a
