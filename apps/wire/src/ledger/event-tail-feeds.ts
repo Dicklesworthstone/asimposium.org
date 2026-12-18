@@ -70,12 +70,26 @@ async function buildPublicExportResponse(
     cut.through,
   );
 
+  // Derive generatedAt deterministically from visible (non-withheld) archive
+  // records so identical public snapshots produce byte-identical gzip exports
+  // and stable ETags across GET, HEAD, and If-None-Match 304 (without leaking
+  // wall-clock noise or withheld event timestamps).
+  let deterministicGeneratedAt =
+    checkpointSignatures.signatures.at(-1)?.signed_at ?? "1970-01-01T00:00:00.000Z";
+  for (let i = exportEvents.length - 1; i >= 0; i -= 1) {
+    const candidate = exportEvents[i];
+    if (candidate && candidate.payloadJson !== null) {
+      deterministicGeneratedAt = candidate.createdAt;
+      break;
+    }
+  }
+
   const ndjson = await serializePublicProblemExport({
     problemId,
     problemTitle,
     events: exportEvents,
     checkpoints,
-    generatedAt: new Date().toISOString(),
+    generatedAt: deterministicGeneratedAt,
     publicationNotices: snapshot.notices,
     checkpointSignatures,
   });
