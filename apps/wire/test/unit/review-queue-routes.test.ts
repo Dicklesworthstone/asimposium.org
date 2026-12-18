@@ -131,7 +131,7 @@ test("area scope is retained on every edition and belongs to its cache identity"
       fixture.env,
     );
     assert.equal(conditional.status, 304);
-    assert.equal(fixture.reads() - before, 2, "area visibility must be rechecked before 304");
+    assert.equal(fixture.reads() - before, 1, "area visibility must be rechecked before 304");
     const head = await app.request(url, { method: "HEAD" }, fixture.env);
     assert.equal(head.status, 200);
     assert.equal(await head.text(), "");

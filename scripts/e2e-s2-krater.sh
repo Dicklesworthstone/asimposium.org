@@ -593,6 +593,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/http/representation.ts
   apps/wire/src/http/face-log.ts
   apps/wire/src/http/vary.ts
+  apps/wire/src/ifc/lattice.ts
   apps/wire/src/ledger/review-gate.ts
   apps/wire/src/ledger/review-weight.ts
   apps/wire/src/ledger/review-independence.ts
@@ -721,6 +722,9 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/sessions/ledger-pack.ts
   apps/wire/src/sessions/literature-pack.ts
   apps/wire/src/sessions/formal-pack.ts
+  apps/wire/src/sessions/pack-delta.ts
+  apps/wire/src/sessions/pending-claim-dependencies.ts
+  apps/wire/src/sessions/published-workshop-evidence.ts
   apps/wire/src/sessions/review-pack.ts
   apps/wire/src/sessions/review-feedback.ts
   apps/wire/src/sessions/sponsor-workshop-access.ts
@@ -848,6 +852,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/render/src/commentary.ts
   packages/render/src/discovery.ts
   packages/render/src/honors.ts
+  packages/render/src/ifc.ts
   packages/render/src/errors.ts
   packages/render/src/pack-composer.ts
   packages/render/src/prepare.ts

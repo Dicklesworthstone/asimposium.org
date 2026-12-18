@@ -13,6 +13,7 @@ import { createApp } from "../../src/app";
 import type { Env } from "../../src/env";
 import {
   PUBLIC_EXPORT_FORMAT,
+  PUBLIC_EXPORT_OMISSION_FORMAT,
   parsePublicProblemExport,
   verifyPublicProblemExportChain,
 } from "../../src/krater/export";
@@ -757,24 +758,39 @@ describe("published screening warnings", () => {
       }
       f.visible("C-1@1", "hidden");
       for (const method of ["GET", "HEAD"]) {
+        // cf1561e6: controlled claim hides downgrade the archive to v6 sparse
+        // commitments, invalidating the old v5 ETag and omitting both payload
+        // bytes and screening-warning metadata for the hidden claim.
         const hidden = await download(method, etag);
-        expect(hidden.status).toBe(409);
-        expect(hidden.headers.get("etag")).toBeNull();
-        if (method === "HEAD") expect(await hidden.text()).toBe("");
-        else {
-          const body = (await hidden.json()) as {
-            code: string;
-            detail: string;
-            fix_hint: string;
-          };
-          expect(body.code).toBe("PUBLIC_EXPORT_CONTENT_WITHHELD");
-          expect(body.detail).toContain("withheld");
-          expect(body.fix_hint).toContain("events.ndjson");
-          expect(JSON.stringify(body)).not.toContain(input.statement);
+        expect(hidden.status).toBe(200);
+        expect(hidden.headers.get("x-asimposium-export-format")).toBe(
+          PUBLIC_EXPORT_OMISSION_FORMAT,
+        );
+        const hiddenEtag = hidden.headers.get("etag");
+        expect(hiddenEtag).not.toBeNull();
+        expect(hiddenEtag).not.toBe(etag);
+        if (method === "HEAD") {
+          expect(await hidden.text()).toBe("");
+        } else {
+          const hiddenNdjson = await new Response(
+            hidden.body?.pipeThrough(new DecompressionStream("gzip")),
+          ).text();
+          expect(hiddenNdjson).not.toContain(input.statement);
+          const verified = await verifyPublicProblemExportChain(hiddenNdjson);
+          expect(verified.intact).toBe(true);
+          if (!verified.intact) throw new Error(verified.detail);
+          expect(verified.payloadCommitmentRecomputed).toBe(false);
+          expect(verified.payloadOmissionCount).toBe(1);
+          const hiddenParsed = parsePublicProblemExport(hiddenNdjson);
+          if (!hiddenParsed.ok) throw new Error(hiddenParsed.detail);
+          expect(hiddenParsed.publicationContext.notices).toEqual([]);
+          expect(hiddenParsed.events[0]?.payloadJson).toBeNull();
         }
       }
       f.visible("C-1@1", "visible", 2);
-      expect((await download("HEAD")).status).toBe(200);
+      const restored = await download("HEAD");
+      expect(restored.status).toBe(200);
+      expect(restored.headers.get("x-asimposium-export-format")).toBe(PUBLIC_EXPORT_FORMAT);
     }));
 
   test("a hide committed during archive assembly defeats a wildcard conditional response", () =>

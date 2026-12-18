@@ -209,8 +209,8 @@ describe("atomic sequence-derived claims", () => {
         event_chain_v2: 1,
         event_content: 1,
         idempotency: 1,
-        // Attributed typed claims atomically enqueue search.index + embedding.compute.
-        outbox: 2,
+        // Attributed typed claims atomically enqueue search.index + embedding.compute + og.invalidate + screening.enrich (G-05).
+        outbox: 4,
         integrity_checkpoints: 1,
         checkpoint_chain_v2: 1,
       });
@@ -515,8 +515,8 @@ describe("atomic sequence-derived claims", () => {
         event_chain_v2: 16,
         event_content: 16,
         idempotency: 16,
-        // Each attributed typed claim enqueues search.index + embedding.compute.
-        outbox: 32,
+        // Each attributed typed claim enqueues search.index + embedding.compute + og.invalidate + screening.enrich (G-05).
+        outbox: 64,
         integrity_checkpoints: 16,
         checkpoint_chain_v2: 16,
       });
@@ -699,6 +699,8 @@ describe("shared atomic claim revisions", () => {
           .all(first.eventId),
       ).toEqual([
         { event_id: first.eventId, kind: "embedding.compute" },
+        { event_id: first.eventId, kind: "og.invalidate" },
+        { event_id: first.eventId, kind: "screening.enrich" },
         { event_id: first.eventId, kind: "search.index" },
       ]);
       expect(await eventChainMatches(await readAllEvents(fixture.db, PROBLEM))).toBe(true);

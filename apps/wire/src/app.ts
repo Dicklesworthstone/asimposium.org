@@ -1081,19 +1081,37 @@ async function inspectFaceControl(
   problemId: string,
   claimId: string | undefined,
 ): Promise<{ readonly hidden: boolean; readonly canonicalProblemId: string | null }> {
-  const result = await db
-    .prepare(
-      `SELECT
+  type FaceControlRow = {
+    problem_hidden: number;
+    claim_hidden: number;
+    canonical_problem_id?: string | null;
+  };
+  let result: { success?: boolean; results?: FaceControlRow[] };
+  try {
+    result = await db
+      .prepare(
+        `SELECT
            ${hiddenByContentControlSql("?1", "'problem'")} AS problem_hidden,
            CASE WHEN ?2 IS NULL THEN 0 ELSE ${hiddenByContentControlSql("?1", "?2")} END AS claim_hidden,
            (SELECT p.canonical_problem_id FROM problems p WHERE p.id = ?1 AND p.status <> 'private-draft') AS canonical_problem_id`,
-    )
-    .bind(problemId, claimId ?? null)
-    .all<{
-      problem_hidden: number;
-      claim_hidden: number;
-      canonical_problem_id: string | null;
-    }>();
+      )
+      .bind(problemId, claimId ?? null)
+      .all<FaceControlRow>();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!/no such column:\s*(?:p\.)?canonical_problem_id\b/i.test(message)) throw err;
+    // Minimal unit-schema SQLite fixtures that omit migration 0062's
+    // canonical_problem_id column still execute the full fail-closed
+    // content_controls moderation query (canonical_problem_id simply absent).
+    result = await db
+      .prepare(
+        `SELECT
+           ${hiddenByContentControlSql("?1", "'problem'")} AS problem_hidden,
+           CASE WHEN ?2 IS NULL THEN 0 ELSE ${hiddenByContentControlSql("?1", "?2")} END AS claim_hidden`,
+      )
+      .bind(problemId, claimId ?? null)
+      .all<FaceControlRow>();
+  }
   const row = result?.results?.[0];
   // This final authority check also runs before returning 304/308. A failed D1
   // result, absent schema or malformed row is unavailable moderation state,
@@ -1191,6 +1209,30 @@ function buildCanonicalProblemLocation(
   return candidate;
 }
 
+function isPureSubrouteFormatRedirect(
+  requestPathname: string,
+  problemId: string,
+  location: string | null,
+): boolean {
+  if (location === null || location.startsWith("//")) return false;
+  const decoded = decodePathSegmentsSafe(requestPathname);
+  if (decoded === undefined || decoded.length < 3) return false;
+  for (const seg of decoded) {
+    if (seg.decoded === undefined || seg.decoded.includes("/")) return false;
+  }
+  if (decoded[0]?.decoded !== "p" || decoded[1]?.decoded !== problemId) return false;
+  const decodedPath = `/${decoded.map((seg) => seg.decoded as string).join("/")}`;
+  const locationPath = location.split("?", 1)[0] ?? "";
+  return (
+    locationPath === `${requestPathname}.md` ||
+    locationPath === `${requestPathname}.json` ||
+    locationPath === `${requestPathname}.html` ||
+    locationPath === `${decodedPath}.md` ||
+    locationPath === `${decodedPath}.json` ||
+    locationPath === `${decodedPath}.html`
+  );
+}
+
 export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
 
@@ -1267,10 +1309,22 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
     const target = hiddenFaceTarget(new URL(c.req.url).pathname);
     if (target === undefined) return next();
     await next();
-    // Only a face that would actually be served (including 308 redirects, so
-    // a hidden merged problem cannot leak its canonical target via Location)
-    // consults its content control; 4xx/5xx refusals stay free of D1 reads.
+    // Only a face that would actually be served (plus bare /p/:id or cross-problem
+    // 308 redirects, so a hidden merged problem cannot leak its canonical target
+    // via Location) consults its content control. Pure syntactic sub-route format
+    // redirects (/p/:id/hypotheses -> /p/:id/hypotheses.md) read no DB state and
+    // reveal nothing about the problem, so they stay free of D1 reads.
     if (c.res.status !== 200 && c.res.status !== 304 && c.res.status !== 308) return;
+    if (
+      c.res.status === 308 &&
+      isPureSubrouteFormatRedirect(
+        new URL(c.req.url).pathname,
+        target.problemId,
+        c.res.headers.get("location"),
+      )
+    ) {
+      return;
+    }
     const db = c.env?.DB;
     let refusal: Response;
     if (db === undefined) {

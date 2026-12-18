@@ -166,17 +166,18 @@ describe("G-14: P12 direct guard, unified isEnrollmentPath, hiddenFaceTarget, 30
     expect(hiddenFaceTarget("/p/P-DEMO/events.json")).toBeUndefined();
   });
 
-  test("hidden-face middleware blocks 308 redirects on hidden problems without leaking Location, and fails closed on missing DB", async () => {
+  test("hidden-face middleware blocks bare 308 redirects on hidden problems without leaking Location, and fails closed on missing DB", async () => {
     const app = createApp();
-    // 1. Missing DB on a public /p/ route that returns 308 must fail closed with 503 and no Location.
+    // 1. Missing DB on a bare /p/:id route that returns 308 must fail closed with 503 and no Location.
     const noDbRes = await app.fetch(
-      new Request("https://a.asimposium.org/p/P-NODB/statements", { method: "GET" }),
+      new Request("https://a.asimposium.org/p/P-NODB", { method: "GET" }),
       {} as Env,
     );
     expect(noDbRes.status).toBe(503);
     expect(noDbRes.headers.get("location")).toBeNull();
 
-    // 2. Hidden problem returning 308 from /p/P-HID/statements must be replaced with opaque hidden refusal and no Location.
+    // 2. Hidden problem returning 308 from bare /p/P-HID (and 200 from /p/P-HID/statements.md)
+    // must be replaced with opaque hidden refusal and no Location.
     const { db, sqlite } = migratedSqliteD1();
     try {
       sqlite.run(
@@ -188,7 +189,7 @@ describe("G-14: P12 direct guard, unified isEnrollmentPath, hiddenFaceTarget, 30
          VALUES ('CC-1', 'P-HID', 'problem', 'problem', 'hidden', 'operator', 'moderation-review', 'op_1', 'pending review', 1, '2026-12-17T00:00:00Z')`,
       );
       const hiddenRes = await app.fetch(
-        new Request("https://a.asimposium.org/p/P-HID/statements", { method: "GET" }),
+        new Request("https://a.asimposium.org/p/P-HID", { method: "GET" }),
         { DB: db } as unknown as Env,
       );
       expect(hiddenRes.status).toBe(403);
