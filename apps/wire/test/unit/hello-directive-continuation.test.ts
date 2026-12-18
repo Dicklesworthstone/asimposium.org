@@ -248,4 +248,45 @@ describe("authenticated hello sponsor-directive continuation", () => {
       }
     }
   });
+
+  test("opt-in GET /v1/hello?compact=1 omits embedded protocol body while preserving digest, routing, and strict query isolation (M-04 Lever 2)", async () => {
+    const f = fixture();
+    const enrolled = await f.enroll("compact", "P-COMPACT");
+
+    const fullRes = await f.get("/v1/hello", enrolled.token);
+    expect(fullRes.status).toBe(200);
+    const fullText = await fullRes.text();
+    const fullBody = EnrollmentHelloResponseSchema.parse(JSON.parse(fullText));
+    expect(fullBody.protocol_document?.digest).toBe(CURRENT_PROTOCOL.digest);
+
+    const compactRes = await f.get("/v1/hello?compact=1", enrolled.token);
+    expect(compactRes.status).toBe(200);
+    expect(compactRes.headers.get("cache-control")).toBe("private, no-store");
+    const compactText = await compactRes.text();
+    const compactBody = EnrollmentHelloResponseSchema.parse(JSON.parse(compactText));
+    expect(compactBody.protocol_document).toBeUndefined();
+    expect(compactBody.protocol_digest).toBe(CURRENT_PROTOCOL.digest);
+    expect(compactBody.protocol_acknowledged).toBe(false);
+    expect(compactBody.fellow.fellow_id).toBe(enrolled.binding.fellowId);
+    expect(compactBody.next_actions.find((a) => a.url.endsWith("/protocol.md"))?.action).toBe(
+      "read",
+    );
+    // Compact hello saves at least 5,000 bytes (omitting the ~6.1 KB embedded protocol body).
+    expect(fullText.length - compactText.length).toBeGreaterThan(5_000);
+    expect(compactText.length).toBeLessThan(3_000);
+
+    // Every query-smuggling variant still fails closed with 400 BODY_ONLY_REQUIRED.
+    for (const badPath of [
+      "/v1/hello?compact=0",
+      "/v1/hello?compact=true",
+      "/v1/hello?compact=1&token=secret",
+      "/v1/hello?compact=1&compact=1",
+      "/v1/hello?%63ompact=1",
+      "/v1/hello?token=asimp_ag_ignored",
+    ]) {
+      const bad = await f.get(badPath, enrolled.token);
+      expect(bad.status, badPath).toBe(400);
+      expect((await bad.json()) as { code: string }).toMatchObject({ code: "BODY_ONLY_REQUIRED" });
+    }
+  });
 });

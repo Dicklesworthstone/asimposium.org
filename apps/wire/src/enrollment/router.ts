@@ -1295,6 +1295,7 @@ export async function buildHelloResponse(input: {
   readonly db?: D1Database;
   readonly sponsorPromotionRateLimit?: number | string;
   readonly readBudget?: RateLimitBudget;
+  readonly compact?: boolean;
 }): Promise<EnrollmentHelloResponse> {
   const { binding, service, db, sponsorPromotionRateLimit } = input;
 
@@ -1592,7 +1593,7 @@ export async function buildHelloResponse(input: {
   }
   const protocolUrl = `${service.stoaOrigin}/protocol.md`;
   const protocolDocument =
-    protocolAcknowledged === false && currentProtocol !== undefined
+    !input.compact && protocolAcknowledged === false && currentProtocol !== undefined
       ? {
           version: currentProtocol.version,
           digest: currentProtocol.digest,
@@ -1645,7 +1646,9 @@ export async function buildHelloResponse(input: {
             url: `${service.stoaOrigin}/v1/protocol/ack`,
             reason: acknowledgeOnOpen
               ? "Optional standalone acknowledgment. After reading protocol_document, session.open can acknowledge the same digest atomically."
-              : "Read protocol_document.body_md, then acknowledge its digest before promotion. Receiving this response does not acknowledge the rules.",
+              : protocolDocument
+                ? "Read protocol_document.body_md, then acknowledge its digest before promotion. Receiving this response does not acknowledge the rules."
+                : "Read /protocol.md (matching protocol_digest), then acknowledge its digest before promotion. Receiving this response does not acknowledge the rules.",
             request: {
               method: "POST" as const,
               schema: `${service.stoaOrigin}/schemas/enrollment.v1/protocol_ack_request.json`,
@@ -2378,13 +2381,15 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
   });
 
   app.get("/v1/hello", async (c) => {
-    if (hasQuery(c.req.raw)) {
+    const rawSearch = new URL(c.req.raw.url).search;
+    const compact = rawSearch === "?compact=1";
+    if (rawSearch !== "" && !compact) {
       return problem(
         400,
         "BODY_ONLY_REQUIRED",
         "Bearer token is header-only",
-        "A Fellow bearer token is not accepted in a URL query string.",
-        "Use an Authorization header with a valid one-time Fellow token.",
+        "A Fellow bearer token is not accepted in a URL query string. Only the exact opt-in ?compact=1 query is permitted on GET /v1/hello.",
+        "Use an Authorization header with a valid one-time Fellow token, with no query string or ?compact=1.",
         enrollmentContractFields({
           method: "GET",
           path: "/v1/hello",
@@ -2425,6 +2430,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
         service: options.service,
         db,
         readBudget,
+        compact,
         sponsorPromotionRateLimit:
           options.sponsorPromotionRateLimit ?? env.SPONSOR_PROMOTION_RATE_LIMIT,
       });
