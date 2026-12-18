@@ -9,7 +9,7 @@
     "docs/seed/sp4d/review-matrix.json": "630ea438006ec8986d67696008c3d026ca1df732bcd55d8eee7cea3322878941",
     "docs/seed/sp4d/check.mjs": "47273c42a7f46df4902eae0571ec8041d542722ef8fb55e2b17c9b9fd0ebdbff",
     "docs/seed/sp4d/check.test.mjs": "641fda6be43b70da6b2ddde998b98016f04901f0366289ed4fa8c416316ade6c",
-    "package.json": "7d98002ac1d55d5d82dc8787183148423cdfab933e8b94db8602cb72be4d447b"
+    "package.json": "df98e38234580ae845e7d3fa77fa3a437818699ca41de6b6424b57e97d4bae71"
   },
   "reviewer_record": [
     {
@@ -59,7 +59,8 @@
     "2026-11-10: reviewed the package.json addition declaring the exact Next 16.4.5 dependency patch for server-rendered source-unavailable 404 recovery. Seed commands, assertions, --verify-links, root registration, runtime pins and reviewed scientific material are unchanged. Frozen 09f36cfc root tests retained four REPORT_DIGEST_MISMATCH failures before this explicit digest update. This records dependency wiring only, not a green aggregate, mathematical freshness, external review or publication approval; external_review_pending and the original source-preparation date remain.",
     "2026-11-23: independently reviewed the one-line package.json addition for ops:outbox-reconcile against 0ceba020. The seed lane detected the stale package digest as designed. Verified the existing test commands, source checks, link checks and runtime pins against the diff, then bound the report to the reviewed package bytes. Domain review still awaits external specialists.",
     "2026-12-15 reviewed the package.json diff after the digest check failed. The toolchain now runs three additional files and the optional command runs the browser and S-5 driver controls. The seed command, link verification, runtime pins and scientific material are unchanged. External review remains pending.",
-    "2026-12-17 (G-12 / 5c3d96a6): re-pinned the package.json source digest after commit 5c3d96a6 registered the five missing ops:* scripts (ops:event-verify, ops:projection-rebuild, ops:artifact-inventory, ops:cache-privacy-test, ops:backup-restore-smoke). The seed command, --verify-links flag, toolchain:test registration, runtime pins, and reviewed scientific material are unchanged. Author self-verification of script registration only; external_review_pending remains."
+    "2026-12-17 (G-12 / 5c3d96a6): re-pinned the package.json source digest after commit 5c3d96a6 registered the five missing ops:* scripts (ops:event-verify, ops:projection-rebuild, ops:artifact-inventory, ops:cache-privacy-test, ops:backup-restore-smoke). The seed command, --verify-links flag, toolchain:test registration, runtime pins, and reviewed scientific material are unchanged. Author self-verification of script registration only; external_review_pending remains.",
+    "2026-12-18 (M-02 / 0d697411): re-pinned the package.json source digest after commit 0d697411 added devDependency fast-check@5.0.1 for budgeted property-based testing. The seed command, --verify-links flag, toolchain:test registration, runtime pins, and reviewed scientific material are unchanged. The seed lane caught the stale digest before this explicit update. Author self-verification of dependency wiring only; external_review_pending remains."
   ],
   "approval_state": "external_review_pending"
 }
