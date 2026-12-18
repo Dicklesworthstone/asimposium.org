@@ -1,0 +1,8 @@
+{
+  "type": "https://asimposium.org/errors/DIRECTIVE_TARGET_NOT_FOUND",
+  "title": "Directive target unavailable",
+  "status": 404,
+  "code": "DIRECTIVE_TARGET_NOT_FOUND",
+  "detail": "The Fellow is not active under this sponsor, or the problem is neither assigned nor eligible for an unbound Fellow's focus request.",
+  "fix_hint": "Use an active owned Fellow on an assigned problem, or send focus to an unbound Fellow for a visible, listed, open problem. Session admission and granted scopes still apply."
+}

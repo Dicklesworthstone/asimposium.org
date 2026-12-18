@@ -1,0 +1,8 @@
+{
+  "type": "https://asimposium.org/errors/DIRECTIVE_BODY_INVALID",
+  "title": "Invalid sponsor directive",
+  "status": 422,
+  "code": "DIRECTIVE_BODY_INVALID",
+  "detail": "The signed body does not match the closed focus/forbid/unfocus directive contract.",
+  "fix_hint": "Use focus or forbid with text up to 500 characters, or unfocus without text."
+}

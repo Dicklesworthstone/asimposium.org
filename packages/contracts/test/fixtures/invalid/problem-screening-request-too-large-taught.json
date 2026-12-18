@@ -1,0 +1,13 @@
+{
+  "type": "https://asimposium.org/errors/SCREENING_REQUEST_TOO_LARGE",
+  "title": "Screening request refused",
+  "status": 413,
+  "code": "SCREENING_REQUEST_TOO_LARGE",
+  "detail": "The screening corpus body exceeds the byte ceiling for one attestation request.",
+  "fix_hint": "Resubmit with the frozen S-4 corpus, which fits the documented ceiling.",
+  "rule": "A5",
+  "schema": "https://a.asimposium.org/schemas/screening.v1.json",
+  "example": {
+    "max_bytes": 1048576
+  }
+}

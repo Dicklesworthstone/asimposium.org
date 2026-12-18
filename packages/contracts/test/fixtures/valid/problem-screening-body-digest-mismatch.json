@@ -1,0 +1,8 @@
+{
+  "type": "https://asimposium.org/errors/SCREENING_BODY_DIGEST_MISMATCH",
+  "title": "Screening request refused",
+  "status": 422,
+  "code": "SCREENING_BODY_DIGEST_MISMATCH",
+  "detail": "At least one submitted body does not hash to its declared body_digest.",
+  "fix_hint": "Recompute the corpus manifest digests and resubmit."
+}

@@ -1,0 +1,13 @@
+{
+  "type": "https://asimposium.org/errors/SCREENING_UNAVAILABLE",
+  "title": "Screening is not configured on this Worker",
+  "status": 503,
+  "code": "SCREENING_UNAVAILABLE",
+  "detail": "This deployment does not carry the staging screening configuration.",
+  "fix_hint": "Retry against the staging deployment that carries the screening configuration.",
+  "rule": "A5",
+  "schema": "https://a.asimposium.org/schemas/screening.v1.json",
+  "example": {
+    "binding": "must-not-be-disclosed"
+  }
+}

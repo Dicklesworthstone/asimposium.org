@@ -1,0 +1,13 @@
+{
+  "type": "https://asimposium.org/errors/SCREENING_BODY_UNEVALUABLE",
+  "title": "Screening request refused",
+  "status": 422,
+  "code": "SCREENING_BODY_UNEVALUABLE",
+  "detail": "Every submitted example must carry an available inline body bound to its digest; this staging deployment evaluates no other source kind.",
+  "fix_hint": "Submit only digest-bound inline examples; protected staging material joins when its resolver lands.",
+  "rule": "A5",
+  "schema": "https://a.asimposium.org/schemas/screening.v1.json",
+  "example": {
+    "source": "must-not-be-disclosed"
+  }
+}

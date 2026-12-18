@@ -1,0 +1,13 @@
+{
+  "type": "https://asimposium.org/errors/SCREENING_REQUEST_MALFORMED",
+  "title": "Screening request refused",
+  "status": 422,
+  "code": "SCREENING_REQUEST_MALFORMED",
+  "detail": "The body must be one JSON object: corpus_revision, corpus_digest, partial_run, examples.",
+  "fix_hint": "Resubmit with the documented S-4 corpus request shape.",
+  "rule": "A5",
+  "schema": "https://a.asimposium.org/schemas/screening.v1.json",
+  "example": {
+    "corpus_revision": "must-not-be-disclosed"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "type": "https://asimposium.org/errors/SCREENING_CORPUS_DIGEST_MISMATCH",
+  "title": "Screening request refused",
+  "status": 422,
+  "code": "SCREENING_CORPUS_DIGEST_MISMATCH",
+  "detail": "The declared corpus_digest does not match the submitted example set.",
+  "fix_hint": "Recompute the evaluated-corpus identity over the submitted examples and resubmit.",
+  "rule": "A5",
+  "schema": "https://a.asimposium.org/schemas/screening.v1.json",
+  "example": {
+    "corpus_digest": "must-not-be-disclosed"
+  }
+}

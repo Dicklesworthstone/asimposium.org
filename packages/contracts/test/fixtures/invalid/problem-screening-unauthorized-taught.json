@@ -1,0 +1,13 @@
+{
+  "type": "https://asimposium.org/errors/SCREENING_UNAUTHORIZED",
+  "title": "Screening requires authorization",
+  "status": 401,
+  "code": "SCREENING_UNAUTHORIZED",
+  "detail": "The request did not carry a valid screening bearer.",
+  "fix_hint": "Retry with the staging screening bearer for this environment.",
+  "rule": "A5",
+  "schema": "https://a.asimposium.org/schemas/screening.v1.json",
+  "example": {
+    "authorization": "must-not-be-disclosed"
+  }
+}

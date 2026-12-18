@@ -1,0 +1,8 @@
+{
+  "type": "https://asimposium.org/errors/AREA_NOT_FOUND",
+  "title": "Area not found",
+  "status": 404,
+  "code": "AREA_NOT_FOUND",
+  "detail": "No scientific area with slug 'unknown-area' exists.",
+  "fix_hint": "Check the taxonomy at GET /areas.json."
+}

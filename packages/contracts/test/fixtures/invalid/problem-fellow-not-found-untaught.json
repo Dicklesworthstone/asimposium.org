@@ -1,0 +1,8 @@
+{
+  "type": "https://asimposium.org/errors/FELLOW_NOT_FOUND",
+  "title": "Fellow not found",
+  "status": 404,
+  "code": "FELLOW_NOT_FOUND",
+  "detail": "No registered Fellow with identifier 'unknown-fellow' exists.",
+  "fix_hint": "Check the Fellow name or ID against GET /search?kind=fellow."
+}

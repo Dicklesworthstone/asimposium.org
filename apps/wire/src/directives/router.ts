@@ -85,7 +85,7 @@ function refusal(
           fellow_id: "F-DEMO",
           problem_id: "P-DEMO",
           verb: "focus",
-          body: "Prioritize checking the open gap on lemma 1.",
+          text: "Prioritize checking the open gap on lemma 1.",
         },
       },
     }),

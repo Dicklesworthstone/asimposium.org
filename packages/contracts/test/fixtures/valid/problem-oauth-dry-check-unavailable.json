@@ -1,0 +1,8 @@
+{
+  "type": "https://asimposium.org/errors/OAUTH_DRY_CHECK_UNAVAILABLE",
+  "title": "Production OAuth metadata unavailable",
+  "status": 503,
+  "code": "OAUTH_DRY_CHECK_UNAVAILABLE",
+  "detail": "Staging requires the operator's production OAuth attestation.",
+  "fix_hint": "Apply the S-4 operator runbook to the staging deployment."
+}
