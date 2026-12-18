@@ -1745,14 +1745,22 @@ s2_verify_source_closure() {
     // The Worker sources import extensionless (`from "./krater"`), so a resolver
     // that only understood explicit `.ts` could not walk them at all: pointing
     // it at worker.ts produced ENOENT and a walk-error, not a closure verdict.
-    // Candidate order matches the resolution the runtime performs.
+    // Candidate order matches the resolution the runtime performs. Positive
+    // resolutions are cached per walk; every unseen file is still opened through
+    // readTrustedSource with a fresh lstat + O_NOFOLLOW + fstat identity check.
+    const resolvedLocalCache = new Map();
     const resolveLocalFile = (base) => {
       // Containment is enforced here, before a path can be read or recorded, so
       // an escaping specifier becomes a walk error rather than an "unlisted"
       // finding carrying an out-of-tree absolute path.
       if (!withinRepo(base)) sourceError("import-escapes-repository");
+      const cached = resolvedLocalCache.get(base);
+      if (cached !== undefined) return cached;
       for (const candidate of [base, `${base}.ts`, `${base}/index.ts`]) {
-        if (isSafeSourceFile(candidate)) return candidate;
+        if (isSafeSourceFile(candidate)) {
+          resolvedLocalCache.set(base, candidate);
+          return candidate;
+        }
       }
       // Fixed token. Reasons are published verbatim into a JSON diagnostic, so
       // none of them interpolate a path: a filename could carry a quote or a
@@ -1791,7 +1799,34 @@ s2_verify_source_closure() {
     // as executable imports. A fixed-specifier lazy import has the same closed
     // dependency as a static import. A computed specifier remains a hard error.
     // Include type-only dependencies conservatively as attested source too.
-    const sourceSpecifiers = (absolute, source) => {
+    //
+    // Fast path for static ESM/TS modules: validate syntax with the native Bun
+    // transpiler and extract static import/export specifiers via TypeScript
+    // preProcessFile. Any dynamic import, require/require.resolve, import-equals,
+    // ImportTypeNode, namespace re-export (`export [type] * as`), or parse error
+    // falls back to the full TypeScript AST visitor below so parseDiagnostics
+    // and dynamic-import refusal semantics stay exact.
+    const WS = "(?:\\s|\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*(?:\\n|$))*";
+    const NEEDS_FULL_AST = new RegExp(
+      `\\b(?:import|require)${WS}(?:\\(|\\.${WS}resolve\\b)|\\bexport${WS}(?:type${WS})?\\*${WS}as\\b`,
+    );
+    const transpilers = new Map();
+    const transpilerFor = (absolute) => {
+      const loader = absolute.endsWith(".tsx")
+        ? "tsx"
+        : absolute.endsWith(".jsx")
+          ? "jsx"
+          : /\.(?:js|mjs|cjs)$/.test(absolute)
+            ? "js"
+            : "ts";
+      let transpiler = transpilers.get(loader);
+      if (!transpiler) {
+        transpiler = new Bun.Transpiler({ loader });
+        transpilers.set(loader, transpiler);
+      }
+      return transpiler;
+    };
+    const sourceSpecifiersFromAst = (absolute, source) => {
       const parsed = ts.createSourceFile(absolute, source, ts.ScriptTarget.Latest);
       if (parsed.parseDiagnostics.length !== 0) sourceError("source-parse-failed");
       const specifiers = [];
@@ -1828,6 +1863,15 @@ s2_verify_source_closure() {
       visit(parsed);
       return specifiers;
     };
+    const sourceSpecifiers = (absolute, source) => {
+      if (NEEDS_FULL_AST.test(source)) return sourceSpecifiersFromAst(absolute, source);
+      try {
+        transpilerFor(absolute).transformSync(source);
+      } catch {
+        return sourceSpecifiersFromAst(absolute, source);
+      }
+      return ts.preProcessFile(source, true, true).importedFiles.map((entry) => entry.fileName);
+    };
 
     const seen = new Set();
     const missing = [];
@@ -1844,7 +1888,6 @@ s2_verify_source_closure() {
         missing.push(relative(repoRoot, absolute));
         return;
       }
-      if (!isSafeSourceFile(absolute)) sourceError("unreadable-source");
       const source = readTrustedSource(absolute);
       // Protocol Markdown and JSON are imported as data. Their exact bytes
       // must be listed and read safely, but are never parsed as executable TS.

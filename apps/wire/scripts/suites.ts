@@ -26,6 +26,7 @@
  * declared but deliberately blocked on named future work.
  */
 
+import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import { containsCredentialShape } from "@asimposium/contracts/diagnostic-safety";
 
@@ -154,6 +155,7 @@ async function runBunTests(
   const started = performance.now();
   // Keep child diagnostics and failures visible. Compact ordinary test progress
   // so the complete suite can fit the dispatcher's unchanged retention bounds.
+  const unitParallelism = Math.max(1, Math.min(4, availableParallelism()));
   const child = Bun.spawn({
     // Bun 1.3.8 can empty subprocess pipes in this workspace unless this
     // harmless device filter is present. The real suite roots follow it.
@@ -163,9 +165,11 @@ async function runBunTests(
       "--dots",
       "/dev/null",
       "--timeout=120000",
-      // Isolate unit files and bound concurrency even on large builders.
+      // Isolate unit files and bound concurrency to both host CPU capacity and
+      // the 4-worker cap on large builders. Oversubscribing 1-vCPU hosts with
+      // four concurrent Wrangler/Workerd stacks stalls bounded deadlines.
       // Native journeys and contract snapshots keep their serial execution.
-      ...(parallel ? ["--parallel=4"] : []),
+      ...(parallel ? [`--parallel=${unitParallelism}`] : []),
       ...dirs,
     ],
     cwd: PACKAGE_ROOT,
