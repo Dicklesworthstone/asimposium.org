@@ -181,6 +181,7 @@ function localFailure(error: unknown): Response {
     if (error.code === "IDEMPOTENCY_CONFLICT") return response({ code: error.code }, 409);
     if (
       error.code === "DEVICE_START_RATE_LIMITED" ||
+      error.code === "FELLOW_CLAIM_RATE_LIMITED" ||
       error.code === "SPONSOR_ENROLLMENT_RATE_LIMITED"
     ) {
       return response({ code: error.code }, 429);

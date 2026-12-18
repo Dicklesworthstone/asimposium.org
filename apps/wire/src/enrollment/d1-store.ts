@@ -753,40 +753,119 @@ export class D1EnrollmentStore implements EnrollmentStore {
 
   async claim(attempt: ClaimAttempt, idempotency?: EnrollmentIdempotencyWrite): Promise<void> {
     try {
-      const statements: D1PreparedStatement[] = [
-        sql(
-          this.#db,
-          `UPDATE enrollment_records
-             SET secret_consumed_at = ?
-           WHERE enrollment_id = ? AND secret_hash = ? AND invalidated = 0
+      const rateLimit = attempt.claimRateLimit;
+      const claimablePredicate = `enrollment_id = ? AND secret_hash = ? AND invalidated = 0
              AND typeof(secret_expires_at) = 'integer'
              AND secret_expires_at BETWEEN 1 AND 9007199254740991
-             AND secret_consumed_at IS NULL AND secret_expires_at > ?`,
-          attempt.now,
-          attempt.enrollmentId,
-          attempt.secretHash,
-          attempt.now,
-        ),
-        sql(
-          this.#db,
-          `INSERT INTO enrollment_proposals (
-             proposal_id, enrollment_id, fellow_id, flow_handle_hash, name, model, harness,
-             reasoning_effort, tools_note, created_at, expires_at, status, poll_interval_seconds
-           ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ? WHERE changes() = 1`,
-          attempt.proposal.proposalId,
-          attempt.enrollmentId,
-          attempt.proposal.fellowId,
-          attempt.proposal.flowHandleHash,
-          attempt.proposal.name,
-          attempt.proposal.model,
-          attempt.proposal.harness,
-          attempt.proposal.reasoningEffort ?? null,
-          attempt.proposal.toolsNote ?? null,
-          attempt.proposal.createdAt,
-          attempt.proposal.expiresAt,
-          attempt.proposal.pollIntervalSeconds,
-        ),
-      ];
+             AND secret_consumed_at IS NULL AND secret_expires_at > ?`;
+      const statements: D1PreparedStatement[] =
+        rateLimit === undefined
+          ? [
+              sql(
+                this.#db,
+                `UPDATE enrollment_records
+                    SET secret_consumed_at = ?
+                  WHERE ${claimablePredicate}`,
+                attempt.now,
+                attempt.enrollmentId,
+                attempt.secretHash,
+                attempt.now,
+              ),
+              sql(
+                this.#db,
+                `INSERT INTO enrollment_proposals (
+                   proposal_id, enrollment_id, fellow_id, flow_handle_hash, name, model, harness,
+                   reasoning_effort, tools_note, created_at, expires_at, status, poll_interval_seconds
+                 ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ? WHERE changes() = 1`,
+                attempt.proposal.proposalId,
+                attempt.enrollmentId,
+                attempt.proposal.fellowId,
+                attempt.proposal.flowHandleHash,
+                attempt.proposal.name,
+                attempt.proposal.model,
+                attempt.proposal.harness,
+                attempt.proposal.reasoningEffort ?? null,
+                attempt.proposal.toolsNote ?? null,
+                attempt.proposal.createdAt,
+                attempt.proposal.expiresAt,
+                attempt.proposal.pollIntervalSeconds,
+              ),
+            ]
+          : [
+              sql(
+                this.#db,
+                `DELETE FROM fellow_claim_attempts
+                  WHERE id IN (
+                    SELECT id FROM fellow_claim_attempts
+                     WHERE attempted_at < ?
+                     ORDER BY attempted_at, id
+                     LIMIT ?
+                  )`,
+                rateLimit.windowBeginning,
+                rateLimit.reclaimBatchSize,
+              ),
+              sql(
+                this.#db,
+                `SELECT CASE WHEN EXISTS (
+                   SELECT 1 FROM enrollment_records WHERE ${claimablePredicate}
+                 ) THEN 1 ELSE 0 END AS record_claimable`,
+                attempt.enrollmentId,
+                attempt.secretHash,
+                attempt.now,
+              ),
+              sql(
+                this.#db,
+                `INSERT INTO fellow_claim_attempts (client_bucket, attempted_at)
+                 SELECT ?, ?
+                  WHERE EXISTS (
+                    SELECT 1 FROM enrollment_records WHERE ${claimablePredicate}
+                  )
+                    AND (
+                      SELECT COUNT(*) FROM fellow_claim_attempts
+                       WHERE client_bucket = ?
+                         AND attempted_at >= ?
+                         AND attempted_at <= ?
+                    ) < ?`,
+                rateLimit.clientBucket,
+                attempt.now,
+                attempt.enrollmentId,
+                attempt.secretHash,
+                attempt.now,
+                rateLimit.clientBucket,
+                rateLimit.windowBeginning,
+                attempt.now,
+                rateLimit.limit,
+              ),
+              sql(
+                this.#db,
+                `UPDATE enrollment_records
+                    SET secret_consumed_at = ?
+                  WHERE changes() = 1 AND ${claimablePredicate}`,
+                attempt.now,
+                attempt.enrollmentId,
+                attempt.secretHash,
+                attempt.now,
+              ),
+              sql(
+                this.#db,
+                `INSERT INTO enrollment_proposals (
+                   proposal_id, enrollment_id, fellow_id, flow_handle_hash, name, model, harness,
+                   reasoning_effort, tools_note, created_at, expires_at, status, poll_interval_seconds
+                 ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ? WHERE changes() = 1`,
+                attempt.proposal.proposalId,
+                attempt.enrollmentId,
+                attempt.proposal.fellowId,
+                attempt.proposal.flowHandleHash,
+                attempt.proposal.name,
+                attempt.proposal.model,
+                attempt.proposal.harness,
+                attempt.proposal.reasoningEffort ?? null,
+                attempt.proposal.toolsNote ?? null,
+                attempt.proposal.createdAt,
+                attempt.proposal.expiresAt,
+                attempt.proposal.pollIntervalSeconds,
+              ),
+            ];
       if (idempotency !== undefined) statements.push(this.idempotencyStatement(idempotency));
       // A lost claim changes neither proposal nor replay receipt. The notice
       // must follow both, and its own optional insert can legitimately skip.
@@ -804,8 +883,27 @@ export class D1EnrollmentStore implements EnrollmentStore {
         })),
       );
       const results = await this.#batch(statements);
-      if (results.slice(0, required).every((result) => result.meta.changes >= 1)) return;
-      await this.raceIfPresent(idempotency);
+      if (rateLimit !== undefined) {
+        const claimableRow = (results[1]?.results?.[0] ?? undefined) as
+          | { readonly record_claimable?: number }
+          | undefined;
+        if (claimableRow?.record_claimable !== 0 && claimableRow?.record_claimable !== 1) {
+          throw new EnrollmentPersistenceError();
+        }
+        if (claimableRow.record_claimable === 0) {
+          await this.raceIfPresent(idempotency);
+          throw new EnrollmentError("PAIRING_INVALID");
+        }
+        if ((results[2]?.meta.changes ?? 0) === 0) {
+          await this.raceIfPresent(idempotency);
+          throw new EnrollmentError("FELLOW_CLAIM_RATE_LIMITED");
+        }
+        if (results.slice(3, required).every((result) => result.meta.changes >= 1)) return;
+        await this.raceIfPresent(idempotency);
+      } else {
+        if (results.slice(0, required).every((result) => result.meta.changes >= 1)) return;
+        await this.raceIfPresent(idempotency);
+      }
     } catch (error) {
       if (error instanceof EnrollmentError || error instanceof EnrollmentIdempotencyRaceError) {
         throw error;

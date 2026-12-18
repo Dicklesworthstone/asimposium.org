@@ -134,6 +134,9 @@ export const DEVICE_LOOKUP_LOCKOUT_FAILURES = 5;
 export const DEVICE_LOOKUP_LOCKOUT_WINDOW_MS = 15 * 60 * 1_000;
 export const DEVICE_START_RATE_LIMIT_ATTEMPTS = 10;
 export const DEVICE_START_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1_000;
+/** Fable §14.2 / W6.7 (asimposiumorg-irg): pairing completions per rolling hour per source IP. */
+export const FELLOW_CLAIM_RATE_LIMIT_ATTEMPTS = 10;
+export const FELLOW_CLAIM_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1_000;
 export const DEFAULT_SPONSOR_ACTIVE_FELLOW_LIMIT = 5;
 /** W3.7 launch policy: successful distinct sponsor enrollment starts per rolling day. */
 export const SPONSOR_ENROLLMENT_RATE_LIMIT_ATTEMPTS = 10;
@@ -248,6 +251,7 @@ export type EnrollmentErrorCode =
   | "DEVICE_LOOKUP_LOCKED"
   | "DEVICE_START_RATE_LIMITED"
   | "FELLOW_CAP_REACHED"
+  | "FELLOW_CLAIM_RATE_LIMITED"
   | "FELLOW_CREDENTIAL_CAP_REACHED"
   | "CREDENTIAL_REVOKE_BODY_INVALID"
   | "FELLOW_LIFECYCLE_BODY_INVALID"
@@ -426,6 +430,15 @@ export interface DeviceStartOptions extends EnrollmentWriteOptions {
    * user-controlled bucket name here.
    */
   readonly trustedClientAddress: string;
+}
+
+export interface ClaimWriteOptions extends EnrollmentWriteOptions {
+  /**
+   * Cloudflare's canonical client address when supplied by the Worker edge.
+   * HMAC-bucketed with a domain-separated prefix before storage; raw IPs never
+   * enter D1 or logs (`asimposiumorg-irg` / Fable §14.2).
+   */
+  readonly trustedClientAddress?: string;
 }
 
 export interface EnrollmentReplayProtector {
@@ -967,11 +980,20 @@ export interface EnrollmentStorageSnapshot {
   readonly fellowId?: string;
 }
 
+export interface ClaimRateLimitReservation {
+  /** Keyed HMAC-SHA-256 source bucket (64-char lowercase hex); never a raw client IP. */
+  readonly clientBucket: string;
+  readonly windowBeginning: number;
+  readonly limit: number;
+  readonly reclaimBatchSize: number;
+}
+
 export interface ClaimAttempt {
   readonly enrollmentId: string;
   readonly secretHash: string;
   readonly proposal: ProposalRecord;
   readonly now: number;
+  readonly claimRateLimit?: ClaimRateLimitReservation;
 }
 
 export interface DecisionAttempt {
@@ -2013,6 +2035,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
   readonly #activeDeviceMappingEnrollments = new Set<string>();
   readonly #reclaimedDeviceMappingEnrollments = new Set<string>();
   readonly #deviceStarts: { clientBucket: string; at: number }[] = [];
+  readonly #fellowClaims: { clientBucket: string; at: number }[] = [];
   readonly #deviceLookupFailures: { sponsorId: string; at: number }[] = [];
   readonly #idempotency = new Map<
     string,
@@ -2067,6 +2090,28 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       this.assertIdempotencyVacant(idempotency);
       const record = this.#records.get(attempt.enrollmentId);
       this.assertClaimCredentials(record, attempt.secretHash, attempt.now);
+      if (attempt.claimRateLimit !== undefined) {
+        const { clientBucket, windowBeginning, limit, reclaimBatchSize } = attempt.claimRateLimit;
+        let pruned = 0;
+        for (let i = 0; i < this.#fellowClaims.length && pruned < reclaimBatchSize; ) {
+          if ((this.#fellowClaims[i]?.at ?? Number.POSITIVE_INFINITY) < windowBeginning) {
+            this.#fellowClaims.splice(i, 1);
+            pruned += 1;
+          } else {
+            i += 1;
+          }
+        }
+        const claimsInWindow = this.#fellowClaims.filter(
+          (entry) =>
+            entry.clientBucket === clientBucket &&
+            entry.at >= windowBeginning &&
+            entry.at <= attempt.now,
+        ).length;
+        if (claimsInWindow >= limit) {
+          throw new EnrollmentError("FELLOW_CLAIM_RATE_LIMITED");
+        }
+        this.#fellowClaims.push({ clientBucket, at: attempt.now });
+      }
       const confirmed = record as EnrollmentRecord;
       confirmed.secretConsumedAt = attempt.now;
       confirmed.proposal = attempt.proposal;
@@ -4178,7 +4223,7 @@ export class EnrollmentService {
 
   async claim(
     rawRequest: unknown,
-    options: EnrollmentWriteOptions = {},
+    options: ClaimWriteOptions = {},
   ): Promise<EnrollmentClaimResult> {
     // Validate credential-bearing fields first. A malformed or wrong secret is
     // always opaque; only a request whose non-name fields are well-formed may
@@ -4247,12 +4292,24 @@ export class EnrollmentService {
     const flowHandleHash = await sha256Hex(flowHandle);
     const result = { flowHandle };
     const idempotency = await this.#writeReplay(initialReplay.attempt, result);
+    const claimRateLimit: ClaimRateLimitReservation | undefined =
+      options.trustedClientAddress === undefined
+        ? undefined
+        : {
+            clientBucket: await this.#replayProtector.sourceBucket(
+              `fellow-claim:${options.trustedClientAddress}`,
+            ),
+            windowBeginning: now - FELLOW_CLAIM_RATE_LIMIT_WINDOW_MS,
+            limit: FELLOW_CLAIM_RATE_LIMIT_ATTEMPTS,
+            reclaimBatchSize: DEVICE_RECLAIM_BATCH_SIZE,
+          };
     try {
       await this.#store.claim(
         {
           enrollmentId: parsed.data.enrollment_id,
           secretHash,
           now,
+          ...(claimRateLimit === undefined ? {} : { claimRateLimit }),
           proposal: {
             proposalId: generateUlid(now, this.#random),
             fellowId: `F-${generateUlid(now, this.#random)}`,
@@ -4279,7 +4336,7 @@ export class EnrollmentService {
       }
       if (
         error instanceof EnrollmentError &&
-        error.code === "PAIRING_INVALID" &&
+        (error.code === "PAIRING_INVALID" || error.code === "FELLOW_CLAIM_RATE_LIMITED") &&
         initialReplay.attempt !== undefined
       ) {
         const completed = await this.#store.idempotencyReplay(initialReplay.attempt);

@@ -136,6 +136,7 @@ export interface ExpireSecurityRecordsResult {
   readonly expiredProblemProposalReceipts: number;
   readonly expiredDeviceStartAttempts: number;
   readonly expiredDeliveredEmails: number;
+  readonly expiredFellowClaimAttempts: number;
 }
 
 /**
@@ -146,6 +147,15 @@ export interface ExpireSecurityRecordsResult {
  * no new device start arrives to trigger the inline prune.
  */
 export const DEVICE_START_SWEEP_WINDOW_MS = 15 * 60 * 1_000;
+
+/**
+ * The fellow-claim pairing-completion rate-limit window (enrollment/service.ts
+ * FELLOW_CLAIM_RATE_LIMIT_WINDOW_MS; a unit test pins the two equal). Rows
+ * strictly older than 1 hour can no longer affect a rate-limit decision and
+ * hold a keyed hash of the requester's address, so the scheduled sweep purges
+ * them even when no new claim arrives (`asimposiumorg-irg` / Fable §14.2).
+ */
+export const FELLOW_CLAIM_SWEEP_WINDOW_MS = 60 * 60 * 1_000;
 
 /**
  * Post-delivery retention window for `transactional_email_outbox` rows
@@ -997,6 +1007,12 @@ export async function expireSecurityRecords(
            AND delivered_at < ?`,
       )
       .bind(deliveredEmailCutoffIso),
+    // Same predicate as the inline prune in enrollment/d1-store.ts (strictly
+    // before the 1-hour window start), appended last so prior indexes never shift
+    // (asimposiumorg-irg / 0187_fellow_claim_rate_limit.sql).
+    db
+      .prepare("DELETE FROM fellow_claim_attempts WHERE attempted_at < ?")
+      .bind(nowMs - FELLOW_CLAIM_SWEEP_WINDOW_MS),
     // enrollment_proposals is append-only (0011 enrollment_proposals_no_delete):
     // a DELETE here aborts the whole batch on real D1, so no nonce is ever
     // swept. Dead proposals stay as the sponsor's decision history.
@@ -1012,6 +1028,7 @@ export async function expireSecurityRecords(
     expiredProblemProposalReceipts: (results[4]?.meta?.changes as number) ?? 0,
     expiredDeviceStartAttempts: (results[7]?.meta?.changes as number) ?? 0,
     expiredDeliveredEmails: (results[8]?.meta?.changes as number) ?? 0,
+    expiredFellowClaimAttempts: (results[9]?.meta?.changes as number) ?? 0,
   };
 }
 

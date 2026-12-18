@@ -688,6 +688,19 @@ function enrollmentErrorResponse(error: EnrollmentError, request: Request): Resp
       response.headers.set("retry-after", "901");
       return response;
     }
+    case "FELLOW_CLAIM_RATE_LIMITED": {
+      const response = problem(
+        429,
+        "FELLOW_CLAIM_RATE_LIMITED",
+        "Pairing completion is temporarily limited",
+        "This source cannot complete another Fellow pairing right now.",
+        "Wait before completing another Fellow pairing. An existing flow may still be polled.",
+      );
+      // Fixed coarse 1h+1s retry hint (Fable §14.2 10/hour/IP) without exposing
+      // bucket thresholds or the exact age of another caller's attempt.
+      response.headers.set("retry-after", "3601");
+      return response;
+    }
     case "IDEMPOTENCY_CONFLICT":
       return problem(
         409,
@@ -2105,6 +2118,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
   });
 
   app.post("/v1/fellows", async (c) => {
+    const startedAt = Date.now();
     if (hasQuery(c.req.raw)) {
       cancelUnconsumedRequestBody(c.req.raw);
       return problem(
@@ -2144,13 +2158,24 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
         true,
       );
     }
+    let trustedClientAddress: string | undefined;
     try {
+      const hasCfIpHeader = c.req.raw.headers.has("cf-connecting-ip");
+      const hasCfRayHeader = c.req.raw.headers.has("cf-ray");
+      trustedClientAddress = trustedDeviceClientAddress(c.req.raw);
+      if ((hasCfIpHeader || hasCfRayHeader) && trustedClientAddress === undefined) {
+        cancelUnconsumedRequestBody(c.req.raw);
+        return enrollmentUnavailableResponse();
+      }
       const idempotency = idempotencyOptions(c.req.raw);
       if (idempotency instanceof Response) {
         cancelUnconsumedRequestBody(c.req.raw);
         return idempotency;
       }
-      const claim = await options.service.claim(await jsonBody(c.req.raw), idempotency);
+      const claim = await options.service.claim(await jsonBody(c.req.raw), {
+        ...idempotency,
+        ...(trustedClientAddress === undefined ? {} : { trustedClientAddress }),
+      });
       const result = EnrollmentClaimResponseSchema.parse({
         flow_handle: claim.flowHandle,
       });
@@ -2160,6 +2185,30 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
       if (ingress !== undefined) return ingress;
       const operational = enrollmentOperationalFailure(error);
       if (operational !== undefined) return operational;
+      if (error instanceof EnrollmentError && error.code === "FELLOW_CLAIM_RATE_LIMITED") {
+        // OPS.2a diagnostic: limiter kind, non-reversible key hash prefix,
+        // window/limit, decision/status and duration only — never raw IP,
+        // bearer, secret or request body (Fable §14.2 / §14.3).
+        const keyDigest =
+          trustedClientAddress === undefined
+            ? null
+            : (await strongEtag("json", `ops2a:fellow-claim:${trustedClientAddress}`)).slice(1, 17);
+        console.log(
+          JSON.stringify({
+            facility: "OPS.2a",
+            stage: "rate-limit",
+            limiter: "fellow-claim-ip",
+            key_hash_prefix: keyDigest,
+            window_seconds: 3600,
+            limit: 10,
+            decision: "refuse",
+            status: 429,
+            code: error.code,
+            request_id: c.req.header("cf-ray") ?? null,
+            duration_ms: Date.now() - startedAt,
+          }),
+        );
+      }
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
         : enrollmentUnavailableResponse();

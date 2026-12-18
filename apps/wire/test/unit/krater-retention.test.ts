@@ -10,6 +10,7 @@ import {
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import {
   DEVICE_START_RATE_LIMIT_WINDOW_MS,
+  FELLOW_CLAIM_RATE_LIMIT_WINDOW_MS,
   retentionCredentialRevoker,
 } from "../../src/enrollment/service.ts";
 import { type BackupBucket, backupProblem } from "../../src/krater/backup.ts";
@@ -39,6 +40,7 @@ import {
   deletionJournalObjectKey,
   deletionSafeRestore,
   expireSecurityRecords,
+  FELLOW_CLAIM_SWEEP_WINDOW_MS,
   fetchLatestDeletionJournal,
   findResurrectedTargets,
   hardDeletePrivateDraft,
@@ -659,6 +661,32 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
 
     test("the sweep window is the device-start rate-limit window", () => {
       expect(DEVICE_START_SWEEP_WINDOW_MS).toBe(DEVICE_START_RATE_LIMIT_WINDOW_MS);
+    });
+
+    test("sweeps fellow-claim attempts older than the 1-hour rate-limit window without a new claim (irg)", async () => {
+      const { sqlite, db } = freshDb();
+      const nowMs = 1724112000000;
+      const windowStart = nowMs - FELLOW_CLAIM_SWEEP_WINDOW_MS;
+      const bucket = "f".repeat(64);
+      for (const attemptedAt of [windowStart - 1, windowStart, nowMs - 1000]) {
+        sqlite.run(
+          "INSERT INTO fellow_claim_attempts (client_bucket, attempted_at) VALUES (?, ?)",
+          [bucket, attemptedAt],
+        );
+      }
+
+      const result = await expireSecurityRecords(db, { nowMs });
+      expect(result.expiredFellowClaimAttempts).toBe(1);
+      // Strictly before the 1-hour window start, matching d1-store inline prune: boundary row remains.
+      expect(
+        sqlite
+          .prepare("SELECT attempted_at FROM fellow_claim_attempts ORDER BY attempted_at")
+          .all(),
+      ).toEqual([{ attempted_at: windowStart }, { attempted_at: nowMs - 1000 }]);
+    });
+
+    test("the sweep window is the fellow-claim rate-limit window", () => {
+      expect(FELLOW_CLAIM_SWEEP_WINDOW_MS).toBe(FELLOW_CLAIM_RATE_LIMIT_WINDOW_MS);
     });
 
     test("sweeps delivered transactional email rows older than 30 days while keeping boundary, recent, non-delivered rows, and spend counters (ohui)", async () => {

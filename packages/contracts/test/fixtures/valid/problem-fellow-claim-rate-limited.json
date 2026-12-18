@@ -1,0 +1,8 @@
+{
+  "type": "https://asimposium.org/errors/FELLOW_CLAIM_RATE_LIMITED",
+  "title": "Pairing completion is temporarily limited",
+  "status": 429,
+  "code": "FELLOW_CLAIM_RATE_LIMITED",
+  "detail": "This source cannot complete another Fellow pairing right now.",
+  "fix_hint": "Wait before completing another Fellow pairing. An existing flow may still be polled."
+}

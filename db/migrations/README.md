@@ -1,10 +1,15 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0186`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0187`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0186_outbox_kind_check.sql`.
+through `0187_fellow_claim_rate_limit.sql`.
+
+Migration `0187_fellow_claim_rate_limit.sql` adds `fellow_claim_attempts` to enforce the Fable §14.2
+/ W6.7 (`asimposiumorg-irg`) 10/hour/IP pairing-completion rate limit on `POST /v1/fellows` using a
+domain-separated keyed HMAC-SHA-256 `client_bucket` (raw IPs never enter D1 or logs). Apply before
+or alongside the matching Worker.
 
 Migration `0186_outbox_kind_check.sql` adds `BEFORE INSERT` and `BEFORE UPDATE OF kind`
 triggers on `outbox` restricting `kind` to the six launch consumer kinds (`search.index`,

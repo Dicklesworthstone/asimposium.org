@@ -73,6 +73,10 @@ const INVALID_DEVICE_START_RATE_LIMITED_TAUGHT = new URL(
   "../fixtures/invalid/problem-device-start-rate-limited-taught.json",
   import.meta.url,
 );
+const INVALID_FELLOW_CLAIM_RATE_LIMITED_TAUGHT = new URL(
+  "../fixtures/invalid/problem-fellow-claim-rate-limited-taught.json",
+  import.meta.url,
+);
 const INVALID_FELLOW_CAP_REACHED_TAUGHT = new URL(
   "../fixtures/invalid/problem-fellow-cap-reached-taught.json",
   import.meta.url,
@@ -197,6 +201,7 @@ const VALID_ADDITIONAL_PROBLEMS = [
     "contract",
   ],
   ["problem-device-start-rate-limited.json", "DEVICE_START_RATE_LIMITED", 429, "opaque"],
+  ["problem-fellow-claim-rate-limited.json", "FELLOW_CLAIM_RATE_LIMITED", 429, "opaque"],
   ["problem-unknown-format.json", "UNKNOWN_FORMAT", 400, "contract"],
   ["problem-unknown-profile.json", "UNKNOWN_PROFILE", 400, "contract"],
   ["problem-workshop-read-body-invalid.json", "WORKSHOP_READ_BODY_INVALID", 422, "contract"],
@@ -424,6 +429,19 @@ test("the device-start throttle is opaque and cannot carry teaching fields", asy
   expect(ContractProblemSchema.safeParse(document).success).toBe(false);
   expect(
     ProblemDocumentSchema.safeParse(await fixture(INVALID_DEVICE_START_RATE_LIMITED_TAUGHT))
+      .success,
+  ).toBe(false);
+});
+
+test("the fellow-claim throttle is opaque and cannot carry teaching fields", async () => {
+  const document = await fixture(
+    new URL("../fixtures/valid/problem-fellow-claim-rate-limited.json", import.meta.url),
+  );
+  expect(ProblemDocumentSchema.safeParse(document).success).toBe(true);
+  expect(OpaqueProblemSchema.safeParse(document).success).toBe(true);
+  expect(ContractProblemSchema.safeParse(document).success).toBe(false);
+  expect(
+    ProblemDocumentSchema.safeParse(await fixture(INVALID_FELLOW_CLAIM_RATE_LIMITED_TAUGHT))
       .success,
   ).toBe(false);
 });

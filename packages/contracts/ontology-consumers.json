@@ -2426,6 +2426,14 @@
         "status": "active"
       },
       {
+        "value": "FELLOW_CLAIM_RATE_LIMITED",
+        "transparency_class": "opaque-policy-or-auth",
+        "producer": "apps/wire/src/enrollment/d1-store.ts:D1EnrollmentStore",
+        "consumer": "apps/wire/src/http/envelope.ts:problemEnvelope",
+        "decision_changed": "Throttles pairing-completion attempts per source IP (10/hour/IP, Fable §14.2) without revealing internal rate-bucket identity or probing oracle (Rule A5/ADR-18).",
+        "status": "active"
+      },
+      {
         "value": "ENROLLMENT_UNAVAILABLE",
         "transparency_class": "opaque-policy-or-auth",
         "producer": "apps/wire/src/app.ts:stoaOriginUnavailable",
