@@ -17,3 +17,20 @@ PROPERTY_SUITE_SEED=123456 bun test /dev/null --timeout=120000 e2e/property-suit
 ```
 
 Every run logs `PROPERTY_SUITE_SEED=<seed>`. Archive any shrunk counterexample as a permanent named entry in `shrunk-fixtures.json`.
+
+## M-02 Shrinking PBT & Differential Oracles (`asimposiumorg-rc1217-pbt-shrinking-differential-suites-y98i`)
+
+`shrinking-oracles.property.test.ts` adds 5 budgeted `fast-check` shrinking & differential suites plus AC 6 mutation controls, paired with Rust `proptest` suites in `cli/tests/proptest_invariants.rs`:
+
+```bash
+# PR lane (deterministic seed, 100 runs, 500 max shrink steps; requires compiled `asimp` binary)
+bun run --filter @asimposium/e2e test:pbt
+
+# Nightly lane (5000 runs, 60s time limit)
+PBT_LANE=nightly PBT_SEED=20261218 bun test /dev/null --timeout=180000 e2e/property-suite/shrinking-oracles.property.test.ts
+
+# Rust CLI proptest shrinking suite
+cargo test --locked --manifest-path cli/Cargo.toml --test proptest_invariants
+```
+
+Set `PBT_FAILURE_RECORD_PATH=<file.jsonl>` to persist `(seed, path, counterexample_preview)` records on failure before freezing minimized cases into `shrunk-fixtures.json`. Suite (c) explicitly tests local migrated `bun:sqlite` (unit/property proof, NOT a substitute for real Workerd/D1 proofs).

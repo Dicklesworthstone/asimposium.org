@@ -14,6 +14,46 @@ export interface ClaimDepEdge {
 }
 
 /**
+ * Walk `dependenciesOf` from `dependsOnClaimId` using an O(V + E) index-pointer
+ * BFS; returns true iff `claimId` is reachable (closing a cycle).
+ */
+function canReach(
+  dependenciesOf: ReadonlyMap<string, readonly string[]>,
+  start: string,
+  target: string,
+): boolean {
+  if (start === target) return true;
+  const seen = new Set<string>([start]);
+  const queue: string[] = [start];
+  for (let head = 0; head < queue.length; head += 1) {
+    const current = queue[head] as string;
+    const deps = dependenciesOf.get(current);
+    if (deps === undefined) continue;
+    for (const dependency of deps) {
+      if (dependency === target) return true;
+      if (!seen.has(dependency)) {
+        seen.add(dependency);
+        queue.push(dependency);
+      }
+    }
+  }
+  return false;
+}
+
+function buildAdjacencyMap(edges: readonly ClaimDepEdge[]): Map<string, string[]> {
+  const dependenciesOf = new Map<string, string[]>();
+  for (const edge of edges) {
+    let list = dependenciesOf.get(edge.claimId);
+    if (list === undefined) {
+      list = [];
+      dependenciesOf.set(edge.claimId, list);
+    }
+    list.push(edge.dependsOnClaimId);
+  }
+  return dependenciesOf;
+}
+
+/**
  * True exactly when adding `claimId -> dependsOnClaimId` would close a cycle.
  * Walks the existing edges from `dependsOnClaimId`; if `claimId` is reachable,
  * the new edge closes a loop. Pure over the edge set.
@@ -27,40 +67,31 @@ export function wouldCreateCycle(
   // Index: a claim -> the claims it depends on. Adding `claimId` depends-on
   // `dependsOnClaimId` closes a cycle exactly when `claimId` is reachable from
   // `dependsOnClaimId` by following depends-on edges.
-  const dependenciesOf = new Map<string, string[]>();
-  for (const edge of existing) {
-    const list = dependenciesOf.get(edge.claimId) ?? [];
-    list.push(edge.dependsOnClaimId);
-    dependenciesOf.set(edge.claimId, list);
-  }
-  const seen = new Set<string>();
-  const queue: string[] = [dependsOnClaimId];
-  while (queue.length > 0) {
-    const current = queue.shift() as string;
-    if (current === claimId) return true;
-    if (seen.has(current)) continue;
-    seen.add(current);
-    for (const dependency of dependenciesOf.get(current) ?? []) {
-      queue.push(dependency);
-    }
-  }
-  return false;
+  return canReach(buildAdjacencyMap(existing), dependsOnClaimId, claimId);
 }
 
 /**
  * Validate a set of proposed edges against the existing edges: each must not
  * close a cycle. Returns the first offending edge, or null when all are clean.
+ * Reuses one incremental adjacency map across proposed edges.
  */
 export function firstCyclicEdge(
   existing: readonly ClaimDepEdge[],
   proposed: readonly ClaimDepEdge[],
 ): ClaimDepEdge | null {
-  const acc = [...existing];
+  if (proposed.length === 0) return null;
+  const dependenciesOf = buildAdjacencyMap(existing);
   for (const edge of proposed) {
-    if (wouldCreateCycle(acc, edge.claimId, edge.dependsOnClaimId)) {
+    if (edge.claimId === edge.dependsOnClaimId) return edge;
+    if (canReach(dependenciesOf, edge.dependsOnClaimId, edge.claimId)) {
       return edge;
     }
-    acc.push(edge);
+    let list = dependenciesOf.get(edge.claimId);
+    if (list === undefined) {
+      list = [];
+      dependenciesOf.set(edge.claimId, list);
+    }
+    list.push(edge.dependsOnClaimId);
   }
   return null;
 }
