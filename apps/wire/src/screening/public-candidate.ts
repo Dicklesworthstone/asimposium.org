@@ -26,6 +26,11 @@ import {
   SynthesizeRequestSchema,
 } from "@asimposium/contracts";
 import type { Env } from "../env";
+import {
+  assertScreeningRefusalEgress,
+  IfcViolationError,
+  ifcViolationResponse,
+} from "../ifc/lattice.ts";
 import { postureOf, recordRefusal } from "../moderation/posture";
 import {
   openScreeningCase,
@@ -57,6 +62,18 @@ export type PublicCandidateScreener = (
 ) => Promise<PublicationScreeningObservation>;
 
 function privateNoStore(body: unknown, status: number): Response {
+  try {
+    const itemId =
+      body !== null &&
+      typeof body === "object" &&
+      typeof (body as { case_id?: unknown }).case_id === "string"
+        ? (body as { case_id: string }).case_id
+        : "screening-refusal";
+    assertScreeningRefusalEgress(body, itemId, "screening-http-refusal");
+  } catch (error) {
+    if (error instanceof IfcViolationError) return ifcViolationResponse(error);
+    throw error;
+  }
   return new Response(JSON.stringify(body), {
     status,
     headers: {

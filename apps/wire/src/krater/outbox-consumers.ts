@@ -19,6 +19,7 @@
 
 import type { Ai, D1Database } from "@cloudflare/workers-types";
 import { deliverHeraldRooms, type HeraldNamespace } from "../herald/outbox.ts";
+import { assertPublicOutboxEgress } from "../ifc/lattice.ts";
 import { deliverInboxEvents } from "../inbox/event-delivery.ts";
 import { synthesisMaterialEventSql } from "../ledger/synthesis-events.ts";
 import { sha256Hex } from "./krater.ts";
@@ -698,6 +699,7 @@ export async function dispatchExtendedOutboxConsumer(
   row: OutboxConsumerRow,
   env: OutboxConsumerEnv,
 ): Promise<void> {
+  assertPublicOutboxEgress(row, `outbox-do:${row.kind}`);
   switch (row.kind) {
     case "embedding.compute":
       await applyEmbeddingCompute(row, env);

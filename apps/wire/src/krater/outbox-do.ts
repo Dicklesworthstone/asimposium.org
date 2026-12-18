@@ -5,6 +5,7 @@ import type {
   DurableObjectState,
 } from "@cloudflare/workers-types";
 import type { HeraldNamespace } from "../herald/outbox.ts";
+import { assertPublicOutboxEgress } from "../ifc/lattice.ts";
 import {
   type BackupObservation,
   BackupObservationSchema,
@@ -1346,6 +1347,7 @@ export class KraterOutboxDrainer {
           await this.recordAttempt(row);
           const jobStartedAt = Date.now();
           try {
+            assertPublicOutboxEgress(row, `outbox-do:${row.kind}`);
             if (row.kind === "search.index") {
               await this.applySearchIndexEffect(row);
             } else {

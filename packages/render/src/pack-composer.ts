@@ -17,6 +17,7 @@ import {
   SessionProvenanceSchema,
 } from "@asimposium/contracts";
 import { byteLength, contentFingerprint, stableStringify } from "./canonical.ts";
+import { assertPackActionIntegrityIfc, assertPackCandidateIfc } from "./ifc.ts";
 import { codePointCountThroughLimit, ITEM_ID_PATTERN, MAX_BODY_CODE_POINTS } from "./prepare.ts";
 import { renderProjection } from "./render.ts";
 import {
@@ -401,7 +402,11 @@ function assertComposedSection(
   return { profile: section.profile, name: section.name };
 }
 
-function assertCandidates(value: unknown, audience: PackAudience): readonly ValidatedCandidate[] {
+function assertCandidates(
+  value: unknown,
+  audience: PackAudience,
+  profile: string,
+): readonly ValidatedCandidate[] {
   if (!Array.isArray(value)) return refuse("INVALID_INPUT", "candidates must be an array");
   const ids = new Set<string>();
   const candidates: ValidatedCandidate[] = [];
@@ -421,6 +426,7 @@ function assertCandidates(value: unknown, audience: PackAudience): readonly Vali
     }
 
     const id = assertScalarText(candidate.id, `candidates[${index}].id`);
+    assertPackCandidateIfc(raw, profile, audience, id);
     // Mirror the renderer's item-id grammar (prepare.ts) so these refusals
     // keep the composer's own error type instead of leaking
     // RenderContractError out of the selection-time estimation pass.
@@ -574,6 +580,7 @@ function assertActions(value: unknown, audience: PackAudience): ValidatedActions
     }
 
     const url = assertScalarText(action.url, `action_candidates[${index}].url`);
+    assertPackActionIntegrityIfc(raw, url);
     if (!isSafeWorkerPath(url)) {
       refuse(
         "INVALID_ACTION",
@@ -892,7 +899,7 @@ function composePackWithSelectionEstimator(
     });
   }
 
-  const candidates = assertCandidates(source.candidates, viewer.audience);
+  const candidates = assertCandidates(source.candidates, viewer.audience, common.profile);
   const validatedActions = assertActions(source.action_candidates, viewer.audience);
   const actions = validatedActions.values;
 

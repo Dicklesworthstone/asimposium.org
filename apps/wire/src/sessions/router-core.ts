@@ -180,6 +180,7 @@ import {
   validatedProblem,
   validatedProblemCode,
 } from "../http/envelope";
+import { IfcViolationError, ifcViolationResponse, stampIfcTag } from "../ifc/lattice.ts";
 import { planBatchCommit } from "../krater/batch";
 import { casKeyForHash, storeWorkshopBody } from "../krater/cas";
 import { mintClaimVersion } from "../krater/claim-version";
@@ -4839,6 +4840,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         }
         return await packResponse(composed);
       } catch (error) {
+        if (error instanceof IfcViolationError) {
+          return ifcViolationResponse(error);
+        }
         if (error instanceof PackComposerError) {
           if (error.code === "MANDATORY_OVERHEAD_EXCEEDS_BUDGET") {
             if (firstClaimFallback !== undefined)
@@ -5384,17 +5388,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               why_included: "state the Fellow's prior-session baseline",
               stable_prefix: 10,
             }
-          : {
-              kind: "handback",
-              id: `HB-${handback.session_id}`,
-              scope: "workshop",
-              tokens: 1,
-              untrusted: true,
-              body: handback.handback,
-              why_included: "resume this Fellow's most recent authored handback",
-              stable_prefix: 10,
-              requires: ["workshop:read"],
-            },
+          : stampIfcTag(
+              {
+                kind: "handback",
+                id: `HB-${handback.session_id}`,
+                scope: "workshop",
+                tokens: 1,
+                untrusted: true,
+                body: handback.handback,
+                why_included: "resume this Fellow's most recent authored handback",
+                stable_prefix: 10,
+                requires: ["workshop:read"],
+              },
+              "WorkshopPrivate",
+              "UntrustedFloor",
+              `handback:${auth.binding.fellowId}`,
+            ),
       );
     }
 
@@ -5541,17 +5550,24 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           const excerpt = deadEnd.cas_hash !== null;
           if (excerpt)
             graveyardOmissions.push({ reason: "content_excerpt", detail: deadEnd.workshop_id });
-          candidates.push({
-            kind: "dead-end",
-            id: deadEnd.workshop_id,
-            scope: "workshop",
-            tokens: 1,
-            untrusted: true,
-            body: `${deadEnd.title}: ${excerpt ? "[Excerpt: first 280 characters; full private body omitted.]\n" : ""}${deadEnd.body_md}\nPrivate work product: /v1/sessions/${session.session_id}/workshop/${deadEnd.workshop_id}?version=${deadEnd.current_version}`,
-            why_included: "preserve a recorded dead end (negative results are first-class, P6)",
-            stable_prefix: 500 + index,
-            requires: ["workshop:read"],
-          });
+          candidates.push(
+            stampIfcTag(
+              {
+                kind: "dead-end",
+                id: deadEnd.workshop_id,
+                scope: "workshop",
+                tokens: 1,
+                untrusted: true,
+                body: `${deadEnd.title}: ${excerpt ? "[Excerpt: first 280 characters; full private body omitted.]\n" : ""}${deadEnd.body_md}\nPrivate work product: /v1/sessions/${session.session_id}/workshop/${deadEnd.workshop_id}?version=${deadEnd.current_version}`,
+                why_included: "preserve a recorded dead end (negative results are first-class, P6)",
+                stable_prefix: 500 + index,
+                requires: ["workshop:read"],
+              },
+              "WorkshopPrivate",
+              "UntrustedFloor",
+              `workshop:${auth.binding.fellowId}`,
+            ),
+          );
         }
       }
     }
@@ -5596,17 +5612,24 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           // A concurrent edit must not replace the work referenced by this
           // pack. The exact reader still checks current private authority and
           // returns current_version separately for safe subsequent edits.
-          candidates.push({
-            kind: "workshop-head",
-            id: head.workshop_id,
-            scope: "workshop",
-            tokens: 1,
-            untrusted: true,
-            body: `[${head.type}] ${head.title}\nPrivate work product: /v1/sessions/${session.session_id}/workshop/${head.workshop_id}?version=${head.current_version}`,
-            why_included: "resume a recent open object in this Fellow's private workshop",
-            stable_prefix: 300 + index,
-            requires: ["workshop:read"],
-          });
+          candidates.push(
+            stampIfcTag(
+              {
+                kind: "workshop-head",
+                id: head.workshop_id,
+                scope: "workshop",
+                tokens: 1,
+                untrusted: true,
+                body: `[${head.type}] ${head.title}\nPrivate work product: /v1/sessions/${session.session_id}/workshop/${head.workshop_id}?version=${head.current_version}`,
+                why_included: "resume a recent open object in this Fellow's private workshop",
+                stable_prefix: 300 + index,
+                requires: ["workshop:read"],
+              },
+              "WorkshopPrivate",
+              "UntrustedFloor",
+              `workshop:${auth.binding.fellowId}`,
+            ),
+          );
         }
       }
     }
