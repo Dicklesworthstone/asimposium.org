@@ -301,6 +301,46 @@ All phases of the end-to-end reality-check pipeline were executed and recorded i
   after `cargo build --test proptest_invariants` compiled cleanly on `hz3`). All touched beads stay open
   for independent Fable §17.0 verification.
 
+#### Wave 4 local rate-limit, contract & 900/900 real-browser receipt (`2026-12-18`, commits `3e39c399..080ff9fe`, Bun 1.4.5, Node 24.1.0)
+
+- **Shipped local implementation slices (0 file deletions, 0 self-closed beads):**
+  - `3e39c399`: Added valid + invalid transparency-twin golden fixtures for all 12 previously
+    uncovered RFC 7807 codes (`AREA_NOT_FOUND`, `FELLOW_NOT_FOUND`, `DIRECTIVE_BODY_INVALID`,
+    `DIRECTIVE_TARGET_NOT_FOUND`, `OAUTH_DRY_CHECK_UNAVAILABLE`, and 7 `SCREENING_*` codes),
+    restoring `@asimposium/contracts` `schema.test.ts` to 100% green without adding debt, and
+    repaired the live Rule A5 directive refusal example key in `apps/wire/src/directives/router.ts`
+    (`"body"` → `"text"`).
+  - `f01c37ee` (`irg` / Fable §14.2 8/8 limits locally implemented): Added opaque
+    `FELLOW_CLAIM_RATE_LIMITED` (429, `Retry-After: 3601`, `Cache-Control: private, no-store`),
+    migration `db/migrations/0187_fellow_claim_rate_limit.sql` (`fellow_claim_attempts` with 64-hex
+    HMAC `client_bucket` CHECK), atomic D1 batch reservation in `D1EnrollmentStore.claim` (and
+    `InMemoryEnrollmentStore.claim`) preserving idempotent replay without burning enrollment secrets
+    on 429, fail-closed ingress on malformed/missing `cf-connecting-ip`, scheduled 1-hour retention
+    sweep (`FELLOW_CLAIM_SWEEP_WINDOW_MS`), zero-PII OPS.2a rate-limit decision logging, and unit +
+    real-SQLite tests (`fellow-claim-rate-limit.test.ts` 4/4, `krater-retention.test.ts`).
+  - `046b38d4` & `080ff9fe` (Flagged Fable §17.0 harness/seed updates, zero production weakening):
+    per-`enrollment_id` RFC 3849 IPv6 mapping in `e2e/gauntlet/local-target.mjs` when callers omit
+    `cf-connecting-ip`; v6 sparse-omission export check in `e2e/playwright/agora-local-lane.mjs`;
+    canonical `250`/`49` counts in `e2e/playwright/error-dictionary-browsing.ts`; and `package.json`
+    digest re-pin in `docs/seed/sp4d/review-report.json` (`external_review_pending` unchanged).
+- **Serial local verification at `080ff9fe`:** real-browser production lane
+  `ASIMPOSIUM_CHROMIUM_EXECUTABLE=.../chromium-1255/chrome-linux64/chrome node e2e/playwright/agora-local-lane.mjs --build`
+  **900/900 PASS** (0 fail, exit 0; Next.js 16.4.5 production build + local Workerd/D1/R2 + axe-core
+  light/dark + JS on/off + 390px mobile + all `y23e` checks + v6 export + 250-code error dictionary);
+  `@asimposium/contracts test` **PASS**, `@asimposium/web test` **PASS** (unit + 57/57 contract),
+  `bun run typecheck` **8/8 PASS**, `bun run lint` **8/8 PASS**, `bun run test:contract` **5/5 PASS**,
+  `bun run test:seed` **50/50 PASS** (`--verify-links`), `bash scripts/e2e-token-lifecycle.sh`
+  **PASS** (`0187_fellow_claim_rate_limit.sql`, 130-claim pack median **`209.123 ms <= 600 ms`**),
+  `bash scripts/e2e-reality-check-bridge.sh --verify-regressions` **13/13 PASS** (10/10 planted
+  controls + 12-case local Workerd gauntlet + M-02 PBT), remote RCH `cargo build --manifest-path
+  cli/Cargo.toml --locked -j 2` **PASS** (rebuilt `target/debug/asimp`), `bun cli/tests/differential-parity.ts`
+  **72 validate + 110 scrub, 0 diffs**, and `bash scripts/e2e-secret-scan.sh` **PASS** (0 canary leaks).
+- **Non-claim boundary preserved:** local-only proof; remote `cargo test --test proptest_invariants`
+  remains blocked by fleet-wide `RCH-E330` disk admission contention (not bypassed); hosted
+  Cloudflare/Vercel deploy (`rs5n`), live Google OAuth / Workers AI S-4 (`xeg`/`qnh`), hosted S-2
+  edge-cache cost (`doa`), and live 10-session staging Cold-Agent Gauntlet (`zai`/`oot`) remain open.
+  Zero beads self-closed.
+
 **Immediate next milestone:** Run `uxur` and resolve operator decisions in `7bxn` first, freeze
 non-G0/G1 features (especially `nizl` upon approval), verify `V-01`/`V-03`/`V-06`/`V-12`, cut over
 `0184`–`0185` + `stats` v3 onto staging (`qrth`), and run **one 1-hour vertical scientific proof
