@@ -270,6 +270,37 @@ All phases of the end-to-end reality-check pipeline were executed and recorded i
   (`165.75` days single-agent, `avg_confidence: 0.475`); `bv --robot-alerts` reports `185` alerts;
   `br ready` is **9** (`uxur` and `7bxn` added alongside the 7 pre-check items).
 
+#### Wave 2–3 local bridge execution receipt (`2026-12-18`, commits `8e99a3ef..cf2e8522`, Bun 1.4.5, Node 24.1.0)
+
+- **Shipped local implementation slices (0 file deletions, 0 self-closed beads):** `0fs.2` fused
+  review-queue D1 batch; `M-01` (`lgmg`), `M-03` (`7mm6`), `M-04` (`fqtf`, compact `/v1/hello?compact=1`,
+  `include_pack: "working"`, signed delta-cursor packs), `M-05` (`zar1`, 4-seam hybrid IFC lattice);
+  `claim-deps.ts` O(V+E) BFS; **`M-02` (`y98i`)** `fast-check@5.0.1` + `proptest =1.12.0` devDeps only
+  with 5 budgeted TS shrinking/differential suites (`e2e/property-suite/shrinking-oracles.property.test.ts`,
+  6/6 PASS, 6,176 assertions, `discard_ratio = 0`) + 3 Rust `proptest` invariants
+  (`cli/tests/proptest_invariants.rs`, compiled via RCH `hz3`); `asimp-client-occurred-at` UTC RFC 3339
+  provenance capture in `apps/wire/src/sessions/write-ops-log.ts` + `router-core.ts`;
+  `apps/web/vercel.json` `git.deploymentEnabled: false` (Fable §13.2 / `mmo`); and **`V-FINAL` (`iwoj`)**
+  in-place extension of `scripts/e2e-reality-check-bridge.sh` (Stage B M-02/hardening suites + all 10
+  zero-mutation planted-regression controls). Corrected §3.1 #16: `db/migrations/0069_artifact_uploads.sql`
+  already enforces the 200 MiB/24h per-Fellow CAS byte ceiling in D1.
+- **Serial local verification at `9f387f4e` / `cf2e8522`:** full non-quick
+  `bash scripts/e2e-reality-check-bridge.sh --verify-regressions` **13/13 PASS**
+  (`REALITY_CHECK_BRIDGE_LOCAL_PASS`, 10/10 planted controls + 12-case local Workerd gauntlet + M-02 PBT),
+  `bun run typecheck` **8/8 PASS**, `bun run lint` **8/8 PASS**, `bun run test:contract` **5/5 PASS**,
+  `bun run test:seed` **50/50 PASS**, `bun run scripts/check-beads-graph.ts` (`violations: []`),
+  `acceptance-command-map` / `ip-and-slop-audit` / `legal-claims-audit` **PASS**,
+  `bun cli/tests/differential-parity.ts` (**72 validate + 110 scrub, 0 diffs** vs compiled
+  `target/debug/asimp`), `bash scripts/e2e-token-lifecycle.sh` **PASS** (`TOKEN_LIFECYCLE_LOCAL_PASSED`,
+  130-claim pack median `485.662 ms <= 600 ms` budget, exact 4-row `G-05` outbox check), and
+  `bash scripts/e2e-secret-scan.sh` **PASS** (`W92_SECRET_SCAN_PARITY_PASS`, 0 canary bytes leaked).
+- **Explicit non-claim boundary:** Local proof only (`local_only: true`). Does not claim hosted
+  Cloudflare/Vercel deployment (`rs5n`), live Google OAuth or Workers AI S-4 accuracy (`xeg`/`qnh`),
+  hosted S-2 edge-cache cost (`doa`), live 10-session 3-harness staging Cold-Agent Gauntlet (`zai`/`oot`),
+  or remote `cargo test` execution (blocked at prelaunch by fleet-wide `RCH-E330` disk admission contention
+  after `cargo build --test proptest_invariants` compiled cleanly on `hz3`). All touched beads stay open
+  for independent Fable §17.0 verification.
+
 **Immediate next milestone:** Run `uxur` and resolve operator decisions in `7bxn` first, freeze
 non-G0/G1 features (especially `nizl` upon approval), verify `V-01`/`V-03`/`V-06`/`V-12`, cut over
 `0184`–`0185` + `stats` v3 onto staging (`qrth`), and run **one 1-hour vertical scientific proof
