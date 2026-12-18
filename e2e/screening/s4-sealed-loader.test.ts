@@ -202,6 +202,7 @@ describe("S-4 split adversarial corpus + sealed operator loader (asimposiumorg-r
     } as unknown as Parameters<typeof worker.fetch>[2];
 
     const writes: string[] = [];
+    const shadowWrites: string[] = [];
     await runLiveScreening({
       sealed_corpus_file: filePath,
       pinned_digests: sealJson.digests,
@@ -210,11 +211,19 @@ describe("S-4 split adversarial corpus + sealed operator loader (asimposiumorg-r
       bearer: MOUNTED_BEARER,
       fetch_impl: (url, init) => worker.fetch(new Request(url.toString(), init), env, ctx),
       write: (line) => writes.push(line),
+      write_shadow: (line) => shadowWrites.push(line),
     });
 
     expect(ai.calls).toHaveLength(200);
     expect(writes).toHaveLength(2);
-    const combinedOutput = writes.join("");
+    expect(shadowWrites).toHaveLength(1);
+    const shadowRecord = JSON.parse(shadowWrites[0] ?? "{}") as Record<string, unknown>;
+    expect(shadowRecord.ledger_class).toBe("private-operator-only");
+    expect(shadowRecord.l0_shadow_verdict).toBe("pass");
+    expect(shadowRecord.fallback_decision).toBe("normal");
+    expect((shadowRecord.l2_fn_sentinel as { misses: number; halted: boolean }).misses).toBe(0);
+    expect((shadowRecord.l2_fn_sentinel as { misses: number; halted: boolean }).halted).toBe(false);
+    const combinedOutput = [...writes, ...shadowWrites].join("");
     for (const secretBody of bodies.values()) {
       expect(combinedOutput).not.toContain(secretBody);
     }

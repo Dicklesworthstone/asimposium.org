@@ -1,4 +1,9 @@
 import type { ScreeningAggregateReport } from "./aggregate";
+import {
+  type BettingEProcessState,
+  evaluateAggregateWithEProcess,
+  serializePrivateEvidenceRecord,
+} from "./eprocess";
 import type { ScreeningCorpusExample, ScreeningObservation } from "./types";
 
 /**
@@ -72,4 +77,18 @@ export function screeningOpsJsonl(
     total_retry_count: report.total_retry_count,
   });
   return [...decisionRecords, aggregate].join("\n");
+}
+
+/**
+ * Private operator-only L0-L3 shadow evidence record (M-01 / lgmg).
+ * Computes the anytime-valid betting e-process for FP drift and exact
+ * Clopper-Pearson upper bound on hard-reject FN without modifying OPS.2a
+ * records or exposing detector scores to HTTP refusal surfaces (ADR-18).
+ */
+export function screeningPrivateShadowJsonl(
+  report: ScreeningAggregateReport,
+  priorFpDriftState?: BettingEProcessState,
+): string {
+  const { record } = evaluateAggregateWithEProcess(report, priorFpDriftState);
+  return serializePrivateEvidenceRecord(record);
 }

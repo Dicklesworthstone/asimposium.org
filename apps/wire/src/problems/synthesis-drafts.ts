@@ -64,8 +64,8 @@ import {
 import {
   checkAndReserveQuota,
   promotionRateLimitedProblem,
-  settleQuotaReservation,
   settleQuotaReservationStatement,
+  withQuotaReservation,
 } from "../sessions/quota.ts";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -545,79 +545,79 @@ export async function publishSynthesisDraftForSponsor(
     return response;
   }
   const reservationId = admission.reservation.reservationId;
-  let screened: ScreenedPublication;
-  try {
-    const winner = await latestReceipt();
-    if (winner !== undefined) {
-      await settleQuotaReservation(db, reservationId, "settled_failed");
-      return winner;
-    }
-    const outcome = await screening.screen(
-      Object.freeze({
-        problemId,
-        fellowId: draft.author_fellow_id,
-        kind: "synthesis",
-        statement: canonicalJson(candidateBody),
-        falsifier: null,
-      }),
-      author.sponsor_id,
-    );
-    if (outcome instanceof Response) {
-      await settleQuotaReservation(
-        db,
-        reservationId,
-        outcome.status === 202
-          ? "settled_held"
-          : outcome.status === 403 || outcome.status === 422
-            ? "settled_rejected"
-            : "settled_failed",
-      );
-      return outcome;
-    }
-    if (
-      outcome.problemId !== problemId ||
-      outcome.fellowId !== draft.author_fellow_id ||
-      outcome.contextGuard === undefined
-    ) {
-      await settleQuotaReservation(db, reservationId, "settled_failed");
-      return screeningContextUnavailableProblem();
-    }
-    screened = outcome;
-  } catch {
-    await settleQuotaReservation(db, reservationId, "settled_failed");
-    return screeningContextUnavailableProblem();
-  }
+  return withQuotaReservation(
+    db,
+    admission.reservation,
+    async (handle, settle, markSettledInBatch) => {
+      let screened: ScreenedPublication;
+      try {
+        const winner = await latestReceipt();
+        if (winner !== undefined) {
+          return winner;
+        }
+        const outcome = await screening.screen(
+          Object.freeze({
+            problemId,
+            fellowId: draft.author_fellow_id,
+            kind: "synthesis",
+            statement: canonicalJson(candidateBody),
+            falsifier: null,
+          }),
+          author.sponsor_id,
+        );
+        if (outcome instanceof Response) {
+          await settle(
+            handle,
+            outcome.status === 202
+              ? "settled_held"
+              : outcome.status === 403 || outcome.status === 422
+                ? "settled_rejected"
+                : "settled_failed",
+          );
+          return outcome;
+        }
+        if (
+          outcome.problemId !== problemId ||
+          outcome.fellowId !== draft.author_fellow_id ||
+          outcome.contextGuard === undefined
+        ) {
+          return screeningContextUnavailableProblem();
+        }
+        screened = outcome;
+      } catch {
+        return screeningContextUnavailableProblem();
+      }
 
-  const eventId = mintCrockfordId("E");
-  const publishedAt = new Date().toISOString();
-  let write: Awaited<ReturnType<typeof writeLedgerEvent>>;
-  try {
-    write = await writeLedgerEvent(
-      db,
-      {
-        problemId,
-        eventId,
-        idempotencyKey: `synth-draft-publish:${problemId}:${synthesisId}`,
-        requestDigest,
-        eventType: "synthesis.created",
-        objectKind: "synthesis",
-        objectId: draft.synthesis_id,
-        objectVersion: 1,
-        payloadJson,
-        createdAt: publishedAt,
-        // Rule A3 & Fable §6.1: publishing preserves Fellow scientific authorship!
-        attribution: {
-          fellowId: draft.author_fellow_id,
-          sponsorId: draft.author_sponsor_id,
-          sessionId: draft.session_id,
-          modelSelfDeclared: draft.declared_model,
-          harness: draft.harness,
-        },
-      },
-      {
-        // Guard atomically inside the D1 write batch against concurrent publish,
-        // terminal problem transition, public_cursor exhaustion, or sponsor revocation.
-        preconditionSql: ` AND EXISTS (
+      const eventId = mintCrockfordId("E");
+      const publishedAt = new Date().toISOString();
+      let write: Awaited<ReturnType<typeof writeLedgerEvent>>;
+      try {
+        write = await writeLedgerEvent(
+          db,
+          {
+            problemId,
+            eventId,
+            idempotencyKey: `synth-draft-publish:${problemId}:${synthesisId}`,
+            requestDigest,
+            eventType: "synthesis.created",
+            objectKind: "synthesis",
+            objectId: draft.synthesis_id,
+            objectVersion: 1,
+            payloadJson,
+            createdAt: publishedAt,
+            // Rule A3 & Fable §6.1: publishing preserves Fellow scientific authorship!
+            attribution: {
+              fellowId: draft.author_fellow_id,
+              sponsorId: draft.author_sponsor_id,
+              sessionId: draft.session_id,
+              modelSelfDeclared: draft.declared_model,
+              harness: draft.harness,
+            },
+          },
+          {
+            // Guard atomically inside the D1 write batch against concurrent publish,
+            // terminal problem transition, public_cursor exhaustion, or sponsor revocation.
+            preconditionSql: ` AND EXISTS (
             SELECT 1 FROM synthesis_drafts
             WHERE synthesis_id = ? AND problem_id = ? AND state = 'draft'
               AND covers_through = ? AND body_md = ? AND anchors_json = ?
@@ -651,65 +651,71 @@ export async function publishSynthesisDraftForSponsor(
               WHERE fellow_id = ? AND sponsor_id = ?
             )
           )`,
-        preconditionBindings: [
-          draft.synthesis_id,
-          problemId,
-          draft.covers_through,
-          draft.body_md,
-          draft.anchors_json,
-          draft.omitted_json,
-          draft.selection_policy,
-          draft.closing_resolution_json,
-          draft.dropped_single_author_count,
-          draft.author_fellow_id,
-          draft.author_sponsor_id,
-          draft.session_id,
-          draft.declared_model,
-          draft.harness,
-          draft.created_at,
-          problemId,
-          draft.author_fellow_id,
-          author.sponsor_id,
-          problemId,
-          sponsorId,
-          sponsorId,
-          problemId,
-          sponsorId,
-          problemId,
-          sponsorId,
-          draft.author_fellow_id,
-          sponsorId,
-        ],
-        statementsAfterEvent: ({ sequence }) => [
-          ...synthesisAnchorGuards(db, problemId, draft.covers_through, anchorCheck.sources),
-          ...screeningPublicationStatements(db, screened, eventId, draft.session_id, requestDigest),
-          settleQuotaReservationStatement(db, reservationId, eventId),
-          db
-            .prepare(
-              `INSERT OR IGNORE INTO syntheses
+            preconditionBindings: [
+              draft.synthesis_id,
+              problemId,
+              draft.covers_through,
+              draft.body_md,
+              draft.anchors_json,
+              draft.omitted_json,
+              draft.selection_policy,
+              draft.closing_resolution_json,
+              draft.dropped_single_author_count,
+              draft.author_fellow_id,
+              draft.author_sponsor_id,
+              draft.session_id,
+              draft.declared_model,
+              draft.harness,
+              draft.created_at,
+              problemId,
+              draft.author_fellow_id,
+              author.sponsor_id,
+              problemId,
+              sponsorId,
+              sponsorId,
+              problemId,
+              sponsorId,
+              problemId,
+              sponsorId,
+              draft.author_fellow_id,
+              sponsorId,
+            ],
+            statementsAfterEvent: ({ sequence }) => [
+              ...synthesisAnchorGuards(db, problemId, draft.covers_through, anchorCheck.sources),
+              ...screeningPublicationStatements(
+                db,
+                screened,
+                eventId,
+                draft.session_id,
+                requestDigest,
+              ),
+              settleQuotaReservationStatement(db, reservationId, eventId),
+              db
+                .prepare(
+                  `INSERT OR IGNORE INTO syntheses
                  (synthesis_id, problem_id, covers_through, body_md, anchors_json,
                   omitted_json, dropped_single_author_count, authoring_principal,
                   declared_model, cas_hash, created_at)
                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?
                FROM events e WHERE e.id = ? AND e.seq = ?`,
-            )
-            .bind(
-              draft.synthesis_id,
-              problemId,
-              draft.covers_through,
-              draft.body_md,
-              JSON.stringify(anchorCheck.anchors),
-              JSON.stringify(parsedOmitted),
-              draft.dropped_single_author_count,
-              draft.author_fellow_id,
-              draft.declared_model,
-              publishedAt,
-              eventId,
-              sequence,
-            ),
-          db
-            .prepare(
-              `UPDATE synthesis_drafts
+                )
+                .bind(
+                  draft.synthesis_id,
+                  problemId,
+                  draft.covers_through,
+                  draft.body_md,
+                  JSON.stringify(anchorCheck.anchors),
+                  JSON.stringify(parsedOmitted),
+                  draft.dropped_single_author_count,
+                  draft.author_fellow_id,
+                  draft.declared_model,
+                  publishedAt,
+                  eventId,
+                  sequence,
+                ),
+              db
+                .prepare(
+                  `UPDATE synthesis_drafts
                SET state = 'published',
                    published_by_principal_id = ?,
                    published_event_id = ?,
@@ -717,123 +723,126 @@ export async function publishSynthesisDraftForSponsor(
                    published_at = ?
                WHERE synthesis_id = ? AND problem_id = ? AND state = 'draft'
                  AND EXISTS (SELECT 1 FROM events WHERE id = ? AND problem_id = ? AND seq = ?)`,
-            )
-            .bind(
-              sponsorId,
-              eventId,
-              sequence,
-              publishedAt,
-              draft.synthesis_id,
-              problemId,
-              eventId,
-              problemId,
-              sequence,
-            ),
-          // Fable §9.6: synthesis publication is process activity. Dormancy
-          // reactivation belongs to the ledger's material-content trigger.
-          db
-            .prepare(
-              `UPDATE public_cursor SET cursor = cursor + 1
+                )
+                .bind(
+                  sponsorId,
+                  eventId,
+                  sequence,
+                  publishedAt,
+                  draft.synthesis_id,
+                  problemId,
+                  eventId,
+                  problemId,
+                  sequence,
+                ),
+              // Fable §9.6: synthesis publication is process activity. Dormancy
+              // reactivation belongs to the ledger's material-content trigger.
+              db
+                .prepare(
+                  `UPDATE public_cursor SET cursor = cursor + 1
                WHERE singleton = 1
                  AND EXISTS (SELECT 1 FROM events WHERE id = ? AND problem_id = ? AND seq = ?)`,
-            )
-            .bind(eventId, problemId, sequence),
-        ],
-      },
-    );
-  } catch (error) {
-    await settleQuotaReservation(db, reservationId, "settled_failed");
-    const winner = await latestReceipt();
-    if (winner !== undefined) return winner;
-    if (isArchivedProblemWriteError(error)) return archivedProblemWriteProblem();
-    if (isScreeningPostureChangedError(error))
-      return screeningHoldResponse("provider-unavailable", undefined, "quarantine-first");
-    if (isScreeningDecisionChangedError(error))
-      return screeningHoldResponse("provider-unavailable");
-    if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
-    if (isSynthesisReferenceChanged(error)) {
+                )
+                .bind(eventId, problemId, sequence),
+            ],
+          },
+        );
+      } catch (error) {
+        const winner = await latestReceipt();
+        if (winner !== undefined) return winner;
+        if (isArchivedProblemWriteError(error)) return archivedProblemWriteProblem();
+        if (isScreeningPostureChangedError(error))
+          return screeningHoldResponse("provider-unavailable", undefined, "quarantine-first");
+        if (isScreeningDecisionChangedError(error))
+          return screeningHoldResponse("provider-unavailable");
+        if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
+        if (isSynthesisReferenceChanged(error)) {
+          return {
+            ok: false,
+            status: 422,
+            code: "SYNTHESIS_UNANCHORED",
+            detail:
+              "One or more anchors in this draft synthesis changed or became unavailable before publication.",
+          };
+        }
+        if (
+          error instanceof KraterIdempotencyConflictError ||
+          error instanceof KraterLedgerPreconditionError
+        ) {
+          const latestStanding = await readSponsorStanding(db, sponsorId);
+          const stillAuthorized =
+            latestStanding === "active" &&
+            ((await isProblemSteward(db, problemId, sponsorId)) ||
+              (await isCurrentSponsorOfFellow(db, draft.author_fellow_id, sponsorId)));
+          if (!stillAuthorized) {
+            return {
+              ok: false,
+              status: 403,
+              code: "WRITE_REFUSED",
+              detail: "Sponsor authority changed before the synthesis draft could be published.",
+            };
+          }
+          const latestProblem = await db
+            .prepare("SELECT status FROM problems WHERE id = ?")
+            .bind(problemId)
+            .first<{ status: string }>();
+          if (
+            latestProblem &&
+            (latestProblem.status === "private-draft" ||
+              latestProblem.status === "resolved" ||
+              latestProblem.status === "retired")
+          ) {
+            return {
+              ok: false,
+              status: 422,
+              code: "CLAIMS_BOARD_LOCKED",
+              detail: `Problem '${problemId}' is '${latestProblem.status}' and cannot publish new syntheses.`,
+            };
+          }
+          return validatedProblem({
+            status: 409,
+            code: "OBJECT_VERSION_CONFLICT",
+            title: "Synthesis draft changed before publication",
+            detail:
+              "The draft or its publication authority changed while it was being screened. Nothing was published.",
+            fixHint: "Read the current draft and problem, then retry the intended publication.",
+            rule: "A5",
+            extensions: {
+              schema: SYNTHESES_SCHEMA_ID,
+              example: { problem_id: problemId, synthesis_id: synthesisId },
+            },
+            headers: { "cache-control": "private, no-store" },
+          });
+        }
+        throw error;
+      }
+
+      if (write.eventId !== eventId) {
+        const winner = await latestReceipt();
+        if (winner !== undefined) return winner;
+        throw new Error("Synthesis publication replay has no retained draft receipt.");
+      }
+      if (!write.idempotent) {
+        markSettledInBatch(handle);
+      }
+
       return {
-        ok: false,
-        status: 422,
-        code: "SYNTHESIS_UNANCHORED",
-        detail:
-          "One or more anchors in this draft synthesis changed or became unavailable before publication.",
+        ok: true,
+        status: 201,
+        body: SynthesisDraftPublishResponseSchema.parse({
+          synthesis_id: draft.synthesis_id,
+          problem_id: problemId,
+          state: "published",
+          covers_through: draft.covers_through,
+          anchors_count: anchorCheck.anchors.length,
+          dropped_single_author_count: draft.dropped_single_author_count,
+          author_fellow_id: draft.author_fellow_id,
+          published_by_principal_id: sponsorId,
+          event_id: write.eventId,
+          sequence: write.seq,
+          published_at: publishedAt,
+        }),
       };
-    }
-    if (
-      error instanceof KraterIdempotencyConflictError ||
-      error instanceof KraterLedgerPreconditionError
-    ) {
-      const latestStanding = await readSponsorStanding(db, sponsorId);
-      const stillAuthorized =
-        latestStanding === "active" &&
-        ((await isProblemSteward(db, problemId, sponsorId)) ||
-          (await isCurrentSponsorOfFellow(db, draft.author_fellow_id, sponsorId)));
-      if (!stillAuthorized) {
-        return {
-          ok: false,
-          status: 403,
-          code: "WRITE_REFUSED",
-          detail: "Sponsor authority changed before the synthesis draft could be published.",
-        };
-      }
-      const latestProblem = await db
-        .prepare("SELECT status FROM problems WHERE id = ?")
-        .bind(problemId)
-        .first<{ status: string }>();
-      if (
-        latestProblem &&
-        (latestProblem.status === "private-draft" ||
-          latestProblem.status === "resolved" ||
-          latestProblem.status === "retired")
-      ) {
-        return {
-          ok: false,
-          status: 422,
-          code: "CLAIMS_BOARD_LOCKED",
-          detail: `Problem '${problemId}' is '${latestProblem.status}' and cannot publish new syntheses.`,
-        };
-      }
-      return validatedProblem({
-        status: 409,
-        code: "OBJECT_VERSION_CONFLICT",
-        title: "Synthesis draft changed before publication",
-        detail:
-          "The draft or its publication authority changed while it was being screened. Nothing was published.",
-        fixHint: "Read the current draft and problem, then retry the intended publication.",
-        rule: "A5",
-        extensions: {
-          schema: SYNTHESES_SCHEMA_ID,
-          example: { problem_id: problemId, synthesis_id: synthesisId },
-        },
-        headers: { "cache-control": "private, no-store" },
-      });
-    }
-    throw error;
-  }
-
-  if (write.eventId !== eventId) {
-    await settleQuotaReservation(db, reservationId, "settled_failed");
-    const winner = await latestReceipt();
-    if (winner !== undefined) return winner;
-    throw new Error("Synthesis publication replay has no retained draft receipt.");
-  }
-
-  return {
-    ok: true,
-    status: 201,
-    body: SynthesisDraftPublishResponseSchema.parse({
-      synthesis_id: draft.synthesis_id,
-      problem_id: problemId,
-      state: "published",
-      covers_through: draft.covers_through,
-      anchors_count: anchorCheck.anchors.length,
-      dropped_single_author_count: draft.dropped_single_author_count,
-      author_fellow_id: draft.author_fellow_id,
-      published_by_principal_id: sponsorId,
-      event_id: write.eventId,
-      sequence: write.seq,
-      published_at: publishedAt,
-    }),
-  };
+    },
+  );
 }

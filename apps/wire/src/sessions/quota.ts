@@ -308,7 +308,7 @@ export async function checkAndReserveQuota(
   // IN_FLIGHT_CONFLICT (Retry-After: 1) rather than 429 RATE_LIMITED (3600s).
   const inflight = await db
     .prepare(
-      `SELECT reservation_id, request_digest, expires_at
+      `SELECT reservation_id, request_digest, expires_at, status
          FROM public_write_attempt_reservations
         WHERE fellow_id = ?
           AND route = ?
@@ -318,9 +318,17 @@ export async function checkAndReserveQuota(
         LIMIT 1`,
     )
     .bind(params.fellowId, params.route, params.idempotencyKey, now)
-    .first<{ reservation_id: string; request_digest: string; expires_at: number }>();
+    .first<{
+      reservation_id: string;
+      request_digest: string;
+      expires_at: number;
+      status?: unknown;
+    }>();
 
   if (inflight !== null && inflight !== undefined) {
+    if (inflight.status !== undefined) {
+      decodeQuotaReservationStatus(inflight.status);
+    }
     // Only the request that inserted this reservation may enter paid screening.
     // Completed results replay before quota admission; an unfinished retry must
     // never turn one charged reservation into arbitrarily many provider calls.
@@ -744,9 +752,10 @@ export function openQuotaReservationHandle(
 }
 
 /**
- * Affine reservation bracket: settles via the caller's `settle` callback at most
- * once, and automatically releases to `settled_failed` in `finally` if `fn` throws
- * or returns without settling (M-03 / 7mm6).
+ * Affine reservation bracket: settles via the caller's `settle` callback (or
+ * `markSettledInBatch` after an atomic D1 `settleQuotaReservationStatement`
+ * commit) at most once, and automatically releases to `settled_failed` in
+ * `finally` if `fn` throws or returns without settling (M-03 / 7mm6).
  */
 export async function withQuotaReservation<T>(
   db: D1Database,
@@ -757,6 +766,9 @@ export async function withQuotaReservation<T>(
       active: QuotaReservationHandle<"reserved">,
       status: SettledReservationStatus,
     ) => Promise<QuotaReservationHandle<"settled">>,
+    markSettledInBatch: (
+      active: QuotaReservationHandle<"reserved">,
+    ) => QuotaReservationHandle<"settled">,
   ) => Promise<T>,
 ): Promise<T> {
   const handle = openQuotaReservationHandle(reservation);
@@ -774,8 +786,19 @@ export async function withQuotaReservation<T>(
       reservation: { ...active.reservation, status },
     } as QuotaReservationHandle<"settled">;
   };
+  const markSettledInBatch = (
+    active: QuotaReservationHandle<"reserved">,
+  ): QuotaReservationHandle<"settled"> => {
+    if (settled) {
+      throw new InvalidQuotaStateTransitionError("Quota reservation already settled");
+    }
+    settled = true;
+    return {
+      reservation: { ...active.reservation, status: "settled_published" },
+    } as QuotaReservationHandle<"settled">;
+  };
   try {
-    return await fn(handle, settle);
+    return await fn(handle, settle, markSettledInBatch);
   } catch (error) {
     if (!settled) {
       settled = true;

@@ -119,4 +119,20 @@ describe("typestate QuotaReservationHandle & exhaustive registries (M-03 / 7mm6)
     await withQuotaReservation(fakeDb(callsForget), sampleReservation(), async () => "forgot");
     expect(callsForget).toEqual([{ status: "settled_failed", id: "RES-1" }]);
   });
+
+  test("withQuotaReservation markSettledInBatch skips duplicate SQL settle and blocks double-settle", async () => {
+    const calls: Array<{ status: string; id: string }> = [];
+    const status = await withQuotaReservation(
+      fakeDb(calls),
+      sampleReservation(),
+      async (h, settle, markSettledInBatch) => {
+        const done = markSettledInBatch(h);
+        expect(() => markSettledInBatch(h)).toThrow(InvalidQuotaStateTransitionError);
+        await expect(settle(h, "settled_failed")).rejects.toThrow(InvalidQuotaStateTransitionError);
+        return done.reservation.status;
+      },
+    );
+    expect(status).toBe("settled_published");
+    expect(calls).toEqual([]);
+  });
 });

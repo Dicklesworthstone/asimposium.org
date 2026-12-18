@@ -47,8 +47,8 @@ import {
 import {
   checkAndReserveQuota,
   promotionRateLimitedProblem,
-  settleQuotaReservation,
   settleQuotaReservationStatement,
+  withQuotaReservation,
 } from "../sessions/quota.ts";
 import {
   type DisclosureWorkOrigin,
@@ -802,110 +802,110 @@ export async function recordDirectiveDisclosure(
     throw new DirectiveDisclosureError("conflict");
   }
   const reservationId = quota.reservation.reservationId;
-  let screened: ScreenedPublication | undefined;
-  try {
-    // Structured declarations carry no caller-authored public prose. Chosen
-    // summaries do, and never publish without the common screening boundary.
-    if (command.decision === "disclose") {
-      if (!options.screen) throw new DirectiveDisclosureError("unavailable");
-      const result = await options.screen(publication);
-      if (result instanceof Response) {
-        await settleQuotaReservation(
-          db,
-          reservationId,
-          result.status === 202
-            ? "settled_held"
-            : result.status === 403
-              ? "settled_rejected"
-              : "settled_failed",
+  return withQuotaReservation(db, quota.reservation, async (handle, settle, markSettledInBatch) => {
+    let screened: ScreenedPublication | undefined;
+    try {
+      // Structured declarations carry no caller-authored public prose. Chosen
+      // summaries do, and never publish without the common screening boundary.
+      if (command.decision === "disclose") {
+        if (!options.screen) throw new DirectiveDisclosureError("unavailable");
+        const result = await options.screen(publication);
+        if (result instanceof Response) {
+          await settle(
+            handle,
+            result.status === 202
+              ? "settled_held"
+              : result.status === 403
+                ? "settled_rejected"
+                : "settled_failed",
+          );
+          return result;
+        }
+        if (result.problemId !== target.problemId || result.fellowId !== scope.fellowId)
+          throw new DirectiveDisclosureError("unavailable");
+        const provenance = ScreeningPublicationProvenanceSchema.safeParse(result.provenance);
+        const candidateDigest = await sha256Hex(
+          JSON.stringify({
+            kind: "directive-disclosure",
+            statement: JSON.stringify(publication.disclosures),
+            falsifier: null,
+          }),
         );
-        return result;
+        if (
+          !provenance.success ||
+          (provenance.data.version === "ledger-publication-screening.v2"
+            ? provenance.data.candidate_digest !== candidateDigest || !result.contextGuard
+            : provenance.data.input_digest !== candidateDigest)
+        )
+          throw new DirectiveDisclosureError("unavailable");
+        screened = result;
       }
-      if (result.problemId !== target.problemId || result.fellowId !== scope.fellowId)
-        throw new DirectiveDisclosureError("unavailable");
-      const provenance = ScreeningPublicationProvenanceSchema.safeParse(result.provenance);
-      const candidateDigest = await sha256Hex(
-        JSON.stringify({
-          kind: "directive-disclosure",
-          statement: JSON.stringify(publication.disclosures),
-          falsifier: null,
-        }),
-      );
-      if (
-        !provenance.success ||
-        (provenance.data.version === "ledger-publication-screening.v2"
-          ? provenance.data.candidate_digest !== candidateDigest || !result.contextGuard
-          : provenance.data.input_digest !== candidateDigest)
-      )
-        throw new DirectiveDisclosureError("unavailable");
-      screened = result;
-    }
-    await writeLedgerEvent(
-      db,
-      {
-        problemId: target.problemId,
-        eventId,
-        idempotencyKey: `disclosure:${keyDigest}`,
-        requestDigest,
-        eventType: "directive.disclosure-recorded",
-        objectKind: "directive-disclosure",
-        objectId: eventId,
-        objectVersion: publication.revision,
-        payloadJson: payload,
-        createdAt: publication.recorded_at,
-        attribution: {
-          principalType: "sponsor",
-          sponsorId,
-          fellowId: null,
-          sessionId: null,
-          modelSelfDeclared: null,
-          harness: null,
+      const written = await writeLedgerEvent(
+        db,
+        {
+          problemId: target.problemId,
+          eventId,
+          idempotencyKey: `disclosure:${keyDigest}`,
+          requestDigest,
+          eventType: "directive.disclosure-recorded",
+          objectKind: "directive-disclosure",
+          objectId: eventId,
+          objectVersion: publication.revision,
+          payloadJson: payload,
+          createdAt: publication.recorded_at,
+          attribution: {
+            principalType: "sponsor",
+            sponsorId,
+            fellowId: null,
+            sessionId: null,
+            modelSelfDeclared: null,
+            harness: null,
+          },
         },
-      },
-      {
-        preconditionSql: ` AND (${snapshot.guard.sql})
+        {
+          preconditionSql: ` AND (${snapshot.guard.sql})
         AND EXISTS (SELECT 1 FROM sponsors ds WHERE ds.sponsor_id = ? AND ds.tombstoned_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events ban WHERE ban.sponsor_id = ds.sponsor_id))
         AND COALESCE((SELECT MAX(revision) FROM directive_disclosure_records WHERE scope_id = ?), 0) = ?
         AND EXISTS (SELECT 1 FROM public_cursor WHERE singleton = 1 AND cursor < 9007199254740991)`,
-        preconditionBindings: [
-          ...snapshot.guard.bindings,
-          sponsorId,
-          scope.scopeId,
-          command.expected_revision,
-        ],
-        statementsAfterEvent: ({ sequence, payloadSha256 }) => {
-          const statements: D1PreparedStatement[] = [
-            db
-              .prepare(`INSERT INTO directive_disclosure_records
+          preconditionBindings: [
+            ...snapshot.guard.bindings,
+            sponsorId,
+            scope.scopeId,
+            command.expected_revision,
+          ],
+          statementsAfterEvent: ({ sequence, payloadSha256 }) => {
+            const statements: D1PreparedStatement[] = [
+              db
+                .prepare(`INSERT INTO directive_disclosure_records
             (event_id,problem_id,claim_id,claim_version,content_digest,source_event_id,sponsor_id,fellow_id,
              scope_id,coverage_digest,lineage_digest,revision,decision,seq,idempotency_key_digest,
              request_digest,public_payload_sha256,public_payload_json,recorded_at)
             SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)`)
-              .bind(
-                eventId,
-                target.problemId,
-                target.claimId,
-                target.version,
-                snapshot.target.content_digest,
-                snapshot.target.publication_event_id,
-                sponsorId,
-                scope.fellowId,
-                scope.scopeId,
-                scope.coverageDigest,
-                snapshot.lineageDigest,
-                publication.revision,
-                command.decision,
-                sequence,
-                keyDigest,
-                requestDigest,
-                payloadSha256,
-                payload,
-                publication.recorded_at,
-                eventId,
-              ),
-            db
-              .prepare(`INSERT INTO directive_disclosure_targets
+                .bind(
+                  eventId,
+                  target.problemId,
+                  target.claimId,
+                  target.version,
+                  snapshot.target.content_digest,
+                  snapshot.target.publication_event_id,
+                  sponsorId,
+                  scope.fellowId,
+                  scope.scopeId,
+                  scope.coverageDigest,
+                  snapshot.lineageDigest,
+                  publication.revision,
+                  command.decision,
+                  sequence,
+                  keyDigest,
+                  requestDigest,
+                  payloadSha256,
+                  payload,
+                  publication.recorded_at,
+                  eventId,
+                ),
+              db
+                .prepare(`INSERT INTO directive_disclosure_targets
             (problem_id,claim_id,claim_version,content_digest,source_event_id,lineage_digest,lineage_json,
              scope_requirements_json,invalidated,last_event_id,last_event_seq)
             SELECT ?,?,?,?,?,?,?,?,0,?,? WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)
@@ -913,67 +913,70 @@ export async function recordDirectiveDisclosure(
               lineage_digest = excluded.lineage_digest, lineage_json = excluded.lineage_json,
               scope_requirements_json = excluded.scope_requirements_json, invalidated = 0,
               last_event_id = excluded.last_event_id, last_event_seq = excluded.last_event_seq`)
-              .bind(
-                target.problemId,
-                target.claimId,
-                target.version,
-                snapshot.target.content_digest,
-                snapshot.target.publication_event_id,
-                snapshot.lineageDigest,
-                snapshot.lineageJson,
-                snapshot.requirementsJson,
-                eventId,
-                sequence,
-                eventId,
-              ),
-            db
-              .prepare(`UPDATE public_cursor SET cursor = cursor + 1
-            WHERE singleton = 1 AND EXISTS (SELECT 1 FROM events WHERE id = ?)`)
-              .bind(eventId),
-            settleQuotaReservationStatement(db, reservationId, eventId),
-          ];
-          if (screened) {
-            statements.push(screeningDecisionGuardStatement(db, screened, eventId));
-            if (screened.contextGuard)
-              statements.push(screeningContextGuardStatement(db, screened.contextGuard, eventId));
-            statements.push(
-              db
-                .prepare(`INSERT INTO screening_publications(event_id, request_digest, provenance_json)
-            SELECT id, ?, ? FROM events WHERE id = ? AND problem_id = ? AND actor_sponsor_id = ?`)
                 .bind(
-                  requestDigest,
-                  JSON.stringify(screened.provenance),
-                  eventId,
                   target.problemId,
-                  sponsorId,
+                  target.claimId,
+                  target.version,
+                  snapshot.target.content_digest,
+                  snapshot.target.publication_event_id,
+                  snapshot.lineageDigest,
+                  snapshot.lineageJson,
+                  snapshot.requirementsJson,
+                  eventId,
+                  sequence,
+                  eventId,
                 ),
-            );
-            if (screened.supersedeInputDigest)
-              statements.push(supersedeHeldCaseStatement(db, screened, eventId));
-          }
-          return statements;
+              db
+                .prepare(`UPDATE public_cursor SET cursor = cursor + 1
+            WHERE singleton = 1 AND EXISTS (SELECT 1 FROM events WHERE id = ?)`)
+                .bind(eventId),
+              settleQuotaReservationStatement(db, reservationId, eventId),
+            ];
+            if (screened) {
+              statements.push(screeningDecisionGuardStatement(db, screened, eventId));
+              if (screened.contextGuard)
+                statements.push(screeningContextGuardStatement(db, screened.contextGuard, eventId));
+              statements.push(
+                db
+                  .prepare(`INSERT INTO screening_publications(event_id, request_digest, provenance_json)
+            SELECT id, ?, ? FROM events WHERE id = ? AND problem_id = ? AND actor_sponsor_id = ?`)
+                  .bind(
+                    requestDigest,
+                    JSON.stringify(screened.provenance),
+                    eventId,
+                    target.problemId,
+                    sponsorId,
+                  ),
+              );
+              if (screened.supersedeInputDigest)
+                statements.push(supersedeHeldCaseStatement(db, screened, eventId));
+            }
+            return statements;
+          },
         },
-      },
-      options.hooks,
-    );
-    const receipt = await replay();
-    if (!receipt) throw new DirectiveDisclosureError("unavailable");
-    return receipt;
-  } catch (error) {
-    const winner = await replay();
-    if (winner) return winner;
-    await settleQuotaReservation(db, reservationId, "settled_failed");
-    if (isScreeningDecisionChangedError(error))
-      return screeningHoldResponse("provider-unavailable");
-    if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
-    if (
-      error instanceof KraterIdempotencyConflictError ||
-      error instanceof KraterLedgerPreconditionError ||
-      (error instanceof Error && error.message.includes("DIRECTIVE_DISCLOSURE_REVISION_CONFLICT"))
-    )
-      throw new DirectiveDisclosureError("conflict");
-    throw error;
-  }
+        options.hooks,
+      );
+      if (!written.idempotent && written.eventId === eventId) {
+        markSettledInBatch(handle);
+      }
+      const receipt = await replay();
+      if (!receipt) throw new DirectiveDisclosureError("unavailable");
+      return receipt;
+    } catch (error) {
+      const winner = await replay();
+      if (winner) return winner;
+      if (isScreeningDecisionChangedError(error))
+        return screeningHoldResponse("provider-unavailable");
+      if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
+      if (
+        error instanceof KraterIdempotencyConflictError ||
+        error instanceof KraterLedgerPreconditionError ||
+        (error instanceof Error && error.message.includes("DIRECTIVE_DISCLOSURE_REVISION_CONFLICT"))
+      )
+        throw new DirectiveDisclosureError("conflict");
+      throw error;
+    }
+  });
 }
 
 /** Safe public document for one immutable declaration. It never consults or

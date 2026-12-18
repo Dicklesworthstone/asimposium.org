@@ -51,7 +51,7 @@ export {
   screenContextuallyWithProvider,
   screenWithProvider,
 } from "./provider";
-export { screeningOpsJsonl } from "./report";
+export { screeningOpsJsonl, screeningPrivateShadowJsonl } from "./report";
 export type {
   ContextualPromotionCandidate,
   ContextualScreeningInput,

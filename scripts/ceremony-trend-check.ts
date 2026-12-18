@@ -12,6 +12,12 @@
 
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
+import {
+  createBettingEProcess,
+  type EProcessSnapshot,
+  snapshotBettingEProcess,
+  updateBettingEProcess,
+} from "../apps/wire/src/screening/eprocess.ts";
 import { HARNESS_ADAPTERS } from "../e2e/gauntlet/adapters.ts";
 import {
   GAUNTLET_MAX_MEDIAN_TOKENS,
@@ -47,6 +53,7 @@ export interface CeremonyTrendReport {
   readonly median_tokens: number | null;
   readonly min_tokens: number | null;
   readonly max_tokens: number | null;
+  readonly drift_eprocess: EProcessSnapshot | null;
   readonly points: readonly GauntletCeremonyPoint[];
 }
 
@@ -275,6 +282,7 @@ export function evaluateCeremonyTrend(
       median_tokens: null,
       min_tokens: null,
       max_tokens: null,
+      drift_eprocess: null,
       points: [],
     };
   }
@@ -288,6 +296,17 @@ export function evaluateCeremonyTrend(
   const deltaTokens = previous !== null ? latest - previous : null;
   const deltaPct =
     previous !== null && previous > 0 ? ((latest - previous) * 100) / previous : null;
+
+  // Anytime-valid shadow betting e-process for sequential ceremony drift (M-01 / lgmg).
+  // H0: at most 10% of chronological runs exceed budgetTokens or regress past maxRegressionPct.
+  let driftState = createBettingEProcess(0.1, "upper");
+  for (let i = 0; i < ordered.length; i += 1) {
+    const cur = ordered[i]?.tokens_to_first_valid_post ?? 0;
+    const prev = i > 0 ? (ordered[i - 1]?.tokens_to_first_valid_post ?? 0) : null;
+    const regressed = prev !== null && prev > 0 && ((cur - prev) * 100) / prev > maxRegressionPct;
+    driftState = updateBettingEProcess(driftState, cur > budgetTokens || regressed ? 1 : 0);
+  }
+  const driftEProcess = snapshotBettingEProcess(driftState);
 
   let status: CeremonyTrendReport["status"] = "within-budget";
   if (latest > budgetTokens) {
@@ -309,6 +328,7 @@ export function evaluateCeremonyTrend(
     median_tokens: medianTokens(values),
     min_tokens: Math.min(...values),
     max_tokens: Math.max(...values),
+    drift_eprocess: driftEProcess,
     points: ordered,
   };
 }

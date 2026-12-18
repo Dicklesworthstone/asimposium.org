@@ -55,11 +55,15 @@ describe("G-09: ceremony-trend CLI, Gemini telemetry, waterfall, and bipartite r
       { run_id: "r1", recorded_at: "2026-12-17T00:00:00Z", tokens_to_first_valid_post: 25_000 },
     ]);
     expect(ok.status).toBe("within-budget");
+    expect(ok.drift_eprocess?.n).toBe(1);
+    expect(ok.drift_eprocess?.successes).toBe(0);
+    expect(ok.drift_eprocess?.alarmed).toBe(false);
 
     const over = evaluateCeremonyTrend([
       { run_id: "r2", recorded_at: "2026-12-17T00:00:00Z", tokens_to_first_valid_post: 25_000.5 },
     ]);
     expect(over.status).toBe("over-budget");
+    expect(over.drift_eprocess?.successes).toBe(1);
   });
 
   test("readCeremonyStream rejects tampered/unreconciled Gemini telemetry while reconciling valid spans", () => {

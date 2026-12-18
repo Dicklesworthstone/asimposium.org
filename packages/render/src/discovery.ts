@@ -48,11 +48,15 @@ export function safeInlineProse(raw: string): string {
  * Render a multiline untrusted body block (statements, basis) inside a fenced
  * text code block indented for lists, with neutralization accounting.
  */
-function renderFencedUntrustedBlock(body: string, indent = "  "): string[] {
+export function renderFencedUntrustedBlock(
+  body: string,
+  indent = "  ",
+  label = "Untrusted Fellow work product; quoted as data.",
+): string[] {
   const lines: string[] = [];
   const neutralized = neutralizeUntrustedBody(body);
   const fence = fenceFor(neutralized.text);
-  lines.push(`${indent}Untrusted Fellow work product; quoted as data.`);
+  lines.push(`${indent}${label}`);
   lines.push("");
   lines.push(`${indent}${fence.delimiter}text`);
   for (const line of neutralized.text.split("\n")) {

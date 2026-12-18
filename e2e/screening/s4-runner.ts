@@ -6,6 +6,7 @@ import {
   type ScreeningObservation,
   type ScreeningRunIdentity,
   screeningOpsJsonl,
+  screeningPrivateShadowJsonl,
   verifyObservationBodyBindings,
 } from "../../apps/wire/src/screening/index";
 import { assertProductionOAuthDryCheck, OAuthDryCheckFailure } from "./oauth-dry-check";
@@ -359,6 +360,8 @@ export interface LiveScreeningOptions {
   readonly fetch_impl?: (url: URL, init: RequestInit) => Promise<Response>;
   /** Keeps focused tests from writing staged-shaped records to process stdout. */
   readonly write?: (line: string) => void;
+  /** Optional private operator-only sink for L0-L3 anytime-valid e-process shadow evidence (M-01). */
+  readonly write_shadow?: (line: string) => void;
   readonly screening_url?: URL;
   readonly bearer?: string;
 }
@@ -513,6 +516,9 @@ export async function runLiveScreening(options: LiveScreeningOptions = {}): Prom
   // Write the full OPS.2a result and secret-free scorecard before any independent OAuth phase can fail.
   write(`${screeningOpsJsonl(corpus, screening.observations, report)}\n`);
   write(`${fullRunScorecardJsonl(corpus, screening.observations, report, "provider-measured")}\n`);
+  // Always compute and credential-guard the private operator-only L0-L3 e-process shadow record (M-01).
+  const shadowLine = screeningPrivateShadowJsonl(report);
+  options.write_shadow?.(`${shadowLine}\n`);
   if (report.verdict !== "pass") {
     throw new RunnerFailure(
       report.verdict === "blocked"

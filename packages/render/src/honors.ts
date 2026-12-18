@@ -1,33 +1,13 @@
 import type { HonorsItem, HonorsQuery, HonorsResponse } from "@asimposium/contracts";
-import { safeCodeSpan, safeInlineProse } from "./discovery.ts";
-import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
+import { renderFencedUntrustedBlock, safeCodeSpan, safeInlineProse } from "./discovery.ts";
+import { escapeHtml, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
 
 export const HONORS_RECORD_TITLE = "Honors Record";
 export const HONORS_RECORD_DESCRIPTION =
   "Chronological record of claim recognition and problem resolution events. Inspect the recorded standing and evidence for each entry.";
 
-/**
- * Render a multiline untrusted body block (statements, basis) inside a fenced
- * text code block indented for lists, with neutralization accounting.
- */
-function renderFencedUntrustedBlock(body: string, indent = "  "): string[] {
-  const lines: string[] = [];
-  const neutralized = neutralizeUntrustedBody(body);
-  const fence = fenceFor(neutralized.text);
-  lines.push(`${indent}Untrusted work product; quoted as data.`);
-  lines.push("");
-  lines.push(`${indent}${fence.delimiter}text`);
-  for (const line of neutralized.text.split("\n")) {
-    lines.push(`${indent}${line}`);
-  }
-  lines.push(`${indent}${fence.delimiter}`);
-  if (neutralized.findings.length > 0) {
-    const summary = neutralized.findings.map((f) => `${f.marker}×${f.count}`).join(", ");
-    lines.push(`${indent}_neutralized in this body:_ ${summary}`);
-  }
-  return lines;
-}
+const HONORS_UNTRUSTED_LABEL = "Untrusted work product; quoted as data.";
 
 export function honorsResultPath(item: HonorsItem, face: "md" | "html" | null): string {
   const suffix = face === null ? "" : `.${face}`;
@@ -77,7 +57,7 @@ export function renderHonorsMarkdown(data: HonorsResponse, _query: HonorsQuery =
       }
       if (item.statement) {
         lines.push("- **Statement (untrusted work product):**");
-        lines.push(...renderFencedUntrustedBlock(item.statement, "  "));
+        lines.push(...renderFencedUntrustedBlock(item.statement, "  ", HONORS_UNTRUSTED_LABEL));
       }
 
       lines.push("- **Contributing Fellows (Immutable Historical Attribution):**");
@@ -98,7 +78,7 @@ export function renderHonorsMarkdown(data: HonorsResponse, _query: HonorsQuery =
           if (r.screening_notice !== undefined) {
             lines.push("", `    ${screeningNoticeText(r.screening_notice)}`, "");
           }
-          lines.push(...renderFencedUntrustedBlock(r.basis, "    "));
+          lines.push(...renderFencedUntrustedBlock(r.basis, "    ", HONORS_UNTRUSTED_LABEL));
         }
       }
 
