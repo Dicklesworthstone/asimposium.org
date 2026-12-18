@@ -17,7 +17,7 @@ import {
   SessionProvenanceSchema,
 } from "@asimposium/contracts";
 import { byteLength, contentFingerprint, stableStringify } from "./canonical.ts";
-import { assertPackActionIntegrityIfc, assertPackCandidateIfc } from "./ifc.ts";
+import { assertPackActionIntegrityIfc, assertPackCandidateIfc, IfcViolationError } from "./ifc.ts";
 import { codePointCountThroughLimit, ITEM_ID_PATTERN, MAX_BODY_CODE_POINTS } from "./prepare.ts";
 import { renderProjection } from "./render.ts";
 import {
@@ -915,6 +915,9 @@ function composePackWithSelectionEstimator(
     if (!isAuthorized(candidate.requires, permissions)) {
       itemPermissionExcluded += 1;
       continue;
+    }
+    if (common.profile === "review" && candidate.value.scope === "workshop") {
+      throw new IfcViolationError(candidate.value.id, "pack-composer:review-egress");
     }
     visible.push(candidate);
   }

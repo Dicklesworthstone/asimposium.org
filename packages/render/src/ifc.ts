@@ -272,8 +272,10 @@ export function flowToSink<
 
 /**
  * Seam (a): P12 review-pack & public-pack confidentiality guard (O(1) per candidate).
- * Refuses WorkshopPrivate / ScreeningOracle tags (and raw workshop scope on review packs)
- * fail-closed with IfcViolationError (500 IFC_LABEL_MISSING).
+ * Refuses WorkshopPrivate / ScreeningOracle runtime tags fail-closed with
+ * IfcViolationError (500 IFC_LABEL_MISSING). Unstamped workshop candidates that
+ * survive permission filtering into a review pack are also refused at egress in
+ * pack-composer.ts before any item can be emitted.
  */
 export function assertPackCandidateIfc(
   candidate: unknown,
@@ -288,13 +290,6 @@ export function assertPackCandidateIfc(
     throw new IfcViolationError(itemId, `pack-composer:${profile}-egress`);
   }
   if (profile === "review") {
-    if (
-      candidate !== null &&
-      typeof candidate === "object" &&
-      (candidate as { scope?: unknown }).scope === "workshop"
-    ) {
-      throw new IfcViolationError(itemId, "pack-composer:review-egress");
-    }
     if (tag !== undefined && !runtimeFlowsTo(tag, "ReviewBlinded", "UntrustedFloor")) {
       throw new IfcViolationError(itemId, "pack-composer:review-egress");
     }
