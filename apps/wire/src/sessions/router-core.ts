@@ -456,7 +456,7 @@ import { composeWithWorkingMoveBudget, readWorkingMovesPack } from "./working-mo
 import { readWorkshopDirectory, WorkshopDirectoryUnavailable } from "./workshop-directory.ts";
 import { reserveWorkshopWrite, workshopRateLimitedProblem } from "./workshop-quota";
 import { readWorkshopRevision } from "./workshop-revision-read.ts";
-import { logFellowWrite } from "./write-ops-log";
+import { CLIENT_OCCURRED_AT_HEADER, logFellowWrite } from "./write-ops-log";
 
 /**
  * The session protocol (Fable §7): open → pack → workshop push → promote →
@@ -2870,6 +2870,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         status: c.res.status,
         scopeId: c.req.param("id"),
         idempotencyKey: c.req.header("idempotency-key") ?? null,
+        clientOccurredAt: c.req.header(CLIENT_OCCURRED_AT_HEADER) ?? null,
         response: c.res,
         startedAt,
       });

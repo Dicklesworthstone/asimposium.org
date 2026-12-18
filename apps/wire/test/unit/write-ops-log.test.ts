@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { fellowWriteRecord } from "../../src/sessions/write-ops-log";
+import {
+  CLIENT_OCCURRED_AT_HEADER,
+  fellowWriteRecord,
+  parseClientOccurredAt,
+} from "../../src/sessions/write-ops-log";
 
 const json = (body: unknown, status: number) =>
   new Response(JSON.stringify(body), {
@@ -76,5 +80,63 @@ describe("fellow-write OPS.2a record (asimposiumorg-rvi)", () => {
       startedAt: Date.now(),
     });
     expect(big).toMatchObject({ response_parsed: false, event_id: null });
+  });
+
+  test("ingests canonical UTC asimp-client-occurred-at provenance without echoing untrusted values", async () => {
+    expect(CLIENT_OCCURRED_AT_HEADER).toBe("asimp-client-occurred-at");
+    expect(parseClientOccurredAt(null)).toEqual({ value: null, status: "absent" });
+    expect(parseClientOccurredAt("   ")).toEqual({ value: null, status: "absent" });
+    expect(parseClientOccurredAt("2026-12-18T06:45:12Z")).toEqual({
+      value: "2026-12-18T06:45:12Z",
+      status: "valid",
+    });
+    expect(parseClientOccurredAt("2026-12-18T06:45:12.345Z")).toEqual({
+      value: "2026-12-18T06:45:12.345Z",
+      status: "valid",
+    });
+    // Non-UTC offsets, impossible calendar dates (Feb 31 rollover), and attacker strings must fail closed.
+    expect(parseClientOccurredAt("2026-02-31T00:00:00Z")).toEqual({
+      value: null,
+      status: "invalid",
+    });
+    expect(parseClientOccurredAt("2026-12-18T06:45:12+02:00")).toEqual({
+      value: null,
+      status: "invalid",
+    });
+    expect(parseClientOccurredAt("CANARY_SECRET_HEADER_999")).toEqual({
+      value: null,
+      status: "invalid",
+    });
+
+    const validRec = await fellowWriteRecord({
+      route: "/v1/sessions/:id/promote",
+      method: "POST",
+      status: 201,
+      scopeId: "S-ABC",
+      idempotencyKey: "k-spool-1",
+      clientOccurredAt: "2026-12-18T06:45:12Z",
+      response: json({ event_id: "E-SPOOL1", seq: 3 }, 201),
+      startedAt: Date.now(),
+    });
+    expect(validRec).toMatchObject({
+      client_occurred_at: "2026-12-18T06:45:12Z",
+      client_occurred_at_status: "valid",
+    });
+
+    const invalidRec = await fellowWriteRecord({
+      route: "/v1/sessions/:id/promote",
+      method: "POST",
+      status: 201,
+      scopeId: "S-ABC",
+      idempotencyKey: "k-spool-2",
+      clientOccurredAt: "asimp_ag_LEAK_CANARY_DO_NOT_LOG",
+      response: json({ event_id: "E-SPOOL2", seq: 4 }, 201),
+      startedAt: Date.now(),
+    });
+    expect(invalidRec).toMatchObject({
+      client_occurred_at: null,
+      client_occurred_at_status: "invalid",
+    });
+    expect(JSON.stringify(invalidRec)).not.toContain("LEAK_CANARY");
   });
 });

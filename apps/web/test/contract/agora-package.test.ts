@@ -1157,4 +1157,11 @@ describe("OPS.1 gate entry points", () => {
     expect(readPackageFile("postcss.config.mjs")).toContain("@tailwindcss/postcss");
     expect(readPackageFile("app/globals.css")).toContain('@import "tailwindcss"');
   });
+
+  test("vercel.json disables git auto-deploys per Fable §13.2 (deploy only via CI gate)", () => {
+    const vercelConfig = JSON.parse(readPackageFile("vercel.json")) as {
+      git?: { deploymentEnabled?: unknown };
+    };
+    expect(vercelConfig.git?.deploymentEnabled).toBe(false);
+  });
 });
