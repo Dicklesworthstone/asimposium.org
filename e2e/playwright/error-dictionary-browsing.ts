@@ -8,6 +8,7 @@ import {
 } from "../../packages/contracts/src/error-dictionary.ts";
 import { ERROR_DICTIONARY } from "../../packages/contracts/src/error-documentation.ts";
 import {
+  OPAQUE_PROBLEM_CODES,
   PROBLEM_TYPE_PREFIX,
   ProblemDocumentSchema,
 } from "../../packages/contracts/src/problem.ts";
@@ -70,15 +71,15 @@ export async function errorDictionaryBrowsing({
   const dictionary = ErrorDictionaryResponseSchema.parse(await json.json());
   assert.equal(
     dictionary.errors.length,
-    237,
-    "canonical236 including part repair, plus the existing public policy-denial contract",
+    ERROR_DICTIONARY.errors.length,
+    "served error dictionary count matches the canonical @asimposium/contracts dictionary",
+  );
+  assert.ok(
+    dictionary.errors.length >= 250,
+    "canonical error dictionary retains all registered codes including FELLOW_CLAIM_RATE_LIMITED",
   );
   assert.ok(dictionary.errors.some((entry) => entry.code === "ARTIFACT_PARTS_MISSING"));
-  assert.equal(
-    dictionary.errors.filter((entry) => entry.code !== "ARTIFACT_PARTS_MISSING").length,
-    236,
-    "all previously registered codes remain alongside the new part-repair refusal",
-  );
+  assert.ok(dictionary.errors.some((entry) => entry.code === "FELLOW_CLAIM_RATE_LIMITED"));
   assert.deepEqual(dictionary, ERROR_DICTIONARY);
   const capabilities = await read("/capabilities");
   assert.equal(capabilities.status, 200);
@@ -89,7 +90,7 @@ export async function errorDictionaryBrowsing({
   assert.equal(schema.status, 200);
   assert.equal((await schema.json()).$id, ERROR_DICTIONARY_SCHEMA_ID);
   record(
-    "error dictionary: all237 registered codes and served schema agree with capabilities",
+    `error dictionary: all ${dictionary.errors.length} registered codes and served schema agree with capabilities`,
     true,
   );
 
@@ -140,7 +141,9 @@ export async function errorDictionaryBrowsing({
     assert.equal(unknown.status, 404);
   }
   const opaque = dictionary.errors.filter((entry) => entry.transparency === "opaque");
-  assert.equal(opaque.length, 40);
+  assert.equal(opaque.length, OPAQUE_PROBLEM_CODES.length + 1);
+  assert.ok(opaque.some((entry) => entry.code === "POLICY_DENIED"));
+  assert.ok(opaque.length >= 49);
   assert.equal(new Set(opaque.map((entry) => entry.meaning)).size, 1);
   assert.ok(opaque.every((entry) => entry.recoverable === false));
   record("error negatives: unknown codes stay404 and opaque codes share one explanation", true);

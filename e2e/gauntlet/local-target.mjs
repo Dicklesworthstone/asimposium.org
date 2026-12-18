@@ -325,6 +325,30 @@ export async function startLocalTarget({
         )
           headers.set(name, value);
       }
+      // Local Workerd stamps cf-connecting-ip: 127.0.0.1 on loopback fetches that
+      // omit it, collapsing 12-20 distinct simulated local agents/Playwright setup
+      // Fellows into one 10/hour/IP bucket (Fable §14.2 / irg). Map each distinct
+      // enrollment_id without an explicit cf-connecting-ip to a deterministic RFC
+      // 3849 documentation IPv6 address so independent simulated peers act like
+      // separate remote hosts while explicit-IP callers still hit the live limiter.
+      if (
+        req.method === "POST" &&
+        url0.pathname === "/v1/fellows" &&
+        !headers.has("cf-connecting-ip") &&
+        body !== undefined
+      ) {
+        try {
+          const parsed = JSON.parse(body.toString("utf8"));
+          if (typeof parsed?.enrollment_id === "string" && parsed.enrollment_id.length > 0) {
+            const digest = createHash("sha256").update(parsed.enrollment_id).digest();
+            const hi = digest.readUInt16BE(0).toString(16);
+            const lo = digest.readUInt16BE(2).toString(16);
+            headers.set("cf-connecting-ip", `2001:db8:f10::${hi}:${lo}`);
+          }
+        } catch {
+          // Malformed JSON keeps the default loopback address.
+        }
+      }
       const url = new URL(req.url ?? "/", origin);
       let response;
       let bytes;

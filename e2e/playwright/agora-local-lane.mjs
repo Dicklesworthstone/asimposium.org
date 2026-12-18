@@ -58,6 +58,7 @@ import { gunzipSync } from "node:zlib";
 import { SITE } from "../../apps/web/lib/site.ts";
 import {
   PUBLIC_EXPORT_FORMAT,
+  PUBLIC_EXPORT_OMISSION_FORMAT,
   parsePublicProblemExport,
   verifyPublicProblemExportChain,
 } from "../../apps/wire/src/krater/export.ts";
@@ -998,15 +999,27 @@ async function proofGapWithdrawal({
     const archive = await fetch(`${target.origin}/p/${problemId}/export.jsonl.gz`, {
       headers: { "user-agent": USER_AGENT },
     });
-    const refusal = await archive.json();
+    const archiveBytes = Buffer.from(await archive.arrayBuffer());
+    const withheldNdjson =
+      archive.status === 200 ? gunzipSync(archiveBytes).toString("utf8") : "";
+    const withheldVerification =
+      archive.status === 200 ? await verifyPublicProblemExportChain(withheldNdjson) : null;
     record(
-      "dataset: current withholding refuses the complete archive rather than returning partial gzip",
-      archive.status === 409 &&
-        refusal.code === "PUBLIC_EXPORT_CONTENT_WITHHELD" &&
-        archive.headers.get("content-type")?.includes("application/problem+json") &&
-        archive.headers.get("content-disposition") === null &&
+      "dataset: current withholding serves verifiable v6 sparse-omission archive without withheld bytes",
+      archive.status === 200 &&
+        archive.headers.get("x-asimposium-export-format") === PUBLIC_EXPORT_OMISSION_FORMAT &&
+        archive.headers.get("content-type")?.includes("application/gzip") &&
         privateToCaches(Object.fromEntries(archive.headers)) &&
-        !JSON.stringify(refusal).includes(GAP_OBLIGATION),
+        !withheldNdjson.includes(`${GAP_OBLIGATION}, step 1.`) &&
+        withheldNdjson.includes(`${GAP_OBLIGATION}, step 2.`) &&
+        withheldVerification?.intact === true &&
+        withheldVerification.payloadCommitmentRecomputed === false &&
+        withheldVerification.payloadOmissionCount > 0,
+      {
+        status: archive.status,
+        format: archive.headers.get("x-asimposium-export-format"),
+        omissionCount: withheldVerification?.payloadOmissionCount ?? null,
+      },
     );
   } finally {
     await context.close();
