@@ -152,6 +152,22 @@ db.run("UPDATE herald_workshop_outbox SET requested_at = ? WHERE problem_id = ?"
 save("workshop");
 db.run("UPDATE herald_workshop_outbox SET delivered_generation = generation WHERE problem_id = ?", ["P-1"]);
 save("delivered-rooms");
+// Confirm 0186 outbox-kind guard refuses unrecognized kinds on fresh writes,
+// then drop the trigger on this ephemeral scratch snapshot to seed legacy
+// pre-0186 unrecognized-kind rows for ops-outbox-reconcile safety coverage.
+let rejectedUnknownKind = false;
+try {
+  db.run(`INSERT INTO outbox
+    (event_id, problem_id, kind, dedupe_key, payload_sha256, state, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ["EV-1", "P-1", "private-canary", "guard-check", digest, "pending", timestamp]);
+} catch (err) {
+  rejectedUnknownKind = String(err).includes("INVALID_OUTBOX_KIND");
+}
+if (!rejectedUnknownKind) {
+  throw new Error("expected 0186 trigger to reject unrecognized outbox kind");
+}
+db.run("DROP TRIGGER IF EXISTS outbox_kind_check_insert");
 for (const [index, kind] of ["search.index", "__proto__", "private-canary", "private-canary", "__proto__"].entries()) {
   const held = index >= 3;
   db.run(`INSERT INTO outbox
