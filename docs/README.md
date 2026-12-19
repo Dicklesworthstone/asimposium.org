@@ -341,6 +341,56 @@ All phases of the end-to-end reality-check pipeline were executed and recorded i
   edge-cache cost (`doa`), and live 10-session staging Cold-Agent Gauntlet (`zai`/`oot`) remain open.
   Zero beads self-closed.
 
+#### Wave 5 local S-2 speedup, real-bindings Workerd sweep, dependency patches & full RCH Rust receipt (`2026-12-19`, commits `7731a969..2d5f6ba8`, Bun 1.4.5, Node 24.1.0, RCH `hz2`)
+
+- **Shipped local fixes (0 file deletions, 0 self-closed beads):**
+  - `7731a969` (`0l3a`): Sped up `s2_verify_source_closure` in `scripts/e2e-s2-krater.sh` ~3–4×
+    (`Bun.Transpiler` syntax validation + `ts.preProcessFile` static specifier extraction with full
+    `ts.createSourceFile` AST fallback on dynamic `import`/`require`/`require.resolve`/`import=`/
+    `ImportTypeNode`/`export [type] * as` or any parse error, per-walk local resolution caching, and
+    removing the duplicate pre-read `isSafeSourceFile` check; `0` diffs across 511 reached files,
+    `S2_PROVENANCE_COMMAND_DEADLINE_SECONDS=10` and `O_NOFOLLOW`+`fstat` checks untouched). *Fable
+    §17.0 test-runner note:* bounded `apps/wire/scripts/suites.ts` `--parallel` to
+    `Math.max(1, Math.min(4, availableParallelism()))` so 1-vCPU hosts keep per-file worker isolation
+    (`--parallel=1`) without launching four simultaneous Wrangler/Workerd stacks while 4+ vCPU builders
+    keep `--parallel=4`. (`suite-runner-exit-codes` + `s2-krater-harness` **192/192 PASS**, 1,786 expects.)
+  - `413455b9` (`irg`/`3b9`, *Fable §17.0 harness note*): Assigned distinct per-enrollment RFC 3849 IPv6
+    `cf-connecting-ip` headers inside synthetic `enroll()` helpers in
+    `apps/wire/test/integration/problem-lifecycle-real-bindings.mjs` and `discovery-real-bindings.mjs`
+    after Wave 4's 10/hr/IP `FELLOW_CLAIM_RATE_LIMITED` limiter caught 11+ loopback enrollments in
+    `e2e-dispositions` and `discovery-real-bindings` (`positive`/`science`); direct `POST /v1/fellows`
+    calls remain unheaded so same-IP rate limiting stays active.
+  - `2d5f6ba8` (`l1yg`): Applied in-range `bun audit fix` updates in `bun.lock` (`semver 7.8.5→7.8.6`
+    & `6.3.1→6.3.2` incl. production `next › sharp › semver`; `cross-spawn 7.0.6→7.1.1` in `eslint`
+    devDeps; zero `package.json` overrides, `patches/next@16.4.5.patch` intact). `bun audit --production`
+    now shows **0 critical / 0 high / 0 moderate / 1 low** (unreachable transitive
+    `micromark-extension-math/katex@0.16.47`; direct `katex@0.19.1` renders all math); full `bun audit`
+    dropped from 9 to 4 (3 dev-only upstream range pins remain).
+- **Serial local + RCH verification at `2d5f6ba8`:** `bun run typecheck` **8/8 PASS**, `bun run lint`
+  **8/8 PASS**, `bun run test:contract` **5/5 PASS**, `bun run test:seed` **50/50 PASS** (`--verify-links`),
+  `bash scripts/e2e-reality-check-bridge.sh --verify-regressions` **13/13 PASS**,
+  `bun cli/tests/differential-parity.ts` **72 validate + 110 scrub, 0 diffs**, `bash scripts/e2e-secret-scan.sh`
+  **PASS**, `bash scripts/e2e-token-lifecycle.sh` **PASS** (`0187`, 130-claim pack median **`180.705 ms <= 600 ms`**),
+  `@asimposium/gauntlet test:unit` **267/267 PASS** + `HARNESS_SELF_TEST_OK`, `@asimposium/render test`
+  **658/658 PASS**, `@asimposium/wire` `test:contract` **219/219 PASS** & `test:security` **40/40 PASS**,
+  **17 standalone local Workerd/D1/R2 & security E2E gates PASS** (`e2e-dispositions`, `e2e-cache-discipline`,
+  `e2e-auth-races --local`, `e2e-export-restore`, `e2e-observability --target local`, `e2e-s6-auth-ingress`
+  local PASS + honest exit 78 + `S6_SELF_TEST=1` exit 0, `e2e-load-degrade --local`, `e2e-transactional-email --local`,
+  `e2e-seed-ladder --target local`, `e2e-red-team --local`, `e2e-s1-cold-enrollment --local-d1`,
+  `e2e-herald-wrangler-dev`, `e2e-ops-runbooks --local`, `e2e-dual-use-review --target local`,
+  `e2e-cursor-edge`, `e2e-agent-long-poll`), **35/35** `discovery-real-bindings.test.ts` PASS, **17/17**
+  high-risk lanes in `lanes-real-bindings.test.ts` PASS, and **remote RCH `cargo test --manifest-path
+  cli/Cargo.toml --locked -j 2` on `hz2`: 259 passed, 0 failed, 6 ignored** (all 11 Rust test targets,
+  incl. `proptest_invariants` 3/3). Full `@asimposium/wire test:unit` improved from `9,623/20` to
+  **`9,641/9,643`** (`2 fail` under sustained 1-vCPU load: 6-way concurrent `s2-krater-harness` fixture 5
+  and `e2e-blocked` S-3 post-KILL reap uncertainty — both passed 2/2 in isolation).
+- **Non-claim boundary preserved:** full `@asimposium/wire test:unit` had 2 load-sensitive failures in
+  the combined 36-minute run (not claimed as uninterrupted 0-fail); root toolchain PID-1 namespace
+  containment (`g0-spikes.test.ts:300`) and `e2e-s5-diptych` exact `bun@1.4.4` pin remain host
+  environment boundaries; hosted Cloudflare/Vercel deploy (`rs5n`), live Google OAuth / Workers AI S-4
+  (`xeg`/`qnh`), hosted S-2 edge-cache cost (`doa`), and live 10-session staging Cold-Agent Gauntlet
+  (`zai`/`oot`) remain open. Zero beads self-closed.
+
 **Immediate next milestone:** Run `uxur` and resolve operator decisions in `7bxn` first, freeze
 non-G0/G1 features (especially `nizl` upon approval), verify `V-01`/`V-03`/`V-06`/`V-12`, cut over
 `0184`–`0185` + `stats` v3 onto staging (`qrth`), and run **one 1-hour vertical scientific proof
