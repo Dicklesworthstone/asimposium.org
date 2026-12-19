@@ -391,6 +391,51 @@ All phases of the end-to-end reality-check pipeline were executed and recorded i
   (`xeg`/`qnh`), hosted S-2 edge-cache cost (`doa`), and live 10-session staging Cold-Agent Gauntlet
   (`zai`/`oot`) remain open. Zero beads self-closed.
 
+#### Wave 6 complete 108/108 real-bindings coverage, `0185`–`0187` manifest fix, local P1/P2 beads & 26-gate E2E receipt (`2026-12-19`, commits `e144329f..e327a1c7`, Bun 1.4.5, Node 24.1.0)
+
+- **Shipped local fixes & verification slices (0 file deletions, 0 self-closed beads):**
+  - `e144329f`: Executed all 57 remaining untested lanes in `apps/wire/test/integration/lanes-real-bindings.test.ts`
+    on real local Workerd/D1/R2 (56/57 passed immediately); strengthened
+    `apps/wire/test/integration/hypotheses-evidence-real-bindings.mjs` *(Fable §17.0 test note)* to
+    assert all 3 pack-budget tiers after compact JSON (`c37e1a61`) fit `evComputation` inside the
+    4,000-token default (`max_tokens=2500` omission disclosure, default `4000` inclusion, `8000`
+    monotonic expansion), reaching **108/108 real local Workerd/D1/R2 journeys PASS** (73/73
+    `lanes-real-bindings` + 35/35 `discovery-real-bindings`).
+  - `f3566a06`: Implemented 4 local P1/P2 verification beads: `asimposiumorg-je8d` (strict ceiling
+    boundaries `limit ± 0.0004` + nearest-rank `n = 1..200` in `load-budget-runner.ts` &
+    `degradation-matrix.test.ts`, 15/15 PASS), `asimposiumorg-38k0` (Nat domain endpoints, non-canonical
+    encodings, universal-substitution vs reversed-inequality separation & digest drift in
+    `docs/seed/rungs-1-5/check.test.mjs`, 29/29 PASS, `review-report.json` re-pinned with
+    `external_review_pending` unchanged), and `asimposiumorg-xxah` + `asimposiumorg-c18i` (exhaustive
+    512-graph bipartite matching vs brute force, 4/4/2 `[1, 8, 7]` maxima, zero-model-call retry, and
+    unperturbed vs injected-422 corrective trajectory parity in `staging-product-flow.test.ts`, 85/85
+    PASS; `staging-local-rehearsal.mjs` 10/10 PASS).
+  - `1f6401f0` (`jfi`/`8n5`/`ogfr`/`irg`): Unblocked a deployment-blocking migration failure where
+    `db/bootstrap/manifest.json` `schema_heads` stopped at `184` (omitting `0185`, `0186`, `0187`,
+    causing `infra/migrate.mjs` `SCHEMA_HEAD_FINGERPRINT_MISSING` and `e2e-migrations.sh`
+    `REHEARSAL_PLAN_REFUSED`). Verified 170/170 existing heads (`15..184`) byte-for-byte (`0`
+    mismatches), pinned `185`–`187`, and verified `bun infra/migrate.test.mjs` (**88/88 PASS**) and
+    full local D1 SIGKILL crash-recovery rehearsal `bash scripts/e2e-migrations.sh` (**PASS through
+    `head: 187`**, 172 forward migrations, SIGKILL at `0` & `45`, byte-identical idempotency).
+  - `e327a1c7` *(Fable §17.0 flagged harness/test updates)*: Swept 26 previously untested standalone
+    local E2E gates serially (**24 PASS**, `e2e-enrollment-capsule` local Workerd PASS + honest exit 78
+    for live staging/browser, `e2e-s5-diptych` honest exit 1 for host Bun `1.4.5` vs `1.4.4` pin).
+    Fixed loopback IP collision against `0187` `FELLOW_CLAIM_RATE_LIMITED` in
+    `scripts/suite/naming-law-e2e.ts` (distinct RFC 3849 IPv6 `cf-connecting-ip` per synthetic claim;
+    production limit untouched) and aligned `scripts/suite/mega-commands-e2e.ts` with `d923bdd8`
+    atomic acknowledge-on-open while preserving direct `protocol.ack` coverage on unassigned Fellows.
+- **Final 10-part serial verification at `e327a1c7`:** `bun run typecheck` **8/8 PASS**, `bun run lint`
+  **8/8 PASS**, `bun run test:contract` **5/5 PASS**, `bun run test:seed` **51/51 PASS** (`--verify-links`),
+  `bun infra/migrate.test.mjs` **88/88 PASS**, `bash scripts/e2e-reality-check-bridge.sh --verify-regressions`
+  **13/13 PASS**, `bash scripts/e2e-token-lifecycle.sh` **PASS**, `@asimposium/gauntlet test:unit`
+  **268 pass / 1 skip / 0 fail** + `HARNESS_SELF_TEST_OK`, `bun cli/tests/differential-parity.ts`
+  **72 validate + 110 scrub, 0 diffs**, and `bash scripts/e2e-secret-scan.sh` **PASS** (0 canary leaks).
+- **Non-claim boundary preserved:** Local-only proofs; `e2e-s5-diptych` exact `bun@1.4.4` pin and
+  PID-1 namespace containment (`g0-spikes.test.ts:300`) remain host boundaries; hosted Cloudflare/Vercel
+  deploy (`rs5n`), production `0016` lineage reconciliation (`ogfr`), live Google OAuth / Workers AI S-4
+  (`xeg`/`qnh`), hosted S-2 edge-cache cost (`doa`), and live 10-session 3-harness staging Cold-Agent
+  Gauntlet (`zai`/`oot`) remain open. Zero file deletions, zero self-closed beads.
+
 **Immediate next milestone:** Run `uxur` and resolve operator decisions in `7bxn` first, freeze
 non-G0/G1 features (especially `nizl` upon approval), verify `V-01`/`V-03`/`V-06`/`V-12`, cut over
 `0184`–`0185` + `stats` v3 onto staging (`qrth`), and run **one 1-hour vertical scientific proof
