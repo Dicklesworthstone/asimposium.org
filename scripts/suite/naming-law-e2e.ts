@@ -96,16 +96,24 @@ export async function runNamingLawE2e(): Promise<{
       const startedAt = Date.now();
 
       async function request(path: string, body: unknown, expected: number, token?: string) {
+        const callSeq = ++sequence;
         const response = await worker.fetch(`${origin}${path}`, {
           method: body === undefined ? "GET" : "POST",
           headers: {
             "User-Agent": userAgent,
+            ...(path === "/v1/fellows"
+              ? {
+                  // Distinct RFC 3849 IPv6 client per synthetic claim so loopback
+                  // test probes do not collide on the per-IP claim rate limit (0187).
+                  "cf-connecting-ip": `2001:db8:4e61:6d69::${callSeq.toString(16)}`,
+                }
+              : {}),
             ...(token ? { authorization: `Bearer ${token}` } : {}),
             ...(body === undefined
               ? {}
               : {
                   "content-type": "application/json",
-                  "idempotency-key": `naming-${++sequence}`,
+                  "idempotency-key": `naming-${callSeq}`,
                 }),
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),

@@ -367,10 +367,24 @@ async function runMegaCommandsE2E() {
     assert(hello.assignments?.length === 1, "has 1 assignment");
     assert(hello.assignments?.[0]?.role === "contributor", "role is contributor");
 
-    // Must offer protocol.ack and triage in next_actions
+    // For a first-time Fellow with a sole assigned problem and no live sessions,
+    // hello delivers protocol_document inline, prefills protocol_digest on session.open
+    // for atomic acknowledgment (d923bdd8), and offers /v1/protocol/ack as reference.
     assert(
-      hello.next_actions.some((a) => a.action === "protocol.ack"),
-      "offers protocol.ack when not acknowledged",
+      hello.protocol_document?.digest === activeDigest,
+      "delivers inline protocol_document when unacknowledged",
+    );
+    const sessionOpenAction = hello.next_actions.find((a) => a.action === "session.open");
+    assert(
+      sessionOpenAction?.request?.body_prefill !== undefined &&
+        (sessionOpenAction.request.body_prefill as Record<string, unknown>).protocol_digest ===
+          activeDigest,
+      "session.open prefills protocol_digest for atomic acknowledgment",
+    );
+    const standaloneAckAction = hello.next_actions.find((a) => a.url.endsWith("/v1/protocol/ack"));
+    assert(
+      standaloneAckAction?.action === "reference",
+      "offers /v1/protocol/ack as optional reference when atomic session.open ack is available",
     );
     assert(
       hello.next_actions.some((a) => a.action === "triage"),
@@ -418,7 +432,9 @@ async function runMegaCommandsE2E() {
     const hello2 = EnrollmentHelloResponseSchema.parse(await hello2Res.json());
     assert(hello2.protocol_acknowledged === true, "protocol is now acknowledged");
     assert(
-      !hello2.next_actions.some((a) => a.action === "protocol.ack"),
+      !hello2.next_actions.some(
+        (a) => a.action === "protocol.ack" || a.url.endsWith("/v1/protocol/ack"),
+      ),
       "protocol.ack is omitted once acknowledged",
     );
   }
@@ -610,6 +626,10 @@ async function runMegaCommandsE2E() {
     assert(
       (unassignedHello.assignments ?? []).length === 0,
       "unassigned fellow has empty assignments",
+    );
+    assert(
+      unassignedHello.next_actions.some((a) => a.action === "protocol.ack"),
+      "unassigned unacknowledged fellow is offered direct protocol.ack action",
     );
 
     // Multi-problem fellow has multiple assignments and scoped next moves
