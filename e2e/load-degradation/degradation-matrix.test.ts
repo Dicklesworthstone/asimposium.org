@@ -53,6 +53,8 @@ import {
   computeLatencyDistribution,
   createCountingSqliteD1,
   createMemoryCursorCache,
+  evaluateLocalBudgetsWithinCeilings,
+  type LocalLoadBenchmarkReport,
   runLocalLoadBenchmarks,
   settleLoadWave,
 } from "./load-budget-runner.ts";
@@ -285,6 +287,62 @@ describe("W10.7 Load tests, performance budgets, degradation-table fault injecti
       expect(distribution.p95_ms).toBe(value);
       expect(distribution.min_ms).toBe(0);
       expect(distribution.max_ms).toBe(limit + 1);
+    }
+  });
+
+  test("je8d: every Fable §15 latency ceiling enforces strict raw p95 < limit before rounding and matches independent nearest-rank baseline", () => {
+    // Independent nearest-rank baseline across sample counts n = 1..200.
+    for (let n = 1; n <= 200; n += 1) {
+      const scrambled = Array.from({ length: n }, (_, i) => ((i * 37) % n) + 0.125);
+      const sorted = [...scrambled].sort((a, b) => a - b);
+      const expectedRank = (p: number): number => {
+        const value = sorted[Math.max(0, Math.ceil((n * p) / 100) - 1)];
+        if (value === undefined) throw new Error(`missing expected rank at n=${n} p=${p}`);
+        return value;
+      };
+      const dist = computeLatencyDistribution(scrambled, n);
+      expect(dist.samples).toBe(n);
+      expect(dist.min_ms).toBe(expectedRank(0));
+      expect(dist.p50_ms).toBe(expectedRank(50));
+      expect(dist.p95_ms).toBe(expectedRank(95));
+      expect(dist.p99_ms).toBe(expectedRank(99));
+      expect(dist.max_ms).toBe(expectedRank(100));
+    }
+
+    const baseBudgets = (): LocalLoadBenchmarkReport["local_budgets_p95_ms"] => ({
+      cursor: computeLatencyDistribution(Array<number>(20).fill(1)),
+      cached_face_ttfb: computeLatencyDistribution(Array<number>(20).fill(1)),
+      uncached_digest: computeLatencyDistribution(Array<number>(20).fill(1)),
+      pack_composition: computeLatencyDistribution(Array<number>(20).fill(1)),
+      delta_200: computeLatencyDistribution(Array<number>(20).fill(1)),
+      write_commit: computeLatencyDistribution(Array<number>(20).fill(1)),
+    });
+    expect(evaluateLocalBudgetsWithinCeilings(baseBudgets())).toBe(true);
+
+    const ceilings: readonly [keyof LocalLoadBenchmarkReport["local_budgets_p95_ms"], number][] = [
+      ["cursor", FABLE_SECTION_15_BUDGETS.cursor_p95_ms_max],
+      ["cached_face_ttfb", FABLE_SECTION_15_BUDGETS.cached_face_ttfb_p95_ms_max],
+      ["uncached_digest", FABLE_SECTION_15_BUDGETS.uncached_digest_p95_ms_max],
+      ["pack_composition", FABLE_SECTION_15_BUDGETS.pack_composition_p95_ms_max],
+      ["delta_200", FABLE_SECTION_15_BUDGETS.delta_200_p95_ms_max],
+      ["write_commit", FABLE_SECTION_15_BUDGETS.write_commit_p95_ms_max],
+    ];
+
+    for (const [metric, limit] of ceilings) {
+      const below = limit - 0.0004;
+      const aboveRoundingToLimit = limit + 0.0004;
+      // Both values round to the ceiling at 3 decimal places; the decision must
+      // use the raw nearest-rank p95 before any formatting/rounding.
+      expect(Number(below.toFixed(3))).toBe(limit);
+      expect(Number(aboveRoundingToLimit.toFixed(3))).toBe(limit);
+
+      const withP95 = (value: number) => ({
+        ...baseBudgets(),
+        [metric]: computeLatencyDistribution([limit + 5, value, ...Array<number>(18).fill(0)]),
+      });
+      expect(evaluateLocalBudgetsWithinCeilings(withP95(below))).toBe(true);
+      expect(evaluateLocalBudgetsWithinCeilings(withP95(limit))).toBe(false);
+      expect(evaluateLocalBudgetsWithinCeilings(withP95(aboveRoundingToLimit))).toBe(false);
     }
   });
 

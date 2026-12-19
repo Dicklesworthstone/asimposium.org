@@ -70,6 +70,19 @@ export interface LocalLoadBenchmarkReport {
   readonly all_local_p95_within_fable_ceilings: boolean;
 }
 
+export function evaluateLocalBudgetsWithinCeilings(
+  budgets: LocalLoadBenchmarkReport["local_budgets_p95_ms"],
+): boolean {
+  return (
+    budgets.cursor.p95_ms < FABLE_SECTION_15_BUDGETS.cursor_p95_ms_max &&
+    budgets.cached_face_ttfb.p95_ms < FABLE_SECTION_15_BUDGETS.cached_face_ttfb_p95_ms_max &&
+    budgets.uncached_digest.p95_ms < FABLE_SECTION_15_BUDGETS.uncached_digest_p95_ms_max &&
+    budgets.pack_composition.p95_ms < FABLE_SECTION_15_BUDGETS.pack_composition_p95_ms_max &&
+    budgets.delta_200.p95_ms < FABLE_SECTION_15_BUDGETS.delta_200_p95_ms_max &&
+    budgets.write_commit.p95_ms < FABLE_SECTION_15_BUDGETS.write_commit_p95_ms_max
+  );
+}
+
 /** Drain a concurrent wave before reading its timings or closing the database.
  * Any rejected request invalidates the distribution, even above the p95 cut. */
 export async function settleLoadWave(wave: readonly Promise<void>[]) {
@@ -471,13 +484,7 @@ export async function runLocalLoadBenchmarks(
       write_commit: computeLatencyDistribution(writeCommitMs, budgetIterations),
     };
 
-    const allWithin =
-      budgets.cursor.p95_ms < FABLE_SECTION_15_BUDGETS.cursor_p95_ms_max &&
-      budgets.cached_face_ttfb.p95_ms < FABLE_SECTION_15_BUDGETS.cached_face_ttfb_p95_ms_max &&
-      budgets.uncached_digest.p95_ms < FABLE_SECTION_15_BUDGETS.uncached_digest_p95_ms_max &&
-      budgets.pack_composition.p95_ms < FABLE_SECTION_15_BUDGETS.pack_composition_p95_ms_max &&
-      budgets.delta_200.p95_ms < FABLE_SECTION_15_BUDGETS.delta_200_p95_ms_max &&
-      budgets.write_commit.p95_ms < FABLE_SECTION_15_BUDGETS.write_commit_p95_ms_max;
+    const allWithin = evaluateLocalBudgetsWithinCeilings(budgets);
 
     return {
       schema: "asimposium.w10-7-load-report.v1",

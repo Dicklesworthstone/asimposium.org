@@ -17,7 +17,7 @@
     "docs/seed/rungs-1-5/compute.py": "b298b0bb4e96d8f1d2de3a6b649fab3c03f5c1d4b3573a8709a0b97fed7c7465",
     "docs/seed/rungs-1-5/cubic.mjs": "5e45a3a6c386be4c9f4b7c9a7695e027a62f5ff7158ce02bfe12a29d4a7af5ff",
     "docs/seed/rungs-1-5/calibration.mjs": "91df1d1c9ff9acaf9295571763bf40661751f7d5116f37ca1353f88e46b71a79",
-    "docs/seed/rungs-1-5/check.test.mjs": "dbcc5d346ff4bad211a673ced9152a0ff52ba9f915c3033c2e72d3f2a988e319"
+    "docs/seed/rungs-1-5/check.test.mjs": "119b32c44917f787a11ddb0197feea85be6b9fe51286ddcfc6b839eb612872b9"
   },
   "rungs": [
     {
@@ -78,7 +78,7 @@
     "where_clearance_belongs": "W12.1 staging, which has real principals and can pin independence at review time. A planted control asserts that even five distinct, fully well-formed reviews covering every rung are still refused here."
   },
   "mechanical_checks": {
-    "run_at": "2026-12-12",
+    "run_at": "2026-12-19",
     "checklist_version": "1.11.0",
     "schema_and_render": {
       "status": "passed",
@@ -103,7 +103,7 @@
     "unit_suite": {
       "status": "passed",
       "command": "node docs/seed/rungs-1-5/check.test.mjs",
-      "tests": 28,
+      "tests": 29,
       "detail": "All declared tests pass. The suite binds this count to its own test declarations, so adding a test without refreshing this record is a refusal."
     },
     "oracle_disclosure": {

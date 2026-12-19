@@ -1857,4 +1857,163 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  test("xxah: exhaustive 512-graph 3x3 static eligibility matching agrees with brute force, plus deterministic preflight retry", () => {
+    // Augmenting-path maximum bipartite matching for 3 attempts x 3 slots.
+    const maxMatching = (adj: readonly (readonly number[])[]): number => {
+      const matchSlot = [-1, -1, -1];
+      const augment = (attempt: number, visited: boolean[]): boolean => {
+        for (const slot of adj[attempt] ?? []) {
+          if (visited[slot]) continue;
+          visited[slot] = true;
+          const currentOwner = matchSlot[slot];
+          if (currentOwner === undefined || currentOwner === -1 || augment(currentOwner, visited)) {
+            matchSlot[slot] = attempt;
+            return true;
+          }
+        }
+        return false;
+      };
+      let matched = 0;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (augment(attempt, [false, false, false])) matched += 1;
+      }
+      return matched;
+    };
+
+    // Independent exhaustive brute-force assignment over all 4^3 = 64 partial injections.
+    const bruteForceMax = (adj: readonly (readonly number[])[]): number => {
+      let best = 0;
+      for (const s0 of [-1, 0, 1, 2]) {
+        if (s0 !== -1 && !(adj[0] ?? []).includes(s0)) continue;
+        for (const s1 of [-1, 0, 1, 2]) {
+          if (s1 !== -1 && (s1 === s0 || !(adj[1] ?? []).includes(s1))) continue;
+          for (const s2 of [-1, 0, 1, 2]) {
+            if (s2 !== -1 && (s2 === s0 || s2 === s1 || !(adj[2] ?? []).includes(s2))) continue;
+            const size = (s0 !== -1 ? 1 : 0) + (s1 !== -1 ? 1 : 0) + (s2 !== -1 ? 1 : 0);
+            if (size > best) best = size;
+          }
+        }
+      }
+      return best;
+    };
+
+    // Check every single one of the 2^(3*3) = 512 static eligibility graphs.
+    let graphsChecked = 0;
+    for (let mask = 0; mask < 512; mask += 1) {
+      const adj: number[][] = [[], [], []];
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        for (let slot = 0; slot < 3; slot += 1) {
+          if (((mask >> (attempt * 3 + slot)) & 1) === 1) {
+            adj[attempt]?.push(slot);
+          }
+        }
+      }
+      expect(maxMatching(adj)).toBe(bruteForceMax(adj));
+      graphsChecked += 1;
+    }
+    expect(graphsChecked).toBe(512);
+
+    // Explicit witness: flexible attempt 0 eligible for {A=0, B=1} must take B so
+    // A-only attempt 1 can use A (matching size 2, whereas naive greedy-on-A gets 1).
+    expect(maxMatching([[0, 1], [0], []])).toBe(2);
+
+    // Deterministic preflight retry over the same frozen 4/4/2 assignment spends 0
+    // model calls and produces exact [1, 8, 7] maxima for shared, independent, and
+    // two-collision boards without leaking enrollment secrets or IDs.
+    const entries = parseJoinUrlsFile(
+      Array.from({ length: 10 }, (_, index) =>
+        JSON.stringify({
+          join_url: `https://gauntlet-staging.invalid/join/ASIMP-EN-xxah${index}#v1.secret-xxah-${index}`,
+          sponsor_id: SPONSOR_ID,
+          problem_id: `P-XXAH-${index}`,
+          statement_version: 1,
+          harness: index < 4 ? "claude-code" : index < 8 ? "codex" : "gemini",
+        }),
+      ).join("\n"),
+    );
+    const cuts = new Map<string, Awaited<ReturnType<typeof inspectClaimOpportunity>>>(
+      entries.map(({ problemId }) => [problemId, { state: "first" as const, version: 1 }]),
+    );
+    const shared = entries.map((e) => ({ ...e, problemId: "P-XXAH-0" }));
+    const twoCollision = entries.map((e, i) => (i === 1 ? { ...e, problemId: "P-XXAH-0" } : e));
+    const maxima = [
+      assessClaimOpportunities(shared, cuts).potentially_scorable,
+      assessClaimOpportunities(entries, cuts).potentially_scorable,
+      assessClaimOpportunities(twoCollision, cuts).potentially_scorable,
+    ];
+    expect(maxima).toEqual([1, 8, 7]);
+    expect(assessClaimOpportunities(entries, cuts)).toEqual(
+      assessClaimOpportunities(entries, cuts),
+    );
+  });
+
+  test("c18i: unperturbed happy path vs injected-422 corrective path preserves close traffic and never subtracts overhead", async () => {
+    const server = await startLoopbackStagingServer();
+    try {
+      const mintedHappy = server.mint(301);
+      const mintedInjected = server.mint(302);
+
+      const happy = await runStagingCohort({
+        targetOrigin: server.origin,
+        allowLoopback: true,
+        injectFirstPromoteRefusal: false,
+        entries: parseJoinUrlsFile(mintedHappy.joinUrl, {
+          problemId: PROBLEM_ID,
+          sponsorId: SPONSOR_ID,
+        }),
+        approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+        runner: ({ joinUrl, problemId }) => scriptedAgentLoop(joinUrl, problemId),
+      });
+
+      const injected = await runStagingCohort({
+        targetOrigin: server.origin,
+        allowLoopback: true,
+        injectFirstPromoteRefusal: true,
+        entries: parseJoinUrlsFile(mintedInjected.joinUrl, {
+          problemId: PROBLEM_ID,
+          sponsorId: SPONSOR_ID,
+        }),
+        approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+        runner: ({ joinUrl, problemId }) => scriptedAgentLoop(joinUrl, problemId),
+      });
+
+      const happyAttempt = happy.attempts[0];
+      const injectedAttempt = injected.attempts[0];
+      expect(happyAttempt?.reached).toContain("promoted_public");
+      expect(happyAttempt?.reached).toContain("closed");
+      expect(happyAttempt?.missing).toContain("refusal_recovered");
+      // Without the required injected 422 recovery, the unperturbed trajectory
+      // cannot earn acceptance completion or offered-move credit (c18i invariant).
+      expect(happyAttempt?.completed).toBe(false);
+      expect(happyAttempt?.offered_move_followed).toBeNull();
+      expect(happyAttempt?.requests_to_first_promotion).toBeNull();
+      expect(happyAttempt?.served_bytes_to_first_promotion).toBeNull();
+      const happyServedBytes = Number(happyAttempt?.served_bytes ?? 0);
+      const injectedFirstPromoBytes = Number(injectedAttempt?.served_bytes_to_first_promotion ?? 0);
+      const injectedServedBytes = Number(injectedAttempt?.served_bytes ?? 0);
+      expect(typeof happyAttempt?.served_bytes).toBe("number");
+      expect(typeof injectedAttempt?.served_bytes_to_first_promotion).toBe("number");
+      expect(typeof injectedAttempt?.served_bytes).toBe("number");
+      expect(happyServedBytes).toBeGreaterThan(0);
+      expect(happyServedBytes).toBeLessThanOrEqual(16_384);
+
+      // The full injected-422 corrective trajectory completes all 9 stages,
+      // retains the injected refusal overhead without subtracting it, and still
+      // accounts for post-promotion close bytes separately.
+      expect(injectedAttempt?.reached).toHaveLength(9);
+      expect(injectedAttempt?.reached).toContain("refusal_recovered");
+      expect(injectedAttempt?.reached).toContain("promoted_public");
+      expect(injectedAttempt?.reached).toContain("closed");
+      expect(injectedAttempt?.offered_move_followed).toBe(true);
+      expect(injectedAttempt?.completed).toBe(true);
+      expect(injectedAttempt?.requests_to_first_promotion).toBeGreaterThan(0);
+      expect(injectedAttempt?.requests_to_first_promotion).toBeLessThanOrEqual(11);
+      expect(injectedFirstPromoBytes).toBeGreaterThan(0);
+      expect(injectedServedBytes).toBeGreaterThan(injectedFirstPromoBytes);
+      expect(injectedServedBytes).toBeGreaterThan(happyServedBytes);
+    } finally {
+      await server.close();
+    }
+  });
 });

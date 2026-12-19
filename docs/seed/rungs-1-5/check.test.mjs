@@ -121,6 +121,69 @@ test("a refutation must address the exact existential variant and its published 
   }
 });
 
+test("38k0: domain endpoints, universal substitution, quantifier swap, moved bounds, and wrong witnesses stay strictly separated", () => {
+  const target = "C-1@1";
+  const claim = { claim_id: "C-1", version: 1, statement: candidateStatement };
+  const makeReview = (nLiteral) => ({
+    target,
+    verdict: "refute",
+    body_md: `At n = ${nLiteral}, every natural prime is at least 2 and exceeds n.`,
+  });
+
+  // Exact Nat domain endpoints: only n = 0 and n = 1 have no prime p <= n.
+  // n = 2 is witnessed by prime p = 2, n = 3 by p = 2 or 3, n = -1 is outside Nat.
+  for (const valid of [0, 1]) {
+    assert.equal(refutesCandidate(valid), true);
+    assert.equal(matchesChallenge(claim, makeReview(String(valid)), target), true);
+  }
+  for (const invalid of [-1, 2, 3, 4]) {
+    assert.equal(refutesCandidate(invalid), false);
+    assert.equal(matchesChallenge(claim, makeReview(String(invalid)), target), false);
+  }
+  // Non-canonical numeric encodings (leading zero, decimal) must fail witness grammar.
+  for (const malformed of ["01", "00", "0.0", "1.0", "+0", "-0"]) {
+    assert.equal(matchesChallenge(claim, makeReview(malformed), target), false);
+  }
+
+  // Reversed relation vs stronger universal substitution vs swapped quantifier vs moved bounds:
+  // A counterexample for the universal substitution (e.g. n = 2, p = 3 > 2) must NEVER match
+  // the existential reversed-inequality candidateStatement, and vice versa.
+  const universalSubstitution = "For every natural number n and every natural prime p, p ≤ n.";
+  const quantifierSwap =
+    "There exists a natural number n such that for every natural prime p, p ≤ n.";
+  const movedBounds = [
+    candidateStatement.replace("p ≤ n.", "p < n."),
+    candidateStatement.replace("p ≤ n.", "p ≤ n - 1."),
+    candidateStatement.replace("p ≤ n.", "p ≤ n + 1."),
+    targetStatement.replace("n ≤ p.", "n < p."),
+  ];
+  for (const variant of [universalSubstitution, quantifierSwap, ...movedBounds]) {
+    assert.equal(
+      matchesChallenge({ ...claim, statement: variant }, makeReview("0"), target),
+      false,
+      `variant must not match candidate challenge: ${variant}`,
+    );
+  }
+  assert.equal(
+    matchesChallenge(
+      claim,
+      {
+        target,
+        verdict: "refute",
+        body_md: "At n = 2, prime p = 3 exceeds n, refuting the universal form.",
+      },
+      target,
+    ),
+    false,
+  );
+
+  // Stale digest / oracle drift controls remain enforced by the checker self-test.
+  const selfTest = runChecker(["--self-test"]);
+  assert.equal(selfTest.status, 0, selfTest.stderr);
+  assert.match(selfTest.stdout, /diagnostic=E_ARTIFACT_ORACLE_DRIFT/);
+  assert.match(selfTest.stdout, /diagnostic=E_REPORT_DIGEST_DRIFT/);
+});
+
 /**
  * The six fixture-backed plants plus the eleven inline synthetic controls. Two
  * entries carry `E_RENDERED_STATEMENT_DRIFT`: one for a section whose text
