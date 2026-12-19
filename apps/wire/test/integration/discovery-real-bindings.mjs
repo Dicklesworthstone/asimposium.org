@@ -260,6 +260,7 @@ async function runDiscovery() {
     }
   }
   let key = 0;
+  let enrollClientSeq = 0;
   async function sponsorCall(sponsorId, method, path, action, body, expected = 200) {
     const raw = body === undefined ? "" : JSON.stringify(body);
     const envelope = await mintServiceEnvelope({
@@ -296,7 +297,7 @@ async function runDiscovery() {
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     return data;
   }
-  async function call(path, body, token, expected = 200, idempotencyKey) {
+  async function call(path, body, token, expected = 200, idempotencyKey, extraHeaders) {
     const response = await worker.fetch(`${origin}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: {
@@ -308,6 +309,7 @@ async function runDiscovery() {
               "content-type": "application/json",
               "idempotency-key": idempotencyKey ?? `discovery-${++key}`,
             }),
+        ...extraHeaders,
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -497,7 +499,10 @@ async function runDiscovery() {
       );
       registration = { ...registration, [refusal.suggested_fields[0]]: mistyped.toolsNote };
     }
-    const claimed = await call(registrationPath, registration, undefined, 202, repairKey);
+    const clientIp = `2001:db8:fe12::${(++enrollClientSeq).toString(16)}`;
+    const claimed = await call(registrationPath, registration, undefined, 202, repairKey, {
+      "cf-connecting-ip": clientIp,
+    });
     if (checkRecovery) {
       assert.equal(await countProposals(), 1, "following the hint creates exactly one proposal");
       registrationRecoveryChecked = true;

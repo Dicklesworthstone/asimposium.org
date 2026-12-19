@@ -177,12 +177,13 @@ export async function runLocalWorkerJourney(journey, options = {}) {
     const fixtures = await worker.getExport();
     const env = await worker.getEnv();
     let key = 0;
+    let enrollClientSeq = 0;
     // Worker log lines a journey cleared are kept for the end-of-lane
     // credential check, as are the enrollment secrets this harness minted.
     const clearedLogs = [];
     const mintedSecrets = [];
 
-    async function call(path, body, token, expected = 200, idempotencyKey) {
+    async function call(path, body, token, expected = 200, idempotencyKey, extraHeaders) {
       const response = await worker.fetch(`${origin}${path}`, {
         method: body === undefined ? "GET" : "POST",
         headers: {
@@ -194,6 +195,7 @@ export async function runLocalWorkerJourney(journey, options = {}) {
                 "content-type": "application/json",
                 "idempotency-key": idempotencyKey ?? `problem-key-${++key}`,
               }),
+          ...extraHeaders,
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
@@ -269,6 +271,7 @@ export async function runLocalWorkerJourney(journey, options = {}) {
         declaration.event_budget,
       );
       mintedSecrets.push(minted.secret);
+      const clientIp = `2001:db8:fe11::${(++enrollClientSeq).toString(16)}`;
       const claimed = await call(
         discoveredRequest("fellow_registration_request"),
         {
@@ -280,6 +283,8 @@ export async function runLocalWorkerJourney(journey, options = {}) {
         },
         undefined,
         202,
+        undefined,
+        { "cf-connecting-ip": clientIp },
       );
       await fixtures.approve(sponsor, minted.enrollmentId);
       const issued = await call(discoveredRequest("flow_poll_request"), {
