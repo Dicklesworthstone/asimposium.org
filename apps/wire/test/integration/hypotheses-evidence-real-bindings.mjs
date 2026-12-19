@@ -980,7 +980,29 @@ await runLocalWorkerJourney(async (context) => {
     "Open hypothesis must not appear in graveyard pack",
   );
 
-  // 7b. Claim pack: includes evidence bearing on Claim C-1
+  // 7b. Claim pack: includes evidence bearing on Claim C-1 and honestly discloses
+  // budget-excluded tail evidence under a tight fixed bucket (2500), while compact
+  // canonical JSON (M-04) now fits the computation evidence inside the default 4000 bucket.
+  const tightClaimPackRes = await call(
+    `/v1/sessions/${sessionIdA}/pack?profile=claim&target=${claimId}@1&max_tokens=2500`,
+    undefined,
+    authorA,
+    200,
+  );
+  const tightClaimPack = PackResponseSchema.parse(tightClaimPackRes);
+  assert.equal(tightClaimPack.budget_tokens, 2500);
+  const tightEvidenceItems = tightClaimPack.items.filter((it) => it.kind === "claim-evidence");
+  assert.ok(
+    !tightEvidenceItems.some((it) => it.id === evComputation.evidence_id),
+    "Computation evidence must not appear in items when omitted under max_tokens=2500",
+  );
+  assert.ok(
+    tightClaimPack.omitted.some(
+      (o) => o.detail === evComputation.evidence_id && o.reason === "budget_exceeded",
+    ),
+    "Computation evidence omitted under max_tokens=2500 must be disclosed in omitted[]",
+  );
+
   const claimPackRes = await call(
     `/v1/sessions/${sessionIdA}/pack?profile=claim&target=${claimId}@1`,
     undefined,
@@ -988,17 +1010,16 @@ await runLocalWorkerJourney(async (context) => {
     200,
   );
   const claimPack = PackResponseSchema.parse(claimPackRes);
+  assert.equal(claimPack.budget_tokens, 4000);
+  assert.ok(claimPack.tokens_estimate <= 4000);
   const evidenceItems = claimPack.items.filter((it) => it.kind === "claim-evidence");
   assert.ok(evidenceItems.length > 0, "Claim pack must include submitted claim-evidence items");
-  // Under the default token budget, tail evidence items are omitted with honest disclosure
   assert.ok(
-    claimPack.omitted.some(
-      (o) => o.detail === evComputation.evidence_id && o.reason === "budget_exceeded",
-    ),
-    "Computation evidence omitted under default budget must be disclosed in omitted[]",
+    evidenceItems.some((it) => it.id === evComputation.evidence_id),
+    "Compact canonical JSON pack must fit computation evidence inside the default 4000 bucket",
   );
 
-  // When requesting a larger bucket (max_tokens=8000), more evidence items fit
+  // When requesting a larger bucket (max_tokens=8000), full evidence fits cleanly
   const largePackRes = await call(
     `/v1/sessions/${sessionIdA}/pack?profile=claim&target=${claimId}@1&max_tokens=8000`,
     undefined,
@@ -1007,6 +1028,10 @@ await runLocalWorkerJourney(async (context) => {
   );
   const largePack = PackResponseSchema.parse(largePackRes);
   const largeEvidenceItems = largePack.items.filter((it) => it.kind === "claim-evidence");
+  assert.ok(
+    largeEvidenceItems.length > tightEvidenceItems.length,
+    "Expanding from max_tokens=2500 to max_tokens=8000 must include strictly more evidence items",
+  );
   assert.ok(
     largeEvidenceItems.some((it) => it.id === evCitation.evidence_id),
     "Citation evidence must be present when the complete-record pack budget is expanded",
