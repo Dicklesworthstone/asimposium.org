@@ -126,6 +126,119 @@ try {
       await anonymous(`/p/${problem}${suffix}`);
     }
     console.log(JSON.stringify({ revision, status: "pass", event_count: row.n }));
+
+    // Negative controls (asimposiumorg-ua1g): prove stale problem ID, wrong per-problem
+    // cursor path, omitted close, and reused operation key each fail their intended check.
+    const runMutated = async (label, mutatedScript, expectCheckFailure) => {
+      const negSponsor = `usr_readme_neg_${label}`;
+      const negMinted = await mintEnrollment(target, ["promote"], problem, negSponsor);
+      const negJoin = new URL(negMinted.join_url);
+      const negProp = await fellowPost(target, "/v1/fellows", {
+        enrollment_id: negMinted.enrollment_id,
+        secret: negJoin.hash.slice(1),
+        name: `readme-neg-${label}`,
+        model: "local/example",
+        harness: "readme-curl",
+      });
+      assert.equal(negProp.status, 202);
+      assert.ok(await approvePending(target, negMinted.enrollment_id, 10000, negSponsor));
+      const negFlow = await fellowPost(target, "/v1/fellows/flow", {
+        flow_handle: negProp.body.flow_handle,
+      });
+      const negStart = target.observations.length;
+      const negChild = spawn("bash", ["--noprofile", "--norc", "-c", mutatedScript], {
+        env: { PATH: process.env.PATH, LC_ALL: "C" },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      const negFinished = once(negChild, "close");
+      const negRun = crypto.randomUUID();
+      negChild.stdin.end(`${target.origin}\n${negFlow.body.token}\n${negRun}\n`);
+      const [negStatus] = await negFinished;
+      const negTrace = target.observations.slice(negStart);
+      await expectCheckFailure({ exitCode: negStatus, trace: negTrace, run: negRun });
+    };
+
+    // Control 1: stale problem ID fails public check immediately (404)
+    await runMutated(
+      "stale",
+      script.replace('public "/p/$problem.json"', 'public "/p/P-STALE-DOES-NOT-EXIST.json"'),
+      async ({ exitCode, trace }) => {
+        assert.notEqual(exitCode, 0, "stale problem ID must fail");
+        assert.ok(
+          trace.some((o) => o.path === "/p/P-STALE-DOES-NOT-EXIST.json" && o.status === 404),
+        );
+      },
+    );
+
+    // Control 2: wrong per-problem cursor path (/p/$problem/cursor instead of /events.json)
+    await runMutated(
+      "cursor",
+      script.replace(
+        'public "/p/$problem/events.json?since=$((seq-1))&through=$seq&limit=1"',
+        'public "/p/$problem/cursor"',
+      ),
+      async ({ exitCode, trace }) => {
+        assert.notEqual(exitCode, 0, "wrong per-problem cursor path must fail");
+        assert.ok(!trace.some((o) => o.path === `/p/${problem}/events.json`));
+      },
+    );
+
+    // Control 3: omitted close fails session-closed & handback invariant
+    await runMutated(
+      "noclose",
+      script.replace(
+        /post close "\$base\/close"[^\n]+\n[^\n]+jq -e[^\n]+closed_at != null' >\/dev\/null\n/u,
+        "",
+      ),
+      async ({ trace }) => {
+        const negWrites = trace.filter((o) => o.method === "POST");
+        const negBase = negWrites[1]?.path.replace(/\/workshop$/, "");
+        assert.ok(negBase, "omitted-close control must reach workshop");
+        assert.ok(!negWrites.some((o) => o.path === `${negBase}/close`));
+        const negSession = negBase.split("/").at(-1);
+        const unclosed = await target.env.DB.prepare(
+          "SELECT closed_at, handback FROM sessions WHERE session_id = ?",
+        )
+          .bind(negSession)
+          .first();
+        assert.equal(unclosed?.closed_at, null, "omitted-close session must remain unclosed");
+      },
+    );
+
+    // Control 4: reused operation key across workshop & promote fails distinct-key invariant
+    await runMutated(
+      "reusedkey",
+      script.replace(
+        'post promote "$base/promote" "$claim"',
+        'post draft "$base/promote" "$claim"',
+      ),
+      async ({ trace, run: negRun }) => {
+        const negWrites = trace.filter((o) => o.method === "POST");
+        const negBase = negWrites[1]?.path.replace(/\/workshop$/, "");
+        assert.ok(negBase, "reused-key control must open session");
+        const negSession = negBase.split("/").at(-1);
+        const dupReplays = await target.env.DB.prepare(
+          `SELECT COUNT(DISTINCT idempotency_key) AS distinct_keys
+           FROM session_write_replays WHERE principal_scope =
+             (SELECT fellow_id FROM sessions WHERE session_id=?)
+           AND idempotency_key IN (?, ?, ?, ?)`,
+        )
+          .bind(
+            negSession,
+            `${negRun}-open`,
+            `${negRun}-draft`,
+            `${negRun}-promote`,
+            `${negRun}-close`,
+          )
+          .first();
+        assert.ok(
+          Number(dupReplays?.distinct_keys ?? 0) < 4,
+          "reused operation key must yield fewer than 4 distinct operation keys",
+        );
+      },
+    );
+
+    console.log(JSON.stringify({ revision, status: "pass", negative_controls: 4 }));
   }
 } finally {
   await target.close();

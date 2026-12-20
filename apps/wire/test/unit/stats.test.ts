@@ -16,6 +16,7 @@ import type { Env } from "../../src/env.ts";
 type D1Database = NonNullable<Env["DB"]>;
 
 import { measureReviewPool } from "../../src/review-requests/matching-service.ts";
+import { readReviewRequestTarget } from "../../src/review-requests/target.ts";
 import { scanFieldForCredentials } from "../../src/screening/credential-scan.ts";
 import { loadPlatformStats } from "../../src/stats/service.ts";
 
@@ -931,6 +932,196 @@ describe("Fable §13.3 12 Named Operational Incident Runbooks (asimposiumorg-rc-
         expect(body).toContain("Never-Log");
         expect(body).toContain("Local Workerd/D1 Rehearsal Checklist");
       }
+    }
+  });
+});
+
+describe("Reviewer availability with independent sponsors, version changes and paired public reads (asimposiumorg-7b2f)", () => {
+  test("shared sole reviewer vs disjoint reviewers contrast, prior review, version bump, scope/transfer transitions, and wrong problem-owner subtraction control", async () => {
+    const f = reviewMatchingFixture();
+    try {
+      // Problem owner (usr_owner) is intentionally distinct from claim author (usr_author).
+      f.sqlite.run("UPDATE problems SET sponsor_id = 'usr_owner' WHERE id = 'P-DEMO'");
+
+      // Reviewer 1 belongs to usr_owner (problem owner, NOT claim author -> eligible!).
+      const revOwner = f.person(2, "usr_owner");
+      // Reviewer 3 belongs to a third distinct sponsor (usr_third).
+      const revThird = f.person(4, "usr_third");
+
+      // C-1 authored by MATCH_AUTHOR (usr_author); C-2 authored by revOwner (usr_owner).
+      const c2Pub = f.publish(revOwner, "beta", { object: "C-2", sponsor: "usr_owner" });
+      const c2Target = {
+        ...f.target,
+        claim_id: "C-2",
+        claim_version: 1,
+        author_id: revOwner,
+        author_sponsor_id: "usr_owner",
+        pin: c2Pub,
+      };
+
+      // 1. Wrong problem-owner subtraction control:
+      // revOwner's sponsor is usr_owner (problem owner), which differs from C-1's author sponsor (usr_author).
+      // Removing usr_owner as if problem-owner == author wrongly drops revOwner (2 -> 1).
+      const c1PoolBefore = await measureReviewPool(f.db, "P-DEMO", f.target, f.now);
+      expect(c1PoolBefore?.count).toBe(2); // revOwner (usr_owner) + revThird (usr_third)
+      expect(c1PoolBefore?.sponsorCount).toBe(2);
+      const wrongOwnerSubtraction = await measureReviewPool(
+        f.db,
+        "P-DEMO",
+        { ...f.target, author_sponsor_id: "usr_owner" },
+        f.now,
+      );
+      expect(wrongOwnerSubtraction?.count).toBe(1);
+      expect(wrongOwnerSubtraction?.count).not.toBe(c1PoolBefore?.count);
+
+      // 2. Shared sole reviewer vs disjoint reviewers contrast:
+      // Bind revOwner and C-1's author (MATCH_AUTHOR, usr_author) to P-OTHER so revThird
+      // is the SOLE eligible reviewer for BOTH C-1 and C-2 (per-claim counts 1, 1; unique pool = 1).
+      f.sqlite.run(
+        "UPDATE enrollment_grants SET granted_resources_json = ? WHERE fellow_id IN (?, ?)",
+        [JSON.stringify({ problemBinding: "P-OTHER" }), revOwner, f.target.author_id],
+      );
+      const sharedC1 = await measureReviewPool(f.db, "P-DEMO", f.target, f.now);
+      const sharedC2 = await measureReviewPool(f.db, "P-DEMO", c2Target, f.now);
+      expect(sharedC1?.count).toBe(1);
+      expect(sharedC2?.count).toBe(1);
+
+      // Contrasting board with disjoint reviewers: restore MATCH_AUTHOR (eligible for C-2, ineligible for C-1)
+      // and publish a canonical review.created event + reviews row by revThird on C-2@1 so C-1's sole
+      // reviewer is revThird while C-2's sole reviewer is MATCH_AUTHOR -> identical per-claim counts (1, 1)
+      // but disjoint unique problem pool (2)!
+      f.sqlite.run(
+        "UPDATE enrollment_grants SET granted_resources_json = '{}' WHERE fellow_id = ?",
+        [f.target.author_id],
+      );
+      const revEvent = f.publish(revThird, "gamma", {
+        object: "R-C2-1",
+        kind: "review",
+        type: "review.created",
+        sponsor: "usr_third",
+      });
+      f.sqlite.run(
+        "INSERT INTO reviews(problem_id, review_id, source_event_id, source_seq, target_claim_id, target_version, reviewer_fellow_id) VALUES('P-DEMO', 'R-C2-1', ?, ?, 'C-2', 1, ?)",
+        [revEvent.event_id, revEvent.seq, revThird],
+      );
+      const disjointC1 = await measureReviewPool(f.db, "P-DEMO", f.target, f.now);
+      const disjointC2 = await measureReviewPool(f.db, "P-DEMO", c2Target, f.now);
+      expect(disjointC1?.count).toBe(1); // revThird only
+      expect(disjointC2?.count).toBe(1); // MATCH_AUTHOR only (revThird excluded by prior review on C-2@1)
+      // Prove C-2@2 resets prior @1 reviewer eligibility: revThird becomes eligible again (pool 1 -> 2).
+      const c2v2Pub = f.publish(revOwner, "beta", {
+        object: "C-2",
+        version: 2,
+        type: "claim.revised",
+        sponsor: "usr_owner",
+      });
+      const c2v2Pool = await measureReviewPool(
+        f.db,
+        "P-DEMO",
+        { ...c2Target, claim_version: 2, pin: c2v2Pub },
+        f.now,
+      );
+      expect(c2v2Pool?.count).toBe(2); // MATCH_AUTHOR + revThird
+
+      // 3. Permission drop removes revThird from C-1's pool (1 -> 0).
+      f.sqlite.run(
+        "UPDATE enrollment_grants SET granted_scopes_json = '[\"promote\"]' WHERE fellow_id = ?",
+        [revThird],
+      );
+      expect((await measureReviewPool(f.db, "P-DEMO", f.target, f.now))?.count).toBe(0);
+      f.sqlite.run(
+        'UPDATE enrollment_grants SET granted_scopes_json = \'["promote","review"]\' WHERE fellow_id = ?',
+        [revThird],
+      );
+      expect((await measureReviewPool(f.db, "P-DEMO", f.target, f.now))?.count).toBe(1);
+
+      // 4. Sponsor transfer after recorded review drops prospective eligibility without altering
+      // historical recorded event attribution (actor_sponsor_id stays usr_third).
+      f.sqlite.run("UPDATE enrollment_fellows SET sponsor_id = 'usr_author' WHERE fellow_id = ?", [
+        revThird,
+      ]);
+      expect((await measureReviewPool(f.db, "P-DEMO", f.target, f.now))?.count).toBe(0);
+      const historicalReviewEvent = f.sqlite
+        .query("SELECT id, actor_fellow_id, actor_sponsor_id FROM events WHERE id = ?")
+        .get(revEvent.event_id) as {
+        id: string;
+        actor_fellow_id: string;
+        actor_sponsor_id: string;
+      } | null;
+      expect(historicalReviewEvent).toEqual({
+        id: revEvent.event_id,
+        actor_fellow_id: revThird,
+        actor_sponsor_id: "usr_third",
+      });
+
+      // 5. Withdrawn (canonical object.retracted by author) and hidden targets are excluded by
+      // readReviewRequestTarget, and unlisted problems are excluded by measureReviewPool.
+      await expect(readReviewRequestTarget(f.db, "P-DEMO", "C-1", 1)).resolves.toMatchObject({
+        claim_id: "C-1",
+        claim_version: 1,
+      });
+      const retEvent = f.publish(f.target.author_id, "alpha", {
+        object: "RET-C1",
+        kind: "retraction",
+        type: "object.retracted",
+        sponsor: "usr_author",
+      });
+      f.sqlite.run(
+        "INSERT INTO retractions(problem_id, retraction_id, seq, target_object) VALUES('P-DEMO', 'RET-C1', ?, 'C-1@1')",
+        [retEvent.seq],
+      );
+      await expect(readReviewRequestTarget(f.db, "P-DEMO", "C-1", 1)).rejects.toThrow();
+      f.sqlite.run("DELETE FROM retractions WHERE retraction_id = 'RET-C1'");
+      f.sqlite.run(
+        "INSERT INTO content_controls(problem_id, target_ref, version, visibility) VALUES('P-DEMO', 'C-1@1', 1, 'hidden')",
+      );
+      await expect(readReviewRequestTarget(f.db, "P-DEMO", "C-1", 1)).rejects.toThrow();
+      f.sqlite.run("UPDATE problems SET unlisted = 1 WHERE id = 'P-DEMO'");
+      expect(await measureReviewPool(f.db, "P-DEMO", f.target, f.now)).toBeNull();
+    } finally {
+      f.sqlite.close();
+    }
+  });
+
+  test("public/unlisted pair and private canary stay aggregate-only and identical across /stats.json and /stats.md", async () => {
+    const sql = seedStatsDb();
+    try {
+      const privateCanary = "CANARY_SECRET_7B2F_PRIVATE_WORKSHOP";
+      sql.exec(`
+        INSERT INTO problems VALUES
+          ('P-UNLISTED-7B2F', 1, '2026-11-20T00:00:00.000Z', '2026-11-20T01:00:00.000Z', 'active', 1, 'usr_unlisted_owner');
+        INSERT INTO claims VALUES
+          ('P-UNLISTED-7B2F', 'C-UNL', '${privateCanary}');
+      `);
+      const db = sqliteAsD1(sql);
+      const app = createApp();
+      const env = { DB: db } as unknown as Env;
+
+      const jsonRes = await app.fetch(new Request("https://a.asimposium.org/stats.json"), env);
+      const mdRes = await app.fetch(new Request("https://a.asimposium.org/stats.md"), env);
+      expect(jsonRes.status).toBe(200);
+      expect(mdRes.status).toBe(200);
+
+      const jsonBody = await jsonRes.text();
+      const mdBody = await mdRes.text();
+      for (const body of [jsonBody, mdBody]) {
+        expect(body).not.toContain(privateCanary);
+        expect(body).not.toContain("P-UNLISTED-7B2F");
+        expect(body).not.toContain("usr_unlisted_owner");
+      }
+
+      const parsed = PlatformStatsFaceSchema.parse(JSON.parse(jsonBody));
+      expect(parsed.collaboration.public_problems).toBe(2);
+      expect(parsed.quality.claims_total).toBe(3);
+      expect(parsed.quality.review_supply_depth.problems_measured).toBe(0);
+      expect(parsed.quality.review_supply_depth.median_eligible_independent_fellows).toBeNull();
+      expect(parsed.quality.review_supply_depth.min_eligible_independent_fellows).toBeNull();
+      expect(mdBody).toContain("Public problems: 2");
+      expect(mdBody).toContain(
+        "Smallest eligible pool per sampled problem (n=0): median n/a, min n/a",
+      );
+    } finally {
+      sql.close();
     }
   });
 });

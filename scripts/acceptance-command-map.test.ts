@@ -365,3 +365,374 @@ describe("Unfinished acceptance-command reconciliation map (asimposiumorg-9lqv)"
     );
   });
 });
+
+interface OriginDiagnosticExpectation {
+  readonly exitCode: number;
+  readonly status: "blocked" | "fail";
+  readonly code: string;
+  readonly suite: string;
+  readonly reproduce: string;
+}
+
+export function validateOriginDiagnostic(
+  result: { readonly exitCode: number; readonly stdout: string; readonly stderr: string },
+  expected: OriginDiagnosticExpectation,
+  opts: { readonly forbiddenSubstrings?: readonly string[] } = {},
+): string[] {
+  const issues: string[] = [];
+  if (result.exitCode !== expected.exitCode) {
+    issues.push(`EXIT_MISMATCH:${result.exitCode}!=${expected.exitCode}`);
+  }
+  const primaryStream = expected.status === "fail" ? result.stderr : result.stdout;
+  const fallbackStream = expected.status === "fail" ? result.stdout : result.stderr;
+  let stream = primaryStream;
+  if (primaryStream.trim().length === 0 && fallbackStream.trim().length > 0) {
+    issues.push(`STREAM_MISMATCH:expected=${expected.status === "fail" ? "stderr" : "stdout"}`);
+    stream = fallbackStream;
+  } else if (fallbackStream.trim().length > 0) {
+    issues.push(`UNEXPECTED_OTHER_STREAM_OUTPUT:${fallbackStream.trim().length}`);
+  }
+  const lines = stream
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length !== 1) {
+    issues.push(`EXPECTED_SINGLE_JSON_LINE:got=${lines.length}`);
+    return issues;
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(lines[0] ?? "") as Record<string, unknown>;
+  } catch {
+    issues.push("INVALID_JSON_DIAGNOSTIC");
+    return issues;
+  }
+  if (parsed.status !== expected.status) {
+    issues.push(`STATUS_MISMATCH:${String(parsed.status)}!=${expected.status}`);
+  }
+  if (parsed.code !== expected.code) {
+    issues.push(`CODE_MISMATCH:${String(parsed.code)}!=${expected.code}`);
+  }
+  if (parsed.suite !== expected.suite) {
+    issues.push(`SUITE_MISMATCH:${String(parsed.suite)}!=${expected.suite}`);
+  }
+  if (parsed.reproduce !== expected.reproduce) {
+    issues.push(`REPRODUCE_MISMATCH:${String(parsed.reproduce)}!=${expected.reproduce}`);
+  }
+  const combined = `${result.stdout}\n${result.stderr}`;
+  for (const forbidden of opts.forbiddenSubstrings ?? []) {
+    if (combined.includes(forbidden)) {
+      issues.push(`FORBIDDEN_VALUE_REFLECTED:${forbidden}`);
+    }
+  }
+  return issues;
+}
+
+describe("Empty-environment staging origin diagnostics across all seven --target staging scripts (asimposiumorg-xbdp)", () => {
+  const SAFE_PATH = [
+    process.env.PATH?.split(":").find((entry) => entry.includes("/node/")) ?? "",
+    process.env.PATH?.split(":").find((entry) => entry.includes("/.bun/")) ?? "",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+  ]
+    .filter((entry) => entry.length > 0)
+    .join(":");
+  const SAFE_HOME = process.env.HOME ?? "/tmp";
+
+  function runIsolated(args: readonly string[], extraEnv: Record<string, string> = {}) {
+    const proc = Bun.spawnSync(["bash", ...args], {
+      cwd: REPO_ROOT,
+      env: { PATH: SAFE_PATH, HOME: SAFE_HOME, ...extraEnv },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return {
+      exitCode: proc.exitCode,
+      stdout: proc.stdout.toString(),
+      stderr: proc.stderr.toString(),
+    };
+  }
+
+  test("raw e2e_validate_staging_origin and e2e_require_staging_origin preserve statuses 2 (missing) and 1 (invalid/prod) without echoing inputs", () => {
+    const missing = runIsolated([
+      "-c",
+      'source e2e/lib/run-diagnostics.sh; e2e_validate_staging_origin ASIMPOSIUM_STAGING_AGENT_BASE_URL; echo "rc=$?"',
+    ]);
+    expect(missing.stdout.trim()).toBe("rc=2");
+
+    const invalid = runIsolated(
+      [
+        "-c",
+        'source e2e/lib/run-diagnostics.sh; e2e_validate_staging_origin ASIMPOSIUM_STAGING_AGENT_BASE_URL; echo "rc=$?"',
+      ],
+      { ASIMPOSIUM_STAGING_AGENT_BASE_URL: "https://a.asimposium.org" },
+    );
+    expect(invalid.stdout.trim()).toBe("rc=1");
+
+    const malformed = "http://evil-canary-origin.invalid:99999/secret";
+    const reqInvalid = runIsolated(
+      [
+        "-c",
+        'source e2e/lib/run-diagnostics.sh; e2e_require_staging_origin AGENT 0 run-xbdp test-suite 0 "bash scripts/test.sh --target staging"',
+      ],
+      { ASIMPOSIUM_STAGING_AGENT_BASE_URL: malformed },
+    );
+    expect(
+      validateOriginDiagnostic(
+        reqInvalid,
+        {
+          exitCode: 1,
+          status: "fail",
+          code: "STAGING_AGENT_BASE_URL_INVALID",
+          suite: "test-suite",
+          reproduce: "bash scripts/test.sh --target staging",
+        },
+        { forbiddenSubstrings: [malformed, "evil-canary-origin"] },
+      ),
+    ).toEqual([]);
+
+    const reqMissing = runIsolated([
+      "-c",
+      'source e2e/lib/run-diagnostics.sh; e2e_require_staging_origin AGORA 0 run-xbdp test-suite 0 "bash scripts/test.sh --target staging"',
+    ]);
+    expect(
+      validateOriginDiagnostic(reqMissing, {
+        exitCode: 78,
+        status: "blocked",
+        code: "STAGING_AGORA_BASE_URL_MISSING",
+        suite: "test-suite",
+        reproduce: "bash scripts/test.sh --target staging",
+      }),
+    ).toEqual([]);
+  });
+
+  const WORKER_SCRIPTS = [
+    {
+      path: "scripts/e2e-observability.sh",
+      suite: "e2e-observability",
+      unprovisionedCode: "STAGING_OBSERVABILITY_REQUIRES_OPS3_DEPLOY",
+    },
+    {
+      path: "scripts/e2e-dual-use-review.sh",
+      suite: "e2e-dual-use-review",
+      unprovisionedCode: "STAGING_DUAL_USE_REVIEW_REQUIRES_OPS3_DEPLOY",
+    },
+    {
+      path: "scripts/e2e-reports-appeals.sh",
+      suite: "e2e-reports-appeals",
+      unprovisionedCode: "STAGING_REPORTS_APPEALS_REQUIRES_OPS3_DEPLOY",
+    },
+    {
+      path: "scripts/e2e-integrity-cases.sh",
+      suite: "e2e-integrity-cases",
+      unprovisionedCode: "STAGING_INTEGRITY_CASES_REQUIRES_OPS3_DEPLOY",
+    },
+    {
+      path: "scripts/e2e-seed-frontier.sh",
+      suite: "e2e-seed-frontier",
+      unprovisionedCode: "STAGING_FRONTIER_CREDENTIALS_UNPROVISIONED",
+    },
+    {
+      path: "scripts/e2e-seed-ladder.sh",
+      suite: "e2e-seed-ladder",
+      unprovisionedCode: "STAGING_SEED_CREDENTIALS_UNPROVISIONED",
+    },
+  ] as const;
+
+  test("all six Worker scripts and both Agora/Worker branches of e2e-human-plane.sh pass omission, malformed, production, valid-no-cred, and verbatim reproduce replay under empty env", () => {
+    const malformedCanary = "https://bad\\canary.example:70000/leak";
+
+    for (const script of WORKER_SCRIPTS) {
+      const reproduce = `bash ${script.path} --target staging`;
+
+      // 1. Omission
+      const omit = runIsolated([script.path, "--target", "staging"]);
+      expect(
+        validateOriginDiagnostic(omit, {
+          exitCode: 78,
+          status: "blocked",
+          code: "STAGING_AGENT_BASE_URL_MISSING",
+          suite: script.suite,
+          reproduce,
+        }),
+      ).toEqual([]);
+
+      // Replay the exact printed reproduce command under identical empty env
+      const printedReproduce = (JSON.parse(omit.stdout.trim()) as { reproduce: string }).reproduce;
+      const replayed = runIsolated(printedReproduce.replace(/^bash\s+/, "").split(/\s+/));
+      expect(
+        validateOriginDiagnostic(replayed, {
+          exitCode: 78,
+          status: "blocked",
+          code: "STAGING_AGENT_BASE_URL_MISSING",
+          suite: script.suite,
+          reproduce,
+        }),
+      ).toEqual([]);
+
+      // 2. Malformed input (must fail 1 and never echo malformed string)
+      const bad = runIsolated([script.path, "--target", "staging"], {
+        ASIMPOSIUM_STAGING_AGENT_BASE_URL: malformedCanary,
+      });
+      expect(
+        validateOriginDiagnostic(
+          bad,
+          {
+            exitCode: 1,
+            status: "fail",
+            code: "STAGING_AGENT_BASE_URL_INVALID",
+            suite: script.suite,
+            reproduce,
+          },
+          { forbiddenSubstrings: [malformedCanary, "bad\\canary"] },
+        ),
+      ).toEqual([]);
+
+      // 3. Production origin rejection (including trailing dot and explicit port)
+      for (const prodOrigin of [
+        "https://a.asimposium.org",
+        "https://a.asimposium.org.",
+        "https://asimposium.org:443",
+      ]) {
+        const prod = runIsolated([script.path, "--target", "staging"], {
+          ASIMPOSIUM_STAGING_AGENT_BASE_URL: prodOrigin,
+        });
+        expect(
+          validateOriginDiagnostic(
+            prod,
+            {
+              exitCode: 1,
+              status: "fail",
+              code: "STAGING_AGENT_BASE_URL_INVALID",
+              suite: script.suite,
+              reproduce,
+            },
+            { forbiddenSubstrings: [prodOrigin] },
+          ),
+        ).toEqual([]);
+      }
+
+      // 4. Valid staging origin with no credentials preserves distinct unprovisioned/unimplemented code
+      const validNoCred = runIsolated([script.path, "--target", "staging"], {
+        ASIMPOSIUM_STAGING_AGENT_BASE_URL: "https://a-staging.asimposium.org",
+      });
+      expect(
+        validateOriginDiagnostic(validNoCred, {
+          exitCode: 78,
+          status: "blocked",
+          code: script.unprovisionedCode,
+          suite: script.suite,
+          reproduce,
+        }),
+      ).toEqual([]);
+    }
+
+    // 7th script: scripts/e2e-human-plane.sh exercises BOTH Agora and Worker (Agent) branches
+    const hpReproduce = "bash scripts/e2e-human-plane.sh --target staging";
+    const hpOmitAgora = runIsolated(["scripts/e2e-human-plane.sh", "--target", "staging"]);
+    expect(
+      validateOriginDiagnostic(hpOmitAgora, {
+        exitCode: 78,
+        status: "blocked",
+        code: "STAGING_AGORA_BASE_URL_MISSING",
+        suite: "e2e-human-plane",
+        reproduce: hpReproduce,
+      }),
+    ).toEqual([]);
+    const hpProdAgora = runIsolated(["scripts/e2e-human-plane.sh", "--target", "staging"], {
+      ASIMPOSIUM_STAGING_AGORA_BASE_URL: "https://asimposium.org",
+    });
+    expect(
+      validateOriginDiagnostic(hpProdAgora, {
+        exitCode: 1,
+        status: "fail",
+        code: "STAGING_AGORA_BASE_URL_INVALID",
+        suite: "e2e-human-plane",
+        reproduce: hpReproduce,
+      }),
+    ).toEqual([]);
+    const hpOmitAgent = runIsolated(["scripts/e2e-human-plane.sh", "--target", "staging"], {
+      ASIMPOSIUM_STAGING_AGORA_BASE_URL: "https://staging.asimposium.org",
+    });
+    expect(
+      validateOriginDiagnostic(hpOmitAgent, {
+        exitCode: 78,
+        status: "blocked",
+        code: "STAGING_AGENT_BASE_URL_MISSING",
+        suite: "e2e-human-plane",
+        reproduce: hpReproduce,
+      }),
+    ).toEqual([]);
+    const hpBadAgent = runIsolated(["scripts/e2e-human-plane.sh", "--target", "staging"], {
+      ASIMPOSIUM_STAGING_AGORA_BASE_URL: "https://staging.asimposium.org",
+      ASIMPOSIUM_STAGING_AGENT_BASE_URL: malformedCanary,
+    });
+    expect(
+      validateOriginDiagnostic(
+        hpBadAgent,
+        {
+          exitCode: 1,
+          status: "fail",
+          code: "STAGING_AGENT_BASE_URL_INVALID",
+          suite: "e2e-human-plane",
+          reproduce: hpReproduce,
+        },
+        { forbiddenSubstrings: [malformedCanary] },
+      ),
+    ).toEqual([]);
+    const hpValidNoCred = runIsolated(["scripts/e2e-human-plane.sh", "--target", "staging"], {
+      ASIMPOSIUM_STAGING_AGORA_BASE_URL: "https://staging.asimposium.org",
+      ASIMPOSIUM_STAGING_AGENT_BASE_URL: "https://a-staging.asimposium.org",
+    });
+    expect(
+      validateOriginDiagnostic(hpValidNoCred, {
+        exitCode: 78,
+        status: "blocked",
+        code: "STAGING_GOOGLE_TEST_USERS_UNPROVISIONED",
+        suite: "e2e-human-plane",
+        reproduce: hpReproduce,
+      }),
+    ).toEqual([]);
+
+    // Replay printed command from human-plane under identical empty env
+    const hpPrinted = (JSON.parse(hpOmitAgora.stdout.trim()) as { reproduce: string }).reproduce;
+    const hpReplay = runIsolated(hpPrinted.replace(/^bash\s+/, "").split(/\s+/));
+    expect(
+      validateOriginDiagnostic(hpReplay, {
+        exitCode: 78,
+        status: "blocked",
+        code: "STAGING_AGORA_BASE_URL_MISSING",
+        suite: "e2e-human-plane",
+        reproduce: hpReproduce,
+      }),
+    ).toEqual([]);
+  });
+
+  test("SHOULD-FAIL CONTROLS (xbdp): wrong target and negated status/exit mismatch fail closed", () => {
+    const wrongTarget = runIsolated(["scripts/e2e-observability.sh", "--target", "production"]);
+    expect(wrongTarget.exitCode).toBe(2);
+
+    const actualOmit = runIsolated(["scripts/e2e-observability.sh", "--target", "staging"]);
+    // Negated-status regression: treating missing-origin blocked/78 as fail/1 must be flagged.
+    const negatedIssues = validateOriginDiagnostic(actualOmit, {
+      exitCode: 1,
+      status: "fail",
+      code: "STAGING_AGENT_BASE_URL_MISSING",
+      suite: "e2e-observability",
+      reproduce: "bash scripts/e2e-observability.sh --target staging",
+    });
+    expect(negatedIssues).toContain("EXIT_MISMATCH:78!=1");
+    expect(negatedIssues).toContain("STATUS_MISMATCH:blocked!=fail");
+
+    // Wrong-target regression: reproduce printing --target local instead of --target staging must fail.
+    const wrongTargetIssues = validateOriginDiagnostic(actualOmit, {
+      exitCode: 78,
+      status: "blocked",
+      code: "STAGING_AGENT_BASE_URL_MISSING",
+      suite: "e2e-observability",
+      reproduce: "bash scripts/e2e-observability.sh --target local",
+    });
+    expect(wrongTargetIssues.some((issue) => issue.startsWith("REPRODUCE_MISMATCH:"))).toBe(true);
+  });
+});

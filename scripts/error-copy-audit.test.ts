@@ -390,5 +390,38 @@ describe("W10.9 Error-copy audit, refusal voice, oracle starvation, and ceremony
     expect(cli(valid).exitCode).toBe(0);
     expect(cli(exact).exitCode).toBe(0);
     expect(cli(synthetic(3, 8, 25_000)).exitCode).toBe(1);
+
+    // nh7j: real staging-local-rehearsal.mjs summary-only rows (omitting full per-attempt
+    // token usage) must fail closed at exit 78 and never count toward G-C completion trends,
+    // while exact sorted middle-pair 25000.5 must stay over-budget (never rounded to 25000).
+    const rehearsalSummaryOnly = [
+      JSON.stringify({
+        type: "rehearsal_summary",
+        environment: "local",
+        completed: 10,
+        total: 10,
+        median_tokens: 18_000,
+      }),
+      JSON.stringify({
+        type: "scorecard",
+        status: "pass",
+        completed: 10,
+        total: 10,
+        median_tokens: 18_000,
+        passed: true,
+      }),
+    ].join("\n");
+    const rehearsalRes = cli(rehearsalSummaryOnly);
+    expect(rehearsalRes.exitCode).toBe(78);
+    expect(JSON.parse(rehearsalRes.stdout.toString())).toMatchObject({
+      status: "blocked",
+      latest_tokens: null,
+    });
+    const exactHalfOver = readCeremonyStream(synthetic(4, 8, 25_000, 1));
+    expect(exactHalfOver.point?.tokens_to_first_valid_post).toBe(25_000.5);
+    expect(compareCeremonyStreams([synthetic(4, 8, 25_000, 1)])).toMatchObject({
+      status: "over-budget",
+      latest_tokens: 25_000.5,
+    });
   });
 });
