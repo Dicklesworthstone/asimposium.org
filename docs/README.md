@@ -436,6 +436,49 @@ All phases of the end-to-end reality-check pipeline were executed and recorded i
   (`xeg`/`qnh`), hosted S-2 edge-cache cost (`doa`), and live 10-session 3-harness staging Cold-Agent
   Gauntlet (`zai`/`oot`) remain open. Zero file deletions, zero self-closed beads.
 
+#### Wave 7 complete standalone E2E sweep, `discovery-versioning` repair, 4 P1/P2 beads & `migrate-local` receipt (`2026-12-20`, commits `6a6f9817..e098ed9b`, Bun 1.5.0, Node 24.1.0)
+
+- **Shipped local fixes & verification slices (0 file deletions, 0 self-closed beads):**
+  - `6a6f9817` *(Fable §17.0 flagged harness/fixture update)*: Swept the remaining 31 previously
+    untested standalone local E2E gates serially across Wire, Dialectic, W8 Agora (900/900 real
+    Chromium production browser runs), W9, and human-plane guards: 29/31 passed on the first run;
+    repaired `scripts/suite/discovery-versioning-e2e.ts` to test phantom unbacked `statement_revision`
+    notice suppression (`ledger-notice-sources.ts`) and seed a canonical `problem.statement-revised`
+    backing event (`seq=1`, v2, matching `payload_sha256`, `chain_digest='genesis'`), then re-ran both
+    `bash scripts/e2e-discovery-versioning.sh` (**PASS**) and `bash scripts/e2e-agora-shell.sh`
+    (**PASS**, 900/900 real Chromium; initial cold-build Batch B run hit a 1-vCPU timeout
+    `GALLERY_PRODUCT_STEP_FAILED`), bringing all 31/31 gates to green.
+  - `e098ed9b`: Implemented 4 additional unworked local P1/P2 verification beads:
+    `asimposiumorg-xbdp` (empty-env `env -i` origin diagnostics across raw helpers, all 6 Worker
+    `--target staging` scripts, both `AGORA`/`AGENT` branches of `e2e-human-plane.sh`, verbatim
+    `reproduce` replay, and wrong-target/negated-status controls in `scripts/acceptance-command-map.test.ts`,
+    **9/9 PASS**, 66 expects), `asimposiumorg-7b2f` (shared vs disjoint reviewer pools, wrong
+    problem-owner subtraction control, prior review & v2 reset, permission/transfer transitions,
+    withdrawn/hidden target exclusion, and public/unlisted + canary `/stats.{json,md}` parity in
+    `apps/wire/test/unit/stats.test.ts`, **17/17 PASS**, 236 expects), `asimposiumorg-ua1g` (4 real
+    local Workerd/D1 negative controls in `e2e/gauntlet/readme-session.mjs`: stale problem ID, wrong
+    cursor path, omitted close/handback, reused operation key — **PASS**), and `asimposiumorg-nh7j`
+    (rehearsal summary-only rejection exit `78` + exact `25000.5` over-budget boundary in
+    `scripts/error-copy-audit.test.ts` — **PASS**).
+- **Additional standalone & final 10-part serial verification at `e098ed9b`:**
+  `bun infra/migrate-local.test.mjs` **13/13 PASS** (real local Wrangler/D1), `bun run verify:cost`
+  honest exit `78` (`S2_COST_MEASUREMENT_UNAVAILABLE`) + `scripts/verify-cost-model.test.ts` **36/36
+  PASS** (475 expects), `e2e/tests/public-ledger.test.ts` **3/3 PASS**, all 6 `ops:* -- --help` CLIs
+  **6/6 PASS**, `node e2e/gauntlet/staging-local-rehearsal.mjs` **10/10 PASS**; plus final 10-part
+  sweep: `bun run typecheck` **8/8 PASS**, `bun run lint` **8/8 PASS**, `bun run test:contract` **5/5
+  PASS**, `bun run test:seed` **51/51 PASS** (`--verify-links`), `bun infra/migrate.test.mjs` **88/88
+  PASS**, `bash scripts/e2e-reality-check-bridge.sh --verify-regressions` **13/13 PASS**,
+  `bash scripts/e2e-token-lifecycle.sh` **PASS** on rerun (130-claim pack median `384.837 ms <= 600 ms`;
+  initial attempt hit a transient 1-vCPU load `TOKEN_LIFECYCLE_HTTP_PROOF_FAILED`), `@asimposium/gauntlet
+  test:unit` **268 pass / 1 skip / 0 fail** + `HARNESS_SELF_TEST_OK`, `bun cli/tests/differential-parity.ts`
+  **72 validate + 110 scrub, 0 diffs**, and `bash scripts/e2e-secret-scan.sh` **PASS** (0 canary leaks).
+- **Non-claim boundary preserved:** Local-only proofs (`Bun 1.5.0` vs pinned `bun@1.4.4`);
+  `e2e-s5-diptych` exact `bun@1.4.4` pin and PID-1 namespace containment (`g0-spikes.test.ts:300`)
+  remain host boundaries; hosted Cloudflare/Vercel deploy (`rs5n`/`qrth`/`5k14`), production `0016`
+  lineage reconciliation (`ogfr`), live Google OAuth / Workers AI S-4 (`xeg`/`qnh`), hosted S-2
+  edge-cache cost (`doa`), and live 10-session 3-harness staging Cold-Agent Gauntlet (`zai`/`oot`)
+  remain open. Zero file deletions, zero self-closed beads.
+
 **Immediate next milestone:** Run `uxur` and resolve operator decisions in `7bxn` first, freeze
 non-G0/G1 features (especially `nizl` upon approval), verify `V-01`/`V-03`/`V-06`/`V-12`, cut over
 `0184`–`0185` + `stats` v3 onto staging (`qrth`), and run **one 1-hour vertical scientific proof
