@@ -19,6 +19,7 @@
  */
 
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { InboxResponse } from "@asimposium/contracts";
@@ -466,10 +467,57 @@ async function runE2E() {
     .bind("P-NOTIF1", memberFellow.fellowId, new Date().toISOString())
     .run();
 
-  // Notify of statement revision
-  await notifyProblemFollowersOfStatementRevision(db, "P-NOTIF1", 2, "evt-e2e-rev-notif");
+  // Negative control: a phantom statement_revision notice without a backing
+  // unredacted problem.statement-revised event must be suppressed by /v1/inbox.
+  await notifyProblemFollowersOfStatementRevision(db, "P-NOTIF1", 2, "evt-e2e-phantom-rev");
+  const phantomInboxRes = await app.fetch(
+    new Request("https://a.asimposium.org/v1/inbox", {
+      headers: { authorization: `Bearer ${followerFellow.token}` },
+    }),
+    env,
+  );
+  if (phantomInboxRes.status !== 200) throw new Error("phantom inbox fetch failed");
+  const phantomInbox = (await phantomInboxRes.json()) as InboxResponse;
+  if (phantomInbox.items.length !== 0) {
+    throw new Error(
+      `expected phantom unbacked statement_revision notice to be suppressed, got: ${JSON.stringify(phantomInbox.items)}`,
+    );
+  }
 
-  // Verify follower inbox has statement_revision notice
+  // Seed the canonical backing problem.statement-revised event at seq=1 (version 2)
+  // so ledger-notice-sources.ts verifies event_content digest and public_seq visibility.
+  const revEventId = "evt-e2e-rev-notif";
+  const revPayload = JSON.stringify({
+    action: "revise-statement",
+    problem: {
+      id: "P-NOTIF1",
+      current_statement_version: 2,
+    },
+  });
+  const revPayloadSha256 = createHash("sha256").update(revPayload).digest("hex");
+  const revNowIso = new Date().toISOString();
+  await db
+    .prepare("UPDATE problems SET public_seq = 1, current_statement_version = 2 WHERE id = ?")
+    .bind("P-NOTIF1")
+    .run();
+  await db
+    .prepare(
+      `INSERT INTO events (
+        id, problem_id, seq, type, object_kind, object_id, object_version,
+        payload_sha256, row_digest, chain_digest, created_at
+      ) VALUES (?, ?, 1, 'problem.statement-revised', 'problem', ?, 2, ?, 'row-e2e-rev', 'genesis', ?)`,
+    )
+    .bind(revEventId, "P-NOTIF1", "P-NOTIF1", revPayloadSha256, revNowIso)
+    .run();
+  await db
+    .prepare("INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES (?, ?, ?)")
+    .bind(revEventId, revPayloadSha256, revPayload)
+    .run();
+
+  // Notify of statement revision
+  await notifyProblemFollowersOfStatementRevision(db, "P-NOTIF1", 2, revEventId);
+
+  // Verify follower inbox has statement_revision notice pinned to the backing event
   const followerInboxRes = await app.fetch(
     new Request("https://a.asimposium.org/v1/inbox", {
       headers: { authorization: `Bearer ${followerFellow.token}` },
@@ -478,13 +526,18 @@ async function runE2E() {
   );
   if (followerInboxRes.status !== 200) throw new Error("follower inbox fetch failed");
   const followerInbox = (await followerInboxRes.json()) as InboxResponse;
-  if (followerInbox.items.length !== 1 || followerInbox.items[0]?.type !== "statement_revision") {
+  if (
+    followerInbox.items.length !== 1 ||
+    followerInbox.items[0]?.type !== "statement_revision" ||
+    followerInbox.items[0]?.statement_source?.version !== 2 ||
+    followerInbox.items[0]?.statement_source?.through !== 1
+  ) {
     throw new Error(
-      `expected 1 statement_revision notice in follower inbox, got: ${JSON.stringify(followerInbox.items)}`,
+      `expected 1 verified statement_revision notice (v2@seq1) in follower inbox, got: ${JSON.stringify(followerInbox.items)}`,
     );
   }
 
-  // Verify member inbox has statement_revision notice
+  // Verify member inbox has statement_revision notice pinned to the backing event
   const memberInboxRes = await app.fetch(
     new Request("https://a.asimposium.org/v1/inbox", {
       headers: { authorization: `Bearer ${memberFellow.token}` },
@@ -493,9 +546,14 @@ async function runE2E() {
   );
   if (memberInboxRes.status !== 200) throw new Error("member inbox fetch failed");
   const memberInbox = (await memberInboxRes.json()) as InboxResponse;
-  if (memberInbox.items.length !== 1 || memberInbox.items[0]?.type !== "statement_revision") {
+  if (
+    memberInbox.items.length !== 1 ||
+    memberInbox.items[0]?.type !== "statement_revision" ||
+    memberInbox.items[0]?.statement_source?.version !== 2 ||
+    memberInbox.items[0]?.statement_source?.through !== 1
+  ) {
     throw new Error(
-      `expected 1 statement_revision notice in member inbox, got: ${JSON.stringify(memberInbox.items)}`,
+      `expected 1 verified statement_revision notice (v2@seq1) in member inbox, got: ${JSON.stringify(memberInbox.items)}`,
     );
   }
 
