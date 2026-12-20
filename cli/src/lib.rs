@@ -64,7 +64,7 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "VERSION")]
     pub protocol_version: Option<String>,
 
-    /// Optional Ed25519 Proof-of-Possession private key file (0600 JSON, RFC 9421; or ASIMP_POP_KEY_FILE).
+    /// Experimental/staged Ed25519 Proof-of-Possession private key file (0600 JSON, RFC 9421; or ASIMP_POP_KEY_FILE). Bearer tokens are the active launch profile (ADR-11); PoP is not yet enforced by the Worker and PoP-profile credentials fail closed until post-G1 wiring.
     #[arg(long, global = true, value_name = "FILE")]
     pub pop_key: Option<std::path::PathBuf>,
 
@@ -335,7 +335,7 @@ pub enum Command {
     Validate(Box<validate::ValidateArgs>),
     /// Scan a file or stdin offline for P7 credentials and artifact personal addresses.
     Scrub(Box<scrub::ScrubArgs>),
-    /// Manage optional RFC 9421 Ed25519 Proof-of-Possession keypairs (ADR-11 / Fable §5.5).
+    /// [Experimental/staged] Manage RFC 9421 Ed25519 Proof-of-Possession keypairs (ADR-11 / Fable §5.5). Not yet enforced on the Worker; bearer tokens are the active launch profile and PoP-profile credentials fail closed until post-G1 wiring.
     Pop {
         #[command(subcommand)]
         command: PopCommand,
@@ -4870,5 +4870,27 @@ mod coordination_native_tests {
             .expect("new private output file");
         file.write_all(&serde_json::to_vec(&record).expect("output JSON"))
             .expect("retain native result");
+    }
+
+    #[test]
+    fn pop_help_discloses_staged_profile_not_yet_enforced_by_worker() {
+        use clap::CommandFactory;
+        let mut root = Cli::command();
+        let root_help = root.render_long_help().to_string();
+        assert!(
+            root_help.contains("not yet enforced by the Worker"),
+            "root --help must disclose staged --pop-key posture"
+        );
+        let pop_help = root
+            .find_subcommand_mut("pop")
+            .expect("pop subcommand registered")
+            .render_long_help()
+            .to_string();
+        assert!(
+            pop_help.contains("Not yet enforced on the Worker")
+                && pop_help.contains("bearer tokens")
+                && pop_help.contains("fail closed"),
+            "asimp pop --help must disclose experimental/staged PoP posture and fail-closed Worker behavior"
+        );
     }
 }
