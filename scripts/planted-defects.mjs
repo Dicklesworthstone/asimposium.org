@@ -1834,9 +1834,17 @@ export const PLANTS = [
     id: "posture-clear-accepted-in-advance",
     bead: "2i3s",
     file: "apps/wire/src/enrollment/router.ts",
-    // A sponsor clears a posture that never engaged, resetting the count.
+    // A sponsor clears a posture that never engaged, resetting the count. The
+    // insert refuses that on its own too, so the defect takes both guards out.
     find: "      if (!(await postureOf(options.db, parsed.data.fellow_id)).quarantineFirst) {",
     replace: "      if (false) {",
+    also: [
+      {
+        file: "apps/wire/src/moderation/posture.ts",
+        find: '         AND (${engagedPostureSinceSql("?2")}) IS NOT NULL\n',
+        replace: "",
+      },
+    ],
     command: LANE("moderation"),
   },
   {
