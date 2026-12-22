@@ -543,11 +543,23 @@ test("same-key concurrent consent replays once and competing keys cannot duplica
   const f = await queued();
   await hold(f);
   await approve(f);
+  const activity = () =>
+    f.sql
+      .query<{ last_activity_at: string | null }, [string]>(
+        "SELECT last_activity_at FROM sessions WHERE session_id=?",
+      )
+      .get(f.session)!.last_activity_at;
+  const quiet = () => f.sql.query("UPDATE sessions SET last_activity_at=NULL").run();
+  quiet();
   const receipts = await Promise.all(Array.from({ length: 12 }, () => retry(f)));
+  assert.ok(activity(), "fresh owner consent is work in its session (ejsx.10)");
+  quiet();
   assert.equal(new Set(receipts.map((r) => JSON.stringify(r))).size, 1);
   assert.equal(f.count("artifact_publication_review_releases"), 1);
   await assert.rejects(() => retry(f, "other-key"), /CONFLICT/);
   await assert.rejects(() => retry(f, "owner-consent", 1), /CONFLICT/);
+  assert.deepEqual(await retry(f), receipts[0]);
+  assert.equal(activity(), null, "a refused consent and a replay are not");
   assert.equal(f.publicStore.writes(), 0);
 });
 

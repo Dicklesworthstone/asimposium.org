@@ -498,6 +498,57 @@ describe("reviewed sponsor suspension", () => {
     }
   });
 
+  test("a write already under way cannot join a suspended Fellow's session, explicit or implicit", async () => {
+    const f = await fixture();
+    try {
+      const now = new Date().toISOString();
+      f.sql
+        .query("INSERT INTO problems(id, created_at, updated_at) VALUES ('P-DIRECT', ?, ?)")
+        .run(now, now);
+      for (const [session, problem, inflight] of [
+        ["explicit", "P-SUSPEND", null],
+        ["implicit", "P-DIRECT", 2],
+      ] as const)
+        f.sql
+          .query(`INSERT INTO sessions(session_id, fellow_id, problem_id, opened_at,
+              last_heartbeat_at, idle_close_at, implicit_inflight) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+          .run(
+            session,
+            f.binding.fellowId,
+            problem,
+            now,
+            now,
+            new Date(Date.now() + 3600000).toISOString(),
+            inflight,
+          );
+      const rows = () => f.sql.query("SELECT * FROM sessions ORDER BY session_id").all();
+      // The columns a direct write sets when it joins an open session.
+      const join = (session: string) =>
+        f.sql
+          .query(`UPDATE sessions SET idle_close_at = '2099-01-01T00:00:00.000Z',
+              implicit_inflight = implicit_inflight + 1 WHERE session_id = ?`)
+          .run(session);
+      join("implicit");
+      await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "join");
+      const before = rows();
+      for (const session of ["explicit", "implicit"])
+        expect(() => join(session)).toThrow("SPONSOR_SUSPENDED");
+      expect(() =>
+        f.sql.exec("UPDATE sessions SET implicit_inflight = NULL WHERE session_id = 'implicit'"),
+      ).toThrow("SPONSOR_SUSPENDED");
+      expect(rows()).toEqual(before);
+      // A request that is finishing can still give its count back.
+      f.sql.exec(
+        "UPDATE sessions SET implicit_inflight = implicit_inflight - 1 WHERE session_id = 'implicit'",
+      );
+      expect(
+        f.sql.query("SELECT implicit_inflight FROM sessions WHERE session_id = 'implicit'").get(),
+      ).toEqual({ implicit_inflight: 2 });
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("suspension leaves the existing account deletion path usable without losing its audit", async () => {
     const f = await fixture();
     try {

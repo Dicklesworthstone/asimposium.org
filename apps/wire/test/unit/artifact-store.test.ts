@@ -1193,9 +1193,25 @@ test("daily count and plan's 200 MiB limit stop unbounded capability issuance", 
 
 test("uploaded bytes verify into private CAS, download by owner, and survive session close", async () => {
   await withArtifactFixture(async (f) => {
+    // Declaring an upload and completing it are each work in the session; a
+    // repeated completion is not (ejsx.10).
+    const activity = () =>
+      f.sql
+        .query<{ last_activity_at: string | null }, [string]>(
+          "SELECT last_activity_at FROM sessions WHERE session_id = ?",
+        )
+        .get(f.declaration.sessionId)!.last_activity_at;
+    const quiet = () =>
+      f.sql
+        .query("UPDATE sessions SET last_activity_at = NULL WHERE session_id = ?")
+        .run(f.declaration.sessionId);
     const receipt = await f.create();
+    assert.ok(activity(), "a declared upload is work");
+    quiet();
     f.objects.set(artifactStagingKey(receipt.upload_id), bytes);
     const result = await f.complete(receipt.upload_id);
+    assert.ok(activity(), "a completed upload is work");
+    quiet();
     assert.equal(result.state, "verified");
     assert.equal(result.content_type, "text/plain; charset=utf-8");
     assert.deepEqual(
@@ -1203,6 +1219,7 @@ test("uploaded bytes verify into private CAS, download by owner, and survive ses
       ["presigned", "verified"],
     );
     assert.deepEqual(await f.complete(receipt.upload_id), result);
+    assert.equal(activity(), null, "completing it again is not");
     f.sql.exec(`UPDATE sessions SET closed_at = '${iso()}'`);
     assert.deepEqual((await f.read(receipt.upload_id)).bytes, bytes);
     assert.deepEqual(f.writes, [`cas/sha256/${receipt.sha256}`]);

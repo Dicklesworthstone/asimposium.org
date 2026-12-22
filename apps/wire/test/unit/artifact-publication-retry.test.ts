@@ -82,6 +82,13 @@ const retry = (f: Fixture, key = "recover", generation = 0) =>
     { ...f.retryInput, expected_retry_generation: generation },
     key,
   );
+const activity = (f: Fixture) =>
+  f.sql
+    .query<{ last_activity_at: string | null }, [string]>(
+      "SELECT last_activity_at FROM sessions WHERE session_id=?",
+    )
+    .get(f.session)!.last_activity_at;
+const quiet = (f: Fixture) => f.sql.query("UPDATE sessions SET last_activity_at=NULL").run();
 const publishedRows = (f: Fixture) =>
   f.sql.query("SELECT * FROM artifact_publications ORDER BY publication_id").all();
 const oldAudit = (f: Fixture) =>
@@ -146,11 +153,17 @@ for (const kind of ["claim", "hypothesis"] as const) {
       retry_path: `/v1/artifact-publications/${f.id}/retry`,
       expected_retry_generation: 0,
     });
+    quiet(f);
     await assert.rejects(() => retry(f), { code: "CONFLICT" });
     assert.deepEqual(await job(f), heldJob);
     assert.equal(f.count("artifact_publication_retries"), 0);
+    assert.equal(activity(f), null, "a refused recovery is not work");
     restoreContent(f);
     const receipt = ArtifactPublicationRetryReceiptSchema.parse(await retry(f));
+    assert.ok(activity(f), "an accepted recovery is work in its session (ejsx.10)");
+    quiet(f);
+    assert.deepEqual(await retry(f), receipt);
+    assert.equal(activity(f), null, "its replay is not");
     assert.equal(receipt.initial_delivery, "queued");
     assert.equal(receipt.retry_generation, 1);
     assert.deepEqual(unchanged(f), before);

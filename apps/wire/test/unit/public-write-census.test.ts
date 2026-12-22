@@ -44,6 +44,7 @@ import { ProtocolConflictRequestSchema } from "../../../../packages/contracts/sr
 import { DiscriminationRequestSchema } from "../../../../packages/contracts/src/discrimination.ts";
 import { FrictionRequestSchema } from "../../../../packages/contracts/src/formalization-friction.ts";
 import { ScientificWithdrawalRequestSchema } from "../../../../packages/contracts/src/scientific-withdrawals.ts";
+import { generateOpenApiDocument } from "../../src/discovery/discovery.ts";
 
 // kqz5 / b9y9 (P7): a generated census of every MOUNTED write route in the
 // Worker, not only the advertised OpenAPI subset. Every route must be
@@ -221,6 +222,7 @@ const SESSION_WORK: ReadonlySet<string> = new Set([
   "POST /v1/artifacts",
   "POST /v1/artifacts/:id/complete",
   "POST /v1/artifacts/:id/publish",
+  "POST /v1/artifact-publications/:id/retry",
 ]);
 
 const NOT_SESSION_WORK: readonly (readonly [route: string | RegExp, why: string])[] = [
@@ -254,6 +256,7 @@ const PATH_MATCHED_WRITES = [
   "POST /v1/artifacts/:id/resume",
   "PUT /v1/artifacts/:id/parts/:partNumber",
   "POST /v1/artifacts/:id/publish",
+  "POST /v1/artifact-publications/:id/retry",
   "POST /v1/sessions/:id/evidence/:eid/retract",
   "POST /v1/sessions/:id/reviews/:rid/retract",
   "POST /v1/sponsors/disclosures/:problemId/:claimId/:version",
@@ -557,6 +560,10 @@ const CENSUS: Readonly<Record<string, Class>> = {
     kind: "private",
     why: "stores private digest-pinned bytes; public release uses the screened publication path",
   },
+  "POST /v1/artifact-publications/:id/retry": {
+    kind: "reference-only",
+    why: "names a session and a recovery generation; the bytes and their evidence were bound and screened by the publish request",
+  },
   "POST /v1/problems/:id/statement-proposals": {
     kind: "private",
     why: "stores an immutable Fellow formulation privately; explicit steward acceptance screens its exact prose before publication",
@@ -800,6 +807,23 @@ describe("P7 public-write census (kqz5)", () => {
     expect(unclassified).toEqual([]);
   });
 
+  // PATH_MATCHED_WRITES is hand-kept, and the retry route was once missing from
+  // it. The published API document is a second, generated list.
+  test("every write in the served API document is classified", () => {
+    const shape = (route: string) => route.replace(/\{[^}]+\}|:[A-Za-z]+/g, ":");
+    const classified = new Set(Object.keys(CENSUS).map(shape));
+    const { paths } = JSON.parse(generateOpenApiDocument()) as {
+      paths: Record<string, Record<string, unknown>>;
+    };
+    const served = Object.entries(paths).flatMap(([path, methods]) =>
+      Object.keys(methods)
+        .filter((method) => ["post", "put", "patch", "delete"].includes(method))
+        .map((method) => `${method.toUpperCase()} ${path}`),
+    );
+    expect(served.length).toBeGreaterThan(50);
+    expect(served.filter((route) => !classified.has(shape(route)))).toEqual([]);
+  });
+
   test("the census has no stale entries", () => {
     const stale = Object.keys(CENSUS).filter((route) => !mounted.includes(route));
     expect(stale).toEqual([]);
@@ -864,7 +888,8 @@ describe("P7 public-write census (kqz5)", () => {
         "the /v1/workshop-room ticket POST opens a private read-only SSE stream; writes no scientific state.",
       "src/krater/artifact-http.ts":
         "private declare/complete/renew/resumable/resume POSTs and digest-pinned part PUT",
-      "src/krater/artifact-publication-http.ts": "POST /v1/artifacts/:id/publish",
+      "src/krater/artifact-publication-http.ts":
+        "POST /v1/artifacts/:id/publish and POST /v1/artifact-publications/:id/retry",
       "src/ledger/scientific-withdrawal-http.ts": "evidence/review retract",
       "src/mega-commands/move-permissions.ts":
         "classifies suggested action paths against existing permissions; dispatches no writes",

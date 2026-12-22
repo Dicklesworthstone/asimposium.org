@@ -1,6 +1,7 @@
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
 import { openScreeningCase } from "../moderation/store.ts";
+import { sessionActivityStatements } from "../sessions/activity.ts";
 import { MAX_ARTIFACT_PUBLICATION_SCREEN_BYTES } from "./artifact-inspection.ts";
 import { type PublicationBytes, readPublicationBytes } from "./artifact-publication-bytes.ts";
 import {
@@ -406,7 +407,7 @@ export async function authorizeArtifactPublicationReview(input: {
     release_receipt_json: releaseReceipt(job, d, decisionDigest, retryId, at),
   };
   const columns = Object.keys(row);
-  const saved = await db
+  const insert = db
     .prepare(`INSERT INTO artifact_publication_review_releases(${columns.join(",")})
     SELECT ${columns.map(() => "?").join(",")} WHERE EXISTS (
       SELECT 1 FROM artifact_publication_review_decisions d WHERE d.publication_id=?
@@ -433,9 +434,20 @@ export async function authorizeArtifactPublicationReview(input: {
       d.after_state_digest,
       d.appeal_decision_digest,
       ...publicationPinBindings(job, input.pin),
-    )
-    .run();
-  if (!saved.success || saved.meta.changes !== 1) throw new ArtifactPublicationError("CONFLICT");
+    );
+  const [saved] = await db.batch([
+    insert,
+    ...sessionActivityStatements(
+      db,
+      {
+        sessionId: input.sessionId,
+        fellowId: actor.fellowId,
+        about: [input.pin.evidence.target_id],
+      },
+      { kind: "artifact-publication-retry", retryId },
+    ),
+  ]);
+  if (!saved?.success || saved.meta.changes !== 1) throw new ArtifactPublicationError("CONFLICT");
 }
 
 /** Reconcile an already durable release without reusing a current bearer or

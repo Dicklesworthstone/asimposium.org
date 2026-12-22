@@ -29,6 +29,7 @@ export type AcceptedWork =
   | { readonly kind: "statement-proposal"; readonly proposalId: string }
   | { readonly kind: "artifact-declared"; readonly uploadId: string }
   | { readonly kind: "artifact-verified"; readonly uploadId: string; readonly verifiedAt: number }
+  | { readonly kind: "artifact-publication-retry"; readonly retryId: string }
   | {
       readonly kind: "private-write";
       readonly scope: string;
@@ -65,6 +66,14 @@ function acceptedSql(work: AcceptedWork): {
         sql: `EXISTS (SELECT 1 FROM artifact_uploads
           WHERE upload_id = ? AND state = 'verified' AND verified_at = ?)`,
         values: [work.uploadId, work.verifiedAt],
+      };
+    case "artifact-publication-retry":
+      // One retry is either a requeued recovery or the owner's consent to a
+      // reviewed release. Each has its own table.
+      return {
+        sql: `(EXISTS (SELECT 1 FROM artifact_publication_retries WHERE retry_id = ?)
+          OR EXISTS (SELECT 1 FROM artifact_publication_review_releases WHERE retry_id = ?))`,
+        values: [work.retryId, work.retryId],
       };
     case "private-write":
       return {

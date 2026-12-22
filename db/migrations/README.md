@@ -10,7 +10,9 @@ Migration `0188_session_activity.sql` adds the nullable `sessions.last_activity_
 last had a write accepted in that session (Fable §5.5/§7.5, `asimposiumorg-rc1222-epic-ejsx.10`).
 Idle closing and lease staleness use the later of it and `last_heartbeat_at`; public presence reports
 heartbeats only. It recreates two `sessions` triggers from 0112 so that a suspended sponsor's Fellow
-cannot move the new column and an erased draft cannot change it. Apply before the matching Worker.
+cannot move the new column and an erased draft cannot change it, and adds
+`suspended_sponsor_session_join`, which stops that Fellow's direct writes from joining a session.
+Apply before the matching Worker.
 
 Migration `0187_fellow_claim_rate_limit.sql` adds `fellow_claim_attempts` to enforce the Fable §14.2
 / W6.7 (`asimposiumorg-irg`) 10/hour/IP pairing-completion rate limit on `POST /v1/fellows` using a

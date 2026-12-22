@@ -1974,6 +1974,11 @@ try {
   });
   const recover = (publication, body, key, expected = 202, token = reviewerTokenB) =>
     call(retryPath(publication), body, token, expected, key);
+  const lastActivity = async () => {
+    const [row] = await fixtures.snapshotRows("sessions", "session_id", sessionB.data.session_id);
+    assert.ok(row);
+    return row.last_activity_at;
+  };
   const recoverySnapshot = async (publication) => {
     const original = (await publicationRows("artifact_publications", publication))[0];
     assert.ok(original);
@@ -1994,6 +1999,7 @@ try {
       retryAudit: await publicationRows("artifact_publication_retry_audit", publication),
       reviews: await publicationRows("artifact_publication_reviews", publication),
       reviewReleases: await publicationRows("artifact_publication_review_releases", publication),
+      lastActivity: await lastActivity(),
     };
   };
   const assertOriginalPublication = (before, after) => {
@@ -2037,6 +2043,7 @@ try {
     assert.equal(receipt.status_path, publication.status_path);
     const after = await recoverySnapshot(publication);
     assertOriginalPublication(before, after);
+    assert.ok(after.lastActivity > before.lastActivity, "accepted recovery is session activity");
     assert.equal(after.jobs[0].state, "queued");
     assert.equal(after.jobs[0].retry_generation, generation + 1);
     for (const name of ["attempts", "screen_attempts", "last_screen_json"])
@@ -2516,6 +2523,7 @@ try {
 
   const reviewedConsentBody = recoveryBody(0);
   const reviewedConsentKey = "reviewed-owner-consent";
+  const activityBeforeConsent = await lastActivity();
   const reviewedConsentResponse = await recover(
     reviewedPublication,
     reviewedConsentBody,
@@ -2540,6 +2548,7 @@ try {
   };
   const authorized = await recoverySnapshot(reviewedPublication);
   assertReviewedPublication(authorized);
+  assert.ok(authorized.lastActivity > activityBeforeConsent, "owner consent is session activity");
   assert.deepEqual(
     authorized.legacyAudit.map((row) => row.state),
     ["queued", "held", "release-authorized"],

@@ -3,6 +3,7 @@ import {
   ArtifactPublicationRetryRequestSchema,
 } from "@asimposium/contracts/artifact-publications";
 import { authorizeFellowWrite, type FellowCredentialBinding } from "../enrollment/service.ts";
+import { sessionActivityStatements } from "../sessions/activity.ts";
 import { ArtifactInspectionError } from "./artifact-inspection.ts";
 import { readPublicationBytes } from "./artifact-publication-bytes.ts";
 import {
@@ -244,7 +245,7 @@ export async function retryArtifactPublication(
     };
     const columns = Object.keys(row),
       values = Object.values(row);
-    const saved = await db
+    const insert = db
       .prepare(`INSERT INTO artifact_publication_retries (${columns.join(",")})
       SELECT ${columns.map(() => "?").join(",")} WHERE EXISTS (
         SELECT 1 FROM artifact_publication_jobs j WHERE j.publication_id = ? AND j.state = 'held'
@@ -257,9 +258,20 @@ export async function retryArtifactPublication(
         job.retry_generation,
         job.updated_at,
         ...publicationPinBindings(job, pin),
-      )
-      .run();
-    if (!saved.success || saved.meta.changes !== 1) {
+      );
+    const [saved] = await db.batch([
+      insert,
+      ...sessionActivityStatements(
+        db,
+        {
+          sessionId: input.session_id,
+          fellowId: actor.fellowId,
+          about: [pin.evidence.target_id],
+        },
+        { kind: "artifact-publication-retry", retryId: row.retry_id },
+      ),
+    ]);
+    if (!saved?.success || saved.meta.changes !== 1) {
       const winner = await replay();
       if (winner) return winner;
       return fail("CONFLICT");

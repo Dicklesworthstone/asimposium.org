@@ -181,10 +181,25 @@ test("work about a leased object renews that lease and no other", async () => {
   await f.post(`${f.path}/workshop`, f.note());
   expect(Date.parse(await f.leasedUntil(about.lease_id))).toBeLessThan(Date.now() + 11 * MINUTE);
   await f.post(`${f.path}/evidence`, f.evidence(first));
-  expect(Date.parse(await f.leasedUntil(about.lease_id))).toBeGreaterThan(
-    Date.now() + 2 * HOUR - MINUTE,
-  );
+  const renewed = Date.parse(await f.leasedUntil(about.lease_id));
+  expect(renewed).toBeGreaterThan(Date.now() + 2 * HOUR - MINUTE);
+  expect(renewed).toBeLessThanOrEqual(Date.now() + 2 * HOUR);
   expect(await f.leasedUntil(other.lease_id)).toBe(otherBefore);
+  // Another Fellow's work about the same claim is not the holder's work.
+  const peer = await addApprovedFellow(f, { suffix: "renewal-peer", scopes: ["promote"] });
+  const peerSession = SessionOpenResponseSchema.parse(
+    await f.post("/v1/sessions", { problem_id: "P-4DSP" }, 201, "renewal-peer-open", peer.call),
+  ).session_id;
+  await f.shorten(about.lease_id, 10 * MINUTE);
+  const holderBefore = await f.leasedUntil(about.lease_id);
+  await f.post(
+    `/v1/sessions/${peerSession}/evidence`,
+    { ...f.evidence(first), body_md: "A peer checks one more class." },
+    201,
+    "renewal-peer-evidence",
+    peer.call,
+  );
+  expect(await f.leasedUntil(about.lease_id)).toBe(holderBefore);
   await f.shorten(about.lease_id, -SECOND);
   const lapsed = await f.leasedUntil(about.lease_id);
   await f.post(`${f.path}/evidence`, {
@@ -279,6 +294,7 @@ test("nothing moves without the proof, for another Fellow, backwards, or in a cl
     { kind: "review-case", caseId: "SC-NEVER-OPENED" },
     { kind: "statement-proposal", proposalId: "SPR-NEVER-STORED" },
     { kind: "artifact-declared", uploadId: "U-NEVER-DECLARED" },
+    { kind: "artifact-publication-retry", retryId: "APR-NEVER-STORED" },
     { kind: "artifact-verified", uploadId: "U-NEVER-VERIFIED", verifiedAt: Date.now() },
     {
       kind: "private-write",

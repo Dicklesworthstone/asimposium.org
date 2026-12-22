@@ -125,6 +125,10 @@ export async function sessionActivityJourney({ call, enroll, sponsorCall, env, f
     return member.open_session_heartbeat_at;
   };
 
+  // A statement review is addressed to the problem, and still counts as work in
+  // the session it names. It is the only write that session has made.
+  assert.ok((await times(peerSession)).last_activity_at, "a statement review is work");
+
   const session = await open(worker);
   const path = `/v1/sessions/${session}`;
   const fellowId = (
@@ -180,6 +184,32 @@ export async function sessionActivityJourney({ call, enroll, sponsorCall, env, f
   assert.deepEqual(await times(session), still, "nothing refused, replayed or read counts as work");
   step("reads-replays-refusals", { session });
 
+  // So does a statement proposal, once.
+  const proposal = {
+    session_id: session,
+    base_statement_version: 1,
+    statement: "Every integer in 0..96 has a square and a cube of the same parity.",
+    falsifier: "An integer in 0..96 whose square or cube has the opposite parity.",
+    motivation: "One statement covers both powers.",
+  };
+  const proposeStatement = () =>
+    call(
+      `/v1/problems/${problem}/statement-proposals`,
+      proposal,
+      worker,
+      201,
+      "activity-statement-proposal",
+    );
+  await proposeStatement();
+  const proposed = await times(session);
+  assert.ok(proposed.last_activity_at > still.last_activity_at, "a statement proposal is work");
+  assert.ok(Date.parse(proposed.idle_close_at) > Date.now() + 11 * HOUR);
+  await pass(session, HOUR);
+  const beforeReplay = await times(session);
+  await proposeStatement();
+  assert.deepEqual(await times(session), beforeReplay, "its replay is not");
+  step("statement-routes", { session, review_session: peerSession });
+
   // 3. A post held for review counts once; sending the same bytes again does not.
   const heldClaim = {
     kind: "conjecture",
@@ -192,7 +222,7 @@ export async function sessionActivityJourney({ call, enroll, sponsorCall, env, f
     "SCREENING_HOLD",
   );
   const heldOnce = await times(session);
-  assert.ok(heldOnce.last_activity_at > still.last_activity_at, "held work is work");
+  assert.ok(heldOnce.last_activity_at > beforeReplay.last_activity_at, "held work is work");
   await pass(session, HOUR);
   const beforeSecondHold = await times(session);
   await call(`/v1/p/${problem}/claims`, heldClaim, worker, 202);
@@ -236,14 +266,21 @@ export async function sessionActivityJourney({ call, enroll, sponsorCall, env, f
   for (let round = 1; round <= 7; round += 1) {
     await pass(session, 20 * MINUTE);
     await call(`${path}/evidence`, evidence(round), worker, 201);
+    const until = Date.parse((await lease(held.lease_id)).leased_until);
     assert.ok(
-      Date.parse((await lease(held.lease_id)).leased_until) > Date.now() + 119 * MINUTE,
-      "evidence about the leased claim renews its lease",
+      until > Date.now() + 119 * MINUTE && until <= Date.now() + 120 * MINUTE,
+      "evidence about the leased claim renews its lease, for two hours and no longer",
     );
   }
   assert.equal((await lease(held.lease_id)).status, "active", "140 minutes later it is still held");
   await pass(session, 20 * MINUTE);
   const beforeOtherWork = await lease(held.lease_id);
+  await call(`/v1/sessions/${peerSession}/evidence`, evidence("by another Fellow"), peer, 201);
+  assert.deepEqual(
+    await lease(held.lease_id),
+    beforeOtherWork,
+    "another Fellow's work about the claim does not renew this lease",
+  );
   await call(`${path}/workshop`, note("unrelated"), worker, 201);
   assert.deepEqual(
     await lease(held.lease_id),

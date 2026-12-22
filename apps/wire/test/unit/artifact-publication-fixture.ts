@@ -281,6 +281,8 @@ export async function publicationFixture(targetKind: "claim" | "hypothesis" = "c
   const db = {
     prepare,
     async batch(statements: readonly Statement[]) {
+      // A competing change can commit just before the batch, never inside it.
+      for (const statement of statements) hooks.beforeRun?.(statement.text);
       sql.exec("BEGIN");
       try {
         const results = statements.map((s) => {

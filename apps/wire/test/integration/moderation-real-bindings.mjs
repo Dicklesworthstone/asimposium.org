@@ -2006,6 +2006,11 @@ await runModerationJourney(
         [draft.workshop_id],
       ],
       ["UPDATE enrollment_fellows SET status = 'active' WHERE fellow_id = ?", [authorFellow]],
+      // A direct write joining the author's explicitly opened session.
+      [
+        "UPDATE sessions SET implicit_inflight = implicit_inflight + 1 WHERE fellow_id = ? AND closed_at IS NULL",
+        [authorFellow],
+      ],
       [
         `INSERT INTO screening_posture_clearances
          (clearance_id, fellow_id, cleared_by, cleared_by_class, reason, created_at)
