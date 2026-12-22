@@ -109,7 +109,9 @@ export function publicWatchPath(path: string): "cursor" | "face" | "sse" | undef
     );
   const previews = /^\/p\/([^/]+)\/(citations|commentary)\.json$/.exec(decoded);
   if (problem && PROBLEM.test(problem[1] ?? "")) {
-    permitted = [];
+    // A merged problem's own digest is read without following the merge.
+    if (query.has("redirect") && query.get("redirect") !== "false") return undefined;
+    permitted = ["redirect"];
   } else if (
     claim &&
     PROBLEM.test(claim[1] ?? "") &&

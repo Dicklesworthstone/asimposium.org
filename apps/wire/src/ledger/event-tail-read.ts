@@ -50,6 +50,7 @@ interface TailRow {
   public_seq: number;
   through: number;
   unlisted: number;
+  merged?: number;
   seq: number | null;
   id: string | null;
   type: string | null;
@@ -161,12 +162,13 @@ export const PROBLEM_NOT_HIDDEN_SQL = `NOT ${hiddenByContentControlSql("problems
 
 const EVENT_TAIL_CUT = `
 WITH cut AS (
-  SELECT id, public_seq, unlisted, COALESCE(?, public_seq) AS through
+  SELECT id, public_seq, unlisted, canonical_problem_id IS NOT NULL AS merged,
+    COALESCE(?, public_seq) AS through
   FROM problems WHERE id = ? AND status != 'private-draft'
     AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}
 )`;
 
-const EVENT_ENVELOPE_COLUMNS = `SELECT p.id AS problem_id, p.public_seq, p.through, p.unlisted, e.seq,
+const EVENT_ENVELOPE_COLUMNS = `SELECT p.id AS problem_id, p.public_seq, p.through, p.unlisted, p.merged, e.seq,
   CASE WHEN length(CAST(e.id AS BLOB)) <= 128 THEN e.id END AS id,
   CASE WHEN length(CAST(e.type AS BLOB)) <= 96 THEN e.type END AS type,
   CASE WHEN length(CAST(e.object_kind AS BLOB)) <= 32 THEN e.object_kind END AS object_kind,
@@ -406,7 +408,7 @@ async function readEventWindow(
   query: EventTailQuery,
   mode: "page" | "recent",
   capture?: TailCapture,
-): Promise<{ page: EventTailPage; unlisted: boolean } | null> {
+): Promise<{ page: EventTailPage; unlisted: boolean; merged: boolean } | null> {
   if (
     !EVENT_TAIL_PROBLEM_PATTERN.test(problemId) ||
     !safeInteger(query.since) ||
@@ -468,6 +470,7 @@ async function readEventWindow(
   const wait = query.wait === undefined ? {} : { wait: query.wait };
   return {
     unlisted: first.unlisted === 1,
+    merged: first.merged === 1,
     page: {
       schema: EVENT_TAIL_SCHEMA_ID,
       events,

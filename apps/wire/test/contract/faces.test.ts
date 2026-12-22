@@ -837,9 +837,10 @@ describe("face wire format", () => {
         ].flatMap((section) => ["md", "json", "html"].map((face) => `/p/{id}/${section}.${face}`)),
         "/p/{id}/commentary",
         "/p/{id}/gaps",
-        // Research lists (@asimposium/contracts/research-lists) and public
-        // integrity notices, with the Agora 308s for their suffixed faces.
-        ...["evidence", "integrity", "reviews"].flatMap((collection) =>
+        // Research lists (@asimposium/contracts/research-lists), public
+        // integrity notices and the merge record, with the Agora 308s for
+        // their suffixed faces.
+        ...["evidence", "integrity", "merges", "reviews"].flatMap((collection) =>
           ["", ".html", ".json", ".md"].map((suffix) => `/p/{id}/${collection}${suffix}`),
         ),
         "/p/{id}/citations/{target}",
@@ -3137,7 +3138,9 @@ describe("W6.1 public faces: TOON, full pack, orders/moves, and claims", () => {
         -- As db/migrations/0062_problem_governance.sql defines it; the public
         -- moves head reads it to skip archived read-only problems.
         admission_mode TEXT NOT NULL DEFAULT 'open'
-          CHECK (admission_mode IN ('open', 'approval-required', 'invite-only', 'archived-read-only'))
+          CHECK (admission_mode IN ('open', 'approval-required', 'invite-only', 'archived-read-only')),
+        -- The same migration; an event tail reads it to say that a problem was merged.
+        canonical_problem_id TEXT REFERENCES problems(id)
       );
       CREATE TABLE problem_statement_versions (
         problem_id TEXT NOT NULL,

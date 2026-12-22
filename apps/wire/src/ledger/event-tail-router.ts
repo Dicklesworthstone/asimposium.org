@@ -147,6 +147,7 @@ export function createEventTailRoutes(
         format,
         result.unlisted,
         query.wait ? result.waitOutcome : undefined,
+        result.merged,
       );
     } catch (error) {
       return refusal(
@@ -203,6 +204,7 @@ export function createEventTailRoutes(
         format,
         result.unlisted,
         varyAccept,
+        result.merged,
       );
     } catch {
       return refusal("unavailable", c.req.method);

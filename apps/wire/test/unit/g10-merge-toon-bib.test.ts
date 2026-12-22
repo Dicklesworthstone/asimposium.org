@@ -76,13 +76,14 @@ describe("G-10: merged-problem 308 redirects, toon in well-known, events?format=
       expect(oldHead.status).toBe(308);
       expect(oldHead.headers.get("location")).toBe("/p/P-CANON.md");
 
-      // 5. Subpath preserved
+      // 5. An address below the merged problem keeps the merged problem's record
       const oldClaims = await app.fetch(
         new Request("https://a.asimposium.org/p/P-OLD/claims.json"),
         env,
       );
-      expect(oldClaims.status).toBe(308);
-      expect(oldClaims.headers.get("location")).toBe("/p/P-CANON/claims.json");
+      expect(oldClaims.status).toBe(200);
+      expect(oldClaims.headers.get("location")).toBeNull();
+      expect(await oldClaims.text()).toContain("P-OLD");
 
       // 6. ?redirect=false serves merged problem directly (200)
       const noRedir = await app.fetch(

@@ -852,7 +852,6 @@ export async function problemGovernanceJourney({
     {
       action: "merge",
       canonical_problem_id: problem2Id,
-      claim_mapping: { "C-1": "C-1" },
     },
     200,
   );

@@ -5,9 +5,9 @@ import {
   ProblemLifecycleActionRequestSchema,
   type ProblemMergeResponse,
   type ProblemRetirementResponse,
-  PublicClaimTargetSchema,
   PublicLedgerProblemIdSchema,
 } from "@asimposium/contracts";
+import { type ClaimMapping, ClaimMappingSchema } from "@asimposium/contracts/problem-merges";
 import { isCanonicalSponsorId } from "./sponsor-id";
 
 /** The sponsor can fork an existing formulation, but cannot author a new one. */
@@ -72,43 +72,23 @@ export function parseProblemWorkspaceCommand(
     command.canonical_problem_id === problemId
   )
     return undefined;
-  const mapping = Object.entries(command.claim_mapping ?? {});
-  if (
-    mapping.length > 32 ||
-    mapping.some(([from, to]) =>
-      [from, to].some(
-        (reference) =>
-          reference.length > 128 ||
-          reference.trim() !== reference ||
-          !PublicClaimTargetSchema.safeParse(reference).success,
-      ),
-    )
-  )
-    return undefined;
   return command;
 }
 
+/** Complete rows only: a claim of this problem and one version of a claim of
+ * the surviving one. The merge contract decides what each may look like. */
 export function workspaceClaimMapping(
   rows: readonly { readonly source: string; readonly target: string }[],
-): Record<string, string> | undefined {
+): ClaimMapping | undefined {
   const result: Record<string, string> = {};
   for (const row of rows) {
     const source = row.source.trim();
     const target = row.target.trim();
     if (source === "" && target === "") continue;
-    if (
-      source === "" ||
-      target === "" ||
-      Object.hasOwn(result, source) ||
-      source.length > 128 ||
-      target.length > 128 ||
-      !PublicClaimTargetSchema.safeParse(source).success ||
-      !PublicClaimTargetSchema.safeParse(target).success
-    )
-      return undefined;
+    if (Object.hasOwn(result, source)) return undefined;
     result[source] = target;
   }
-  return Object.keys(result).length <= 32 ? result : undefined;
+  return ClaimMappingSchema.safeParse(result).data;
 }
 
 const RECOVERY_VERSION = "asimposium.problem-workspace-recovery.v1";

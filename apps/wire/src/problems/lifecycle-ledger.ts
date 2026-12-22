@@ -72,6 +72,7 @@ import {
   problemCreationQuotaUnavailableProblem,
   problemCreationRateLimitedProblem,
 } from "./creation-quota.ts";
+import { unknownMappedClaim } from "./merges-read.ts";
 import {
   loadProblemPublicationSnapshot,
   type ProblemPublicationSnapshot,
@@ -723,6 +724,27 @@ export async function applyPublicProblemGovernance(
     // Recheck target eligibility when the source retires. In particular,
     // simultaneous A -> B and B -> A merges must not create a redirect cycle.
     lineageGuard = lineageFormulationGuard(publishedCanonical, true, guarded);
+    if (action.claim_mapping !== undefined) {
+      const unknown = await unknownMappedClaim(
+        db,
+        problem.id,
+        action.canonical_problem_id,
+        action.claim_mapping,
+      );
+      if (unknown !== undefined)
+        return refusal(
+          "CLAIM_NOT_FOUND",
+          422,
+          `The claim mapping names ${unknown.claim} of ${unknown.problem_id}, which does not exist.`,
+          "Map a claim of this problem, without a version, to one exact claim version of the canonical problem. Omit claim_mapping when no claim corresponds.",
+          {
+            action: "merge",
+            canonical_problem_id: "P-EXAMPLE",
+            claim_mapping: { "C-3": "C-7@2" },
+            headers: { "Idempotency-Key": "merge-1" },
+          },
+        );
+    }
   }
 
   const targetRefused = await governanceTargetRefusal(db, action, sponsorId);

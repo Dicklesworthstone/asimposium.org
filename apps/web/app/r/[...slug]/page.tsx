@@ -9,10 +9,12 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { EventHistoryEntry, EventHistoryOmissions } from "@/components/event-history";
+import { MergeNotice } from "@/components/problem-merges";
 import { PublicLedgerLive } from "@/components/public-ledger-live";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { ReportLink } from "@/components/report-panel";
 import { stoaFetchPublicRecord } from "@/lib/public-ledger";
+import { readProblemMerges } from "@/lib/public-problem-merges";
 import { type PublicRecordTarget, resolvePublicRecord } from "@/lib/public-record";
 import { parseProofGapQuery, proofGapPagePath } from "@/lib/proof-gap-view";
 import { eventHistoryPath } from "@/lib/event-history";
@@ -155,7 +157,10 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
     );
   }
   if (redirectPath !== null) redirect(redirectPath);
-  const result = await readRecord(path, target.through);
+  const [result, merges] = await Promise.all([
+    readRecord(path, target.through),
+    readProblemMerges(target.problemId),
+  ]);
   if (result?.state === "not_found") notFound();
   if (result === null || result.state === "unavailable") {
     return <PublicReadUnavailable title={`${target.problemId} — ${target.recordId ?? target.title}`} retryPath={target.humanPath} />;
@@ -167,6 +172,7 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
 
   return (
     <>
+      <MergeNotice merges={merges} />
       <main className="landing col problem-page generic-diptych-page" id="content">
         <header className="masthead">
           <div className="flex items-center justify-between gap-4">

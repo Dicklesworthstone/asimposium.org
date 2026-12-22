@@ -327,7 +327,8 @@ export async function stoaFetchEventHistory(
 
 /**
  * Public problem digest face (W6.1 / W8.3).
- * Fetches the canonical JSON face from the configured Stoa deployment.
+ * Fetches the canonical JSON face from the configured Stoa deployment. The
+ * problem's own record is asked for: after a merge the plain address moves.
  */
 export async function stoaFetchProblemFace(
   problemId: string,
@@ -337,7 +338,7 @@ export async function stoaFetchProblemFace(
     return { state: "unavailable", reason: "invalid_response" };
   }
   const result = await readPublic(
-    `/p/${encodeURIComponent(problemId)}.json`,
+    `/p/${encodeURIComponent(problemId)}.json?redirect=false`,
     stoaOrigin,
     ProblemFaceResponseSchema,
     0,

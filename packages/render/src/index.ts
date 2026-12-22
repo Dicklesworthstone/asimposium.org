@@ -111,6 +111,13 @@ export {
   prepareProjection,
 } from "./prepare.ts";
 export {
+  type MergeNotice,
+  renderMergeNoticeHtml,
+  renderMergeNoticeMarkdown,
+  renderProblemMergesHtml,
+  renderProblemMergesMarkdown,
+} from "./problem-merges.ts";
+export {
   renderProblemRosterMarkdown,
   rosterIncrementPath,
   rosterIncrementSummary,

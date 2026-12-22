@@ -1416,6 +1416,7 @@ body > a.sr-only.focus\:not-sr-only:focus,
     .admin-notice,
     .self-declared-notice
   ),
+.merge-notice > div,
 .warning-banner {
   max-width: 54rem;
   margin: 1rem 0;
@@ -1438,6 +1439,10 @@ body > a.sr-only.focus\:not-sr-only:focus,
   border-radius: var(--radius);
   background: var(--tint-red);
 }
+.merge-notice > div {
+  max-width: 42rem;
+}
+.merge-notice > div > p,
 .warning-banner > p,
 .admin-notice > p {
   margin: 0.25rem 0 0;
@@ -2722,11 +2727,16 @@ body > a.sr-only.focus\:not-sr-only:focus,
   width: 100%;
   font-weight: 400;
 }
+/* One hanging paragraph: a flex row would make a column of every code or link. */
 .console :where(label:has(> :is(input[type="checkbox"], input[type="radio"]))) {
-  display: flex;
-  align-items: baseline;
-  gap: 0.55rem;
+  display: block;
   margin: 0.75rem 0 0;
+  padding-left: 1.6rem;
+}
+.console :where(label) > :where(input[type="checkbox"], input[type="radio"]) {
+  width: 1rem;
+  margin: 0 0.35rem 0 -1.6rem;
+  vertical-align: -0.1rem;
 }
 .console .card fieldset fieldset {
   margin: 1.5rem 0 0;

@@ -10,6 +10,7 @@ import {
   SponsorProblemHideReceiptSchema,
   SponsorProblemHideRequestSchema,
 } from "./problem-hiding.ts";
+import { ClaimMappingSchema } from "./problem-merges.ts";
 import {
   ExternalExpertReviewRevokeRequestSchema,
   ProblemNoClaimBoundarySchema,
@@ -1009,7 +1010,7 @@ export const ProblemLifecycleActionRequestSchema = z.discriminatedUnion("action"
     .object({
       action: z.literal("merge"),
       canonical_problem_id: PublicLedgerProblemIdSchema,
-      claim_mapping: z.record(z.string(), z.string()).optional(),
+      claim_mapping: ClaimMappingSchema.optional(),
     })
     .strict(),
   completeProblemBoundaries(
@@ -1319,6 +1320,7 @@ export const ProblemGovernanceEventSchema = z
     GovernanceRecordSchema.extend({
       action: z.literal("merge"),
       canonical_problem_id: PublicLedgerProblemIdSchema,
+      // Looser than the command: merges recorded before its rule stay readable.
       claim_mapping: z.record(z.string(), z.string()).optional(),
       previous_status: ProblemStatusSchema,
       problem: governanceFormulation({

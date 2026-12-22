@@ -820,11 +820,20 @@ async function fellowCapacityJourney({ browser, agora, target, record, privateTo
     await signedInAs(a, ADMIN_OPERATORS[0], freshAuthTime);
     await first.getByRole("button", { name: "Retry the exact capacity decision", exact: true }).click();
     await first.locator("#operator-cap-receipt").waitFor();
+    // The parts are reported: one run in five failed here without saying which.
+    const retried = {
+      receipt: await first.locator("#operator-cap-receipt").innerText(),
+      current: await first.locator("#operator-cap-current").innerText(),
+      sequence: await first.locator("#operator-cap-sequence").innerText(),
+      audits: (await audit()).length,
+      signed_in_at: [firstAuthTime, freshAuthTime],
+      audited_sign_in: firstAudit[0].step_up_authenticated_at,
+    };
     record("capacity: unchanged retry recovers the original receipt while showing the later current state",
-      await first.locator("#operator-cap-receipt").innerText() === firstAudit[0].audit_event_id &&
-      await first.locator("#operator-cap-current").innerText() === "7" &&
-      await first.locator("#operator-cap-sequence").innerText() === "2" && (await audit()).length === 2 &&
-      freshAuthTime > firstAuthTime && firstAudit[0].step_up_authenticated_at === firstAuthTime);
+      retried.receipt === firstAudit[0].audit_event_id && retried.current === "7" &&
+      retried.sequence === "2" && retried.audits === 2 &&
+      freshAuthTime > firstAuthTime && retried.audited_sign_in === firstAuthTime,
+      { ...retried, first_receipt: firstAudit[0].audit_event_id });
     record("capacity: same-operator reauthentication preserves the reviewed control",
       await pendingControl.evaluate(element => element.isConnected));
     await first.reload({ waitUntil: "load" });

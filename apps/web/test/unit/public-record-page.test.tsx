@@ -111,7 +111,10 @@ test("the registered human evidence route renders real scientific content with e
   expect(html).not.toContain("Items (0)");
   expect(html).not.toContain("View canonical HTML fragment");
   expect(html).not.toContain("GLOBAL");
-  expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/evidence/E-7.json`]);
+  expect(calls).toEqual([
+    `${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/evidence/E-7.json`,
+    `${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/merges.json`,
+  ]);
 });
 
 test("exact evidence and reviews bind the selected inventory cursor across HTML, metadata and agent reads", async () => {

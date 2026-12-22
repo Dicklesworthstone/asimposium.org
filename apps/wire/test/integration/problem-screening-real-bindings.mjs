@@ -230,15 +230,26 @@ await runLocalWorkerJourney(
         .first();
     const actions = [
       [retiring, { action: "retire", reason: "Retire only the explored parity formulation." }],
-      [
-        merging,
-        {
-          action: "merge",
-          canonical_problem_id: canonical,
-          claim_mapping: { "source mapping marker": "destination mapping marker" },
-        },
-      ],
+      [merging, { action: "merge", canonical_problem_id: canonical }],
     ];
+    // A claim mapping holds claim numbers only, so it cannot carry text past
+    // the screen. The problem-merges lane commits a real mapping.
+    const beforeText = await scientificState(merging);
+    const callsBeforeText = await fixtures.screeningCalls();
+    for (const claim_mapping of [
+      { "source mapping marker": "C-1@1" },
+      { "C-1": "destination mapping marker" },
+    ]) {
+      const refused = await lifecycle(
+        merging,
+        { action: "merge", canonical_problem_id: canonical, claim_mapping },
+        422,
+      );
+      assert.equal(refused.code, "PROBLEM_LIFECYCLE_BODY_INVALID");
+      assert.ok(!JSON.stringify(refused).includes("mapping marker"));
+    }
+    assert.deepEqual(await scientificState(merging), beforeText);
+    assert.equal(await fixtures.screeningCalls(), callsBeforeText);
     const refusalCount = () =>
       env.DB.prepare("SELECT COUNT(*) AS n FROM screening_refusals").first();
     const fellowRefusals = await refusalCount();
@@ -284,9 +295,8 @@ await runLocalWorkerJourney(
         assert.equal(
           (await fixtures.lastScreening()).statement,
           JSON.stringify(action),
-          "the entire exact action, including mapping keys and values, is screened",
+          "the entire exact action is screened",
         );
-        assert.ok(!JSON.stringify(refused).includes("mapping marker"));
         assert.ok(!JSON.stringify(refused).includes("explored parity formulation"));
       }
       const calls = await fixtures.screeningCalls();
@@ -312,15 +322,7 @@ await runLocalWorkerJourney(
         "exact replay buys no second screen",
       );
       if (action.action === "retire") assert.equal(after.resolution_summary, action.reason);
-      else {
-        assert.equal(after.canonical_problem_id, canonical);
-        const row = await env.DB.prepare(
-          "SELECT claim_mapping_json FROM problem_merges WHERE problem_id=?",
-        )
-          .bind(id)
-          .first();
-        assert.deepEqual(JSON.parse(row.claim_mapping_json), action.claim_mapping);
-      }
+      else assert.equal(after.canonical_problem_id, canonical);
     }
     assert.deepEqual(
       await refusalCount(),

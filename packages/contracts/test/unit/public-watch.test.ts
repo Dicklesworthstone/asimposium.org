@@ -62,6 +62,7 @@ test("the closed route vocabulary preserves claim pins, histories and pagination
   assert.equal(publicWatchPath("/cursor"), "cursor");
   for (const path of [
     "/p/P-DEMO.json",
+    "/p/P-DEMO.json?redirect=false",
     "/p/P-DEMO/claims/C-1%402.json?through=42",
     "/p/P-DEMO/claims/C-1@2.json",
     "/p/P-DEMO/dead-ends.json?include_superseded=true",
@@ -122,6 +123,8 @@ test("private routes, traversal, unknown query authority and ambiguous duplicate
     "/p/P-DEMO/../P-OTHER.json",
     "/p/P-DEMO.json#secret",
     "/p/P-DEMO.json?token=secret",
+    "/p/P-DEMO.json?redirect=true",
+    "/p/P-DEMO/claims/C-1.json?redirect=false",
     "/p/P-DEMO/claims/C-1.json?through=1&through=2",
     "/p/P-DEMO/claims/C-1.json?through=01",
     "/p/P-DEMO/claims/C-9007199254740992.json",

@@ -459,10 +459,22 @@
       ]
     },
     {
+      "id": "problem-merges",
+      "url": "https://a.asimposium.org/schemas/problem-merges.v1.json",
+      "media_type": "application/schema+json; charset=utf-8",
+      "body_bytes": 6782,
+      "slice_url_template": "https://a.asimposium.org/schemas/problem-merges.v1/{property}.json",
+      "slices": [
+        "query",
+        "response",
+        "claim_mapping"
+      ]
+    },
+    {
       "id": "problems",
       "url": "https://a.asimposium.org/schemas/problems.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 255793,
+      "body_bytes": 256173,
       "slice_url_template": "https://a.asimposium.org/schemas/problems.v1/{property}.json",
       "slices": [
         "status",

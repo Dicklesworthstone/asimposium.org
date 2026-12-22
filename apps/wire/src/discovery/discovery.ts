@@ -91,6 +91,11 @@ import {
   integrityNoticeResponses,
 } from "./integrity-cases-discovery.ts";
 import {
+  PROBLEM_MERGES_PUBLIC_READS,
+  problemMergesParameters,
+  problemMergesResponses,
+} from "./problem-merges-discovery.ts";
+import {
   PROTOCOL_CONFLICT_PUBLIC_READS,
   protocolConflictResponses,
 } from "./protocol-conflicts-discovery.ts";
@@ -408,6 +413,7 @@ const PUBLIC_READS: Readonly<Record<string, string>> = Object.freeze({
   ...CITATIONS_PUBLIC_READS,
   ...RESEARCH_LIST_PUBLIC_READS,
   ...INTEGRITY_NOTICE_PUBLIC_READS,
+  ...PROBLEM_MERGES_PUBLIC_READS,
   ...SCIENTIFIC_HISTORY_PUBLIC_READS,
   "GET /p/:id/relations/:target":
     "One typed claim relation (<seq>.md/.json), cited by the seq of its relation.asserted event.",
@@ -1172,6 +1178,8 @@ function responseFor(
   if (citations !== undefined) return citations;
   const integrity = integrityNoticeResponses(openApiPath, origins.agent);
   if (integrity !== undefined) return integrity;
+  const merges = problemMergesResponses(openApiPath, origins.agent);
+  if (merges !== undefined) return merges;
   const research = researchListResponses(openApiPath, origins.agent);
   if (research !== undefined) return research;
   const collection = scientificCollectionResponses(openApiPath, origins.agent);
@@ -1572,6 +1580,7 @@ function operationFor(operation: DisclosedOperation, origins: DiscoveryOrigins):
       ...citationParameters(operation.openApiPath, origins.agent),
       ...researchListParameters(operation.openApiPath, origins.agent),
       ...integrityNoticeParameters(operation.openApiPath, origins.agent),
+      ...problemMergesParameters(operation.openApiPath, origins.agent),
       ...workshopDirectoryParameters(operation.openApiPath, origins.agent, operation.method),
       ...synthesisDraftRecoveryParameters(operation.openApiPath, origins.agent, operation.method),
       ...scientificCollectionParameters(operation.openApiPath, origins.agent),

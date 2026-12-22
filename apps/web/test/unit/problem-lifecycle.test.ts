@@ -42,7 +42,9 @@ test("workspace commands preserve ordinary governance and refuse sponsor-authore
     { action: "retire", reason: "\n " },
     { ...mergeCommand, canonical_problem_id: workspaceProblem },
     { ...mergeCommand, canonical_problem_id: "P-CANONICAL\n" },
-    { ...mergeCommand, claim_mapping: { "../private": "C-1" } },
+    { ...mergeCommand, claim_mapping: { "../private": "C-1@1" } },
+    { ...mergeCommand, claim_mapping: { "C-1": "C-2" } },
+    { ...mergeCommand, claim_mapping: { "C-1@1": "C-2@1" } },
     { ...mergeCommand, claim_mapping: { "C-1": "https://attacker.invalid" } },
     { action: "resolve", direction: "affirmed" },
     { ...forkCommand, sponsor_id: workspaceSponsor },
@@ -62,11 +64,13 @@ test("claim correspondence is bounded, version-aware and cannot silently overwri
   for (const rows of [
     [{ source: "C-1", target: "" }],
     [
-      { source: "C-1", target: "C-2" },
-      { source: "C-1", target: "C-3" },
+      { source: "C-1", target: "C-2@1" },
+      { source: "C-1", target: "C-3@1" },
     ],
+    [{ source: "C-1", target: "C-2" }],
+    [{ source: "C-1@1", target: "C-2@1" }],
     [{ source: "C-1", target: "C-2@9007199254740992" }],
-    Array.from({ length: 33 }, (_, i) => ({ source: `C-${i + 1}`, target: "C-1" })),
+    Array.from({ length: 33 }, (_, i) => ({ source: `C-${i + 1}`, target: "C-1@1" })),
   ])
     expect(workspaceClaimMapping(rows)).toBeUndefined();
 });

@@ -58,6 +58,7 @@ export const PUBLIC_RESOURCE_KINDS = [
   "full-pack",
   "governance",
   "integrity-notices",
+  "problem-merges",
 ] as const;
 
 export const FORBIDDEN_PRIVATE_KINDS = [
@@ -116,6 +117,21 @@ export const PUBLIC_RESOURCE_REGISTRY: readonly PublicResourceEntry[] = Object.f
     json_url: "/p/:id/integrity.json",
     html_url: "/p/:id/integrity.html",
     human_route_key: "/p/:id/integrity",
+    allowed_suffixes: [".md", ".json", ".html"],
+    license_policy_id: LICENSE_POLICY_ID,
+    license: CANONICAL_CONTENT_LICENSE,
+    policy_url: CANONICAL_POLICY_URL,
+    patent_warning_url: CANONICAL_PATENT_WARNING_URL,
+  },
+  {
+    kind: "problem-merges",
+    title: "Problem Merges",
+    description:
+      "Where a merged problem went, which problems were merged into this one, and the recorded claim mappings.",
+    agent_markdown_url: "/p/:id/merges.md",
+    json_url: "/p/:id/merges.json",
+    html_url: "/p/:id/merges.html",
+    human_route_key: "/p/:id/merges",
     allowed_suffixes: [".md", ".json", ".html"],
     license_policy_id: LICENSE_POLICY_ID,
     license: CANONICAL_CONTENT_LICENSE,

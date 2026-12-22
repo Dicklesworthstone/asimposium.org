@@ -65,6 +65,21 @@ test("public pages do not inherit the restored global streaming boundary", () =>
   expect(existsSync(new URL("../../app/loading.tsx", import.meta.url))).toBe(false);
 });
 
+/** A claim page also reads its problem's merge record. This problem was never merged. */
+const MERGES_URL = `${PRODUCTION_STOA_ORIGIN}/p/P-CALIBRATION/merges.json`;
+const NEVER_MERGED = {
+  ...JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../../packages/contracts/test/fixtures/valid/ledger-merges-none.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ),
+  problem_id: "P-CALIBRATION",
+};
+
 let previousOrigin: string | undefined;
 beforeEach(() => {
   previousOrigin = process.env.STOA_ORIGIN;
@@ -238,7 +253,12 @@ describe("public-ledger client", () => {
       ),
     );
     let reads = 0;
+    let mergeReads = 0;
     setMockFetch(async (input) => {
+      if (String(input) === MERGES_URL) {
+        mergeReads++;
+        return Response.json(NEVER_MERGED);
+      }
       reads++;
       expect(String(input)).toBe(`${PRODUCTION_STOA_ORIGIN}/p/P-CALIBRATION/claims/C-1%401.json`);
       return Response.json(face);
@@ -248,7 +268,7 @@ describe("public-ledger client", () => {
       expect(renderToStaticMarkup(await ClaimPage(props))).toContain("Computed standing");
       expect((await claimMetadata(props)).title).toBe("P-CALIBRATION — C-1@1 | ASImposium");
     }
-    expect(reads).toBe(4);
+    expect([reads, mergeReads]).toEqual([4, 2]);
     for (const claim of ["C-1%25401", "C-1%40%2e%2e%2fconsole", "C-1%ZZ"]) {
       const html = renderToStaticMarkup(
         await ClaimPage({ params: Promise.resolve({ slug: "P-CALIBRATION", claim }) }),
@@ -575,6 +595,7 @@ describe("public-ledger client", () => {
     setMockFetch(async (input) => {
       const url = new URL(String(input));
       requests.push(url.pathname + url.search);
+      if (url.href === MERGES_URL) return Response.json(NEVER_MERGED);
       const prior = url.pathname.includes("C-1%401.");
       const version = prior ? 1 : 2;
       const publication = {
@@ -595,7 +616,11 @@ describe("public-ledger client", () => {
     const params = Promise.resolve({ slug: "P-CALIBRATION", claim: "C-1@2" });
     const query = { through: "3", compare: "previous" };
     const plain = renderToStaticMarkup(await ClaimPage({ params }));
-    expect(requests).toEqual(["/p/P-CALIBRATION/claims/C-1%402.json"]);
+    expect(requests).toEqual([
+      "/p/P-CALIBRATION/claims/C-1%402.json",
+      "/p/P-CALIBRATION/merges.json",
+    ]);
+    expect(plain).not.toContain("merge");
     expect(plain).toContain("compare=previous#revision-comparison");
     expect(plain).toContain("The question it addresses can change.");
     expect(plain).toContain("A missing filing leaves its status unknown.");
@@ -607,6 +632,7 @@ describe("public-ledger client", () => {
     );
     expect(requests).toEqual([
       "/p/P-CALIBRATION/claims/C-1%402.json?through=3",
+      "/p/P-CALIBRATION/merges.json",
       "/p/P-CALIBRATION/claims/C-1%401.json?through=3",
     ]);
     expect(compared).toContain("Prior exact formulation.");
@@ -674,7 +700,12 @@ describe("public-ledger client", () => {
     );
     const through = String(face.cursor);
     let reads = 0;
+    let mergeReads = 0;
     setMockFetch(async (input) => {
+      if (String(input) === MERGES_URL) {
+        mergeReads++;
+        return Response.json(NEVER_MERGED);
+      }
       reads++;
       expect(String(input)).toBe(
         `${PRODUCTION_STOA_ORIGIN}/p/P-CALIBRATION/claims/C-1%401.json?through=${through}`,
@@ -692,7 +723,7 @@ describe("public-ledger client", () => {
     expect(html).toContain(`href="/p/P-CALIBRATION/claims/C-1@1?through=${through}"`);
     expect(html).toContain("Read the latest public record");
     expect((await claimMetadata(props)).robots).toBeUndefined();
-    expect(reads).toBe(2);
+    expect([reads, mergeReads]).toEqual([2, 1]);
     for (const invalid of ["01", "-1", "9007199254740992", [through, through]]) {
       expect(
         (await stoaFetchClaimFace("P-CALIBRATION", "C-1@1", undefined, { through: invalid })).state,
@@ -760,7 +791,8 @@ describe("public-ledger client", () => {
   test("stoaFetchProblemFace returns parsed ProblemFaceResponse on 200", async () => {
     setMockFetch(async (input: unknown) => {
       const url = String(input);
-      expect(url).toBe(`${PRODUCTION_STOA_ORIGIN}/p/P-SP4D.json`);
+      // A merged problem's plain address moves; the page asks for its own record.
+      expect(url).toBe(`${PRODUCTION_STOA_ORIGIN}/p/P-SP4D.json?redirect=false`);
       return new Response(JSON.stringify(MOCK_PROBLEM_FACE), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -784,7 +816,7 @@ describe("public-ledger client", () => {
     expect(await stoaFetchProblemFace("../P-SP4D", PRODUCTION_STOA_ORIGIN)).toEqual(invalid);
     expect(requests).toHaveLength(0);
     expect(await stoaFetchProblemFace("P-OTHER", PRODUCTION_STOA_ORIGIN)).toEqual(invalid);
-    expect(requests).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-OTHER.json`]);
+    expect(requests).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-OTHER.json?redirect=false`]);
   });
 
   test("stoaFetchProblemFace confirms a missing problem from its typed 404", async () => {

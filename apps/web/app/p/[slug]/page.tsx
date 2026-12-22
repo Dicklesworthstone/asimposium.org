@@ -4,6 +4,7 @@ import {
   SINGLE_TEAM_PROBLEM_NOTICE,
 } from "@asimposium/contracts";
 import { citationsListPath } from "@asimposium/contracts/citations";
+import { problemMergesPath } from "@asimposium/contracts/problem-merges";
 import { evidenceListPath, reviewsListPath } from "@asimposium/contracts/research-lists";
 import {
   StatementVersionSelectorSchema,
@@ -12,12 +13,13 @@ import {
 import { synthesesListPath } from "@asimposium/contracts/syntheses";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache, type ReactNode, Suspense } from "react";
 import { CitationOmissions, CitationSummary } from "@/components/citations-view";
 import { EventFeedLinks } from "@/components/event-history";
 import { ProblemClaimsBoard } from "@/components/problem-claims-board";
 import { ProblemFigure } from "@/components/problem-figure";
+import { ArrivedFromMerge } from "@/components/problem-merges";
 import { ProblemRecentResearch, recentResearchQuery } from "@/components/problem-recent-research";
 import { ProblemRoster } from "@/components/problem-roster";
 import { PublicLedgerLive } from "@/components/public-ledger-live";
@@ -47,6 +49,7 @@ import {
   stoaFetchEventHistory,
   stoaFetchProblemFace,
 } from "@/lib/public-ledger";
+import { readProblemMerges } from "@/lib/public-problem-merges";
 import { reviewHandoffForStatement, reviewHandoffHref } from "@/lib/review-handoff";
 import {
   buildScholarlyJsonLd,
@@ -60,7 +63,11 @@ import { synthesisPagePath } from "@/lib/synthesis-view";
 
 interface ProblemPageProps {
   readonly params: Promise<{ readonly slug: string }>;
-  readonly searchParams?: Promise<{ readonly commentary_cursor?: string | string[] }>;
+  readonly searchParams?: Promise<{
+    readonly commentary_cursor?: string | string[];
+    readonly from?: string | string[];
+    readonly redirect?: string | string[];
+  }>;
 }
 
 const FORMULATION_LABELS = {
@@ -276,7 +283,18 @@ export async function generateMetadata({ params }: ProblemPageProps): Promise<Me
 
 export default async function ProblemPage({ params, searchParams }: ProblemPageProps) {
   const { slug } = await params;
-  const result = await readProblemFace(slug);
+  const query = (await searchParams) ?? {};
+  // Like the agent faces, a merged problem's own address leads to the problem
+  // that took over its work. Everything below that address stays where it is.
+  const from = typeof query.from === "string" && query.from !== slug ? query.from : undefined;
+  const [result, merges, arrival] = await Promise.all([
+    readProblemFace(slug),
+    readProblemMerges(slug),
+    from === undefined ? undefined : readProblemMerges(from),
+  ]);
+  const survivor = merges.state === "ok" ? merges.data.merged_into?.surviving_problem_id : null;
+  if (survivor && query.redirect !== "false")
+    redirect(`/p/${encodeURIComponent(survivor)}?from=${encodeURIComponent(slug)}`);
   if (result.state === "not_found") notFound();
   if (result.state === "unavailable") {
     return (
@@ -327,7 +345,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
   );
   const resultReviews = face.items.filter((item) => item.kind === "result-review");
   const reviews = face.items.filter((item) => item.kind === "statement-review");
-  const commentaryCursor = commentaryCursorFromQuery((await searchParams)?.commentary_cursor);
+  const commentaryCursor = commentaryCursorFromQuery(query.commentary_cursor);
   const commentaryQuery = `?${commentaryCursor ? `cursor=${commentaryCursor}&` : ""}limit=${COMMENTARY_PAGE_SIZE}`;
   const researchQuery = recentResearchQuery(face.cursor);
   // Keep the cursor pin, but allow the digest and navigation to paint while
@@ -432,6 +450,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
               <NeutralizedNote markers={titleItem.neutralized} />
             </>
           )}
+          {arrival !== undefined && <ArrivedFromMerge merges={arrival} problem={face.problem} />}
           <div className="problem-facts">
             <span
               data-tone={resolveStatusDescriptor(face.problem_status).tone}
@@ -932,6 +951,18 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                       prefetch={false}
                     >
                       Read recorded retractions for {face.problem}
+                    </Link>
+                  </li>
+                </ul>
+              </section>
+
+              <section aria-labelledby="merges-heading">
+                <h3 id="merges-heading">Merges</h3>
+                <p>Problems merged into this one, and where their claims went.</p>
+                <ul className="record-entry-links">
+                  <li>
+                    <Link href={problemMergesPath(face.problem, "human")} prefetch={false}>
+                      Read the merge record of {face.problem}
                     </Link>
                   </li>
                 </ul>

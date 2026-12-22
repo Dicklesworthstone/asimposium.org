@@ -50,6 +50,7 @@ const LANES = [
   "problem-dormancy",
   "problem-duplicate-privacy",
   "problem-lifecycle",
+  "problem-merges",
   "problem-proposal-commands",
   "problem-stewardship-commands",
   "processor-audit",

@@ -7,7 +7,8 @@ import type { Env } from "../../src/env.ts";
 /** Real SQLite query execution through the mounted app; not a deployed D1 proof. */
 function fixture() {
   const sql = new Database(":memory:");
-  sql.exec(`CREATE TABLE problems (id TEXT PRIMARY KEY, public_seq INTEGER, status TEXT, unlisted INTEGER);
+  sql.exec(`CREATE TABLE problems (id TEXT PRIMARY KEY, public_seq INTEGER, status TEXT, unlisted INTEGER,
+      canonical_problem_id TEXT);
     CREATE TABLE events (id TEXT PRIMARY KEY, problem_id TEXT, seq INTEGER, type TEXT,
       object_kind TEXT, object_id TEXT, object_version INTEGER, created_at TEXT,
       payload_sha256 TEXT, actor_fellow_id TEXT, actor_sponsor_id TEXT, actor_session_id TEXT,
@@ -15,7 +16,7 @@ function fixture() {
     CREATE TABLE event_content (event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT);
     CREATE TABLE screening_publications (event_id TEXT PRIMARY KEY, provenance_json TEXT NOT NULL);
     CREATE TABLE content_controls (problem_id TEXT, target_ref TEXT, visibility TEXT, version INTEGER);
-    INSERT INTO problems VALUES ('P-DEMO', 1, 'open', 0);`);
+    INSERT INTO problems VALUES ('P-DEMO', 1, 'open', 0, NULL);`);
   const digest = "a".repeat(64);
   sql
     .prepare(

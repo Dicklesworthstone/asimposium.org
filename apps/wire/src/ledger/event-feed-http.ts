@@ -8,6 +8,7 @@ import {
 } from "../../../../packages/contracts/src/event-tail-model.ts";
 import type { DiscoveryOrigins } from "../discovery/discovery.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { mergeRecordLink } from "../problems/merges-http.ts";
 import { logEventTailResponse } from "./event-tail-http.ts";
 
 type FeedOrigins = Pick<DiscoveryOrigins, "agent" | "agora">;
@@ -131,6 +132,7 @@ export async function eventTailFeedResponse(
   format: EventFeedFormat,
   unlisted: boolean,
   varyAccept = false,
+  merged = false,
 ): Promise<Response> {
   const startedAt = Date.now();
   let body: string;
@@ -158,6 +160,7 @@ export async function eventTailFeedResponse(
   });
   if (unlisted) headers.set("x-robots-tag", "noindex, nofollow");
   if (varyAccept) headers.set("vary", "Accept");
+  if (merged) headers.set("link", mergeRecordLink(page.page_end.problem_id));
 
   const matched = ifNoneMatchMatches(request.headers.get("if-none-match"), etag);
   logEventTailResponse({

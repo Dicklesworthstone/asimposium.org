@@ -15,6 +15,7 @@ import {
   WhyThisStatusPanel,
 } from "@/components/claim-honesty-panels";
 import { EvidenceArtifactLink } from "@/components/evidence-artifact-link";
+import { ClaimMergeNotice } from "@/components/problem-merges";
 import { PublicLedgerLive } from "@/components/public-ledger-live";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { RecordContents } from "@/components/record-contents";
@@ -31,6 +32,7 @@ import {
 } from "@/lib/claim-page-view";
 import { directiveDisclosureHref } from "@/lib/directive-disclosure-target";
 import { stoaFetchClaimFace } from "@/lib/public-ledger";
+import { readProblemMerges } from "@/lib/public-problem-merges";
 import { publicViewWatchTargets } from "@/lib/public-watch-view";
 import { resultClaimConsolePath } from "@/lib/result-claim-view";
 import { reviewHandoffForClaim, reviewHandoffHref } from "@/lib/review-handoff";
@@ -203,7 +205,11 @@ export default async function ClaimPage(props: ClaimPageProps) {
   const exact = `${state.claim_id}@${state.version}`;
   const agentPath = `${result.origin}/p/${encodeURIComponent(face.problem)}/claims/${exact}`;
   const cut = `?through=${face.cursor}`;
-  const { leanRecords, obstructions } = await claimFormalRecords(face);
+  // The layout has already started this merge read; a refused address needs none.
+  const [{ leanRecords, obstructions }, merges] = await Promise.all([
+    claimFormalRecords(face),
+    readProblemMerges(slug),
+  ]);
   const historical =
     state.stale ||
     state.version !== state.latest_version ||
@@ -270,6 +276,7 @@ export default async function ClaimPage(props: ClaimPageProps) {
           {shareData.guardrailNotice && (
             <p className="guardrail-alert-banner">{shareData.guardrailNotice}</p>
           )}
+          <ClaimMergeNotice merges={merges} claim={state.claim_id} />
           {lead.length > 0 && (
             <div className="claim-lead" data-untrusted="true">
               <ScreeningNotice notice={currentItem?.screening_notice} />

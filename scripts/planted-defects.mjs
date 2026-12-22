@@ -805,7 +805,7 @@ export const PLANTS = [
     id: "negotiated-face-without-vary",
     bead: "92x",
     file: "apps/wire/src/app.ts",
-    find: '  app.use("*", varyOnAccept);',
+    find: '  app.use("*", (c, next) => (originalReads.has(c.req.raw) ? next() : varyOnAccept(c, next)));',
     replace: '  app.use("*", async (_c, next) => next());',
     command: LANE("face-census"),
   },
@@ -1745,16 +1745,10 @@ export const PLANTS = [
     id: "posture-keeps-recording-refusals",
     bead: "ij2e",
     file: "apps/wire/src/moderation/posture.ts",
-    // Let one refusal through after posture engages. Both the read-side
-    // check and the transaction threshold normally prevent that write.
-    find: "  if ((await postureOf(db, input.fellowId)).quarantineFirst) return [];\n",
-    replace: "",
-    also: [
-      {
-        find: '       WHERE (${engagedPostureSinceSql("?2")}) IS NULL\n',
-        replace: "       WHERE (1 = 1)\n",
-      },
-    ],
+    // Let one refusal through after posture engages. The threshold inside the
+    // insert normally prevents that write.
+    find: '       WHERE (${engagedPostureSinceSql("?2")}) IS NULL\n',
+    replace: "       WHERE (1 = 1)\n",
     command: LANE("moderation"),
   },
   {
@@ -1849,11 +1843,11 @@ export const PLANTS = [
     id: "posture-hold-reveals-the-screen-verdict",
     bead: "2i3s",
     file: "apps/wire/src/screening/public-candidate.ts",
-    // The quarantine branch answers before the posture check again, so a
-    // postured Fellow sees a quarantine differ from a pass.
-    find: "    if (posture) {\n      return holdWithCase(\n        env,\n        input,\n        holdContext,\n        screening.coarse_category,\n        screening.decision,",
+    // A quarantine no longer gives way to the posture, so a postured Fellow
+    // sees a quarantine differ from a pass.
+    find: '        ...(byFellow && refusal !== "reject" && item.outcome !== "provider-unavailable"\n',
     replace:
-      "    if (false) {\n      return holdWithCase(\n        env,\n        input,\n        holdContext,\n        screening.coarse_category,\n        screening.decision,",
+      '        ...(byFellow && refusal === undefined && item.outcome !== "provider-unavailable"\n',
     command: LANE("moderation"),
   },
   {

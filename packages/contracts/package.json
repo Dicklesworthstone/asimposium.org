@@ -26,6 +26,7 @@
     "./herald-room-model": "./src/herald-room-model.ts",
     "./hypotheses": "./src/hypotheses.ts",
     "./integrity-cases": "./src/integrity-cases.ts",
+    "./problem-merges": "./src/problem-merges.ts",
     "./proof-gaps": "./src/proof-gaps.ts",
     "./questions": "./src/questions.ts",
     "./review-queue": "./src/review-queue.ts",

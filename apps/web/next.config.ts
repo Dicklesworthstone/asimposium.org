@@ -402,7 +402,7 @@ const nextConfig: AgoraNextConfig = {
         destination: `${stoaOrigin}/p/:slug/evidence/:eid.${suffix}`,
         permanent: true,
       })),
-      ...["evidence", "reviews", "integrity"].flatMap((collection) =>
+      ...["evidence", "reviews", "integrity", "merges"].flatMap((collection) =>
         ["md", "json", "html"].map((suffix) => ({
           source: `/p/:slug/${collection}.${suffix}`,
           destination: `${stoaOrigin}/p/:slug/${collection}.${suffix}`,

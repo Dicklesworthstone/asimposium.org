@@ -102,6 +102,7 @@ import {
   seedHypothesisLifecycle,
 } from "./hypotheses-lifecycle.mjs";
 import { ADMIN_OPERATORS, operatorModerationJourney } from "./operator-moderation.mjs";
+import { problemMergesJourney } from "./problem-merges-browsing.mjs";
 import { beginReadiness, rehearsalMarker } from "./readiness-journey.ts";
 import { researchProjectsBrowsing } from "./research-projects-browsing.ts";
 import {
@@ -5286,6 +5287,17 @@ async function main() {
         .encode,
     });
 
+    const merges = await problemMergesJourney({
+      browser,
+      agora,
+      target,
+      record,
+      authSecret: AUTH_SECRET,
+      sessionCookie: SESSION_COOKIE,
+      encode: (await import(createRequire(`${root}apps/web/package.json`).resolve("next-auth/jwt")))
+        .encode,
+    });
+
     const context = await browser.newContext({ reducedMotion: "reduce" });
     const page = await context.newPage();
     const axePaths = [
@@ -5296,6 +5308,8 @@ async function main() {
       `/p/${problemId}`,
       `/p/${problemId}/claims`,
       `/p/${problemId}/claims/${claimId}`,
+      merges.claimPath,
+      merges.mergesPath,
     ];
     for (const path of axePaths) {
       await page.goto(`${agora.origin}${path}`, { waitUntil: "load" });

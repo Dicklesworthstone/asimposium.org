@@ -1,0 +1,195 @@
+import { PublicLedgerProblemIdSchema } from "@asimposium/contracts";
+import {
+  PROBLEM_MERGES_SCHEMA_ID,
+  ProblemMergesQuerySchema,
+  problemMergesPath,
+} from "@asimposium/contracts/problem-merges";
+import {
+  type MergeNotice,
+  renderMergeNoticeHtml,
+  renderMergeNoticeMarkdown,
+  renderProblemMergesHtml,
+  renderProblemMergesMarkdown,
+} from "@asimposium/render";
+import { Hono } from "hono";
+import { sha256Hex } from "../auth/canonical.ts";
+import type { Env } from "../env.ts";
+import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readProblemMerges } from "./merges-read.ts";
+
+const MEDIA = {
+  json: "application/json; charset=utf-8",
+  md: "text/markdown; charset=utf-8",
+  html: "text/html; charset=utf-8",
+} as const;
+
+async function etagFor(label: string, bytes: Uint8Array): Promise<string> {
+  return `"${label}-${await sha256Hex(bytes)}"`;
+}
+
+function refusal(method: string, kind: "query" | "not-found" | "unavailable"): Response {
+  const response = validatedProblem({
+    ...(kind === "query"
+      ? {
+          status: 400,
+          code: "CURSOR_INVALID" as const,
+          title: "Invalid merge-record continuation",
+          detail: "Use only one after parameter containing the complete next_after problem id.",
+          fixHint: "Start at the merge record without a query and follow its next link unchanged.",
+        }
+      : kind === "not-found"
+        ? {
+            status: 404,
+            code: "PROBLEM_NOT_FOUND" as const,
+            title: "No such problem",
+            detail: "No readable public problem matches this request.",
+            fixHint: "Choose a readable problem from /problems.json.",
+          }
+        : {
+            status: 503,
+            code: "INTERNAL_ERROR" as const,
+            title: "The merge record is temporarily unavailable",
+            detail: "The merges of this problem could not be read.",
+            fixHint: "Retry this unchanged request.",
+          }),
+    ...(kind === "unavailable"
+      ? {}
+      : {
+          rule: "A5" as const,
+          extensions: {
+            schema: PROBLEM_MERGES_SCHEMA_ID,
+            example: { method: "GET", path: "/p/P-EXAMPLE/merges.json" },
+          },
+        }),
+    headers: {
+      "cache-control": "private, no-store",
+      ...(kind === "unavailable" ? { "retry-after": "5" } : {}),
+    },
+  });
+  return method === "HEAD"
+    ? new Response(null, { status: response.status, headers: response.headers })
+    : response;
+}
+
+/** The merge record has an address of its own: a list inside the digest would
+ * change the digest at a cursor that did not move. */
+export function createProblemMergesRoutes(): Hono<{ Bindings: Env }> {
+  const app = new Hono<{ Bindings: Env }>();
+  for (const format of ["json", "md", "html"] as const) {
+    app.on(["GET", "HEAD"], `/p/:id/merges.${format}`, async (c) => {
+      const problem = c.req.param("id");
+      const params = new URL(c.req.url).searchParams;
+      const query = ProblemMergesQuerySchema.safeParse(Object.fromEntries(params));
+      if (
+        !PublicLedgerProblemIdSchema.safeParse(problem).success ||
+        !query.success ||
+        [...params.keys()].some((key) => params.getAll(key).length !== 1)
+      )
+        return refusal(c.req.method, "query");
+      try {
+        const result = await readProblemMerges(c.env.DB, problem, query.data.after);
+        if (result === null) return refusal(c.req.method, "not-found");
+        const { face, unlisted } = result;
+        const bytes = new TextEncoder().encode(
+          format === "json"
+            ? `${JSON.stringify(face)}\n`
+            : format === "md"
+              ? renderProblemMergesMarkdown(face)
+              : renderProblemMergesHtml(face),
+        );
+        const etag = await etagFor(`problem-merges-${format}`, bytes);
+        const canonical = problemMergesPath(problem, format, query.data.after);
+        const headers = new Headers({
+          "content-type": MEDIA[format],
+          "cache-control": unlisted ? "private, no-store" : "public, max-age=0, must-revalidate",
+          "content-location": canonical,
+          "x-content-type-options": "nosniff",
+          link: `</schemas/problem-merges.v1.json>; rel="describedby"; type="application/schema+json", <${canonical}>; rel="canonical"${
+            face.next_after === null
+              ? ""
+              : `, <${problemMergesPath(problem, format, face.next_after)}>; rel="next"`
+          }`,
+          etag,
+        });
+        if (unlisted) headers.set("x-robots-tag", "noindex, nofollow");
+        if (format === "html") headers.set("content-security-policy", STRICT_HTML_CSP);
+        if (ifNoneMatchMatches(c.req.header("if-none-match"), etag))
+          return new Response(null, { status: 304, headers });
+        headers.set("content-length", String(bytes.byteLength));
+        return new Response(c.req.method === "HEAD" ? null : bytes, { status: 200, headers });
+      } catch {
+        return refusal(c.req.method, "unavailable");
+      }
+    });
+  }
+  app.on(["GET", "HEAD"], "/p/:id/merges", (c) => {
+    const url = new URL(c.req.url);
+    return c.redirect(`${url.pathname}.md${url.search}`, 308);
+  });
+  return app;
+}
+
+const relatedLink = (path: string, title: string) =>
+  `<${path}>; rel="related"; type="application/json"; title="${title}"`;
+
+/** A header that every format can carry. It names no other problem, so it
+ * stays true when the surviving problem is hidden later. */
+export function mergeRecordLink(problemId: string): string {
+  return relatedLink(problemMergesPath(problemId, "json"), "This problem was merged");
+}
+
+/** The notice as headers, for the formats that cannot carry a sentence. */
+export function mergeLinks(notice: MergeNotice): string[] {
+  const survivor = notice.surviving_problem_id;
+  const mapped = notice.claim?.mapped_to;
+  return [
+    mergeRecordLink(notice.problem_id),
+    ...(survivor === null
+      ? []
+      : [relatedLink(`/p/${encodeURIComponent(survivor)}.json`, "Surviving problem")]),
+    ...(mapped
+      ? [
+          relatedLink(
+            `/p/${encodeURIComponent(mapped.problem_id)}/claims/${mapped.claim}.json`,
+            "Mapped claim",
+          ),
+        ]
+      : []),
+  ];
+}
+
+/** Whether this representation is text that can say that it was merged. */
+export function mergeNoticeFormat(contentType: string | null): "md" | "html" | undefined {
+  const media = contentType?.split(";", 1)[0]?.trim().toLowerCase();
+  return media === "text/markdown" ? "md" : media === "text/html" ? "html" : undefined;
+}
+
+/** Site text comes before the record. Leading front matter must stay first. */
+function insertMergeNotice(body: string, format: "md" | "html", notice: MergeNotice): string {
+  if (format === "html") {
+    const start = /^\s*<(?:!doctype|html)\b[\s\S]*?<body\b[^>]*>/i.exec(body)?.[0].length ?? 0;
+    return `${body.slice(0, start)}${renderMergeNoticeHtml(notice)}${body.slice(start)}`;
+  }
+  const start = /^---\n[\s\S]*?\n---\n+/.exec(body)?.[0].length ?? 0;
+  return `${body.slice(0, start)}${renderMergeNoticeMarkdown(notice)}${body.slice(start)}`;
+}
+
+/** The original representation with its notice, for the reader's own method
+ * and validator. `original` must be the full, unconditional GET response. */
+export async function mergedTextResponse(
+  request: Request,
+  original: Response,
+  format: "md" | "html",
+  notice: MergeNotice,
+): Promise<Response> {
+  const bytes = new TextEncoder().encode(insertMergeNotice(await original.text(), format, notice));
+  const headers = new Headers(original.headers);
+  const etag = await etagFor(`merged-${format}`, bytes);
+  headers.set("etag", etag);
+  headers.delete("content-length");
+  if (ifNoneMatchMatches(request.headers.get("if-none-match") ?? undefined, etag))
+    return new Response(null, { status: 304, headers });
+  headers.set("content-length", String(bytes.byteLength));
+  return new Response(request.method === "HEAD" ? null : bytes, { status: 200, headers });
+}

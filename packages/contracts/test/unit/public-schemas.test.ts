@@ -25,6 +25,7 @@ import { roomNotice, workshopRoomNotice } from "../../src/herald-room-model.ts";
 import { generateHypothesesSchema } from "../../src/hypotheses-schema.ts";
 import { generateIntegrityCasesSchema } from "../../src/integrity-cases.ts";
 import { generateReportsSchema } from "../../src/moderation.ts";
+import { generateProblemMergesSchema } from "../../src/problem-merges.ts";
 import { generateProofGapsSchema } from "../../src/proof-gaps-schema.ts";
 import {
   getPublicSchema,
@@ -79,6 +80,7 @@ const EXPECTED_PUBLIC_SCHEMA_IDS = [
   "ledger",
   "moves",
   "problem",
+  "problem-merges",
   "problems",
   "proof-gaps",
   "questions",
@@ -244,6 +246,7 @@ test("the public schema registry serves exact artifact or canonical inline-gener
     ["herald-workshop-room", generateWorkshopRoomSchema()],
     ["hypotheses", generateHypothesesSchema()],
     ["integrity-cases", generateIntegrityCasesSchema()],
+    ["problem-merges", generateProblemMergesSchema()],
     ["proof-gaps", generateProofGapsSchema()],
     ["reports", generateReportsSchema()],
     ["research-lists", generateResearchListsSchema()],
@@ -288,6 +291,7 @@ test("the public schema classification is pinned to approved served ids and excl
     "herald-workshop-room",
     "hypotheses",
     "integrity-cases",
+    "problem-merges",
     "proof-gaps",
     "reports",
     "research-lists",

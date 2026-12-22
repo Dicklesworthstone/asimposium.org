@@ -234,7 +234,7 @@ export function ProblemLifecycleControl({
     const claimMapping = workspaceClaimMapping(mapping);
     if (operation === "merge" && claimMapping === undefined) {
       setMessage(
-        "Each correspondence needs one distinct source claim and one target claim, such as C-1 or C-1@2. Complete or remove empty rows.",
+        "Each correspondence needs one claim of this problem without a version, such as C-1, and one version of a claim of the canonical problem, such as C-2@1. Complete or remove empty rows, and name each source claim once.",
       );
       return;
     }
@@ -428,9 +428,10 @@ export function ProblemLifecycleControl({
               )}
               <p>
                 The source problem retires and its ordinary public page redirects to the selected
-                published problem. Existing objects and both histories remain. Correspondence below
-                records where readers should look; it neither moves claims nor certifies
-                equivalence.
+                published problem. Its claims and other records keep their addresses and their
+                original text, and both histories remain. Correspondence below is public: it tells
+                readers of an old claim which exact version to read next. It neither moves claims
+                nor certifies equivalence.
               </p>
               <fieldset>
                 <legend>Claim correspondence (optional)</legend>
@@ -453,11 +454,11 @@ export function ProblemLifecycleControl({
                       />
                     </label>
                     <label>
-                      Canonical claim {index + 1}
+                      Canonical claim version {index + 1}
                       <input
                         value={row.target}
                         maxLength={128}
-                        placeholder="C-2"
+                        placeholder="C-2@1"
                         onChange={(event) => {
                           setMapping(
                             mapping.map((entry, i) =>
@@ -481,7 +482,7 @@ export function ProblemLifecycleControl({
                   </div>
                 ))}
                 <button
-                  className="btn-quiet"
+                  className="btn-quiet mt-3"
                   type="button"
                   disabled={mapping.length >= 32}
                   onClick={() => {

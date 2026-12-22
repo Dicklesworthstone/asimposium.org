@@ -37,6 +37,7 @@ import {
   claimsListPath,
 } from "@asimposium/contracts/claims-list";
 import { FormalRecordsQuerySchema } from "@asimposium/contracts/formal-records";
+import { problemMergesPath } from "@asimposium/contracts/problem-merges";
 import { evidenceListPath, reviewsListPath } from "@asimposium/contracts/research-lists";
 import { statementVersionPath } from "@asimposium/contracts/statements";
 import {
@@ -1131,6 +1132,14 @@ async function loadProblemFace(
         why: "statement, computed standing, evidence and reviews through this digest cursor",
         public_read: true,
       })),
+      {
+        // In every digest, merged or not: a merge into this problem adds no
+        // event here, so its bytes must not depend on one.
+        method: "GET",
+        url: problemMergesPath(first.problem_id, "json"),
+        why: "whether this problem was merged, which problems were merged into it, and the recorded claim mappings",
+        public_read: true,
+      },
       {
         method: "GET",
         url: `/p/${first.problem_id}.md`,

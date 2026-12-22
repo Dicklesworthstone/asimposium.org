@@ -28,7 +28,7 @@ import { createDirectiveRouter } from "../directives/router.ts";
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service";
 import { fellowCanAccessPrivateProblem } from "../enrollment/service";
 import type { Env } from "../env";
-import { validatedProblem } from "../http/envelope";
+import { hiddenPublicFaceProblem, validatedProblem } from "../http/envelope";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content";
 import { hardDeletePrivateDraft, RetentionError } from "../krater/retention";
 import {
@@ -58,6 +58,7 @@ import {
   governanceTargetRefusal,
   problemGovernanceRefused,
 } from "./lifecycle-ledger";
+import { readMergeDestination } from "./merges-read.ts";
 import { runProblemProposalCommand } from "./proposal-commands.ts";
 import { readProblemPublicationPreview } from "./publication-preview.ts";
 import {
@@ -482,8 +483,20 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
       return problemDetailAbsent(problemId);
     }
 
-    if (problem.canonical_problem_id && c.req.query("redirect") !== "false") {
-      return c.redirect(`/v1/problems/${problem.canonical_problem_id}`, 308);
+    const destination = problem.canonical_problem_id
+      ? await readMergeDestination(db, problemId)
+      : null;
+    if (destination !== null && c.req.query("redirect") !== "false") {
+      if (destination.hidden) return hiddenPublicFaceProblem();
+      if (destination.problem_id !== null) {
+        return new Response(null, {
+          status: 308,
+          headers: {
+            location: `/v1/problems/${encodeURIComponent(destination.problem_id)}`,
+            "cache-control": "private, no-store",
+          },
+        });
+      }
     }
 
     const statementRow =
@@ -553,7 +566,8 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           resolution,
           admission_mode:
             ProblemAdmissionModeSchema.safeParse(problem.admission_mode).data ?? "open",
-          canonical_problem_id: problem.canonical_problem_id ?? undefined,
+          // Absent for a merge into a problem that a reader may not be shown.
+          canonical_problem_id: destination?.problem_id ?? undefined,
           forked_from_problem_id: problem.forked_from_problem_id ?? undefined,
           forked_from_cursor: problem.forked_from_cursor ?? undefined,
           writer_cap: problem.writer_cap ?? undefined,

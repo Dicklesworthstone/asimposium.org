@@ -1,0 +1,9 @@
+{
+  "schema": "https://a.asimposium.org/schemas/problem-merges.v1.json",
+  "problem_id": "P-MIDDLE",
+  "merged_into": null,
+  "merged_here": [],
+  "merged_here_withheld": 0,
+  "has_more": false,
+  "next_after": null
+}

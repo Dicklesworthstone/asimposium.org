@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./artifact-publications": "./src/artifact-publications.ts",
     "./claims-list": "./src/claims-list.ts",
+    "./problem-merges": "./src/problem-merges.ts",
     "./math": "./src/math.ts",
     "./math.css": "./styles/math.css",
     "./scientific-markdown": "./src/scientific-markdown.ts",

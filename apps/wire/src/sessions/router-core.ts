@@ -295,6 +295,7 @@ import {
   prepareRedactedSinkEvent,
   telemetryRevision,
 } from "../observability/telemetry.ts";
+import { readMergeDestination } from "../problems/merges-read.ts";
 import { logRosterDiagnostic } from "../problems/roster";
 import { scanFieldsForCredentials, secretShapedContentProblem } from "../screening/credential-scan";
 import {
@@ -651,6 +652,35 @@ function isClosedProblem(row: { status: string }): boolean {
   return CLOSED_PROBLEM_STATUSES.has(row.status);
 }
 
+/** The refusal of a write to a closed problem. After a merge it says where the
+ * work went, unless a reader may not be shown that problem. */
+async function closedProblemRefusal(
+  db: Env["DB"],
+  problemId: string,
+  status: string,
+  write: {
+    readonly title: string;
+    readonly detail: string;
+    readonly example: Readonly<Record<string, unknown>>;
+    readonly fixHint?: string;
+    readonly schema?: string;
+  },
+): Promise<Response> {
+  const survivor =
+    status === "retired" ? (await readMergeDestination(db, problemId))?.problem_id : undefined;
+  return validatedProblem({
+    status: 422,
+    code: "CLAIMS_BOARD_LOCKED",
+    title: write.title,
+    detail: `Problem '${problemId}' is '${status}'.${survivor ? ` It was merged, and its work continues in '${survivor}'.` : ""} ${write.detail}`,
+    fixHint: survivor
+      ? `Read /p/${survivor}.md and open a session on ${survivor}. Claims there have their own numbers: /p/${problemId}/merges.md lists the recorded mappings.`
+      : (write.fixHint ?? HINT_EXPLORE_OR_FORK),
+    rule: "P3",
+    extensions: { schema: write.schema ?? SESSIONS_SCHEMA_URI, example: write.example },
+  });
+}
+
 function isReplayConflict(e: unknown): boolean {
   return e instanceof ReplayConflictError;
 }
@@ -664,6 +694,11 @@ const SID_COLS =
 const SID_KEY_MATCH = "AND idempotency_key = ? AND request_digest = ? AND claim_token = ?";
 const SID_CONFLICT = "ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING";
 const PROBLEMS_EXAMPLE = { method: "GET", path: "/problems.json" };
+const CLOSED_FOR_SYNTHESIS = {
+  title: "Cannot synthesize closed problem",
+  detail: "Syntheses cannot be added on resolved or retired problems.",
+  example: PROBLEMS_EXAMPLE,
+};
 
 function reqIdemKey(ctx: { req: { raw: Request; path: string } }): string | Response {
   return idempotencyKeyOrRefusal(ctx.req.raw, ctx.req.path);
@@ -2187,6 +2222,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       )
     )
       return undefined;
+    if (isClosedProblem(problem))
+      return closedProblemRefusal(db, problemId, problem.status, {
+        title: "The claims board closed before the write committed",
+        detail: "This write was not committed.",
+        example: PROBLEMS_EXAMPLE,
+      });
     return validatedProblem({
       status: 422,
       code: "CLAIMS_BOARD_LOCKED",
@@ -2418,17 +2459,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (isClosedProblem(problemRow)) {
       return {
         ok: false,
-        response: validatedProblem({
-          status: 422,
-          code: "CLAIMS_BOARD_LOCKED",
+        response: await closedProblemRefusal(db, problemId, problemRow.status, {
           title: "Cannot append to closed problem",
-          detail: `Problem '${problemId}' is '${problemRow.status}'. No new work can be appended to resolved or retired problems.`,
-          fixHint: HINT_EXPLORE_OR_FORK,
-          rule: "P3",
-          extensions: {
-            schema: SESSIONS_SCHEMA_URI,
-            example: PROBLEMS_EXAMPLE,
-          },
+          detail: "No new work can be appended to resolved or retired problems.",
+          example: PROBLEMS_EXAMPLE,
         }),
       };
     }
@@ -8521,21 +8555,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
 
     if (isClosedProblem(problemRow)) {
-      return validatedProblem({
-        status: 422,
-        code: "CLAIMS_BOARD_LOCKED",
+      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
         title: "Cannot promote claim on closed problem",
-        detail: `Problem '${session.problem_id}' is '${problemRow.status}'. No new claims can be promoted on resolved or retired problems.`,
-        fixHint: HINT_EXPLORE_OR_FORK,
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            workshop_id: submitted.data.workshop_id,
-            kind: "definition",
-            statement: "Claim statement on active problem.",
-            falsifier: "Falsifier statement.",
-          },
+        detail: "No new claims can be promoted on resolved or retired problems.",
+        example: {
+          workshop_id: submitted.data.workshop_id,
+          kind: "definition",
+          statement: "Claim statement on active problem.",
+          falsifier: "Falsifier statement.",
         },
       });
     }
@@ -9531,22 +9558,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const problemRow = await selectProblemStatus(db, session.problem_id);
 
     if (problemRow && isClosedProblem(problemRow)) {
-      return validatedProblem({
-        status: 422,
-        code: "CLAIMS_BOARD_LOCKED",
+      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
         title: "Cannot revise claim on closed problem",
-        detail: `Problem '${session.problem_id}' is '${problemRow.status}'. Closed problems cannot accept revisions.`,
+        detail: "Closed problems cannot accept revisions.",
         fixHint: "Fork the problem or explore an alternate formulation.",
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            claim_id: "C-1",
-            base_version: 1,
-            kind: "conjecture",
-            statement: "Revised statement",
-            falsifier: "Revised falsifier",
-          },
+        example: {
+          claim_id: "C-1",
+          base_version: 1,
+          kind: "conjecture",
+          statement: "Revised statement",
+          falsifier: "Revised falsifier",
         },
       });
     }
@@ -9692,20 +9713,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    if (problem.status === "retired" || problem.status === "resolved") {
-      return validatedProblem({
-        status: 422,
-        code: "CLAIMS_BOARD_LOCKED",
+    if (isClosedProblem(problem)) {
+      return closedProblemRefusal(db, session.problem_id, problem.status, {
         title: "Cannot re-anchor claim on closed problem",
-        detail: `Problem '${session.problem_id}' is '${problem.status}'.`,
-        fixHint: "Closed problems cannot accept claim re-anchors.",
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            claim_id: parsed.data.claim_id,
-            base_version: parsed.data.base_version,
-          },
+        detail: "Closed problems cannot accept claim re-anchors.",
+        example: {
+          claim_id: parsed.data.claim_id,
+          base_version: parsed.data.base_version,
         },
       });
     }
@@ -14376,18 +14390,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
 
     if (isClosedProblem(problemRow)) {
-      return validatedProblem({
-        status: 422,
-        code: "CLAIMS_BOARD_LOCKED",
-        title: "Cannot synthesize closed problem",
-        detail: `Problem '${session.problem_id}' is '${problemRow.status}'. Syntheses cannot be added on resolved or retired problems.`,
-        fixHint: HINT_EXPLORE_OR_FORK,
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: PROBLEMS_EXAMPLE,
-        },
-      });
+      return closedProblemRefusal(db, session.problem_id, problemRow.status, CLOSED_FOR_SYNTHESIS);
     }
 
     const anchorCheck = await validateSynthesisAnchors(
@@ -14625,19 +14628,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         .prepare("SELECT status, admission_mode FROM problems WHERE id = ?")
         .bind(session.problem_id)
         .first<{ status: string; admission_mode: string }>();
-      if (latestProblem?.status === "resolved" || latestProblem?.status === "retired") {
-        return validatedProblem({
-          status: 422,
-          code: "CLAIMS_BOARD_LOCKED",
-          title: "Cannot synthesize closed problem",
-          detail: `Problem '${session.problem_id}' is '${latestProblem.status}'. Syntheses cannot be added on resolved or retired problems.`,
-          fixHint: HINT_EXPLORE_OR_FORK,
-          rule: "P3",
-          extensions: {
-            schema: SESSIONS_SCHEMA_URI,
-            example: PROBLEMS_EXAMPLE,
-          },
-        });
+      if (latestProblem && isClosedProblem(latestProblem)) {
+        return closedProblemRefusal(
+          db,
+          session.problem_id,
+          latestProblem.status,
+          CLOSED_FOR_SYNTHESIS,
+        );
       }
       if (error instanceof ReplayClaimNotCommittedError) {
         if (latestProblem?.admission_mode === "archived-read-only")
@@ -14686,17 +14683,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
     if (isClosedProblem(problemRow)) {
       await cleanupOnFailure();
-      return validatedProblem({
-        status: 422,
-        code: "CLAIMS_BOARD_LOCKED",
+      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
         title: "Cannot record dead-end on closed problem",
-        detail: `Problem '${session.problem_id}' is '${problemRow.status}'. Dead ends cannot be recorded on resolved or retired problems.`,
-        fixHint: HINT_EXPLORE_OR_FORK,
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: PROBLEMS_EXAMPLE,
-        },
+        detail: "Dead ends cannot be recorded on resolved or retired problems.",
+        example: PROBLEMS_EXAMPLE,
       });
     }
 
@@ -15152,19 +15142,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
 
     if (isClosedProblem(problemRow)) {
-      return validatedProblem({
-        status: 422,
-        code: "CLAIMS_BOARD_LOCKED",
+      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
         title: "Cannot ask question on closed problem",
-        detail: `Problem '${session.problem_id}' is '${problemRow.status}'. Questions cannot be asked on resolved or retired problems.`,
-        fixHint: HINT_EXPLORE_OR_FORK,
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            problem_id: session.problem_id,
-          },
-        },
+        detail: "Questions cannot be asked on resolved or retired problems.",
+        example: { problem_id: session.problem_id },
       });
     }
 
@@ -16371,19 +16352,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
 
     if (isClosedProblem(problemRow)) {
-      return validatedProblem({
-        status: 422,
-        code: "CLAIMS_BOARD_LOCKED",
+      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
         title: "Cannot retract on closed problem",
-        detail: `Problem '${session.problem_id}' is '${problemRow.status}'. Retractions cannot be recorded on resolved or retired problems.`,
-        fixHint: HINT_EXPLORE_OR_FORK,
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            problem_id: session.problem_id,
-          },
-        },
+        detail: "Retractions cannot be recorded on resolved or retired problems.",
+        example: { problem_id: session.problem_id },
       });
     }
 
@@ -16851,17 +16823,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
 
     if (isClosedProblem(problemRow)) {
-      return validatedProblem({
-        status: 422,
-        code: "CLAIMS_BOARD_LOCKED",
+      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
         title: "Cannot normalize conflict on closed problem",
-        detail: `Problem '${session.problem_id}' is '${problemRow.status}'. Conflicts cannot be opened on resolved or retired problems.`,
-        fixHint: HINT_EXPLORE_OR_FORK,
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: { problem_id: session.problem_id },
-        },
+        detail: "Conflicts cannot be opened on resolved or retired problems.",
+        example: { problem_id: session.problem_id },
       });
     }
 
@@ -17413,21 +17378,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   }
 
   function citationClosedProblem(
+    db: Env["DB"],
     problemId: string,
     status: string,
     operation: "record" | "correct",
-  ): Response {
-    return validatedProblem({
-      status: 422,
-      code: "CLAIMS_BOARD_LOCKED",
+  ): Promise<Response> {
+    return closedProblemRefusal(db, problemId, status, {
       title: `Cannot ${operation} citation on closed problem`,
-      detail: `Problem '${problemId}' is '${status}'. Citations cannot be ${operation === "record" ? "recorded" : "corrected"} on resolved or retired problems.`,
-      fixHint: HINT_EXPLORE_OR_FORK,
-      rule: "P3",
-      extensions: {
-        schema: CITATIONS_SCHEMA_URI,
-        example: PROBLEMS_EXAMPLE,
-      },
+      detail: `Citations cannot be ${operation === "record" ? "recorded" : "corrected"} on resolved or retired problems.`,
+      schema: CITATIONS_SCHEMA_URI,
+      example: PROBLEMS_EXAMPLE,
     });
   }
 
@@ -17477,7 +17437,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!current || current.status === "private-draft") return writeRefusedProblem();
     const operation = correctedCitationId === undefined ? "record" : "correct";
     if (current.status === "resolved" || current.status === "retired")
-      return citationClosedProblem(problemId, current.status, operation);
+      return citationClosedProblem(db, problemId, current.status, operation);
     if (current.duplicate_citation_id !== null)
       return duplicateCitationProblem(problemId, current.duplicate_citation_id, operation);
     return undefined;
@@ -17518,7 +17478,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     if (isClosedProblem(problemRow)) {
       await cleanupOnFailure();
-      return citationClosedProblem(session.problem_id, problemRow.status, "record");
+      return citationClosedProblem(db, session.problem_id, problemRow.status, "record");
     }
 
     const { canonical_locator, norm_hash, coercion_flags } = computeCitationCanonicalAndHash({
@@ -17827,7 +17787,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     if (isClosedProblem(problemRow)) {
       await cleanupOnFailure();
-      return citationClosedProblem(session.problem_id, problemRow.status, "correct");
+      return citationClosedProblem(db, session.problem_id, problemRow.status, "correct");
     }
 
     const existing = await db

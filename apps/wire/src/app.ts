@@ -32,7 +32,7 @@ import { researchProjectsCatalog } from "@asimposium/protocol/research-projects"
 import { renderPublicMovesHtml, renderPublicMovesMarkdown } from "@asimposium/render";
 import { renderResearchProjectsMarkdown } from "@asimposium/render/research-projects";
 import { renderPlatformStatsMarkdown } from "@asimposium/render/stats";
-import { type ExecutionContext, Hono } from "hono";
+import { type Context, type ExecutionContext, Hono } from "hono";
 import { authenticateServiceEnvelopeRequest } from "./auth/http";
 import {
   KeyringConfigError,
@@ -91,6 +91,13 @@ import { createIntegrityNoticeRoutes } from "./moderation/integrity-notices-http
 import { createModerationLogRoutes, createModerationRouter } from "./moderation/router";
 import { createSponsorReportsRouter } from "./moderation/sponsor-reports";
 import { sponsorMutationRefusal } from "./moderation/sponsor-suspension";
+import {
+  createProblemMergesRoutes,
+  mergedTextResponse,
+  mergeLinks,
+  mergeNoticeFormat,
+} from "./problems/merges-http.ts";
+import { readMergeNotice } from "./problems/merges-read.ts";
 import { createSynthesisDraftsAndExternalReviewsApp } from "./problems/nkz2-router";
 import { createProblemRouter } from "./problems/router";
 import { loadReadiness } from "./readiness";
@@ -1080,7 +1087,7 @@ async function inspectFaceControl(
   db: Env["DB"],
   problemId: string,
   claimId: string | undefined,
-): Promise<{ readonly hidden: boolean; readonly canonicalProblemId: string | null }> {
+): Promise<{ readonly hidden: boolean; readonly merged: boolean }> {
   type FaceControlRow = {
     problem_hidden: number;
     claim_hidden: number;
@@ -1127,86 +1134,30 @@ async function inspectFaceControl(
     throw new Error("PUBLIC_CONTENT_CONTROL_READ_UNAVAILABLE");
   return {
     hidden: row.problem_hidden === 1 || row.claim_hidden === 1,
-    canonicalProblemId:
-      typeof row.canonical_problem_id === "string" && row.canonical_problem_id.length > 0
-        ? row.canonical_problem_id
-        : null,
+    merged: typeof row.canonical_problem_id === "string" && row.canonical_problem_id.length > 0,
   };
 }
 
-const MAX_MERGE_REDIRECT_HOPS = 8;
-
-function isValidProblemId(id: string): boolean {
-  return PublicLedgerProblemIdSchema.safeParse(id).success || ProblemIdSchema.safeParse(id).success;
-}
-
 /**
- * Resolve a merged problem's canonical target safely (bounded hop count,
- * cycle guard, strict problem-ID syntax so open redirects are impossible).
+ * A merged problem's own address moves to the surviving problem in these forms
+ * only. Everything below it, its citations and one named statement keep the
+ * original record: a reader who cited it must still find the words they cited.
  */
-async function resolveCanonicalProblemId(
-  db: Env["DB"],
-  startId: string,
-  firstCanonical: string,
-): Promise<string | null> {
-  if (!isValidProblemId(firstCanonical)) return null;
-  const visited = new Set<string>([startId]);
-  let current = firstCanonical;
-  for (let hop = 0; hop < MAX_MERGE_REDIRECT_HOPS; hop += 1) {
-    if (visited.has(current) || !isValidProblemId(current)) return null;
-    visited.add(current);
-    const next = await db
-      .prepare(
-        `SELECT canonical_problem_id FROM problems
-         WHERE id = ? AND status <> 'private-draft'`,
-      )
-      .bind(current)
-      .first<{ canonical_problem_id: string | null }>();
-    if (!next) return null;
-    if (!next.canonical_problem_id) return current;
-    current = next.canonical_problem_id;
-  }
-  return null;
+function movingProblemFaceSuffix(url: URL, problemId: string): string | undefined {
+  if (url.searchParams.get("redirect") === "false" || url.searchParams.has("statement"))
+    return undefined;
+  const [, face, ...below] = decodePathSegmentsSafe(url.pathname) ?? [];
+  if (below.length > 0) return undefined;
+  return ["", ".md", ".json"].find((suffix) => face?.decoded === `${problemId}${suffix}`);
 }
 
-function buildCanonicalProblemLocation(
-  url: URL,
-  fromId: string,
-  toId: string,
-  existingStatus: number,
-  existingLocation: string | null,
-): string | null {
-  let candidate: string;
-  const existingPrefix = `/p/${fromId}`;
-  if (
-    existingStatus === 308 &&
-    existingLocation !== null &&
-    existingLocation.startsWith(existingPrefix) &&
-    !existingLocation.startsWith("//")
-  ) {
-    const after = existingLocation.slice(existingPrefix.length);
-    if (after === "" || after.startsWith(".") || after.startsWith("/") || after.startsWith("?")) {
-      candidate = `/p/${toId}${after}`;
-    } else {
-      return null;
-    }
-  } else {
-    const slashAfterId = url.pathname.indexOf("/", 3);
-    const rawIdSeg = slashAfterId < 0 ? url.pathname.slice(3) : url.pathname.slice(3, slashAfterId);
-    const rest = slashAfterId < 0 ? "" : url.pathname.slice(slashAfterId);
-    const suffixMatch =
-      slashAfterId < 0 ? /\.(?:csl\.json|md|json|html|bib)$/.exec(rawIdSeg) : null;
-    const suffix = suffixMatch?.[0] ?? "";
-    candidate = `/p/${toId}${suffix}${rest}${url.search}`;
+/** Hono's getter throws when a unit test calls the app without a context. */
+function optionalExecutionContext(c: Context<{ Bindings: Env }>): ExecutionContext | undefined {
+  try {
+    return c.executionCtx;
+  } catch {
+    return undefined;
   }
-  if (
-    !candidate.startsWith(`/p/${toId}`) ||
-    candidate.startsWith("//") ||
-    /[\r\n\\]/.test(candidate)
-  ) {
-    return null;
-  }
-  return candidate;
 }
 
 function isPureSubrouteFormatRedirect(
@@ -1236,13 +1187,19 @@ function isPureSubrouteFormatRedirect(
 export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
 
+  // A merged problem's text faces can need one more read inside the app, without
+  // the reader's validator, to put the notice in front of the original bytes.
+  // Such a read is not a request of its own: no log line, no protocol headers.
+  const originalReads = new WeakSet<Request>();
+
   // Outermost: one OPS.2a record per public face read (http/face-log.ts).
-  app.use("*", logPublicFace);
+  app.use("*", (c, next) => (originalReads.has(c.req.raw) ? next() : logPublicFace(c, next)));
   // Negotiated (unsuffixed) spellings vary on Accept (http/vary.ts).
-  app.use("*", varyOnAccept);
+  app.use("*", (c, next) => (originalReads.has(c.req.raw) ? next() : varyOnAccept(c, next)));
 
   // W6.6: Protocol version negotiation and deprecation headers.
   app.use("*", async (c, next) => {
+    if (originalReads.has(c.req.raw)) return next();
     const requestedVersion = c.req.header("asimp-protocol-version");
     if (requestedVersion !== undefined && !isSupportedProtocolVersion(requestedVersion)) {
       return problem({
@@ -1306,6 +1263,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
   // through PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL; nothing on the ledger changes.
   app.use("*", async (c, next) => {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") return next();
+    if (originalReads.has(c.req.raw)) return next();
     const target = hiddenFaceTarget(new URL(c.req.url).pathname);
     if (target === undefined) return next();
     await next();
@@ -1346,32 +1304,53 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
           refusal = hiddenPublicFaceProblem();
         } else {
           const url = new URL(c.req.url);
-          if (
-            control.canonicalProblemId !== null &&
-            url.pathname.startsWith("/p/") &&
-            url.searchParams.get("redirect") !== "false"
-          ) {
-            const canonical = await resolveCanonicalProblemId(
-              db,
-              target.problemId,
-              control.canonicalProblemId,
-            );
-            const location =
-              canonical !== null && canonical !== target.problemId
-                ? buildCanonicalProblemLocation(
-                    url,
-                    target.problemId,
-                    canonical,
-                    c.res.status,
-                    c.res.headers.get("location"),
-                  )
-                : null;
-            if (location === null) return;
+          if (!control.merged || !url.pathname.startsWith("/p/")) return;
+          // The merge record says all of this itself.
+          if (decodePathSegmentsSafe(url.pathname)?.[2]?.decoded?.startsWith("merges")) return;
+          const merge = await readMergeNotice(db, target.problemId, target.claimId);
+          if (merge === null) return;
+          const { destination, notice } = merge;
+          const moving = movingProblemFaceSuffix(url, target.problemId);
+          if (moving !== undefined && destination.hidden) {
+            refusal = hiddenPublicFaceProblem();
+          } else if (moving !== undefined && destination.problem_id !== null) {
+            const survivor = encodeURIComponent(destination.problem_id);
             refusal = new Response(null, {
               status: 308,
-              headers: { location, "cache-control": "private, no-store" },
+              headers: {
+                location: `/p/${survivor}${moving || ".md"}${url.search}`,
+                "cache-control": "private, no-store",
+              },
             });
           } else {
+            // Every other redirect here stays inside the merged problem.
+            if (c.res.status === 308) return;
+            let original = c.res;
+            const type = original.headers.get("content-type");
+            // A 304 may name no media type, and neither it nor a HEAD answer
+            // has the text that the notice belongs in front of.
+            if (
+              (original.status === 304 || c.req.method === "HEAD") &&
+              (type === null || mergeNoticeFormat(type) !== undefined)
+            ) {
+              const headers = new Headers(c.req.raw.headers);
+              headers.delete("if-none-match");
+              const read = new Request(c.req.url, { headers });
+              originalReads.add(read);
+              original = await app.fetch(read, c.env, optionalExecutionContext(c));
+              if (original.status !== 200) throw new Error("MERGED_ORIGINAL_UNAVAILABLE");
+            }
+            const format = mergeNoticeFormat(original.headers.get("content-type"));
+            if (format !== undefined) {
+              const noticed = await mergedTextResponse(c.req.raw, original, format, notice);
+              // Hono's res setter would copy the old validator onto the new one.
+              c.res = undefined;
+              c.res = noticed;
+            }
+            // The survivor can be hidden later without a new event here.
+            if (!/\b(?:private|no-store)\b/.test(c.res.headers.get("cache-control") ?? ""))
+              c.header("cache-control", "public, max-age=0, must-revalidate");
+            for (const link of mergeLinks(notice)) c.header("link", link, { append: true });
             return;
           }
         }
@@ -1696,6 +1675,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
   app.route("/", createHypothesesRoutes());
   app.route("/", createStatementRoutes());
   app.route("/", createIntegrityNoticeRoutes());
+  app.route("/", createProblemMergesRoutes());
   app.route("/", createEvidenceListRoutes());
   app.route("/", createReviewListRoutes());
 
@@ -1955,12 +1935,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
     // promote. A direct `app.fetch(req, env)` call (the unit fixtures) still has
     // no ExecutionContext: the getter throws here, we pass `undefined`, and the
     // nudge remains a correct no-op — never a route failure.
-    let executionCtx: ExecutionContext | undefined;
-    try {
-      executionCtx = c.executionCtx;
-    } catch {
-      executionCtx = undefined;
-    }
+    const executionCtx = optionalExecutionContext(c);
     const response = await stack.sessionRouter.fetch(c.req.raw, c.env, executionCtx);
     return response.headers.get(ROUTER_MISS_HEADER) === "1"
       ? routeNotFound(c.req.url, c.req.method)

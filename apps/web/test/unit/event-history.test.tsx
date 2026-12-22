@@ -295,7 +295,10 @@ test("exact-event human pages use the event-tail contract and refuse a substitut
     return respondToHistory(input);
   }) as unknown as typeof fetch;
   const html = renderToStaticMarkup(await RecordPage({ params: Promise.resolve({ slug: ["p", "P-DEMO", "events", "2"] }) }));
-  expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/events.json?since=1&limit=1&through=2`]);
+  expect(calls).toEqual([
+    `${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/events.json?since=1&limit=1&through=2`,
+    `${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/merges.json`,
+  ]);
   expect(html).toContain("Ledger event at sequence 2");
   expect(html).toContain('href="/p/P-DEMO/claims/C-2@1?through=2"');
   expect(html).toContain("EV-2");

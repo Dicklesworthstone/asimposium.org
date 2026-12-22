@@ -53,7 +53,7 @@ async function fixture(boundaries?: ProblemStatementBoundaries) {
   sql.exec(`
     CREATE TABLE problems (
       id TEXT PRIMARY KEY, public_seq INTEGER, status TEXT, unlisted INTEGER, last_material_event_id TEXT,
-      title TEXT DEFAULT 'UNCOMMITTED-TITLE-CANARY',
+      canonical_problem_id TEXT, title TEXT DEFAULT 'UNCOMMITTED-TITLE-CANARY',
       current_statement_version INTEGER DEFAULT 1, areas TEXT DEFAULT '[]',
       created_at TEXT DEFAULT '2026-09-24T00:00:00.000Z',
       updated_at TEXT DEFAULT '2026-09-24T00:00:00.000Z'

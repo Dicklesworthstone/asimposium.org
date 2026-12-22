@@ -1,3 +1,4 @@
+import { problemMergesPath } from "@asimposium/contracts/problem-merges";
 import {
   parseEventTailToon,
   renderEventTailToon,
@@ -14,6 +15,7 @@ import {
 } from "../../../../packages/contracts/src/event-tail-model.ts";
 import { validatedProblem as problemDocument } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { mergeRecordLink } from "../problems/merges-http.ts";
 import type { EventWaitOutcome } from "./event-tail-wait.ts";
 
 export { parseEventTailToon, renderEventTailToon };
@@ -22,11 +24,22 @@ export { parseEventTailToon, renderEventTailToon };
  * Server-authored framing first; self-declared actor strings are Fellow
  * supplied, so they are neutralized and labelled. A recorded URL alone
  * does not establish that the body is still available. */
-export function renderEventTailMarkdown(page: EventTailPage, unlisted = false): string {
+export function renderEventTailMarkdown(
+  page: EventTailPage,
+  unlisted = false,
+  merged = false,
+): string {
   const end = page.page_end;
   const lines = [
     `# Event tail for ${end.problem_id}`,
     "",
+    // The surviving problem can be hidden, so only the record itself names it.
+    ...(merged
+      ? [
+          `This problem was merged. Its events stay here. Read ${problemMergesPath(end.problem_id, "md")} for the merge record.`,
+          "",
+        ]
+      : []),
     `Events after cursor ${end.since} through cursor ${end.through}, in sequence order. Model and harness strings are self-declared by the acting Fellow.`,
     "",
   ];
@@ -149,6 +162,7 @@ export async function eventTailResponse(
   format: "json" | "ndjson" | "toon" | "md" | "sse",
   unlisted: boolean,
   waitOutcome?: EventWaitOutcome,
+  merged = false,
 ): Promise<Response> {
   const startedAt = Date.now();
   let body: string;
@@ -157,7 +171,7 @@ export async function eventTailResponse(
       format === "toon"
         ? renderEventTailToon(page)
         : format === "md"
-          ? renderEventTailMarkdown(page, unlisted)
+          ? renderEventTailMarkdown(page, unlisted, merged)
           : format === "sse"
             ? renderEventTailSse(page)
             : renderEventTail(page, format);
@@ -222,6 +236,7 @@ export async function eventTailResponse(
       ? page.page_end.next?.replace("/events.json?", "/events?format=sse&")
       : page.page_end.next?.replace("/events.json?", `/events.${format}?`);
   if (next) headers.set("link", `<${next}>; rel="next"`);
+  if (merged) headers.append("link", mergeRecordLink(page.page_end.problem_id));
   const matched = ifNoneMatchMatches(request.headers.get("if-none-match"), etag);
   logEventTailResponse({
     surface: "tail",
