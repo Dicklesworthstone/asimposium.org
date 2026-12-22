@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -770,7 +771,9 @@ const cases = [
     // runner once its post-apply catalog fingerprint is pinned and any
     // destructive statement is declared. Nothing else ran the planner, so 49
     // unpinned heads and 7 undeclared migrations accumulated unnoticed; this
-    // fails at commit time instead of at the first staging migration.
+    // fails at commit time instead of at the first staging migration. The pins
+    // are recomputed from the files: editing a migration in place leaves its pin
+    // present but wrong, and the runner then refuses the migrated database.
     name: "every migration above the bootstrap baseline is pinned and declares destructive statements",
     execute() {
       const migrations = readMigrationDirectory(join(repositoryRoot, "db", "migrations"));
@@ -786,6 +789,28 @@ const cases = [
         [],
         "every forward migration has a pinned post-apply catalog fingerprint",
       );
+      const catalog = new Database(":memory:");
+      try {
+        const actual = migrations.flatMap((migration) => {
+          catalog.run(migration.sql);
+          return pinned.has(migration.sequence)
+            ? [
+                {
+                  sequence: migration.sequence,
+                  schema_digest: catalogFingerprint(
+                    catalog
+                      .query('SELECT type, name, tbl_name AS "table", sql FROM sqlite_master')
+                      .all(),
+                    { stripComments: true },
+                  ),
+                },
+              ]
+            : [];
+        });
+        assert.deepEqual(actual, manifest.schema_heads, "every pin matches its migration files");
+      } finally {
+        catalog.close();
+      }
       assert.deepEqual(
         forward
           .filter(
