@@ -383,10 +383,23 @@ export function createDiscoveryRoutes(): Hono<{ Bindings: Env }> {
         : response;
     }
     let data: HonorsResponse;
+    const startedAt = performance.now();
     try {
       data = await loadHonorsRecord(c.env.DB, query.data);
     } catch (error) {
       if (!(error instanceof HonorsReadUnavailableError)) throw error;
+      // The reason is a fixed sentence of the reader. The error behind it is named by
+      // its kind only: the text of a database error can hold parts of a row.
+      console.log(
+        JSON.stringify({
+          facility: "OPS.2a",
+          stage: "honors-feed",
+          status: 503,
+          reason: error.message,
+          cause: error.cause instanceof Error ? error.cause.name : null,
+          elapsed_ms: Math.round(performance.now() - startedAt),
+        }),
+      );
       const response = problemDocument({
         status: 503,
         code: "INTERNAL_ERROR",

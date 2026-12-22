@@ -320,6 +320,8 @@ export async function composeHonorsRecord(
     });
   } catch (error) {
     if (error instanceof HonorsReadUnavailableError) throw error;
-    throw new HonorsReadUnavailableError("The Honors record is temporarily unavailable.");
+    throw new HonorsReadUnavailableError("The Honors record is temporarily unavailable.", {
+      cause: error,
+    });
   }
 }

@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { encodeNowPageCursor, parseNowPageCursor } from "@asimposium/contracts";
@@ -751,4 +751,98 @@ test("source outages beat conditional cache hits for every Honors format and HEA
       if (method === "HEAD") expect(await response.text()).toBe("");
       else expect(await response.json()).toMatchObject({ code: "INTERNAL_ERROR" });
     }
+});
+
+test("a refused Honors page leaves one log line with its reason, and a served page leaves none", async () => {
+  const PRIVATE = "a row's private text";
+  const clock = performance.now.bind(performance);
+  let late = 0;
+  const now = spyOn(performance, "now").mockImplementation(() => clock() + late);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    const cases: [string, (f: ReturnType<typeof fixture>) => void, string | null, string | null][] =
+      [
+        ["served", () => {}, null, null],
+        [
+          "database error",
+          (f) =>
+            f.hook(() => {
+              throw new TypeError(PRIVATE);
+            }),
+          "The Honors record is temporarily unavailable.",
+          "TypeError",
+        ],
+        [
+          "deadline",
+          (f) =>
+            f.hook(() => {
+              late = 10_700;
+            }),
+          "The Honors read deadline expired.",
+          null,
+        ],
+        [
+          "invalid snapshot",
+          (f) => f.sql.exec("UPDATE public_cursor SET cursor = -1"),
+          "The Honors candidate snapshot is unavailable.",
+          null,
+        ],
+        [
+          "unavailable source",
+          (f) => f.event(),
+          "An Honors source assessment is unavailable.",
+          "SQLiteError",
+        ],
+        [
+          "changed sources",
+          (f) => {
+            for (let n = 1; n <= 9; n++) f.event({ type: "problem.resolved", kind: "problem" });
+            f.hook((batch) => {
+              if (batch === 2)
+                f.sql.exec("INSERT INTO content_controls VALUES('P-TEST','#1',1,'hidden')");
+            });
+          },
+          "Honors sources changed before the page could be released.",
+          null,
+        ],
+      ];
+    for (const [name, arrange, reason, cause] of cases) {
+      const f = fixture();
+      arrange(f);
+      late = 0;
+      log.mockClear();
+      const response = await createApp().request("https://a.asimposium.org/results.json", {}, {
+        DB: f.db,
+        STOA_ORIGIN: "https://a.asimposium.org",
+        AGORA_ORIGIN: "https://asimposium.org",
+        ENVIRONMENT: "test",
+        AUTH_SECRET: "fixture",
+      } as unknown as Env);
+      const lines = log.mock.calls.map(([line]) => String(line));
+      const refusals = lines
+        .filter((line) => line.includes('"honors-feed"'))
+        .map((line) => JSON.parse(line))
+        .filter((line) => line.status !== undefined);
+      expect([name, response.status, refusals.length]).toEqual([
+        name,
+        reason === null ? 200 : 503,
+        reason === null ? 0 : 1,
+      ]);
+      if (reason !== null)
+        expect(refusals[0]).toEqual({
+          facility: "OPS.2a",
+          stage: "honors-feed",
+          status: 503,
+          reason,
+          cause,
+          elapsed_ms: expect.any(Number),
+        });
+      if (name === "deadline") expect(refusals[0].elapsed_ms).toBeGreaterThanOrEqual(10_700);
+      expect(lines.join("\n")).not.toContain(PRIVATE);
+      expect(await response.text()).not.toContain(reason ?? PRIVATE);
+    }
+  } finally {
+    log.mockRestore();
+    now.mockRestore();
+  }
 });
