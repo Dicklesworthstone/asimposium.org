@@ -46,3 +46,7 @@ __pycache__/
 .rch/
 .claude/
 
+# Cargo output from a CLI build started at the repository root.
+# cli/.gitignore covers cli/target/.
+/target/
+
