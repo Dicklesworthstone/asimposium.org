@@ -13,8 +13,7 @@ const VERSION = "asimposium.external-review-recovery.v1";
 /** What the operator confirms and the browser keeps for a retry. The sign-in
  * time is not part of it: the server adds that to each request it sends. */
 export const ExternalReviewAttestationSchema = ExternalExpertReviewCreateRequestSchema
-  .omit({ step_up_authenticated_at: true })
-  .required({ reason: true });
+  .omit({ step_up_authenticated_at: true });
 export type ExternalReviewAttestation = ReturnType<typeof ExternalReviewAttestationSchema.parse>;
 export interface PendingExternalReview {
   readonly version: typeof VERSION;

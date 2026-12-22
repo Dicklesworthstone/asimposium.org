@@ -22,6 +22,7 @@ import {
   DISCLOSURE_PROBLEM as problemId,
   DISCLOSURE_SPONSOR as sponsorId,
 } from "../support/directive-disclosure.ts";
+import { signedInNow } from "../support/operator-sign-in.ts";
 import { syntheticScreeningObservation } from "../support/screening.ts";
 
 type Fixture = Awaited<ReturnType<typeof directiveDisclosureFixture>>;
@@ -279,6 +280,7 @@ test("audited operator conflict controls hide pinned faces and restore the origi
     target_kind: "conflict" as const,
     action: "hide" as const,
     reason: "Review this exact recorded disagreement for a privacy concern.",
+    ...signedInNow(),
   };
   expect(
     (await operatorContentControl(f.db, "operator_control_test", request, "conflict-hide"))?.status,
@@ -345,6 +347,7 @@ test("operator conflict selectors reject wrong scope, kind, versions and unpubli
     target_kind: "conflict",
     action: "hide",
     reason: "Do not broaden an operator request to another object or problem.",
+    ...signedInNow(),
   };
   const refused = async (patch: Partial<AdminContentControlRequest> = {}) => {
     const response = await operatorContentControl(

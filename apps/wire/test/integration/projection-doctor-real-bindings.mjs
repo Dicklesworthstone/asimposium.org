@@ -145,7 +145,7 @@ await runLocalWorkerJourney(
         "POST",
         `/v1/operators/problems/${problem}/projections/repair`,
         "operator.projections.repair",
-        { reason: REASON, step_up_authenticated_at: Math.floor(Date.now() / 1000) },
+        { reason: REASON },
         expected,
         REPAIR,
       );
@@ -378,7 +378,7 @@ await runLocalWorkerJourney(
           "POST",
           `/v1/operators/problems/${problem}/search-index/rebuild`,
           "operator.search-index.rebuild",
-          { reason: REASON, step_up_authenticated_at: Math.floor(Date.now() / 1000) },
+          { reason: REASON },
           200,
           "/v1/operators/problems/:problemId/search-index/rebuild",
         ),
@@ -648,7 +648,7 @@ await runLocalWorkerJourney(
       "POST",
       `/v1/operators/problems/${draft}/projections/repair`,
       "operator.projections.repair",
-      {},
+      { reason: REASON },
       200,
       REPAIR,
     );
@@ -766,7 +766,7 @@ await runLocalWorkerJourney(
         "POST",
         `/v1/operators/problems/${fresh}/projections/repair`,
         "operator.projections.repair",
-        {},
+        { reason: REASON },
         expected,
         REPAIR,
       );
@@ -1016,7 +1016,7 @@ await runLocalWorkerJourney(
           "POST",
           "/v1/operators/problems/P-DOCTORBARE/projections/repair",
           "operator.projections.repair",
-          {},
+          { reason: REASON },
           409,
           "/v1/operators/problems/:problemId/projections/repair",
         )

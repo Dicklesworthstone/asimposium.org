@@ -27,6 +27,7 @@ import {
 import { EnrollmentService } from "../../src/enrollment/service.ts";
 import { writeLedgerEvent } from "../../src/krater/krater.ts";
 import { normHash, sha256Hex } from "../../src/split/policy.ts";
+import { signedInNow } from "../support/operator-sign-in.ts";
 
 /**
  * The Stoa origin is a binding, never a request.
@@ -599,17 +600,17 @@ describe("operator Fellow-cap ingress is separately authenticated and allowliste
       [
         "/v1/operators/quarantine/decision",
         "operator.quarantine.decide",
-        { case_id: "case-01", decision: "release", reason },
+        { case_id: "case-01", decision: "release", reason, ...signedInNow() },
       ],
       [
         "/v1/operators/reports/resolution",
         "operator.reports.resolve",
-        { report_id: "report-01", resolution: "dismiss", reason },
+        { report_id: "report-01", resolution: "dismiss", reason, ...signedInNow() },
       ],
       [
         "/v1/operators/content-control",
         "operator.content.control",
-        { target_id: "C-1", target_kind: "claim", action: "hide", reason },
+        { target_id: "C-1", target_kind: "claim", action: "hide", reason, ...signedInNow() },
       ],
     ] as const;
     for (const [route, action, body] of missing) {
@@ -809,6 +810,7 @@ describe("operator Fellow-cap ingress is separately authenticated and allowliste
       target_kind: "problem",
       action: "hide",
       reason,
+      ...signedInNow(),
     };
     const controlRoute = "/v1/operators/content-control";
     const controlAction = "operator.content.control";
@@ -816,12 +818,12 @@ describe("operator Fellow-cap ingress is separately authenticated and allowliste
       [
         "/v1/operators/quarantine/decision",
         "operator.quarantine.decide",
-        { case_id: "case-01", decision: "release", reason },
+        { case_id: "case-01", decision: "release", reason, ...signedInNow() },
       ],
       [
         "/v1/operators/reports/resolution",
         "operator.reports.resolve",
-        { report_id: "report-01", resolution: "dismiss", reason },
+        { report_id: "report-01", resolution: "dismiss", reason, ...signedInNow() },
       ],
       [controlRoute, controlAction, control],
     ] as const) {

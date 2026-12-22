@@ -14,6 +14,7 @@ import {
   resolveRequest,
   SPONSOR,
 } from "../support/integrity-cases.ts";
+import { signedInNow } from "../support/operator-sign-in.ts";
 
 type Fixture = Awaited<ReturnType<typeof integrityCaseFixture>>;
 const fixtures: Fixture[] = [];
@@ -137,6 +138,7 @@ test("private operator reads exclude both parties before pagination and follow t
         report_id: pending.report_id,
         resolution: "dismiss",
         reason: "The publication has adequate attribution.",
+        ...signedInNow(),
       },
       "dismiss-pending",
     );

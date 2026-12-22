@@ -11,6 +11,7 @@ import {
   operatorReportResolution,
 } from "../../src/moderation/operator-http.ts";
 import { applyOperatorControl } from "../../src/moderation/store.ts";
+import { signedInNow } from "../support/operator-sign-in.ts";
 
 const databases: Database[] = [];
 afterEach(() => {
@@ -130,6 +131,7 @@ function fixture() {
     target_kind: "claim" as const,
     action: "hide" as const,
     reason: "PRIVATE-OPERATOR-RATIONALE",
+    ...signedInNow(),
   };
   return {
     sql,
@@ -168,6 +170,7 @@ function fixture() {
           case_id: "QC-replay",
           decision: "release",
           reason: "PRIVATE-OPERATOR-RATIONALE",
+          ...signedInNow(),
         },
         key,
       );
@@ -180,6 +183,7 @@ function fixture() {
           report_id: "RP-replay",
           resolution: "uphold",
           reason: "PRIVATE-OPERATOR-RATIONALE",
+          ...signedInNow(),
         },
         key,
       );
@@ -291,7 +295,11 @@ describe("operator command receipts commit with their decisions", () => {
 
   test("a historical pinned-claim receipt replays before fresh whole-object admission", async () => {
     const f = fixture();
-    const request = { ...f.controlBody, target_id: "P-REPLAY/C-1@1" };
+    const { step_up_authenticated_at: signedInAt, ...intent } = {
+      ...f.controlBody,
+      target_id: "P-REPLAY/C-1@1",
+    };
+    const request = { ...intent, step_up_authenticated_at: signedInAt };
     // The old operator route accepted claim pins but applied a whole-lineage
     // control. Recreate that durable receipt, then exercise today's boundary.
     const original = await runOperatorCommand(
@@ -300,7 +308,7 @@ describe("operator command receipts commit with their decisions", () => {
         operatorId: "operator",
         key: "legacy-pinned-command",
         operation: "content-control",
-        request,
+        request: intent,
         parseReceipt: (value) => AdminContentControlResponseSchema.parse(value),
         receipt: (auditEventId, appliedAt) =>
           AdminContentControlResponseSchema.parse({
@@ -388,6 +396,7 @@ describe("operator command receipts commit with their decisions", () => {
             action: "hide",
             target_kind: "claim",
             target_id: "P-REPLAY/C-1",
+            ...signedInNow(),
           },
           "shared-key",
         )
@@ -465,6 +474,7 @@ describe("operator command receipts commit with their decisions", () => {
         target_kind: "review",
         action: "hide",
         reason: "The operator reviewed the public review before the competing publication.",
+        ...signedInNow(),
       },
       "raced-review-hide",
     );
@@ -491,6 +501,7 @@ describe("operator command receipts commit with their decisions", () => {
         report_id: "RP-review-race",
         resolution: "uphold",
         reason: "Resolve the reviewed allegation without hiding a colliding identity.",
+        ...signedInNow(),
       },
       "raced-review-uphold",
     );
@@ -512,6 +523,7 @@ describe("operator command receipts commit with their decisions", () => {
         report_id: "RP-review-race",
         resolution: "uphold",
         reason: "Resolve the reviewed allegation without hiding a colliding identity.",
+        ...signedInNow(),
       },
       "raced-review-uphold",
     );

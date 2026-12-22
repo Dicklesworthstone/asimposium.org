@@ -19,6 +19,7 @@ import {
   DISCLOSURE_SPONSOR,
   directiveDisclosureFixture,
 } from "../support/directive-disclosure.ts";
+import { signedInNow } from "../support/operator-sign-in.ts";
 
 // Real migrations and Krater commands on SQLite. Native HTTP/D1 integration
 // remains a separate proof in moderation-real-bindings.mjs.
@@ -109,6 +110,7 @@ function control(f: Fixture, target: Target, action: "hide" | "restore", key: st
       target_kind: target[0],
       action,
       reason: "PRIVATE-OPERATOR-RATIONALE: reviewed publication visibility.",
+      ...signedInNow(),
     },
     key,
   );
@@ -205,6 +207,7 @@ describe("published scientific and commentary target moderation", () => {
           report_id: firstBody.report_id,
           resolution: "dismiss",
           reason: "The reviewed category does not justify this hold.",
+          ...signedInNow(),
         },
         "dismiss-report",
       );
@@ -248,6 +251,7 @@ describe("published scientific and commentary target moderation", () => {
           target_kind: kind,
           action: "hide",
           reason: "Review an exact existing whole publication.",
+          ...signedInNow(),
         },
         "refuse-" + target.replace("@", "-") + "-" + kind,
       );
@@ -283,6 +287,7 @@ describe("published scientific and commentary target moderation", () => {
         target_kind: "hypothesis",
         action: "hide",
         reason: "Review the existing legacy publication.",
+        ...signedInNow(),
       },
       "legacy-hypothesis",
     );

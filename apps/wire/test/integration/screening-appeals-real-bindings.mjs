@@ -7,6 +7,7 @@ import {
   SearchResponseSchema,
   SessionStatusResponseSchema,
 } from "@asimposium/contracts";
+import { signedInNow } from "../support/operator-sign-in.ts";
 import { LOCAL_OPERATOR_ID, runModerationJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 const APPELLATE = "usr_local_appeal_operator";
@@ -317,6 +318,7 @@ await runModerationJourney(
         case_id: held.case_id,
         decision: "release",
         reason: "An operator cannot review a case they sponsor.",
+        ...signedInNow(),
       },
       403,
       "/v1/operators/quarantine/decision",

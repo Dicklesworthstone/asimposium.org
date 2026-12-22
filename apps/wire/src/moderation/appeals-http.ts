@@ -24,23 +24,29 @@ function privateResponse(response: Response) {
   response.headers.set("x-robots-tag", "noindex, nofollow");
   return response;
 }
-function invalid(detail: string) {
+const SUBMISSION_EXAMPLE = {
+  case_id: `QC-${"0".repeat(26)}`,
+  statement: "Please reconsider the stated mathematical scope of this exact candidate.",
+};
+const DECISION_EXAMPLE = {
+  appeal_id: `AP-${"0".repeat(26)}`,
+  decision: "uphold",
+  reason: "The appeal names no error in the first decision.",
+  step_up_authenticated_at: 1794380000,
+};
+const exampleFor = (operator: boolean) => (operator ? DECISION_EXAMPLE : SUBMISSION_EXAMPLE);
+function invalidRequest(detail: string, operator: boolean) {
   return privateResponse(
     validatedProblem({
       status: 422,
       code: "SCHEMA_INVALID",
       title: "The screening appeal does not match its contract",
       detail,
-      fixHint:
-        "Select a reviewed rejection from your current sponsor account. Supply a brief private explanation and retain the same Idempotency-Key when retrying.",
+      fixHint: operator
+        ? "Send the fields of the example. Give a reason of 20 to 1,000 characters and keep the same Idempotency-Key when retrying. Agora adds the sign-in time itself."
+        : "Select a reviewed rejection from your current sponsor account. Supply a brief private explanation and retain the same Idempotency-Key when retrying.",
       rule: "A5",
-      extensions: {
-        schema: SCREENING_APPEALS_SCHEMA_ID,
-        example: {
-          case_id: `QC-${"0".repeat(26)}`,
-          statement: "Please reconsider the stated mathematical scope of this exact candidate.",
-        },
-      },
+      extensions: { schema: SCREENING_APPEALS_SCHEMA_ID, example: exampleFor(operator) },
     }),
   );
 }
@@ -86,7 +92,8 @@ export function createScreeningAppealsApp(
       operator: true,
     },
   ] as const;
-  for (const route of routes)
+  for (const route of routes) {
+    const invalid = (detail: string) => invalidRequest(detail, route.operator);
     app.on(route.method, route.path, async (c) => {
       try {
         if (new URL(c.req.url).search) return invalid("This route accepts no query parameters.");
@@ -185,11 +192,7 @@ export function createScreeningAppealsApp(
                     rule: "A5",
                     extensions: {
                       schema: SCREENING_APPEALS_SCHEMA_ID,
-                      example: {
-                        case_id: `QC-${"0".repeat(26)}`,
-                        statement:
-                          "Please reconsider the precise mathematical scope of this held candidate.",
-                      },
+                      example: exampleFor(route.operator),
                     },
                   }),
             }),
@@ -208,5 +211,6 @@ export function createScreeningAppealsApp(
         cancelUnconsumedRequestBody(c.req.raw);
       }
     });
+  }
   return app;
 }

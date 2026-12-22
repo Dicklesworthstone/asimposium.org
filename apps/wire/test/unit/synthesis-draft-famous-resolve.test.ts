@@ -45,6 +45,7 @@ import {
   screenPublicCandidate,
 } from "../../src/screening/public-candidate.ts";
 import type { WorkersAIPromotionInput } from "../../src/screening/workers-ai.ts";
+import { signedInNow } from "../support/operator-sign-in.ts";
 import {
   FELLOW,
   NOW,
@@ -1262,7 +1263,11 @@ test("Fable §6.2 & 2026-11-02: famous-problem resolve requires verified operato
             "content-type": "application/json",
             "idempotency-key": crypto.randomUUID(),
           },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            ...payload,
+            reason: "The operator read the report.",
+            ...signedInNow(),
+          }),
         },
       );
       expect(res.status).toBe(201);
@@ -1340,6 +1345,7 @@ test("Fable §6.2 & 2026-11-02: famous-problem resolve requires verified operato
     const command = {
       review_record_id: revokedRec.review_record_id,
       reason: "withdrawn-by-reviewer",
+      ...signedInNow(),
     };
     expect((await revoke({ ...command, reason: "unknown" })).status).toBe(422);
     expect((await revoke(command, revokePath.replace(PROBLEM, "P-OTHER"))).status).toBe(404);
@@ -1696,6 +1702,8 @@ test("suspended stewards are refused and concurrent draft publishers share one p
       verdict: "supports-resolution" as const,
       reviewed_at: "2026-09-03T00:00:00.000Z",
       no_claim_boundary: BOUNDARY,
+      reason: "The operator read the attestation.",
+      ...signedInNow(),
     };
 
     const secretReview = await recordExternalExpertReview(f.db, PROBLEM, "op_audit_1", {
@@ -1895,6 +1903,8 @@ test("external review commands recover one audit and attestation across retries 
       verdict: "supports-resolution",
       reviewed_at: "2026-11-21T12:00:00.000Z",
       no_claim_boundary: BOUNDARY,
+      reason: "The operator read the attestation.",
+      ...signedInNow(),
     };
     const post = (key?: string, body: unknown = payload) =>
       router.request(
@@ -1981,6 +1991,8 @@ test("external review audit failure rolls back the review and leaves its retry k
       verdict: "supports-resolution",
       reviewed_at: "2026-11-21T12:00:00.000Z",
       no_claim_boundary: BOUNDARY,
+      reason: "The operator read the attestation.",
+      ...signedInNow(),
     };
     f.sql.exec(`CREATE TRIGGER fail_external_review_audit BEFORE INSERT ON operator_audit
       WHEN NEW.action = 'external-expert-review-recorded'
@@ -2032,6 +2044,8 @@ const sourceReviewPayload = {
   verdict: "supports-resolution" as const,
   reviewed_at: "2026-11-21T12:00:00.000Z",
   no_claim_boundary: BOUNDARY,
+  reason: "The operator read the attestation.",
+  ...signedInNow(),
 };
 
 type ExternalReviewFixture = Awaited<ReturnType<typeof seedResolvedFixture>>;

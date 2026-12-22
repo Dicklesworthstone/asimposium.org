@@ -37,8 +37,6 @@ export interface OperatorRoute {
   /** How much older than fifteen minutes, or newer than now, a sign-in may be. */
   readonly clockSkew: StepUpClockSkew;
   readonly reason: "reason" | "summary" | "rationale";
-  /** What the Worker accepts but does not ask for yet. */
-  readonly optional?: readonly ("sign-in" | "reason")[];
   readonly audit: { readonly table: string; readonly proof: string };
   /** These routes sign the path they are sent to; the others sign its template. */
   readonly signsPath?: true;
@@ -127,7 +125,6 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     signIn: "step_up_authenticated_at",
     clockSkew: STEP_UP_NO_CLOCK_SKEW,
     reason: "reason",
-    optional: ["sign-in"],
     audit: { table: OPERATOR_AUDIT, proof: "operator-step-up" },
     body: { case_id: `QC-${ULID}`, decision: "release", reason: REASON },
   },
@@ -138,7 +135,6 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     signIn: "step_up_authenticated_at",
     clockSkew: STEP_UP_NO_CLOCK_SKEW,
     reason: "reason",
-    optional: ["sign-in"],
     audit: { table: OPERATOR_AUDIT, proof: "operator-step-up" },
     body: { report_id: `RP-${ULID}`, resolution: "dismiss", reason: REASON },
   },
@@ -149,7 +145,6 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     signIn: "step_up_authenticated_at",
     clockSkew: STEP_UP_NO_CLOCK_SKEW,
     reason: "reason",
-    optional: ["sign-in"],
     audit: { table: OPERATOR_AUDIT, proof: "operator-step-up" },
     body: { target_id: "P-ABSENT", target_kind: "problem", action: "hide", reason: REASON },
   },
@@ -170,7 +165,6 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     signIn: "step_up_authenticated_at",
     clockSkew: STEP_UP_NO_CLOCK_SKEW,
     reason: "reason",
-    optional: ["sign-in", "reason"],
     audit: { table: OPERATOR_AUDIT, proof: "projection-doctor" },
     body: { reason: REASON },
   },
@@ -181,7 +175,6 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     signIn: "step_up_authenticated_at",
     clockSkew: STEP_UP_NO_CLOCK_SKEW,
     reason: "reason",
-    optional: ["sign-in", "reason"],
     audit: { table: OPERATOR_AUDIT, proof: "projection-doctor" },
     body: { reason: REASON },
   },
@@ -236,7 +229,6 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     signIn: "step_up_authenticated_at",
     clockSkew: STEP_UP_NO_CLOCK_SKEW,
     reason: "reason",
-    optional: ["sign-in", "reason"],
     audit: { table: OPERATOR_AUDIT, proof: "operator-step-up" },
     body: {
       claim_id: "C-1",
@@ -262,7 +254,6 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     signIn: "step_up_authenticated_at",
     clockSkew: STEP_UP_NO_CLOCK_SKEW,
     reason: "reason",
-    optional: ["sign-in"],
     audit: { table: OPERATOR_AUDIT, proof: "operator-step-up" },
     body: { review_record_id: `EER-${ULID}`, reason: "recorded-in-error" },
   },

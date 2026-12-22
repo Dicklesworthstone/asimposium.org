@@ -37,6 +37,7 @@ import {
 import { POLICY_CATEGORIES } from "../../src/screening/types.ts";
 import type { WorkersAiBinding, WorkersAiRunInput } from "../../src/screening/workers-ai.ts";
 import { migratedSqlite } from "../support/migrated-sqlite";
+import { signedInNow } from "../support/operator-sign-in.ts";
 
 const PROBLEM = "P-COMMENTARY";
 const SPONSOR = "usr_commentary_owner";
@@ -701,6 +702,7 @@ test("commentary reports preserve sponsor authorship, exact entries, and indepen
         report_id: replacementReceipt.report_id,
         resolution: "dismiss",
         reason: "The retained commentary does not justify this hold.",
+        ...signedInNow(),
       },
       "commentary-report-dismiss",
     );
@@ -729,6 +731,7 @@ test("commentary reports preserve sponsor authorship, exact entries, and indepen
           target_kind: "commentary",
           action,
           reason: "Reviewed this exact replacement commentary entry.",
+          ...signedInNow(),
         },
         `commentary-control-${action}`,
       );

@@ -26,8 +26,9 @@ const FIFTEEN_MINUTES = 15 * 60;
 const MARGIN = 30;
 const ABSENT = "P-ABSENT";
 const now = () => Math.floor(Date.now() / 1000);
-const without = (body, field) =>
-  Object.fromEntries(Object.entries(body).filter(([name]) => name !== field));
+// Named as undefined, the sign-in time is left out of the JSON and the lane's signer
+// does not add one.
+const without = (body, field) => ({ ...body, [field]: undefined });
 const routeOf = (path) => {
   const route = OPERATOR_ROUTES.find((entry) => entry.path === path);
   assert.ok(route, `no such operator route: ${path}`);
@@ -161,7 +162,6 @@ async function journey({ call, enroll, sponsorCall, operatorCall, fixtures, env 
     return { problem, claim, held_case: heldCase, report };
   });
 
-  const acceptedBefore = [];
   for (const route of OPERATOR_ROUTES) {
     await step("every-route", route.path, async () => {
       const before = await counts();
@@ -177,19 +177,24 @@ async function journey({ call, enroll, sponsorCall, operatorCall, fixtures, env 
       assert.deepEqual(future, TOO_OLD, "a sign-in from the future");
       // The same request with a recent sign-in passes this check. It then ends in
       // the refusal for a target that does not exist.
-      const recent = await refused(route, absent, at(-FIFTEEN_MINUTES + MARGIN));
-      assert.ok([404, 409].includes(recent.status), `recent: ${JSON.stringify(recent)}`);
-      const malformed = { status: 422, code: route.refusal ?? "SCHEMA_INVALID" };
+      const absentTarget = await send(route, absent, at(-FIFTEEN_MINUTES + MARGIN), [404, 409]);
+      const recent = { status: absentTarget.status, code: absentTarget.code };
+      // A refusal that shows a body to send must not show one that is refused as well.
+      const showsAValidBody = ({ example }) => {
+        const shown = route.schema.safeParse(example?.body ?? example);
+        assert.ok(shown.success, `the example shown: ${JSON.stringify(example)}`);
+      };
+      if (absentTarget.example !== undefined && absentTarget.example.method !== "GET")
+        showsAValidBody(absentTarget);
       const partial = {};
       for (const [name, field] of [
         ["sign-in", route.signIn],
         ["reason", route.reason],
       ]) {
-        const answer = await refused(route, absent, without(at(0), field));
-        const open = route.optional?.includes(name) ?? false;
-        assert.deepEqual(answer, open ? recent : malformed, `without its ${name}`);
-        partial[`without_${name}`] = answer;
-        if (open) acceptedBefore.push(`${route.path} without its ${name}`);
+        const answer = await send(route, absent, without(at(0), field), 422);
+        assert.equal(answer.code, route.refusal ?? "SCHEMA_INVALID", `without its ${name}`);
+        showsAValidBody(answer);
+        partial[`without_${name}`] = { status: answer.status, code: answer.code };
       }
       assert.deepEqual(await counts(), before, "none of these requests writes anything");
       return { old, future, recent, ...partial };
@@ -351,15 +356,16 @@ async function journey({ call, enroll, sponsorCall, operatorCall, fixtures, env 
     return { old, made: 200, audit_rows: results.length };
   });
 
-  console.log(
-    JSON.stringify({
-      stage: "operator-step-up-shapes",
-      routes: OPERATOR_ROUTES.length,
-      // The requests that Agora sent before it sent both fields. Empty once the
-      // Worker asks for them everywhere.
-      still_accepted: acceptedBefore,
-    }),
-  );
+  // These two routes used to take no body at all.
+  for (const path of [REPAIR, REBUILD]) {
+    await step("no-body", path, async () => {
+      const before = await counts();
+      const answer = await send(routeOf(path), ids(), undefined, 422);
+      assert.equal(answer.code, "SCHEMA_INVALID");
+      assert.deepEqual(await counts(), before);
+      return { status: answer.status, code: answer.code };
+    });
+  }
 }
 
 try {

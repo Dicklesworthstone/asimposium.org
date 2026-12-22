@@ -1035,8 +1035,7 @@ function problemNotFoundResponse(): Response {
 function operatorMaintenanceCommand(rawBody: Uint8Array): OperatorMaintenanceRequest | Response {
   let body: unknown;
   try {
-    // These two routes took no body before, so an empty one still counts as {}.
-    body = rawBody.byteLength === 0 ? {} : verifiedJson(rawBody);
+    body = verifiedJson(rawBody);
   } catch {
     return operatorBodyRefusal(OPERATOR_MAINTENANCE_EXAMPLE);
   }
@@ -3623,6 +3622,13 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       cancelUnconsumedRequestBody(c.req.raw);
       return sponsorPathOnlyResponse(c.req.raw, "/v1/operators/problems/P-4DSP/projections/repair");
     }
+    if (!hasJsonContentType(c.req.raw)) {
+      cancelUnconsumedRequestBody(c.req.raw);
+      return jsonContentTypeRequiredResponse(
+        "/v1/operators/problems/P-4DSP/projections/repair",
+        OPERATOR_MAINTENANCE_EXAMPLE,
+      );
+    }
     const started = Date.now();
     const authenticated = await requireOperator(
       options,
@@ -3759,6 +3765,13 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       return sponsorPathOnlyResponse(
         c.req.raw,
         "/v1/operators/problems/P-4DSP/search-index/rebuild",
+      );
+    }
+    if (!hasJsonContentType(c.req.raw)) {
+      cancelUnconsumedRequestBody(c.req.raw);
+      return jsonContentTypeRequiredResponse(
+        "/v1/operators/problems/P-4DSP/search-index/rebuild",
+        OPERATOR_MAINTENANCE_EXAMPLE,
       );
     }
     const started = Date.now();

@@ -7,6 +7,7 @@ import { ProblemCodeSchema, ProblemPublicationPreviewSchema } from "@asimposium/
 import { createTestHarness } from "wrangler";
 import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/service-envelope.ts";
 import { eventTypeIsKnown } from "../../src/krater/projection-replay.ts";
+import { asAgoraSends } from "../support/operator-sign-in.ts";
 import { problemLifecycleJourney } from "./problem-lifecycle-journey.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import {
@@ -536,7 +537,7 @@ export async function runLocalWorkerJourney(journey, options = {}) {
         method,
         path,
         action,
-        body,
+        asAgoraSends(action, body),
         expected,
         route,
         idempotencyKey,

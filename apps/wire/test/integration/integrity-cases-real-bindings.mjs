@@ -32,6 +32,7 @@ import {
   buildPublicIntegrityNotice,
   D1IntegrityCaseStore,
 } from "../../src/moderation/integrity-cases.ts";
+import { signedInNow } from "../support/operator-sign-in.ts";
 import { LOCAL_OPERATOR_ID, runModerationJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 const ownerSponsor = "usr_int_real_owner";
@@ -322,6 +323,7 @@ async function integrityJourney(
         report_id: report.report_id,
         resolution: "dismiss",
         reason: "Synthetic conflicted operator must not learn the state.",
+        ...signedInNow(),
       },
       404,
       path,

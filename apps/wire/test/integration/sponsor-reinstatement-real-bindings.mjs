@@ -26,6 +26,7 @@ import {
   fetchLatestDeletionJournal,
   findResurrectedTargets,
 } from "../../src/krater/retention.ts";
+import { signedInNow } from "../support/operator-sign-in.ts";
 import {
   CHECKPOINT_KEY_ID,
   CHECKPOINT_PUBLIC_KEY_HEX,
@@ -630,6 +631,7 @@ async function cyclePart() {
             case_id: held.case_id,
             decision: "confirm_rejection",
             reason: "The operator reviewed this text for the lane.",
+            ...signedInNow(),
           },
           200,
           "/v1/operators/quarantine/decision",

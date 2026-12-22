@@ -28,18 +28,42 @@ import {
 } from "./integrity-store.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
-const EXAMPLE = {
-  case_id: `IC-${"0".repeat(26)}`,
-  after_revision: 0,
-  limit: 20,
+const CASE_ID = `IC-${"0".repeat(26)}`;
+/** A valid body of each operation, for its refusals. */
+const EXAMPLES = {
+  query: { limit: 20 },
+  read: { case_id: CASE_ID, after_revision: 0, limit: 20 },
+  open: {
+    report_id: `RP-${"0".repeat(26)}`,
+    concern: "plagiarism",
+    summary: "The report names an earlier publication of the same text.",
+    conflict_declaration: "no-conflict",
+    public_notice: false,
+    auth_issued_at: 1794380000,
+  },
+  resolve: {
+    case_id: CASE_ID,
+    expected_revision: 1,
+    outcome: "unsubstantiated",
+    rationale: "Both publications cite the same earlier source.",
+    correction_refs: [],
+    conflict_declaration: "no-conflict",
+    auth_issued_at: 1794380000,
+  },
+  respond: {
+    case_id: CASE_ID,
+    expected_revision: 1,
+    response: "The cited source appears in the second paragraph.",
+  },
 };
+type Example = (typeof EXAMPLES)[keyof typeof EXAMPLES];
 
 function privateResponse(response: Response): Response {
   response.headers.set("cache-control", "private, no-store");
   response.headers.set("x-robots-tag", "noindex, nofollow");
   return response;
 }
-function invalid(detail: string): Response {
+function invalidRequest(detail: string, example: Example): Response {
   return privateResponse(
     validatedProblem({
       status: 422,
@@ -49,7 +73,7 @@ function invalid(detail: string): Response {
       fixHint:
         "Use the signed human console, the exact case revision and the documented JSON fields. Keep the original Idempotency-Key when retrying an uncertain write.",
       rule: "A5",
-      extensions: { schema: INTEGRITY_CASES_SCHEMA_ID, example: EXAMPLE },
+      extensions: { schema: INTEGRITY_CASES_SCHEMA_ID, example },
     }),
   );
 }
@@ -63,7 +87,7 @@ function json(value: unknown): Response {
     }),
   );
 }
-function refusal(error: IntegrityCaseError): Response {
+function refusal(error: IntegrityCaseError, example: Example): Response {
   if (error.code === "STEP_UP")
     return privateResponse(
       validatedProblem({
@@ -115,7 +139,7 @@ function refusal(error: IntegrityCaseError): Response {
       fixHint:
         "Reload the private case or report. Use the current revision for a new action, or retain the exact intent and key when retrying the original action. Claim correction references must include @version.",
       rule: "A5",
-      extensions: { schema: INTEGRITY_CASES_SCHEMA_ID, example: EXAMPLE },
+      extensions: { schema: INTEGRITY_CASES_SCHEMA_ID, example },
     }),
   );
 }
@@ -176,6 +200,8 @@ export function createIntegrityCaseRouter(
     },
   ] as const;
   for (const route of routes) {
+    const example = EXAMPLES[route.kind];
+    const invalid = (detail: string) => invalidRequest(detail, example);
     app.post(route.path, async (c) => {
       try {
         if (new URL(c.req.url).search) return invalid("This route accepts no query parameters.");
@@ -283,7 +309,7 @@ export function createIntegrityCaseRouter(
       } catch (error) {
         if (error instanceof IntegrityWriteRateLimitedError)
           return privateResponse(integrityWriteRateLimitedProblem(error.budget));
-        if (error instanceof IntegrityCaseError) return refusal(error);
+        if (error instanceof IntegrityCaseError) return refusal(error, example);
         return privateResponse(
           validatedProblem({
             status: 503,

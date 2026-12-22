@@ -91,9 +91,8 @@ export const ExternalExpertReviewCreateRequestSchema = z
       .string()
       .min(10)
       .max(1000)
-      .regex(/\S[\s\S]{8,}\S/)
-      .optional(),
-    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
+      .regex(/\S[\s\S]{8,}\S/),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema,
   })
   .strict();
 export type ExternalExpertReviewCreateRequest = z.infer<
@@ -104,7 +103,7 @@ export const ExternalExpertReviewRevokeRequestSchema = z
   .object({
     review_record_id: ExternalExpertReviewIdSchema,
     reason: z.enum(["withdrawn-by-reviewer", "recorded-in-error"]),
-    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema,
   })
   .strict();
 export type ExternalExpertReviewRevokeRequest = z.infer<

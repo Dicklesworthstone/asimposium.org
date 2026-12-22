@@ -46,7 +46,8 @@
       },
       "required": [
         "review_record_id",
-        "reason"
+        "reason",
+        "step_up_authenticated_at"
       ],
       "additionalProperties": false
     },

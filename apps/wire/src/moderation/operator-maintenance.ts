@@ -38,7 +38,7 @@ export function operatorMaintenanceAudit(
     readonly operatorId: string;
     readonly problemId: string;
     readonly action: OperatorMaintenanceAction;
-    readonly reason: string | undefined;
+    readonly reason: string;
   },
 ): {
   readonly eventId: string;
@@ -58,7 +58,7 @@ export function operatorMaintenanceAudit(
       ...row,
       eventId,
       action: input.action,
-      reason: input.reason ?? "No reason was sent with this request.",
+      reason: input.reason,
       createdAt: new Date().toISOString(),
     }),
     // The guard keeps a run that changed nothing out of the log. A failure here

@@ -30,7 +30,7 @@ Never log `screening_cases.candidate_json`, submitted claim/review text, detecto
    - Confirm fresh promotions complete with `provider_status = 'ok'` and normal p95 latency (`< 900ms` total write commit budget, Fable §15).
    - Optionally verify staging accuracy with `bash scripts/e2e-s4-screening-oauth.sh` (see [`s4-sealed-corpus.md`](s4-sealed-corpus.md)).
 4. **Drain the `provider-unavailable` quarantine backlog safely:**
-   - Process pending `QC-*` cases in FIFO order via `GET /v1/operators/quarantine/:caseId` and `POST /v1/operators/quarantine/decision` (`release` or `reject`, mandatory `reason` string logged to `operator_audit`).
+   - Process pending `QC-*` cases in FIFO order via `GET /v1/operators/quarantine/:caseId` and `POST /v1/operators/quarantine/decision` (`release` or `confirm_rejection`, mandatory `reason` string logged to `operator_audit`).
    - Every release re-verifies the exact `input_digest` and `context_digest` binding (migration `0091_moderation_plane.sql`), ensuring tampered or superseded candidates cannot slip through.
    - Process any sponsor appeals queued via `GET /v1/operators/screening-appeals` and `POST /v1/operators/screening-appeals/decision`.
 

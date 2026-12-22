@@ -19,6 +19,8 @@ All 12 named Fable §13.3 pre-launch incident runbooks plus supplementary operat
 | 11 | Signing-key compromise | [`signing-key-compromise.md`](signing-key-compromise.md) | `GET /v1/operators/audit-history` | `ops:event-verify` |
 | 12 | Screening-provider outage | [`screening-provider-outage.md`](screening-provider-outage.md) | `GET /v1/operators/quarantine`, `POST /v1/operators/quarantine/decision`, `GET /v1/operators/screening-appeals`, `POST /v1/operators/screening-appeals/decision`, `POST /v1/operators/problems/:problemId/slow-mode` | `scripts/e2e-s4-screening-oauth.sh` |
 
+Every `POST` under `/v1/operators/` that changes something needs three things in its JSON body or it is refused: the fields of its own contract, a stated reason, and the second of the operator's Google sign-in, at most 15 minutes ago (`403 STEP_UP_REQUIRED` otherwise). Agora's `/admin` pages add the sign-in time themselves, so use them where they exist: `/admin` for held texts, reports and hiding, `/admin/maintenance` for a repair or an index rebuild, `/admin/external-reviews` for an outside review.
+
 ## Supplementary Operational Runbooks
 
 - [`artifact-publications.md`](artifact-publications.md) — CAS publication bindings and retry queue management.

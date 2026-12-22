@@ -93,6 +93,7 @@ export async function readerFeedbackJourney({ browser, agora, target, problemId,
         "/v1/operators/content-control", "operator.content.control", {
           target_id: problemId, target_kind: "problem", action,
           reason: "Review the public feedback total under a temporary problem hold.",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
         });
       assert.equal(result.status, 200);
     };
@@ -1008,7 +1009,8 @@ async function rejectedCaseOf({ target, problemId, sponsor, name, operator, stat
   const caseId = held.body.case_id;
   const rejected = await target.operator(operator, "POST", "/v1/operators/quarantine/decision",
     "operator.quarantine.decide",
-    { case_id: caseId, decision: "confirm_rejection", reason: "The operator reviewed this local candidate." });
+    { case_id: caseId, decision: "confirm_rejection", reason: "The operator reviewed this local candidate.",
+      step_up_authenticated_at: Math.floor(Date.now() / 1000) });
   assert.equal(rejected.status, 200, "standing browser rejection");
   return { token: fellow.token, caseId };
 }

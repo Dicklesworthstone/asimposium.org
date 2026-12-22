@@ -143,7 +143,7 @@ export async function recordExternalExpertReview(
   }
   // A new sign-in must not turn an exact retry into a different attestation.
   const { step_up_authenticated_at: signedInAt, ...input } = parsed.data;
-  if (signedInAt !== undefined && !stepUpIsRecent(signedInAt, STEP_UP_NO_CLOCK_SKEW)) {
+  if (!stepUpIsRecent(signedInAt, STEP_UP_NO_CLOCK_SKEW)) {
     return {
       ok: false,
       status: 403,
@@ -258,12 +258,6 @@ export async function recordExternalExpertReview(
   const afterStateDigest = await sha256Hex(canonicalJson(record));
   const auditEventId = `OA-${reviewRecordId.slice(4)}`;
   const auditTarget = `${problemId}/${input.claim_id}@${input.claim_version}`.slice(0, 128);
-  const auditReason =
-    input.reason ??
-    `Recorded external expert review ${reviewRecordId} (${input.verdict}) anchored to ${claim.contentDigest}.`.slice(
-      0,
-      1000,
-    );
 
   // Atomically commit both the structured review record and its immutable
   // operator_audit row ONLY IF the exact bytes verified above remain public
@@ -352,7 +346,7 @@ export async function recordExternalExpertReview(
             operatorId,
             "external-expert-review-recorded",
             auditTarget,
-            auditReason,
+            input.reason,
             afterStateDigest,
             createdAt,
             reviewRecordId,
@@ -403,7 +397,7 @@ export async function revokeExternalExpertReview(
   db: D1Database,
   problemId: string,
   operatorId: string,
-  input: ExternalExpertReviewRevokeRequest,
+  input: Omit<ExternalExpertReviewRevokeRequest, "step_up_authenticated_at">,
 ): Promise<ExternalExpertReviewRecord | null> {
   const read = db
     .prepare("SELECT * FROM external_expert_reviews WHERE problem_id = ? AND review_record_id = ?")

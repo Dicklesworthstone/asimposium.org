@@ -119,6 +119,24 @@ describe("operator change requests (ejsx.9)", () => {
       }
     });
   }
+
+  test("neither the sign-in time nor the reason can be left out", async () => {
+    const corpus = await Bun.file(
+      new URL("../fixtures/valid/operator-change-requests.json", import.meta.url),
+    ).json();
+    for (const [name, schema] of Object.entries(schemas)) {
+      for (const field of ["step_up_authenticated_at", "reason"]) {
+        const { [field]: left_out, ...rest } = corpus[name];
+        expect(left_out).toBeDefined();
+        const parsed = schema.safeParse(rest);
+        expect([name, field, parsed.error?.issues.map((issue) => issue.path)]).toEqual([
+          name,
+          field,
+          [[field]],
+        ]);
+      }
+    }
+  });
 });
 
 describe("search-index rebuild contract", () => {
@@ -177,6 +195,7 @@ describe("W8.8c Admin Contracts & Protections", () => {
       case_id: "case-01",
       decision: "release",
       reason: "Reviewed by operator: confirmed legitimate mathematical reasoning.",
+      step_up_authenticated_at: 1794380000,
     };
     expect(AdminQuarantineDecisionRequestSchema.safeParse(valid).success).toBe(true);
 
@@ -239,6 +258,7 @@ describe("W8.8c Admin Contracts & Protections", () => {
       target_kind: "problem",
       action: "hide",
       reason: "Spam statement with commercial external links.",
+      step_up_authenticated_at: 1794380000,
     };
     expect(AdminContentControlRequestSchema.safeParse(validHide).success).toBe(true);
 
@@ -247,6 +267,7 @@ describe("W8.8c Admin Contracts & Protections", () => {
       target_kind: "claim",
       action: "restore",
       reason: "Appeal granted: content does not violate floor policy.",
+      step_up_authenticated_at: 1794380000,
     };
     expect(AdminContentControlRequestSchema.safeParse(validRestore).success).toBe(true);
 
@@ -255,6 +276,7 @@ describe("W8.8c Admin Contracts & Protections", () => {
       target_kind: "sponsor",
       action: "ban_sponsor",
       reason: "Persistent terms-of-service abuse and credential sharing.",
+      step_up_authenticated_at: 1794380000,
     };
     expect(AdminContentControlRequestSchema.safeParse(validBan).success).toBe(true);
   });
@@ -308,6 +330,7 @@ describe("W8.8c Admin Contracts & Protections", () => {
       report_id: "rep-001",
       resolution: "dismiss",
       reason: "Prompt injection probe was neutralized by render pipeline; no harm.",
+      step_up_authenticated_at: 1794380000,
     };
     expect(AdminReportResolutionRequestSchema.safeParse(validResolution).success).toBe(true);
   });

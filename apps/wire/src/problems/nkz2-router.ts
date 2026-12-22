@@ -8,6 +8,8 @@
  */
 
 import {
+  type ExternalExpertReviewCreateRequest,
+  type ExternalExpertReviewRevokeRequest,
   ExternalExpertReviewRevokeRequestSchema,
   PublicLedgerProblemIdSchema,
   SYNTHESES_SCHEMA_ID,
@@ -31,7 +33,28 @@ import {
 import { listSynthesisDraftsForSponsor, publishSynthesisDraftForSponsor } from "./synthesis-drafts";
 
 const PROBLEMS_SCHEMA_URL = "https://a.asimposium.org/schemas/problems.v1.json";
-const REVOKE_EXAMPLE = {
+const CREATE_EXAMPLE: ExternalExpertReviewCreateRequest = {
+  claim_id: "C-1",
+  claim_version: 1,
+  reviewer: {
+    name: "Example Reviewer",
+    affiliation: "Example Institute",
+    identifier: "https://example.org/reviewer",
+  },
+  attestation_locator: "https://example.org/attestation",
+  attestation_sha256: "0".repeat(64),
+  verdict: "supports-resolution",
+  reviewed_at: "2026-11-10T09:00:00.000Z",
+  no_claim_boundary: {
+    verified: ["The cited proof was read line by line."],
+    mechanisms: ["Independent expert reading."],
+    independence_tiers: ["Outside reviewer without a Fellow."],
+    remaining_external_validation: ["A formal proof is still missing."],
+  },
+  reason: "The attestation matches the reviewer's own page.",
+  step_up_authenticated_at: 1794380000,
+};
+const REVOKE_EXAMPLE: ExternalExpertReviewRevokeRequest = {
   review_record_id: "EER-00000000000000000000000001",
   reason: "recorded-in-error",
   step_up_authenticated_at: 1794380000,
@@ -404,19 +427,12 @@ export function createSynthesisDraftsAndExternalReviewsApp(
           detail: "The external expert review request body must be valid JSON.",
           fixHint:
             operation === "revoke"
-              ? "Send the review record id and revocation reason."
-              : "Send an ExternalExpertReviewCreateRequest JSON object.",
+              ? "Send the review record id, the revocation reason and the sign-in time."
+              : "Send the fields of the example.",
           rule: "A5",
           extensions: {
             schema: PROBLEMS_SCHEMA_URL,
-            example:
-              operation === "revoke"
-                ? REVOKE_EXAMPLE
-                : {
-                    claim_id: "C-1",
-                    claim_version: 1,
-                    verdict: "supports-resolution",
-                  },
+            example: operation === "revoke" ? REVOKE_EXAMPLE : CREATE_EXAMPLE,
           },
         }),
       );
@@ -429,10 +445,11 @@ export function createSynthesisDraftsAndExternalReviewsApp(
             status: 422,
             code: "SCHEMA_INVALID",
             title: "Invalid external review revocation",
-            detail: "Revocation requires an exact review record id and a supported reason.",
+            detail:
+              "Revocation requires an exact review record id, a supported reason and the sign-in time.",
             rule: "A5",
             fixHint:
-              "Supply review_record_id and a reason of withdrawn-by-reviewer or recorded-in-error.",
+              "Supply review_record_id and a reason of withdrawn-by-reviewer or recorded-in-error. Agora adds the sign-in time itself.",
             extensions: {
               schema: PROBLEMS_SCHEMA_URL,
               example: REVOKE_EXAMPLE,
@@ -459,7 +476,7 @@ export function createSynthesisDraftsAndExternalReviewsApp(
             fixHint:
               "Inspect the problem's recorded external reviews and select the intended identifier.",
             rule: "A5",
-            extensions: { schema: PROBLEMS_SCHEMA_URL, example: revocation },
+            extensions: { schema: PROBLEMS_SCHEMA_URL, example: REVOKE_EXAMPLE },
           }),
         );
       }
@@ -487,16 +504,9 @@ export function createSynthesisDraftsAndExternalReviewsApp(
                 ? "Retry the original body and key. Use a new key only for a new reviewed decision."
                 : result.code === "SECRET_SHAPED_CONTENT"
                   ? "Remove credential-shaped strings from all external expert review fields and retry."
-                  : "Supply an existing published problem_id, active canonical claim_id@claim_version, reviewer attribution, attestation URI/SHA-256, verdict, and exact no_claim_boundary.",
+                  : "Supply an existing published problem_id, active canonical claim_id@claim_version, reviewer attribution, attestation URI/SHA-256, verdict, exact no_claim_boundary, and a reason of 10 to 1,000 characters. Agora adds the sign-in time itself.",
           rule: result.code === "SECRET_SHAPED_CONTENT" ? "P7" : "A5",
-          extensions: {
-            schema: PROBLEMS_SCHEMA_URL,
-            example: {
-              claim_id: "C-1",
-              claim_version: 1,
-              verdict: "supports-resolution",
-            },
-          },
+          extensions: { schema: PROBLEMS_SCHEMA_URL, example: CREATE_EXAMPLE },
         }),
       );
     }

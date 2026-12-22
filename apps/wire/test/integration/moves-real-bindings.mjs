@@ -570,7 +570,7 @@ await runLocalWorkerJourney(async (context) => {
     "POST",
     `/v1/operators/problems/${problem}/projections/repair`,
     "operator.projections.repair",
-    {},
+    { reason: "The moves lane lost a review on purpose." },
     200,
     "/v1/operators/problems/:problemId/projections/repair",
   );
@@ -603,7 +603,7 @@ await runLocalWorkerJourney(async (context) => {
       "POST",
       `/v1/operators/problems/${problem}/projections/repair`,
       "operator.projections.repair",
-      {},
+      { reason: "The moves lane lost a table on purpose." },
       200,
       "/v1/operators/problems/:problemId/projections/repair",
     );

@@ -27,6 +27,7 @@ import {
 } from "@asimposium/contracts/artifact-uploads";
 import { createTestHarness } from "wrangler";
 import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/service-envelope.ts";
+import { asAgoraSends } from "../support/operator-sign-in.ts";
 import { runCliArtifactPublications } from "./cli-artifact-publication.mjs";
 import { runCliArtifactTransfers } from "./cli-artifact-transfer.mjs";
 import { assertLedgerTriggersRefuse } from "./trigger-probes.mjs";
@@ -224,7 +225,7 @@ try {
       method,
       path,
       action,
-      body,
+      asAgoraSends(action, body),
       expected,
       route,
       method === "POST" ? `artifact-operator-${++key}` : undefined,

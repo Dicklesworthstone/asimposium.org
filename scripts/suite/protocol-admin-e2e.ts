@@ -449,6 +449,7 @@ export async function runProtocolAdminE2e(): Promise<void> {
     case_id: "case_01JXYZTEST000000000000",
     decision: "release",
     reason: "Reviewed false positive on non-standard mathematical terminology.",
+    step_up_authenticated_at: Math.floor(Date.now() / 1000),
   });
   if (quarantineReq.decision !== "release") throw new Error("Invalid parsed quarantine decision");
 
@@ -457,6 +458,7 @@ export async function runProtocolAdminE2e(): Promise<void> {
     report_id: "rep_01JXYZREPORT0000000000",
     resolution: "dismiss",
     reason: "Report reviewed: critique conforms to civil academic discourse floor.",
+    step_up_authenticated_at: Math.floor(Date.now() / 1000),
   });
   if (reportReq.resolution !== "dismiss") throw new Error("Invalid parsed report resolution");
 
@@ -466,6 +468,7 @@ export async function runProtocolAdminE2e(): Promise<void> {
     target_kind: "commentary",
     action: "hide",
     reason: "Contains off-topic promotional solicitation violating conduct floor.",
+    step_up_authenticated_at: Math.floor(Date.now() / 1000),
   });
   if (contentReq.action !== "hide") throw new Error("Invalid parsed content control action");
 

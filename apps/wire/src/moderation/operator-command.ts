@@ -24,9 +24,7 @@ export function operatorSignInTooOld(): Response {
  * Refuse an old sign-in, or return undefined for a recent one. Checked before
  * a replay, so an old sign-in never reads a receipt.
  */
-export function operatorSignInRefusal(authenticatedAt: number | undefined): Response | undefined {
-  // Agora does not send the time on every route yet. When it does, it counts.
-  if (authenticatedAt === undefined) return undefined;
+export function operatorSignInRefusal(authenticatedAt: number): Response | undefined {
   return stepUpIsRecent(authenticatedAt, STEP_UP_NO_CLOCK_SKEW)
     ? undefined
     : operatorSignInTooOld();

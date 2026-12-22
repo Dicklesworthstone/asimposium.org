@@ -183,6 +183,7 @@ await runLocalWorkerJourney(
       verdict: "withheld",
       reviewed_at: new Date().toISOString(),
       no_claim_boundary: closing.no_claim_boundary,
+      reason: "The operator read the attestation for this lane.",
     };
     const createExpertReview = (key, body = expertReviewBody, expected = 201) =>
       operatorCall(

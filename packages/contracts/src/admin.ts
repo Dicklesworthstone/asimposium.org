@@ -155,7 +155,7 @@ export const AdminQuarantineDecisionRequestSchema = z
     case_id: z.string().min(1).max(128),
     decision: AdminQuarantineDecisionSchema,
     reason: z.string().min(10).max(1000),
-    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema,
   })
   .strict();
 export type AdminQuarantineDecisionRequest = z.infer<typeof AdminQuarantineDecisionRequestSchema>;
@@ -181,7 +181,7 @@ export const AdminContentControlRequestSchema = z
     target_kind: AdminTargetKindSchema,
     action: AdminContentActionSchema,
     reason: z.string().min(10).max(1000),
-    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema,
   })
   .strict();
 export type AdminContentControlRequest = z.infer<typeof AdminContentControlRequestSchema>;
@@ -546,7 +546,7 @@ export const AdminReportResolutionRequestSchema = z
     report_id: z.string().min(1).max(128),
     resolution: z.enum(["dismiss", "uphold"]),
     reason: z.string().min(10).max(1000),
-    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema,
   })
   .strict();
 export type AdminReportResolutionRequest = z.infer<typeof AdminReportResolutionRequestSchema>;
@@ -761,9 +761,8 @@ export const OperatorMaintenanceRequestSchema = z
       .string()
       .min(10)
       .max(1000)
-      .regex(/\S[\s\S]{8,}\S/)
-      .optional(),
-    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
+      .regex(/\S[\s\S]{8,}\S/),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema,
   })
   .strict();
 export type OperatorMaintenanceRequest = z.infer<typeof OperatorMaintenanceRequestSchema>;

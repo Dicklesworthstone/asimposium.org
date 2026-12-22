@@ -27,6 +27,7 @@ import {
   DISCLOSURE_PROBLEM as problemId,
   DISCLOSURE_SPONSOR as sponsorId,
 } from "../support/directive-disclosure.ts";
+import { signedInNow } from "../support/operator-sign-in.ts";
 import { syntheticScreeningObservation } from "../support/screening.ts";
 
 type Fixture = Awaited<ReturnType<typeof directiveDisclosureFixture>>;
@@ -370,6 +371,7 @@ test("operator question controls hide pinned sources before validators and resto
         target_kind: "question",
         action,
         reason: "Verify current question controls over immutable historical sources.",
+        ...signedInNow(),
       },
       `question-${action}`,
     );
@@ -390,6 +392,7 @@ test("operator question controls hide pinned sources before validators and resto
         ...invalid,
         action: "hide",
         reason: "An ambiguous or incorrectly scoped target must never change visibility.",
+        ...signedInNow(),
       },
       `question-refused-${crypto.randomUUID()}`,
     );

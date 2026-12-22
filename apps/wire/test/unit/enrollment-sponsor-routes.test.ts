@@ -827,14 +827,13 @@ describe("sponsor enrollment routes", () => {
     }
   });
 
-  test("sponsor JSON writes reject missing and non-JSON media types before authentication", async () => {
-    let sponsorAuthCalls = 0;
-    const h = await harness({
-      verifiedSponsor: async () => {
-        sponsorAuthCalls += 1;
-        throw new Error("media-type refusal must precede sponsor authentication");
-      },
-    });
+  test("sponsor and operator JSON writes reject missing and non-JSON media types before authentication", async () => {
+    let authCalls = 0;
+    const countedAuth = async () => {
+      authCalls += 1;
+      throw new Error("media-type refusal must precede authentication");
+    };
+    const h = await harness({ verifiedSponsor: countedAuth, verifiedOperator: countedAuth });
     const routes = [
       "/v1/enrollments",
       "/v1/enrollments/ASIMP-EN-01JXYZ4K6Q/cancel",
@@ -844,6 +843,8 @@ describe("sponsor enrollment routes", () => {
       "/v1/fellows/credentials/revoke",
       "/v1/fellows/lifecycle",
       "/v1/sponsors/panic",
+      "/v1/operators/problems/P-4DSP/projections/repair",
+      "/v1/operators/problems/P-4DSP/search-index/rebuild",
     ] as const;
     for (const route of routes) {
       for (const contentType of [undefined, "text/plain", "application/json-seq"] as const) {
@@ -866,7 +867,7 @@ describe("sponsor enrollment routes", () => {
         });
       }
     }
-    expect(sponsorAuthCalls).toBe(0);
+    expect(authCalls).toBe(0);
   });
 
   test("sponsor routes reject unsigned query components before authentication", async () => {

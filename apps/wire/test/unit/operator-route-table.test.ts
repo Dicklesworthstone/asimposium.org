@@ -72,8 +72,7 @@ function gaps(route: OperatorRoute): string[] {
     ["sign-in", route.signIn],
     ["reason", route.reason],
   ] as const) {
-    const asks = !accepts(without(body, field));
-    if (asks === (route.optional?.includes(name) ?? false)) found.push(`a ${name}`);
+    if (accepts(without(body, field))) found.push(`a ${name}`);
   }
   return found;
 }

@@ -726,6 +726,7 @@ export async function runAgoraSupportSurfacesE2e(): Promise<void> {
       report_id: "rep-commentary-format-issue",
       resolution: "dismiss",
       reason: "Formatting report reviewed; commentary adheres to protocol standards.",
+      step_up_authenticated_at: Math.floor(Date.now() / 1000),
     });
     if (validReportResolution.resolution !== "dismiss") {
       throw new Error("Report resolution schema parsing failed");

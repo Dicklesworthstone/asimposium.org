@@ -264,12 +264,18 @@ export async function operatorQuarantineDecision(
               case_id: request.case_id,
               decision: request.decision,
               reason: request.reason,
+              step_up_authenticated_at: 1794380000,
             })
           : stateConflict(
               result.reason === "changed"
                 ? "The screening result changed. Review the updated case before deciding."
                 : "This case was already decided. Nothing was changed.",
-              { case_id: request.case_id, decision: request.decision, reason: request.reason },
+              {
+                case_id: request.case_id,
+                decision: request.decision,
+                reason: request.reason,
+                step_up_authenticated_at: 1794380000,
+              },
             );
       }
       return privateJson(command.receipt(result.auditEventId, result.decidedAt));
@@ -310,6 +316,7 @@ export async function operatorReportResolution(
     report_id: request.report_id,
     resolution: request.resolution,
     reason: "Describe the evidence for this decision.",
+    step_up_authenticated_at: 1794380000,
   };
   if ((await operatorReportAccess(db, request.report_id, operatorId)) !== "allowed")
     return notFound(example);
@@ -402,7 +409,7 @@ export async function operatorContentControl(
 async function applyContentControlCommand(
   db: D1Database,
   operatorId: string,
-  request: AdminContentControlRequest,
+  request: Omit<AdminContentControlRequest, "step_up_authenticated_at">,
   command: OperatorCommand,
 ): Promise<Response> {
   if (request.action === "ban_sponsor")
@@ -425,6 +432,7 @@ async function applyContentControlCommand(
     target_kind: "claim",
     action: request.action,
     reason: request.reason,
+    step_up_authenticated_at: 1794380000,
   };
   const parsed = parseModerationControlTarget(request.target_kind, request.target_id);
   if (parsed === undefined) return notFound(example);
