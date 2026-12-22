@@ -6,7 +6,17 @@ import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 // Actual local Workerd/D1/R2 with the shared synthetic identity/screening
 // harness. This does not establish hosted screening or deployment readiness.
 await runLocalWorkerJourney(
-  async ({ call, enroll, sponsorCall, reviseStatement, env, worker, origin, userAgent }) => {
+  async ({
+    call,
+    enroll,
+    sponsorCall,
+    operatorCall,
+    reviseStatement,
+    env,
+    worker,
+    origin,
+    userAgent,
+  }) => {
     const sponsor = "usr_private_pack_journey";
     const token = await enroll("private-pack-author", sponsor);
     const proposal = {
@@ -150,7 +160,7 @@ await runLocalWorkerJourney(
       });
       return {
         status: response.status,
-        cache: response.headers.get("cache-control"),
+        headers: Object.fromEntries([...response.headers].filter(([name]) => name !== "date")),
         body: await response.text(),
       };
     };
@@ -158,6 +168,33 @@ await runLocalWorkerJourney(
     const absent = problem.slice(0, -1) + (problem.endsWith("A") ? "B" : "A");
     const taken = await env.DB.prepare("SELECT 1 FROM problems WHERE id = ?").bind(absent).first();
     assert.equal(taken, null);
+    // Published once, then hidden by an operator: the detail route must not tell it from the others.
+    const hidden = (
+      await call(
+        "/v1/problems",
+        {
+          ...proposal,
+          title: "Published, then hidden",
+          statement: "Every finite simple path with n edges has n plus one vertices.",
+        },
+        token,
+        201,
+      )
+    ).problem.id;
+    await sponsorCall(
+      sponsor,
+      "POST",
+      `/v1/sponsors/problems/${hidden}/lifecycle`,
+      "problem-lifecycle",
+      { action: "publish" },
+    );
+    await call(`/v1/problems/${hidden}`);
+    await operatorCall("POST", "/v1/operators/content-control", "operator.content.control", {
+      target_id: hidden,
+      target_kind: "problem",
+      action: "hide",
+      reason: "Fixture for the comparison of absent answers.",
+    });
     const { operations } = await call("/capabilities");
     const templates = operations
       .filter((op) => op.method === "GET" && /^\/(?:p|v1\/problems)\/\{[^}]+\}/.test(op.path))
@@ -173,24 +210,30 @@ await runLocalWorkerJourney(
         ...(reader ? [[() => "/v1/sessions", (id) => ({ problem_id: id })]] : []),
       ];
       for (const [path, body] of cases) {
-        const [draft, never] = await Promise.all(
-          [problem, absent].map(async (id) => {
-            const seen = await answer(path(id), body?.(id), reader);
-            return { ...seen, body: seen.body.replaceAll(id, "P-ID") };
-          }),
+        const others = { draft: problem };
+        if (path("P-ID") === "/v1/problems/P-ID") others.hidden = hidden;
+        const [never, ...seen] = await Promise.all(
+          [absent, ...Object.values(others)].map(async (id) =>
+            JSON.parse(
+              JSON.stringify(await answer(path(id), body?.(id), reader)).replaceAll(id, "P-ID"),
+            ),
+          ),
         );
-        compared.push({
-          path: path("P-ID"),
-          status: never.status,
-          same: isDeepStrictEqual(draft, never),
-        });
+        for (const [index, kind] of Object.keys(others).entries())
+          compared.push({
+            path: path("P-ID"),
+            kind,
+            status: [seen[index].status, never.status],
+            same: isDeepStrictEqual(seen[index], never),
+          });
       }
     }
     assert.deepEqual(
       compared.filter((row) => !row.same),
       [],
-      "a private draft answers differently from an unknown problem",
+      "a draft or a hidden problem answers differently from an unknown one",
     );
+    assert.equal(compared.filter((row) => row.kind === "hidden").length, 2);
     const index = await call("/problems.json");
     assert.equal(
       index.problems.some((item) => item.id === problem),
