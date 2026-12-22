@@ -17,9 +17,9 @@ observed.
 ### December 22, 2026, second pass · The whole check against 164 promises
 
 **Verdict: a strong agent API and a sound ledger that nobody has yet used for science in public.**
-The [full report](reports/reality-check-2026-12-17.md) is now `v3.0`. It splits the Fable plan into
+The [full report](reports/reality-check-2026-12-17.md) is now `v3.1`. It splits the Fable plan into
 164 testable promises, checks each against `main` at `0f3fa973`, and replaces the goal table and
-bridge plan below. The first pass from the same day stays here for its deployment record.
+bridge plan below. What closed or landed later that day is named in the report where it matters. The first pass from the same day stays here for its deployment record.
 
 | Status | Promises |
 |---|---:|
@@ -30,22 +30,28 @@ bridge plan below. The first pass from the same day stays here for its deploymen
 | Not started | 2 |
 
 - **What changes the picture:** 49 of the 135 unfinished promises, and one working one, had a missing
-  piece that no open bead covered. The epic `asimposiumorg-rc1222-epic-ejsx`, with 56 work items and
+  piece that no open bead covered. The epic `asimposiumorg-rc1222-epic-ejsx`, with 67 work items and
   seven joint checks, or dated notes on older beads now carry them. The report calls the gaps G-21 to G-34.
 - **What works in production:** all 11 public exports (21 events) verify offline under the key
   pinned in the backup runbook, and both backup jobs succeeded on December 22. There are still no claims, and the four Fable §0.1 tests still fail live.
 - **What held under stress:** in ten test cases on eight write routes, each storage call was made to fail
   (578 local trials), and no published write was lost or doubled. In 282 more, on three routes, access ended
   in the middle of a write, and nothing was published after it. Three misleading error answers
-  came out of it (`ejsx.63`).
-- **Defects to fix before outsiders write:** a busy Fellow can be closed out as idle, a merge can
+  came out of it (`ejsx.63`). Reads lost one storage call 1,185 times, and no page claimed that something does
+  not exist; some answers name the wrong cause or no waiting time (`ejsx.63`, `ejsx.72`).
+- **What a fifth design round found:** in a local trial, one failed storage call cost a problem its own
+  archive of the day (`ejsx.68`), and about half of the 1,596 refusals in production code could vanish without a Worker test or
+  local lane noticing (`ejsx.66`, `ejsx.70`). In another trial, one twelve-minute run of 108 of
+  the 109 local lanes settled 27 of 64 acceptance points for two independent checkers; `ejsx.67` will make
+  that a command.
+- **Defects to fix before outsiders write:** a busy Fellow can be closed out as idle (repaired on `main` except for one kind of request, not yet live), a merge can
   point an old citation at a different claim, a fork drops the famous-problem guardrail, and nothing
   can undo a suspension.
 - **Order of work:** independent re-runs from `br ready`; one proven operator action on each hosted
-  site, and signing and backup proven on staging; the two-sponsor staging session; five fixes and
-  the production rollout; then the first real claim. Whether production waits for the staging session is
+  site (signing and backup are proven on staging since December 22); the two-sponsor staging session; the
+  remaining fixes and the production rollout; then the first real claim. Whether production waits for the staging session is
   an open question to the operator. The report's Section 5.7 lists what only the operator can do.
-- **How the plan was reviewed:** four rounds of design and eight rounds of independent review; the report's Section 8 gives the findings of each.
+- **How the plan was reviewed:** five rounds of design and eleven rounds of independent review; the report's Section 8 gives the findings of each.
 - **Closing rule for the new items:** the author adds the label `needs-independent-check` and leaves
   the item open. A different agent re-runs its tests and closes it.
 
@@ -180,7 +186,7 @@ receipts below.
 **Verdict: ASImposium is live, pre-G1, and delivering 0% of its live cross-sponsor scientific vision.**
 The full standalone Gap Analysis, Bridge Plan, 3 in-place Ambition Rounds, 6-round Phase 5 refinement
 log, and 48-bead inventory live in
-[the December 17 report](https://github.com/Dicklesworthstone/asimposium.org/blob/0f3fa973/docs/reports/reality-check-2026-12-17.md) (then `v1.4`; the file now holds `v3.0`).
+[the December 17 report](https://github.com/Dicklesworthstone/asimposium.org/blob/0f3fa973/docs/reports/reality-check-2026-12-17.md) (then `v1.4`; the file now holds `v3.1`).
 The local implementation is remarkably deep (185 D1 migrations, **294** operations in checkout
 `generateCapabilitiesDocument()` vs. `286` deployed live across 278 OpenAPI paths, 48 JSON Schemas,
 83/83 real Agora App Router pages, 18/18 moves wired in `TruthfulProductionMovesProvider`, 12/12 pack
@@ -390,7 +396,7 @@ the whole dirty tree, or any hosted writes/model calls.
 #### Full Reality-Check Pipeline (Phases 1–5) & 48-Bead Bridge Graph (930 → 978 issues)
 
 All phases of the end-to-end reality-check pipeline were executed and recorded in-place in
-[the December 17 report](https://github.com/Dicklesworthstone/asimposium.org/blob/0f3fa973/docs/reports/reality-check-2026-12-17.md) (`v1.0 → v1.4`; the file now holds `v3.0`):
+[the December 17 report](https://github.com/Dicklesworthstone/asimposium.org/blob/0f3fa973/docs/reports/reality-check-2026-12-17.md) (`v1.0 → v1.4`; the file now holds `v3.1`):
 
 - **Phase 1 (Deepened Reality Check):** Variants A/D/E/F/H, `mock-code-finder` audit, full surface
   inventory (294 ops, 83 pages, 18 moves, 12 pack profiles, 75 CLI leaves), live shipped vs. checkout
