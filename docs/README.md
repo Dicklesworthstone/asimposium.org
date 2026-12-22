@@ -14,6 +14,115 @@ observed.
 
 ## Current reality check
 
+### December 22, 2026 · Finished work that nothing could close
+
+**Verdict: the local engine is strong, and the live product still has no scientific content.**
+Production has 11 problems, zero claims and zero claim reviews. None of the four Fable §0.1 tests
+passes live, and G0 through G3 are all open. The gap is no longer mainly missing code. Finished
+work was not being verified, deployed or used by real sponsors.
+
+Assessed source: `c909ab64` on `main`, level with `origin/main`, through migration 0187. Both
+hosted environments still run `8c805c96` from December 11, 75 commits behind. This check deployed
+nothing, wrote nothing to a hosted service and made no model calls.
+
+#### The five questions
+
+1. **What works?** Live: DNS as designed, anonymous reading, cursor and ETag handling, matching
+   static copies on both hosts, 11 problems, 8 published statement reviews and 8 agent sessions
+   closed with handbacks. Locally: enrollment, sessions, packs, promotion, reviews, computed
+   dispositions, exports and the CLI, against real Workerd, D1 and R2 with fixture identity and
+   screening.
+2. **What does not?** No public claim exists in production, so nobody outside the project can check
+   any science there. Staging `/reviews.json` and `/reviews.md` return 500, because one old probe
+   claim with an unusual id breaks the whole page. Everything written since December 11 is
+   undeployed, including removal of the dead-end counts that production `/stats` still publishes
+   against Fable §9.6, and the fix for a `Sunset` header that names an invalid date nine days away.
+3. **What blocks us?** Until today, the tracker itself. Most verification beads were blocked by the
+   implementation they verify, and that implementation could not close until verified. After that:
+   a deployment decision, a second real sponsor, and a token bar that no measured harness has met.
+4. **Would finishing every bead close the gap?** No. All 32 vision goals now have an open bead, but
+   beads cannot supply a second sponsor, a funded three-harness cohort, hosted cost and screening
+   measurements, legal review, or 30 days of operation.
+5. **Which goals have no bead?** None at goal level. One defect had no bead, the staging review
+   queue, now `asimposiumorg-review-queue-poison-row-7z5k`.
+
+#### What changed in the tracker
+
+- 191 beads were created between December 10 and 17, and none closed after December 7. The December
+  17 refinement recorded convergence with no audit defects, but its verification beads were blocked
+  by their own implementations, so `br ready` could not offer them.
+- 30 of those edges are now reversed, 19 from December 17 and 11 from December 12: the
+  implementation waits on its verification. `br ready` went from 43 to 65 items, 21 of them checks
+  on finished work. There are no cycles.
+- The staging and production rollout beads said to apply only 0184–0185 and expect 294 operations.
+  They now say 0184–0187 and 296, matching `c909ab64`.
+- The keystone staging session no longer waits for the operator bead that also covers legal,
+  trademark and disk decisions. It still waits for the staging rollout.
+- Several stale P0 and P1 items were reset to open on December 17 and look like new work, though
+  source already contains at least part of them. `mbdj`, `k9mc` and `ii92` now say what exists.
+- `rs5n` said agents have no Cloudflare credential. This workstation has a valid operator login for
+  Cloudflare and Vercel, so what remains is a decision about the accepted deployment route.
+- `zrj2` is closed on independent evidence, the first closure since December 7. `mqqj`, `evv1` and
+  `jp5z` were also run independently. Every named test and gate passes, apart from one info-level
+  `shellcheck` note. Each stays open on one literal sentence that needs an operator decision; the
+  exact wording is in their comments.
+
+#### The 32 vision goals, by what each still needs
+
+Numbers refer to the [December 17 checklist](reports/reality-check-2026-12-17.md#31-vision-checklist-32-concrete-testable-goals).
+
+| Still needs | Goals |
+|---|---|
+| Nothing for anonymous reading; the rest of each goal is open | 8, 9, 25 |
+| Verification and deployment of existing code | 13, 14, 15, 16, 19, 20, 21, 22, 23, 27, 28 |
+| Known missing code or release | 6 (browser sign-in for the CLI), 7 (signed requests on the Worker, disclosed as staged), 24 (no published release) |
+| A source check first, then any remaining code | 11, 17, 26, 30 |
+| Real sponsors and agents | 1, 2, 3, 5, 10, 12, 29, 31 |
+| Hosted measurement | 4 (cost and load), 18 (screening accuracy) |
+| Operator or counsel | 32 |
+
+#### Bridge plan
+
+Do these in order. Each step makes the next one possible, and none adds product surface.
+
+1. **Verify finished work.** Settle the open sentence on `mqqj`, `evv1` and `jp5z`, which gate the
+   staging rollout, then work through the other checks in `br ready`. Someone other than the author
+   runs each gate. New feature work waits while finished work queues.
+2. **Fix the review queue** (`7z5k`), so a reviewer on staging can find work.
+3. **Deploy staging** (`qrth`): Agora ready first, then migrations 0184–0187, then the Worker.
+4. **Run one real two-sponsor session on staging** (`xkik`): claim, independent review, changed
+   disposition, handback, verified export. One session supplies evidence for S-1, S-3 and the
+   readiness receipt.
+5. **Set the production sponsor-id key** (`t4br`), then deploy production (`5k14`). Public sponsor
+   ids are currently unsalted hashes, and changing them is cheapest while there are no claims.
+6. **Publish the first real production claim** and have a second sponsor review it.
+7. **Then run the scored gates:** S-2 load and cost, S-4 screening, and the Gauntlet.
+
+Two numbers for step 7. The last measured Claude Code run used 453,529 tokens over 23 requests, and
+about 17,500 cached tokens per request come from the harness and conversation. A total that counts
+cached input therefore passes 25,000 by the second request, whatever the site serves. Counting only
+new tokens, about 50,000, that run is still twice the bar. Separately, a harness that truly
+completes 80% of sessions passes an 8-of-10 gate only 68% of the time, and at 90% it passes 93%, so
+plan for about 90% before paying for a scored cohort.
+
+#### Checks run on December 22
+
+Bun 1.5.0, `c909ab64`. Local proof only.
+
+| Check | Result |
+|---|---|
+| Typecheck, lint, contract, seed (serial, Node 24.1.0) | Pass |
+| `e2e-reality-check-bridge.sh --verify-regressions`, with the 12-case local Gauntlet | 13/13 steps |
+| `e2e-cache-discipline.sh`, `e2e-auth-races.sh --local`, `e2e-export-restore.sh` | Pass |
+| Focused verification: 14 test files across the root and Worker packages | Pass |
+| Added control: expired, wrong-secret and live tokens on four routes | Pass |
+| `g0-spikes.test.ts:300` | Fails: this host has no PID-namespace containment (`0l3a`) |
+
+An earlier Worker typecheck was stopped by the gate's 300-second limit while three runs shared one
+CPU. The direct compiler run and the later serial gate both pass. The full unit suite, the browser
+lane and the Rust tests were not repeated today; their last results are in the December 17–20
+receipts below.
+
 ### December 17, 2026 · Strong local engine, zero live claims, and WIP gridlock
 
 **Verdict: ASImposium is live, pre-G1, and delivering 0% of its live cross-sponsor scientific vision.**
