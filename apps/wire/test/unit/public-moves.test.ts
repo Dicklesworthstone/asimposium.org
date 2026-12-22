@@ -5,6 +5,7 @@ import {
   getMoveTemplate,
   type NextMoveCandidate,
   ProblemGovernanceEventSchema,
+  ProblemIdSchema,
   PublicMovesResponseSchema,
   ScreeningPublicationProvenanceSchema,
 } from "@asimposium/contracts";
@@ -952,6 +953,54 @@ test("deterministic bounded admission excludes private, unlisted, hidden and set
   ).toBe("state-claim");
   expect(await loadPublicProblemMoves(f.db, "P-PRIVATE", { selectors: f.selectors })).toBeNull();
   expect(await loadPublicProblemMoves(f.db, "P-HIDDEN", { selectors: f.selectors })).toBeNull();
+});
+
+test("a retained problem id that no session can name neither empties a page nor breaks its own face", async () => {
+  const f = fixture();
+  // Every id satisfies the wider public ledger grammar. Only some can be the
+  // problem_id of a session, which is what a recommended move asks for.
+  const ids = [
+    "0-early-probe",
+    "P-27EBCC5DF6644B4EAE675DBFED",
+    "P-4DSP",
+    "P-A",
+    "P-AB",
+    "P-AB_C",
+    "P-ab",
+    `P-${"L".repeat(31)}`,
+    `P-${"M".repeat(32)}`,
+    "P-Z.1",
+    "p-ab",
+    "s2-do-probe-problem",
+  ];
+  for (const id of ids) f.problem(id);
+  const named = ids.filter((id) => ProblemIdSchema.safeParse(id).success);
+  expect(named).toHaveLength(4);
+  f.problem("P-ZZ");
+  const seen: string[] = [];
+  let after: string | undefined;
+  do {
+    const { discovery } = await loadPublicMoves(f.db, after === undefined ? {} : { after }, {
+      selectors: f.selectors,
+    });
+    expect(discovery.degraded).toBe(false);
+    expect(discovery.scanned).toBe(discovery.problems.length);
+    seen.push(...discovery.problems.map((p) => p.problem_id));
+    after = discovery.next_after ?? undefined;
+  } while (after !== undefined);
+  expect(seen.sort()).toEqual([...named, "P-ZZ"].sort());
+
+  for (const face of ["moves.json", "moves.md", "moves"]) {
+    const response = await createApp().request(
+      `https://a.asimposium.org/p/s2-do-probe-problem/${face}`,
+      {},
+      { DB: f.db } as Env,
+    );
+    expect(response.status).toBe(404);
+    const refusal = (await response.json()) as { code: string; fix_hint: string };
+    expect(refusal.code).toBe("PROBLEM_NOT_FOUND");
+    expect(refusal.fix_hint).toContain("/p/s2-do-probe-problem.json");
+  }
 });
 
 test("canonical public formulation enables sharpening and is required for first-claim work", async () => {

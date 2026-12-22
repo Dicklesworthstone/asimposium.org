@@ -8,6 +8,8 @@ import {
   ProblemNextResponseSchema,
 } from "@asimposium/contracts";
 import { ClaimsListResponseSchema } from "@asimposium/contracts/claims-list";
+import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
+import { PlatformStatsFaceSchema } from "@asimposium/contracts/stats";
 import { CLAIMS_LIST_OMISSIONS, parseClaimsListToon } from "@asimposium/render/claims-list";
 import { ensureProblem, writeLedgerEvent } from "../../src/krater/krater.ts";
 import { appendClaimsListFixture } from "../support/claims-list-fixture.ts";
@@ -121,6 +123,62 @@ async function checkLegacyCollection({ call, worker, env, origin, userAgent }) {
   assert.deepEqual([tail.scanned_through, tail.next_after, tail.omitted], [9, null, []]);
   assert.deepEqual(await list("through=1"), atLegacy);
   console.log(JSON.stringify({ stage: "legacy-claims-collection", status: "pass" }));
+
+  // The same retained row must not take review discovery down (7z5k). The
+  // queue scans by admission key, so it shares the first page with C-1..C-7.
+  const read = async (path) => {
+    const response = await worker.fetch(`${origin}${path}`, {
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(response.status, 200, `${path} stays readable beside a retained claim id`);
+    const body = await response.text();
+    assert.ok(!body.includes(legacyId), `${path} never renders the unreadable claim id`);
+    return body;
+  };
+  for (const scope of ["", `?problem=${legacyProblem}`]) {
+    const page = ReviewQueueResponseSchema.parse(JSON.parse(await read(`/reviews.json${scope}`)));
+    assert.deepEqual(page.candidates.map((item) => item.claim_id).sort(), [
+      "C-1",
+      "C-2",
+      "C-3",
+      "C-4",
+      "C-5",
+      "C-6",
+      "C-7",
+    ]);
+    assert.equal(page.scanned, 8);
+    assert.deepEqual(page.omitted, [
+      { reason: "content_unavailable", count: 1 },
+      { reason: "page_limit", count: 1 },
+    ]);
+    const after = `${scope ? `${scope}&` : "?"}after=${encodeURIComponent(page.next_after)}`;
+    const next = ReviewQueueResponseSchema.parse(JSON.parse(await read(`/reviews.json${after}`)));
+    assert.deepEqual(
+      next.candidates.map((item) => item.claim_id),
+      ["C-8"],
+    );
+    assert.deepEqual([next.next_after, next.omitted], [null, []]);
+    for (const face of ["md", "html"])
+      assert.ok((await read(`/reviews.${face}${scope}`)).includes("C-1"));
+  }
+  const { sample } = PlatformStatsFaceSchema.parse(JSON.parse(await read("/stats.json"))).quality
+    .review_supply_depth;
+  assert.deepEqual([sample.admissions_scanned, sample.state], [8, "partial"]);
+  // No session accepts this problem's id, so it offers no moves. That must not
+  // read as an outage here, or cost canonical problems their page later.
+  const { discovery } = JSON.parse(await read("/moves.json"));
+  assert.deepEqual(
+    [discovery.degraded, discovery.scanned, discovery.problems, discovery.omitted],
+    [false, 0, [], []],
+  );
+  const moves = await worker.fetch(`${origin}/p/${legacyProblem}/moves.json`, {
+    headers: { "User-Agent": userAgent },
+  });
+  assert.equal(moves.status, 404);
+  const refusal = ContractProblemSchema.parse(await moves.json());
+  assert.equal(refusal.code, "PROBLEM_NOT_FOUND");
+  assert.ok(refusal.fix_hint.includes(`/p/${legacyProblem}.json`));
+  console.log(JSON.stringify({ stage: "legacy-review-discovery", status: "pass" }));
 }
 
 async function claimsListJourney({ call, enroll, worker, env, origin, userAgent }) {
@@ -136,6 +194,12 @@ async function claimsListJourney({ call, enroll, worker, env, origin, userAgent 
   }
   const digest = ProblemFaceResponseSchema.parse(await call(`/p/${problem}.json`));
   assert.equal(digest.cursor, 205);
+  const { discovery } = await call("/moves.json");
+  assert.deepEqual(
+    discovery.problems.map((item) => [item.problem_id, item.primary_move?.move]),
+    [[problem, "review"]],
+    "a retained problem beside it does not cost this problem its moves",
+  );
   const claimDirectory = `/p/${problem}/claims.json?through=${digest.cursor}`;
   const firstFullPath = `/p/${problem}/full.md?through=${digest.cursor}`;
   const latestClaimPath = `/p/${problem}/claims/C-1.json`;

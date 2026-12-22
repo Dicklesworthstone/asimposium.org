@@ -5,16 +5,17 @@ import { claimContentDigest } from "../../src/krater/claim-version.ts";
 import { writeLedgerEvent } from "../../src/krater/krater.ts";
 
 /** Explicit immutable-publication fixture for read semantics. This bypasses
- * admission/screening and is never evidence of a scientific write journey. */
+ * admission/screening and is never evidence of a scientific write journey.
+ * A string names the claim exactly, for retained rows no current writer mints. */
 export async function appendClaimsListFixture(
   db: D1Database,
   problem: string,
-  number: number,
+  number: number | string,
   version = 1,
   dependencyPins?: readonly ClaimDependencyPin[],
   kind: ClaimKind = "definition",
 ) {
-  const id = `C-${number}`;
+  const id = typeof number === "string" ? number : `C-${number}`;
   const statement = `Let the fixture path ${number} have ${version} distinguished endpoints.`;
   const time = "2026-10-27T12:00:00.000Z";
   const contentDigest = await claimContentDigest(

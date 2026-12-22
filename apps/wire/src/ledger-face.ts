@@ -15,6 +15,7 @@ import {
   ProblemFaceResponseSchema,
   ProblemFullResponseSchema,
   ProblemGovernanceEventSchema,
+  ProblemIdSchema,
   type ProblemIndexEntry,
   ProblemIndexTimestampSchema,
   ProblemStatementReviewEventSchema,
@@ -2899,6 +2900,23 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
           schema: `${SCHEMA_BASE}/moves.v1.json`,
           example: { path: `/p/${encodeURIComponent(problemId)}/moves.json` },
         },
+      });
+      return c.req.method === "HEAD"
+        ? new Response(null, { status: refusal.status, headers: refusal.headers })
+        : refusal;
+    }
+    if (!ProblemIdSchema.safeParse(problemId).success) {
+      // Decided from the id alone, so this never says whether a problem exists.
+      const path = `/p/${encodeURIComponent(problemId)}.json`;
+      const refusal = problemDocument({
+        status: 404,
+        code: "PROBLEM_NOT_FOUND",
+        title: "No moves for this problem id",
+        detail:
+          "Moves ask the reader to open a session, and sessions accept only ids of the form P-4DSP. An older problem with a different id keeps its public record but has no moves.",
+        fixHint: `Read ${path} for the public record, or GET /moves.json for problems with open work.`,
+        rule: "A5",
+        extensions: { schema: LEDGER_SCHEMA_URL, example: { method: "GET", path } },
       });
       return c.req.method === "HEAD"
         ? new Response(null, { status: refusal.status, headers: refusal.headers })

@@ -14,6 +14,7 @@ import { claimContentDigest } from "../krater/claim-version";
 import {
   type ClaimStatementContextRow,
   decodeClaimStatementContext,
+  isClaimStatementTargetId,
   prepareClaimStatementContext,
 } from "../ledger/claim-statement-context";
 import { ScientificInputError } from "../ledger/scientific-checks";
@@ -264,42 +265,51 @@ async function evaluateReviewQueue(
   }
   // Captured cuts prevent a later append increasing these guarded histories.
   // Metadata and scientific inputs share one read transaction. No per-review I/O.
-  const statements = scanned.flatMap((row) => [
-    db
-      .prepare(
-        query.area !== undefined
-          ? REVIEW_QUEUE_AREA_METADATA_SQL
-          : snapshot?.includeUnlisted === true
-            ? REVIEW_QUEUE_KNOWN_PROBLEM_METADATA_SQL
-            : excludeOffScope
-              ? REVIEW_QUEUE_DISCOVERY_METADATA_SQL
-              : REVIEW_QUEUE_METADATA_SQL,
-      )
-      .bind(
-        row.cursor,
-        row.cursor,
-        row.cursor,
-        row.cursor,
-        row.head_id,
+  const statements: D1PreparedStatement[] = [];
+  // Each readable row owns three consecutive statements starting at its offset.
+  // A retained claim id outside the public grammar cannot be named by any claim
+  // face, so it reads nothing and is disclosed below as unavailable content.
+  const offsets = scanned.map((row): number | undefined => {
+    if (!isClaimStatementTargetId(row.claim_id)) return undefined;
+    const offset = statements.length;
+    statements.push(
+      db
+        .prepare(
+          query.area !== undefined
+            ? REVIEW_QUEUE_AREA_METADATA_SQL
+            : snapshot?.includeUnlisted === true
+              ? REVIEW_QUEUE_KNOWN_PROBLEM_METADATA_SQL
+              : excludeOffScope
+                ? REVIEW_QUEUE_DISCOVERY_METADATA_SQL
+                : REVIEW_QUEUE_METADATA_SQL,
+        )
+        .bind(
+          row.cursor,
+          row.cursor,
+          row.cursor,
+          row.cursor,
+          row.head_id,
+          row.problem_id,
+          row.cursor,
+          ...(query.area === undefined ? [] : [query.area]),
+        ),
+      science.prepare(
+        db,
         row.problem_id,
         row.cursor,
-        ...(query.area === undefined ? [] : [query.area]),
+        1,
+        { claimId: row.claim_id, version: row.version },
+        REVIEW_HISTORY_BUDGET,
       ),
-    science.prepare(
-      db,
-      row.problem_id,
-      row.cursor,
-      1,
-      { claimId: row.claim_id, version: row.version },
-      REVIEW_HISTORY_BUDGET,
-    ),
-    prepareClaimStatementContext(
-      db,
-      row.problem_id,
-      { claimId: row.claim_id, version: row.version },
-      row.cursor,
-    ),
-  ]);
+      prepareClaimStatementContext(
+        db,
+        row.problem_id,
+        { claimId: row.claim_id, version: row.version },
+        row.cursor,
+      ),
+    );
+    return offset;
+  });
   const snapshots = statements.length === 0 ? [] : await db.batch(statements);
   if (
     snapshots.length !== statements.length ||
@@ -320,8 +330,10 @@ async function evaluateReviewQueue(
       };
   const evaluated = await Promise.all(
     scanned.map(async (admission, index): Promise<CandidateOutcome> => {
-      const row = snapshots[index * 3]?.results[0] as ReviewMetadata | undefined;
-      const timeline = snapshots[index * 3 + 1]?.results as ScientificRow[] | undefined;
+      const offset = offsets[index];
+      if (offset === undefined) return { kind: "omitted", reason: "content_unavailable" };
+      const row = snapshots[offset]?.results[0] as ReviewMetadata | undefined;
+      const timeline = snapshots[offset + 1]?.results as ScientificRow[] | undefined;
       if (!Array.isArray(timeline)) throw new Error("REVIEW_QUEUE_SNAPSHOT_INVALID");
       if (
         timeline.length > REVIEW_HISTORY_BUDGET.maxRows ||
@@ -349,7 +361,7 @@ async function evaluateReviewQueue(
               row.problem_id,
               { claimId: row.claim_id, version: row.version },
               admission.cursor,
-              snapshots[index * 3 + 2] as D1Result<ClaimStatementContextRow>,
+              snapshots[offset + 2] as D1Result<ClaimStatementContextRow>,
             );
       if (row.has_statement_revision !== 0 && !context)
         return { kind: "omitted", reason: "content_unavailable" };
@@ -426,13 +438,13 @@ async function evaluateReviewQueue(
     // (at most eight rows) into ONE atomic D1 batch so both observe the same
     // SQLite read snapshot with one fewer D1 RTT wave.
     const selected = evaluated.flatMap((outcome, index) =>
-      outcome.kind === "candidate" ? [index] : [],
+      outcome.kind === "candidate" ? [offsets[index] as number] : [],
     );
     const recheckAdmissions = prepareReviewAdmissions(db, query, snapshot);
     const recheckAdmissionCount = recheckAdmissions.statements.length;
     const recheckStatements: D1PreparedStatement[] = [
       ...recheckAdmissions.statements,
-      ...selected.map((index) => statements[index * 3] as D1PreparedStatement),
+      ...selected.map((offset) => statements[offset] as D1PreparedStatement),
     ];
     const recheckResults =
       recheckStatements.length === 1 && snapshot === undefined
@@ -471,7 +483,7 @@ async function evaluateReviewQueue(
     }
     if (
       currentMetadata.some((part, index) => {
-        const before = snapshots[(selected[index] as number) * 3]?.results[0] as ReviewMetadata;
+        const before = snapshots[selected[index] as number]?.results[0] as ReviewMetadata;
         const after = part.results[0] as ReviewMetadata | undefined;
         return (
           part.results.length !== 1 ||

@@ -4,6 +4,7 @@ import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.t
 import {
   type ClaimStatementContextRow,
   decodeClaimStatementContext,
+  isClaimStatementTargetId,
   prepareClaimStatementContext,
 } from "../ledger/claim-statement-context.ts";
 import { readPublishedProblemFormulations } from "../ledger/problem-formulation-read.ts";
@@ -179,6 +180,8 @@ export async function readReviewRequestTarget(
   if (
     targetRows.length !== 1 ||
     !row ||
+    // A retained id outside the public grammar has no claim face to review.
+    !isClaimStatementTargetId(claim) ||
     !Number.isSafeInteger(row.cursor) ||
     row.cursor < 1 ||
     (row.unlisted !== 0 && row.unlisted !== 1) ||

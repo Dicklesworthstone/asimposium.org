@@ -602,6 +602,76 @@ test("an inconsistent scientific history withholds only its review candidate", a
   }
 });
 
+test("a claim id outside the public grammar withholds only itself and keeps the page moving", async () => {
+  const f = fixture();
+  try {
+    f.problem();
+    // A complete, digest-valid publication: only its retained name is unreadable.
+    f.claim("s2-do-probe-claim", 1);
+    for (let seq = 2; seq <= 9; seq++) f.claim(`C-${seq}`, seq);
+    const cut: ReviewQueueSnapshot = { problemId: "P-MATH", through: 1000 };
+    const scopes: [ReviewQueueQuery, ReviewQueueSnapshot | undefined][] = [
+      [{}, undefined],
+      [{ area: "algebra" }, undefined],
+      [{ problem: "P-MATH" }, undefined],
+      [{ problem: "P-MATH" }, cut],
+    ];
+    for (const [query, snapshot] of scopes) {
+      const read = async (after?: string) =>
+        ReviewQueueResponseSchema.parse(
+          await readReviewQueue(f.db, after ? { ...query, after } : query, f.science, snapshot),
+        );
+      const first = await read();
+      assert.deepEqual(first.candidates.map((item) => item.claim_id).sort(), [
+        "C-2",
+        "C-3",
+        "C-4",
+        "C-5",
+        "C-6",
+        "C-7",
+        "C-8",
+      ]);
+      assert.equal(first.scanned, 8);
+      assert.deepEqual(first.omitted, [
+        { reason: "content_unavailable", count: 1 },
+        { reason: "page_limit", count: 1 },
+      ]);
+      assert.ok(first.next_after);
+      assert.deepEqual(await read(), first, "the continuation is stable across rereads");
+      const next = await read(first.next_after);
+      assert.deepEqual(
+        next.candidates.map((item) => item.claim_id),
+        ["C-9"],
+      );
+      assert.deepEqual([next.scanned, next.next_after, next.omitted], [1, null, []]);
+    }
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("a page of unreadable claim ids is disclosed, and a database failure is still a failure", async () => {
+  const f = fixture();
+  try {
+    f.problem();
+    for (const [index, id] of ["probe", "C-", "C-1x", `C-${"9".repeat(46)}`].entries())
+      f.claim(id, index + 1);
+    const page = ReviewQueueResponseSchema.parse(await readReviewQueue(f.db, {}, f.science));
+    assert.deepEqual([page.scanned, page.candidates, page.next_after], [4, [], null]);
+    assert.deepEqual(page.omitted, [{ reason: "content_unavailable", count: 4 }]);
+    f.claim("C-1", 5);
+    const failing = {
+      prepare: f.db.prepare.bind(f.db),
+      async batch() {
+        throw new Error("D1_ERROR: storage unavailable");
+      },
+    } as unknown as D1Database;
+    await assert.rejects(readReviewQueue(failing, {}, f.science), /storage unavailable/);
+  } finally {
+    f.sql.close();
+  }
+});
+
 test("archiving admissions removes public review work and reopening restores it", async () => {
   const f = fixture();
   try {

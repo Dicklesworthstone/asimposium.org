@@ -27,6 +27,13 @@ export interface ClaimStatementContext {
   readonly drifted: boolean;
 }
 
+/** Stored rows can predate the claim-id grammar. A reader that lists rows it did
+ * not choose asks this first and discloses an omission; naming such a claim to
+ * prepareClaimStatementContext remains a programmer error and still throws. */
+export function isClaimStatementTargetId(claimId: string): boolean {
+  return /^C-[0-9]+$(?![\s\S])/.test(claimId) && claimId.length <= 47;
+}
+
 /** Select every source before applying today's content controls. A hidden or
  * corrupt reanchor/formulation must never fall back to its older visible source.
  * The four rows share the caller's claim/scientific read transaction and cut. */
@@ -37,8 +44,7 @@ export function prepareClaimStatementContext(
   through: number,
 ): D1PreparedStatement {
   if (
-    !/^C-[0-9]+$(?![\s\S])/.test(target.claimId) ||
-    target.claimId.length > 47 ||
+    !isClaimStatementTargetId(target.claimId) ||
     !Number.isSafeInteger(target.version) ||
     target.version < 1 ||
     !Number.isSafeInteger(through) ||

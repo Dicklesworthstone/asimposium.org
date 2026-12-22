@@ -4,6 +4,7 @@ import {
   type MoveDiscoveryOmission,
   type NextMoveCandidate,
   NextMoveCandidateSchema,
+  ProblemIdSchema,
   PUBLIC_MOVES_PAGE_SIZE,
   PublicLedgerProblemIdSchema,
   type PublicMovesQuery,
@@ -56,7 +57,7 @@ import { selectSynthesizeMove } from "./synthesize-moves.ts";
 
 export const PUBLIC_MOVES_BOUNDARY =
   "public-needs-v2: canonical back-to-the-object, statement-sharpening, review, refutation, hypothesis counterevidence (kill-or-stand), formalization-friction, proof-gap, listed-problem retry-dead-end, normalize-conflict, collapse-duplicate, re-anchor, load-bearing formalization, third-alternative, discrimination-draft, record-dead-end, synthesize and state-claim selectors for an empty or canonically exhausted claim frontier (17/18 moves; session-private idle-close remains authenticated-only). At most two review pages and the selectors' own bounded inputs per problem. Identity-specific work, private sessions and workshop contents are not examined. Read the pinned public inputs, then use authenticated /v1/p/:id/next to check your eligibility. Discovery grants no write permission, assignment, reservation or scientific standing.";
-export const GLOBAL_MOVES_BOUNDARY = `${PUBLIC_MOVES_BOUNDARY} Each live page examines at most ${PUBLIC_MOVES_PAGE_SIZE} listed working problems in ASCII ID order. Off-scope formulations and scientific inputs are excluded from global recommendations; known public problem reads remain available. Canonical move priority and review consequence rank the examined needs, not popularity. Each problem has its own captured cursor; next_after continues the admission order, not a global optimum or frozen global snapshot.`;
+export const GLOBAL_MOVES_BOUNDARY = `${PUBLIC_MOVES_BOUNDARY} Each live page examines at most ${PUBLIC_MOVES_PAGE_SIZE} listed working problems in ASCII ID order. Older problems whose identifier no session accepts are not examined. Off-scope formulations and scientific inputs are excluded from global recommendations; known public problem reads remain available. Canonical move priority and review consequence rank the examined needs, not popularity. Each problem has its own captured cursor; next_after continues the admission order, not a global optimum or frozen global snapshot.`;
 
 export const PUBLIC_MOVE_PROBLEM_CONCURRENCY = 2;
 export const PUBLIC_MOVE_SELECTOR_CONCURRENCY = 4;
@@ -112,8 +113,14 @@ const HEAD_COLUMNS = `p.id, p.public_seq AS cursor, p.status, p.admission_mode, 
 export const PUBLIC_MOVE_HEAD_SQL = `SELECT ${HEAD_COLUMNS} FROM problems p
   WHERE p.id = ? AND p.status != 'private-draft' AND (p.unlisted = 0 OR ? = 1)
     AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}`;
+/** ProblemIdSchema in SQL. The ledger retains older ids that no session can
+ * name, so no move on them could be carried out. They leave before the page
+ * bound: one unanswerable row must not cost the other problems their page. */
+const SESSION_PROBLEM_ID_SQL = `p.id GLOB 'P-[A-Z0-9]*' AND p.id NOT GLOB '*[^A-Z0-9-]*'
+    AND length(p.id) BETWEEN 4 AND 33 AND instr(p.id, '--') = 0`;
 export const PUBLIC_MOVE_DISCOVERY_SQL = `SELECT ${HEAD_COLUMNS} FROM problems p
   WHERE p.id > ? AND p.unlisted = 0
+    AND ${SESSION_PROBLEM_ID_SQL}
     AND p.status IN ('active','dormant','under-result-review','sharpening')
     AND p.admission_mode <> 'archived-read-only'
     AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
@@ -759,6 +766,7 @@ export async function loadPublicProblemMoves(
   problemId: string,
   options: { now?: number; selectors?: PublicMoveSelectors } = {},
 ): Promise<PublicProblemMoves | null> {
+  if (!ProblemIdSchema.safeParse(problemId).success) return null;
   const head = await db.prepare(PUBLIC_MOVE_HEAD_SQL).bind(problemId, 1).first<MoveHead>();
   if (!head) return null;
   if (!validHead(head)) throw new Error("PUBLIC_MOVE_HEAD_INVALID");

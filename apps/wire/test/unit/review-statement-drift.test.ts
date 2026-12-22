@@ -2,9 +2,15 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { getMoveTemplate, ProblemGovernanceEventSchema } from "@asimposium/contracts";
 import { loadAreaDetail } from "../../src/discovery/areas-service";
-import { loadReviewQueue } from "../../src/discovery/review-queue-service";
+import { refreshProblemNeeds } from "../../src/discovery/problem-needs";
+import { loadReviewQueue, loadReviewQueueAtCursor } from "../../src/discovery/review-queue-service";
+import { readSponsorFollowActivity } from "../../src/inbox/sponsor-follow-activity";
 import { writeLedgerEvent } from "../../src/krater/krater";
 import { loadLedgerMoves } from "../../src/mega-commands/ledger-moves";
+import { loadPublicMoves, loadPublicProblemMoves } from "../../src/mega-commands/public-moves";
+import { readReviewRequestTarget } from "../../src/review-requests/target";
+import { readCanonicalReviewQueuePack } from "../../src/sessions/review-queue-pack";
+import { loadPlatformStats } from "../../src/stats/service";
 import { appendClaimsListFixture } from "../support/claims-list-fixture";
 import {
   FELLOW,
@@ -81,13 +87,13 @@ async function fixture() {
     );
     assert.equal(result.idempotent, false);
   };
-  const claim = async (number: number, version = 1) => {
+  const claim = async (number: number | string, version = 1) => {
     const result = await appendClaimsListFixture(f.db, PROBLEM, number, version, []);
     assert.equal(result.idempotent, false);
     f.sql
       .query(`UPDATE claims SET statement_version=(SELECT current_statement_version FROM problems WHERE id=?),
       statement_drift=0 WHERE problem_id=? AND id=?`)
-      .run(PROBLEM, PROBLEM, `C-${number}`);
+      .run(PROBLEM, PROBLEM, typeof number === "string" ? number : `C-${number}`);
   };
   const reanchor = async (number: number, version = 1, author = "F-CLAIMS-FIXTURE") => {
     const result = await writeLedgerEvent(
@@ -227,3 +233,70 @@ test("source-bound drift defeats mutable flags and only the author's valid reanc
     f.sql.close();
   }
 });
+
+// Staging retains one publication from before the claim-id grammar. Every
+// reader of the shared queue must still return the canonical claims beside it.
+for (const formulation of ["original", "revised"]) {
+  test(`a retained non-canonical claim id hides no canonical review from any reader (${formulation} formulation)`, async () => {
+    const f = await fixture();
+    try {
+      const legacy = "s2-do-probe-claim";
+      await f.claim(legacy);
+      if (formulation === "revised") {
+        await f.formulation(2);
+        // Keep the retained row current so only its name can make it ineligible.
+        f.sql.query("UPDATE claims SET statement_version=2,statement_drift=0").run();
+      }
+      await f.claim(1);
+      await f.claim(2);
+      f.sql.query("UPDATE problems SET areas='[\"algebra\"]' WHERE id=?").run(PROBLEM);
+      for (const queue of [
+        await loadReviewQueue(f.db),
+        await loadReviewQueue(f.db, { problem: PROBLEM }),
+        await loadReviewQueueAtCursor(f.db, PROBLEM, f.cursor()),
+      ]) {
+        assert.deepEqual(queue.candidates.map((item) => item.claim_id).sort(), ["C-1", "C-2"]);
+        assert.equal(queue.scanned, 3);
+        assert.deepEqual(queue.omitted, [{ reason: "content_unavailable", count: 1 }]);
+      }
+
+      const { sample } = (await loadPlatformStats(f.db)).quality.review_supply_depth;
+      assert.deepEqual([sample.admissions_scanned, sample.state], [3, "partial"]);
+      await assert.rejects(readReviewRequestTarget(f.db, PROBLEM, legacy, 1), {
+        code: "INELIGIBLE",
+      });
+      assert.equal((await readReviewRequestTarget(f.db, PROBLEM, "C-1", 1)).claim_id, "C-1");
+
+      const area = await loadAreaDetail(f.db, "algebra");
+      assert.ok(area?.area.active_needs.includes("review-ready"));
+      const global = (await loadPublicMoves(f.db)).discovery.problems;
+      for (const moves of [await loadPublicProblemMoves(f.db, PROBLEM), global])
+        assert.ok(JSON.stringify(moves).includes("C-1@1"), "public moves reach canonical claims");
+      assert.equal((await refreshProblemNeeds(f.db, { now: () => Date.now() })).published, 1);
+      assert.deepEqual(
+        f.sql.query("SELECT open_move_weight, unavailable_claims FROM problem_open_needs").get(),
+        { open_move_weight: 6, unavailable_claims: 1 },
+      );
+
+      const next = await f.moves();
+      assert.deepEqual(next.moves.map((move) => move.refs[1]).sort(), ["C-1@1", "C-2@1"]);
+      const pack = await readCanonicalReviewQueuePack(f.db, PROBLEM, f.cursor(), viewer);
+      assert.deepEqual([...pack.targets].sort(), ["C-1@1", "C-2@1"]);
+      // Reviewer nomination drops work awaiting reanchoring before it is scanned,
+      // so only the original formulation still admits the retained row here.
+      assert.equal(
+        pack.omitted.some((item) => item.reason === "content_unavailable"),
+        formulation === "original",
+      );
+      const follow = await readSponsorFollowActivity(f.db, {
+        problem_id: PROBLEM,
+        followed_at: 1,
+        cursor: f.cursor(),
+      });
+      assert.deepEqual(follow.reviews.map((item) => item.claim_id).sort(), ["C-1", "C-2"]);
+      assert.ok(follow.omitted.includes("reviews_content_unavailable"));
+    } finally {
+      f.sql.close();
+    }
+  });
+}
