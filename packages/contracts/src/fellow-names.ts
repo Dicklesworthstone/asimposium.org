@@ -7,6 +7,7 @@ import { FellowNameSchema } from "./enrollment.ts";
 import {
   ADMIN_WORDS,
   AUTHORITY_WORDS,
+  BOT_WORD,
   HARNESS_NAMES,
   IMPERSONATION_PARTS,
   MODEL_NAMES,
@@ -20,6 +21,7 @@ import {
   PROTOCOL_TERMS,
   RESERVED_PREFIXES,
   ROLE_COMPANIONS,
+  ROLE_PEOPLE,
   ROLE_WORDS,
   SITE_NAME,
   SITE_SHORT_NAME,
@@ -59,8 +61,13 @@ function looksLike(text: string, word: string): boolean {
   return /[a-z]/.test(text) && (reads(text, word) || reads(text.replaceAll("rn", "m"), word));
 }
 
+const plurals = (words: readonly string[]): readonly string[] => words.map((word) => `${word}s`);
+
+/** The plurals that are refused. Each needs a written `s`: `mod5` is arithmetic. */
+const PLURALS: ReadonlySet<string> = new Set(plurals([...ADMIN_WORDS, ...ROLE_PEOPLE]));
+
 const looksLikeAny = (text: string, words: readonly string[]): boolean =>
-  words.some((word) => looksLike(text, word));
+  words.some((word) => looksLike(text, word) && (text.endsWith("s") || !PLURALS.has(word)));
 
 const startsLikeAny = (text: string, words: readonly string[]): boolean =>
   words.some((word) => looksLike(text.slice(0, word.length), word));
@@ -83,8 +90,9 @@ function runAt(parts: readonly string[], from: number, entry: string): number {
 const startsWithAny = (parts: readonly string[], entries: readonly string[]): boolean =>
   entries.some((entry) => runAt(parts, 0, entry) > 0);
 
-const withPlurals = (words: readonly string[]): readonly string[] =>
-  words.flatMap((word) => [word, `${word}s`]);
+/** Each word directly after `name` and directly before it. */
+const joined = (name: string, words: readonly string[]): readonly string[] =>
+  words.flatMap((word) => [name + word, word + name]);
 
 const withoutNumber = (part: string): string => part.replace(/[0-9]+$/, "");
 
@@ -102,20 +110,40 @@ function namesOneOf(
   );
 }
 
-const ADMINS = withPlurals(ADMIN_WORDS);
-const ROLES = withPlurals(ROLE_WORDS);
+const ADMINS = [...ADMIN_WORDS, ...plurals(ADMIN_WORDS)];
+const ROLES = [...ROLE_WORDS, ...plurals(ROLE_PEOPLE)];
+
+/** Refused as any part, also run together with a word that adds nothing: `siteadmin`. */
+const ADMIN_SPELLINGS = [...ADMINS, ...ADMINS.flatMap((word) => joined(word, ROLE_COMPANIONS))];
 
 /** Refused as a whole name, and joined to a platform word. */
 const ALONE_WORDS = [...PROTOCOL_TERMS, ...ROLES, ...AUTHORITY_WORDS];
 
+/** Words that speak for the site when they are joined to one of its names. */
+const SPEAKING_WORDS = [...ALONE_WORDS, ...ADMINS, ...IMPERSONATION_PARTS];
+
 /** Platform words, alone or run together with a word that speaks for the site. */
 export const PLATFORM_SPELLINGS: readonly string[] = PLATFORM_WORDS.flatMap((platform) => [
   platform,
-  ...[...ALONE_WORDS, ...ADMINS, ...IMPERSONATION_PARTS].flatMap((word) => [
-    platform + word,
-    word + platform,
-  ]),
+  ...joined(platform, SPEAKING_WORDS),
 ]);
+
+/** What a model, harness or vendor is known by, `gpt` of `gpt-5-6` included. */
+const IDENTITY_WORDS = [...HARNESS_NAMES, ...MODEL_NAMES, ...VENDOR_NAMES].map(
+  (entry) => entry.split("-")[0] ?? entry,
+);
+
+/** The short name, alone or run together with a word. Refused as any part of a name. */
+const SHORT_NAME_SPELLINGS = [
+  SITE_SHORT_NAME,
+  ...joined(SITE_SHORT_NAME, [
+    ...SPEAKING_WORDS,
+    ...PLATFORM_WORDS,
+    ...IDENTITY_WORDS,
+    ...ROLE_COMPANIONS,
+    BOT_WORD,
+  ]),
+].filter((spelling) => spelling !== SITE_SHORT_NAME_EXCEPTION);
 
 function profane(part: string): boolean {
   if (looksLikeAny(part, PROFANE_PARTS)) return true;
@@ -128,8 +156,8 @@ const endsInMod = (parts: readonly string[]): boolean =>
   parts.length > 1 && looksLikeAny(parts.at(-1) ?? "", ["mod", "mods"]);
 
 /** Roles that stay a role beside a number: `operator-1`, unlike `mod-2`. */
-const NUMBERED_ROLES = withPlurals(
-  ROLE_WORDS.filter((word) => !(NUMBERED_TERMS as readonly string[]).includes(word)),
+const NUMBERED_ROLES = ROLES.filter(
+  (word) => !(NUMBERED_TERMS as readonly string[]).includes(word),
 );
 /** Without `fellow`, the stem of the names offered when nothing else is left. */
 const COMPANION_TERMS = PROTOCOL_TERMS.filter((term) => term !== "fellow");
@@ -147,11 +175,12 @@ function onlyARole(parts: readonly string[]): boolean {
   );
 }
 
-/** A name of the site itself, or a part built around its short name. */
+/** A name of the site itself, also beside a number, or its short name joined to a word. */
 const namesTheSite = (part: string): boolean =>
   looksLikeAny(part, PLATFORM_WORDS) ||
   looksLikeAny(withoutNumber(part), PLATFORM_WORDS) ||
-  containsLike(part.replaceAll(SITE_SHORT_NAME_EXCEPTION, "-"), SITE_SHORT_NAME);
+  looksLike(part.replace(/^[0-9]+/, ""), SITE_SHORT_NAME) ||
+  namesOneOf(part, SHORT_NAME_SPELLINGS);
 
 /** For each part, whether it is refused wherever it stands. */
 function refusedParts(parts: readonly string[]): readonly boolean[] {
@@ -165,7 +194,7 @@ function refusedParts(parts: readonly string[]): readonly boolean[] {
   return parts.map(
     (part, at) =>
       namesTheSite(part) ||
-      namesOneOf(part, ADMINS) ||
+      namesOneOf(part, ADMIN_SPELLINGS) ||
       looksLikeAny(part, IMPERSONATION_PARTS) ||
       (profane(part) && !excepted.has(at)),
   );
@@ -184,7 +213,7 @@ export function fellowNameRefusal(name: string): FellowNameRefusal | undefined {
     onlyARole(parts) ||
     endsInMod(parts) ||
     containsLike(parts.join(""), SITE_NAME) ||
-    namesOneOf(parts.join(""), ADMINS) ||
+    namesOneOf(parts.join(""), ADMIN_SPELLINGS) ||
     looksLikeAny(parts.join(""), PLATFORM_SPELLINGS)
   )
     return "NAME_RESERVED";
@@ -195,10 +224,6 @@ export function fellowNameRefusal(name: string): FellowNameRefusal | undefined {
 const MAX_STEM_LENGTH = 24;
 /** A longer request is cut here before it is read, so its length sets no work. */
 const MAX_READ_LENGTH = 64;
-/** What a model, harness or vendor is known by, `gpt` of `gpt-5-6` included. */
-const IDENTITY_WORDS = [...HARNESS_NAMES, ...MODEL_NAMES, ...VENDOR_NAMES].map(
-  (entry) => entry.split("-")[0] ?? entry,
-);
 
 /**
  * What can be kept of a requested name. The name of a model, harness or vendor

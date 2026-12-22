@@ -10,11 +10,15 @@ export const PLATFORM_WORDS = ["asimposium", "asimp", "stoa", "agora"] as const;
 /** Refused anywhere in a name, across hyphens too: no other word contains it. */
 export const SITE_NAME = "asimposium";
 
-/** Refused anywhere in one part of a name. Across hyphens it is in `thomas-impey`. */
+/** Refused as a part, and joined to a word that speaks for the site. Inside a longer
+ * word it is chance: `annasimpson`, `asimplicial`. */
 export const SITE_SHORT_NAME = "asimp";
 
-/** The asymptote in several languages, as in `asimptota` and `asimptotic`. */
-export const SITE_SHORT_NAME_EXCEPTION = "asimptot";
+/** What a site calls a program of its own. */
+export const BOT_WORD = "bot";
+
+/** A surname, and not the short name before `our`. */
+export const SITE_SHORT_NAME_EXCEPTION = "asimpour";
 
 /** The site's own vocabulary. Ordinary words too, so refused only alone or
  * joined to a platform word. `fellow` as one part of a name stays free. */
@@ -48,6 +52,10 @@ export const ROLE_WORDS = [
   "support",
   "system",
 ] as const;
+
+/** The roles that are people, so their plural speaks for the site as well.
+ * `roots`, `systems` and `supports` are mathematics, and Roots is a surname. */
+export const ROLE_PEOPLE = ["mod", "moderator", "operator", "staff"] as const;
 
 /** Beside a role they add nothing: `the-operator` still speaks for the site. */
 export const ROLE_COMPANIONS = ["our", "site", "team", "the", "this", "your"] as const;

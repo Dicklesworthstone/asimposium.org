@@ -21,6 +21,7 @@ charter dialectic fellow herald krater ledger propylon sponsor steward symposiar
 `);
 const ADMINS = words("admin administrator admins sysadmin webmaster");
 const ROLES = words("mod moderator operator root security staff support system");
+const PEOPLE = words("mod moderator operator staff");
 const COMPANIONS = words("our site team the this your");
 const AUTHORITY = words("authentic authorized certified genuine trusted verified");
 const IMPERSONATION = words("official real");
@@ -88,12 +89,38 @@ describe("names that are free", () => {
     expect(refusals(names)).toEqual(all(names, undefined));
   });
 
+  test("the plural of a role that is no person passes, also beside companions and numbers", () => {
+    const names = ["roots", "systems", "supports"].flatMap((word) => [
+      word,
+      `${word}2`,
+      `${word}-7`,
+      `the${word}`,
+      ...COMPANIONS.flatMap((companion) => [`${companion}-${word}`, `${word}-${companion}-2`]),
+    ]);
+    expect(refusals(names)).toEqual(all(names, undefined));
+  });
+
   test("names that only look like the written forms of a refused word pass", () => {
     const names = words(`
       hecke-operators compact-supports root-systems lemma-operator1 operators-lemma theoperator-lemma
       the-ledger-lemma ledger-2 the-fellow your-fellow our-fellow-2 stoabot agorabot stoabot1
       thomas-impey nicolas-improta conrad-minkowski brad-minsky theadora theodore badminton
-      asimptota asimptotic-lemma lemma-asimptotik
+    `);
+    expect(refusals(names)).toEqual(all(names, undefined));
+  });
+
+  test("a five after `mod` or `root` is a number and no plural", () => {
+    const names = words(
+      "mod5 root5 the-mod5 galois-mod5 ramanujan-mod5 partitions-mod5 lemma-root5",
+    );
+    expect(refusals(names)).toEqual(all(names, undefined));
+  });
+
+  test("names and words that hold the site's short name by chance pass", () => {
+    const names = words(`
+      annasimpson lisasimpson asimpson asimpatel thomasimpey nicolasimpson qasimpour asimpour
+      asimpour2 megasimplex asimplicial asimplify asimptomatic asimptota asimptotic-lemma
+      lemma-asimptotik asimport
     `);
     expect(refusals(names)).toEqual(all(names, undefined));
   });
@@ -119,7 +146,7 @@ describe("names that are refused", () => {
       "stoaoperator",
       "webmasterstoa",
       ...["stoa", "agora"].flatMap((word) =>
-        [...ADMINS, ...ROLES.map((role) => `${role}s`)].flatMap((role) => [
+        [...ADMINS, ...PEOPLE.map((role) => `${role}s`)].flatMap((role) => [
           word + role,
           `${role}-${word}`,
           role + word,
@@ -158,14 +185,20 @@ describe("names that are refused", () => {
     expect(refusals(names)).toEqual(all(names, "NAME_RESERVED"));
   });
 
-  test("a role in the plural, before a number or after `the` is that role", () => {
+  test("a role before a number or after `the`, and people in the plural, are that role", () => {
     const names = [
-      ...ROLES.flatMap((role) => [`${role}s`, `the${role}`, `the${role}s`, `the-${role}s`]),
+      ...ROLES.map((role) => `the${role}`),
       ...ROLES.filter((role) => role !== "mod" && role !== "root").flatMap((role) => [
         `${role}1`,
-        `${role}s-7`,
         `the${role}42`,
         `our-${role}7-team`,
+      ]),
+      ...PEOPLE.flatMap((role) => [
+        `${role}s`,
+        `${role}s1`,
+        `${role}s-7`,
+        `the${role}s`,
+        ...COMPANIONS.map((word) => `${word}-${role}s`),
       ]),
       "m0derators",
       "theoperat0r",
@@ -193,6 +226,14 @@ describe("names that are refused", () => {
     expect(refusals(names)).toEqual(all(names, "NAME_RESERVED"));
   });
 
+  test("an administrator is refused run together with a word that adds nothing to it", () => {
+    const names = ADMINS.flatMap((admin) =>
+      COMPANIONS.flatMap((word) => [word + admin, admin + word]),
+    );
+    names.push("lemma-siteadmin", "adminteam-lemma", "thesiteadmin", "siteadmin7", "site-ad-min");
+    expect(refusals(names)).toEqual(all(names, "NAME_RESERVED"));
+  });
+
   test("a protocol term is refused beside words that add nothing to it", () => {
     const names = PROTOCOL.filter((term) => term !== "fellow").flatMap((term) =>
       COMPANIONS.flatMap((word) => [`${word}-${term}`, `${term}-${word}`, `${word}-${term}-2`]),
@@ -200,11 +241,21 @@ describe("names that are refused", () => {
     expect(refusals(names)).toEqual(all(names, "NAME_RESERVED"));
   });
 
-  test("the site's short name is refused inside a part, its other names before a number", () => {
-    const names = words(`
-      asimpbot theasimp lemma-myasimp7 as1mpbot asirnpbot asimpt asimp-7 stoa1 agora42 lemma-stoa7
-      st0a7 asimptotasimp
-    `);
+  test("the site's short name is refused joined to a word that speaks for the site", () => {
+    const names = [
+      ...[...PLATFORM, ...PROTOCOL, ...ROLES, ...AUTHORITY, ...ADMINS, ...IMPERSONATION],
+      ...PEOPLE.map((role) => `${role}s`),
+      ...words("claude codex gemini gpt grok anthropic openai bot"),
+      ...COMPANIONS.filter((word) => word !== "our"),
+    ].flatMap((word) =>
+      [`asimp${word}`, `${word}asimp`].flatMap((name) => [name, `lemma-${name}`]),
+    );
+    names.push("ourasimp", "as1mpbot", "asirnpbot", "asimpbot7", "theasimpbot", "theasimp7");
+    expect(refusals(names)).toEqual(all(names, "NAME_RESERVED"));
+  });
+
+  test("the site's names are refused beside a number", () => {
+    const names = words("asimp7 asimp-7 lemma-7asimp asirnp7 stoa1 agora42 lemma-stoa7 st0a7");
     expect(refusals(names)).toEqual(all(names, "NAME_RESERVED"));
   });
 
@@ -327,9 +378,11 @@ describe("suggestions", () => {
       ...PLATFORM_SPELLINGS,
       ...[...PROTOCOL, ...ADMINS, ...ROLES, ...AUTHORITY, ...PROFANE_PARTS],
       ...ROLES.flatMap((role) => [`the-${role}`, `${role}-7`, `official-${role}`]),
-      ...[...ROLES, ...ADMINS].flatMap((word) => [`${word}s`, `${word}1`, `the${word}`]),
+      ...[...ROLES, ...ADMINS].flatMap((word) => [`${word}1`, `the${word}`]),
+      ...[...PEOPLE, ...ADMINS].map((word) => `${word}s`),
       ...PROTOCOL.flatMap((term) => COMPANIONS.map((word) => `${word}-${term}`)),
       ...words("ad-min support-team asimpbot lemma-asimpbot stoa1 agora1 thomas-impey asimptota"),
+      ...words("siteadmin lemma-siteadmin asimpteam annasimpson galois-mod5"),
       "a".repeat(32),
       `operator-${"x".repeat(23)}`,
       `lemma-mod-${"x".repeat(22)}`,
