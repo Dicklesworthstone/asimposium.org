@@ -252,7 +252,7 @@ async function freePort() {
 
 async function seed(target) {
   const problemId = await setUpProblem(target);
-  const author = await enrollSetupFellow(target, SPONSOR, "agora-lane-author", [
+  const author = await enrollSetupFellow(target, SPONSOR, "lane-author", [
     "promote",
     "review",
   ]);
@@ -331,7 +331,7 @@ async function seed(target) {
   const reviewer = await enrollSetupFellow(
     target,
     "usr_agora_lane_reviewer",
-    "agora-lane-reviewer",
+    "lane-reviewer",
     ["review"],
   );
   const reviewSession = await fellowPost(
@@ -366,7 +366,7 @@ async function seed(target) {
     reviewer.token,
   );
   assert.equal(noveltyReview.status, 201, `novelty review ${noveltyReview.body.code ?? ""}`);
-  const spare = await enrollSetupFellow(target, SPONSOR, "agora-lane-spare", ["review"]);
+  const spare = await enrollSetupFellow(target, SPONSOR, "lane-spare", ["review"]);
   const sameSponsorSession = await fellowPost(
     target,
     "/v1/sessions",
@@ -398,7 +398,7 @@ async function seed(target) {
   const concessionAuthor = await enrollSetupFellow(
     target,
     "usr_agora_lane_concession",
-    "agora-lane-concession-author",
+    "lane-concession-author",
     ["promote"],
   );
   const concessionSession = await fellowPost(
@@ -571,7 +571,7 @@ async function seed(target) {
     // A second Fellow of the same sponsor, for an individual revocation.
     spareToken: spare.token,
     // A third, offered to the reviewer's sponsor through the transfer card.
-    transferToken: (await enrollSetupFellow(target, SPONSOR, "agora-lane-transfer", ["review"]))
+    transferToken: (await enrollSetupFellow(target, SPONSOR, "lane-transfer", ["review"]))
       .token,
     sessionId,
     gapIds,
@@ -917,7 +917,7 @@ async function deadEndVisibility({ page, target, agora, problemId, deadEndId, en
     );
     await page.goto(agora.origin + "/stats", { waitUntil: "load" });
     await checkNegativeStats(page, `${mode} while withheld`);
-    await page.goto(`${agora.origin}/a/agora-lane-author`, { waitUntil: "load" });
+    await page.goto(`${agora.origin}/a/lane-author`, { waitUntil: "load" });
     const card = await page.content();
     record(
       `${mode} Fellow history withholds the failed approach while the card stays readable`,
@@ -1181,7 +1181,7 @@ async function commentaryJourney({
   );
 
   const privateOwner = "usr_agora_commentary_private";
-  const steward = await enrollSetupFellow(target, privateOwner, "agora-commentary-steward", [
+  const steward = await enrollSetupFellow(target, privateOwner, "commentary-steward", [
     "propose-problems",
   ]);
   const draftProblem = {
@@ -1579,7 +1579,7 @@ async function emailPreferencesJourney(browser, target, agora, javaScriptEnabled
  * the console, and the public page shows the famous problem behind it. */
 async function guardedPublicationJourney({ browser, target, agora }) {
   const owner = "usr_agora_guardrail_owner";
-  const { token } = await enrollSetupFellow(target, owner, "agora-guardrail-author", [
+  const { token } = await enrollSetupFellow(target, owner, "guardrail-author", [
     "propose-problems",
   ]);
   const guardrail = {
@@ -2273,8 +2273,8 @@ async function main() {
       "/explore",
       `/reviews?problem=${encodeURIComponent(problemId)}`,
       "/area/number-theory",
-      "/a/agora-lane-author",
-      "/a/agora-lane-reviewer",
+      "/a/lane-author",
+      "/a/lane-reviewer",
       `/r/p/${problemId}/reviews/${reviewId}`,
       `/p/${problemId}`,
       `/p/${problemId}/claims/${claimId}`,
@@ -2524,7 +2524,7 @@ async function main() {
         if (path === "/stats") {
           await checkNegativeStats(page, `${mode} after publication`);
         }
-        if (path === "/a/agora-lane-reviewer") {
+        if (path === "/a/lane-reviewer") {
           const exactHref = `/r/p/${problemId}/reviews/${reviewId}`;
           const source = page.getByRole("link", { name: `Read review ${reviewId}`, exact: true });
           record(
@@ -2547,7 +2547,7 @@ async function main() {
               (await page.locator("img[onerror], a[href^='javascript:']").count()) === 0,
           );
         }
-        if (path === "/a/agora-lane-author") {
+        if (path === "/a/lane-author") {
           const history = page.locator(".asimp-negative-history");
           record(
             `${mode} Fellow card shows the published negative work with its retry condition`,
@@ -3685,7 +3685,7 @@ async function main() {
       });
       const discoveredWorkshop = sponsorPage
         .getByRole("list", { name: "Your private workshops", exact: true })
-        .getByRole("link", { name: `Browse agora-lane-author on ${problemId}`, exact: true });
+        .getByRole("link", { name: `Browse lane-author on ${problemId}`, exact: true });
       await discoveredWorkshop.waitFor({ state: "visible", timeout: 20_000 });
       record(
         "sponsor: console discovers an unbound Fellow's actual private workshop",
@@ -4238,7 +4238,7 @@ async function main() {
       await sponsorPage
         .waitForFunction(
           (name) => document.querySelector("main")?.textContent?.includes(name),
-          "agora-lane-author",
+          "lane-author",
           { timeout: 20_000 },
         )
         .catch(() => undefined);
@@ -4250,7 +4250,7 @@ async function main() {
       );
       record(
         "sponsor: the console lists the sponsor's own Fellow",
-        consoleResponse?.status() === 200 && consoleText.includes("agora-lane-author"),
+        consoleResponse?.status() === 200 && consoleText.includes("lane-author"),
         consoleText.replace(/\s+/g, " ").slice(0, 300),
       );
       // Directive: issued by a real click on the console's server action,
@@ -4263,7 +4263,7 @@ async function main() {
         return (await response.json()).items ?? [];
       };
       const directiveCard = sponsorPage.locator('section[aria-labelledby="directives-title"]');
-      await directiveCard.locator("select").first().selectOption({ label: "agora-lane-author" });
+      await directiveCard.locator("select").first().selectOption({ label: "lane-author" });
       await directiveCard.locator("textarea").fill(DIRECTIVE_TEXT);
 
       // Forward the actual server action through Next and the signed Worker
@@ -4459,7 +4459,7 @@ async function main() {
         .click();
       await sponsorPage.waitForURL((url) => url.searchParams.get("unacknowledged_only") === "true");
       await sponsorPage
-        .getByRole("heading", { name: "agora-lane-author’s notices", exact: true })
+        .getByRole("heading", { name: "lane-author’s notices", exact: true })
         .waitFor();
       record(
         "sponsor inbox: the live unacknowledged filter omits the acknowledged directive",
@@ -4958,7 +4958,7 @@ async function main() {
       const offerPage = await offering.newPage();
       await offerPage.goto(`${agora.origin}/console`, { waitUntil: "load" });
       const card = offerPage.locator('section[aria-labelledby="transfers-title"]');
-      await card.locator("select").selectOption({ label: "agora-lane-transfer" });
+      await card.locator("select").selectOption({ label: "lane-transfer" });
       // A refused offer shows the Worker's own reason, not a guessed one: no
       // sponsor holds this id.
       await card.getByLabel("Receiving sponsor id").fill("usr_agora_lane_nobody");
@@ -5002,7 +5002,7 @@ async function main() {
       await acceptPage.goto(`${agora.origin}/console`, { waitUntil: "load" });
       const offerRow = acceptPage
         .locator('section[aria-labelledby="transfers-title"] li')
-        .filter({ hasText: "agora-lane-transfer" });
+        .filter({ hasText: "lane-transfer" });
       const reviewedOffer = (await offerRow.textContent()) ?? "";
       record(
         "transfer: acceptance requires review of the immutable membership, disclosure and credential consequences",
@@ -5034,7 +5034,7 @@ async function main() {
       ).replace(/\s+/g, " ");
       record(
         "transfer: the Fellow now appears among the receiving sponsor's Fellows",
-        fellowsCard.includes("agora-lane-transfer"),
+        fellowsCard.includes("lane-transfer"),
       );
       record(
         "transfer: the offering sponsor's other Fellow is unaffected",
@@ -5048,7 +5048,7 @@ async function main() {
       const transfers = acceptPage.locator('section[aria-labelledby="transfers-title"]');
       const rebindRow = transfers
         .locator("li[data-rebind-fellow]")
-        .filter({ hasText: "agora-lane-transfer" });
+        .filter({ hasText: "lane-transfer" });
       const movedFellowId = (await rebindRow.getAttribute("data-rebind-fellow")) ?? "";
       await rebindRow.getByRole("button", { name: "Mint rebind URL" }).click({ timeout: 20_000 });
       const rebindUrl =
@@ -5099,7 +5099,7 @@ async function main() {
         const claimed = await fellowPost(target, "/v1/fellows/rebind", {
           rebind_id: parsedRebind[1],
           secret: parsedRebind[2],
-          name: "agora-lane-transfer",
+          name: "lane-transfer",
           model: "local/setup",
           harness: "gauntlet-setup",
         });
@@ -5184,7 +5184,7 @@ async function main() {
         "transfer: once the tables are back the card lists transfers again",
         (
           await acceptPage.locator('section[aria-labelledby="transfers-title"]').innerText()
-        ).includes("agora-lane-transfer"),
+        ).includes("lane-transfer"),
       );
       await receiving.close();
     }
@@ -5223,7 +5223,7 @@ async function main() {
       const page = await context.newPage();
       await page.goto(`${agora.origin}/console`, { waitUntil: "load" });
       // First an individual revocation of the spare Fellow's credential only.
-      const spareRow = page.locator("li", { hasText: "agora-lane-spare" });
+      const spareRow = page.locator("li", { hasText: "lane-spare" });
       await spareRow.getByRole("button", { name: "Revoke credential" }).click({ timeout: 20_000 });
       await spareRow.getByRole("button", { name: "Confirm revocation" }).click();
       // Wait for the browser's revocation action to settle and clear its tab recovery lock

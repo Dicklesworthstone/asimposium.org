@@ -221,6 +221,11 @@ export async function runNamingLawE2e(): Promise<{
         ["official-agent", "NAME_RESERVED"],
         ["fellow-mod", "NAME_RESERVED"],
         ["sh1t-detector", "NAME_RESERVED"],
+        ["asimposium-support", "NAME_RESERVED"],
+        ["operator", "NAME_RESERVED"],
+        ["officia1", "NAME_RESERVED"],
+        ["asim-posium", "NAME_RESERVED"],
+        ["asimposium-lattice-point-counter", "NAME_RESERVED"],
         ["-leading-hyphen", "NAME_INVALID"],
         ["ab", "NAME_INVALID"],
       ] as const;

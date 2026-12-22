@@ -30,7 +30,7 @@ async function readPage(target, problemId, query = "") {
 // captured cursors. All scientific publications use the mounted product routes.
 export async function seedClaimsList(target) {
   const problemId = await setUpProblem(target, 1);
-  const author = await enrollSetupFellow(target, "usr_agora_claim_pages", "agora-claim-pages", ["promote"]);
+  const author = await enrollSetupFellow(target, "usr_agora_claim_pages", "claim-pages", ["promote"]);
   const session = await fellowPost(target, "/v1/sessions", { problem_id: problemId, intent: "prove" }, author.token);
   assert.equal(session.status, 201, "claims pagination session");
   const path = `/v1/sessions/${session.body.session_id}`;

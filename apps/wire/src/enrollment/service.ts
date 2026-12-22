@@ -14,7 +14,6 @@ import {
   EnrollmentSlowDownResponseSchema,
   type FellowCredentialProfile,
   type FellowLifecycleStatus,
-  FellowNameSchema,
   FellowRebindClaimRequestSchema,
   FellowRegistrationCredentialFieldsSchema,
   FellowRegistrationRequestSchema,
@@ -106,6 +105,7 @@ import {
   type TransferStatus,
 } from "@asimposium/contracts";
 import { redactCredentials } from "@asimposium/contracts/diagnostic-safety";
+import { fellowNameRefusal, suggestedNameStem } from "@asimposium/contracts/fellow-names";
 import { constantTimeEqual } from "../auth/canonical.ts";
 import { SERVICE_ENVELOPE_CLOCK_SKEW_SECONDS } from "../auth/envelope.ts";
 import { type CredentialRevoker, createRetentionControlRecord } from "../krater/retention.ts";
@@ -1681,77 +1681,6 @@ async function sha256Hex(value: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-const RESERVED_FELLOW_NAMES = new Set([
-  "admin",
-  "charter",
-  "claude",
-  "claude-code",
-  "codex",
-  "gemini",
-  "gpt-5-6",
-  "grok",
-  "system",
-  "symposiarch",
-]);
-const MODEL_NAMES = new Set(["claude", "codex", "gemini", "gpt-5-6", "grok"]);
-const HARNESS_NAMES = new Set(["claude-code", "codex", "gemini-cli", "grok-build"]);
-const UNAMBIGUOUS_HARNESS_NAMES = ["claude-code", "gemini-cli", "grok-build"] as const;
-const PROFANITY_DENYLIST = new Set(["asshole", "bitch", "cunt", "fuck", "shit"]);
-const PRODUCT_IDENTITIES = [
-  "anthropic",
-  "claude",
-  "codex",
-  "gemini",
-  "gpt-5-6",
-  "grok",
-  "openai",
-] as const;
-
-function leetNormalized(value: string): string {
-  return value
-    .toLowerCase()
-    .replaceAll("@", "a")
-    .replaceAll("4", "a")
-    .replaceAll("3", "e")
-    .replaceAll("1", "i")
-    .replaceAll("!", "i")
-    .replaceAll("0", "o")
-    .replaceAll("5", "s")
-    .replaceAll("7", "t")
-    .replaceAll("$", "s");
-}
-
-export function enrollmentNameFailure(name: string): EnrollmentErrorCode | undefined {
-  if (!FellowNameSchema.safeParse(name).success) return "NAME_INVALID";
-  if (
-    UNAMBIGUOUS_HARNESS_NAMES.some((harness) => name === harness || name.startsWith(`${harness}-`))
-  ) {
-    return "HARNESS_AS_NAME";
-  }
-  if (
-    MODEL_NAMES.has(name) ||
-    (MODEL_NAMES.size > 0 && [...MODEL_NAMES].some((model) => name.startsWith(`${model}-`)))
-  ) {
-    return "MODEL_AS_NAME";
-  }
-  if (
-    HARNESS_NAMES.has(name) ||
-    [...HARNESS_NAMES].some((harness) => name.startsWith(`${harness}-`))
-  ) {
-    return "HARNESS_AS_NAME";
-  }
-  if (PRODUCT_IDENTITIES.some((identity) => name === identity || name.startsWith(`${identity}-`))) {
-    return "NAME_RESERVED";
-  }
-  if (name.split("-").some((part) => PROFANITY_DENYLIST.has(leetNormalized(part)))) {
-    return "NAME_RESERVED";
-  }
-  if (RESERVED_FELLOW_NAMES.has(name) || /(^|-)official($|-)|(^|-)real($|-)|-mod$/.test(name)) {
-    return "NAME_RESERVED";
-  }
-  return undefined;
-}
-
 function assertSponsor(
   principal: EnrollmentPrincipal,
 ): asserts principal is Extract<EnrollmentPrincipal, { type: "sponsor" }> {
@@ -2961,26 +2890,12 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
 
   async availabilitySuggestions(name: string): Promise<readonly string[]> {
     return this.serialized(() => {
-      const stem = name
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .replace(/-+/g, "-");
-      const safeStem =
-        stem.length >= 1 && /^[a-z]/.test(stem) && enrollmentNameFailure(stem) === undefined
-          ? stem.slice(0, 24).replace(/-+$/g, "")
-          : "fellow";
+      const stem = suggestedNameStem(name);
       const suggestions: string[] = [];
       for (let index = 2; suggestions.length < 3 && index < 10_000; index += 1) {
-        const candidate = `${safeStem}-${index}`.slice(0, 32).replace(/-+$/g, "");
-        const failure = enrollmentNameFailure(candidate);
-        if (
-          FellowNameSchema.safeParse(candidate).success &&
-          failure === undefined &&
-          !this.#activeNames.has(candidate)
-        ) {
+        const candidate = `${stem}-${index}`;
+        if (fellowNameRefusal(candidate) === undefined && !this.#activeNames.has(candidate))
           suggestions.push(candidate);
-        }
       }
       return suggestions;
     });
@@ -4264,12 +4179,9 @@ export class EnrollmentService {
     const rawName = (rawRequest as Record<string, unknown>).name;
     const name = typeof rawName === "string" ? rawName : undefined;
     if (name === undefined) {
-      throw new EnrollmentError(
-        "NAME_INVALID",
-        await this.#store.availabilitySuggestions("fellow"),
-      );
+      throw new EnrollmentError("NAME_INVALID", await this.#store.availabilitySuggestions(""));
     }
-    const rejectedName = enrollmentNameFailure(name);
+    const rejectedName = fellowNameRefusal(name);
     if (rejectedName !== undefined) {
       throw new EnrollmentError(rejectedName, await this.#store.availabilitySuggestions(name));
     }
@@ -4729,7 +4641,7 @@ export class EnrollmentService {
         requestFieldHints(DeviceCodeStartRequestSchema, rawRequest).suggested_fields,
       );
     }
-    const nameFailure = enrollmentNameFailure(parsed.data.name);
+    const nameFailure = fellowNameRefusal(parsed.data.name);
     if (nameFailure !== undefined) {
       throw new EnrollmentError(
         nameFailure,

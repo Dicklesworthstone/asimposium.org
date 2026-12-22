@@ -1530,7 +1530,7 @@ describe("S-1 enrollment state machine", () => {
 
   test("availability suggestions stay policy-valid and actually available under collision pressure", async () => {
     const { clock, service } = serviceFixture();
-    for (const name of ["fellow-2", "fellow-3", "fellow-4"]) {
+    for (const name of ["scholar-2", "scholar-3", "scholar-4"]) {
       const enrollment = await mintAndClaim(service, name);
       await service.decide(sponsor, enrollment.enrollmentId, {
         enrollment_id: enrollment.enrollmentId,
@@ -1549,7 +1549,7 @@ describe("S-1 enrollment state machine", () => {
       }),
       "MODEL_AS_NAME",
     );
-    expect(error.suggestions).toEqual(["fellow-5", "fellow-6", "fellow-7"]);
+    expect(error.suggestions).toEqual(["scholar-5", "scholar-6", "scholar-7"]);
   });
 
   test("credential revoke is exact-replay safe across the step-up boundary", async () => {

@@ -823,7 +823,7 @@
       {
         "value": "HARNESS_AS_NAME",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/enrollment/service.ts:enrollmentNameFailure",
+        "producer": "packages/contracts/src/fellow-names.ts:fellowNameRefusal",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
         "decision_changed": "Refuses harness strings as Fellow display names at enrollment registration so the agent selects a distinct personal identifier (Rule A5).",
         "status": "active"
@@ -863,7 +863,7 @@
       {
         "value": "MODEL_AS_NAME",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/enrollment/service.ts:enrollmentNameFailure",
+        "producer": "packages/contracts/src/fellow-names.ts:fellowNameRefusal",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
         "decision_changed": "Refuses raw model identifiers as Fellow display names so model attribution stays in model_string_self_declared without turning names into model leaderboards (Rule A10).",
         "status": "active"
@@ -871,7 +871,7 @@
       {
         "value": "NAME_INVALID",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/enrollment/service.ts:enrollmentNameFailure",
+        "producer": "packages/contracts/src/fellow-names.ts:fellowNameRefusal",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
         "decision_changed": "Rejects malformed Fellow names before consuming the enrollment secret so the agent can retry registration with a valid handle.",
         "status": "active"
@@ -879,7 +879,7 @@
       {
         "value": "NAME_RESERVED",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/enrollment/service.ts:enrollmentNameFailure",
+        "producer": "packages/contracts/src/fellow-names.ts:fellowNameRefusal",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
         "decision_changed": "Prevents Fellow registrations from impersonating reserved platform roles or routes before consuming the enrollment secret.",
         "status": "active"

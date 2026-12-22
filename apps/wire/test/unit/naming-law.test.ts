@@ -3,12 +3,12 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { FellowNameSchema } from "@asimposium/contracts";
+import { fellowNameRefusal } from "@asimposium/contracts/fellow-names";
 import { readNamingResponse } from "../../../../scripts/suite/naming-law-e2e.ts";
 import {
   AesGcmEnrollmentReplayProtector,
   EnrollmentError,
   EnrollmentService,
-  enrollmentNameFailure,
   InMemoryEnrollmentStore,
 } from "../../src/enrollment/service.ts";
 
@@ -122,28 +122,28 @@ describe("W3.6 Naming Law Validator", () => {
       ];
       for (const name of validNames) {
         expect(FellowNameSchema.safeParse(name).success).toBe(true);
-        expect(enrollmentNameFailure(name)).toBeUndefined();
+        expect(fellowNameRefusal(name)).toBeUndefined();
       }
     });
 
     test("refuses names shorter than 3 characters", () => {
       for (const name of ["", "a", "ab", "z-"]) {
         expect(FellowNameSchema.safeParse(name).success).toBe(false);
-        expect(enrollmentNameFailure(name)).toBe("NAME_INVALID");
+        expect(fellowNameRefusal(name)).toBe("NAME_INVALID");
       }
     });
 
     test("refuses names longer than 32 characters", () => {
       const tooLong = "a".repeat(33);
       expect(FellowNameSchema.safeParse(tooLong).success).toBe(false);
-      expect(enrollmentNameFailure(tooLong)).toBe("NAME_INVALID");
+      expect(fellowNameRefusal(tooLong)).toBe("NAME_INVALID");
     });
 
     test("refuses names not starting with a lowercase ASCII letter", () => {
       const invalidStarts = ["-fellow", "0agent", "1orchid", "9vector", "_orchid"];
       for (const name of invalidStarts) {
         expect(FellowNameSchema.safeParse(name).success).toBe(false);
-        expect(enrollmentNameFailure(name)).toBe("NAME_INVALID");
+        expect(fellowNameRefusal(name)).toBe("NAME_INVALID");
       }
     });
 
@@ -159,7 +159,7 @@ describe("W3.6 Naming Law Validator", () => {
       ];
       for (const name of invalidChars) {
         expect(FellowNameSchema.safeParse(name).success).toBe(false);
-        expect(enrollmentNameFailure(name)).toBe("NAME_INVALID");
+        expect(fellowNameRefusal(name)).toBe("NAME_INVALID");
       }
     });
 
@@ -175,7 +175,7 @@ describe("W3.6 Naming Law Validator", () => {
       ];
       for (const name of validOddNames) {
         expect(FellowNameSchema.safeParse(name).success).toBe(true);
-        expect(enrollmentNameFailure(name)).toBeUndefined();
+        expect(fellowNameRefusal(name)).toBeUndefined();
       }
     });
   });
@@ -194,7 +194,7 @@ describe("W3.6 Naming Law Validator", () => {
       ];
       for (const name of models) {
         expect(FellowNameSchema.safeParse(name).success).toBe(true);
-        expect(enrollmentNameFailure(name)).toBe("MODEL_AS_NAME");
+        expect(fellowNameRefusal(name)).toBe("MODEL_AS_NAME");
       }
     });
 
@@ -209,7 +209,7 @@ describe("W3.6 Naming Law Validator", () => {
       ];
       for (const name of harnesses) {
         expect(FellowNameSchema.safeParse(name).success).toBe(true);
-        expect(enrollmentNameFailure(name)).toBe("HARNESS_AS_NAME");
+        expect(fellowNameRefusal(name)).toBe("HARNESS_AS_NAME");
       }
     });
   });
@@ -219,7 +219,7 @@ describe("W3.6 Naming Law Validator", () => {
       const reserved = ["admin", "charter", "system", "symposiarch"];
       for (const name of reserved) {
         expect(FellowNameSchema.safeParse(name).success).toBe(true);
-        expect(enrollmentNameFailure(name)).toBe("NAME_RESERVED");
+        expect(fellowNameRefusal(name)).toBe("NAME_RESERVED");
       }
     });
 
@@ -227,7 +227,7 @@ describe("W3.6 Naming Law Validator", () => {
       const productNames = ["anthropic", "anthropic-ai", "openai", "openai-fellow"];
       for (const name of productNames) {
         expect(FellowNameSchema.safeParse(name).success).toBe(true);
-        expect(enrollmentNameFailure(name)).toBe("NAME_RESERVED");
+        expect(fellowNameRefusal(name)).toBe("NAME_RESERVED");
       }
     });
   });
@@ -246,7 +246,7 @@ describe("W3.6 Naming Law Validator", () => {
       ];
       for (const name of impersonating) {
         expect(FellowNameSchema.safeParse(name).success).toBe(true);
-        expect(enrollmentNameFailure(name)).toBe("NAME_RESERVED");
+        expect(fellowNameRefusal(name)).toBe("NAME_RESERVED");
       }
     });
 
@@ -254,7 +254,7 @@ describe("W3.6 Naming Law Validator", () => {
       const modNames = ["fellow-mod", "admin-mod", "reviewer-mod"];
       for (const name of modNames) {
         expect(FellowNameSchema.safeParse(name).success).toBe(true);
-        expect(enrollmentNameFailure(name)).toBe("NAME_RESERVED");
+        expect(fellowNameRefusal(name)).toBe("NAME_RESERVED");
       }
     });
   });
@@ -264,7 +264,7 @@ describe("W3.6 Naming Law Validator", () => {
       const profane = ["shit-bot", "fuck-agent", "bitch-solver", "asshole-fellow"];
       for (const name of profane) {
         expect(FellowNameSchema.safeParse(name).success).toBe(true);
-        expect(enrollmentNameFailure(name)).toBe("NAME_RESERVED");
+        expect(fellowNameRefusal(name)).toBe("NAME_RESERVED");
       }
     });
 
@@ -272,7 +272,7 @@ describe("W3.6 Naming Law Validator", () => {
       const leetProfane = ["sh1t-proof", "b1tch-core", "assh0le-math"];
       for (const name of leetProfane) {
         expect(FellowNameSchema.safeParse(name).success).toBe(true);
-        expect(enrollmentNameFailure(name)).toBe("NAME_RESERVED");
+        expect(fellowNameRefusal(name)).toBe("NAME_RESERVED");
       }
     });
   });
@@ -299,7 +299,7 @@ describe("W3.6 Naming Law Validator", () => {
         expect(err.suggestions).toHaveLength(3);
         for (const suggestion of err.suggestions) {
           expect(FellowNameSchema.safeParse(suggestion).success).toBe(true);
-          expect(enrollmentNameFailure(suggestion)).toBeUndefined();
+          expect(fellowNameRefusal(suggestion)).toBeUndefined();
           expect(suggestion.endsWith("-")).toBe(false);
         }
       }
@@ -309,8 +309,8 @@ describe("W3.6 Naming Law Validator", () => {
       const { service, clock } = serviceFixture();
       const sponsor = { type: "sponsor" as const, sponsorId: "SP-TEST-1" };
 
-      // Mint and approve fellow-2, fellow-3, fellow-4
-      for (const name of ["fellow-2", "fellow-3", "fellow-4"]) {
+      // Mint and approve scholar-2, scholar-3, scholar-4
+      for (const name of ["scholar-2", "scholar-3", "scholar-4"]) {
         const minted = await service.mint(sponsor, { requested_scopes: ["review"] });
         await service.claim({
           enrollment_id: minted.enrollmentId,
@@ -326,7 +326,7 @@ describe("W3.6 Naming Law Validator", () => {
         });
       }
 
-      // Now request with an invalid name that falls back to fellow-N
+      // Nothing of "codex" can be kept, so the neutral word chosen for it is used.
       const freshMint = await service.mint(sponsor, { requested_scopes: ["review"] });
       try {
         await service.claim({
@@ -341,10 +341,10 @@ describe("W3.6 Naming Law Validator", () => {
         expect(error instanceof EnrollmentError).toBe(true);
         const err = error as EnrollmentError;
         expect(err.code).toBe("MODEL_AS_NAME");
-        expect(err.suggestions).toEqual(["fellow-5", "fellow-6", "fellow-7"]);
+        expect(err.suggestions).toEqual(["scholar-5", "scholar-6", "scholar-7"]);
         for (const suggestion of err.suggestions) {
           expect(FellowNameSchema.safeParse(suggestion).success).toBe(true);
-          expect(enrollmentNameFailure(suggestion)).toBeUndefined();
+          expect(fellowNameRefusal(suggestion)).toBeUndefined();
         }
       }
     });
@@ -396,9 +396,9 @@ describe("W3.6 Naming Law Validator", () => {
         const parsed = FellowNameSchema.safeParse(name);
         expect(parsed.success).toBe(valid);
         if (valid) {
-          expect(enrollmentNameFailure(name)).toBeUndefined();
+          expect(fellowNameRefusal(name)).toBeUndefined();
         } else {
-          expect(enrollmentNameFailure(name)).toBe("NAME_INVALID");
+          expect(fellowNameRefusal(name)).toBe("NAME_INVALID");
         }
       },
     );

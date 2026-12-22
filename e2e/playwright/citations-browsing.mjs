@@ -23,7 +23,7 @@ async function readSource(target, path, schema) {
 // cursor unchanged. Scientific writes use product routes, not fixture SQL.
 export async function seedCitations(target) {
   const problemId = await setUpProblem(target, 3);
-  const author = await enrollSetupFellow(target, "usr_agora_citation_pages", "agora-citation-pages", ["promote"]);
+  const author = await enrollSetupFellow(target, "usr_agora_citation_pages", "citation-pages", ["promote"]);
   const session = await fellowPost(target, "/v1/sessions", { problem_id: problemId, intent: "prove" }, author.token);
   assert.equal(session.status, 201, "citation browsing session");
   const path = `/v1/sessions/${session.body.session_id}`;

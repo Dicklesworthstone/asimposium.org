@@ -6502,6 +6502,10 @@ describe("availabilitySuggestions is bounded, exact and deterministic", () => {
       "a",
       "x".repeat(40),
       "trailing---",
+      "codex",
+      "asimposium-support",
+      "asimposium-lattice-point-counting",
+      "sto",
     ]) {
       expect(await d1.availabilitySuggestions(input)).toEqual(
         await memory.availabilitySuggestions(input),

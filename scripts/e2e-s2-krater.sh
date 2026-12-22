@@ -460,6 +460,8 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/batch.ts
   packages/contracts/src/discovery.ts
   packages/contracts/src/enrollment.ts
+  packages/contracts/src/fellow-name-words.ts
+  packages/contracts/src/fellow-names.ts
   packages/contracts/src/error-dictionary.ts
   packages/contracts/src/error-documentation.ts
   packages/contracts/src/fellow-card.ts

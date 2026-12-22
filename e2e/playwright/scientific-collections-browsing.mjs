@@ -26,8 +26,8 @@ async function sessionFor(target, problemId, sponsorId, name) {
 // Publications and all lifecycle changes pass through the real product routes.
 export async function seedScientificCollections(target, claimsFixture) {
   const { problemId, ids: claims } = claimsFixture;
-  const author = await sessionFor(target, problemId, "usr_agora_questions_conflicts", "agora-research-pages");
-  const resolver = await sessionFor(target, problemId, "usr_agora_resolution_pages", "agora-resolution-pages");
+  const author = await sessionFor(target, problemId, "usr_agora_questions_conflicts", "research-pages");
+  const resolver = await sessionFor(target, problemId, "usr_agora_resolution_pages", "resolution-pages");
   const fixtures = await target.worker.getExport();
   const conflicts = [];
   const questions = [];

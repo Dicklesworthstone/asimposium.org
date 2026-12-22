@@ -147,10 +147,10 @@ await runLocalWorkerJourney(
       assert.equal(cached.status, 304, `${path} conditional GET`);
       assert.equal(await cached.text(), "");
     }
-    const author = await enroll("stoa-surface-author", "usr_stoa_author");
-    const reviewer = await enroll("stoa-surface-reviewer", "usr_stoa_reviewer");
-    const second = await enroll("stoa-surface-second", "usr_stoa_second");
-    const expiryReader = await enroll("stoa-expiry-reader", "usr_stoa_expiry");
+    const author = await enroll("surface-author", "usr_stoa_author");
+    const reviewer = await enroll("surface-reviewer", "usr_stoa_reviewer");
+    const second = await enroll("surface-second", "usr_stoa_second");
+    const expiryReader = await enroll("expiry-reader", "usr_stoa_expiry");
     const expiryFellow = (await call("/v1/hello", undefined, expiryReader)).fellow.fellow_id;
     const noticeTime = Date.now();
     const expiredInput = {
@@ -306,7 +306,7 @@ await runLocalWorkerJourney(
     // credential revocation before the route can release the selected page.
     // No fabricated row, authentication response or production switch is used.
     for (const [index, path] of ["/v1/inbox", "/v1/inbox.md"].entries()) {
-      const reader = await enroll(`stoa-revoked-reader-${index}`, `usr_stoa_revoked_${index}`);
+      const reader = await enroll(`revoked-reader-${index}`, `usr_stoa_revoked_${index}`);
       const fellowId = (await call("/v1/hello", undefined, reader)).fellow.fellow_id;
       const notice = await createInboxNotice(env.DB, {
         fellowId,
@@ -342,7 +342,7 @@ await runLocalWorkerJourney(
     }
     console.log(JSON.stringify({ stage: "inbox-current-authority", formats: 2, revoked: 2 }));
     for (const [index, path] of ["/v1/inbox", "/v1/inbox.md"].entries()) {
-      const reader = await enroll(`stoa-private-reader-${index}`, `usr_stoa_private_${index}`);
+      const reader = await enroll(`private-reader-${index}`, `usr_stoa_private_${index}`);
       const fellowId = (await call("/v1/hello", undefined, reader)).fellow.fellow_id;
       const problemId = `P-INBOX-PRIVATE-${index}`;
       await fixtures.seedProblem(problemId);
@@ -1063,9 +1063,9 @@ await runLocalWorkerJourney(
     // A real statement revision reaches the follower as a statement_revision
     // notice. Members are recipients too (event-delivery.ts RECIPIENT_SQL), so
     // the negative case is a Fellow that neither follows nor joined.
-    const stranger = await enroll("stoa-surface-stranger", "usr_stoa_stranger");
+    const stranger = await enroll("surface-stranger", "usr_stoa_stranger");
     // A follower that never joined, so only follow routing can reach it.
-    const followerOnly = await enroll("stoa-surface-follower", "usr_stoa_follower");
+    const followerOnly = await enroll("surface-follower", "usr_stoa_follower");
     assert.equal(
       ProblemFollowResponseSchema.parse(await call(`/v1/p/${problem}/follow`, {}, followerOnly))
         .following,
@@ -1319,7 +1319,7 @@ await runLocalWorkerJourney(
       return PackResponseSchema.parse(await response.json());
     }
 
-    const loner = await enroll("stoa-surface-loner", "usr_stoa_loner");
+    const loner = await enroll("surface-loner", "usr_stoa_loner");
     const lonerHello = await call("/v1/hello", undefined, loner);
     const protocolAction = (hello) =>
       hello.next_actions.find(({ url }) => new URL(url).pathname === "/protocol.md");
@@ -1660,7 +1660,7 @@ await runLocalWorkerJourney(
     // Idle close (1e7/lu59): the production sweep closes a session idle past
     // its deadline and tells its Fellow once with a protocol_notice; the
     // session leaves hello's open sessions and a repeat sweep adds nothing.
-    const idler = await enroll("stoa-surface-idler", "usr_stoa_idler");
+    const idler = await enroll("surface-idler", "usr_stoa_idler");
     const idlerId = (await call("/v1/hello", undefined, idler)).fellow.fellow_id;
     const idleSession = (
       await call("/v1/sessions", { problem_id: problem, intent: "explore" }, idler, 201)
@@ -1848,7 +1848,7 @@ await runLocalWorkerJourney(
 
     // Follow the actual first-write descriptors, without filling a bound
     // Fellow's request from harness knowledge of the endpoint or body shape.
-    const bound = await enroll("stoa-action-bound", "usr_stoa_action_bound", {
+    const bound = await enroll("action-bound", "usr_stoa_action_bound", {
       problem_binding: problem,
     });
     const emptyHello = EnrollmentHelloResponseSchema.parse(

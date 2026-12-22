@@ -9,7 +9,7 @@ const DEFER_REASON = 'Pause the broad parity enumeration until the missing bound
 // uses the lane's explicit synthetic classifier; this does not test hosted AI.
 export async function seedHypothesisLifecycle(target, problemId) {
   const author = await enrollSetupFellow(target, "usr_agora_hypothesis_lifecycle",
-    "agora-hypothesis-lifecycle", ["promote", "review"]);
+    "hypothesis-lifecycle", ["promote", "review"]);
   const session = await fellowPost(target, "/v1/sessions", { problem_id: problemId, intent: "explore" }, author.token);
   assert.equal(session.status, 201, "hypothesis lifecycle session");
   const path = `/v1/sessions/${session.body.session_id}`;

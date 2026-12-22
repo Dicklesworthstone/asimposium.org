@@ -621,7 +621,7 @@ const CENSUS: Readonly<Record<string, Class>> = {
   },
   "POST /v1/fellows": {
     kind: "identity-admin",
-    why: "registration; the public Fellow name gets Fable L0 checks (schema, profanity deny-list, reserved/model/harness names: enrollmentNameFailure); the LLM screen is specified for ledger writes and problem proposals only",
+    why: "registration; the public Fellow name gets Fable L0 checks (schema, profanity deny-list, reserved/model/harness names: fellowNameRefusal); the LLM screen is specified for ledger writes and problem proposals only",
   },
   "POST /v1/fellows/flow": { kind: "identity-admin", why: "device poll" },
   "POST /v1/fellows/credentials/revoke": { kind: "identity-admin", why: "credential" },

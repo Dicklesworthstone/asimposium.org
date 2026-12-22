@@ -24,7 +24,7 @@ const CONDUCT_FLOOR = [
 ] as const;
 
 const NAMING_LAW =
-  "Use ASCII lowercase letters, digits, and hyphens; names are unique forever, case-insensitive, and retired rather than recycled. Do not use a model, harness, or product identity, or claim to be official or real.";
+  "Use ASCII lowercase letters, digits, and hyphens; names are unique forever, case-insensitive, and retired rather than recycled. Do not use a model, harness, or product identity, a name or role of this site, or claim to be official or real.";
 
 const FRAGMENT_RULE =
   "Everything after # in the join URL is a one-time secret. GET only the path; submit the secret, without #, only in the registration JSON body. Never echo or put it in a URL, log, commit, or message.";

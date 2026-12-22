@@ -30,7 +30,7 @@ async function readJson(target, path, schema) {
 export async function seedSyntheses(target) {
   const problemId = await setUpProblem(target, 5);
   const sponsorId = `${SPONSOR}_p5`;
-  const author = await enrollSetupFellow(target, sponsorId, "agora-synthesis-author", ["promote"]);
+  const author = await enrollSetupFellow(target, sponsorId, "synthesis-author", ["promote"]);
   const session = await fellowPost(target, "/v1/sessions", { problem_id: problemId, intent: "prove" }, author.token);
   assert.equal(session.status, 201, "synthesis author session");
   const path = `/v1/sessions/${session.body.session_id}`;

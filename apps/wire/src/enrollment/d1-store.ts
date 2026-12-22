@@ -30,6 +30,7 @@ import {
   type SponsorFellowTransferSummary,
   type TransferStatus,
 } from "@asimposium/contracts";
+import { fellowNameRefusal, suggestedNameStem } from "@asimposium/contracts/fellow-names";
 // D1 proves JSON syntax; these schemas prove that stored authority still obeys
 // the public scope vocabulary and resource bounds when it is read back.
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
@@ -72,7 +73,6 @@ import {
   type EnrollmentResourceGrants,
   type EnrollmentStore,
   enrollmentGrantIsWithinRequest,
-  enrollmentNameFailure,
   FELLOW_TOKEN_TTL_MS,
   type FellowCredentialBinding,
   type FellowLifecycleAttempt,
@@ -599,23 +599,19 @@ const SUGGESTION_COUNT = 3;
  * slack without a second statement.
  *
  * Sizing is a proof, not a guess. A candidate is `<stem>-<n>` where the stem
- * has already passed `enrollmentNameFailure`, so of the policy's rules only
- * exact-literal membership can still fire:
+ * comes from `suggestedNameStem`, so its own words already pass the name rule
+ * and only `-<n>` can make a candidate fail. `<stem>-<n>` is 3..29 characters
+ * of the 32 a name may have. A plain number is never read as a word, so two
+ * cases are left:
  *
- *  - the prefix rules (harness, model, product identity) test `name === X` or
- *    `name.startsWith(X + "-")`, and a clean stem satisfies neither, so
- *    appending `-<n>` cannot make them true;
- *  - the profanity rule leet-normalises each hyphen-separated part, and digits
- *    map only into {a,e,i,o,s,t}, while every denylist word needs a letter
- *    outside that set, so a numeric part can never become one;
- *  - `-mod$`, `official` and `real` cannot match a name ending in digits;
- *  - `FellowNameSchema` always holds: a stem is 1..24 bytes and `n` at most 4
- *    digits, giving 3..29 of 3..32 permitted.
+ *  - a reserved run that ends in a number, of which there is one, `gpt-5-6`;
+ *  - a platform word whose ending can be written in digits, since the rule also
+ *    reads a name without its hyphens: `sto-4` is `stoa`.
  *
- * That leaves the reserved literals, of which exactly one — `gpt-5-6` — ends in
- * a digit-only segment. So at most one candidate per stem is ever filtered, and
- * eight is an eightfold margin. The margin is not load-bearing on its own: the
- * caller fails closed if the filter ever removes more than this covers.
+ * packages/contracts/test/unit/fellow-names.test.ts counts them over the word
+ * lists: at most two numbers after any one stem. Eight is a fourfold margin, and
+ * the margin is not load-bearing on its own: the caller fails closed if the
+ * filter ever removes more than this covers.
  */
 const SUGGESTION_POLICY_OVERFETCH = 8;
 const LIFECYCLE_LEASE_TTL_MS = 5_000;
@@ -2778,15 +2774,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
   }
 
   async availabilitySuggestions(name: string): Promise<readonly string[]> {
-    const stem = name
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .replace(/-+/g, "-");
-    const safeStem =
-      stem.length >= 1 && /^[a-z]/.test(stem) && enrollmentNameFailure(stem) === undefined
-        ? stem.slice(0, 24).replace(/-+$/g, "")
-        : "fellow";
+    const stem = suggestedNameStem(name);
     // One statement. The suffix series is generated inside SQLite and each
     // candidate is probed against the NOCASE unique index on
     // `enrollment_fellows.name`, so the Worker issues a single query and binds
@@ -2835,8 +2823,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
           LIMIT ?`,
         FIRST_SUGGESTION_SUFFIX,
         MAX_SUGGESTION_SUFFIX,
-        `${safeStem}-`,
-        `${safeStem}-`,
+        `${stem}-`,
+        `${stem}-`,
         limit,
       ).all<{ name: string }>();
       candidates = checkedEnrollmentRows(rows);
@@ -2848,7 +2836,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     // the policy is re-applied to every candidate before it is offered.
     const suggestions: string[] = [];
     for (const row of candidates) {
-      if (enrollmentNameFailure(row.name) !== undefined) continue;
+      if (fellowNameRefusal(row.name) !== undefined) continue;
       suggestions.push(row.name);
       if (suggestions.length === SUGGESTION_COUNT) return suggestions;
     }
