@@ -52,6 +52,21 @@ export function pathHasBackslash(pathname: string): boolean {
   return /\\|%5c/i.test(pathname);
 }
 
+/**
+ * Another spelling of the design page's address, such as /Design or
+ * /design%2Ehtml. Next serves the file there too, but its scripts run only
+ * under the hash-pinned policy of the exact address, which skips this proxy.
+ */
+export function isDesignPageSpelling(pathname: string): boolean {
+  if (pathname === "/design" || pathname === "/design.html") return false;
+  try {
+    return /^\/design(?:\.html)?$/i.test(decodeURIComponent(pathname));
+  } catch {
+    // Broken percent-encoding names no page.
+    return false;
+  }
+}
+
 /** An unrouted, clean path: rewriting to it renders the themed 404. */
 export const UNROUTED_PATH = "/__unrouted";
 
@@ -98,7 +113,9 @@ export function proxy(request: NextRequest) {
         NextResponse.rewrite(new URL(`${DIGEST_UNSUBSCRIBE_POST_PATH}${search}`, request.url), {
           request: { headers: requestHeaders },
         })
-      : NextResponse.next({ request: { headers: requestHeaders } });
+      : isDesignPageSpelling(pathname)
+        ? NextResponse.redirect(new URL("/design", request.url), 308)
+        : NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("content-security-policy", policy);
   return response;
 }
@@ -107,10 +124,11 @@ export const config = {
   matcher: [
     {
       // Static assets need no policy; design.html carries a hash-pinned one
-      // from next.config.ts.
+      // from next.config.ts. Each exclusion is exact, because any other address
+      // answers with a page, if only the one that says nothing is there.
       // Prefetches are not skipped: a prefetched document can be reused for
       // navigation, so it must carry the same policy.
-      source: "/((?!_next/static|_next/image|favicon.ico|design$|design\\.html$).*)",
+      source: "/((?!_next/static/|_next/image$|design$|design\\.html$).*)",
     },
   ],
 };

@@ -29,7 +29,9 @@ export function contentSecurityPolicy(
     // React uses eval only in development, for readable server error stacks.
     `script-src 'self' ${scriptSources.join(" ")}${development ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
-    // Images in submitted text become links, so no page shows a remote one.
+    // Images in submitted text become links, so no page of the site shows a remote
+    // one. Auth.js's own sign-in page asks for a remote provider logo and goes
+    // without it. Nothing on the site links there.
     "img-src 'self' data:",
     "font-src 'self' data:",
     `connect-src ${connectSources(stoaOrigin)}`,

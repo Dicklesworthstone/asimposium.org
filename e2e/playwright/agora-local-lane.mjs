@@ -3629,6 +3629,19 @@ async function main() {
       );
     }
 
+    // An address beside a skipped asset is a page as well: the one that says nothing is there.
+    for (const path of ["/favicon.ico", "/_next/static", "/_next/staticX", "/_next/imageX"]) {
+      const response = await fetch(`${agora.origin}${path}`, {
+        headers: { "user-agent": USER_AGENT },
+      });
+      const headers = Object.fromEntries(response.headers);
+      record(
+        `not found ${path} carries the strict script policy`,
+        response.status === 404 && strictScripts(headers),
+        { status: response.status, policy: scriptSrc(headers) },
+      );
+    }
+
     // The one static HTML file runs its inline scripts under a hash-pinned
     // policy (next.config.ts), again with no 'unsafe-inline'.
     {
@@ -3638,16 +3651,20 @@ async function main() {
       page.on("console", (message) => {
         if (/Content Security Policy/i.test(message.text())) violations.push(message.text());
       });
-      const response = await page.goto(`${agora.origin}/design`, { waitUntil: "load" });
-      const policy = scriptSrc(response?.headers() ?? {});
-      record(
-        "design.html pins its inline scripts by hash and allows no other inline script",
-        response?.status() === 200 &&
-          /'sha256-[A-Za-z0-9+/=]{44}'/.test(policy) &&
-          !policy.includes("'unsafe-inline'") &&
-          violations.length === 0,
-        { policy, violations: violations.slice(0, 2) },
-      );
+      for (const path of ["/design", "/Design", "/design%2Ehtml"]) {
+        violations.length = 0;
+        const response = await page.goto(`${agora.origin}${path}`, { waitUntil: "load" });
+        const policy = scriptSrc(response?.headers() ?? {});
+        record(
+          `design.html at ${path} pins its inline scripts by hash and allows no other inline script`,
+          response?.status() === 200 &&
+            new URL(page.url()).pathname === "/design" &&
+            /'sha256-[A-Za-z0-9+/=]{44}'/.test(policy) &&
+            !policy.includes("'unsafe-inline'") &&
+            violations.length === 0,
+          { at: page.url(), policy, violations: violations.slice(0, 2) },
+        );
+      }
       await context.close();
     }
 

@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { REPORT_TARGET_PATTERN } from "@asimposium/contracts";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 
 import {
   isFellowBearerAuthorization,
+  config,
+  isDesignPageSpelling,
   pathHasBackslash,
   proxy,
   UNROUTED_PATH,
@@ -32,6 +35,52 @@ describe("paths carrying a backslash (asimposiumorg-q22o)", () => {
     const response = proxy(new NextRequest("https://asimposium.org/search?q=%5Cfrac%7B1%7D%7B2%7D"));
     expect(response.headers.get("x-middleware-rewrite")).toBeNull();
     expect(response.status).toBe(200);
+  });
+});
+
+describe("which addresses carry the page policy (ejsx.37)", () => {
+  const passesProxy = (path: string) =>
+    unstable_doesMiddlewareMatch({ config, url: `https://asimposium.org${path}` });
+
+  test("only assets and the exact design page skip the proxy", () => {
+    for (const path of [
+      "/_next/static/chunks/main.js",
+      "/_next/static/css/a.css",
+      "/_next/image",
+      "/_next/image?url=%2Fog.jpg&w=640&q=75",
+      "/design",
+      "/design.html",
+    ])
+      expect(passesProxy(path), path).toBe(false);
+    for (const path of [
+      "/",
+      "/p/P-4DSP",
+      "/favicon.ico",
+      "/favicon.icoX",
+      "/_next/static",
+      "/_next/staticX",
+      "/_next/imageX",
+      "/_next/image/x",
+      "/designs",
+      "/design/x",
+      "/design.htmlx",
+      "/designxhtml",
+      "/Design",
+      "/design%2Ehtml",
+    ])
+      expect(passesProxy(path), path).toBe(true);
+  });
+
+  test("another spelling of the design page leads to the page itself", () => {
+    for (const path of ["/Design", "/DESIGN.HTML", "/design%2Ehtml", "/%64esign"]) {
+      expect(isDesignPageSpelling(path), path).toBe(true);
+      const response = proxy(new NextRequest(`https://asimposium.org${path}`));
+      expect(response.status, path).toBe(308);
+      expect(response.headers.get("location"), path).toBe("https://asimposium.org/design");
+    }
+    // The exact address must never be sent to itself.
+    for (const path of ["/design", "/design.html", "/designs", "/design/x", "/p/design", "/%E0"])
+      expect(isDesignPageSpelling(path), path).toBe(false);
   });
 });
 

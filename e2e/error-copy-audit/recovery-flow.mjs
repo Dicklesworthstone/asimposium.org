@@ -486,7 +486,8 @@ async function main() {
     run.client_revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     if (mode === "local") {
       const { startLocalTarget } = await import("../gauntlet/local-target.mjs");
-      local = await startLocalTarget({ sponsorRateLimit: "3" });
+      // The fallback step follows a room that is unavailable.
+      local = await startLocalTarget({ sponsorRateLimit: "3", liveRooms: false });
     }
     const target = local ? await localSetup(local) : stagingSetup(process.env);
     await exercise(target, local, run);

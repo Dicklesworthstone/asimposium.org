@@ -163,13 +163,15 @@ export function observeGauntletResponse(response, nextOrder, record) {
   response.once("error", () => terminal(false));
 }
 
-/** Start Workerd + proxy. Returns the agent-facing origin and sponsor/observation handles. */
+/** Start Workerd + proxy. Returns the agent-facing origin and sponsor/observation handles.
+ * With `liveRooms: false` the Worker has no room binding and answers 503 for every room. */
 export async function startLocalTarget({
   sponsorRateLimit = "100",
   productionEntry = false,
   injectPromoteRefusal = !productionEntry,
   operatorPrincipalIds = [],
   publicHistoryDelayMs = 0,
+  liveRooms = true,
 } = {}) {
   if (
     !Number.isSafeInteger(publicHistoryDelayMs) ||
@@ -219,12 +221,12 @@ export async function startLocalTarget({
           durable_objects: {
             bindings: [
               { name: "KRATER_OUTBOX", class_name: "KraterOutboxDrainer" },
-              { name: "HERALD_ROOMS", class_name: "HeraldRoom" },
+              ...(liveRooms ? [{ name: "HERALD_ROOMS", class_name: "HeraldRoom" }] : []),
             ],
           },
           exports: {
             KraterOutboxDrainer: { type: "durable-object", storage: "sqlite" },
-            HeraldRoom: { type: "durable-object", storage: "sqlite" },
+            ...(liveRooms ? { HeraldRoom: { type: "durable-object", storage: "sqlite" } } : {}),
           },
           rules: [{ type: "Text", globs: ["**/*.md", "**/*.txt"], fallthrough: true }],
           vars: {
