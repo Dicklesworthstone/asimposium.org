@@ -1,5 +1,6 @@
 import {
   type ProblemDetail,
+  type ProblemFamousGuardrail,
   ProblemGovernanceEventSchema,
   type ProblemStatementAuthor,
   type ScreeningPublicationNotice,
@@ -58,12 +59,15 @@ const FORMULATION_FIELDS_SQL = `e.id, e.problem_id, e.seq, e.type, e.object_id,
   c.payload_sha256 AS content_sha256, c.redacted_at,
   CASE WHEN length(CAST(c.payload_json AS BLOB)) <= ${PUBLIC_EVENT_CONTENT_MAX_BYTES} THEN c.payload_json END AS payload_json`;
 
-function formulationSourceSql(throughExpression: string): string {
+function formulationSourceSql(
+  throughExpression: string,
+  types = "'problem.admitted', 'problem.statement-revised'",
+): string {
   return `JOIN events e ON e.id = (
   SELECT source.id FROM events source
   WHERE source.problem_id = p.id AND source.object_id = p.id
     AND source.object_kind = 'problem'
-    AND source.type IN ('problem.admitted', 'problem.statement-revised')
+    AND source.type IN (${types})
     AND source.seq <= ${throughExpression}
   ORDER BY source.seq DESC LIMIT 1
 )
@@ -73,6 +77,11 @@ LEFT JOIN screening_publications screening ON screening.event_id = e.id`;
 
 const FORMULATION_SQL = `SELECT ${FORMULATION_FIELDS_SQL}
 FROM problems p ${formulationSourceSql("?1")}
+WHERE p.id = ?2 AND p.status != 'private-draft'
+  AND NOT ${eventContentHiddenSql("e")}`;
+
+const PUBLICATION_SQL = `SELECT ${FORMULATION_FIELDS_SQL}
+FROM problems p ${formulationSourceSql("?1", "'problem.admitted'")}
 WHERE p.id = ?2 AND p.status != 'private-draft'
   AND NOT ${eventContentHiddenSql("e")}`;
 
@@ -227,5 +236,48 @@ export async function verifyPublishedProblemFormulation(
       seq: row.seq,
       payload_sha256: row.payload_sha256,
     },
+  };
+}
+
+export interface PublishedProblemGovernance {
+  readonly screening_notice?: ScreeningPublicationNotice;
+  readonly areas: ProblemDetail["areas"];
+  readonly guardrail: ProblemFamousGuardrail | null;
+  readonly publication: PublishedProblemFormulation["publication"];
+}
+
+/** The areas and famous-problem guardrail as they were published. No later
+ * event changes them, so the one publish event stays their source after the
+ * statement is revised. Undefined when that event is withheld or damaged, or
+ * when it is older than the recorded governance. The problem row still holds
+ * the same text then, and must not be used to publish it again. */
+export async function readPublishedProblemGovernance(
+  db: D1Database,
+  problemId: string,
+  through: number,
+  capture?: (
+    sql: string,
+    bindings: readonly (string | number | null)[],
+    rows: readonly unknown[],
+  ) => void,
+): Promise<PublishedProblemGovernance | undefined> {
+  if (!Number.isSafeInteger(through) || through < 0) return undefined;
+  const rows = checkedD1Rows(
+    await db.prepare(PUBLICATION_SQL).bind(through, problemId).all<FormulationRow>(),
+  );
+  capture?.(PUBLICATION_SQL, [through, problemId], rows);
+  const row = rows[0];
+  if (rows.length !== 1 || row === undefined) return undefined;
+  const published = await verifyPublishedProblemFormulation(problemId, through, row);
+  if (published === undefined) return undefined;
+  const event = ProblemGovernanceEventSchema.parse(JSON.parse(published.source_payload_json));
+  if (event.action !== "publish" || event.governance === undefined) return undefined;
+  return {
+    ...(published.screening_notice === undefined
+      ? {}
+      : { screening_notice: published.screening_notice }),
+    areas: event.governance.areas,
+    guardrail: event.governance.famous_guardrail,
+    publication: published.publication,
   };
 }

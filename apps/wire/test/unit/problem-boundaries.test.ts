@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  type ProblemLifecycleActionRequest,
-  PublicLedgerProblemIdSchema,
-} from "@asimposium/contracts";
+import { PublicLedgerProblemIdSchema } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { redactEventContent } from "../../src/krater/krater.ts";
 import { diffProjections } from "../../src/krater/projection-replay.ts";
 import { hardDeletePrivateDraft } from "../../src/krater/retention.ts";
-import { applyPublicProblemGovernance } from "../../src/problems/lifecycle-ledger.ts";
+import {
+  applyPublicProblemGovernance,
+  type PublicProblemGovernanceAction,
+} from "../../src/problems/lifecycle-ledger.ts";
 import { readProblemPublicationPreview } from "../../src/problems/publication-preview.ts";
 import { normHash } from "../../src/split/policy.ts";
 import {
@@ -68,7 +68,7 @@ async function version(f: Fixture, number: number, bundle: typeof boundaries) {
 }
 const problem = (f: Fixture) =>
   f.sql.query("SELECT * FROM problems WHERE id=?").get(PROBLEM) as Problem;
-const apply = (f: Fixture, command: ProblemLifecycleActionRequest, key: string) =>
+const apply = (f: Fixture, command: PublicProblemGovernanceAction, key: string) =>
   applyPublicProblemGovernance(
     f.db,
     problem(f),

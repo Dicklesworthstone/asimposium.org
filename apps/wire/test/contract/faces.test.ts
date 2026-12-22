@@ -64,6 +64,7 @@ function committedFormulationFixture(
     statement: string;
     falsifier: string;
     motivation: string;
+    distinct_because?: string;
   } & Partial<ProblemStatementBoundaries>,
 ): { payloadJson: string; digest: string } {
   const payloadJson = JSON.stringify(
@@ -3670,6 +3671,49 @@ describe("W6.1 public faces: TOON, full pack, orders/moves, and claims", () => {
         if (item !== undefined) expect(item.body).toBe(large[field]);
       }
       expect(bounded.items.some((item) => item.kind === "claim")).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("a problem published with a recorded distinction serves it on every face (SQLite)", async () => {
+    const { db, env } = makeFaceDb();
+    try {
+      const routes = createLedgerFaceRoutes();
+      const distinction =
+        "This asks about odd moduli; the similar problem covers even moduli only.";
+      const published = committedFormulationFixture("P-TEST", 1, {
+        title: "Parity for odd moduli",
+        statement: "Every odd modulus preserves the stated parity relation.",
+        falsifier: "An odd modulus that breaks the relation.",
+        motivation: "Separate the odd case from the settled even case.",
+        distinct_because: distinction,
+      });
+      const source = db
+        .query(
+          "SELECT id FROM events WHERE problem_id = 'P-TEST' AND object_id = 'P-TEST' AND type = 'problem.admitted'",
+        )
+        .get() as { id: string };
+      db.prepare("UPDATE events SET payload_sha256 = ? WHERE id = ?").run(
+        published.digest,
+        source.id,
+      );
+      db.prepare(
+        "UPDATE event_content SET payload_json = ?, payload_sha256 = ? WHERE event_id = ?",
+      ).run(published.payloadJson, published.digest, source.id);
+
+      const json = await routes.fetch(new Request("https://a.asimposium.org/p/P-TEST.json"), env);
+      expect(json.status).toBe(200);
+      const face = ProblemFaceResponseSchema.parse(await json.json());
+      expect(face.items.find((item) => item.kind === "problem-distinct-because")).toMatchObject({
+        id: "S@1-distinct-because",
+        body: distinction,
+        untrusted: true,
+        scope: "ledger",
+      });
+      const markdown = await routes.fetch(new Request("https://a.asimposium.org/p/P-TEST.md"), env);
+      expect(markdown.status).toBe(200);
+      expect(await markdown.text()).toContain(distinction);
     } finally {
       db.close();
     }

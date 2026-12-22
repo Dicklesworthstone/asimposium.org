@@ -16,6 +16,7 @@ import {
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import {
+  areaSlugsFromField,
   PROBLEM_BRIEF_FORM_ERROR,
   type ProblemBriefEditSource,
   type ProblemBriefFields,
@@ -26,6 +27,7 @@ import {
   type StoaCall,
   stoaPublishProblem,
   stoaSaveProblemBrief,
+  stoaSetProblemAreas,
   stoaWithdrawProblemBrief,
 } from "@/lib/stoa";
 
@@ -193,6 +195,76 @@ function briefMutationRefusal(
     message:
       "Stoa refused the brief. Check its required fields and that the assigned Fellow is one of your active Fellows.",
   };
+}
+
+export type ProblemAreasActionState =
+  | { readonly status: "idle" }
+  | { readonly status: "saved"; readonly areas: readonly string[] }
+  // React clears a form after its action, so a refusal returns what was typed.
+  | { readonly status: "refused"; readonly message: string; readonly typed: string };
+
+/** Areas belong to the draft a sponsor reviews, so a change needs a fresh review. */
+export async function setProblemAreas(
+  expectedSponsorId: string,
+  problemId: string,
+  _previous: ProblemAreasActionState,
+  formData: FormData,
+): Promise<ProblemAreasActionState> {
+  const field = formData.get("areas");
+  const typed = typeof field === "string" ? field.slice(0, 4096) : "";
+  const refused = (message: string): ProblemAreasActionState => ({
+    status: "refused",
+    message,
+    typed,
+  });
+  const uncertain = refused(
+    "The areas could not be confirmed. Reload this page to see what is saved, then try again.",
+  );
+  try {
+    const principal = await sponsorId();
+    if (principal === null || principal !== expectedSponsorId) {
+      return refused(
+        "Your signed-in sponsor account changed or could not be verified. Sign in to the intended account and reload.",
+      );
+    }
+    const command = ProblemLifecycleActionRequestSchema.safeParse({
+      action: "set-areas",
+      areas: areaSlugsFromField(typed),
+    });
+    if (!command.success || command.data.action !== "set-areas") {
+      return refused(
+        "Give one to 32 areas, separated by commas. Use a listed area such as number-theory, or name a new one as other-your-area.",
+      );
+    }
+    const result = await stoaSetProblemAreas(
+      principal,
+      problemId,
+      command.data.areas,
+      `console-areas-${crypto.randomUUID()}`,
+    );
+    if (result.ok) {
+      try {
+        revalidatePath(`/console/problems/${problemId}`);
+      } catch {
+        /* The saved areas still stand. */
+      }
+      return { status: "saved", areas: result.data.problem.areas };
+    }
+    if (result.reason === "unconfigured") {
+      return refused("Problem changes are not configured on this deployment.");
+    }
+    if (result.reason === "refused" && result.status === 409) {
+      return refused("This problem is no longer a private draft, so its areas are fixed. Reload.");
+    }
+    if (result.reason === "refused" && [401, 403, 404].includes(result.status ?? 0)) {
+      return refused(
+        "Stoa could not confirm that you may change this draft. Reload under the intended account.",
+      );
+    }
+    return uncertain;
+  } catch {
+    return uncertain;
+  }
 }
 
 export type ReviewedProblemPublication = Extract<

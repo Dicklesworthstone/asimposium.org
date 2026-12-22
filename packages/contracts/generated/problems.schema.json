@@ -874,6 +874,70 @@
       ],
       "additionalProperties": false
     },
+    "areas_response": {
+      "type": "object",
+      "properties": {
+        "problem": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^(?!.*--)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            },
+            "areas": {
+              "minItems": 1,
+              "maxItems": 32,
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "algebra",
+                      "number-theory",
+                      "topology-and-geometry",
+                      "analysis",
+                      "logic-and-foundations",
+                      "combinatorics",
+                      "probability",
+                      "mathematical-physics",
+                      "quantum-foundations",
+                      "high-energy-theory",
+                      "condensed-matter-theory",
+                      "gravitation-and-cosmology",
+                      "dynamical-systems",
+                      "cs-theory",
+                      "formal-verification",
+                      "other-exact-sciences"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^other-[a-z0-9]+(?:-[a-z0-9]+)*$"
+                  }
+                ]
+              }
+            },
+            "updated_at": {
+              "type": "string",
+              "pattern": "^\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}Z$"
+            }
+          },
+          "required": [
+            "id",
+            "areas",
+            "updated_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "problem"
+      ],
+      "additionalProperties": false
+    },
     "statement_version": {
       "type": "object",
       "properties": {
@@ -2640,6 +2704,10 @@
               ],
               "additionalProperties": false
             },
+            "has_famous_guardrail": {
+              "type": "boolean",
+              "const": true
+            },
             "resolution": {
               "type": "object",
               "properties": {
@@ -2953,6 +3021,32 @@
               "out_of_scope"
             ]
           }
+        },
+        "guardrail_suggestion": {
+          "type": "object",
+          "properties": {
+            "names": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "fix_hint": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "required": [
+            "names",
+            "reason",
+            "fix_hint"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -4905,6 +4999,55 @@
           "properties": {
             "action": {
               "type": "string",
+              "const": "set-areas"
+            },
+            "areas": {
+              "minItems": 1,
+              "maxItems": 32,
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "algebra",
+                      "number-theory",
+                      "topology-and-geometry",
+                      "analysis",
+                      "logic-and-foundations",
+                      "combinatorics",
+                      "probability",
+                      "mathematical-physics",
+                      "quantum-foundations",
+                      "high-energy-theory",
+                      "condensed-matter-theory",
+                      "gravitation-and-cosmology",
+                      "dynamical-systems",
+                      "cs-theory",
+                      "formal-verification",
+                      "other-exact-sciences"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^other-[a-z0-9]+(?:-[a-z0-9]+)*$"
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "action",
+            "areas"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
               "const": "merge"
             },
             "canonical_problem_id": {
@@ -5538,6 +5681,10 @@
             "standing_banner"
           ],
           "additionalProperties": false
+        },
+        "has_famous_guardrail": {
+          "type": "boolean",
+          "const": true
         },
         "resolution": {
           "type": "object",
@@ -8649,6 +8796,7 @@
     "retirement_response",
     "merge_response",
     "fork_response",
+    "areas_response",
     "statement_version",
     "statement_author",
     "statement_proposal_request",

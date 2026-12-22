@@ -2,7 +2,10 @@ import { afterEach, expect, setSystemTime, test } from "bun:test";
 import assert from "node:assert/strict";
 import {
   ProblemAccessActionReceiptSchema,
+  ProblemAreasResponseSchema,
+  ProblemFaceResponseSchema,
   type ProblemLifecycleActionRequest,
+  ProblemLifecycleActionRequestSchema,
   SponsorProblemGovernanceResponseSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -10,14 +13,20 @@ import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/se
 import { createApp } from "../../src/app.ts";
 import { toHex } from "../../src/auth/canonical.ts";
 import type { Env } from "../../src/env.ts";
+import { sha256Hex } from "../../src/krater/krater.ts";
+import { diffProjections } from "../../src/krater/projection-replay.ts";
 import { hardDeletePrivateDraft } from "../../src/krater/retention.ts";
+import { readPublishedProblemGovernance } from "../../src/ledger/problem-formulation-read.ts";
 import {
   applyPrivateProblemAccessAction,
   replayPrivateProblemAccessAction,
 } from "../../src/problems/access-actions.ts";
 import { getProblemCreationBudget } from "../../src/problems/creation-quota.ts";
 import { readSponsorProblemGovernance } from "../../src/problems/governance-read.ts";
-import { applyPublicProblemGovernance } from "../../src/problems/lifecycle-ledger.ts";
+import {
+  applyPublicProblemGovernance,
+  type PublicProblemGovernanceAction,
+} from "../../src/problems/lifecycle-ledger.ts";
 import { readProblemPublicationPreview } from "../../src/problems/publication-preview.ts";
 import {
   FELLOW,
@@ -26,6 +35,7 @@ import {
   publicationContextFixture,
   SPONSOR,
 } from "../support/publication-context.ts";
+import { reviewedStatementRevisionFixture } from "../support/statement-proposal.ts";
 
 type Fixture = Awaited<ReturnType<typeof publicationContextFixture>>;
 type Problem = Parameters<typeof applyPublicProblemGovernance>[1];
@@ -505,12 +515,12 @@ const lineageProblem = (f: Fixture, id: string) =>
 const lineageAction = (
   f: Fixture,
   id: string,
-  action: ProblemLifecycleActionRequest,
+  action: PublicProblemGovernanceAction,
   key: string,
   db = f.db,
 ) => applyPublicProblemGovernance(db, lineageProblem(f, id), SPONSOR, action, request(key));
-async function publishLineageProblem(f: Fixture, id = PROBLEM) {
-  if (id !== PROBLEM) await f.seedProblem(id, "private-draft");
+async function publishLineageProblem(f: Fixture, id = PROBLEM, seeded = id === PROBLEM) {
+  if (!seeded) await f.seedProblem(id, "private-draft");
   f.sql.query("UPDATE problems SET created_by_fellow_id=? WHERE id=?").run(FELLOW, id);
   const preview = await readProblemPublicationPreview(f.db, id, SPONSOR);
   if (!preview) throw new Error("lineage publication preview missing");
@@ -893,4 +903,304 @@ test("competing forks of different parents cannot both consume the final sponsor
   expect(await loser.json()).toMatchObject({ code: "RATE_LIMITED", remaining: 0 });
   assert.ok(afterRace);
   expect(lineageState(f)).toEqual(afterRace);
+});
+
+const GUARDRAIL = {
+  canonical_formulation: "Every bounded sequence in the famous class converges.",
+  variant_distinctions: "This problem fixes the class to finite alphabets.",
+  authoritative_references: ["A published survey of the famous class, 1998."],
+  standing_banner: "The famous problem is open. Nothing here resolves it.",
+};
+async function publishGuarded(f: Fixture, id = PROBLEM) {
+  if (id !== PROBLEM) await f.seedProblem(id, "private-draft");
+  f.sql
+    .query("UPDATE problems SET famous_guardrail=?, areas=? WHERE id=?")
+    .run(JSON.stringify(GUARDRAIL), '["number-theory","other-word-games"]', id);
+  await publishLineageProblem(f, id, true);
+}
+async function reviseStatement(f: Fixture, statement: string) {
+  const command = await reviewedStatementRevisionFixture(
+    f.db,
+    SPONSOR,
+    PROBLEM,
+    {
+      statement,
+      falsifier: "A counterexample to the revised statement.",
+      motivation: "Tighten the wording.",
+      scope: "Finite alphabets.",
+      out_of_scope: "Infinite alphabets.",
+      success_criteria: "A proof or a counterexample.",
+    } as Parameters<typeof reviewedStatementRevisionFixture>[3],
+    `propose-${statement.length}`,
+  );
+  const response = await lineageAction(f, PROBLEM, command, `accept-${statement.length}`);
+  expect(response.status, await response.clone().text()).toBe(200);
+}
+const child = (f: Fixture, id: string) =>
+  f.sql
+    .query("SELECT areas,famous_guardrail,writer_cap,status FROM problems WHERE id=?")
+    .get(id) as { areas: string; famous_guardrail: string | null; writer_cap: number | null };
+
+test("a fork keeps its parent's guardrail and areas, whether or not the statement changes", async () => {
+  const f = await fixture();
+  await publishGuarded(f);
+  for (const changed of [{}, { statement: "A different statement about the same famous class." }]) {
+    const key = `guarded-fork-${Object.keys(changed).length}`;
+    const response = await lineageAction(
+      f,
+      PROBLEM,
+      { action: "fork", title: "Guarded variant", ...changed },
+      key,
+    );
+    expect(response.status, await response.clone().text()).toBe(200);
+    const { forked_problem_id: id } = (await response.json()) as { forked_problem_id: string };
+    const row = child(f, id);
+    expect(JSON.parse(row.famous_guardrail ?? "null")).toEqual(GUARDRAIL);
+    expect(row).toMatchObject({
+      areas: '["number-theory","other-word-games"]',
+      writer_cap: 8,
+      status: "private-draft",
+    });
+    // The guardrail is part of what the sponsor reviews, and it is published.
+    const preview = await readProblemPublicationPreview(f.db, id, SPONSOR);
+    expect(preview?.problem.famous_guardrail).toEqual(GUARDRAIL);
+    await publishLineageProblem(f, id, true);
+    const published = await readPublishedProblemGovernance(f.db, id, 1);
+    expect(published).toMatchObject({
+      guardrail: GUARDRAIL,
+      areas: ["number-theory", "other-word-games"],
+    });
+    expect((await diffProjections(f.db, id)).drift).toEqual([]);
+  }
+});
+
+test("every face shows the published guardrail text and withholds it with its publication", async () => {
+  const f = await fixture(),
+    { app, env } = await signedApp(f);
+  await publishGuarded(f);
+  const read = async (path: string) => {
+    const response = await app.request(`https://a.asimposium.org${path}`, {}, env);
+    expect(response.status, path).toBe(200);
+    return response.text();
+  };
+  const detailPath = `/v1/problems/${PROBLEM}`;
+  const paths = [`/p/${PROBLEM}.json`, `/p/${PROBLEM}.md`, `/p/${PROBLEM}/full.md`, detailPath];
+  const texts = [
+    GUARDRAIL.canonical_formulation,
+    GUARDRAIL.variant_distinctions,
+    ...GUARDRAIL.authoritative_references,
+    GUARDRAIL.standing_banner,
+  ];
+  for (const path of paths) {
+    const body = await read(path);
+    for (const text of texts) expect(body, path).toContain(text);
+  }
+  const face = ProblemFaceResponseSchema.parse(JSON.parse(await read(`/p/${PROBLEM}.json`)));
+  expect(
+    face.items
+      .filter((item) => item.kind.startsWith("guardrail-"))
+      .map(({ id, kind, untrusted }) => ({ id, kind, untrusted })),
+  ).toEqual([
+    { id: "FG-1-formulation", kind: "guardrail-formulation", untrusted: true },
+    { id: "FG-1-distinctions", kind: "guardrail-distinctions", untrusted: true },
+    { id: "FG-1-references", kind: "guardrail-references", untrusted: true },
+    { id: "FG-1-banner", kind: "guardrail-banner", untrusted: true },
+  ]);
+  expect(face.next_actions.map((action) => action.url)).toContain(detailPath);
+
+  // A revision has its own publication. The guardrail still comes from the
+  // first one, so hiding that one takes the text away and leaves the rest.
+  const revised = "A revised statement that remains public.";
+  await reviseStatement(f, revised);
+  for (const path of paths) {
+    const body = await read(path);
+    expect(body, path).toContain(revised);
+    for (const text of texts) expect(body, path).toContain(text);
+  }
+  hideLineageSource(f, PROBLEM, "#1");
+  for (const path of paths) {
+    const body = await read(path);
+    expect(body, path).toContain(revised);
+    for (const text of texts) expect(body, path).not.toContain(text);
+    if (path !== detailPath) expect(body, path).toContain("guardrail_unavailable");
+  }
+  const { problem: detail } = JSON.parse(await read(detailPath)) as {
+    problem: { has_famous_guardrail?: boolean; famous_guardrail?: unknown };
+  };
+  expect(detail.has_famous_guardrail).toBe(true);
+  expect(detail.famous_guardrail).toBeUndefined();
+});
+
+test("withheld guardrail text is never copied out of the problem row into a fork", async () => {
+  for (const when of ["before", "during"] as const) {
+    const f = await fixture();
+    await publishGuarded(f);
+    await reviseStatement(f, "A revised statement that stands on its own publication.");
+    // The revision is still public; only the publication that recorded the
+    // guardrail is hidden, and the row still holds its text.
+    let expected: ReturnType<typeof lineageState> | undefined;
+    const hide = () => {
+      hideLineageSource(f, PROBLEM, "#1");
+      expected = lineageState(f);
+    };
+    if (when === "before") hide();
+    const race = beforeLineageBatch(f, hide);
+    const response = await lineageAction(
+      f,
+      PROBLEM,
+      { action: "fork", title: "Fork of a withheld guardrail" },
+      `withheld-${when}`,
+      when === "during" ? race.db : f.db,
+    );
+    expect(race.happened()).toBe(when === "during");
+    expect(response.status, `${when}: ${await response.clone().text()}`).toBe(409);
+    const body = await response.text();
+    expect(body).toContain("OBJECT_VERSION_CONFLICT");
+    expect(body).not.toContain(GUARDRAIL.canonical_formulation);
+    expect(lineageState(f)).toEqual(expected as NonNullable<typeof expected>);
+  }
+});
+
+test("an unguarded problem still forks when its first publication is hidden", async () => {
+  const f = await fixture();
+  await publishLineageProblem(f);
+  await reviseStatement(f, "A revised statement of an ordinary problem.");
+  hideLineageSource(f, PROBLEM, "#1");
+  const response = await lineageAction(
+    f,
+    PROBLEM,
+    { action: "fork", title: "Ordinary fork" },
+    "ordinary-fork",
+  );
+  expect(response.status, await response.clone().text()).toBe(200);
+  const { forked_problem_id: id } = (await response.json()) as { forked_problem_id: string };
+  expect(child(f, id)).toMatchObject({
+    areas: '["combinatorics"]',
+    famous_guardrail: null,
+    writer_cap: 8,
+  });
+});
+
+test("a guarded problem published before governance was recorded cannot be forked", async () => {
+  const f = await fixture();
+  await publishGuarded(f);
+  const stored = f.sql
+    .query(`SELECT e.id,c.payload_json FROM events e JOIN event_content c ON c.event_id=e.id
+      WHERE e.problem_id=? AND e.type='problem.admitted'`)
+    .get(PROBLEM) as { id: string; payload_json: string };
+  const { governance, ...older } = JSON.parse(stored.payload_json) as Record<string, unknown>;
+  expect(governance).toBeDefined();
+  const bytes = JSON.stringify(older);
+  f.sql.exec(
+    "DROP TRIGGER events_immutable_before_update; DROP TRIGGER event_content_lawful_redaction_only",
+  );
+  const digest = await sha256Hex(bytes);
+  f.sql.query("UPDATE events SET payload_sha256=? WHERE id=?").run(digest, stored.id);
+  f.sql
+    .query("UPDATE event_content SET payload_sha256=?,payload_json=? WHERE event_id=?")
+    .run(digest, bytes, stored.id);
+  const before = lineageState(f);
+  const response = await lineageAction(
+    f,
+    PROBLEM,
+    { action: "fork", title: "Fork of an older publication" },
+    "older-fork",
+  );
+  expect(response.status, await response.clone().text()).toBe(409);
+  expect(lineageState(f)).toEqual(before);
+});
+
+test("a guarded problem merges only into a problem that carries a guardrail", async () => {
+  const f = await fixture();
+  await publishGuarded(f);
+  await publishLineageProblem(f, "P-PLAIN");
+  const before = lineageState(f);
+  const refused = await lineageAction(
+    f,
+    PROBLEM,
+    { action: "merge", canonical_problem_id: "P-PLAIN" },
+    "merge-into-plain",
+  );
+  expect(refused.status).toBe(422);
+  expect(await refused.json()).toMatchObject({
+    code: "STATEMENT_INCOMPLETE",
+    example: { action: "merge" },
+  });
+  expect(lineageState(f)).toEqual(before);
+  // The refusal names the other direction, so that direction has to work.
+  const reversed = await lineageAction(
+    f,
+    "P-PLAIN",
+    { action: "merge", canonical_problem_id: PROBLEM },
+    "merge-plain-into-guarded",
+  );
+  expect(reversed.status, await reversed.clone().text()).toBe(200);
+
+  await publishGuarded(f, "P-GUARDED");
+  let afterRace: ReturnType<typeof lineageState> | undefined;
+  const race = beforeLineageBatch(f, () => {
+    f.sql.query("UPDATE problems SET famous_guardrail=NULL WHERE id='P-GUARDED'").run();
+    afterRace = lineageState(f);
+  });
+  const action = { action: "merge", canonical_problem_id: "P-GUARDED" } as const;
+  const lost = await lineageAction(f, PROBLEM, action, "merge-race", race.db);
+  expect(lost.status).toBe(409);
+  expect(lineageState(f)).toEqual(afterRace as NonNullable<typeof afterRace>);
+  f.sql
+    .query("UPDATE problems SET famous_guardrail=? WHERE id='P-GUARDED'")
+    .run(JSON.stringify(GUARDRAIL));
+  const merged = await lineageAction(f, PROBLEM, action, "merge-into-guarded");
+  expect(merged.status, await merged.clone().text()).toBe(200);
+});
+
+test("a draft without an area is refused publication, and the action the refusal names fixes it", async () => {
+  const f = await fixture(),
+    { call } = await signedApp(f);
+  const path = `/v1/sponsors/problems/${PROBLEM}/lifecycle`;
+  f.sql.query("UPDATE problems SET areas='[]' WHERE id=?").run(PROBLEM);
+  const publish = async () => {
+    const preview = await readProblemPublicationPreview(f.db, PROBLEM, SPONSOR);
+    if (!preview) throw new Error("publication preview missing");
+    return {
+      action: "publish",
+      reviewed_statement_version: preview.problem.current_statement_version,
+      reviewed_digest: preview.review_digest,
+    } as const;
+  };
+  const before = lineageState(f);
+  const reviewedWithoutArea = await publish();
+  const refused = await lineageAction(f, PROBLEM, reviewedWithoutArea, "publish-without-area");
+  expect(refused.status).toBe(422);
+  const problemBody = (await refused.json()) as { code: string; example: Record<string, unknown> };
+  expect(problemBody.code).toBe("STATEMENT_INCOMPLETE");
+  expect(lineageState(f)).toEqual(before);
+
+  const { headers: _headers, ...example } = problemBody.example;
+  const command = ProblemLifecycleActionRequestSchema.parse(example);
+  const stranger = await call(path, "problem-lifecycle", OTHER, command, "stranger-areas");
+  expect(stranger.status).toBeGreaterThanOrEqual(400);
+  expect(lineageProblem(f, PROBLEM).areas).toBe("[]");
+  const set = await call(
+    path,
+    "problem-lifecycle",
+    SPONSOR,
+    { action: "set-areas", areas: ["number-theory", "number-theory", "other-word-games"] },
+    "set-areas",
+  );
+  expect(set.status, await set.clone().text()).toBe(200);
+  expect(ProblemAreasResponseSchema.parse(await set.json()).problem).toMatchObject({
+    id: PROBLEM,
+    areas: ["number-theory", "other-word-games"],
+  });
+  expect(lineageState(f).events).toEqual([]);
+
+  // The areas are part of the reviewed bytes, so the earlier review is stale.
+  expect((await lineageAction(f, PROBLEM, reviewedWithoutArea, "publish-stale")).status).toBe(409);
+  const published = await lineageAction(f, PROBLEM, await publish(), "publish-with-area");
+  expect(published.status, await published.clone().text()).toBe(200);
+  const after = lineageState(f);
+  const late = await call(path, "problem-lifecycle", SPONSOR, command, "areas-after-publication");
+  expect(late.status).toBe(409);
+  expect(await late.json()).toMatchObject({ code: "OBJECT_VERSION_CONFLICT" });
+  expect(lineageState(f)).toEqual(after);
 });

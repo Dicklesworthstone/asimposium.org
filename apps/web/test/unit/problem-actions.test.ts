@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import type {
+  ProblemAreasResponse,
   ProblemPublicationResponse,
   SaveProblemBriefRequest,
   SponsorProblemBrief,
@@ -58,6 +59,7 @@ describe("sponsor problem actions", () => {
   let failPublish = false;
   let failSave = false;
   let withdrawResult: StoaCall<WithdrawProblemBriefResponse>;
+  let areasResult: StoaCall<ProblemAreasResponse>;
   let actions: typeof import("../../app/console/problem-actions.ts");
 
   beforeAll(async () => {
@@ -81,6 +83,10 @@ describe("sponsor problem actions", () => {
         if (failPublish) throw new Error("synthetic lost response");
         return publishResult;
       },
+      stoaSetProblemAreas: async (...args: unknown[]) => {
+        calls.push({ kind: "areas", args });
+        return areasResult;
+      },
     }));
     const specifier: string = "../../app/console/problem-actions.ts?hermetic-problem-actions-test";
     actions = (await import(specifier)) as typeof import("../../app/console/problem-actions.ts");
@@ -94,6 +100,16 @@ describe("sponsor problem actions", () => {
     saveResult = { ok: true, data: BRIEF };
     withdrawResult = { ok: true, data: { withdrawn: true, id: BRIEF.id, version: 2 } };
     publishResult = { ok: true, data: PUBLISHED };
+    areasResult = {
+      ok: true,
+      data: {
+        problem: {
+          id: PROBLEM,
+          areas: ["number-theory", "other-word-games"],
+          updated_at: "2026-12-22T09:00:00.000Z",
+        },
+      },
+    };
   });
 
   afterAll(() => {
@@ -482,6 +498,42 @@ describe("sponsor problem actions", () => {
       await actions.publishProblem(SPONSOR, PROBLEM, REVIEWED, failed, confirmation()),
     ).toEqual({ status: "committed", receipt: PUBLISHED });
     expect(calls[0]?.args).toEqual(calls[1]?.args);
+  });
+
+  test("draft areas are checked before transport and sent under the signed-in sponsor only", async () => {
+    const form = (areas: string) => {
+      const data = new FormData();
+      data.set("areas", areas);
+      return data;
+    };
+    const set = (areas: string) =>
+      actions.setProblemAreas(SPONSOR, PROBLEM, { status: "idle" }, form(areas));
+    for (const invalid of ["", " , ", "number theory"]) {
+      expect(await set(invalid)).toMatchObject({ status: "refused", typed: invalid });
+    }
+    sponsor = "usr_fedcba0987654321";
+    expect(await set("number-theory")).toMatchObject({ status: "refused" });
+    expect(calls).toHaveLength(0);
+
+    sponsor = SPONSOR;
+    expect(await set(" Number-Theory, other-word-games ")).toEqual({
+      status: "saved",
+      areas: ["number-theory", "other-word-games"],
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args.slice(0, 3)).toEqual([
+      SPONSOR,
+      PROBLEM,
+      ["number-theory", "other-word-games"],
+    ]);
+
+    areasResult = { ok: false, reason: "refused", status: 409, detail: "PRIVATE_REFUSAL_BODY" };
+    const late = await set("number-theory");
+    expect(late).toMatchObject({ status: "refused" });
+    expect(JSON.stringify(late)).toContain("no longer a private draft");
+    expect(JSON.stringify(late)).not.toContain("PRIVATE_REFUSAL_BODY");
+    areasResult = { ok: false, reason: "unreachable" };
+    expect(JSON.stringify(await set("number-theory"))).toContain("could not be confirmed");
   });
 
   test("a screening hold stays an unconfirmed exact retry with its review case", async () => {

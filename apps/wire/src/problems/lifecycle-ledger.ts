@@ -30,7 +30,9 @@ import {
 import { prepareDeadEndTriggers } from "../ledger/dead-ends";
 import {
   type PublishedProblemFormulation,
+  type PublishedProblemGovernance,
   readPublishedProblemFormulation,
+  readPublishedProblemGovernance,
 } from "../ledger/problem-formulation-read.ts";
 import {
   checkedScientificPayload,
@@ -120,6 +122,13 @@ const governanceEventTypes = {
   fork: "problem.forked",
 } as const;
 
+/** The lifecycle commands that append a public event. `set-areas` is absent: it
+ * only edits a private draft. */
+export type PublicProblemGovernanceAction = Extract<
+  ProblemLifecycleActionRequest,
+  { action: keyof typeof governanceEventTypes }
+>;
+
 const MERGE_TARGET_STATUSES_SQL =
   "('sharpening', 'active', 'dormant', 'under-result-review', 'resolved')";
 
@@ -195,6 +204,7 @@ async function readResultReviewSelection(
 function lineageFormulationGuard(
   source: PublishedProblemFormulation,
   merge: boolean,
+  guardedMerge = false,
 ): { readonly sql: string; readonly bindings: readonly (string | number)[] } {
   return {
     sql: `AND EXISTS (
@@ -213,7 +223,8 @@ function lineageFormulationGuard(
         ${
           merge
             ? `AND lineage_problem.status IN ${MERGE_TARGET_STATUSES_SQL}
-        AND lineage_problem.canonical_problem_id IS NULL`
+        AND lineage_problem.canonical_problem_id IS NULL
+        ${guardedMerge ? "AND lineage_problem.famous_guardrail IS NOT NULL" : ""}`
             : ""
         }
         AND NOT ${eventContentHiddenSql("lineage_event")}
@@ -227,7 +238,33 @@ function lineageFormulationGuard(
   };
 }
 
-function refusal(code: ProblemCode, status: number, detail: string, fixHint: string): Response {
+/** A fork copies the guardrail and areas out of the publish event, which a
+ * revised statement no longer names. Hold that event too: it can be hidden
+ * between the read and the write. */
+function inheritedGovernanceGuard(source: PublishedProblemGovernance): {
+  readonly sql: string;
+  readonly bindings: readonly (string | number)[];
+} {
+  return {
+    sql: `AND EXISTS (
+      SELECT 1 FROM events inherited_event
+      JOIN event_content inherited_content ON inherited_content.event_id = inherited_event.id
+        AND inherited_content.payload_sha256 = inherited_event.payload_sha256
+        AND inherited_content.redacted_at IS NULL AND inherited_content.payload_json IS NOT NULL
+      WHERE inherited_event.id = ? AND inherited_event.payload_sha256 = ?
+        AND NOT ${eventContentHiddenSql("inherited_event")}
+    )`,
+    bindings: [source.publication.event_id, source.publication.payload_sha256],
+  };
+}
+
+function refusal(
+  code: ProblemCode,
+  status: number,
+  detail: string,
+  fixHint: string,
+  example?: Readonly<Record<string, unknown>>,
+): Response {
   const isOpaque = (OPAQUE_PROBLEM_CODES as readonly string[]).includes(code);
   return validatedProblem({
     code,
@@ -242,7 +279,8 @@ function refusal(code: ProblemCode, status: number, detail: string, fixHint: str
           extensions: {
             schema: "https://a.asimposium.org/schemas/problems.v1.json",
             example:
-              code === "PREMATURE_RESOLUTION"
+              example ??
+              (code === "PREMATURE_RESOLUTION"
                 ? {
                     action: "resolve",
                     direction: "affirmed",
@@ -265,7 +303,7 @@ function refusal(code: ProblemCode, status: number, detail: string, fixHint: str
                     reviewed_statement_version: 1,
                     reviewed_digest: "0".repeat(64),
                     headers: { "Idempotency-Key": "publication-1" },
-                  },
+                  }),
           },
         }),
   });
@@ -344,7 +382,7 @@ export async function applyPublicProblemGovernance(
   db: D1Database,
   problem: ProblemSnapshot,
   sponsorId: string,
-  action: Extract<ProblemLifecycleActionRequest, { action: keyof typeof governanceEventTypes }>,
+  action: PublicProblemGovernanceAction,
   request: Request,
   screening?: {
     readonly sponsorLimit: number | null;
@@ -613,9 +651,25 @@ export async function applyPublicProblemGovernance(
       .bind(reviewedPublication.preview.author.fellow_id)
       .first<{ status: string }>();
     if (fellow?.status !== "active") return problemGovernanceRefused();
+    // Refused here and not in the event contract: publications recorded before
+    // this rule may have no area, and they must still replay.
+    if (reviewedPublication.preview.problem.areas.length === 0) {
+      return refusal(
+        "STATEMENT_INCOMPLETE",
+        422,
+        "This draft names no research area, so no reader could find it by subject.",
+        "Set at least one area on the private draft with the set-areas action, read the publication preview again, then publish with its new digest.",
+        {
+          action: "set-areas",
+          areas: ["number-theory"],
+          headers: { "Idempotency-Key": "areas-1" },
+        },
+      );
+    }
   }
 
   let lineageGuard: ReturnType<typeof lineageFormulationGuard> | undefined;
+  let inheritedGuard: ReturnType<typeof inheritedGovernanceGuard> | undefined;
   if (action.action === "merge") {
     if (action.canonical_problem_id === problem.id) {
       return refusal(
@@ -626,11 +680,17 @@ export async function applyPublicProblemGovernance(
       );
     }
     const canonical = await db
-      .prepare(`SELECT id, public_seq, current_statement_version FROM problems
+      .prepare(`SELECT id, public_seq, current_statement_version,
+          (famous_guardrail IS NOT NULL) AS guarded FROM problems
         WHERE id = ? AND status IN ${MERGE_TARGET_STATUSES_SQL}
           AND public_seq > 0 AND canonical_problem_id IS NULL`)
       .bind(action.canonical_problem_id)
-      .first<{ id: string; public_seq: number; current_statement_version: number }>();
+      .first<{
+        id: string;
+        public_seq: number;
+        current_statement_version: number;
+        guarded: number;
+      }>();
     const publishedCanonical = canonical
       ? await readPublishedProblemFormulation(db, canonical.id, canonical.public_seq)
       : undefined;
@@ -646,9 +706,23 @@ export async function applyPublicProblemGovernance(
         "Choose a visible, unmerged problem that is sharpening, active, dormant, under result review, or resolved.",
       );
     }
+    const guarded = problem.famous_guardrail != null;
+    if (guarded && canonical.guarded !== 1) {
+      return refusal(
+        "STATEMENT_INCOMPLETE",
+        422,
+        "This problem carries a famous-problem guardrail and the chosen canonical problem does not. Merging them would drop the rule that a resolution needs recorded external expert review.",
+        "Merge into a problem that carries a guardrail. To keep an unguarded problem instead, merge it into this one.",
+        {
+          action: "merge",
+          canonical_problem_id: "P-GUARDED",
+          headers: { "Idempotency-Key": "merge-1" },
+        },
+      );
+    }
     // Recheck target eligibility when the source retires. In particular,
     // simultaneous A -> B and B -> A merges must not create a redirect cycle.
-    lineageGuard = lineageFormulationGuard(publishedCanonical, true);
+    lineageGuard = lineageFormulationGuard(publishedCanonical, true, guarded);
   }
 
   const targetRefused = await governanceTargetRefusal(db, action, sponsorId);
@@ -681,6 +755,7 @@ export async function applyPublicProblemGovernance(
   let parentCursor = 0;
   let forkedProblemId = "";
   let forkSource: PublishedProblemFormulation | undefined;
+  let inherited: PublishedProblemGovernance | undefined;
   if (action.action === "fork") {
     forkSource = await readPublishedProblemFormulation(db, problem.id, problem.public_seq);
     if (
@@ -698,6 +773,20 @@ export async function applyPublicProblemGovernance(
     // global public-change counter. The transaction below freezes this head.
     parentCursor = problem.public_seq;
     lineageGuard = lineageFormulationGuard(forkSource, false);
+    inherited = await readPublishedProblemGovernance(db, problem.id, problem.public_seq);
+    // The row still holds the guardrail text after its publication is hidden.
+    // Copying it from there would publish the withheld text again.
+    if (problem.famous_guardrail != null && inherited?.guardrail == null) {
+      return refusal(
+        "OBJECT_VERSION_CONFLICT",
+        409,
+        "This problem carries a famous-problem guardrail, and the publication that recorded it is withheld or incomplete. A fork without that guardrail is not possible.",
+        "Propose a new problem that states its own famous_guardrail, or fork this one after its publication is available again.",
+        { method: "POST", path: "/v1/problems" },
+      );
+    }
+    if (inherited && inherited.publication.event_id !== forkSource.publication.event_id)
+      inheritedGuard = inheritedGovernanceGuard(inherited);
     if (
       forkSource.problem.scope !== undefined &&
       action.scope === undefined &&
@@ -1151,6 +1240,7 @@ export async function applyPublicProblemGovernance(
             : ""
         }
         ${lineageGuard?.sql ?? ""}
+        ${inheritedGuard?.sql ?? ""}
         ${currentFormulationGuard?.sql ?? ""}
         ${publishing ? "AND created_by_fellow_id = ? AND EXISTS (SELECT 1 FROM enrollment_fellows WHERE fellow_id = ? AND status = 'active')" : ""}
         ${publicationGuard?.sql ?? ""}
@@ -1218,6 +1308,7 @@ export async function applyPublicProblemGovernance(
           ...(action.action === "fork" ? [problem.id, parentCursor] : []),
           ...(resultReviewSelection ? [problem.id, resultReviewSelection.eventId] : []),
           ...(lineageGuard?.bindings ?? []),
+          ...(inheritedGuard?.bindings ?? []),
           ...(currentFormulationGuard?.bindings ?? []),
           ...(publishing && problem.created_by_fellow_id
             ? [
@@ -1483,8 +1574,8 @@ export async function applyPublicProblemGovernance(
                     id, public_seq, status, unlisted, sponsor_id, created_by_fellow_id,
                     title, current_statement_version, chain_version, chain_digest,
                     admission_mode, forked_from_problem_id, forked_from_cursor,
-                    created_at, updated_at, areas
-                  ) SELECT ?, 0, 'private-draft', 0, ?, ?, ?, 1, 2, ?, 'approval-required', ?, ?, ?, ?, ?
+                    created_at, updated_at, areas, famous_guardrail, writer_cap
+                  ) SELECT ?, 0, 'private-draft', 0, ?, ?, ?, 1, 2, ?, 'approval-required', ?, ?, ?, ?, ?, ?, 8
                     WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)
                 `)
                 .bind(
@@ -1497,7 +1588,10 @@ export async function applyPublicProblemGovernance(
                   parentCursor,
                   now,
                   now,
-                  "[]",
+                  inherited?.areas?.length
+                    ? JSON.stringify(inherited.areas)
+                    : (problem.areas ?? "[]"),
+                  inherited?.guardrail ? JSON.stringify(inherited.guardrail) : null,
                   eventId,
                 ),
               ...problemCreationAccountingStatements(

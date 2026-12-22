@@ -55,6 +55,8 @@ import {
   OperatorFellowCapOverrideResponseSchema,
   type OperatorFellowCapStateResponse,
   OperatorFellowCapStateResponseSchema,
+  type ProblemAreasResponse,
+  ProblemAreasResponseSchema,
   type ProblemCode,
   ProblemCodeSchema,
   type ProblemDetail,
@@ -1383,6 +1385,44 @@ export function stoaPublishProblem(
         receipt.problem.current_statement_version !== publication.reviewed_statement_version
       ) {
         throw new Error("Problem publication receipt does not match the reviewed formulation.");
+      }
+      return receipt;
+    },
+  });
+}
+
+/** Set a private draft's areas. The Worker refuses once the problem is public. */
+export function stoaSetProblemAreas(
+  principalId: string,
+  problemId: string,
+  areas: readonly string[],
+  idempotencyKey: string,
+): Promise<StoaCall<ProblemAreasResponse>> {
+  const command = ProblemLifecycleActionRequestSchema.safeParse({ action: "set-areas", areas });
+  if (
+    !command.success ||
+    command.data.action !== "set-areas" ||
+    PublicLedgerProblemIdSchema.safeParse(problemId).data !== problemId
+  ) {
+    return Promise.resolve({ ok: false, reason: "refused", status: 400 });
+  }
+  const wanted = [...new Set(command.data.areas)];
+  const path = `/v1/sponsors/problems/${encodeURIComponent(problemId)}/lifecycle`;
+  return callStoa({
+    method: "POST",
+    route: path,
+    path,
+    action: "problem-lifecycle",
+    principalId,
+    body: JSON.stringify(command.data),
+    idempotencyKey,
+    parse: (value) => {
+      const receipt = ProblemAreasResponseSchema.parse(value);
+      if (
+        receipt.problem.id !== problemId ||
+        JSON.stringify(receipt.problem.areas) !== JSON.stringify(wanted)
+      ) {
+        throw new Error("The areas receipt does not match this command.");
       }
       return receipt;
     },

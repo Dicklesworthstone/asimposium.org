@@ -5,6 +5,8 @@ import { ExternalExpertReviewRevokeRequestSchema } from "../../src/problem-resol
 import {
   ClaimReanchorRequestSchema,
   FellowProblemBriefReadResponseSchema,
+  famousProblemNamed,
+  ProblemAreasResponseSchema,
   ProblemClosingSynthesisSchema,
   ProblemDormancyEventSchema,
   ProblemFamousGuardrailSchema,
@@ -59,6 +61,7 @@ test("workspace response contracts distinguish retirement, merge and private-for
     ["retirement_response", ProblemRetirementResponseSchema],
     ["merge_response", ProblemMergeResponseSchema],
     ["fork_response", ProblemForkResponseSchema],
+    ["areas_response", ProblemAreasResponseSchema],
   ] as const) {
     const published = new Ajv2020({ strict: true }).compile(document.properties[property]);
     for (const state of ["valid", "invalid"] as const) {
@@ -908,4 +911,74 @@ test("W5.1 Problem statement review contracts validate verdict and basis", () =>
       status: "non-existent-status",
     }).success,
   ).toBe(false);
+});
+
+test("a proposal that names a famous problem is recognized however the name is written", () => {
+  for (const [text, id] of [
+    ["The smooth 4-dimensional Poincaré conjecture for knot complements", "P-4DSP"],
+    ["Zeros under the Riemann  Hypothesis", "P-RH"],
+    ["Is P = NP for monotone circuits?", "P-PNP"],
+    ["A barrier to showing P ≠ NP", "P-PNP"],
+    ["p vs. np with advice", "P-PNP"],
+    ["Birch–Swinnerton-Dyer in rank two", "P-BSD"],
+    ["Navier–Stokes regularity in a thin domain", "P-NSE"],
+    ["Cycles of the 3x + 1 map", "P-COL"],
+  ] as const)
+    expect([text, famousProblemNamed(text)?.id]).toEqual([text, id]);
+  for (const text of [
+    "Every integer has a square of the same parity.",
+    "npm versus npx",
+    "Smooth four-dimensional manifolds with boundary",
+    "The mass gap of a finite chain",
+  ])
+    expect([text, famousProblemNamed(text)]).toEqual([text, undefined]);
+  // The title and the statement are read apart: a name never spans the two.
+  expect(famousProblemNamed("The Riemann", "hypothesis is stated below.")).toBeUndefined();
+  expect(famousProblemNamed("A question", "Assume the Hodge conjecture.")?.id).toBe("P-HODGE");
+});
+
+test("set-areas names at least one known or named area and nothing else", () => {
+  const accepts = (body: unknown) => ProblemLifecycleActionRequestSchema.safeParse(body).success;
+  expect(accepts({ action: "set-areas", areas: ["number-theory", "other-lattice-games"] })).toBe(
+    true,
+  );
+  expect(accepts({ action: "set-areas", areas: [] })).toBe(false);
+  expect(accepts({ action: "set-areas", areas: ["Number Theory"] })).toBe(false);
+  expect(accepts({ action: "set-areas", areas: ["number-theory"], writer_cap: 4 })).toBe(false);
+});
+
+test("a publication recorded without areas, or before governance was recorded, still reads", () => {
+  const publication = {
+    action: "publish",
+    acting_principal: { type: "sponsor", id: "usr_publisher" },
+    source_fellow_id: "F-author",
+    previous_status: "private-draft",
+    previous_statement_version: 1,
+    problem: {
+      id: "P-OLD",
+      title: "Finite paths",
+      status: "sharpening",
+      current_statement_version: 1,
+      statement: "Every simple path with n edges has n + 1 vertices.",
+      falsifier: "A simple path with a different vertex count.",
+      motivation: "Fix the counting convention.",
+      updated_at: "2026-11-14T20:00:00.000Z",
+    },
+  };
+  expect(ProblemGovernanceEventSchema.safeParse(publication).success).toBe(true);
+  expect(
+    ProblemGovernanceEventSchema.safeParse({
+      ...publication,
+      governance: {
+        created_at: "2026-11-14T20:00:00.000Z",
+        sponsor_id: "usr_publisher",
+        created_by_fellow_id: "F-author",
+        areas: [],
+        famous_guardrail: null,
+        admission_mode: "open",
+        writer_cap: null,
+        stewards: [],
+      },
+    }).success,
+  ).toBe(true);
 });

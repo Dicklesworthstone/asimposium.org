@@ -12,6 +12,7 @@ import {
   GroundedFalsificationCheckSchema,
   LedgerContractsSchema,
   MAX_DEAD_ENDS_PER_PAGE,
+  type ProblemFaceResponse,
   ProblemFaceResponseSchema,
   ProblemFullResponseSchema,
   ProblemGovernanceEventSchema,
@@ -112,7 +113,11 @@ import { FormalRecordReadError } from "./ledger/formal-records";
 import { formalRecordResponse } from "./ledger/formal-records-http";
 import { loadFormalRecordResource } from "./ledger/formal-records-service";
 import { loadHypothesisEvidenceItem } from "./ledger/hypothesis-evidence-read";
-import { readPublishedProblemFormulation } from "./ledger/problem-formulation-read.ts";
+import {
+  type PublishedProblemGovernance,
+  readPublishedProblemFormulation,
+  readPublishedProblemGovernance,
+} from "./ledger/problem-formulation-read.ts";
 import { readPublishedProblemResolution } from "./ledger/problem-resolution-read.ts";
 import { ProofGapReadError } from "./ledger/proof-gaps-read.ts";
 import { handleQuestionsList } from "./ledger/questions-http.ts";
@@ -354,12 +359,19 @@ async function currentPublishedFormulation(db: Env["DB"], snapshot: ProblemDiges
     : null;
 }
 
+/** An item of the public problem page. Its kind comes from the contract the
+ * page is checked against before it is served, so a kind the contract does not
+ * know fails to compile instead of answering 500. */
+type ProblemFaceCandidate = PackCandidate & {
+  readonly kind: ProblemFaceResponse["items"][number]["kind"];
+};
+
 function formulationCandidates(
   formulation: Awaited<ReturnType<typeof currentPublishedFormulation>>,
   stablePrefix: number,
-): PackCandidate[] {
+): ProblemFaceCandidate[] {
   if (formulation === null) return [];
-  const candidates: PackCandidate[] = [];
+  const candidates: ProblemFaceCandidate[] = [];
   for (const [field, suffix] of [
     ["title", "title"],
     ["statement", "statement"],
@@ -391,6 +403,53 @@ function formulationCandidates(
   return candidates;
 }
 
+/** The author's own wording of the famous problem, as published. It is untrusted
+ * text like the statement, and it is withheld with its publication. */
+function guardrailCandidates(
+  published: PublishedProblemGovernance | undefined,
+  stablePrefix: number,
+): ProblemFaceCandidate[] {
+  const guardrail = published?.guardrail;
+  if (published === undefined || guardrail == null) return [];
+  const fields = [
+    ["formulation", guardrail.canonical_formulation, "the famous problem as its author states it"],
+    [
+      "distinctions",
+      guardrail.variant_distinctions,
+      "how this problem differs from the famous one, by its author",
+    ],
+    [
+      "references",
+      guardrail.authoritative_references.map((reference) => `- ${reference}`).join("\n"),
+      "the references its author names for the famous problem",
+    ],
+    [
+      "banner",
+      guardrail.standing_banner,
+      "what its author says about the standing of the famous problem",
+    ],
+  ] as const;
+  return fields.map(([field, body, why], index) => ({
+    kind: `guardrail-${field}`,
+    id: `FG-${published.publication.seq}-${field}`,
+    scope: "ledger",
+    tokens: 1,
+    untrusted: true,
+    body,
+    ...(published.screening_notice === undefined
+      ? {}
+      : { screening_notice: published.screening_notice }),
+    why_included: `${why}, recorded at publication`,
+    stable_prefix: stablePrefix + index,
+  }));
+}
+
+const GUARDRAIL_UNAVAILABLE = {
+  reason: "guardrail_unavailable",
+  detail:
+    "This problem carries a famous-problem guardrail, which still binds. Its text is not shown because the publication that recorded it is withheld or unavailable.",
+};
+
 interface StatementReviewRow {
   version: number;
   reviewer: string;
@@ -416,7 +475,7 @@ interface StatementReviewRow {
  * to another publication, including reviews of earlier statement versions. */
 async function statementReviewCandidates(first: ProblemDigestRow, currentVersion: number | null) {
   const rows: StatementReviewRow[] = JSON.parse(first.statement_reviews_json ?? "[]");
-  const candidates = [];
+  const candidates: ProblemFaceCandidate[] = [];
   const reasons = new Set<string>();
   if (rows.length > STATEMENT_REVIEW_LIMIT) reasons.add("statement_review_limit");
   for (const row of rows.slice(0, STATEMENT_REVIEW_LIMIT)) {
@@ -573,7 +632,7 @@ async function resultReviewCandidates(first: ProblemDigestRow) {
   return {
     candidates: [
       {
-        kind: "result-review",
+        kind: "result-review" as const,
         id: `RR-${row.seq}`,
         scope: "ledger" as const,
         tokens: 1,
@@ -626,7 +685,7 @@ async function resolutionCandidates(db: Env["DB"], first: ProblemDigestRow) {
     candidates: fits
       ? [
           {
-            kind: "problem-resolution",
+            kind: "problem-resolution" as const,
             id: `RES-${resolution.closing_synthesis.seq}`,
             scope: "ledger" as const,
             tokens: 1,
@@ -950,7 +1009,8 @@ async function loadProblemFace(
   // captured public head (asimposiumorg-0fs.2) instead of chaining 4-5 serial RTTs.
   // readPublicProblemRoster still reads current members and the bounded
   // sponsorship proof together in one SQL snapshot.
-  const [screeningNotices, formulation, resultReview, resolution, rosterSnapshot] =
+  const guarded = first.has_famous_guardrail === 1;
+  const [screeningNotices, formulation, published, resultReview, resolution, rosterSnapshot] =
     await Promise.all([
       readPublicationNotices(
         db,
@@ -958,6 +1018,7 @@ async function loadProblemFace(
         claims.map((claim) => claim.seq),
       ),
       currentPublishedFormulation(db, first),
+      guarded ? readPublishedProblemGovernance(db, first.problem_id, first.public_seq) : undefined,
       resultReviewCandidates(first),
       resolutionCandidates(db, first),
       readPublicProblemRoster(db, first.problem_id, first.public_seq),
@@ -975,7 +1036,12 @@ async function loadProblemFace(
     })),
   ];
   const driftNotice = projectionDriftNotice(first.projection_drift_cursor);
-  const formulationItems = formulationCandidates(formulation, headerCandidates.length);
+  const statementItems = formulationCandidates(formulation, headerCandidates.length);
+  const guardrailItems = guardrailCandidates(
+    published,
+    headerCandidates.length + statementItems.length,
+  );
+  const formulationItems = [...statementItems, ...guardrailItems];
   const candidateTruncated = rows.length > PROBLEM_DIGEST_CANDIDATE_LIMIT;
   const composed = composePack({
     schema: "asimposium.problem-face.v1",
@@ -993,7 +1059,7 @@ async function loadProblemFace(
         stable_prefix: index + formulationItems.length + headerCandidates.length,
       })),
       ...claims.slice(0, PROBLEM_DIGEST_CANDIDATE_LIMIT).map((claim, index) => ({
-        kind: "claim",
+        kind: "claim" as const,
         id: claim.id,
         scope: "ledger" as const,
         tokens: 1,
@@ -1006,7 +1072,7 @@ async function loadProblemFace(
         stable_prefix:
           index + formulationItems.length + reviews.candidates.length + headerCandidates.length,
       })),
-    ],
+    ] satisfies readonly ProblemFaceCandidate[],
     action_candidates: [
       ...resolution.actions,
       ...resultReview.actions,
@@ -1022,6 +1088,16 @@ async function loadProblemFace(
                 { through: first.public_seq },
               ),
               why: "the full formulation at this digest cursor, including fields omitted by the budget",
+              public_read: true,
+            },
+          ]),
+      ...(guardrailItems.length === 0
+        ? []
+        : [
+            {
+              method: "GET" as const,
+              url: `/v1/problems/${encodeURIComponent(first.problem_id)}`,
+              why: "the current problem record, with its complete famous-problem guardrail",
               public_read: true,
             },
           ]),
@@ -1081,6 +1157,7 @@ async function loadProblemFace(
             },
           ]
         : []),
+      ...(guarded && guardrailItems.length === 0 ? [GUARDRAIL_UNAVAILABLE] : []),
       ...(contentUnavailable
         ? [
             {
@@ -1116,7 +1193,7 @@ async function loadProblemFace(
     },
     status,
     rosterSnapshot.roster,
-    first.has_famous_guardrail === 1,
+    guarded,
   );
   ProblemFaceResponseSchema.parse(JSON.parse(faces.json.body));
   return { ...faces, unlisted, formulationUnavailable: formulation === null };
@@ -1314,7 +1391,7 @@ async function loadProblemFullFace(
   release: () => Promise<void>;
 } | null> {
   if (!PublicLedgerProblemIdSchema.safeParse(requestedProblemId).success) return null;
-  const headSql = `SELECT id, public_seq, unlisted,
+  const headSql = `SELECT id, public_seq, unlisted, (famous_guardrail IS NOT NULL) AS guarded,
     (SELECT source_cursor FROM projection_health WHERE problem_id = problems.id
       AND status = 'drift') AS projection_drift_cursor
     FROM problems WHERE id = ?
@@ -1323,6 +1400,7 @@ async function loadProblemFullFace(
     id: string;
     public_seq: number;
     unlisted: number;
+    guarded: number;
     projection_drift_cursor: number | null;
   }>();
   const first = headRows.results[0];
@@ -1363,8 +1441,23 @@ async function loadProblemFullFace(
         };
   // Standing formulation context is immutable at the page cut and bounded
   // independently so a large statement cannot starve contiguous event progress.
-  const candidates = formulationCandidates(formulation, 1);
-  const context: PackCandidate[] = [];
+  const guarded = first.guarded === 1;
+  const statementItems = formulationCandidates(formulation, 1);
+  const candidates = [
+    ...statementItems,
+    ...guardrailCandidates(
+      guarded
+        ? await readPublishedProblemGovernance(
+            db,
+            requestedProblemId,
+            through,
+            (sql, bindings, rows) => witnesses.push({ sql, bindings, rows }),
+          )
+        : undefined,
+      1 + statementItems.length,
+    ),
+  ];
+  const context: ProblemFaceCandidate[] = [];
   let contextBytes = 0;
   for (const candidate of candidates) {
     const bytes = new TextEncoder().encode(neutralizeUntrustedBody(candidate.body).text).byteLength;
@@ -1448,12 +1541,14 @@ async function loadProblemFullFace(
               },
             ]
           : []),
+        ...(guarded && candidates.length === statementItems.length ? [GUARDRAIL_UNAVAILABLE] : []),
         ...(context.length < candidates.length
           ? [
               {
                 reason: "formulation_budget",
-                detail:
-                  "Whole formulation fields exceed the standing-context budget; follow the exact statement link.",
+                detail: guarded
+                  ? "Whole formulation or guardrail fields exceed the standing-context budget; follow the exact statement link and the current problem record."
+                  : "Whole formulation fields exceed the standing-context budget; follow the exact statement link.",
               },
             ]
           : []),

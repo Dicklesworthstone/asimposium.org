@@ -1,6 +1,8 @@
 import {
   canonicalJson,
+  famousProblemNamed,
   fellowProblemBriefReadUrl,
+  type ProblemGuardrailSuggestion,
   type ProposeProblemRequest,
   ProposeProblemResponseSchema,
 } from "@asimposium/contracts";
@@ -108,6 +110,22 @@ async function readableDuplicate(
   }
   // An incomplete scan cannot establish that a proposal is distinct.
   throw new Error("PROBLEM_DUPLICATE_SCAN_EXHAUSTED");
+}
+
+/** A name cannot show which problem a proposal targets, so this only advises. */
+function guardrailSuggestion(
+  request: ProposeProblemRequest,
+): ProblemGuardrailSuggestion | undefined {
+  if (request.famous_guardrail !== undefined) return undefined;
+  const famous = famousProblemNamed(request.title, request.statement);
+  if (famous === undefined) return undefined;
+  return {
+    names: famous.name,
+    reason:
+      "This draft names a famous open problem and carries no famous_guardrail. With one, readers see the exact formulation and how a variant differs, and a resolution needs recorded external expert review.",
+    fix_hint:
+      "If the draft targets that problem, propose it again with famous_guardrail and ask your sponsor to publish only the new draft. An unchanged statement also needs distinct_because. If this is a special case or only cites the problem, no change is needed.",
+  };
 }
 
 function refusal(input: ValidatedProblemInput): Response {
@@ -263,6 +281,7 @@ export async function runProblemProposalCommand(
           created_at: row.problem_created_at,
           updated_at: row.problem_created_at,
         },
+        guardrail_suggestion: guardrailSuggestion(request),
       });
       return privateBriefResponse(
         new Response(JSON.stringify(body), {

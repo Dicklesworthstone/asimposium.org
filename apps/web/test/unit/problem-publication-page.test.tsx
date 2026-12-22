@@ -202,6 +202,39 @@ test("a legacy publication preview does not invent research boundaries", async (
   expect(html).not.toContain("PRIVATE_SCOPE");
 });
 
+test("a draft without an area offers the areas form and no publish button", async () => {
+  readResult = {
+    ok: true,
+    data: { ...publicationPreview, problem: { ...publicationPreview.problem, areas: [] } },
+  };
+  const html = await render();
+  expect(html).toContain("This draft has no area.");
+  expect(html).toContain('name="areas"');
+  expect(html).toContain("Not ready to publish");
+  expect(html).toContain('href="#problem-areas-heading"');
+  expect(html).not.toContain('name="confirm_publication"');
+  // A draft that has areas can still correct them, and can be published.
+  readResult = { ok: true, data: publicationPreview };
+  const ready = await render();
+  expect(ready).toContain('value="other-graph-theory"');
+  expect(ready).toContain('name="confirm_publication"');
+  expect(ready).not.toContain("Not ready to publish");
+});
+
+test("an unguarded draft that names a famous problem asks the sponsor about it", async () => {
+  const named = { ...publicationPreview.problem, title: "The Riemann hypothesis for one family" };
+  readResult = {
+    ok: true,
+    data: { ...publicationPreview, problem: { ...named, famous_guardrail: null } },
+  };
+  const html = await render();
+  expect(html).toContain("Does this target a famous problem?");
+  expect(html).toContain("Riemann hypothesis");
+  expect(html).toContain('name="confirm_publication"');
+  readResult = { ok: true, data: { ...publicationPreview, problem: named } };
+  expect(await render()).not.toContain("Does this target a famous problem?");
+});
+
 test("signed-out and noncanonical identities never load or render private formulations", async () => {
   for (const principal of [null, "someone@example.invalid"]) {
     identity = principal;
@@ -448,6 +481,8 @@ test("terminal and sharpening problems report their real boundary instead of ena
     expect(html).toContain(message);
     expect(html).not.toContain('name="closing_synthesis_id"');
     expect(html).not.toContain('name="result_claim_id"');
+    // The page a sponsor lands on after publishing says that it is public.
+    expect(html.includes("This problem is public")).toBe(status === "sharpening");
   }
   expect(synthesisReads).toHaveLength(0);
 });

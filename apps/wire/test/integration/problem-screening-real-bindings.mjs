@@ -16,7 +16,17 @@ import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 // Not covered: the real Workers AI classifier (staging, rs5n) or Google OAuth.
 
 await runLocalWorkerJourney(
-  async ({ call, enroll, sponsorCall, reviseStatement, fixtures, env, clearScreeningPosture }) => {
+  async ({
+    call,
+    enroll,
+    sponsorCall,
+    reviseStatement,
+    fixtures,
+    env,
+    worker,
+    origin,
+    clearScreeningPosture,
+  }) => {
     const OWNER = "usr_problem_screen_owner";
     const author = await enroll("problem-screen-author", OWNER);
     let proposals = 0;
@@ -172,6 +182,23 @@ await runLocalWorkerJourney(
     // otherwise-valid terminal actions, not refusals at an earlier precondition.
     await fixtures.setScreenMode("pass");
     await clearScreeningPosture(OWNER);
+
+    // Once it passes, the problem that resembles another one shows why it is
+    // distinct on every public page (ejsx.65).
+    await lifecycle(guarded, { action: "publish" }, 200);
+    const distinct = await publicFace(guarded);
+    assert.deepEqual(
+      distinct.items
+        ?.filter((item) => item.kind === "problem-distinct-because")
+        .map((item) => [item.id, item.body, item.untrusted]),
+      [["S@1-distinct-because", rationale, true]],
+      "the public page carries the recorded distinction",
+    );
+    for (const path of [`/p/${guarded}.md`, `/p/${guarded}/full.md`]) {
+      const page = await worker.fetch(`${origin}${path}`);
+      assert.equal(page.status, 200, path);
+      assert.ok((await page.text()).includes(rationale), `${path} shows the distinction`);
+    }
     // Terminal-action fixtures start on another day. Their screening checks
     // keep normal creation enforcement and accounting enabled.
     await env.DB.prepare(

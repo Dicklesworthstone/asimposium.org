@@ -24,6 +24,7 @@
 import type { ClaimFaceResponse, HonorsResponse, ProblemFaceResponse } from "@asimposium/contracts";
 import {
   FAMOUS_PROBLEM_GUARDRAIL_NOTICE,
+  FAMOUS_PROBLEMS,
   ProblemResolutionRecordSchema,
   SINGLE_TEAM_PROBLEM_NOTICE,
 } from "@asimposium/contracts";
@@ -138,16 +139,7 @@ export function assertShareHonesty(text: string): void {
 /**
  * Known famous problems where extraordinary evidence guardrails apply unconditionally.
  */
-const KNOWN_FAMOUS_PROBLEM_IDS = new Set([
-  "P-4DSP", // Smooth 4D Poincaré conjecture (SP4D flagship)
-  "P-RH", // Riemann hypothesis
-  "P-PNP", // P versus NP
-  "P-BSD", // Birch and Swinnerton-Dyer conjecture
-  "P-HODGE", // Hodge conjecture
-  "P-NSE", // Navier-Stokes existence and smoothness
-  "P-YM", // Yang-Mills existence and mass gap
-  "P-COL", // Collatz conjecture
-]);
+const KNOWN_FAMOUS_PROBLEM_IDS = new Set(FAMOUS_PROBLEMS.map(({ id }) => id));
 
 export function isFamousProblem(
   problemId: string,

@@ -89,6 +89,35 @@ test("parallel same-key proposals elect one exact private draft and retain only 
   expect(f.sql.query("PRAGMA foreign_key_check").all()).toEqual([]);
 });
 
+test("a proposal that names a famous problem is accepted with a suggestion, never refused", async () => {
+  const f = await fixture();
+  const named = { ...formulation, title: "The Collatz conjecture for one residue class" };
+  const first = await f.propose(named, "names-famous");
+  expect(first.status).toBe(201);
+  const body = ProposeProblemResponseSchema.parse(await first.json());
+  expect(body.guardrail_suggestion?.names).toBe("Collatz conjecture");
+  expect(body.guardrail_suggestion?.fix_hint).toContain("famous_guardrail");
+  expect(await (await f.propose(named, "names-famous")).json()).toEqual(body);
+
+  const guarded = await f.propose(
+    {
+      ...named,
+      statement: `${formulation.statement} The famous problem is stated apart.`,
+      famous_guardrail: {
+        canonical_formulation: "Every positive integer reaches 1 under the map.",
+        variant_distinctions: "Only one residue class is considered.",
+        authoritative_references: ["A published survey of the problem."],
+        standing_banner: "The famous problem is open.",
+      },
+    },
+    "guarded-famous",
+  );
+  expect(guarded.status, await guarded.clone().text()).toBe(201);
+  expect(
+    ProposeProblemResponseSchema.parse(await guarded.json()).guardrail_suggestion,
+  ).toBeUndefined();
+});
+
 test("an accepted key cannot identify changed prose, and an ordinary new-key duplicate is still refused", async () => {
   const f = await fixture();
   const first = await f.propose(formulation, "accepted");

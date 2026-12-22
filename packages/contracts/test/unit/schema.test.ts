@@ -419,6 +419,7 @@ function problemFixtures(directory: "valid" | "invalid"): readonly ProblemFixtur
           retirement_response: true,
           merge_response: true,
           fork_response: true,
+          areas_response: true,
         }),
       };
     const operationalSchema = operationalSchemas[filename];

@@ -1,5 +1,6 @@
 import {
   ProblemAdmissionModeSchema,
+  ProblemAreasResponseSchema,
   ProblemDetailSchema,
   ProblemLifecycleActionRequestSchema,
   ProblemStatementProposalIdSchema,
@@ -30,7 +31,10 @@ import type { Env } from "../env";
 import { validatedProblem } from "../http/envelope";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content";
 import { hardDeletePrivateDraft, RetentionError } from "../krater/retention";
-import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read.ts";
+import {
+  readPublishedProblemFormulation,
+  readPublishedProblemGovernance,
+} from "../ledger/problem-formulation-read.ts";
 import { readPublishedProblemResolution } from "../ledger/problem-resolution-read.ts";
 import { sponsorProblemHideHttp } from "../moderation/problem-hide.ts";
 import { sponsorCaseActorId } from "../moderation/store";
@@ -499,9 +503,15 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
             >()
         : publicFormulation?.problem;
 
-    const famousGuardrail = problem.famous_guardrail
-      ? JSON.parse(problem.famous_guardrail)
-      : undefined;
+    // A public guardrail is read from the publication that carried it, so it is
+    // withheld with that publication. The row alone still says one applies.
+    const guardedInPublic = problem.famous_guardrail !== null && problem.status !== "private-draft";
+    const famousGuardrail = guardedInPublic
+      ? ((await readPublishedProblemGovernance(db, problemId, problem.public_seq))?.guardrail ??
+        undefined)
+      : problem.famous_guardrail
+        ? JSON.parse(problem.famous_guardrail)
+        : undefined;
 
     const resolution =
       problem.status === "resolved"
@@ -539,6 +549,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           distinct_because: statementRow?.distinct_because ?? undefined,
           areas: ProblemDetailSchema.shape.areas.parse(JSON.parse(problem.areas)),
           famous_guardrail: famousGuardrail,
+          has_famous_guardrail: guardedInPublic ? true : undefined,
           resolution,
           admission_mode:
             ProblemAdmissionModeSchema.safeParse(problem.admission_mode).data ?? "open",
@@ -949,7 +960,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
         title: "Invalid problem lifecycle request body",
         detail: "The request body did not match the problem lifecycle action contract.",
         fixHint:
-          "Specify a valid lifecycle action: publish, revise-statement, enter-result-review, resolve, retire, set-admission-mode, manage-steward, manage-member, set-writer-cap, merge, or fork.",
+          "Specify a valid lifecycle action: publish, revise-statement, enter-result-review, resolve, retire, set-admission-mode, manage-steward, manage-member, set-writer-cap, set-areas, merge, or fork.",
         rule: "A5",
         extensions: {
           schema: PROBLEMS_SCHEMA_URL,
@@ -1074,6 +1085,38 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           { "cache-control": "private, no-store" },
         );
       }
+      if (action.action === "set-areas") {
+        const areas = [...new Set(action.areas)];
+        const refused = await draftWrite([
+          db
+            .prepare(
+              "UPDATE problems SET areas = ?, updated_at = ? WHERE id = ? AND status = 'private-draft'",
+            )
+            .bind(JSON.stringify(areas), now, problemId),
+        ]);
+        if (refused) return refused;
+        return c.json(
+          ProblemAreasResponseSchema.parse({ problem: { id: problemId, areas, updated_at: now } }),
+          200,
+          { "cache-control": "private, no-store" },
+        );
+      }
+    }
+    if (action.action === "set-areas") {
+      return validatedProblem({
+        status: 409,
+        code: "OBJECT_VERSION_CONFLICT",
+        title: "The problem is already public",
+        detail: "Areas can be set only on a private draft. Publication records them for good.",
+        fixHint:
+          "Fork this problem to a private draft, set the areas of the fork, then publish it.",
+        rule: "A5",
+        extensions: {
+          schema: PROBLEMS_SCHEMA_URL,
+          suggested_action: "refetch_and_reapply",
+          example: { action: "fork", title: "A title for the fork" },
+        },
+      });
     }
 
     // P7 applies to all public lifecycle prose, including sponsor governance.

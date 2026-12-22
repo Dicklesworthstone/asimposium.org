@@ -6,7 +6,8 @@ import {
 } from "../fixtures/problem-publication";
 
 mock.module("server-only", () => ({}));
-const { stoaProblemPublicationPreview, stoaPublishProblem } = await import("../../lib/stoa");
+const { stoaProblemPublicationPreview, stoaPublishProblem, stoaSetProblemAreas } =
+  await import("../../lib/stoa");
 const { stoaPublishSynthesisDraft } = await import("../../lib/problem-governance");
 const envKeys = ["STOA_ORIGIN", "SERVICE_ENVELOPE_PRIVATE_KEY_HEX", "SERVICE_ENVELOPE_KID"] as const;
 const realFetch = globalThis.fetch;
@@ -55,6 +56,36 @@ test("private preview and publication sign the exact route, principal and review
       expect(body).not.toContain("PRIVATE_STATEMENT");
     }
   }
+});
+
+test("setting areas signs the lifecycle route and accepts only its own receipt", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  let areas = ["number-theory"];
+  let id = publicationProblem;
+  globalThis.fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    return Response.json({ problem: { id, areas, updated_at: "2026-12-22T09:00:00.000Z" } });
+  }) as unknown as typeof fetch;
+  const set = (requested: string[], problem = publicationProblem) =>
+    stoaSetProblemAreas(publicationSponsor, problem, requested, "areas-key");
+  expect(await set(["number-theory", "number-theory"])).toMatchObject({ ok: true });
+  const path = `/v1/sponsors/problems/${publicationProblem}/lifecycle`;
+  expect(calls[0]?.url).toBe(`${PRODUCTION_STOA_ORIGIN}${path}`);
+  const headers = new Headers(calls[0]?.init.headers);
+  expect(headers.get("idempotency-key")).toBe("areas-key");
+  expect(JSON.parse(headers.get(SERVICE_ENVELOPE_HEADER) ?? "{}").claims).toMatchObject({
+    route: path, principal_id: publicationSponsor, action: "problem-lifecycle",
+    payload_sha256: await payloadDigest(String(calls[0]?.init.body)),
+  });
+  areas = ["combinatorics"];
+  expect(await set(["number-theory"])).toEqual({ ok: false, reason: "unreachable" });
+  areas = ["number-theory"];
+  id = "P-OTHER";
+  expect(await set(["number-theory"])).toEqual({ ok: false, reason: "unreachable" });
+  const sent = calls.length;
+  for (const [requested, problem] of [[[], publicationProblem], [["Not a slug"], publicationProblem], [["number-theory"], "../private"]] as const)
+    expect(await set([...requested], problem)).toMatchObject({ ok: false, status: 400 });
+  expect(calls).toHaveLength(sent);
 });
 
 test("a schema-valid preview for another problem or principal is refused", async () => {

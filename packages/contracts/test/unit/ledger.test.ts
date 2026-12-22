@@ -737,6 +737,11 @@ test("the published ledger schema preserves the public face safety boundary", as
     "problem-scope",
     "problem-out-of-scope",
     "problem-success-criteria",
+    "problem-distinct-because",
+    "guardrail-formulation",
+    "guardrail-distinctions",
+    "guardrail-references",
+    "guardrail-banner",
   ]);
   const claimItem = variants[0];
   if (claimItem === undefined) throw new Error("Published schema has no claim item");

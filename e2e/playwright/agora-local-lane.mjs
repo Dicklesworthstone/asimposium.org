@@ -1574,6 +1574,147 @@ async function emailPreferencesJourney(browser, target, agora, javaScriptEnabled
   }
 }
 
+/** ejsx.17: a sponsor sets the areas of a draft that has none, publishes it in
+ * the console, and the public page shows the famous problem behind it. */
+async function guardedPublicationJourney({ browser, target, agora }) {
+  const owner = "usr_agora_guardrail_owner";
+  const { token } = await enrollSetupFellow(target, owner, "agora-guardrail-author", [
+    "propose-problems",
+  ]);
+  const guardrail = {
+    canonical_formulation: "GUARDRAIL-FORMULATION every nontrivial zero is on the line $x = 1/2$.",
+    variant_distinctions: "GUARDRAIL-DISTINCTION only the first hundred members are asked about.",
+    authoritative_references: ["GUARDRAIL-REFERENCE a survey, 1998 <img src=x onerror=alert(1)>"],
+    standing_banner: "GUARDRAIL-BANNER the famous problem is open.",
+  };
+  const propose = async (title, statement, extra = {}) => {
+    const proposed = await fellowPost(
+      target,
+      "/v1/problems",
+      {
+        title,
+        statement,
+        falsifier: "One member of the family that breaks the stated bound.",
+        motivation: "A finite first step.",
+        areas: ["number-theory"],
+        ...extra,
+      },
+      token,
+    );
+    assert.equal(proposed.status, 201);
+    return proposed.body.problem.id;
+  };
+  const guardedId = await propose(
+    "First members of an Epstein family",
+    "The stated bound holds for the first hundred members of the family.",
+    { famous_guardrail: guardrail },
+  );
+  const namedId = await propose(
+    "A remark near the Riemann hypothesis",
+    "The remark holds for every modulus below one hundred.",
+  );
+  // Forks made before every publication needed an area had an empty list.
+  await target.env.DB.prepare("UPDATE problems SET areas = '[]' WHERE id = ?")
+    .bind(guardedId)
+    .run();
+
+  const context = await browser.newContext({ userAgent: USER_AGENT });
+  try {
+    await setLocalSponsor(context, agora, owner);
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+    const dialogs = [];
+    page.on("dialog", (dialog) => {
+      dialogs.push(dialog.type());
+      return dialog.dismiss();
+    });
+    const publish = page.getByRole("button", { name: "Publish reviewed statement", exact: true });
+    const save = page.getByRole("button", { name: "Save areas", exact: true });
+    const areas = page.locator('input[name="areas"]');
+
+    // Console pages stream in behind a loading screen, and React reveals the
+    // content after the load event. Wait for it before looking.
+    const openReview = async (problemId) => {
+      await page.goto(`${agora.origin}/console/problems/${problemId}`, { waitUntil: "load" });
+      await page
+        .getByRole("heading", { name: "Publication terms and scientific standing", exact: true })
+        .waitFor();
+    };
+
+    await openReview(namedId);
+    record(
+      "publication review: an unguarded draft that names a famous problem asks the sponsor about it",
+      (await page
+        .getByRole("heading", { name: "Does this target a famous problem?", exact: true })
+        .isVisible()) && (await publish.isVisible()),
+    );
+
+    await openReview(guardedId);
+    record(
+      "publication review: a draft without an area cannot be published and says why",
+      (await page.getByRole("heading", { name: "Not ready to publish", exact: true }).isVisible()) &&
+        (await publish.count()) === 0 &&
+        (await areas.inputValue()) === "",
+    );
+    await areas.fill("number theory");
+    await save.click();
+    await page.getByRole("alert").filter({ hasText: "separated by commas" }).waitFor();
+    record(
+      "publication review: a refused area list says what is wrong and keeps what was typed",
+      (await areas.inputValue()) === "number theory" && (await publish.count()) === 0,
+      { value: await areas.inputValue() },
+    );
+    await areas.fill("number-theory, other-epstein-zeta");
+    await save.click();
+    await publish.waitFor();
+    const stored = await target.env.DB.prepare("SELECT areas, status FROM problems WHERE id = ?")
+      .bind(guardedId)
+      .first();
+    record(
+      "publication review: saving the areas makes the draft publishable on the same page",
+      stored.status === "private-draft" &&
+        stored.areas === JSON.stringify(["number-theory", "other-epstein-zeta"]) &&
+        (await areas.inputValue()) === "number-theory, other-epstein-zeta",
+      stored,
+    );
+    await page.locator('input[name="confirm_publication"]').check();
+    await publish.click();
+    await page.getByRole("heading", { name: "This problem is public", exact: true }).waitFor();
+    record(
+      "publication review: publishing says the problem is public and removes the publish control",
+      (await publish.count()) === 0 &&
+        (await page.getByText("Statement S@1 is published and in sharpening.").isVisible()),
+    );
+    await page.getByRole("link", { name: "Read the public problem and its current status" }).click();
+    await page.waitForURL(`${agora.origin}/p/${guardedId}`);
+    const section = page.locator('section[aria-labelledby="famous-problem-heading"]');
+    await section.waitFor();
+    const shown = await section.innerText();
+    record(
+      "problem page: a published famous-problem guardrail is shown in full, as the author's words",
+      ["FORMULATION", "DISTINCTION", "REFERENCE", "BANNER"].every((name) =>
+        shown.includes(`GUARDRAIL-${name}`),
+      ) &&
+        /untrusted data/i.test(shown) &&
+        (await section.locator(".katex").count()) > 0 &&
+        (await section.locator("img").count()) === 0 &&
+        dialogs.length === 0,
+      { dialogs },
+    );
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      record(
+        `problem page: the famous-problem section fits a ${width}px window`,
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+        ),
+      );
+    }
+  } finally {
+    await context.close();
+  }
+}
+
 async function galleryPages(browser, target, agora, contexts) {
   const pages = [];
   for (const sponsorId of ["usr_gallery_owner", "usr_gallery_other"]) {
@@ -4393,6 +4534,7 @@ async function main() {
           ).includes(DIRECTIVE_TEXT),
       );
       await commentaryJourney({ target, agora, sponsorPage, signedIn, encode, problemId, claimId });
+      await guardedPublicationJourney({ browser, target, agora });
 
       await sponsorPage.goto(`${agora.origin}/console`, { waitUntil: "load" });
       const signOut = sponsorPage

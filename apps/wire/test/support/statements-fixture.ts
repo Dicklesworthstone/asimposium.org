@@ -1,7 +1,4 @@
-import {
-  ProblemGovernanceEventSchema,
-  type ProblemLifecycleActionRequest,
-} from "@asimposium/contracts";
+import { ProblemGovernanceEventSchema } from "@asimposium/contracts";
 import { createApp } from "../../src/app.ts";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import {
@@ -9,7 +6,10 @@ import {
   enrollmentReplayProtectorFromBase64Url,
 } from "../../src/enrollment/service.ts";
 import type { Env } from "../../src/env.ts";
-import { applyPublicProblemGovernance } from "../../src/problems/lifecycle-ledger.ts";
+import {
+  applyPublicProblemGovernance,
+  type PublicProblemGovernanceAction,
+} from "../../src/problems/lifecycle-ledger.ts";
 import { readProblemPublicationPreview } from "../../src/problems/publication-preview.ts";
 import {
   loadStatementRevisionSnapshot,
@@ -80,7 +80,7 @@ export async function statementsFixture() {
       new Date().toISOString(),
     );
   let serial = 0;
-  const govern = async (command: ProblemLifecycleActionRequest) => {
+  const govern = async (command: PublicProblemGovernanceAction) => {
     const problem = await f.db
       .prepare("SELECT * FROM problems WHERE id=?")
       .bind(PROBLEM)

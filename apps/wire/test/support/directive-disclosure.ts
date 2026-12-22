@@ -106,7 +106,7 @@ export async function directiveDisclosureFixture(
   if (options.publishProblem) {
     const formulation = "Establish the finite bound.";
     sql
-      .query(`UPDATE problems SET status='private-draft', title='Disclosure review',
+      .query(`UPDATE problems SET status='private-draft', title='Disclosure review', areas='["combinatorics"]',
       sponsor_id=?, created_by_fellow_id=? WHERE id=?`)
       .run(DISCLOSURE_SPONSOR, binding.fellowId, DISCLOSURE_PROBLEM);
     sql

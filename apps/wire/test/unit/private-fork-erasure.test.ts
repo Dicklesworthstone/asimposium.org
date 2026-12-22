@@ -1,8 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  type ProblemLifecycleActionRequest,
-  PublicLedgerProblemIdSchema,
-} from "@asimposium/contracts";
+import { PublicLedgerProblemIdSchema } from "@asimposium/contracts";
 import { readSponsorDataExportPage } from "../../src/enrollment/account-export.ts";
 import type { EnrollmentService, FellowCredentialBinding } from "../../src/enrollment/service.ts";
 import type { Env } from "../../src/env.ts";
@@ -10,7 +7,10 @@ import {
   hardDeletePrivateDraft,
   privateDraftDeletionStatements,
 } from "../../src/krater/retention.ts";
-import { applyPublicProblemGovernance } from "../../src/problems/lifecycle-ledger.ts";
+import {
+  applyPublicProblemGovernance,
+  type PublicProblemGovernanceAction,
+} from "../../src/problems/lifecycle-ledger.ts";
 import { readProblemPublicationPreview } from "../../src/problems/publication-preview.ts";
 import { createProblemRouter } from "../../src/problems/router.ts";
 import { r2Shaped } from "../support/bindings.ts";
@@ -27,7 +27,7 @@ test("lawful fork erasure removes private content while retaining empty identity
     f.sql
       .query("UPDATE problems SET status='private-draft', created_by_fellow_id=? WHERE id=?")
       .run(FELLOW, PROBLEM);
-    const apply = (action: ProblemLifecycleActionRequest, key: string) =>
+    const apply = (action: PublicProblemGovernanceAction, key: string) =>
       applyPublicProblemGovernance(
         f.db,
         f.sql.query("SELECT * FROM problems WHERE id=?").get(PROBLEM) as Parameters<

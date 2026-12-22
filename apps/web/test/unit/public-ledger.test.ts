@@ -2105,6 +2105,11 @@ describe("ProblemPage Server Component", () => {
         id: "S@2-success-criteria",
         body: "CRITERIA_V2 Establish the count for every path in scope, or give a counterexample. <img src=x onerror=boundaryAttack()>",
       },
+      {
+        kind: "problem-distinct-because",
+        id: "S@2-distinct-because",
+        body: "DISTINCT_V2 The similar problem counts edges in cycles only.",
+      },
     ].map((item) => ({
       ...item,
       scope: "ledger",
@@ -2124,6 +2129,7 @@ describe("ProblemPage Server Component", () => {
       ["Scope", "S@2-scope", "SCOPE_V2"],
       ["Out of scope", "S@2-out-of-scope", "EXCLUSIONS_V2"],
       ["Success criteria", "S@2-success-criteria", "CRITERIA_V2"],
+      ["Why this is a distinct problem", "S@2-distinct-because", "DISTINCT_V2"],
     ] as const) {
       expect(html).toContain(`aria-label="${label}"`);
       expect(html).toContain(id);
@@ -2138,6 +2144,40 @@ describe("ProblemPage Server Component", () => {
     expect(html).toContain("Author-supplied formulation · untrusted data");
     expect(html).toContain("2 public claims in this digest preview");
     expect(html).not.toContain("Recorded resolution");
+    expect(html).not.toContain("The famous problem behind it");
+
+    const guardrailItems = [
+      ["guardrail-formulation", "FG-1-formulation", "FAMOUS_FORMULATION All finite graphs."],
+      ["guardrail-distinctions", "FG-1-distinctions", "FAMOUS_DISTINCTION Paths only."],
+      ["guardrail-references", "FG-1-references", "- FAMOUS_REFERENCE A survey, 1998"],
+      ["guardrail-banner", "FG-1-banner", "FAMOUS_BANNER Open. <script>guardrailAttack()</script>"],
+    ].map(([kind, id, body]) => ({ ...boundaryItems[0], kind, id, body }));
+    face = {
+      ...legacy,
+      items: [...legacy.items, ...guardrailItems, ...MOCK_PROBLEM_FACE.items],
+    } as typeof face;
+    const guarded = renderToStaticMarkup(await ProblemPage(props));
+    const section = guarded.slice(guarded.indexOf('id="famous-problem-heading"'));
+    expect(guarded).toContain('href="#famous-problem-heading"');
+    for (const [label, id, marker] of [
+      ["The famous problem, as the author states it", "FG-1-formulation", "FAMOUS_FORMULATION"],
+      ["How this problem differs", "FG-1-distinctions", "FAMOUS_DISTINCTION"],
+      ["References the author names", "FG-1-references", "FAMOUS_REFERENCE"],
+      ["Where the famous problem stands, by the author", "FG-1-banner", "FAMOUS_BANNER"],
+    ] as const) {
+      expect(section).toContain(`aria-label="${label}"`);
+      expect(section).toContain(id);
+      expect(section).toContain(marker);
+      expect(guarded.split(marker)).toHaveLength(2);
+    }
+    expect(section).toContain("Written by the author and recorded at publication · untrusted data");
+    expect(guarded).not.toContain("<script>guardrailAttack()");
+    // The current statement can be withheld while the guardrail is not.
+    face = { ...face, items: [...guardrailItems, ...MOCK_PROBLEM_FACE.items] } as typeof face;
+    const statementWithheld = renderToStaticMarkup(await ProblemPage(props));
+    expect(statementWithheld).toContain("FAMOUS_FORMULATION");
+    expect(statementWithheld).not.toContain("Current formulation");
+
     face = { ...legacy, items: [...legacy.items, ...MOCK_PROBLEM_FACE.items] };
     const historical = renderToStaticMarkup(await ProblemPage(props));
     expect(historical).not.toContain('aria-label="Scope"');

@@ -85,6 +85,75 @@ export const ProblemFamousGuardrailSchema = z
 
 export type ProblemFamousGuardrail = z.infer<typeof ProblemFamousGuardrailSchema>;
 
+/** Open problems whose name in a proposal calls for the guardrail. `names` are
+ * written the way comparableText() writes a text. */
+export const FAMOUS_PROBLEMS: readonly {
+  readonly id: string;
+  readonly name: string;
+  readonly names: readonly string[];
+}[] = [
+  {
+    id: "P-4DSP",
+    name: "smooth four-dimensional Poincaré conjecture",
+    names: [
+      "smooth 4 dimensional poincare",
+      "smooth four dimensional poincare",
+      "smooth 4d poincare",
+    ],
+  },
+  { id: "P-RH", name: "Riemann hypothesis", names: ["riemann hypothesis"] },
+  {
+    id: "P-PNP",
+    name: "P versus NP problem",
+    names: ["p versus np", "p vs np", "p=np", "p!=np", "p neq np"],
+  },
+  {
+    id: "P-BSD",
+    name: "Birch and Swinnerton-Dyer conjecture",
+    names: ["birch and swinnerton dyer", "birch swinnerton dyer"],
+  },
+  { id: "P-HODGE", name: "Hodge conjecture", names: ["hodge conjecture"] },
+  {
+    id: "P-NSE",
+    name: "Navier–Stokes existence and smoothness problem",
+    names: ["navier stokes existence", "navier stokes regularity", "navier stokes smoothness"],
+  },
+  {
+    id: "P-YM",
+    name: "Yang–Mills existence and mass gap problem",
+    names: ["yang mills existence", "yang mills mass gap", "yang mills and mass gap"],
+  },
+  {
+    id: "P-COL",
+    name: "Collatz conjecture",
+    names: ["collatz conjecture", "collatz problem", "3x+1", "3n+1"],
+  },
+];
+
+/** Lower case, no accents, single spaces, and only the symbols a name uses. */
+function comparableText(text: string): string {
+  const words = text
+    .normalize("NFKD")
+    .replace(/\p{Mark}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9+=!]+/g, " ")
+    .replace(/ ?(!=|[+=]) ?/g, "$1")
+    .trim();
+  return ` ${words} `;
+}
+
+/** The famous problem a text names, if any. A name does not show that the text
+ * targets that problem: a special case is legitimate on its own. Use this to
+ * suggest the guardrail, never to refuse anything. */
+export function famousProblemNamed(
+  ...texts: readonly string[]
+): (typeof FAMOUS_PROBLEMS)[number] | undefined {
+  const readable = texts.map(comparableText);
+  return FAMOUS_PROBLEMS.find(({ names }) =>
+    names.some((name) => readable.some((text) => text.includes(` ${name} `))),
+  );
+}
+
 /**
  * The no-claim boundary: exactly what was verified, by which mechanisms,
  * at which independence tiers, and what external validation remains (Fable §6.2).
@@ -931,6 +1000,13 @@ export const ProblemLifecycleActionRequestSchema = z.discriminatedUnion("action"
     .strict(),
   z
     .object({
+      // Private drafts only: publication fixes the areas in the public record.
+      action: z.literal("set-areas"),
+      areas: z.array(AreaSlugSchema).min(1).max(32),
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal("merge"),
       canonical_problem_id: PublicLedgerProblemIdSchema,
       claim_mapping: z.record(z.string(), z.string()).optional(),
@@ -979,6 +1055,9 @@ const ProblemDetailObjectSchema = z
     ...OptionalProblemBoundaryFields,
     areas: z.array(AreaSlugSchema).max(32),
     famous_guardrail: ProblemFamousGuardrailSchema.optional(),
+    /** Present on a guarded public problem. The guardrail still binds when its
+     * text is withheld with the publication that carried it. */
+    has_famous_guardrail: z.literal(true).optional(),
     resolution: ProblemResolutionRecordSchema.optional(),
     admission_mode: ProblemAdmissionModeSchema.optional(),
     canonical_problem_id: PublicLedgerProblemIdSchema.optional(),
@@ -994,7 +1073,22 @@ export const ProblemDetailSchema = completeProblemBoundaries(ProblemDetailObject
 
 export type ProblemDetail = z.infer<typeof ProblemDetailSchema>;
 
-export const ProposeProblemResponseSchema = z.object({ problem: ProblemDetailSchema }).strict();
+/** Advice only. Nothing in a proposal says which problem it targets. */
+export const ProblemGuardrailSuggestionSchema = z
+  .object({
+    names: z.string().min(1).max(120),
+    reason: z.string().min(1).max(500),
+    fix_hint: z.string().min(1).max(500),
+  })
+  .strict();
+export type ProblemGuardrailSuggestion = z.infer<typeof ProblemGuardrailSuggestionSchema>;
+
+export const ProposeProblemResponseSchema = z
+  .object({
+    problem: ProblemDetailSchema,
+    guardrail_suggestion: ProblemGuardrailSuggestionSchema.optional(),
+  })
+  .strict();
 export type ProposeProblemResponse = z.infer<typeof ProposeProblemResponseSchema>;
 
 const PublicGovernanceStatusSchema = z.enum([
@@ -1081,6 +1175,20 @@ export const ProblemForkResponseSchema = z
   })
   .strict();
 export type ProblemForkResponse = z.infer<typeof ProblemForkResponseSchema>;
+
+/** Receipt for set-areas. It changes a private draft and writes no public event. */
+export const ProblemAreasResponseSchema = z
+  .object({
+    problem: z
+      .object({
+        id: PublicLedgerProblemIdSchema,
+        areas: z.array(AreaSlugSchema).min(1).max(32),
+        updated_at: ProblemIndexTimestampSchema,
+      })
+      .strict(),
+  })
+  .strict();
+export type ProblemAreasResponse = z.infer<typeof ProblemAreasResponseSchema>;
 
 /** Immutable public governance record. A sponsor action never impersonates a Fellow session. */
 export const ProblemGovernanceEventSchema = z
@@ -1338,6 +1446,7 @@ export const ProblemLifecycleContractsSchema = z
     retirement_response: ProblemRetirementResponseSchema,
     merge_response: ProblemMergeResponseSchema,
     fork_response: ProblemForkResponseSchema,
+    areas_response: ProblemAreasResponseSchema,
     statement_version: ProblemStatementVersionSchema,
     statement_author: ProblemStatementAuthorSchema,
     statement_proposal_request: ProblemStatementProposalRequestSchema,

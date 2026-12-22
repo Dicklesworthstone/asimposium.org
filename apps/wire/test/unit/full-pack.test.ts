@@ -520,7 +520,8 @@ const settlementPublications: readonly {
 function fixture() {
   const sql = new Database(":memory:");
   sql.exec(`
-    CREATE TABLE problems (id TEXT PRIMARY KEY, public_seq INTEGER, status TEXT, unlisted INTEGER);
+    CREATE TABLE problems (id TEXT PRIMARY KEY, public_seq INTEGER, status TEXT, unlisted INTEGER,
+      famous_guardrail TEXT);
     CREATE TABLE events (id TEXT PRIMARY KEY, problem_id TEXT, seq INTEGER, type TEXT,
       object_kind TEXT, object_id TEXT, object_version INTEGER, created_at TEXT,
       payload_sha256 TEXT, actor_fellow_id TEXT, actor_sponsor_id TEXT, actor_session_id TEXT,
@@ -531,7 +532,7 @@ function fixture() {
     CREATE TABLE projection_health (problem_id TEXT PRIMARY KEY, status TEXT, source_cursor INTEGER);
     CREATE TABLE workshop_objects (body_md TEXT);
     CREATE TABLE sessions (handback TEXT);
-    INSERT INTO problems VALUES ('P-DEMO',0,'active',0);
+    INSERT INTO problems VALUES ('P-DEMO',0,'active',0,NULL);
   `);
   sql.prepare("INSERT INTO workshop_objects VALUES (?)").run(PRIVATE);
   sql.prepare("INSERT INTO sessions VALUES (?)").run(PRIVATE);

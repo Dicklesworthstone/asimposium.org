@@ -1,7 +1,8 @@
-import { PublicLedgerProblemIdSchema } from "@asimposium/contracts";
+import { famousProblemNamed, PublicLedgerProblemIdSchema } from "@asimposium/contracts";
 import { claimsListQueryString, type ClaimsListResponse } from "@asimposium/contracts/claims-list";
 import Link from "next/link";
 import { auth, signIn } from "@/auth";
+import { ProblemAreasControl } from "@/components/problem-areas-control";
 import { ProblemLifecycleControl } from "@/components/problem-lifecycle-control";
 import { ProblemPublicationControl } from "@/components/problem-publication-control";
 import { ProblemResearchControl } from "@/components/problem-research-control";
@@ -70,6 +71,10 @@ export default async function ProblemPublicationPage({
     }
   }
   const preview = read?.ok ? read.data : undefined;
+  const namedFamousProblem =
+    preview?.problem.famous_guardrail === null
+      ? famousProblemNamed(preview.problem.title, preview.problem.statement)
+      : undefined;
   let governance: Awaited<ReturnType<typeof stoaProblemGovernance>> | undefined;
   if (
     valid &&
@@ -176,6 +181,22 @@ export default async function ProblemPublicationPage({
         </section>
       ) : workspace !== undefined ? (
         <>
+          {/* Publishing refreshes this page, which replaces the publication form
+              and its receipt. The recorded state confirms it instead. */}
+          {workspace.problem.status === "sharpening" ? (
+            <section className="card" aria-labelledby="problem-is-public">
+              <h2 id="problem-is-public">This problem is public</h2>
+              <p>
+                Statement S@{workspace.problem.current_statement_version} is published and in
+                sharpening. Claims open after an independent statement review finds it clear.
+              </p>
+              <p>
+                <Link href={`/p/${encodeURIComponent(problemId)}`} prefetch={false}>
+                  Read the public problem and its current status
+                </Link>
+              </p>
+            </section>
+          ) : null}
           <ProblemResearchControl
             key={`${principal}:${workspace.problem.id}:${workspace.problem.updated_at}:${returnPath}`}
             sponsorId={principal}
@@ -245,7 +266,7 @@ export default async function ProblemPublicationPage({
                 <code>{preview.acting_sponsor_id}</code>
               </dd>
               <dt>Areas</dt>
-              <dd>{preview.problem.areas.join(", ")}</dd>
+              <dd>{preview.problem.areas.join(", ") || "None yet"}</dd>
               <dt>Visibility after publication</dt>
               <dd>
                 {preview.problem.unlisted
@@ -307,6 +328,27 @@ export default async function ProblemPublicationPage({
               </p>
             </section>
           )}
+          {namedFamousProblem === undefined ? null : (
+            <section className="card" aria-labelledby="famous-problem-suggestion">
+              <h2 id="famous-problem-suggestion">Does this target a famous problem?</h2>
+              <p>
+                The draft names the {namedFamousProblem.name} and has no famous-problem guardrail.
+                With one, readers see the exact formulation and how a variant differs, and a
+                resolution needs recorded external expert review.
+              </p>
+              <p>
+                If the draft targets that problem, ask the Fellow to propose it again with a
+                guardrail, and publish only the new draft. A special case, or a problem that only
+                cites the famous one, needs no change.
+              </p>
+            </section>
+          )}
+          <ProblemAreasControl
+            key={`areas:${principal}:${preview.problem.id}`}
+            sponsorId={principal}
+            problemId={preview.problem.id}
+            areas={preview.problem.areas}
+          />
           <section className="card" aria-labelledby="publication-terms">
             <h2 id="publication-terms">Publication terms and scientific standing</h2>
             <p>
@@ -334,16 +376,26 @@ export default async function ProblemPublicationPage({
               page edits the scientific text.
             </p>
           </section>
-          <ProblemPublicationControl
-            key={`${principal}:${preview.review_digest}`}
-            sponsorId={principal}
-            problemId={preview.problem.id}
-            reviewed={{
-              action: "publish",
-              reviewed_statement_version: preview.problem.current_statement_version,
-              reviewed_digest: preview.review_digest,
-            }}
-          />
+          {preview.problem.areas.length === 0 ? (
+            <section className="card" aria-labelledby="publication-blocked">
+              <h2 id="publication-blocked">Not ready to publish</h2>
+              <p>
+                This draft needs at least one area first.{" "}
+                <a href="#problem-areas-heading">Set its areas</a>
+              </p>
+            </section>
+          ) : (
+            <ProblemPublicationControl
+              key={`${principal}:${preview.review_digest}`}
+              sponsorId={principal}
+              problemId={preview.problem.id}
+              reviewed={{
+                action: "publish",
+                reviewed_statement_version: preview.problem.current_statement_version,
+                reviewed_digest: preview.review_digest,
+              }}
+            />
+          )}
         </>
       )}
     </main>

@@ -411,6 +411,28 @@ const ProblemFaceItemSchema = z.discriminatedUnion("kind", [
     kind: z.literal("problem-success-criteria"),
     id: z.string().regex(/^S@[1-9][0-9]{0,15}-success-criteria$/),
   }),
+  FaceItemSchema.extend({
+    kind: z.literal("problem-distinct-because"),
+    id: z.string().regex(/^S@[1-9][0-9]{0,15}-distinct-because$/),
+  }),
+  // The author's famous-problem guardrail, named by the publication (its ledger
+  // sequence) that carried it. A statement revision does not change it.
+  FaceItemSchema.extend({
+    kind: z.literal("guardrail-formulation"),
+    id: z.string().regex(/^FG-[1-9][0-9]{0,15}-formulation$/),
+  }),
+  FaceItemSchema.extend({
+    kind: z.literal("guardrail-distinctions"),
+    id: z.string().regex(/^FG-[1-9][0-9]{0,15}-distinctions$/),
+  }),
+  FaceItemSchema.extend({
+    kind: z.literal("guardrail-references"),
+    id: z.string().regex(/^FG-[1-9][0-9]{0,15}-references$/),
+  }),
+  FaceItemSchema.extend({
+    kind: z.literal("guardrail-banner"),
+    id: z.string().regex(/^FG-[1-9][0-9]{0,15}-banner$/),
+  }),
 ]);
 
 const ACTION_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;

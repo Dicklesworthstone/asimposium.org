@@ -84,8 +84,8 @@ export async function publicationContextFixture(
     statement = "Exact public problem statement.",
   ) => {
     sql
-      .query(`INSERT INTO problems(id,public_seq,status,title,sponsor_id,created_at,updated_at,chain_version,chain_digest)
-      VALUES(?,0,?,'Context problem',?,?,?,2,?)`)
+      .query(`INSERT INTO problems(id,public_seq,status,title,sponsor_id,created_at,updated_at,chain_version,chain_digest,areas)
+      VALUES(?,0,?,'Context problem',?,?,?,2,?,'["combinatorics"]')`)
       .run(id, status, SPONSOR, NOW(), NOW(), await genesisChainDigest(id));
     sql
       .query(`INSERT INTO problem_statement_versions(problem_id,version,statement,norm_hash,falsifier,motivation,created_at)

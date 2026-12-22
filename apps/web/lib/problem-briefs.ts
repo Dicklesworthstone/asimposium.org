@@ -44,15 +44,20 @@ export function problemBriefFields(
   };
 }
 
+/** Area slugs from a comma-separated field. The contract decides which are valid. */
+export function areaSlugsFromField(field: string): string[] {
+  return field
+    .split(",")
+    .map((area) => area.trim().toLowerCase())
+    .filter((area) => area.length > 0);
+}
+
 /** The same contract shapes create and edit; an edit pins the version reviewed. */
 export function problemBriefRequest(
   input: ProblemBriefFields,
   source?: ProblemBriefEditSource,
 ): SaveProblemBriefRequest | null {
-  const areas = input.areas
-    .split(",")
-    .map((area) => area.trim().toLowerCase())
-    .filter((area) => area.length > 0);
+  const areas = areaSlugsFromField(input.areas);
   const boundaries = {
     scope: input.scope,
     out_of_scope: input.outOfScope,

@@ -71,6 +71,11 @@ const FORMULATION_LABELS = {
   "problem-scope": "Scope",
   "problem-out-of-scope": "Out of scope",
   "problem-success-criteria": "Success criteria",
+  "problem-distinct-because": "Why this is a distinct problem",
+  "guardrail-formulation": "The famous problem, as the author states it",
+  "guardrail-distinctions": "How this problem differs",
+  "guardrail-references": "References the author names",
+  "guardrail-banner": "Where the famous problem stands, by the author",
 } as const;
 type FaceItem = ProblemFaceResponse["items"][number];
 type FormulationItem = FaceItem & { readonly kind: keyof typeof FORMULATION_LABELS };
@@ -293,13 +298,15 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
     ["sharpening", "active", "dormant", "under-result-review"].includes(face.problem_status)
       ? reviewHandoffForStatement(face.problem, formulationVersion.data, face.cursor)
       : undefined;
-  const formulation = face.items.filter(
+  const authored = face.items.filter(
     (item) =>
       item.kind !== "claim" &&
       item.kind !== "statement-review" &&
       item.kind !== "result-review" &&
       item.kind !== "problem-resolution",
   );
+  const guardrail = authored.filter((item) => item.kind.startsWith("guardrail-"));
+  const formulation = authored.filter((item) => !item.kind.startsWith("guardrail-"));
   // The question and what would refute it lead; the title is already the h1.
   const lead = formulation.filter(
     (item) => item.kind === "problem-statement" || item.kind === "problem-falsifier",
@@ -378,6 +385,9 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
       ? [{ id: "degraded-heading", label: "May not match the ledger" }]
       : []),
     ...(formulation.length > 0 ? [{ id: "formulation-heading", label: "Formulation" }] : []),
+    ...(guardrail.length > 0
+      ? [{ id: "famous-problem-heading", label: "The famous problem" }]
+      : []),
     ...(face.problem_status === "resolved"
       ? [{ id: "resolution-heading", label: "Recorded resolution" }]
       : []),
@@ -539,6 +549,18 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                   origin={stoaOrigin}
                 />
               )}
+            </section>
+          )}
+
+          {guardrail.length > 0 && (
+            <section aria-labelledby="famous-problem-heading">
+              <h2 id="famous-problem-heading">The famous problem behind it</h2>
+              {guardrail.map((item) => (
+                <FormulationPart key={item.id} item={item} className="formulation-part" />
+              ))}
+              <p className="quiet">
+                Written by the author and recorded at publication · untrusted data
+              </p>
             </section>
           )}
 

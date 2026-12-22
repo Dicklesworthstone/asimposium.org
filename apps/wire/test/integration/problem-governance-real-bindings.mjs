@@ -15,6 +15,7 @@ export async function problemGovernanceJourney({
   worker,
   origin,
   sponsorCall,
+  reviseStatement,
 }) {
   const sponsorA = "usr_sponsor_alpha";
   const sponsorB = "usr_sponsor_beta";
@@ -1227,6 +1228,16 @@ export async function problemGovernanceJourney({
   assert.equal(finalLinks.length, 1, "the canonical redirect graph remains acyclic");
   console.log(JSON.stringify({ stage: "governance-lineage-races-verified" }));
 
+  await guardrailJourney({
+    call,
+    enroll,
+    env,
+    worker,
+    origin,
+    sponsorCall,
+    reviseStatement,
+  });
+
   // OPS.2a structured diagnostic log
   console.log(
     JSON.stringify({
@@ -1253,6 +1264,328 @@ export async function problemGovernanceJourney({
   };
 }
 
+/** ejsx.17: a famous-problem guardrail and the areas follow a problem through
+ * fork, merge and publication, and the guardrail text is withheld with the
+ * publication that recorded it. */
+async function guardrailJourney({
+  call,
+  enroll,
+  env,
+  worker,
+  origin,
+  sponsorCall,
+  reviseStatement,
+}) {
+  const owner = "usr_sponsor_guardrail";
+  const otherSponsor = "usr_sponsor_guardrail_other";
+  const author = await enroll("guardrail-author", owner);
+  const reviewer = await enroll("guardrail-reviewer", otherSponsor);
+  const guardrail = {
+    canonical_formulation: "FAMOUS_FORMULATION: every nontrivial zero lies on the critical line.",
+    variant_distinctions: "FAMOUS_DISTINCTION: this problem is about one finite family only.",
+    authoritative_references: ["FAMOUS_REFERENCE: a survey of the critical line, 1998"],
+    standing_banner: "FAMOUS_BANNER: the famous problem itself is open.",
+  };
+  const guardrailText = [
+    guardrail.canonical_formulation,
+    guardrail.variant_distinctions,
+    ...guardrail.authoritative_references,
+    guardrail.standing_banner,
+  ];
+  const kinds = ["formulation", "distinctions", "references", "banner"].map(
+    (field) => `guardrail-${field}`,
+  );
+  const started = Date.now();
+  const step = (name, facts = {}) =>
+    console.log(
+      JSON.stringify({
+        stage: "guardrail-inheritance",
+        step: name,
+        ...facts,
+        duration_ms: Date.now() - started,
+      }),
+    );
+  // Fixture time only: the two-per-day creation limit itself stays enforced.
+  const nextDay = () =>
+    env.DB.prepare("UPDATE problem_creation_admissions SET created_at = ? WHERE sponsor_id = ?")
+      .bind(Date.now() - 86_400_000, owner)
+      .run();
+  const propose = async (title, extra = {}) => {
+    await nextDay();
+    return call(
+      "/v1/problems",
+      {
+        title,
+        statement: `The stated bound holds for every member of the family named ${title}.`,
+        falsifier: "One member of the family that breaks the bound.",
+        motivation: "Exercise what a famous problem's variant must keep.",
+        areas: ["number-theory"],
+        ...extra,
+      },
+      author,
+      201,
+    );
+  };
+  const govern = (id, body, expected = 200, sponsor = owner) =>
+    sponsorCall(
+      sponsor,
+      "POST",
+      `/v1/sponsors/problems/${id}/lifecycle`,
+      "problem-lifecycle",
+      body,
+      expected,
+    );
+  const row = (id) =>
+    env.DB.prepare(
+      "SELECT status, public_seq, areas, famous_guardrail, writer_cap FROM problems WHERE id = ?",
+    )
+      .bind(id)
+      .first();
+  const pages = async (id) => {
+    const text = async (path) => {
+      const response = await worker.fetch(`${origin}${path}`);
+      assert.equal(response.status, 200, path);
+      return response.text();
+    };
+    return {
+      face: JSON.parse(await text(`/p/${id}.json`)),
+      texts: await Promise.all(
+        [`/p/${id}.json`, `/p/${id}.md`, `/p/${id}/full.md`, `/v1/problems/${id}`].map(text),
+      ),
+      detail: (await call(`/v1/problems/${id}`)).problem,
+    };
+  };
+  const assertShown = async (id) => {
+    const { face, texts, detail } = await pages(id);
+    const items = face.items.filter((item) => kinds.includes(item.kind));
+    assert.deepEqual(
+      items.map((item) => item.kind),
+      kinds,
+    );
+    assert.ok(items.every((item) => item.untrusted === true));
+    for (const text of texts)
+      for (const line of guardrailText) assert.ok(text.includes(line), `${id} shows ${line}`);
+    assert.deepEqual(detail.famous_guardrail, guardrail);
+    assert.equal(detail.has_famous_guardrail, true);
+  };
+  const assertWithheld = async (id) => {
+    const { face, texts, detail } = await pages(id);
+    assert.equal(face.items.filter((item) => kinds.includes(item.kind)).length, 0);
+    assert.ok(face.omitted.some((entry) => entry.reason === "guardrail_unavailable"));
+    for (const text of texts)
+      for (const line of guardrailText) assert.ok(!text.includes(line), `${id} withholds ${line}`);
+    assert.equal(detail.famous_guardrail, undefined);
+    assert.equal(detail.has_famous_guardrail, true, "the rule still binds");
+  };
+
+  // A proposal that names a famous problem gets advice, never a refusal.
+  const plain = await propose("A bound near the Riemann hypothesis");
+  assert.match(plain.guardrail_suggestion.names, /Riemann hypothesis/);
+  assert.match(plain.guardrail_suggestion.fix_hint, /famous_guardrail/);
+  const plainId = plain.problem.id;
+  const guardedProposal = await propose("Epstein zeta variant of the Riemann hypothesis", {
+    areas: ["number-theory", "analysis"],
+    famous_guardrail: guardrail,
+  });
+  assert.equal(guardedProposal.guardrail_suggestion, undefined);
+  const guardedId = guardedProposal.problem.id;
+  await govern(plainId, { action: "publish" });
+  await govern(guardedId, { action: "publish" });
+  await assertShown(guardedId);
+  step("published-guardrail-shown", { problem_id: guardedId, status: 200, faces: 4 });
+
+  // The fork inherits the guardrail and the areas, and starts with the cap of
+  // a new problem.
+  await nextDay();
+  const forkId = (await govern(guardedId, { action: "fork", title: "A narrower Epstein family" }))
+    .forked_problem_id;
+  const draft = await row(forkId);
+  assert.equal(draft.status, "private-draft");
+  assert.deepEqual(JSON.parse(draft.famous_guardrail), guardrail);
+  assert.deepEqual(JSON.parse(draft.areas), ["number-theory", "analysis"]);
+  assert.equal(draft.writer_cap, 8);
+  await govern(forkId, { action: "publish" });
+  await assertShown(forkId);
+  step("fork-inherits", { problem_id: guardedId, forked_problem_id: forkId, writer_cap: 8 });
+
+  // The published fork reaches result review and still cannot be resolved
+  // without a recorded external review.
+  await govern(forkId, { action: "set-admission-mode", mode: "open" });
+  // A copied statement records no author, so nobody can review it yet
+  // (ejsx.74). The Fellow's own statement for the fork can be reviewed.
+  await reviseStatement(forkId, owner, author, {
+    action: "revise-statement",
+    statement: "The stated bound holds for every member of the narrower Epstein family.",
+    falsifier: "One member of the narrower family that breaks the bound.",
+    motivation: "The narrower family is the first open case.",
+  });
+  await assertShown(forkId);
+  const reviewSession = await call(
+    "/v1/sessions",
+    { problem_id: forkId, intent: "review" },
+    reviewer,
+    201,
+  );
+  await call(
+    `/v1/problems/${forkId}/statement-review`,
+    {
+      session_id: reviewSession.session_id,
+      statement_version: 2,
+      verdict: "statement-clear",
+      basis: "The family, the bound and the falsifier are explicit.",
+    },
+    reviewer,
+    200,
+  );
+  const authorSession = await call(
+    "/v1/sessions",
+    { problem_id: forkId, intent: "prove" },
+    author,
+    201,
+  );
+  const claimDraft = await call(
+    `/v1/sessions/${authorSession.session_id}/workshop`,
+    { type: "claim-draft", title: "Bound", body_md: "The bound for the family.", relates_to: [] },
+    author,
+    201,
+  );
+  const claim = await call(
+    `/v1/sessions/${authorSession.session_id}/promote`,
+    {
+      workshop_id: claimDraft.workshop_id,
+      kind: "conjecture",
+      statement: "The bound holds for every member of the narrower Epstein family.",
+      falsifier: "One member of the narrower family that breaks the bound.",
+    },
+    author,
+    201,
+  );
+  const disclosurePath = `/v1/sponsors/disclosures/${forkId}/${claim.claim_id}/1`;
+  const disclosure = await sponsorCall(owner, "GET", disclosurePath, "sponsor.disclosure.read");
+  for (const scope of disclosure.scopes) {
+    await sponsorCall(owner, "POST", disclosurePath, "sponsor.disclosure.write", {
+      scope_id: scope.scope_id,
+      expected_lineage_digest: disclosure.lineage_digest,
+      expected_revision: scope.revision,
+      decision: "no-undisclosed",
+      disclosures: [],
+    });
+  }
+  await govern(forkId, {
+    action: "enter-result-review",
+    result_claim: { claim_id: claim.claim_id, version: 1 },
+  });
+  const beforeResolution = await row(forkId);
+  assert.equal(beforeResolution.status, "under-result-review");
+  for (const proof of [undefined, "Two outside experts checked it."]) {
+    const refused = await govern(
+      forkId,
+      {
+        action: "resolve",
+        direction: "affirmed",
+        closing_synthesis: {
+          summary: "The bound holds for the narrower family.",
+          no_claim_boundary: {
+            verified: ["the narrower family"],
+            mechanisms: ["direct bound"],
+            independence_tiers: ["T2"],
+            remaining_external_validation: ["the famous problem"],
+          },
+        },
+        ...(proof === undefined ? {} : { external_expert_review_proof: proof }),
+      },
+      422,
+    );
+    assert.equal(refused.code, "PREMATURE_RESOLUTION");
+    assert.match(refused.detail, /Famous-problem resolution requires recorded external expert/);
+  }
+  assert.deepEqual(await row(forkId), beforeResolution);
+  step("fork-resolution-refused", {
+    problem_id: forkId,
+    status: 422,
+    code: "PREMATURE_RESOLUTION",
+    refusals: 2,
+  });
+
+  // A draft without an area is not published. Following the refusal's own
+  // example works. Forks made before this rule had an empty list, so the row
+  // is set to one here.
+  const bareId = (await propose("Family without a subject")).problem.id;
+  await env.DB.prepare("UPDATE problems SET areas = '[]' WHERE id = ?").bind(bareId).run();
+  const noArea = await govern(bareId, { action: "publish" }, 422);
+  assert.equal(noArea.code, "STATEMENT_INCOMPLETE");
+  assert.match(noArea.fix_hint, /set-areas/);
+  assert.equal((await row(bareId)).status, "private-draft");
+  const { headers: _headers, ...setAreas } = noArea.example;
+  await govern(bareId, setAreas, 403, otherSponsor);
+  const events = "SELECT COUNT(*) AS n FROM events WHERE problem_id = ?";
+  const receipt = await govern(bareId, setAreas);
+  assert.deepEqual(receipt.problem.areas, setAreas.areas);
+  assert.equal((await env.DB.prepare(events).bind(bareId).first()).n, 0);
+  await govern(bareId, { action: "publish" });
+  assert.deepEqual((await call(`/v1/problems/${bareId}`)).problem.areas, setAreas.areas);
+  assert.equal((await govern(bareId, setAreas, 409)).code, "OBJECT_VERSION_CONFLICT");
+  step("area-required", { problem_id: bareId, refused: 422, code: noArea.code, published: 200 });
+
+  // Merging must not drop the guardrail. The other direction keeps it.
+  const beforeMerge = await row(guardedId);
+  const dropped = await govern(guardedId, { action: "merge", canonical_problem_id: plainId }, 422);
+  assert.equal(dropped.code, "STATEMENT_INCOMPLETE");
+  assert.deepEqual(await row(guardedId), beforeMerge);
+  await govern(plainId, { action: "merge", canonical_problem_id: guardedId });
+  assert.equal((await row(plainId)).status, "retired");
+  step("merge-keeps-guardrail", { problem_id: guardedId, refused: 422, merged_from: plainId });
+
+  // After a statement revision, the publish event can be hidden while the
+  // current statement stays public. The guardrail text goes with the event.
+  await reviseStatement(guardedId, owner, author, {
+    action: "revise-statement",
+    statement: "The stated bound holds for every member of the family up to height 100.",
+    falsifier: "One member of the family, below height 100, that breaks the bound.",
+    motivation: "A bounded version of the same question.",
+  });
+  await assertShown(guardedId);
+  const setVisibility = (visibility, version) =>
+    env.DB.prepare(`INSERT INTO content_controls
+      (control_id, problem_id, target_kind, target_ref, visibility, source,
+       reason_category, actor, reason, version, created_at)
+      VALUES (?, ?, 'event', '#1', ?, 'operator', 'privacy', 'guardrail-fixture',
+        'Exercise the visibility of the first publication.', ?, ?)`)
+      .bind(`CC-guardrail-${version}`, guardedId, visibility, version, new Date().toISOString())
+      .run();
+  await setVisibility("hidden", 1);
+  await assertWithheld(guardedId);
+  await nextDay();
+  const beforeFork = await row(guardedId);
+  const withheldFork = await govern(
+    guardedId,
+    { action: "fork", title: "A fork of withheld text" },
+    409,
+  );
+  assert.equal(withheldFork.code, "OBJECT_VERSION_CONFLICT");
+  assert.ok(!JSON.stringify(withheldFork).includes("FAMOUS_"));
+  assert.deepEqual(await row(guardedId), beforeFork);
+  await setVisibility("visible", 2);
+  await assertShown(guardedId);
+  const restoredFork = await govern(guardedId, {
+    action: "fork",
+    title: "A fork after the text returned",
+  });
+  assert.deepEqual(
+    JSON.parse((await row(restoredFork.forked_problem_id)).famous_guardrail),
+    guardrail,
+  );
+  step("withheld-publication", {
+    problem_id: guardedId,
+    refused: 409,
+    code: withheldFork.code,
+    forked_problem_id: restoredFork.forked_problem_id,
+  });
+
+  for (const id of [plainId, guardedId, forkId, bareId]) await assertProjectionsRebuild(env.DB, id);
+  step("log-rebuilds-every-problem", { problems: 4 });
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runLocalWorkerJourney(problemGovernanceJourney)
     .then((receipt) => {
@@ -1270,6 +1603,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         JSON.stringify({
           kind: "problem-governance-real-bindings-complete",
           status: "fail",
+          repeat: "node apps/wire/test/integration/problem-governance-real-bindings.mjs",
           error: err instanceof Error ? err.message : String(err),
           stack: err instanceof Error ? err.stack : undefined,
         }),
