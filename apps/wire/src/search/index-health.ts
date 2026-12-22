@@ -1,5 +1,5 @@
 import type { SearchIndexHealth } from "@asimposium/contracts";
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { checkedD1Batch, PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL } from "../krater/public-content";
 
 /**
@@ -40,10 +40,16 @@ export async function searchIndexHealth(
   };
 }
 
-/** Replace the problem's index rows with its searchable claims, atomically. */
-export async function rebuildSearchIndex(db: D1Database, problemId: string): Promise<void> {
+/** Replace the problem's index rows with its searchable claims, atomically,
+ * together with the operator's audit row. */
+export async function rebuildSearchIndex(
+  db: D1Database,
+  problemId: string,
+  auditRow: D1PreparedStatement,
+): Promise<void> {
   checkedD1Batch(
     await db.batch([
+      auditRow,
       db.prepare("DELETE FROM public_claim_fts WHERE problem_id = ?1").bind(problemId),
       db
         .prepare(
@@ -53,6 +59,6 @@ export async function rebuildSearchIndex(db: D1Database, problemId: string): Pro
         )
         .bind(problemId),
     ]),
-    2,
+    3,
   );
 }

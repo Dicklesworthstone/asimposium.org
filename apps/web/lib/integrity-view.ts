@@ -1,5 +1,5 @@
+import { STEP_UP_NO_CLOCK_SKEW, stepUpIsRecent } from "@asimposium/contracts/step-up";
 import {
-  INTEGRITY_CASE_STEP_UP_SECONDS,
   IntegrityCaseQuerySchema,
   IntegrityCaseIdSchema,
   IntegrityCaseReadRequestSchema,
@@ -50,8 +50,7 @@ export function integrityAuthIsRecent(
   issuedAt: number | undefined,
   now = Math.floor(Date.now() / 1000),
 ): issuedAt is number {
-  return typeof issuedAt === "number" && Number.isSafeInteger(issuedAt) && issuedAt >= 0 &&
-    Number.isSafeInteger(now) && now >= issuedAt && now - issuedAt <= INTEGRITY_CASE_STEP_UP_SECONDS;
+  return stepUpIsRecent(issuedAt, STEP_UP_NO_CLOCK_SKEW, now);
 }
 
 function validKeys(query: IntegritySearchParams, allowed: readonly string[]): boolean {

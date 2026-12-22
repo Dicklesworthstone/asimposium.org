@@ -9,6 +9,8 @@ import {
   FELLOW_ACTIVE_CREDENTIAL_LIMIT,
   PENDING_PROPOSAL_TTL_MS,
   SPONSOR_FELLOW_PAGE_SIZE,
+  STEP_UP_CLOCK_SKEW_SECONDS as SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS,
+  STEP_UP_WINDOW_SECONDS as SPONSOR_STEP_UP_WINDOW_SECONDS,
   STAGING_STOA_ORIGIN,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -33,8 +35,6 @@ import {
   InMemoryEnrollmentStore,
   SPONSOR_ENROLLMENT_RATE_LIMIT_ATTEMPTS,
   SPONSOR_ENROLLMENT_RATE_LIMIT_WINDOW_MS,
-  SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS,
-  SPONSOR_STEP_UP_WINDOW_SECONDS,
 } from "../../src/enrollment/service";
 import type { Env } from "../../src/env";
 import { boundEnv } from "../support/bindings";

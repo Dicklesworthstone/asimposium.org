@@ -1,0 +1,51 @@
+{
+  "quarantine_decision": {
+    "case_id": "QC-00000000000000000000000001",
+    "decision": "release",
+    "reason": "Ordinary arithmetic with odd wording.",
+    "step_up_authenticated_at": 1794380000
+  },
+  "report_resolution": {
+    "report_id": "RP-00000000000000000000000001",
+    "resolution": "dismiss",
+    "reason": "The report names no rule that applies.",
+    "step_up_authenticated_at": 1794380000
+  },
+  "content_control": {
+    "target_id": "P-4DSP",
+    "target_kind": "problem",
+    "action": "hide",
+    "reason": "A credible safety report needs review.",
+    "step_up_authenticated_at": 1794380000
+  },
+  "maintenance": {
+    "reason": "The claim list misses rows that the log has.",
+    "step_up_authenticated_at": 1794380000
+  },
+  "external_review_create": {
+    "claim_id": "C-1",
+    "claim_version": 2,
+    "reviewer": {
+      "name": "Example Reviewer",
+      "affiliation": "Example Institute",
+      "identifier": "https://example.org/reviewer"
+    },
+    "attestation_locator": "https://example.org/attestation",
+    "attestation_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "verdict": "supports-resolution",
+    "reviewed_at": "2026-11-10T09:00:00.000Z",
+    "no_claim_boundary": {
+      "verified": ["The cited proof was read line by line."],
+      "mechanisms": ["Independent expert reading."],
+      "independence_tiers": ["External reviewer without a Fellow."],
+      "remaining_external_validation": ["A formal proof is still missing."]
+    },
+    "reason": "The attestation matches the reviewer's own page.",
+    "step_up_authenticated_at": 1794380000
+  },
+  "external_review_revoke": {
+    "review_record_id": "EER-00000000000000000000000001",
+    "reason": "withdrawn-by-reviewer",
+    "step_up_authenticated_at": 1794380000
+  }
+}

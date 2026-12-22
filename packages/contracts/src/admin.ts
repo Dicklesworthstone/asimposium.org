@@ -14,6 +14,7 @@ import {
   ScreeningReviewStateSchema,
   ScreeningVersionIdentifierSchema,
 } from "./screening.ts";
+import { StepUpAuthenticatedAtSchema } from "./step-up.ts";
 
 export const ADMIN_TARGET_KINDS = [
   "problem",
@@ -154,6 +155,7 @@ export const AdminQuarantineDecisionRequestSchema = z
     case_id: z.string().min(1).max(128),
     decision: AdminQuarantineDecisionSchema,
     reason: z.string().min(10).max(1000),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
   })
   .strict();
 export type AdminQuarantineDecisionRequest = z.infer<typeof AdminQuarantineDecisionRequestSchema>;
@@ -179,6 +181,7 @@ export const AdminContentControlRequestSchema = z
     target_kind: AdminTargetKindSchema,
     action: AdminContentActionSchema,
     reason: z.string().min(10).max(1000),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
   })
   .strict();
 export type AdminContentControlRequest = z.infer<typeof AdminContentControlRequestSchema>;
@@ -197,7 +200,6 @@ export type AdminContentControlResponse = z.infer<typeof AdminContentControlResp
 /** A reviewed egregious case requires an explicit operator decision (Fable §9.1). */
 export const SPONSOR_SUSPENSION_SCHEMA_ID =
   "https://a.asimposium.org/schemas/sponsor-suspensions.v1.json";
-export const SPONSOR_SUSPENSION_STEP_UP_SECONDS = 15 * 60;
 const SponsorSuspensionEventIdSchema = z.string().regex(/^SS-[0-9A-HJKMNP-TV-Z]{26}$/);
 const SponsorSuspensionAuditIdSchema = z.string().regex(/^OA-[0-9A-HJKMNP-TV-Z]{26}$/);
 const SponsorSuspensionCaseIdSchema = z.string().regex(/^QC-[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -544,6 +546,7 @@ export const AdminReportResolutionRequestSchema = z
     report_id: z.string().min(1).max(128),
     resolution: z.enum(["dismiss", "uphold"]),
     reason: z.string().min(10).max(1000),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
   })
   .strict();
 export type AdminReportResolutionRequest = z.infer<typeof AdminReportResolutionRequestSchema>;
@@ -748,6 +751,23 @@ export const ProjectionDoctorReportSchema = z
   .strict();
 export type ProjectionDoctorReport = z.infer<typeof ProjectionDoctorReportSchema>;
 
+/**
+ * The body of a projection repair and of a search-index rebuild: why the
+ * operator does it, and when they signed in.
+ */
+export const OperatorMaintenanceRequestSchema = z
+  .object({
+    reason: z
+      .string()
+      .min(10)
+      .max(1000)
+      .regex(/\S[\s\S]{8,}\S/)
+      .optional(),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
+  })
+  .strict();
+export type OperatorMaintenanceRequest = z.infer<typeof OperatorMaintenanceRequestSchema>;
+
 /** `POST /v1/operators/problems/:problemId/projections/repair`: inserts missing rows only. */
 export const ProjectionRepairResponseSchema = z
   .object({
@@ -756,8 +776,13 @@ export const ProjectionRepairResponseSchema = z
     source_cursor: z.number().int().nonnegative(),
     inserted: z.number().int().nonnegative(),
     status: z.literal("consistent"),
+    /** The audit entry of the change. Null when no row was missing, so nothing changed. */
+    audit_event_id: z.string().min(1).max(128).nullable(),
   })
-  .strict();
+  .strict()
+  .refine((repair) => repair.inserted > 0 === (repair.audit_event_id !== null), {
+    message: "a repair names an audit entry exactly when it inserted rows",
+  });
 export type ProjectionRepairResponse = z.infer<typeof ProjectionRepairResponseSchema>;
 
 /**
@@ -798,6 +823,8 @@ export const SearchIndexRebuildResponseSchema = z
     mode: z.literal("rebuild"),
     before: SearchIndexHealthSchema,
     after: SearchIndexHealthSchema,
+    /** A rebuild always replaces the rows, so it always has an audit entry. */
+    audit_event_id: z.string().min(1).max(128),
   })
   .strict()
   .refine(

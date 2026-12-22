@@ -98,6 +98,8 @@ import {
   SponsorPanicRequestSchema,
   type SponsorPanicResponse,
   SponsorPanicResponseSchema,
+  STEP_UP_CLOCK_SKEW_SECONDS,
+  stepUpIsRecent,
   stoaHelloUrl,
   stoaRebindUrl,
   TRANSFER_ID_PREFIX,
@@ -109,7 +111,6 @@ import {
 import { redactCredentials } from "@asimposium/contracts/diagnostic-safety";
 import { fellowNameRefusal, suggestedNameStem } from "@asimposium/contracts/fellow-names";
 import { constantTimeEqual } from "../auth/canonical.ts";
-import { SERVICE_ENVELOPE_CLOCK_SKEW_SECONDS } from "../auth/envelope.ts";
 import { type CredentialRevoker, createRetentionControlRecord } from "../krater/retention.ts";
 import {
   type AccountDeletionSnapshot,
@@ -150,8 +151,6 @@ const ENROLLMENT_KEY_DERIVATION_SALT = new TextEncoder().encode(
 const ENROLLMENT_REPLAY_KEY_INFO = new TextEncoder().encode("encrypted-replay-aes-gcm-v1");
 const DEVICE_SOURCE_BUCKET_KEY_INFO = new TextEncoder().encode("device-source-bucket-hmac-v1");
 const POLL_TERMINAL_REPLAY_PRINCIPAL_VERSION = "flow-terminal-v1";
-export const SPONSOR_STEP_UP_WINDOW_SECONDS = 15 * 60;
-export const SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS = SERVICE_ENVELOPE_CLOCK_SKEW_SECONDS;
 
 function generateUserCode(random: EnrollmentRandom): string {
   const chars: string[] = [];
@@ -221,13 +220,7 @@ export function fellowLifecycleTransitionAllowed(
 }
 
 function sponsorStepUpIsFresh(authenticatedAt: number, now: number): boolean {
-  const nowSeconds = Math.floor(now / 1_000);
-  if (!Number.isSafeInteger(authenticatedAt) || !Number.isSafeInteger(nowSeconds)) return false;
-  const age = nowSeconds - authenticatedAt;
-  return (
-    age >= -SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS &&
-    age <= SPONSOR_STEP_UP_WINDOW_SECONDS + SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS
-  );
+  return stepUpIsRecent(authenticatedAt, STEP_UP_CLOCK_SKEW_SECONDS, Math.floor(now / 1_000));
 }
 
 function sponsorEnrollmentDecisionIntent(

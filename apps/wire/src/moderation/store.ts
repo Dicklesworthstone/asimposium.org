@@ -133,7 +133,7 @@ function moderationLogStatement(
     );
 }
 
-function operatorAuditStatement(
+export function operatorAuditStatement(
   db: D1Database,
   input: {
     readonly eventId: string;

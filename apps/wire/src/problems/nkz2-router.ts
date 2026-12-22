@@ -19,6 +19,7 @@ import { cancelUnconsumedRequestBody, parseAuthenticatedJsonBytes } from "../aut
 import type { EnrollmentRouterOptions } from "../enrollment/router";
 import type { Env } from "../env";
 import { validatedProblem } from "../http/envelope";
+import { operatorSignInRefusal, operatorSignInTooOld } from "../moderation/operator-command";
 import { type PublicCandidateScreener, screenPublicCandidate } from "../screening/public-candidate";
 import { screenPromotionWithWorkersAI, type WorkersAiBinding } from "../screening/workers-ai";
 import { parseSponsorLimit } from "../sessions/quota";
@@ -33,6 +34,7 @@ const PROBLEMS_SCHEMA_URL = "https://a.asimposium.org/schemas/problems.v1.json";
 const REVOKE_EXAMPLE = {
   review_record_id: "EER-00000000000000000000000001",
   reason: "recorded-in-error",
+  step_up_authenticated_at: 1794380000,
 };
 
 function privateResponse(response: Response) {
@@ -438,11 +440,14 @@ export function createSynthesisDraftsAndExternalReviewsApp(
           }),
         );
       }
+      const { step_up_authenticated_at: signedInAt, ...revocation } = parsed.data;
+      const stale = operatorSignInRefusal(signedInAt);
+      if (stale !== undefined) return privateResponse(stale);
       const record = await revokeExternalExpertReview(
         options.db,
         problemId,
         authenticated.principal.operatorId,
-        parsed.data,
+        revocation,
       );
       if (record === null) {
         return privateResponse(
@@ -454,7 +459,7 @@ export function createSynthesisDraftsAndExternalReviewsApp(
             fixHint:
               "Inspect the problem's recorded external reviews and select the intended identifier.",
             rule: "A5",
-            extensions: { schema: PROBLEMS_SCHEMA_URL, example: parsed.data },
+            extensions: { schema: PROBLEMS_SCHEMA_URL, example: revocation },
           }),
         );
       }
@@ -468,6 +473,7 @@ export function createSynthesisDraftsAndExternalReviewsApp(
       c.req.header("Idempotency-Key") ?? "",
     );
     if (!result.ok) {
+      if (result.code === "STEP_UP_REQUIRED") return privateResponse(operatorSignInTooOld());
       return privateResponse(
         validatedProblem({
           status: result.status,

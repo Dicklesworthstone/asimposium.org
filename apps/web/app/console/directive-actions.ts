@@ -8,9 +8,10 @@ import {
   type DirectorAssignCommand,
   DirectorAssignCommandSchema,
   parseDirectorCommand,
-  problemHideAuthIsRecent,
+  STEP_UP_CLOCK_SKEW_SECONDS,
   type SponsorProblemHideReceipt,
   SponsorProblemHideReceiptSchema,
+  stepUpIsRecent,
 } from "@asimposium/contracts";
 import {
   type SponsorDirectiveReceipt,
@@ -258,7 +259,7 @@ export async function executeDirectorCommand(
 
     case "hide": {
       const authenticatedAt = session.authIssuedAt;
-      if (!problemHideAuthIsRecent(authenticatedAt))
+      if (!stepUpIsRecent(authenticatedAt, STEP_UP_CLOCK_SKEW_SECONDS))
         return {
           ok: false,
           code: "STEP_UP_REQUIRED",

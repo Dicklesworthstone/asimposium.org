@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ClaimIdSchema } from "./scientific-provenance.ts";
+import { StepUpAuthenticatedAtSchema } from "./step-up.ts";
 
 export const PROBLEM_RESOLUTION_DIRECTIONS = [
   "affirmed",
@@ -85,6 +86,14 @@ export const ExternalExpertReviewCreateRequestSchema = z
     verdict: ExternalExpertReviewVerdictSchema,
     reviewed_at: z.string().datetime(),
     no_claim_boundary: ProblemNoClaimBoundarySchema,
+    /** Why the operator accepts this attestation. Kept in the operator audit only. */
+    reason: z
+      .string()
+      .min(10)
+      .max(1000)
+      .regex(/\S[\s\S]{8,}\S/)
+      .optional(),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
   })
   .strict();
 export type ExternalExpertReviewCreateRequest = z.infer<
@@ -95,6 +104,7 @@ export const ExternalExpertReviewRevokeRequestSchema = z
   .object({
     review_record_id: ExternalExpertReviewIdSchema,
     reason: z.enum(["withdrawn-by-reviewer", "recorded-in-error"]),
+    step_up_authenticated_at: StepUpAuthenticatedAtSchema.optional(),
   })
   .strict();
 export type ExternalExpertReviewRevokeRequest = z.infer<

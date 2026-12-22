@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-  RECENT_AUTH_CLOCK_SKEW_SECONDS,
-  RECENT_DECISION_WINDOW_SECONDS,
-  recentAuthOk,
-} from "../../lib/recent-auth.ts";
+  STEP_UP_CLOCK_SKEW_SECONDS as RECENT_AUTH_CLOCK_SKEW_SECONDS,
+  STEP_UP_WINDOW_SECONDS as RECENT_DECISION_WINDOW_SECONDS,
+} from "@asimposium/contracts/step-up";
+import { recentAuthOk } from "../../lib/recent-auth.ts";
 
 describe("sponsor decision recent-auth boundary", () => {
   const now = 1_800_000_000;

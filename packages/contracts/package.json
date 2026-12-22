@@ -35,6 +35,7 @@
     "./scientific-withdrawals": "./src/scientific-withdrawals.ts",
     "./statements": "./src/statements.ts",
     "./stats": "./src/stats.ts",
+    "./step-up": "./src/step-up.ts",
     "./syntheses": "./src/syntheses.ts",
     "./search-pagination": "./src/search-pagination.ts",
     "./public-watch": "./src/public-watch.ts",

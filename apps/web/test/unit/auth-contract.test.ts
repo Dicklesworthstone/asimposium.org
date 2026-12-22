@@ -21,7 +21,17 @@ import {
  * the file and false in the running application.
  */
 const FIXTURES = join(dirname(import.meta.dir), "fixtures", "auth");
-const WEB_RECENT_AUTH_FILE = join(import.meta.dir, "..", "..", "lib", "recent-auth.ts");
+const STEP_UP_FILE = join(
+  import.meta.dir,
+  "..",
+  "..",
+  "..",
+  "..",
+  "packages",
+  "contracts",
+  "src",
+  "step-up.ts",
+);
 const WIRE_SERVICE_ENVELOPE_FILE = join(
   import.meta.dir,
   "..",
@@ -142,17 +152,17 @@ function exportedNumericLiteral(
 }
 
 function clockSkewsFromSource(
-  webSource: string,
+  stepUpSource: string,
   wireSource: string,
 ): {
-  readonly web: number;
+  readonly stepUp: number;
   readonly wire: number;
 } {
   return {
-    web: exportedNumericLiteral(
-      webSource,
-      "apps/web/lib/recent-auth.ts",
-      "RECENT_AUTH_CLOCK_SKEW_SECONDS",
+    stepUp: exportedNumericLiteral(
+      stepUpSource,
+      "packages/contracts/src/step-up.ts",
+      "STEP_UP_CLOCK_SKEW_SECONDS",
     ).value,
     wire: exportedNumericLiteral(
       wireSource,
@@ -848,19 +858,20 @@ describe("recent-auth is stable across ordinary session reads", () => {
 });
 
 describe("recent-auth clock skew stays aligned with the signed service envelope", () => {
-  const webSource = readFileSync(WEB_RECENT_AUTH_FILE, "utf8");
+  // Agora and the Worker both read the shared literal, so one comparison covers both.
+  const stepUpSource = readFileSync(STEP_UP_FILE, "utf8");
   const wireSource = readFileSync(WIRE_SERVICE_ENVELOPE_FILE, "utf8");
 
-  test("the Web and Wire exported source literals are equal", () => {
-    const skews = clockSkewsFromSource(webSource, wireSource);
-    expect(skews.web).toBe(skews.wire);
+  test("the shared sign-in literal and the envelope's literal are equal", () => {
+    const skews = clockSkewsFromSource(stepUpSource, wireSource);
+    expect(skews.stepUp).toBe(skews.wire);
   });
 
   test("PLANTED: changing either source literal creates detectable drift", () => {
-    const webMutation = mutateExportedNumericLiteral(
-      webSource,
-      "apps/web/lib/recent-auth.ts",
-      "RECENT_AUTH_CLOCK_SKEW_SECONDS",
+    const stepUpMutation = mutateExportedNumericLiteral(
+      stepUpSource,
+      "packages/contracts/src/step-up.ts",
+      "STEP_UP_CLOCK_SKEW_SECONDS",
     );
     const wireMutation = mutateExportedNumericLiteral(
       wireSource,
@@ -868,10 +879,10 @@ describe("recent-auth clock skew stays aligned with the signed service envelope"
       "SERVICE_ENVELOPE_CLOCK_SKEW_SECONDS",
     );
 
-    const webDrift = clockSkewsFromSource(webMutation, wireSource);
-    const wireDrift = clockSkewsFromSource(webSource, wireMutation);
-    expect(webDrift.web).not.toBe(webDrift.wire);
-    expect(wireDrift.web).not.toBe(wireDrift.wire);
+    const stepUpDrift = clockSkewsFromSource(stepUpMutation, wireSource);
+    const wireDrift = clockSkewsFromSource(stepUpSource, wireMutation);
+    expect(stepUpDrift.stepUp).not.toBe(stepUpDrift.wire);
+    expect(wireDrift.stepUp).not.toBe(wireDrift.wire);
   });
 
   test.each([

@@ -1,12 +1,12 @@
 import {
   canonicalJson,
-  PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS,
-  PROBLEM_HIDE_AUTH_WINDOW_SECONDS,
-  problemHideAuthIsRecent,
   type SponsorProblemHideReceipt,
   SponsorProblemHideReceiptSchema,
   type SponsorProblemHideRequest,
   SponsorProblemHideRequestSchema,
+  STEP_UP_CLOCK_SKEW_SECONDS,
+  STEP_UP_WINDOW_SECONDS,
+  stepUpIsRecent,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope.ts";
@@ -62,7 +62,7 @@ export async function hideSponsorProblem(
   idempotencyKey: string,
 ): Promise<SponsorProblemHideReceipt> {
   await requireOwner(db, request.problem_id, sponsorId);
-  if (!problemHideAuthIsRecent(request.step_up_authenticated_at))
+  if (!stepUpIsRecent(request.step_up_authenticated_at, STEP_UP_CLOCK_SKEW_SECONDS))
     throw new ProblemHideError("STEP_UP");
   const keyDigest = await sha256Hex(idempotencyKey);
   // Reauthentication changes the signed envelope, never the meaning of the command.
@@ -139,10 +139,8 @@ export async function hideSponsorProblem(
           appliedAt,
           request.problem_id,
           sponsorId,
-          request.step_up_authenticated_at - PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS,
-          request.step_up_authenticated_at +
-            PROBLEM_HIDE_AUTH_WINDOW_SECONDS +
-            PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS,
+          request.step_up_authenticated_at - STEP_UP_CLOCK_SKEW_SECONDS,
+          request.step_up_authenticated_at + STEP_UP_WINDOW_SECONDS + STEP_UP_CLOCK_SKEW_SECONDS,
           request.problem_id,
           current?.control_id ?? "",
         ),
@@ -193,7 +191,7 @@ export async function hideSponsorProblem(
     const committed = await replay();
     if (committed !== null) return committed;
     await requireOwner(db, request.problem_id, sponsorId);
-    if (!problemHideAuthIsRecent(request.step_up_authenticated_at))
+    if (!stepUpIsRecent(request.step_up_authenticated_at, STEP_UP_CLOCK_SKEW_SECONDS))
       throw new ProblemHideError("STEP_UP");
     if ((control?.meta.changes ?? 0) === 1) throw new Error("SPONSOR_PROBLEM_HIDE_RECEIPT_MISSING");
     throw new ProblemHideError("CONFLICT");

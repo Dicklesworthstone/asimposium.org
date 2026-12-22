@@ -1,8 +1,6 @@
 "use server";
-import {
-  APPEAL_STEP_UP_SECONDS,
-  ScreeningAppealDecisionSchema,
-} from "@asimposium/contracts/appeals";
+import { ScreeningAppealDecisionSchema } from "@asimposium/contracts/appeals";
+import { STEP_UP_NO_CLOCK_SKEW, stepUpIsRecent } from "@asimposium/contracts/step-up";
 import type { AppealActionState } from "@/app/console/appeals/actions";
 import { requireOperatorSession } from "@/lib/admin";
 import { stoaDecideScreeningAppeal } from "@/lib/moderation-appeals";
@@ -12,13 +10,11 @@ export async function decideAppealAction(
   _previous: AppealActionState,
   form: FormData,
 ): Promise<AppealActionState> {
-  const session = await requireOperatorSession(),
-    now = Math.floor(Date.now() / 1000);
+  const session = await requireOperatorSession();
   if (
     session.state !== "authorized" ||
     session.operatorId !== expectedOperatorId ||
-    session.authIssuedAt > now ||
-    now - session.authIssuedAt > APPEAL_STEP_UP_SECONDS
+    !stepUpIsRecent(session.authIssuedAt, STEP_UP_NO_CLOCK_SKEW)
   )
     return {
       message: "Re-authenticate as the same operator and reload the appeal before deciding it.",

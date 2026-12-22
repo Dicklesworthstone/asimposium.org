@@ -273,7 +273,6 @@ export type SponsorPostureClearResponse = z.infer<typeof SponsorPostureClearResp
 
 /** Fable §9.1: a temporary cap on new publication admissions, never a ban. */
 export const PROBLEM_SLOW_MODE_MAX_DURATION_MS = 24 * 60 * 60 * 1000;
-export const PROBLEM_SLOW_MODE_STEP_UP_SECONDS = 15 * 60;
 const SlowModeCommandFields = {
   /** Bind the concrete target into the signed service payload. */
   problem_id: ProblemIdSchema,

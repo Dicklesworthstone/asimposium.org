@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import {
-  problemHideAuthIsRecent,
   SponsorProblemHideReceiptSchema,
   SponsorProblemHideRequestSchema,
 } from "../../src/problem-hiding.ts";
@@ -71,24 +70,4 @@ test("strict receipts identify sponsor authority without publishing the private 
     expect(SponsorProblemHideReceiptSchema.safeParse(input).success).toBe(false);
     expect(validate(input)).toBe(false);
   }
-});
-
-test("both planes use the same inclusive 15-minute freshness window and 60-second skew", () => {
-  const now = 10000;
-  for (const issuedAt of [now, now + 60, now - 900, now - 960]) {
-    expect(problemHideAuthIsRecent(issuedAt, now)).toBe(true);
-  }
-  for (const issuedAt of [
-    undefined,
-    now + 61,
-    now - 961,
-    -1,
-    0.5,
-    Number.NaN,
-    Number.POSITIVE_INFINITY,
-  ]) {
-    expect(problemHideAuthIsRecent(issuedAt, now)).toBe(false);
-  }
-  expect(problemHideAuthIsRecent(now, Number.NaN)).toBe(false);
-  expect(problemHideAuthIsRecent(now, -1)).toBe(false);
 });

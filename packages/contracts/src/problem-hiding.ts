@@ -1,29 +1,6 @@
 import { z } from "zod";
 import { PublicLedgerProblemIdSchema } from "./ledger.ts";
 
-/** Match Agora's decision freshness window, including bounded clock skew. */
-export const PROBLEM_HIDE_AUTH_WINDOW_SECONDS = 15 * 60;
-export const PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS = 60;
-
-export function problemHideAuthIsRecent(
-  issuedAt: number | undefined,
-  nowSeconds = Math.floor(Date.now() / 1000),
-): issuedAt is number {
-  if (
-    typeof issuedAt !== "number" ||
-    !Number.isSafeInteger(issuedAt) ||
-    !Number.isSafeInteger(nowSeconds) ||
-    issuedAt < 0 ||
-    nowSeconds < 0
-  )
-    return false;
-  const age = nowSeconds - issuedAt;
-  return (
-    age >= -PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS &&
-    age <= PROBLEM_HIDE_AUTH_WINDOW_SECONDS + PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS
-  );
-}
-
 /** Private, signed owner command. It grants neither restore nor science authority. */
 export const SponsorProblemHideRequestSchema = z
   .object({

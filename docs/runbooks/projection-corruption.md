@@ -35,10 +35,10 @@ The report (`ProjectionDoctorReportSchema` in `@asimposium/contracts`) names:
 ## Repair
 
 `POST /v1/operators/problems/:problemId/projections/repair` (action
-`operator.projections.repair`, body `{}`) inserts the missing rows from the
-replay and then re-runs the comparison. It answers `200` with the number of
-rows inserted only when the problem is then consistent. Running it again
-inserts nothing.
+`operator.projections.repair`, body as under [Audit](#audit)) inserts the
+missing rows from the replay and then re-runs the comparison. It answers `200`
+with the number of rows inserted only when the problem is then consistent.
+Running it again inserts nothing.
 
 It never updates or deletes a stored row: the ledger tables are append-only by
 trigger. It refuses with:
@@ -74,8 +74,8 @@ Treat it as an incident:
    ledger rows.
 
 Every run emits one OPS.2a `projection-doctor` record: mode, problem id,
-status, source cursor, drift count, unreplayable count, rows inserted and
-duration.
+status, source cursor, drift count, unreplayable count, rows inserted,
+`outcome_recorded` and duration.
 
 ## Search index
 
@@ -88,17 +88,46 @@ serves it, check and rebuild that problem's index:
   indexed, `missing` (a searchable claim with no row for its current
   statement) and `stale` (a row matching no searchable claim's statement).
 - `POST /v1/operators/problems/:problemId/search-index/rebuild` (action
-  `operator.search-index.rebuild`, body `{}`) replaces the problem's rows with
-  exactly its searchable claims in one batch, and answers with the before and
-  after counts. It answers `200` only when the after counts show nothing
-  missing or stale. A write landing mid-rebuild makes it answer `503`; run it
-  again.
+  `operator.search-index.rebuild`, body as under [Audit](#audit)) replaces the
+  problem's rows with exactly its searchable claims in one batch, and answers
+  with the before and after counts. It answers `200` only when the after counts
+  show nothing missing or stale. A write landing mid-rebuild makes it answer
+  `503`; run it again.
 
 Searchable means: the claim's current, unredacted publication in a published,
 non-private-draft problem (unlisted problems included), not hidden by a content
 control. Each run emits one OPS.2a `search-index-doctor` record with the
 counts. Pending outbox jobs can show as `missing` for a few seconds after a
 write; wait before rebuilding.
+
+## Audit
+
+A repair and a rebuild take the same body:
+
+```json
+{ "reason": "The claim list misses rows that the log has.", "step_up_authenticated_at": 1794380000 }
+```
+
+`reason` has 10 to 1,000 characters and stays in the private operator audit.
+Never put a credential or a reader's private text in it.
+`step_up_authenticated_at` is the second at which the operator signed in with
+Google. The Worker refuses a sign-in older than 15 minutes with
+`403 STEP_UP_REQUIRED`.
+
+`operator_audit` then holds up to two rows for the request:
+
+1. `projections.repair` or `search-index.rebuild`, with the operator and the
+   reason. It is written in the same batch as the changed rows, so it exists
+   exactly when they changed. A repair that found nothing missing leaves no
+   row. The answer names this one as `audit_event_id`.
+2. The same action ending in `.complete` or `.incomplete`, which names the
+   first row and gives the counts. `.incomplete` means that rows were changed
+   and the result is still wrong or was not checked.
+
+A first row without a second one means the request ended before its result was
+known, or that the second write failed (`outcome_recorded: false` in the
+OPS.2a record). Read the present state with the `GET` above before anything
+else. Running either command again is safe.
 
 ## Limits
 

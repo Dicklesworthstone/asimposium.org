@@ -3,7 +3,6 @@ import { ProblemIdSchema } from "./sessions.ts";
 
 export const SCREENING_APPEALS_SCHEMA_ID =
   "https://a.asimposium.org/schemas/screening-appeals.v1.json";
-export const APPEAL_STEP_UP_SECONDS = 15 * 60;
 // Fifty 2,000-code-unit statements can require 600 KiB when JSON-escaped.
 // Allow the bounded receipt and identity fields as well as ordinary Unicode.
 export const SCREENING_APPEALS_MAX_RESPONSE_BYTES = 1024 * 1024;

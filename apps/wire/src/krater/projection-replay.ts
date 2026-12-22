@@ -7,7 +7,7 @@ import {
   type ProjectionDoctorReport,
 } from "@asimposium/contracts";
 import { HypothesisLifecyclePublicationSchema } from "@asimposium/contracts/hypotheses";
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { isObjectLevelEvent } from "../mega-commands/materiality.ts";
 import { normHash } from "../split/policy.ts";
 import { claimContentDigest } from "./claim-version.ts";
@@ -1568,8 +1568,9 @@ export async function recordProjectionHealth(
 export async function repairProblemProjections(
   db: D1Database,
   problemId: string,
+  auditRow: D1PreparedStatement,
 ): Promise<{ inserted: number; sourceCursor: number }> {
-  const inserted = await repairProjections(db, problemId);
+  const inserted = await repairProjections(db, problemId, auditRow);
   const after = await diffProjections(db, problemId);
   const refusal = repairOutcome(inserted, after.drift.length + after.unreplayable.length);
   if (refusal !== null) {
@@ -1634,8 +1635,16 @@ export async function applyReplayedProblemHead(db: D1Database, problemId: string
  * is not rewritten here: that refuses with PROJECTION_DRIFT_NOT_REPAIRABLE for
  * an operator. Also refuses when any relevant payload is unreplayable
  * (redacted), rather than rebuilding a partial board.
+ *
+ * `auditRow` is written in the same batch as the rows, so a crash afterwards
+ * cannot lose the record of the change. Nothing missing means no batch and no
+ * audit row.
  */
-export async function repairProjections(db: D1Database, problemId: string): Promise<number> {
+export async function repairProjections(
+  db: D1Database,
+  problemId: string,
+  auditRow?: D1PreparedStatement,
+): Promise<number> {
   // Verify and replay the same snapshot: the rows rebuilt are the rows verified.
   const snapshot = await readProjectionSnapshot(db, problemId);
   if (!(await integrityOfSnapshot(problemId, snapshot)).sound) {
@@ -1659,6 +1668,9 @@ export async function repairProjections(db: D1Database, problemId: string): Prom
       )
       .bind(...columns.map((column) => row[column] ?? null));
   });
-  if (statements.length > 0) checkedD1Batch(await db.batch(statements), statements.length);
+  if (statements.length > 0) {
+    const batch = auditRow === undefined ? statements : [auditRow, ...statements];
+    checkedD1Batch(await db.batch(batch), batch.length);
+  }
   return statements.length;
 }

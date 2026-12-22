@@ -37,7 +37,11 @@ import {
   screeningContextUnavailableProblem,
   storedPublicationContextIsVisible,
 } from "../screening/publication-context";
-import { type OperatorCommand, runOperatorCommand } from "./operator-command.ts";
+import {
+  type OperatorCommand,
+  operatorSignInRefusal,
+  runOperatorCommand,
+} from "./operator-command.ts";
 import { operatorReportAccess } from "./report-detail.ts";
 import {
   applyOperatorControl,
@@ -201,10 +205,14 @@ export async function operatorQuarantineCase(db: D1Database, caseId: string): Pr
 export async function operatorQuarantineDecision(
   db: D1Database,
   operatorId: string,
-  request: AdminQuarantineDecisionRequest,
+  signed: AdminQuarantineDecisionRequest,
   idempotencyKey: string,
   notifications?: NotificationConfig,
 ): Promise<Response> {
+  // A new sign-in must not turn an exact retry into a different decision.
+  const { step_up_authenticated_at: signedInAt, ...request } = signed;
+  const stale = operatorSignInRefusal(signedInAt);
+  if (stale !== undefined) return stale;
   return runOperatorCommand(
     db,
     {
@@ -290,9 +298,12 @@ export async function operatorReportsQueue(db: D1Database, operatorId: string): 
 export async function operatorReportResolution(
   db: D1Database,
   operatorId: string,
-  request: AdminReportResolutionRequest,
+  signed: AdminReportResolutionRequest,
   idempotencyKey: string,
 ): Promise<Response> {
+  const { step_up_authenticated_at: signedInAt, ...request } = signed;
+  const stale = operatorSignInRefusal(signedInAt);
+  if (stale !== undefined) return stale;
   // Check before replay or a state-specific error can disclose a hidden
   // report. The write also checks each affected row in its transaction.
   const example = {
@@ -361,9 +372,12 @@ export async function operatorReportResolution(
 export async function operatorContentControl(
   db: D1Database,
   operatorId: string,
-  request: AdminContentControlRequest,
+  signed: AdminContentControlRequest,
   idempotencyKey: string,
 ): Promise<Response> {
+  const { step_up_authenticated_at: signedInAt, ...request } = signed;
+  const stale = operatorSignInRefusal(signedInAt);
+  if (stale !== undefined) return stale;
   return runOperatorCommand(
     db,
     {

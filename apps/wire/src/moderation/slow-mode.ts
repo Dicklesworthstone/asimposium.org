@@ -1,12 +1,13 @@
 import {
   PROBLEM_SLOW_MODE_MAX_DURATION_MS,
-  PROBLEM_SLOW_MODE_STEP_UP_SECONDS,
   type ProblemSlowModeReceipt,
   ProblemSlowModeReceiptSchema,
   type ProblemSlowModeRequest,
   type ProblemSlowModeState,
   ProblemSlowModeStateSchema,
   type RateLimitBudget,
+  STEP_UP_NO_CLOCK_SKEW,
+  stepUpIsRecent,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { sha256Hex } from "../split/policy";
@@ -164,8 +165,10 @@ export async function changeProblemSlowMode(
   // expires. Replaying it changes no state and never reactivates the cap.
   const previous = await replay();
   if (previous !== null) return previous;
-  const age = Math.floor(now / 1000) - request.step_up_authenticated_at;
-  if (age < 0 || age > PROBLEM_SLOW_MODE_STEP_UP_SECONDS) throw new SlowModeError("STEP_UP");
+  if (
+    !stepUpIsRecent(request.step_up_authenticated_at, STEP_UP_NO_CLOCK_SKEW, Math.floor(now / 1000))
+  )
+    throw new SlowModeError("STEP_UP");
   const expiresAt = request.action === "set" ? Date.parse(request.expires_at) : null;
   if (
     expiresAt !== null &&

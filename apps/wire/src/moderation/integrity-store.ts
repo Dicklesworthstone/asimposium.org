@@ -1,6 +1,5 @@
-import { canonicalJson } from "@asimposium/contracts";
+import { canonicalJson, STEP_UP_NO_CLOCK_SKEW, stepUpIsRecent } from "@asimposium/contracts";
 import {
-  INTEGRITY_CASE_STEP_UP_SECONDS,
   type IntegrityCaseAction,
   type IntegrityCaseOpenRequest,
   type IntegrityCaseReceipt,
@@ -88,13 +87,7 @@ export async function readIntegrityCaseRow(
 }
 
 export function requireIntegrityStepUp(issuedAt: number, now = Date.now()): void {
-  const seconds = Math.floor(now / 1000);
-  if (
-    !Number.isSafeInteger(issuedAt) ||
-    issuedAt < 0 ||
-    issuedAt > seconds ||
-    seconds - issuedAt > INTEGRITY_CASE_STEP_UP_SECONDS
-  )
+  if (!stepUpIsRecent(issuedAt, STEP_UP_NO_CLOCK_SKEW, Math.floor(now / 1000)))
     throw new IntegrityCaseError("STEP_UP");
 }
 

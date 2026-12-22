@@ -6,8 +6,9 @@ import {
   type AdminQuarantineItem,
   type AdminReportItem,
   type AdminReportDetail,
-  SPONSOR_SUSPENSION_STEP_UP_SECONDS,
+  STEP_UP_NO_CLOCK_SKEW,
   ScientificDispositionOverrideProhibitedError,
+  stepUpIsRecent,
 } from "@asimposium/contracts";
 
 import { auth } from "@/auth";
@@ -29,9 +30,7 @@ export function sponsorSuspensionAuthIsRecent(
   issuedAt: number | undefined,
   now = Math.floor(Date.now() / 1_000),
 ): issuedAt is number {
-  return typeof issuedAt === "number" && Number.isSafeInteger(issuedAt) && issuedAt >= 0 &&
-    Number.isSafeInteger(now) && now >= issuedAt &&
-    now - issuedAt <= SPONSOR_SUSPENSION_STEP_UP_SECONDS;
+  return stepUpIsRecent(issuedAt, STEP_UP_NO_CLOCK_SKEW, now);
 }
 
 export type OperatorSessionResult =

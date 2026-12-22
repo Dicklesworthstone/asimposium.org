@@ -46,6 +46,7 @@ const LANES = [
   "load-degradation",
   "moderation",
   "observability",
+  "operator-step-up",
   "private-problem-pack",
   "problem-boundaries",
   "problem-dormancy",

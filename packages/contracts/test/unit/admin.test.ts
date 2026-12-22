@@ -8,12 +8,17 @@ import {
   AdminReportItemSchema,
   AdminReportResolutionRequestSchema,
   assertNoScientificDispositionOverride,
+  OperatorMaintenanceRequestSchema,
   PROJECTION_DOCTOR_TABLES,
   ProjectionDoctorReportSchema,
   ProjectionRepairResponseSchema,
   ScientificDispositionOverrideProhibitedError,
   SearchIndexRebuildResponseSchema,
 } from "../../src/admin.ts";
+import {
+  ExternalExpertReviewCreateRequestSchema,
+  ExternalExpertReviewRevokeRequestSchema,
+} from "../../src/problem-resolution.ts";
 
 describe("W2.6 projection doctor contracts", () => {
   const report = {
@@ -72,12 +77,48 @@ describe("W2.6 projection doctor contracts", () => {
       source_cursor: 12,
       inserted: 3,
       status: "consistent",
+      audit_event_id: "OA-00000000000000000000000001",
     };
     expect(ProjectionRepairResponseSchema.safeParse(repaired).success).toBe(true);
+    // The audit entry belongs to a change: neither may be named without the other.
+    for (const [inserted, audit_event_id, accepted] of [
+      [0, null, true],
+      [3, null, false],
+      [0, repaired.audit_event_id, false],
+    ] as const) {
+      expect(
+        ProjectionRepairResponseSchema.safeParse({ ...repaired, inserted, audit_event_id }).success,
+      ).toBe(accepted);
+    }
     expect(ProjectionRepairResponseSchema.safeParse({ ...repaired, status: "drift" }).success).toBe(
       false,
     );
   });
+});
+
+describe("operator change requests (ejsx.9)", () => {
+  const schemas = {
+    quarantine_decision: AdminQuarantineDecisionRequestSchema,
+    report_resolution: AdminReportResolutionRequestSchema,
+    content_control: AdminContentControlRequestSchema,
+    maintenance: OperatorMaintenanceRequestSchema,
+    external_review_create: ExternalExpertReviewCreateRequestSchema,
+    external_review_revoke: ExternalExpertReviewRevokeRequestSchema,
+  };
+  for (const [directory, valid] of [
+    ["valid", true],
+    ["invalid", false],
+  ] as const) {
+    test(`the ${directory} corpus carries a sign-in time and a reason`, async () => {
+      const corpus = await Bun.file(
+        new URL(`../fixtures/${directory}/operator-change-requests.json`, import.meta.url),
+      ).json();
+      expect(Object.keys(corpus).sort()).toEqual(Object.keys(schemas).sort());
+      for (const [name, schema] of Object.entries(schemas)) {
+        expect([name, schema.safeParse(corpus[name]).success]).toEqual([name, valid]);
+      }
+    });
+  }
 });
 
 describe("search-index rebuild contract", () => {
@@ -88,8 +129,12 @@ describe("search-index rebuild contract", () => {
       mode: "rebuild",
       before: { searchable: 3, indexed: 2, missing: 2, stale: 1 },
       after: health,
+      audit_event_id: "OA-00000000000000000000000001",
     };
     expect(SearchIndexRebuildResponseSchema.safeParse(rebuilt).success).toBe(true);
+    expect(
+      SearchIndexRebuildResponseSchema.safeParse({ ...rebuilt, audit_event_id: null }).success,
+    ).toBe(false);
     for (const after of [
       { ...health, missing: 1 },
       { ...health, stale: 1 },

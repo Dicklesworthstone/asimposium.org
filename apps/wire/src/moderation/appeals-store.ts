@@ -1,11 +1,11 @@
 import {
-  APPEAL_STEP_UP_SECONDS,
   OperatorScreeningAppealsResponseSchema,
   type ScreeningAppealDecision,
   ScreeningAppealReceiptSchema,
   type ScreeningAppealRequest,
   SponsorScreeningCasesResponseSchema,
 } from "@asimposium/contracts/appeals";
+import { STEP_UP_NO_CLOCK_SKEW, stepUpIsRecent } from "@asimposium/contracts/step-up";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
   type NotificationConfig,
@@ -292,13 +292,7 @@ export async function decideScreeningAppeal(
   key: string,
   notifications?: NotificationConfig,
 ) {
-  const now = Math.floor(Date.now() / 1000);
-  if (
-    !Number.isSafeInteger(request.step_up_authenticated_at) ||
-    request.step_up_authenticated_at < 0 ||
-    request.step_up_authenticated_at > now ||
-    now - request.step_up_authenticated_at > APPEAL_STEP_UP_SECONDS
-  )
+  if (!stepUpIsRecent(request.step_up_authenticated_at, STEP_UP_NO_CLOCK_SKEW))
     throw new ScreeningAppealError("STEP_UP");
   const keyHash = await keyDigest(key);
   // Authentication freshness is renewed on retry, not part of the durable intent.

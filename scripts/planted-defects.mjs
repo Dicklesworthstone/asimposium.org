@@ -886,8 +886,8 @@ export const PLANTS = [
     id: "projection-repair-inserts-nothing",
     bead: "79n",
     file: "apps/wire/src/krater/projection-replay.ts",
-    find: "if (statements.length > 0) checkedD1Batch(await db.batch(statements), statements.length);",
-    replace: "",
+    find: "checkedD1Batch(await db.batch(batch), batch.length);",
+    replace: "void batch;",
     command: LANE("projection-doctor"),
   },
   {
@@ -982,8 +982,8 @@ export const PLANTS = [
     id: "projection-repair-not-atomic",
     bead: "79n",
     file: "apps/wire/src/krater/projection-replay.ts",
-    find: "if (statements.length > 0) checkedD1Batch(await db.batch(statements), statements.length);",
-    replace: "for (const statement of statements) await statement.run();",
+    find: "checkedD1Batch(await db.batch(batch), batch.length);",
+    replace: "for (const statement of batch) await statement.run();",
     command: LANE("projection-doctor"),
   },
   {

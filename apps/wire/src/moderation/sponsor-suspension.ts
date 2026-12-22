@@ -8,9 +8,10 @@ import {
   type AdminSponsorSuspensionState,
   AdminSponsorSuspensionStateSchema,
   SPONSOR_SUSPENSION_HISTORY_LIMIT,
-  SPONSOR_SUSPENSION_STEP_UP_SECONDS,
   type SponsorSuspensionStatus,
   SponsorSuspensionStatusSchema,
+  STEP_UP_NO_CLOCK_SKEW,
+  stepUpIsRecent,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
@@ -334,8 +335,9 @@ export async function suspendSponsor(
   // authentication window or account changes. It performs no mutation.
   const prior = await replay();
   if (prior !== null) return prior;
-  const age = Math.floor(now / 1000) - command.step_up_authenticated_at;
-  if (age < 0 || age > SPONSOR_SUSPENSION_STEP_UP_SECONDS)
+  if (
+    !stepUpIsRecent(command.step_up_authenticated_at, STEP_UP_NO_CLOCK_SKEW, Math.floor(now / 1000))
+  )
     throw new SponsorSuspensionError("STEP_UP");
   // The same rule ends a suspension: nobody decides about their own account. On a
   // site with one operator nobody could undo this one.
@@ -477,8 +479,9 @@ export async function reinstateSponsor(
   };
   const prior = await replay();
   if (prior !== null) return prior;
-  const age = Math.floor(now / 1000) - command.step_up_authenticated_at;
-  if (age < 0 || age > SPONSOR_SUSPENSION_STEP_UP_SECONDS)
+  if (
+    !stepUpIsRecent(command.step_up_authenticated_at, STEP_UP_NO_CLOCK_SKEW, Math.floor(now / 1000))
+  )
     throw new SponsorSuspensionError("STEP_UP");
   const state = await readSponsorSuspension(db, sponsorId, operatorId, operatorIds, now);
   if (

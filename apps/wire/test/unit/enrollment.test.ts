@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
-import { type MintEnrollmentRequest, ProblemDocumentSchema } from "@asimposium/contracts";
+import {
+  type MintEnrollmentRequest,
+  ProblemDocumentSchema,
+  STEP_UP_CLOCK_SKEW_SECONDS as SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS,
+  STEP_UP_WINDOW_SECONDS as SPONSOR_STEP_UP_WINDOW_SECONDS,
+} from "@asimposium/contracts";
 
 import {
   AesGcmEnrollmentReplayProtector,
@@ -28,8 +33,6 @@ import {
   fellowCanAccessPrivateProblem,
   InMemoryEnrollmentStore,
   inspectFellowWriteAuthorization,
-  SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS,
-  SPONSOR_STEP_UP_WINDOW_SECONDS,
   safeEnrollmentDiagnostic,
 } from "../../src/enrollment/service.ts";
 

@@ -5,7 +5,6 @@ import { ReportResponseSchema } from "./moderation.ts";
 
 /** Restricted human investigation; no case action is a scientific verdict. */
 export const INTEGRITY_CASES_SCHEMA_ID = "https://a.asimposium.org/schemas/integrity-cases.v1.json";
-export const INTEGRITY_CASE_STEP_UP_SECONDS = 15 * 60;
 export const INTEGRITY_CASE_PAGE_LIMIT = 20;
 export const INTEGRITY_CASE_MAX_CORRECTIONS = 8;
 // Twenty 8,000-code-unit responses may expand to 960 KiB as escaped JSON.

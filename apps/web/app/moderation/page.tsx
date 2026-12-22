@@ -1,5 +1,5 @@
 import { SCREENING_OUTCOMES, SCREENING_PUBLIC_NOTICES } from "@asimposium/contracts";
-import { APPEAL_STEP_UP_SECONDS } from "@asimposium/contracts/appeals";
+import { STEP_UP_WINDOW_SECONDS } from "@asimposium/contracts/step-up";
 import { getDocument } from "@asimposium/protocol";
 import Link from "next/link";
 import { CanonicalProtocolDocument } from "@/components/canonical-protocol-document";
@@ -28,7 +28,7 @@ const NOTICE_DESCRIPTIONS: Readonly<Record<(typeof SCREENING_PUBLIC_NOTICES)[num
  */
 export default async function ModerationPage() {
   const policyDoc = getDocument("policy");
-  const stepUpMinutes = Math.floor(APPEAL_STEP_UP_SECONDS / 60);
+  const stepUpMinutes = Math.floor(STEP_UP_WINDOW_SECONDS / 60);
 
   return (
     <main className="landing col" id="content">

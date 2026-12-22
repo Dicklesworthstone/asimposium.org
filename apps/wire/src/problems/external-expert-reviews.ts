@@ -10,7 +10,6 @@
  */
 
 import {
-  type ExternalExpertReviewCreateRequest,
   ExternalExpertReviewCreateRequestSchema,
   ExternalExpertReviewIdPattern,
   type ExternalExpertReviewRecord,
@@ -18,6 +17,8 @@ import {
   type ExternalExpertReviewRevokeRequest,
   type ProblemNoClaimBoundary,
   ProblemNoClaimBoundarySchema,
+  STEP_UP_NO_CLOCK_SKEW,
+  stepUpIsRecent,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { canonicalJson, sha256Hex } from "../krater/krater.ts";
@@ -112,8 +113,9 @@ export type RecordExternalReviewResult =
   | { readonly ok: true; readonly record: ExternalExpertReviewRecord }
   | {
       readonly ok: false;
-      readonly status: 400 | 404 | 409 | 422;
+      readonly status: 400 | 403 | 404 | 409 | 422;
       readonly code:
+        | "STEP_UP_REQUIRED"
         | "PROBLEM_NOT_FOUND"
         | "CLAIM_NOT_FOUND"
         | "SCHEMA_INVALID"
@@ -139,7 +141,16 @@ export async function recordExternalExpertReview(
       detail: "External expert review record payload does not match the contract.",
     };
   }
-  const input: ExternalExpertReviewCreateRequest = parsed.data;
+  // A new sign-in must not turn an exact retry into a different attestation.
+  const { step_up_authenticated_at: signedInAt, ...input } = parsed.data;
+  if (signedInAt !== undefined && !stepUpIsRecent(signedInAt, STEP_UP_NO_CLOCK_SKEW)) {
+    return {
+      ok: false,
+      status: 403,
+      code: "STEP_UP_REQUIRED",
+      detail: "Recording an outside expert review needs a sign-in from the last fifteen minutes.",
+    };
+  }
   if (
     idempotencyKey !== undefined &&
     /^[A-Za-z0-9._-]{1,160}$/.exec(idempotencyKey)?.[0] !== idempotencyKey
@@ -188,6 +199,7 @@ export async function recordExternalExpertReview(
     reviewer_identifier: input.reviewer.identifier,
     attestation_locator: input.attestation_locator,
     no_claim_boundary_json: boundaryJson,
+    reason: input.reason,
   });
   if (credentialHits.length > 0) {
     return {
@@ -247,6 +259,7 @@ export async function recordExternalExpertReview(
   const auditEventId = `OA-${reviewRecordId.slice(4)}`;
   const auditTarget = `${problemId}/${input.claim_id}@${input.claim_version}`.slice(0, 128);
   const auditReason =
+    input.reason ??
     `Recorded external expert review ${reviewRecordId} (${input.verdict}) anchored to ${claim.contentDigest}.`.slice(
       0,
       1000,

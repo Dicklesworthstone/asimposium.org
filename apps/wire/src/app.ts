@@ -743,7 +743,10 @@ function agoraOriginUnavailable(): Response {
   });
 }
 
-function enrollmentStack(env: Env, options: CreateAppOptions): EnrollmentStack | Response {
+export function enrollmentStack(
+  env: Env,
+  options: CreateAppOptions = {},
+): EnrollmentStack | Response {
   // Parse the origin before anything is constructed. Every enrollment URL this
   // stack emits names it, so an untrusted or absent value must disable the
   // surface rather than reach a builder that would have to refuse it later —

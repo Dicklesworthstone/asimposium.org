@@ -5,12 +5,18 @@ import {
   SearchIndexHealthResponseSchema,
   SearchIndexRebuildResponseSchema,
 } from "@asimposium/contracts";
-import { opsRecords, runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
+import {
+  LOCAL_OPERATOR_ID,
+  opsRecords,
+  runLocalWorkerJourney,
+} from "./problem-lifecycle-real-bindings.mjs";
 
 // W2.6 ops:projection-rebuild (bead asimposiumorg-79n) on real local Workerd
 // and D1. An allowlisted operator reads a dry-run report that replays a
 // problem's event log against its stored projection tables, and a repair that
-// only inserts rows the log proves are missing. Drift is injected into this
+// only inserts rows the log proves are missing. A repair and an index rebuild
+// leave two operator_audit rows, the change and its outcome; a run that changed
+// nothing leaves none (ejsx.9). Drift is injected into this
 // throwaway local database by dropping one immutability trigger and deleting
 // or altering a row, which no product route can do.
 //
@@ -19,6 +25,7 @@ import { opsRecords, runLocalWorkerJourney } from "./problem-lifecycle-real-bind
 
 const DRY_RUN = "/v1/operators/problems/:problemId/projections";
 const REPAIR = "/v1/operators/problems/:problemId/projections/repair";
+const REASON = "The doctor lane lost a row on purpose.";
 
 await runLocalWorkerJourney(
   async ({
@@ -138,10 +145,26 @@ await runLocalWorkerJourney(
         "POST",
         `/v1/operators/problems/${problem}/projections/repair`,
         "operator.projections.repair",
-        {},
+        { reason: REASON, step_up_authenticated_at: Math.floor(Date.now() / 1000) },
         expected,
         REPAIR,
       );
+    // Every audit row about this problem's rows and index, oldest first.
+    const auditRows = async () =>
+      (
+        await env.DB.prepare(
+          `SELECT event_id, operator_id, action, reason FROM operator_audit
+           WHERE target_id = ? ORDER BY seq`,
+        )
+          .bind(problem)
+          .all()
+      ).results;
+    /** Run one repair and return only the audit rows that it added. */
+    const auditOf = async (run) => {
+      const earlier = (await auditRows()).length;
+      const answer = await run();
+      return { answer, added: (await auditRows()).slice(earlier) };
+    };
     const rows = (table) => Object.fromEntries(dryRunReport.tables.map((t) => [t.table, t]))[table];
     let dryRunReport;
 
@@ -173,6 +196,7 @@ await runLocalWorkerJourney(
         unreplayable_events: 0,
         inserted: null,
         health_recorded: null,
+        outcome_recorded: null,
         duration_ms: "number",
       },
     );
@@ -268,7 +292,7 @@ await runLocalWorkerJourney(
     assert.equal(dryRunReport.repairable, true);
     assert.deepEqual(rows("reviews"), { table: "reviews", rebuilt_rows: 1, live_rows: 0 });
     clearWorkerLogs();
-    const repaired = await repair();
+    const { answer: repaired, added: repairAudit } = await auditOf(repair);
     const repairRecords = opsRecords(workerLogs(), "projection-doctor");
     assert.equal(repairRecords.length, 1, "one OPS.2a record per repair");
     assert.deepEqual(
@@ -277,8 +301,9 @@ await runLocalWorkerJourney(
         repairRecords[0].status,
         repairRecords[0].inserted,
         repairRecords[0].source_cursor,
+        repairRecords[0].outcome_recorded,
       ],
-      ["repair", "consistent", 1, head.seq],
+      ["repair", "consistent", 1, head.seq, true],
     );
     assert.deepEqual(repaired, {
       problem_id: problem,
@@ -286,10 +311,26 @@ await runLocalWorkerJourney(
       source_cursor: head.seq,
       inserted: 1,
       status: "consistent",
+      audit_event_id: repairAudit[0]?.event_id,
     });
+    assert.deepEqual(
+      repairAudit.map(({ operator_id, action, reason }) => [operator_id, action, reason]),
+      [
+        [LOCAL_OPERATOR_ID, "projections.repair", REASON],
+        [
+          LOCAL_OPERATOR_ID,
+          "projections.repair.complete",
+          `Outcome of ${repaired.audit_event_id}: 1 missing rows inserted.`,
+        ],
+      ],
+      "a repair records the change with its reason, then the outcome",
+    );
     assert.deepEqual(await reviewRow(), original, "the repaired row equals the lost one");
     assert.equal(ProjectionDoctorReportSchema.parse(await dryRun()).status, "consistent");
-    assert.equal((await repair()).inserted, 0, "a second repair inserts nothing");
+    const idle = await auditOf(repair);
+    assert.equal(idle.answer.inserted, 0, "a second repair inserts nothing");
+    assert.equal(idle.answer.audit_event_id, null);
+    assert.deepEqual(idle.added, [], "a repair that changed nothing leaves no audit row");
 
     // 2b. The lexical index is a projection too (Rule A6): an operator can see
     //     it drift from the problem's public claims and rebuild it.
@@ -331,16 +372,33 @@ await runLocalWorkerJourney(
     assert.deepEqual(await searchFor("Three squared"), [], "the lost row really hides the claim");
     assert.deepEqual(await indexHealth(), { searchable: 2, indexed: 2, missing: 1, stale: 1 });
     clearWorkerLogs();
-    const rebuilt = SearchIndexRebuildResponseSchema.parse(
-      await operatorCall(
-        "POST",
-        `/v1/operators/problems/${problem}/search-index/rebuild`,
-        "operator.search-index.rebuild",
-        {},
-        200,
-        "/v1/operators/problems/:problemId/search-index/rebuild",
-      ),
-    );
+    const rebuild = async () =>
+      SearchIndexRebuildResponseSchema.parse(
+        await operatorCall(
+          "POST",
+          `/v1/operators/problems/${problem}/search-index/rebuild`,
+          "operator.search-index.rebuild",
+          { reason: REASON, step_up_authenticated_at: Math.floor(Date.now() / 1000) },
+          200,
+          "/v1/operators/problems/:problemId/search-index/rebuild",
+        ),
+      );
+    const { answer: rebuilt, added: rebuildAudit } = await auditOf(rebuild);
+    const rebuildRows = (answer) => [
+      [answer.audit_event_id, "search-index.rebuild", REASON],
+      [
+        "an outcome row",
+        "search-index.rebuild.complete",
+        `Outcome of ${answer.audit_event_id}: 2 of 2 searchable claims indexed, 0 missing, 0 stale.`,
+      ],
+    ];
+    const named = (added) =>
+      added.map(({ event_id, action, reason }, index) => [
+        index === 0 ? event_id : "an outcome row",
+        action,
+        reason,
+      ]);
+    assert.deepEqual(named(rebuildAudit), rebuildRows(rebuilt));
     assert.deepEqual(rebuilt.before, { searchable: 2, indexed: 2, missing: 1, stale: 1 });
     assert.deepEqual(rebuilt.after, { searchable: 2, indexed: 2, missing: 0, stale: 0 });
     assert.deepEqual(await searchFor("Three squared"), [claimIds[1]], "the claim is found again");
@@ -357,9 +415,17 @@ await runLocalWorkerJourney(
     const [indexRecord, ...extraIndexRecords] = opsRecords(workerLogs(), "search-index-doctor");
     assert.deepEqual(extraIndexRecords, []);
     assert.deepEqual(
-      [indexRecord?.mode, indexRecord?.status, indexRecord?.before?.missing],
-      ["rebuild", "consistent", 1],
+      [
+        indexRecord?.mode,
+        indexRecord?.status,
+        indexRecord?.before?.missing,
+        indexRecord?.outcome_recorded,
+      ],
+      ["rebuild", "consistent", 1, true],
     );
+    // A rebuild replaces the rows even when none was wrong, so it always records.
+    const again = await auditOf(rebuild);
+    assert.deepEqual(named(again.added), rebuildRows(again.answer));
     await operatorCall(
       "GET",
       "/v1/operators/problems/P-NOSUCHINDEX/search-index",
@@ -391,8 +457,9 @@ await runLocalWorkerJourney(
     await env.DB.exec(
       "CREATE TRIGGER doctor_lane_interrupt BEFORE INSERT ON reviews BEGIN SELECT RAISE(ABORT, 'interrupted'); END",
     );
-    const interrupted = await repair(503);
+    const { answer: interrupted, added: interruptedAudit } = await auditOf(() => repair(503));
     assert.equal(interrupted.code, "ENROLLMENT_UNAVAILABLE");
+    assert.deepEqual(interruptedAudit, [], "a change that was rolled back leaves no audit row");
     assert.equal(
       await versionRow(),
       null,
@@ -400,7 +467,31 @@ await runLocalWorkerJourney(
     );
     assert.equal(await reviewRow(), null);
     await env.DB.exec("DROP TRIGGER doctor_lane_interrupt");
-    assert.equal((await repair()).inserted, 2, "a later repair restores both");
+    // The other way round: without its audit row the repair does not happen.
+    await env.DB.exec(
+      "CREATE TRIGGER doctor_lane_no_audit BEFORE INSERT ON operator_audit BEGIN SELECT RAISE(ABORT, 'no audit'); END",
+    );
+    const unrecorded = await auditOf(() => repair(503));
+    assert.equal(unrecorded.answer.code, "ENROLLMENT_UNAVAILABLE");
+    assert.deepEqual(unrecorded.added, []);
+    assert.equal(await versionRow(), null, "no row is inserted without its audit row");
+    assert.equal(await reviewRow(), null);
+    await env.DB.exec("DROP TRIGGER doctor_lane_no_audit");
+    // The request ends after the change and before its outcome is recorded: the
+    // change row is there and says who repaired what, and why.
+    await env.DB.exec(
+      "CREATE TRIGGER doctor_lane_no_outcome BEFORE INSERT ON operator_audit WHEN NEW.action GLOB 'projections.repair.*' BEGIN SELECT RAISE(ABORT, 'no outcome'); END",
+    );
+    clearWorkerLogs();
+    const cut = await auditOf(repair);
+    assert.equal(cut.answer.inserted, 2, "a later repair restores both");
+    assert.deepEqual(
+      cut.added.map(({ event_id, action, reason }) => [event_id, action, reason]),
+      [[cut.answer.audit_event_id, "projections.repair", REASON]],
+      "the change row does not depend on the outcome row",
+    );
+    assert.equal(opsRecords(workerLogs(), "projection-doctor")[0]?.outcome_recorded, false);
+    await env.DB.exec("DROP TRIGGER doctor_lane_no_outcome");
     assert.deepEqual(await versionRow(), originalVersion);
     assert.deepEqual(await reviewRow(), original);
 
@@ -413,8 +504,19 @@ await runLocalWorkerJourney(
     await env.DB.exec(
       "CREATE TRIGGER doctor_lane_concurrent_write AFTER INSERT ON reviews BEGIN UPDATE hypotheses SET mechanism = 'changed mid-repair'; END",
     );
-    const incomplete = await repair(409);
+    const { answer: incomplete, added: incompleteAudit } = await auditOf(() => repair(409));
     assert.equal(incomplete.code, "PROJECTION_REPAIR_INCOMPLETE");
+    assert.deepEqual(
+      incompleteAudit.map(({ action, reason }) => [action, reason]),
+      [
+        ["projections.repair", REASON],
+        [
+          "projections.repair.incomplete",
+          `Outcome of ${incompleteAudit[0]?.event_id}: 1 missing rows inserted; the stored rows still differ from the log.`,
+        ],
+      ],
+      "a partial repair is recorded as incomplete",
+    );
     assert.match(incomplete.detail, /rows were inserted/);
     assert.deepEqual(await reviewRow(), original, "the missing row was inserted");
     await env.DB.exec("DROP TRIGGER doctor_lane_concurrent_write");
@@ -440,8 +542,9 @@ await runLocalWorkerJourney(
       { table: "hypotheses", key: hypothesis.hypothesis_id, kind: "column", column: "mechanism" },
     ]);
     assert.equal(dryRunReport.repairable, false);
-    const refused = await repair(409);
+    const { answer: refused, added: refusedAudit } = await auditOf(() => repair(409));
     assert.equal(refused.code, "PROJECTION_DRIFT_NOT_REPAIRABLE");
+    assert.deepEqual(refusedAudit, [], "a refused repair leaves no audit row");
     const still = await env.DB.prepare(
       "SELECT mechanism FROM hypotheses WHERE problem_id = ? AND hypothesis_id = ?",
     )

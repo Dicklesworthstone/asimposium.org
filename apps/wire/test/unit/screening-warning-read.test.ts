@@ -266,7 +266,7 @@ async function readFixture(f: DatabaseFixture) {
   );
   // Exercise the production derived-index builder; an asynchronous outbox
   // delivery is intentionally outside this in-process SQLite fixture.
-  await rebuildSearchIndex(f.db, PROBLEM);
+  await rebuildSearchIndex(f.db, PROBLEM, f.db.prepare("SELECT 1"));
   const pack = async (profile: string, target?: string) => {
     const params = new URLSearchParams({ profile, max_tokens: "8000" });
     if (target !== undefined) params.set("target", target);

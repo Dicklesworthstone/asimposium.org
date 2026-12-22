@@ -22,6 +22,8 @@ import {
   OperatorFellowCapOverrideRequestSchema,
   OperatorFellowCapOverrideResponseSchema,
   OperatorFellowCapStateResponseSchema,
+  type OperatorMaintenanceRequest,
+  OperatorMaintenanceRequestSchema,
   type ProblemCode,
   ProblemDocumentSchema,
   ProblemIdSchema,
@@ -116,6 +118,7 @@ import {
 import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content";
 import { logMegaCommand } from "../mega-commands/ops-log.ts";
 import { areaRenameProblem, operatorRenameArea } from "../moderation/area-renames.ts";
+import { operatorBodyRefusal } from "../moderation/operator-command.ts";
 import {
   operatorAuditHistory,
   operatorContentControl,
@@ -125,6 +128,11 @@ import {
   operatorReportResolution,
   operatorReportsQueue,
 } from "../moderation/operator-http.ts";
+import {
+  OPERATOR_MAINTENANCE_EXAMPLE,
+  operatorMaintenanceAudit,
+  operatorMaintenanceRefusal,
+} from "../moderation/operator-maintenance.ts";
 import {
   clearPosture,
   PostureClearanceRefusedError,
@@ -1023,6 +1031,20 @@ function problemNotFoundResponse(): Response {
   );
 }
 
+/** The reason and sign-in time of a repair or rebuild, or the answer that ends it. */
+function operatorMaintenanceCommand(rawBody: Uint8Array): OperatorMaintenanceRequest | Response {
+  let body: unknown;
+  try {
+    // These two routes took no body before, so an empty one still counts as {}.
+    body = rawBody.byteLength === 0 ? {} : verifiedJson(rawBody);
+  } catch {
+    return operatorBodyRefusal(OPERATOR_MAINTENANCE_EXAMPLE);
+  }
+  const parsed = OperatorMaintenanceRequestSchema.safeParse(body);
+  if (!parsed.success) return operatorBodyRefusal(OPERATOR_MAINTENANCE_EXAMPLE);
+  return operatorMaintenanceRefusal(parsed.data) ?? parsed.data;
+}
+
 /** OPS.2a record of one search-index check or rebuild: counts and timing only. */
 function logSearchIndexOps(record: {
   readonly mode: "dry-run" | "rebuild";
@@ -1030,6 +1052,8 @@ function logSearchIndexOps(record: {
   readonly status: string;
   readonly before?: SearchIndexHealth;
   readonly after?: SearchIndexHealth;
+  /** Whether the audit row with the outcome was written; null for a check. */
+  readonly outcomeRecorded?: boolean;
   readonly started: number;
 }): void {
   console.log(
@@ -1041,6 +1065,7 @@ function logSearchIndexOps(record: {
       status: record.status,
       before: record.before ?? null,
       after: record.after ?? null,
+      outcome_recorded: record.outcomeRecorded ?? null,
       duration_ms: Date.now() - record.started,
     }),
   );
@@ -1060,6 +1085,8 @@ function logProjectionDoctor(record: {
   readonly inserted?: number;
   /** Whether projection_health was written (false: the face notice may be out of date). */
   readonly healthRecorded?: boolean;
+  /** Whether the audit row with the outcome was written; null when no row was due. */
+  readonly outcomeRecorded?: boolean;
   readonly started: number;
 }): void {
   console.log(
@@ -1074,6 +1101,7 @@ function logProjectionDoctor(record: {
       unreplayable_events: record.unreplayableEvents ?? null,
       inserted: record.inserted ?? null,
       health_recorded: record.healthRecorded ?? null,
+      outcome_recorded: record.outcomeRecorded ?? null,
       duration_ms: Date.now() - record.started,
     }),
   );
@@ -3252,6 +3280,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       case_id: "case-01",
       decision: "release",
       reason: "Confirmed benign mathematical formulation.",
+      step_up_authenticated_at: 1794380000,
     };
     if (!hasJsonContentType(c.req.raw)) {
       cancelUnconsumedRequestBody(c.req.raw);
@@ -3269,18 +3298,12 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       try {
         body = verifiedJson(authenticated.rawBody) as Record<string, unknown>;
       } catch {
-        return enrollmentErrorResponse(
-          new EnrollmentError("OPERATOR_FELLOW_CAP_BODY_INVALID"),
-          c.req.raw,
-        );
+        return operatorBodyRefusal(example);
       }
       assertNoScientificDispositionOverride(body);
       const parsed = AdminQuarantineDecisionRequestSchema.safeParse(body);
       if (!parsed.success) {
-        return enrollmentErrorResponse(
-          new EnrollmentError("OPERATOR_FELLOW_CAP_BODY_INVALID"),
-          c.req.raw,
-        );
+        return operatorBodyRefusal(example);
       }
       if (options.db === undefined) return operatorControlUnavailableResponse();
       const replay = idempotencyOptions(c.req.raw);
@@ -3370,6 +3393,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       report_id: "rep-001",
       resolution: "dismiss",
       reason: "Neutralized safe input.",
+      step_up_authenticated_at: 1794380000,
     };
     if (!hasJsonContentType(c.req.raw)) {
       cancelUnconsumedRequestBody(c.req.raw);
@@ -3387,18 +3411,12 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       try {
         body = verifiedJson(authenticated.rawBody) as Record<string, unknown>;
       } catch {
-        return enrollmentErrorResponse(
-          new EnrollmentError("OPERATOR_FELLOW_CAP_BODY_INVALID"),
-          c.req.raw,
-        );
+        return operatorBodyRefusal(example);
       }
       assertNoScientificDispositionOverride(body);
       const parsed = AdminReportResolutionRequestSchema.safeParse(body);
       if (!parsed.success) {
-        return enrollmentErrorResponse(
-          new EnrollmentError("OPERATOR_FELLOW_CAP_BODY_INVALID"),
-          c.req.raw,
-        );
+        return operatorBodyRefusal(example);
       }
       if (options.db === undefined) return operatorControlUnavailableResponse();
       const replay = idempotencyOptions(c.req.raw);
@@ -3437,6 +3455,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       target_kind: "problem",
       action: "hide",
       reason: "Spam problem statement.",
+      step_up_authenticated_at: 1794380000,
     };
     if (!hasJsonContentType(c.req.raw)) {
       cancelUnconsumedRequestBody(c.req.raw);
@@ -3454,18 +3473,12 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       try {
         body = verifiedJson(authenticated.rawBody) as Record<string, unknown>;
       } catch {
-        return enrollmentErrorResponse(
-          new EnrollmentError("OPERATOR_FELLOW_CAP_BODY_INVALID"),
-          c.req.raw,
-        );
+        return operatorBodyRefusal(example);
       }
       assertNoScientificDispositionOverride(body);
       const parsed = AdminContentControlRequestSchema.safeParse(body);
       if (!parsed.success) {
-        return enrollmentErrorResponse(
-          new EnrollmentError("OPERATOR_FELLOW_CAP_BODY_INVALID"),
-          c.req.raw,
-        );
+        return operatorBodyRefusal(example);
       }
       if (options.db === undefined) return operatorControlUnavailableResponse();
       const replay = idempotencyOptions(c.req.raw);
@@ -3618,14 +3631,26 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       "operator.projections.repair",
     );
     if (authenticated instanceof Response) return authenticated;
+    const command = operatorMaintenanceCommand(authenticated.rawBody);
+    if (command instanceof Response) return command;
     const problemId = c.req.param("problemId");
     const db = options.db;
     if (db === undefined) return operatorControlUnavailableResponse();
+    const audit = operatorMaintenanceAudit(db, {
+      operatorId: authenticated.principal.operatorId,
+      problemId,
+      action: "projections.repair",
+      reason: command.reason,
+    });
     try {
       if (!ProblemIdSchema.safeParse(problemId).success || !(await problemExists(db, problemId))) {
         return problemNotFoundResponse();
       }
-      const repaired = await repairProblemProjections(db, problemId);
+      const repaired = await repairProblemProjections(db, problemId, audit.change);
+      const changed = repaired.inserted > 0;
+      const outcomeRecorded = changed
+        ? await audit.outcome("complete", `${repaired.inserted} missing rows inserted.`)
+        : undefined;
       const healthRecorded = await recordHealthGuarded(db, problemId, "consistent", 0);
       logProjectionDoctor({
         mode: "repair",
@@ -3634,6 +3659,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         sourceCursor: repaired.sourceCursor,
         inserted: repaired.inserted,
         healthRecorded,
+        outcomeRecorded,
         started,
       });
       return c.json(
@@ -3643,6 +3669,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
           source_cursor: repaired.sourceCursor,
           inserted: repaired.inserted,
           status: "consistent",
+          audit_event_id: changed ? audit.eventId : null,
         }),
         200,
         { "cache-control": "private, no-store" },
@@ -3657,17 +3684,37 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
           error.code === "PROJECTION_LOG_INTEGRITY_FAILED"
             ? undefined
             : await recordHealthGuarded(db, problemId, "drift", error.driftCount);
+        const outcomeRecorded =
+          error.inserted > 0
+            ? await audit.outcome(
+                "incomplete",
+                `${error.inserted} missing rows inserted; the stored rows still differ from the log.`,
+              )
+            : undefined;
         logProjectionDoctor({
           mode: "repair",
           problemId,
           status: error.code,
           inserted: error.inserted,
           healthRecorded,
+          outcomeRecorded,
           started,
         });
         return projectionRepairRefusal(error.code);
       }
-      logProjectionDoctor({ mode: "repair", problemId, status: "failed", started });
+      // The rows may be in while the re-check failed. The outcome row is
+      // written only if the change row is there.
+      const outcomeRecorded = await audit.outcome(
+        "incomplete",
+        "the check after the change did not finish.",
+      );
+      logProjectionDoctor({
+        mode: "repair",
+        problemId,
+        status: "failed",
+        outcomeRecorded,
+        started,
+      });
       return enrollmentUnavailableResponse();
     }
   });
@@ -3722,15 +3769,23 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       "operator.search-index.rebuild",
     );
     if (authenticated instanceof Response) return authenticated;
+    const command = operatorMaintenanceCommand(authenticated.rawBody);
+    if (command instanceof Response) return command;
     const problemId = c.req.param("problemId");
     const db = options.db;
     if (db === undefined) return operatorControlUnavailableResponse();
+    const audit = operatorMaintenanceAudit(db, {
+      operatorId: authenticated.principal.operatorId,
+      problemId,
+      action: "search-index.rebuild",
+      reason: command.reason,
+    });
     try {
       if (!ProblemIdSchema.safeParse(problemId).success || !(await problemExists(db, problemId))) {
         return problemNotFoundResponse();
       }
       const before = await searchIndexHealth(db, problemId);
-      await rebuildSearchIndex(db, problemId);
+      await rebuildSearchIndex(db, problemId, audit.change);
       const after = await searchIndexHealth(db, problemId);
       // A concurrent write can land between the rebuild and the re-read; the
       // contract refuses to call that a clean rebuild rather than hide it.
@@ -3739,19 +3794,29 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         mode: "rebuild",
         before,
         after,
+        audit_event_id: audit.eventId,
       });
+      const outcomeRecorded = await audit.outcome(
+        parsed.success ? "complete" : "incomplete",
+        `${after.indexed} of ${after.searchable} searchable claims indexed, ${after.missing} missing, ${after.stale} stale.`,
+      );
       logSearchIndexOps({
         mode: "rebuild",
         problemId,
         status: parsed.success ? "consistent" : "not-consistent",
         before,
         after,
+        outcomeRecorded,
         started,
       });
       if (!parsed.success) return enrollmentUnavailableResponse();
       return c.json(parsed.data, 200, { "cache-control": "private, no-store" });
     } catch {
-      logSearchIndexOps({ mode: "rebuild", problemId, status: "failed", started });
+      const outcomeRecorded = await audit.outcome(
+        "incomplete",
+        "the check after the change did not finish.",
+      );
+      logSearchIndexOps({ mode: "rebuild", problemId, status: "failed", outcomeRecorded, started });
       return enrollmentUnavailableResponse();
     }
   });

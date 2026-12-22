@@ -750,7 +750,9 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
     await expect(expireSecurityRecords(badBatch, { nowMs: 1_700_000_000_000 })).rejects.toThrow(
       "D1 batch failed",
     );
-    await expect(rebuildSearchIndex(badBatch, "P-TEST1")).rejects.toThrow("D1 batch failed");
+    await expect(
+      rebuildSearchIndex(badBatch, "P-TEST1", badBatch.prepare("SELECT 1")),
+    ).rejects.toThrow("D1 batch failed");
     await expect(
       followProblem(badBatch, "F-0123456789ABCDEFGHJKMNPQRS", "P-TEST1", 1_700_000_000_000),
     ).rejects.toThrow("D1 batch failed");

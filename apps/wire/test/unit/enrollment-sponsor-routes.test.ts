@@ -11,6 +11,8 @@ import {
   OperatorFellowCapOverrideResponseSchema,
   OperatorFellowCapStateResponseSchema,
   ProblemDocumentSchema,
+  STEP_UP_CLOCK_SKEW_SECONDS as SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS,
+  STEP_UP_WINDOW_SECONDS as SPONSOR_STEP_UP_WINDOW_SECONDS,
   SponsorCredentialRevokeResponseSchema,
   SponsorEnrollmentDecisionResponseSchema,
   SponsorFellowLifecycleResponseSchema,
@@ -33,8 +35,6 @@ import {
   EnrollmentService,
   enrollmentReplayProtectorFromBase64Url,
   InMemoryEnrollmentStore,
-  SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS,
-  SPONSOR_STEP_UP_WINDOW_SECONDS,
   SponsorEnrollmentRateLimitError,
 } from "../../src/enrollment/service";
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";

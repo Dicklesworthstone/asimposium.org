@@ -1,6 +1,6 @@
 import "server-only";
 
-import { PROBLEM_SLOW_MODE_STEP_UP_SECONDS } from "@asimposium/contracts";
+import { STEP_UP_NO_CLOCK_SKEW, stepUpIsRecent } from "@asimposium/contracts/step-up";
 import { auth } from "@/auth";
 import { isCanonicalSponsorId } from "./sponsor-id";
 import { operatorPrincipalIsAllowed } from "./stoa";
@@ -12,9 +12,7 @@ export function slowModeAuthIsRecent(
   issuedAt: number | undefined,
   now = Math.floor(Date.now() / 1_000),
 ): issuedAt is number {
-  return typeof issuedAt === "number" && Number.isSafeInteger(issuedAt) && issuedAt >= 0 &&
-    Number.isSafeInteger(now) && now >= issuedAt &&
-    now - issuedAt <= PROBLEM_SLOW_MODE_STEP_UP_SECONDS;
+  return stepUpIsRecent(issuedAt, STEP_UP_NO_CLOCK_SKEW, now);
 }
 
 /** Identity and authority are resolved again for every read or mutation. */

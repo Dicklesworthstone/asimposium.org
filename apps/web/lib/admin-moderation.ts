@@ -11,26 +11,30 @@ import type {
 
 export type AdminModerationKind = "quarantine" | "report" | "content" | "area";
 
+/** An attempt stays in the browser for a retry, so it never holds the sign-in
+ * time. The server adds that to each request it sends. */
+type Intent<Request> = Omit<Request, "step_up_authenticated_at">;
+
 export type AdminModerationAttempt =
   | {
       readonly kind: "area";
       readonly key: string;
-      readonly request: Omit<AdminAreaRenameRequest, "step_up_authenticated_at">;
+      readonly request: Intent<AdminAreaRenameRequest>;
     }
   | {
       readonly kind: "quarantine";
       readonly key: string;
-      readonly request: AdminQuarantineDecisionRequest;
+      readonly request: Intent<AdminQuarantineDecisionRequest>;
     }
   | {
       readonly kind: "report";
       readonly key: string;
-      readonly request: AdminReportResolutionRequest;
+      readonly request: Intent<AdminReportResolutionRequest>;
     }
   | {
       readonly kind: "content";
       readonly key: string;
-      readonly request: AdminContentControlRequest;
+      readonly request: Intent<AdminContentControlRequest>;
     };
 
 export type AdminModerationReceipt =

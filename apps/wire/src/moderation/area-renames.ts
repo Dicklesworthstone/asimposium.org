@@ -3,6 +3,8 @@ import {
   AdminAreaRenameResponseSchema,
   canonicalJson,
   SEED_AREA_SLUGS,
+  STEP_UP_NO_CLOCK_SKEW,
+  stepUpIsRecent,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { AREA_PROBLEM_VISIBILITY_SQL, getAreaInfo } from "../discovery/areas-service.ts";
@@ -73,8 +75,7 @@ export async function operatorRenameArea(
   request: AdminAreaRenameRequest,
   key: string,
 ): Promise<Response> {
-  const now = Math.floor(Date.now() / 1000);
-  if (request.step_up_authenticated_at > now || now - request.step_up_authenticated_at > 900)
+  if (!stepUpIsRecent(request.step_up_authenticated_at, STEP_UP_NO_CLOCK_SKEW))
     return areaRenameProblem(403, "STEP_UP_REQUIRED");
   if (!/^[A-Za-z0-9._-]{1,160}$/.test(key)) return areaRenameProblem(422, "SCHEMA_INVALID");
   const secrets = scanFieldsForCredentials({

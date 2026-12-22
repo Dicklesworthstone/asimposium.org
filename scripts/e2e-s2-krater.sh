@@ -474,6 +474,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/problems.ts
   packages/contracts/src/problem-taxonomy.ts
   packages/contracts/src/problem-hiding.ts
+  packages/contracts/src/step-up.ts
   packages/contracts/src/problem-boundaries.ts
   packages/contracts/src/schema.ts
   packages/contracts/src/screening.ts
@@ -696,6 +697,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/screening/types.ts
   apps/wire/src/screening/workers-ai.ts
   apps/wire/src/moderation/operator-http.ts
+  apps/wire/src/moderation/operator-maintenance.ts
   apps/wire/src/moderation/problem-hide.ts
   apps/wire/src/moderation/area-renames.ts
   apps/wire/src/moderation/operator-command.ts

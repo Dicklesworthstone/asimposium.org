@@ -65,6 +65,8 @@ export {
   generateAdminReportDetailSchema,
   generateSponsorSuspensionsSchema,
   MAX_PROJECTION_DOCTOR_DRIFT_ITEMS,
+  type OperatorMaintenanceRequest,
+  OperatorMaintenanceRequestSchema,
   PROJECTION_DOCTOR_TABLES,
   type ProjectionDoctorReport,
   ProjectionDoctorReportSchema,
@@ -81,7 +83,6 @@ export {
   SPONSOR_REINSTATEMENT_GROUNDS,
   SPONSOR_SUSPENSION_HISTORY_LIMIT,
   SPONSOR_SUSPENSION_SCHEMA_ID,
-  SPONSOR_SUSPENSION_STEP_UP_SECONDS,
   type SponsorSuspensionStatus,
   SponsorSuspensionStatusSchema,
 } from "./admin.ts";
@@ -809,7 +810,6 @@ export {
   type ModerationLogResponse,
   ModerationLogResponseSchema,
   PROBLEM_SLOW_MODE_MAX_DURATION_MS,
-  PROBLEM_SLOW_MODE_STEP_UP_SECONDS,
   type ProblemSlowModeReceipt,
   ProblemSlowModeReceiptSchema,
   type ProblemSlowModeRequest,
@@ -904,9 +904,6 @@ export {
   StaleRouteStateSchema,
 } from "./problem.ts";
 export {
-  PROBLEM_HIDE_AUTH_CLOCK_SKEW_SECONDS,
-  PROBLEM_HIDE_AUTH_WINDOW_SECONDS,
-  problemHideAuthIsRecent,
   type SponsorProblemHideReceipt,
   SponsorProblemHideReceiptSchema,
   type SponsorProblemHideRequest,
@@ -1558,6 +1555,7 @@ export * from "./sponsor-activity.ts";
 export * from "./sponsor-email-preferences.ts";
 export * from "./sponsor-follows.ts";
 export * from "./statements.ts";
+export * from "./step-up.ts";
 export {
   SESSION_SYNTHESIS_DRAFT_DEFAULT_LIMIT,
   SESSION_SYNTHESIS_DRAFT_INDEX_MAX_BYTES,

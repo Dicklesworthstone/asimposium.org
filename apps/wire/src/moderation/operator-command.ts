@@ -3,9 +3,49 @@
  * key aborts a concurrent losing transaction, including all earlier effects.
  * Replaying a receipt never reapplies a control, even after a later restoration.
  */
-import { canonicalJson } from "@asimposium/contracts";
+import { canonicalJson, STEP_UP_NO_CLOCK_SKEW, stepUpIsRecent } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope.ts";
+
+/** The answer to an operator whose sign-in is too old. */
+export function operatorSignInTooOld(): Response {
+  return validatedProblem({
+    status: 403,
+    code: "STEP_UP_REQUIRED",
+    title: "Recent operator authentication is required",
+    detail:
+      "An operator change needs a sign-in from the last fifteen minutes. Nothing was changed.",
+    fixHint: "Sign in again in Agora as the same operator, then submit the same decision again.",
+    headers: { "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow" },
+  });
+}
+
+/**
+ * Refuse an old sign-in, or return undefined for a recent one. Checked before
+ * a replay, so an old sign-in never reads a receipt.
+ */
+export function operatorSignInRefusal(authenticatedAt: number | undefined): Response | undefined {
+  // Agora does not send the time on every route yet. When it does, it counts.
+  if (authenticatedAt === undefined) return undefined;
+  return stepUpIsRecent(authenticatedAt, STEP_UP_NO_CLOCK_SKEW)
+    ? undefined
+    : operatorSignInTooOld();
+}
+
+/** The answer to an operator request whose signed body does not match its contract. */
+export function operatorBodyRefusal(example: Record<string, unknown>): Response {
+  return validatedProblem({
+    status: 422,
+    code: "SCHEMA_INVALID",
+    title: "The operator request does not match its contract",
+    detail: "The signed JSON body has missing, invalid or unsupported fields. Nothing was changed.",
+    fixHint:
+      "Send the fields of the example. Give a reason of 10 to 1,000 characters. Agora adds the sign-in time itself.",
+    rule: "A5",
+    extensions: { schema: "https://a.asimposium.org/schemas/screening.v1.json", example },
+    headers: { "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow" },
+  });
+}
 
 type Operation = "quarantine" | "report" | "content-control";
 type Receipt = { readonly ok: true; readonly audit_event_id: string };
