@@ -2653,7 +2653,10 @@ body > a.sr-only.focus\:not-sr-only:focus,
 .landing .stat-subtext {
   display: block;
 }
-.landing .card-title {
+/* The card's own border sets it apart, so its heading needs no rule. The cards
+   of a protocol page have no border and keep theirs. */
+.landing .card-title,
+.landing .card:not(.protocol-body > .card) > h2:first-child {
   margin: 0 0 0.75rem;
   padding: 0;
   border: 0;

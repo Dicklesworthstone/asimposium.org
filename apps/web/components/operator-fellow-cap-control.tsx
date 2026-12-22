@@ -120,10 +120,14 @@ export function OperatorFellowCapControl({ operatorId, initial, canChange, retur
       {!canChange ? <p>Sign in again with Google before changing capacity.</p> : null}
       <fieldset disabled={disabled}>
         <legend>Review a capacity change</legend>
-        <label htmlFor="operator-cap-limit">New active Fellow limit</label>
-        <input id="operator-cap-limit" type="number" min={5} max={500} step={1} value={limit} onChange={event => setLimit(event.target.value)} />
-        <label htmlFor="operator-cap-reason">Audit reason (10–1,000 Unicode characters)</label>
-        <textarea id="operator-cap-reason" maxLength={2000} value={reason} onChange={event => setReason(event.target.value)} />
+        <label htmlFor="operator-cap-limit">
+          New active Fellow limit
+          <input id="operator-cap-limit" type="number" min={5} max={500} step={1} value={limit} onChange={event => setLimit(event.target.value)} />
+        </label>
+        <label htmlFor="operator-cap-reason">
+          Audit reason (10–1,000 Unicode characters)
+          <textarea id="operator-cap-reason" maxLength={2000} value={reason} onChange={event => setReason(event.target.value)} />
+        </label>
         <label htmlFor="operator-cap-confirm">
           <input id="operator-cap-confirm" type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
           I reviewed this sponsor and confirm this capacity decision.
