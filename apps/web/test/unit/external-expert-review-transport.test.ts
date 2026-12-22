@@ -9,6 +9,7 @@ mock.module("server-only", () => ({}));
 const { stoaExternalExpertReviews, stoaRecordExternalExpertReview, stoaRevokeExternalExpertReview } = await import("../../lib/external-expert-reviews");
 const envKeys = ["STOA_ORIGIN", "SERVICE_ENVELOPE_PRIVATE_KEY_HEX", "SERVICE_ENVELOPE_KID", "OPERATOR_PRINCIPAL_IDS"] as const;
 const realFetch = globalThis.fetch;
+const signIn = 1_793_016_000;
 let previous: Map<string, string | undefined>;
 beforeEach(() => {
   previous = new Map(envKeys.map((key) => [key, process.env[key]]));
@@ -31,26 +32,28 @@ test("operator records and retries the exact signed attestation with one retaine
     calls.push({ url: String(url), init: init ?? {} });
     return Response.json(externalReviewRecord, { status: 201 });
   }) as unknown as typeof fetch;
-  for (let retry = 0; retry < 2; retry++)
-    expect(await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, externalReviewInput, "record-same-key"))
+  for (const time of [signIn, signIn + 60])
+    expect(await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, externalReviewInput, time, "record-same-key"))
       .toEqual({ ok: true, data: externalReviewRecord });
   expect(calls).toHaveLength(2);
   const path = "/v1/operators/problems/" + externalReviewProblem + "/external-expert-reviews";
-  for (const call of calls) {
+  for (const [index, call] of calls.entries()) {
+    const body = JSON.stringify({ ...externalReviewInput, step_up_authenticated_at: signIn + index * 60 });
     expect(call.url).toBe(PRODUCTION_STOA_ORIGIN + path);
-    expect(call.init).toMatchObject({ method: "POST", credentials: "omit", cache: "no-store", redirect: "error", body: JSON.stringify(externalReviewInput) });
+    expect(call.init).toMatchObject({ method: "POST", credentials: "omit", cache: "no-store", redirect: "error", body });
     const headers = new Headers(call.init.headers);
     expect(headers.get("idempotency-key")).toBe("record-same-key");
     expect(headers.has("cookie")).toBe(false);
     expect(JSON.parse(headers.get(SERVICE_ENVELOPE_HEADER) ?? "{}").claims).toMatchObject({
       principal_type: "operator", principal_id: externalReviewOperator, route: path,
-      action: "operator.external-expert-reviews.create", payload_sha256: await payloadDigest(JSON.stringify(externalReviewInput)),
+      action: "operator.external-expert-reviews.create", payload_sha256: await payloadDigest(body),
     });
   }
 });
 
 test("revocation signs the exact operator command and requires the selected record to be revoked", async () => {
-  const command = { review_record_id: externalReviewRecord.review_record_id, reason: "withdrawn-by-reviewer" } as const;
+  const command = { review_record_id: externalReviewRecord.review_record_id, reason: "withdrawn-by-reviewer",
+    step_up_authenticated_at: signIn } as const;
   const revoked = { ...externalReviewRecord, revoked_at: "2026-12-01T12:00:00.000Z" };
   let receipt = revoked;
   globalThis.fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
@@ -83,7 +86,7 @@ test("a 2xx receipt cannot substitute claim, operator, attribution, scope, sourc
     { no_claim_boundary: { ...externalReviewRecord.no_claim_boundary, verified: ["A stronger assertion."] } },
   ]) {
     body = { ...externalReviewRecord, ...changed };
-    expect(await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, externalReviewInput, "key"))
+    expect(await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, externalReviewInput, signIn, "key"))
       .toEqual({ ok: false, reason: "unreachable" });
   }
 });
@@ -117,21 +120,21 @@ test("invalid targets, keys, input and an absent operator allowlist never dispat
   globalThis.fetch = fetcher as unknown as typeof fetch;
   for (const problem of ["../private", externalReviewProblem + "\n"]) {
     expect((await stoaExternalExpertReviews(externalReviewOperator, problem)).ok).toBe(false);
-    expect((await stoaRecordExternalExpertReview(externalReviewOperator, problem, externalReviewInput, "key")).ok).toBe(false);
+    expect((await stoaRecordExternalExpertReview(externalReviewOperator, problem, externalReviewInput, signIn, "key")).ok).toBe(false);
   }
   for (const key of ["", "bad key", "key\n"])
-    expect((await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, externalReviewInput, key)).ok).toBe(false);
-  expect((await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, { ...externalReviewInput, claim_version: 0 }, "key")).ok).toBe(false);
+    expect((await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, externalReviewInput, signIn, key)).ok).toBe(false);
+  expect((await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, { ...externalReviewInput, claim_version: 0 }, signIn, "key")).ok).toBe(false);
   delete process.env.OPERATOR_PRINCIPAL_IDS;
   expect((await stoaExternalExpertReviews(externalReviewOperator, externalReviewProblem)).ok).toBe(false);
-  expect((await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, externalReviewInput, "key")).ok).toBe(false);
+  expect((await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, externalReviewInput, signIn, "key")).ok).toBe(false);
   expect(fetcher).not.toHaveBeenCalled();
 });
 
 test("lost-response recovery accepts the matching record's current revocation without restoring authority", async () => {
   const revoked = { ...externalReviewRecord, revoked_at: "2026-11-26T13:00:00.000Z" };
   globalThis.fetch = mock(async () => Response.json(revoked)) as unknown as typeof fetch;
-  expect(await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, externalReviewInput, "old-record-key"))
+  expect(await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, externalReviewInput, signIn, "old-record-key"))
     .toEqual({ ok: true, data: revoked });
 });
 
@@ -143,7 +146,7 @@ test("oversized multibyte attestations are refused before signing or network dis
   } };
   expect(JSON.stringify(input).length).toBeLessThan(65_536);
   expect(new TextEncoder().encode(JSON.stringify(input)).byteLength).toBeGreaterThan(65_536);
-  expect(await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, input, "oversize"))
+  expect(await stoaRecordExternalExpertReview(externalReviewOperator, externalReviewProblem, input, signIn, "oversize"))
     .toEqual({ ok: false, reason: "refused", status: 413, problemCode: "REQUEST_BODY_TOO_LARGE" });
   expect(fetcher).not.toHaveBeenCalled();
 });

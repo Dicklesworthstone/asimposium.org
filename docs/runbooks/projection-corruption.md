@@ -13,6 +13,10 @@ compared only when the publish event carries its governance state (events
 written before that existed do not). This runbook covers finding a projection
 that disagrees with the log and restoring the rows the log proves are missing.
 
+In a browser, `/admin/maintenance?problem=<problem id>` on Agora shows an
+operator the report and the search-index counts below and offers both commands.
+It adds the sign-in time itself.
+
 ## Dry run
 
 `GET /v1/operators/problems/:problemId/projections`, signed as an allowlisted

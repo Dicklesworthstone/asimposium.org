@@ -7,6 +7,7 @@ import {
 import { externalReviewInput, externalReviewOperator, externalReviewProblem } from "../fixtures/external-expert-review";
 
 const now = 1_793_016_000_000;
+const signIn = 1_793_016_000;
 function pending() {
   return createPendingExternalReview(externalReviewOperator, externalReviewProblem, externalReviewInput, "review-retry-key", now);
 }
@@ -39,6 +40,10 @@ test("malformed or unsafe retained attempts fail closed", () => {
     { ...attempt, startedAt: Number.MAX_SAFE_INTEGER + 1 }, { ...attempt, version: "other" },
     { ...attempt, input: { ...attempt.input, claim_version: 0 } },
     { ...attempt, input: { ...attempt.input, attestation_sha256: "not-a-digest" } },
+    // A retry sends a fresh sign-in time, so a stored one is not trusted. A reason is always needed.
+    { ...attempt, input: { ...attempt.input, step_up_authenticated_at: signIn } },
+    { ...attempt, input: { ...attempt.input, reason: undefined } },
+    { ...attempt, input: { ...attempt.input, reason: "too short" } },
   ]) expect(() => parsePendingExternalReview(JSON.stringify(value), externalReviewOperator, externalReviewProblem)).toThrow();
   expect(() => parsePendingExternalReview(" ".repeat(262_145), externalReviewOperator, externalReviewProblem)).toThrow();
   expect(() => persistPendingExternalReview({ getItem: () => null, setItem: () => {} }, attempt)).toThrow("not retained");
@@ -85,14 +90,15 @@ test("exact boundary JSON preserves multiline strings, whitespace and array orde
 
 test("the exact UTF-8 request limit admits its last byte and refuses multibyte overflow before new persistence", () => {
   const request = structuredClone(externalReviewInput);
-  const bytes = () => new TextEncoder().encode(JSON.stringify(request)).byteLength;
+  const body = (input: typeof request) => JSON.stringify({ ...input, step_up_authenticated_at: signIn });
+  const bytes = () => new TextEncoder().encode(body(request)).byteLength;
   while (bytes() + 503 <= MAX_EXTERNAL_REVIEW_REQUEST_BYTES)
     request.no_claim_boundary.verified.push("é".repeat(250));
   const remaining = MAX_EXTERNAL_REVIEW_REQUEST_BYTES - bytes();
   expect(remaining).toBeGreaterThanOrEqual(3);
   request.no_claim_boundary.verified.push("x".repeat(remaining - 3));
   expect(bytes()).toBe(MAX_EXTERNAL_REVIEW_REQUEST_BYTES);
-  expect(serializeExternalReviewRequest(request)).toBe(JSON.stringify(request));
+  expect(serializeExternalReviewRequest(request, signIn)).toBe(body(request));
   const valid = createPendingExternalReview(externalReviewOperator, externalReviewProblem, request, "last-byte-key");
   const saved = storage();
   persistPendingExternalReview(saved, valid);
@@ -100,9 +106,9 @@ test("the exact UTF-8 request limit admits its last byte and refuses multibyte o
 
   const oversized = structuredClone(request);
   oversized.no_claim_boundary.verified[0] += "🧪";
-  expect(new TextEncoder().encode(JSON.stringify(oversized)).byteLength).toBe(MAX_EXTERNAL_REVIEW_REQUEST_BYTES + 4);
+  expect(new TextEncoder().encode(body(oversized)).byteLength).toBe(MAX_EXTERNAL_REVIEW_REQUEST_BYTES + 4);
   expect(JSON.stringify(oversized).length).toBeLessThan(MAX_EXTERNAL_REVIEW_REQUEST_BYTES);
-  expect(serializeExternalReviewRequest(oversized)).toBeNull();
+  expect(serializeExternalReviewRequest(oversized, signIn)).toBeNull();
   expect(() => createPendingExternalReview(externalReviewOperator, externalReviewProblem, oversized, "too-large-key")).toThrow("64 KiB");
   const attempted = { ...valid, key: "too-large-key", input: oversized };
   const empty = storage();
@@ -121,5 +127,5 @@ test("previously stored oversized requests remain parseable without discarding o
   expect(recovered).toEqual(old);
   persistPendingExternalReview(saved, recovered);
   expect(parsePendingExternalReview(saved.getItem(key) ?? "", externalReviewOperator, externalReviewProblem)).toEqual(old);
-  expect(serializeExternalReviewRequest(recovered.input)).toBeNull();
+  expect(serializeExternalReviewRequest(recovered.input, signIn)).toBeNull();
 });

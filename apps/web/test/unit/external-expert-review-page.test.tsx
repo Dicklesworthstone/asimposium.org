@@ -64,6 +64,7 @@ test("operator inspection is exact and malformed/repeated query values never fan
   expect(html).toContain(externalReviewRecord.review_record_id);
   expect(html).toContain("up to 50 recent records");
   expect(html).toContain("Revoke this attestation");
+  expect(html).toMatch(/<textarea name="reason"[^>]*required/);
   session = { state: "step_up_required", operatorId: externalReviewOperator, authIssuedAt: undefined };
   const readOnly = renderToStaticMarkup(await page.default({ searchParams: Promise.resolve({ problem: externalReviewProblem }) }));
   expect(readOnly).toContain(externalReviewRecord.review_record_id);

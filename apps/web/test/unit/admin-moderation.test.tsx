@@ -170,8 +170,11 @@ describe("operator moderation commands and honest readback", () => {
       authId = OPERATOR;
       authTime = Math.floor(Date.now() / 1000) - 3600;
       expect((await run(kind)).status).toBe("refused");
-      authTime = Math.floor(Date.now() / 1000) + 3600;
-      expect((await run(kind)).status).toBe("refused");
+      // The Worker allows operators no clock difference, so Agora does not either.
+      for (const ahead of [30, 3600]) {
+        authTime = Math.floor(Date.now() / 1000) + ahead;
+        expect((await run(kind)).status).toBe("refused");
+      }
       authTime = Math.floor(Date.now() / 1000);
     }
     expect(calls).toEqual([]);
@@ -195,12 +198,10 @@ describe("operator moderation commands and honest readback", () => {
       expect(calls.at(-1)).toEqual({
         kind,
         operator: OPERATOR,
-        request:
-          kind === "area"
-            ? { ...commands.area, step_up_authenticated_at: authTime }
-            : commands[kind],
+        request: { ...commands[kind], step_up_authenticated_at: authTime },
         key: KEY,
       });
+      expect(JSON.stringify(state)).not.toContain("step_up_authenticated_at");
       const html = renderToStaticMarkup(<controls.AdminModerationResult state={state} />);
       expect(html).toContain(receipts[kind].audit_event_id);
       expect(html).toContain(AT);
@@ -217,7 +218,9 @@ describe("operator moderation commands and honest readback", () => {
     invalidKey.set("idempotency_key", "key\n");
     const emptyReason = form("content");
     emptyReason.set("reason", "          ");
-    for (const input of [missing, duplicate, invalidKey, emptyReason])
+    const ownSignIn = form("content");
+    ownSignIn.set("step_up_authenticated_at", String(authTime));
+    for (const input of [missing, duplicate, invalidKey, emptyReason, ownSignIn])
       expect((await run("content", IDLE, input)).status).toBe("invalid");
     const recoverable = await run("content", IDLE, invalidKey);
     expect(recoverable.status === "invalid" && recoverable.draft).not.toHaveProperty(
@@ -284,7 +287,12 @@ describe("operator moderation commands and honest readback", () => {
         kind: "content",
         operator: OPERATOR,
         key: KEY,
-        request: { ...commands.content, target_kind: kind, target_id: target },
+        request: {
+          ...commands.content,
+          target_kind: kind,
+          target_id: target,
+          step_up_authenticated_at: authTime,
+        },
       });
     }
     expect(calls).toHaveLength(13);
@@ -292,18 +300,26 @@ describe("operator moderation commands and honest readback", () => {
 
   test("lost responses retain the exact request and key; retries do not create a new command", async () => {
     result = { ok: false, reason: "unreachable" };
+    const firstSignIn = authTime - 60;
+    authTime = firstSignIn;
     const first = await run("content");
     expect(first.status).toBe("unconfirmed");
+    // Signing in again in between does not make the retry a different decision.
+    authTime = firstSignIn + 60;
     result = { ok: true, data: receipts.content };
     const replay = await run("content", first);
     expect(replay.status).toBe("committed");
-    expect(calls).toEqual([
-      { kind: "content", operator: OPERATOR, request: commands.content, key: KEY },
-      { kind: "content", operator: OPERATOR, request: commands.content, key: KEY },
-    ]);
+    expect(calls).toEqual(
+      [firstSignIn, authTime].map((signIn) => ({
+        kind: "content",
+        operator: OPERATOR,
+        request: { ...commands.content, step_up_authenticated_at: signIn },
+        key: KEY,
+      })),
+    );
     await run("content", replay);
     expect(calls).toHaveLength(3);
-    expect(calls[2]).toEqual(calls[0]);
+    expect(calls[2]).toEqual(calls[1]);
   });
 
   test("caller-supplied success state cannot replace a durable Worker receipt", async () => {
@@ -319,7 +335,12 @@ describe("operator moderation commands and honest readback", () => {
     expect(state).not.toHaveProperty("receipt");
     expect(JSON.stringify(state)).not.toContain("OA-forged");
     expect(calls).toEqual([
-      { kind: "content", operator: OPERATOR, request: commands.content, key: KEY },
+      {
+        kind: "content",
+        operator: OPERATOR,
+        request: { ...commands.content, step_up_authenticated_at: authTime },
+        key: KEY,
+      },
     ]);
   });
 

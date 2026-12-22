@@ -698,7 +698,20 @@ describe("issueSponsorDirective server action", () => {
       expect(hideCalls).toHaveLength(0);
       expect(operatorCalls).toHaveLength(0);
       expect(revalidatedPaths).toHaveLength(0);
+      // A clock half a minute ahead passes for a sponsor and not for an operator, as in the Worker.
+      currentAuthIssuedAt = now + 45;
+      operatorAllowed = true;
+      const operator = await executeDirectorCommand(
+        "hide P-SP4D private operator reason", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID,
+      );
+      expect(!operator.ok && operator.code).toBe("STEP_UP_REQUIRED");
+      expect(operatorCalls).toHaveLength(0);
       operatorAllowed = false;
+      hideResult = { ok: true, data: hideReceipt };
+      expect((await executeDirectorCommand(
+        "hide P-SP4D private moderation context", VALID_IDEMPOTENCY_KEY, VALID_SPONSOR_ID,
+      )).ok).toBe(true);
+      expect(hideCalls).toHaveLength(1);
       currentAuthIssuedAt = now;
     });
 
@@ -722,6 +735,7 @@ describe("issueSponsorDirective server action", () => {
           target_kind: "problem",
           action: "hide",
           reason: "private operator reason",
+          step_up_authenticated_at: currentAuthIssuedAt,
         },
         VALID_IDEMPOTENCY_KEY,
       ]]);

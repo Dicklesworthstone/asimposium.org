@@ -1,8 +1,9 @@
-import type { ExternalExpertReviewCreateRequest, ExternalExpertReviewRecord } from "@asimposium/contracts";
+import type { ExternalExpertReviewRecord } from "@asimposium/contracts";
+import type { ExternalReviewAttestation } from "../../lib/external-expert-review-recovery";
 
 export const externalReviewOperator = "usr_1234567890abcdef";
 export const externalReviewProblem = "P-EXTERNAL";
-export const externalReviewInput: ExternalExpertReviewCreateRequest = {
+const attested: Omit<ExternalReviewAttestation, "reason"> = {
   claim_id: "C-3",
   claim_version: 2,
   reviewer: { name: "Independent Reviewer", affiliation: "Example Institute", identifier: "https://example.org/reviewer" },
@@ -17,8 +18,12 @@ export const externalReviewInput: ExternalExpertReviewCreateRequest = {
     remaining_external_validation: ["A formal-kernel check remains outstanding."],
   },
 };
+export const externalReviewInput: ExternalReviewAttestation = {
+  ...attested,
+  reason: "PRIVATE_AUDIT_REASON: the reviewer confirmed the attestation by letter.",
+};
 export const externalReviewRecord: ExternalExpertReviewRecord = {
-  ...externalReviewInput,
+  ...attested,
   review_record_id: "EER-00000000000000000000000001",
   problem_id: externalReviewProblem,
   claim_content_digest: "sha256:" + "b".repeat(64),

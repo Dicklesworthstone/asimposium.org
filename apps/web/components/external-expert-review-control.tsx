@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  ExternalExpertReviewCreateRequestSchema,
-  type ExternalExpertReviewCreateRequest,
-  type ExternalExpertReviewRecord,
-} from "@asimposium/contracts";
+import type { ExternalExpertReviewRecord } from "@asimposium/contracts";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import {
@@ -15,11 +11,13 @@ import {
 import {
   clearPendingExternalReview,
   createPendingExternalReview,
+  type ExternalReviewAttestation,
+  ExternalReviewAttestationSchema,
   externalReviewRecoveryKey,
+  externalReviewRequestFits,
   parseExternalReviewBoundary,
   parsePendingExternalReview,
   persistPendingExternalReview,
-  serializeExternalReviewRequest,
   type PendingExternalReview,
 } from "@/lib/external-expert-review-recovery";
 
@@ -37,7 +35,7 @@ function attestationHref(locator: string): string | undefined {
 
 export function ExternalReviewContent({
   problemId, input,
-}: { readonly problemId: string; readonly input: ExternalExpertReviewCreateRequest }) {
+}: { readonly problemId: string; readonly input: Omit<ExternalReviewAttestation, "reason"> }) {
   const target = input.claim_id + "@" + input.claim_version;
   const source = attestationHref(input.attestation_locator);
   return <div>
@@ -57,6 +55,10 @@ export function ExternalReviewContent({
     <h4>Independence tiers</h4><Items items={input.no_claim_boundary.independence_tiers} />
     <h4>Remaining external validation</h4><Items items={input.no_claim_boundary.remaining_external_validation} />
   </div>;
+}
+
+function PrivateReason({ reason }: { readonly reason: string }) {
+  return <><h4>Audit reason</h4><p style={{ whiteSpace: "pre-wrap" }}>{reason}</p></>;
 }
 
 export function ExternalExpertReviewRecordView({ record, operatorId }: {
@@ -112,8 +114,8 @@ export function ExternalExpertReviewControl({
   readonly historyAvailable: boolean;
   readonly returnPath: string;
 }) {
-  const [draft, setDraft] = useState<ExternalExpertReviewCreateRequest | null>(null);
-  const [formInput, setFormInput] = useState<ExternalExpertReviewCreateRequest | null>(null);
+  const [draft, setDraft] = useState<ExternalReviewAttestation | null>(null);
+  const [formInput, setFormInput] = useState<ExternalReviewAttestation | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [attempt, setAttempt] = useState<PendingExternalReview | null>(null);
   const [result, setResult] = useState<RecordExternalReviewActionResult | null>(null);
@@ -178,18 +180,19 @@ export function ExternalExpertReviewControl({
     }
     let reviewedAt = "";
     try { reviewedAt = new Date(text("reviewed_at") + "Z").toISOString(); } catch { /* Schema teaches below. */ }
-    const parsed = ExternalExpertReviewCreateRequestSchema.safeParse({
+    const parsed = ExternalReviewAttestationSchema.safeParse({
       claim_id: text("claim_id"), claim_version: Number(text("claim_version")),
       reviewer: { name: text("reviewer_name"), affiliation: text("reviewer_affiliation"), identifier: text("reviewer_identifier") },
       attestation_locator: text("attestation_locator"), attestation_sha256: text("attestation_sha256"),
       verdict: text("verdict"), reviewed_at: reviewedAt,
       no_claim_boundary: boundary,
+      reason: text("reason").trim(),
     });
     if (!parsed.success) {
-      setMessage("Complete every field with an exact claim version, an HTTPS or DOI attestation reference, its 64-character lowercase SHA-256 digest, and at least one item per boundary section (up to 500 characters per item; 50 per independence tier).");
+      setMessage("Complete every field with an exact claim version, an HTTPS or DOI attestation reference, its 64-character lowercase SHA-256 digest, at least one item per boundary section (up to 500 characters per item; 50 per independence tier), and an audit reason of 10 to 1,000 characters.");
       return;
     }
-    if (serializeExternalReviewRequest(parsed.data) === null) {
+    if (!externalReviewRequestFits(parsed.data)) {
       setMessage("The complete attestation exceeds the 64 KiB signed-request limit. Nothing was sent or saved for retry. Select a closing synthesis whose complete boundary fits; do not truncate or rewrite its scientific limits here.");
       return;
     }
@@ -214,11 +217,13 @@ export function ExternalExpertReviewControl({
       <h3>Pending attestation</h3>
       <p>The exact submitted review is retained in this browser tab for receipt recovery. New records remain paused while its outcome is unknown.</p>
       <ExternalReviewContent problemId={problemId} input={attempt.input} />
+      <PrivateReason reason={attempt.input.reason} />
       <button type="button" className="btn-action" disabled={!canChange || !ready || pending || result?.ok === true}
         onClick={() => send(attempt)}>Recover this unchanged attestation</button>
     </div> : draft !== null ? <div>
       <h3>Review the exact attestation to be recorded</h3>
       <ExternalReviewContent problemId={problemId} input={draft} />
+      <PrivateReason reason={draft.reason} />
       <fieldset disabled={disabled}>
         <legend>Confirm your source check</legend>
         <label><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /> I inspected the external source, checked its digest and reviewer attribution, and confirm the displayed verdict and complete scope without claiming a scientific override.</label>
@@ -247,6 +252,9 @@ export function ExternalExpertReviewControl({
           defaultValue={formInput === null ? "" : JSON.stringify(formInput.no_claim_boundary, null, 2)}
           rows={12} required maxLength={128_000} spellCheck={false}
           placeholder={'{"verified":["…"],"mechanisms":["…"],"independence_tiers":["T2"],"remaining_external_validation":["…"]}'} /></label>
+        <label>Audit reason (10 to 1,000 characters)<textarea name="reason" defaultValue={formInput?.reason ?? ""}
+          rows={3} required minLength={10} maxLength={1000} /></label>
+        <p className="quiet">Say why you accept this attestation. The reason stays in the private operator audit and is not part of the review record.</p>
         <button type="submit" className="btn-quiet">Review attestation before recording</button>
       </fieldset>
     </form>}

@@ -29,6 +29,16 @@ import {
   stoaAdminResolveReport,
 } from "@/lib/stoa";
 
+/** What the operator decides. The sign-in time is not part of it: the server
+ * adds that from the session to each request it sends. */
+const SIGN_IN = { step_up_authenticated_at: true } as const;
+const INTENTS = {
+  area: AdminAreaRenameRequestSchema.omit(SIGN_IN),
+  quarantine: AdminQuarantineDecisionRequestSchema.omit(SIGN_IN),
+  report: AdminReportResolutionRequestSchema.omit(SIGN_IN),
+  content: AdminContentControlRequestSchema.omit(SIGN_IN),
+} as const;
+
 const FIELDS = {
   quarantine: ["case_id", "decision", "reason"],
   report: ["report_id", "resolution", "reason"],
@@ -75,22 +85,18 @@ function parseAttempt(
   const raw = Object.fromEntries(fields.map((field) => [field, form.get(field)]));
   if (typeof raw.reason === "string") raw.reason = raw.reason.trim();
   if (kind === "area") {
-    // Timestamp is derived from freshly verified auth before dispatch, never
-    // accepted from the form or treated as part of the replayable intent.
-    const parsed = AdminAreaRenameRequestSchema.safeParse({ ...raw, step_up_authenticated_at: 0 });
-    if (!parsed.success) return undefined;
-    const request = { area_id: parsed.data.area_id, new_title: parsed.data.new_title, reason: parsed.data.reason };
-    return { kind, key, request };
+    const command = INTENTS.area.safeParse(raw);
+    return command.success ? { kind, key, request: command.data } : undefined;
   }
   if (kind === "quarantine") {
-    const command = AdminQuarantineDecisionRequestSchema.safeParse(raw);
+    const command = INTENTS.quarantine.safeParse(raw);
     return command.success ? { kind, key, request: command.data } : undefined;
   }
   if (kind === "report") {
-    const command = AdminReportResolutionRequestSchema.safeParse(raw);
+    const command = INTENTS.report.safeParse(raw);
     return command.success ? { kind, key, request: command.data } : undefined;
   }
-  const command = AdminContentControlRequestSchema.safeParse(raw);
+  const command = INTENTS.content.safeParse(raw);
   if (!command.success || command.data.action === "ban_sponsor") return undefined;
   // Share exact selectors with Worker admission. Publication authority is
   // checked there; neither surface silently broadens an @version pin.
@@ -184,18 +190,16 @@ async function applyModeration(
     message,
   });
   try {
+    const { operatorId } = session;
+    const signIn = { step_up_authenticated_at: session.authIssuedAt };
     const result: StoaCall<unknown> =
       attempt.kind === "area"
-        ? await stoaAdminRenameArea(
-            session.operatorId,
-            { ...attempt.request, step_up_authenticated_at: session.authIssuedAt },
-            attempt.key,
-          )
+        ? await stoaAdminRenameArea(operatorId, { ...attempt.request, ...signIn }, attempt.key)
         : attempt.kind === "quarantine"
-          ? await stoaAdminResolveQuarantine(session.operatorId, attempt.request, attempt.key)
+          ? await stoaAdminResolveQuarantine(operatorId, { ...attempt.request, ...signIn }, attempt.key)
           : attempt.kind === "report"
-            ? await stoaAdminResolveReport(session.operatorId, attempt.request, attempt.key)
-            : await stoaAdminContentControl(session.operatorId, attempt.request, attempt.key);
+            ? await stoaAdminResolveReport(operatorId, { ...attempt.request, ...signIn }, attempt.key)
+            : await stoaAdminContentControl(operatorId, { ...attempt.request, ...signIn }, attempt.key);
     if (!result.ok) {
       if (result.reason === "unconfigured")
         return {

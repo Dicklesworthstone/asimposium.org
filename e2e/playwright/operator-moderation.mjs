@@ -583,7 +583,103 @@ export async function operatorModerationJourney({
       browser, agora, target, problemId, record, signedInAs, privateToCaches,
       javaScriptEnabled, mode, sponsor, author, path, claim,
     });
+    await derivedDataJourney({
+      browser, agora, target, problemId, record, signedInAs, privateToCaches, javaScriptEnabled, mode, claim,
+    });
   }
+}
+
+/** An operator finds a lost row and a lost index entry on the page and puts both back. */
+async function derivedDataJourney({
+  browser, agora, target, problemId, record, signedInAs, privateToCaches, javaScriptEnabled, mode, claim,
+}) {
+  const db = target.env.DB;
+  const url = `${agora.origin}/admin/maintenance?problem=${encodeURIComponent(problemId)}`;
+  const audit = async (action) => (await db.prepare(
+    "SELECT event_id, action, operator_id, reason FROM operator_audit WHERE target_id = ? AND action GLOB ? ORDER BY rowid",
+  ).bind(problemId, `${action}*`).all()).results;
+  const versions = async () => (await db.prepare(
+    "SELECT COUNT(*) AS n FROM claim_versions WHERE problem_id = ? AND claim_id = ?",
+  ).bind(problemId, claim).first()).n;
+  const indexed = async () => (await db.prepare(
+    "SELECT COUNT(*) AS n FROM public_claim_fts WHERE problem_id = ? AND claim_id = ?",
+  ).bind(problemId, claim).first()).n;
+  const versionsBefore = await versions();
+  assert.ok(versionsBefore > 0, "the claim has a stored version to lose");
+  const guard = await db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'claim_versions_immutable_delete'",
+  ).first();
+  await db.prepare("DROP TRIGGER claim_versions_immutable_delete").run();
+  await db.prepare("DELETE FROM claim_versions WHERE problem_id = ? AND claim_id = ?").bind(problemId, claim).run();
+  await db.prepare(guard.sql).run();
+  await db.prepare("DELETE FROM public_claim_fts WHERE problem_id = ? AND claim_id = ?").bind(problemId, claim).run();
+
+  const context = await browser.newContext({ javaScriptEnabled, userAgent: USER_AGENT });
+  try {
+    await signedInAs(context, "usr_non_operator_moderation_browser");
+    const page = await context.newPage();
+    await page.goto(url, { waitUntil: "load" });
+    record(`maintenance ${mode}: a sponsor sees neither the checks nor the commands`,
+      await page.getByText("This account is not authorized for operator controls.").isVisible() &&
+      await page.locator("#stored-rows-heading, #maintenance-repair-reason, #maintenance-rebuild-reason").count() === 0);
+
+    await signedInAs(context, ADMIN_OPERATORS[0]);
+    const response = await page.goto(url, { waitUntil: "load" });
+    const rows = page.locator('section[aria-labelledby="stored-rows-heading"]');
+    const index = page.locator('section[aria-labelledby="search-index-heading"]');
+    record(`maintenance ${mode}: the page names the lost row and counts the lost index entry`,
+      response?.status() === 200 && privateToCaches(response.headers()) &&
+      (await rows.innerText()).includes("Stored rows differ from the log.") &&
+      (await rows.locator("tbody").innerText()).includes(claim) &&
+      (await index.innerText()).includes("The index differs from the searchable claims."),
+      { rows: await rows.innerText(), index: await index.innerText() });
+
+    const cases = [
+      { task: "repair", action: "projections.repair", section: rows, button: "Insert missing rows",
+        done: "The stored rows now equal the log.", after: "The stored rows equal the log.",
+        restored: async () => await versions() === versionsBefore },
+      { task: "rebuild", action: "search-index.rebuild", section: index, button: "Rebuild the index",
+        done: "The index was replaced", after: "The index holds every searchable claim and nothing else.",
+        restored: async () => await indexed() === 1 },
+    ];
+    for (const { task, action, section, button, done, after, restored } of cases) {
+      const reason = `Browser check ${mode}: this problem lost derived data.`;
+      const before = (await audit(action)).length;
+      const submit = async () => {
+        await page.locator(`#maintenance-${task}-reason`).fill(reason);
+        await page.locator(`#maintenance-${task}-confirm`).check();
+        await section.getByRole("button", { name: button, exact: true }).click();
+      };
+      await signedInAs(context, ADMIN_OPERATORS[0]);
+      await page.goto(url, { waitUntil: "load" });
+      // The page was read with a recent sign-in, which has expired by the time of the command.
+      await page.locator(`#maintenance-${task}-reason`).fill(reason);
+      await page.locator(`#maintenance-${task}-confirm`).check();
+      await signedInAs(context, ADMIN_OPERATORS[0], Math.floor(Date.now() / 1000) - 3600);
+      await section.getByRole("button", { name: button, exact: true }).click();
+      await section.getByText("Sign in again as the same operator", { exact: false }).waitFor();
+      record(`maintenance ${mode}: an expired sign-in cannot ${task}`,
+        (await audit(action)).length === before && !await restored());
+
+      await signedInAs(context, ADMIN_OPERATORS[0]);
+      await page.goto(url, { waitUntil: "load" });
+      await submit();
+      await section.getByText(done, { exact: false }).waitFor();
+      const written = (await audit(action)).slice(before);
+      record(`maintenance ${mode}: the ${task} restores the data and leaves its reason and its outcome in the audit log`,
+        await restored() && written.length === 2 &&
+        written[0].action === action && written[0].reason === reason && written[0].operator_id === ADMIN_OPERATORS[0] &&
+        written[1].action === `${action}.complete` && written[1].reason.includes(written[0].event_id) &&
+        (await section.innerText()).includes(written[0].event_id),
+        { written });
+      record(`maintenance ${mode}: the check beside the answer shows the present state after the ${task}`,
+        await section.getByText(after, { exact: true }).isVisible());
+    }
+
+    await page.goto(`${agora.origin}/admin`, { waitUntil: "load" });
+    record(`maintenance ${mode}: the operator console links to the page`,
+      await page.locator('a[href="/admin/maintenance"]').first().isVisible());
+  } finally { await context.close(); }
 }
 
 async function integrityReview({

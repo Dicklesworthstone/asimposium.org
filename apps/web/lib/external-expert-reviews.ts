@@ -1,15 +1,17 @@
 import "server-only";
 
 import {
-  ExternalExpertReviewCreateRequestSchema,
   ExternalExpertReviewRecordSchema,
   ExternalExpertReviewRevokeRequestSchema,
   PublicLedgerProblemIdSchema,
-  type ExternalExpertReviewCreateRequest,
   type ExternalExpertReviewRecord,
   type ExternalExpertReviewRevokeRequest,
 } from "@asimposium/contracts";
-import { serializeExternalReviewRequest } from "./external-expert-review-recovery";
+import {
+  type ExternalReviewAttestation,
+  ExternalReviewAttestationSchema,
+  serializeExternalReviewRequest,
+} from "./external-expert-review-recovery";
 import { callStoa, type StoaCall } from "./stoa";
 
 /** Fifty ingress-bounded attestations plus their immutable record metadata. */
@@ -70,14 +72,15 @@ export function stoaExternalExpertReviews(
 export function stoaRecordExternalExpertReview(
   operatorId: string,
   problemId: string,
-  input: ExternalExpertReviewCreateRequest,
+  input: ExternalReviewAttestation,
+  authenticatedAt: number,
   idempotencyKey: string,
 ): Promise<StoaCall<ExternalExpertReviewRecord>> {
-  const parsed = ExternalExpertReviewCreateRequestSchema.safeParse(input);
+  const parsed = ExternalReviewAttestationSchema.safeParse(input);
   if (!validProblem(problemId) || !parsed.success || typeof idempotencyKey !== "string" ||
       !/^[A-Za-z0-9._-]{1,160}$/.test(idempotencyKey) || idempotencyKey.trim() !== idempotencyKey)
     return Promise.resolve({ ok: false, reason: "refused", status: 400 });
-  const body = serializeExternalReviewRequest(parsed.data);
+  const body = serializeExternalReviewRequest(parsed.data, authenticatedAt);
   if (body === null)
     return Promise.resolve({ ok: false, reason: "refused", status: 413, problemCode: "REQUEST_BODY_TOO_LARGE" });
   const path = "/v1/operators/problems/" + encodeURIComponent(problemId) + "/external-expert-reviews";
@@ -87,10 +90,12 @@ export function stoaRecordExternalExpertReview(
     idempotencyKey, responseMaxBytes: 262_144,
     parse: (value) => {
       const record = ExternalExpertReviewRecordSchema.parse(value);
-      const requested = ExternalExpertReviewCreateRequestSchema.parse({
+      const requested = ExternalReviewAttestationSchema.parse({
         claim_id: record.claim_id, claim_version: record.claim_version, reviewer: record.reviewer,
         attestation_locator: record.attestation_locator, attestation_sha256: record.attestation_sha256,
         verdict: record.verdict, reviewed_at: record.reviewed_at, no_claim_boundary: record.no_claim_boundary,
+        // The reason is in the operator audit. The receipt does not repeat it.
+        reason: parsed.data.reason,
       });
       if (record.problem_id !== problemId || record.verified_by_operator_id !== operatorId ||
           JSON.stringify(requested) !== JSON.stringify(parsed.data))

@@ -9,6 +9,7 @@ import {
   DirectorAssignCommandSchema,
   parseDirectorCommand,
   STEP_UP_CLOCK_SKEW_SECONDS,
+  STEP_UP_NO_CLOCK_SKEW,
   type SponsorProblemHideReceipt,
   SponsorProblemHideReceiptSchema,
   stepUpIsRecent,
@@ -259,7 +260,8 @@ export async function executeDirectorCommand(
 
     case "hide": {
       const authenticatedAt = session.authIssuedAt;
-      if (!stepUpIsRecent(authenticatedAt, STEP_UP_CLOCK_SKEW_SECONDS))
+      const asOperator = operatorPrincipalIsAllowed(session.user.id);
+      if (!stepUpIsRecent(authenticatedAt, asOperator ? STEP_UP_NO_CLOCK_SKEW : STEP_UP_CLOCK_SKEW_SECONDS))
         return {
           ok: false,
           code: "STEP_UP_REQUIRED",
@@ -268,13 +270,14 @@ export async function executeDirectorCommand(
         };
       let receipt: SponsorProblemHideReceipt | undefined;
       let appliedAt: string;
-      if (operatorPrincipalIsAllowed(session.user.id)) {
+      if (asOperator) {
         // Operator authority stays on the existing operator-signed route and allowlist.
         const request = AdminContentControlRequestSchema.safeParse({
           target_id: cmd.problem_id,
           target_kind: "problem",
           action: "hide",
           reason: cmd.reason,
+          step_up_authenticated_at: authenticatedAt,
         });
         if (!request.success)
           return {

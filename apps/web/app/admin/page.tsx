@@ -33,7 +33,8 @@ export default async function AdminPage() {
               Screening appeals
             </Link>{" · "}
             <Link href="/admin/integrity" prefetch={false}>Scientific-integrity cases</Link>{" · "}
-            <Link href="/admin/external-reviews" prefetch={false}>External expert reviews</Link>
+            <Link href="/admin/external-reviews" prefetch={false}>External expert reviews</Link>{" · "}
+            <Link href="/admin/maintenance" prefetch={false}>Stored rows and search index</Link>
           </p>
         </header>
 

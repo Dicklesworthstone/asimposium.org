@@ -12,7 +12,6 @@ import {
 } from "@asimposium/contracts";
 
 import { auth } from "@/auth";
-import { recentAuthOk } from "./recent-auth";
 import { isCanonicalSponsorId } from "./sponsor-id";
 import {
   operatorPrincipalIsAllowed,
@@ -50,6 +49,7 @@ export type OperatorSessionResult =
 /**
  * Validates the operator principal against Google OAuth session, the configured allowlist,
  * and the recent step-up authentication window (Fable §5.1, §8.4 / Rule A5).
+ * The window is the Worker's: a sign-in that passes here is not refused there for its age.
  */
 export async function requireOperatorSession(): Promise<OperatorSessionResult> {
   const session = await auth();
@@ -64,11 +64,11 @@ export async function requireOperatorSession(): Promise<OperatorSessionResult> {
   }
 
   const authIssuedAt = session?.authIssuedAt;
-  if (!recentAuthOk(authIssuedAt)) {
+  if (!stepUpIsRecent(authIssuedAt, STEP_UP_NO_CLOCK_SKEW)) {
     return { state: "step_up_required", operatorId: principalId, authIssuedAt };
   }
 
-  return { state: "authorized", operatorId: principalId, authIssuedAt: authIssuedAt as number };
+  return { state: "authorized", operatorId: principalId, authIssuedAt };
 }
 
 /**

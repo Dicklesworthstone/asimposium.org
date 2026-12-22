@@ -41,12 +41,14 @@ test("revocation rechecks current authority and explicit confirmation before wri
   session = { state: "step_up_required", operatorId: externalReviewOperator, authIssuedAt: undefined };
   expect((await revoke()).ok).toBe(false);
   expect(writes).toEqual([]);
-  session = { state: "authorized", operatorId: externalReviewOperator, authIssuedAt: Math.floor(Date.now() / 1000) };
+  const authIssuedAt = Math.floor(Date.now() / 1000);
+  session = { state: "authorized", operatorId: externalReviewOperator, authIssuedAt };
   const revokedAt = "2026-12-01T12:00:00.000Z";
   response = { ok: true, data: { ...externalReviewRecord, revoked_at: revokedAt } };
   expect(await revoke()).toEqual({ ok: true, revokedAt });
   expect(writes).toEqual([[externalReviewOperator, externalReviewProblem, {
     review_record_id: externalReviewRecord.review_record_id, reason: "recorded-in-error",
+    step_up_authenticated_at: authIssuedAt,
   }]]);
 });
 beforeEach(() => {
@@ -78,10 +80,18 @@ test("each record attempt requires current matching operator, recent authenticat
     .toMatchObject({ ok: false, retainAttempt: true });
   expect(await actions.recordExternalReviewAction(externalReviewOperator, externalReviewProblem, externalReviewInput, "key\n", true))
     .toMatchObject({ ok: false, retainAttempt: true });
+  for (const changed of [{ reason: "too short" }, { step_up_authenticated_at: Math.floor(Date.now() / 1000) }])
+    expect(await actions.recordExternalReviewAction(externalReviewOperator, externalReviewProblem, { ...externalReviewInput, ...changed }, "key", true))
+      .toMatchObject({ ok: false, retainAttempt: true });
   expect(writes).toHaveLength(0);
 });
 
 test("lost replies preserve the same attestation and key for direct recovery without fresh inspection", async () => {
+  const signIn = (authIssuedAt: number) => {
+    session = { state: "authorized", operatorId: externalReviewOperator, authIssuedAt };
+  };
+  const first = Math.floor(Date.now() / 1000) - 60;
+  signIn(first);
   response = { ok: false, reason: "unreachable" };
   const missing = await actions.recordExternalReviewAction(externalReviewOperator, externalReviewProblem, externalReviewInput, "retained-key", true);
   expect(missing).toMatchObject({ ok: false, retainAttempt: true });
@@ -90,10 +100,12 @@ test("lost replies preserve the same attestation and key for direct recovery wit
   expect(thrown).toMatchObject({ ok: false, retainAttempt: true });
   expect(JSON.stringify(thrown)).not.toContain("PRIVATE_OPERATOR_FAILURE");
   fail = false;
+  signIn(first + 60);
   response = { ok: true, data: externalReviewRecord };
   expect(await actions.recordExternalReviewAction(externalReviewOperator, externalReviewProblem, externalReviewInput, "retained-key", true))
     .toEqual({ ok: true, record: externalReviewRecord });
-  expect(writes).toEqual(Array.from({ length: 3 }, () => [externalReviewOperator, externalReviewProblem, externalReviewInput, "retained-key"]));
+  expect(writes).toEqual([first, first, first + 60].map((time) =>
+    [externalReviewOperator, externalReviewProblem, externalReviewInput, time, "retained-key"]));
 });
 
 test("only a typed contract refusal settles the attempt; lost authority and ambiguous replies preserve it", async () => {
