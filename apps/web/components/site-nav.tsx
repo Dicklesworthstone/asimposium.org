@@ -44,10 +44,13 @@ function isCurrent(pathname: string, href: string, also: readonly string[] = [])
 
 export function SiteMenu() {
   const pathname = usePathname() ?? "";
-  // The menu belongs to the page it was opened on, so following a link in it
-  // closes it without an effect.
+  // The menu belongs to the page it was opened on. Any move to another page
+  // forgets it, so going Back never finds it open again.
   const [openOn, setOpenOn] = useState<string | null>(null);
+  if (openOn !== null && openOn !== pathname) setOpenOn(null);
   const open = openOn === pathname;
+  // A link to the current page changes no path, so each link also closes it.
+  const close = (): void => setOpenOn(null);
   const toggle = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -90,6 +93,7 @@ export function SiteMenu() {
               <li key={item.href}>
                 <Link
                   href={item.href}
+                  onClick={close}
                   aria-current={isCurrent(pathname, item.href, item.also) ? "page" : undefined}
                 >
                   {item.label}
@@ -104,6 +108,7 @@ export function SiteMenu() {
         <div className="site-actions">
           <Link
             href="/search"
+            onClick={close}
             className="site-icon-button"
             aria-label="Search"
             title="Search"
@@ -124,6 +129,7 @@ export function SiteMenu() {
           <ThemeToggle variant="icon" />
           <Link
             href="/console"
+            onClick={close}
             className="site-console"
             prefetch={false}
             aria-current={isCurrent(pathname, "/console", ["/approve"]) ? "page" : undefined}

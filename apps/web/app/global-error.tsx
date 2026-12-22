@@ -19,16 +19,14 @@ export default function GlobalError({
 }) {
   return (
     <html lang="en">
+      {/* No metadata export reaches this boundary, so it names itself. */}
+      <title>This page failed to render · ASImposium</title>
       <body className="min-h-screen bg-paper text-ink antialiased">
         <a className="skip" href="#content">
           Skip to content
         </a>
-        <div className="meander" aria-hidden="true" />
         <main className="landing col" id="content">
           <header className="masthead console-head">
-            <p className="greek-sub" lang="el" aria-hidden="true">
-              συμπόσιον · σφάλμα
-            </p>
             <h1 className="console-title">This page failed to render</h1>
             <p className="tagline">
               This view failed before it could confirm the record&apos;s current state.
@@ -55,7 +53,6 @@ export default function GlobalError({
             </Link>
           </div>
         </main>
-        <div className="meander flip" aria-hidden="true" />
       </body>
     </html>
   );

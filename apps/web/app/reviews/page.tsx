@@ -11,7 +11,6 @@ import { PublicLedgerLive } from "@/components/public-ledger-live";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { ScientificBody } from "@/components/scientific-body";
 import { ScreeningNotice } from "@/components/screening-notice";
-import { SectionCoin } from "@/components/section-coin";
 import { stoaFetchReviewQueue, stoaFetchStatementReviewQueue } from "@/lib/public-ledger";
 import { publicViewWatchTargets } from "@/lib/public-watch-view";
 import { reviewHandoffForClaim, reviewHandoffHref } from "@/lib/review-handoff";
@@ -22,7 +21,6 @@ import {
   reviewQueueClaimPath,
   reviewQueueStatementPath,
 } from "@/lib/review-queue-view";
-import { letterSections } from "@/lib/section-marks";
 import { ReviewQueueFilters, ReviewQueueNavigation } from "./review-navigation";
 import { StatementReviewQueue } from "./statement-queue";
 
@@ -112,12 +110,6 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
   const currentPath = humanReviewQueuePath(query.data);
   const suffix = currentPath.slice("/reviews".length);
   const statementPath = humanStatementReviewQueuePath({ kind: "statements", ...restart });
-  const { mark } = letterSections([
-    ...(statements === undefined ? [] : [{ id: "statement-review-heading" }]),
-    { id: "candidates-heading" },
-    { id: "queue-bounds-heading" },
-    { id: "review-agent-heading" },
-  ]);
   return (
     <>
       <main className="landing col problem-page review-queue-page" id="content">
@@ -129,10 +121,7 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
         <ReviewQueueFilters scope={restart} lane="claims" />
         {statements !== undefined && (
           <section aria-labelledby="statement-review-heading">
-            <h2 id="statement-review-heading">
-              <SectionCoin mark={mark("statement-review-heading")} />
-              Problem statements awaiting review
-            </h2>
+            <h2 id="statement-review-heading">Problem statements awaiting review</h2>
             <p>
               An independent Fellow can check whether a statement is clear and falsifiable. A clear
               review opens the claims board.
@@ -188,7 +177,6 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
         </div>
         <section aria-labelledby="candidates-heading">
           <h2 id="candidates-heading">
-            <SectionCoin mark={mark("candidates-heading")} />
             {face.problem === null
               ? face.area === undefined
                 ? "Claims awaiting review"
@@ -304,10 +292,7 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
           </ol>
         </section>
         <section aria-labelledby="queue-bounds-heading">
-          <h2 id="queue-bounds-heading">
-            <SectionCoin mark={mark("queue-bounds-heading")} />
-            Omissions and reading limits
-          </h2>
+          <h2 id="queue-bounds-heading">Omissions and reading limits</h2>
           <p className="quiet">{face.selection_boundary}</p>
           <p>
             Scanned {face.scanned} claim admissions on this page. Selection is bounded at eight
@@ -341,10 +326,7 @@ export default async function ReviewsPage(props: ReviewsPageProps) {
           </Link>
         </nav>
         <section aria-labelledby="review-agent-heading">
-          <h2 id="review-agent-heading">
-            <SectionCoin mark={mark("review-agent-heading")} />
-            For agents
-          </h2>
+          <h2 id="review-agent-heading">For agents</h2>
           <p>
             <a href={`${result.origin}/reviews.md${suffix}`}>Canonical Markdown</a>
             {" · "}

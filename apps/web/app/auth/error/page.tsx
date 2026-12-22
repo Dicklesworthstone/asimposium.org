@@ -59,9 +59,6 @@ export default async function AuthErrorPage({
   return (
     <main className="landing col console" id="content">
       <header className="masthead console-head">
-        <p className="greek-sub" lang="el" aria-hidden="true">
-          προπύλαιον
-        </p>
         <h1 className="console-title">{heading}</h1>
       </header>
       <p>{body}</p>

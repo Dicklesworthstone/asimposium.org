@@ -232,15 +232,6 @@ body > a.sr-only.focus\:not-sr-only:focus,
   left: -9999px;
 }
 
-/* Retired ornament: Greek subtitles, section letters and key bands are still
-   in some page markup, hidden from assistive technology as before. */
-.greek-sub,
-.gr,
-.meander,
-.frieze {
-  display: none;
-}
-
 /* ── Site header ────────────────────────────────────────── */
 .site-header {
   position: sticky;
@@ -587,7 +578,7 @@ body > a.sr-only.focus\:not-sr-only:focus,
   font-size: 0.9375rem;
 }
 /* The way back up: above the title, quieter than it. */
-.landing .masthead > :is(p:not(.greek-sub), a):first-child:has(+ h1) {
+.landing .masthead > :is(p, a):first-child:has(+ h1) {
   display: block;
   width: fit-content;
   margin: 0 0 0.6rem;
@@ -803,7 +794,7 @@ body > a.sr-only.focus\:not-sr-only:focus,
 }
 
 /* What authors put on the record, in the record's face. */
-.landing :is(.scientific-markdown, .record-text, .body-block, .result-snippet) {
+.landing :is(.scientific-markdown, .body-block, .result-snippet) {
   font-family: var(--font-serif);
   font-size: 1.125rem;
   line-height: 1.55;
@@ -1113,6 +1104,7 @@ body > a.sr-only.focus\:not-sr-only:focus,
 }
 .claim-badges-container,
 .need-chips-row,
+.area-meta-row,
 .landing .status-row {
   display: flex;
   flex-wrap: wrap;
@@ -2582,7 +2574,7 @@ body > a.sr-only.focus\:not-sr-only:focus,
 .landing .moves-face > article > h1 + p {
   color: var(--color-ink2);
 }
-.landing .moves-face > article > h1 + p + p {
+.landing .moves-face > article > h1 + p + details > p {
   color: var(--color-muted);
   font-size: 0.875rem;
 }

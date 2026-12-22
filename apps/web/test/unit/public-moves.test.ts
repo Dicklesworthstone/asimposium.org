@@ -430,7 +430,10 @@ test("both public moves pages link each selected move to the pinned sponsor work
   const detail = renderToStaticMarkup(
     await ProblemMovesPage({ params: Promise.resolve({ slug: "P-DD" }) }),
   );
-  expect(requests).toEqual(["/moves.json?after=P-00", "/p/P-DD/moves.json"]);
+  expect(requests).toEqual(["/moves.json?after=P-00", "/problems.json", "/p/P-DD/moves.json"]);
+  // The index answered with something that is not an index, so no title is
+  // shown and the id names the problem.
+  expect(directory).toContain('Next Recommended Moves for <a href="/p/P-DD">P-DD</a>');
   for (const html of [directory, detail]) {
     const alternative = html.indexOf("Alternative 1: close-gap");
     expect(alternative).toBeGreaterThan(html.indexOf("Primary: review"));

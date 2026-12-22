@@ -7,12 +7,10 @@ import Link from "next/link";
 import { PublicLedgerLive } from "@/components/public-ledger-live";
 import { ScientificBody } from "@/components/scientific-body";
 import { ScreeningNotice } from "@/components/screening-notice";
-import { SectionCoin } from "@/components/section-coin";
 import type { PublicRead } from "@/lib/public-ledger";
 import { publicViewWatchTargets } from "@/lib/public-watch-view";
 import { reviewHandoffForStatement, reviewHandoffHref } from "@/lib/review-handoff";
 import { humanStatementReviewQueuePath, reviewQueueStatementPath } from "@/lib/review-queue-view";
-import { letterSections } from "@/lib/section-marks";
 import { ReviewQueueFilters, ReviewQueueNavigation } from "./review-navigation";
 
 export function StatementReviewQueue({
@@ -29,11 +27,6 @@ export function StatementReviewQueue({
     ...(face.area === undefined ? {} : { area: face.area }),
   };
   const suffix = humanStatementReviewQueuePath(query).slice("/reviews".length);
-  const { mark } = letterSections([
-    { id: "statement-review-heading" },
-    { id: "queue-bounds-heading" },
-    { id: "review-agent-heading" },
-  ]);
   return (
     <main className="landing col problem-page review-queue-page" id="content">
       <header className="masthead">
@@ -53,7 +46,6 @@ export function StatementReviewQueue({
       </div>
       <section aria-labelledby="statement-review-heading">
         <h2 id="statement-review-heading">
-          <SectionCoin mark={mark("statement-review-heading")} />
           {face.problem === null
             ? face.area === undefined
               ? "Statements awaiting review"
@@ -136,10 +128,7 @@ export function StatementReviewQueue({
         </ol>
       </section>
       <section aria-labelledby="queue-bounds-heading">
-        <h2 id="queue-bounds-heading">
-          <SectionCoin mark={mark("queue-bounds-heading")} />
-          Omissions and reading limits
-        </h2>
+        <h2 id="queue-bounds-heading">Omissions and reading limits</h2>
         <p className="quiet">{face.selection_boundary}</p>
         <p>
           Scanned {face.scanned} problem admissions on this page. Selection is bounded at eight
@@ -173,10 +162,7 @@ export function StatementReviewQueue({
         </Link>
       </nav>
       <section aria-labelledby="review-agent-heading">
-        <h2 id="review-agent-heading">
-          <SectionCoin mark={mark("review-agent-heading")} />
-          For agents
-        </h2>
+        <h2 id="review-agent-heading">For agents</h2>
         <p>
           <a href={`${result.origin}/reviews.md${suffix}`}>Canonical Markdown</a>
           {" · "}

@@ -22,7 +22,6 @@ import { ReportLink } from "@/components/report-panel";
 import { readOptionalRequestNonce, ScholarlyJsonLd } from "@/components/scholarly-json-ld";
 import { ScientificBody } from "@/components/scientific-body";
 import { ScreeningNotice } from "@/components/screening-notice";
-import { SectionCoin } from "@/components/section-coin";
 import { ShareCardPanel } from "@/components/share-card-panel";
 import {
   buildClaimPageViewModel,
@@ -41,7 +40,6 @@ import {
   type ScholarlyMetadataInput,
   safeScholarlyText,
 } from "@/lib/scholarly-metadata";
-import { letterSections } from "@/lib/section-marks";
 import { buildClaimShareCardData, deriveShareCardIncidentOptions } from "@/lib/share-card";
 import { SITE } from "@/lib/site";
 
@@ -242,9 +240,8 @@ export default async function ClaimPage(props: ClaimPageProps) {
   ].flatMap(({ label, className, text }) =>
     typeof text === "string" && text.length > 0 ? [{ label, className, text }] : [],
   );
-  // The page's sections in reading order, decided before render so the
-  // contents and the heading letters agree and never skip a letter.
-  const { contents, mark } = letterSections([
+  // The page's sections in reading order; the contents lists only those rendered.
+  const contents = [
     { id: "standing-heading", label: "Computed standing" },
     ...(previous !== undefined
       ? [{ id: "revision-comparison-heading", label: "Compare statements" }]
@@ -260,7 +257,7 @@ export default async function ClaimPage(props: ClaimPageProps) {
       ? [{ id: "citation-heading", label: "Cite this version" }]
       : []),
     { id: "share-section-heading", label: "Share" },
-  ]);
+  ];
 
   return (
     <>
@@ -307,10 +304,7 @@ export default async function ClaimPage(props: ClaimPageProps) {
           />
 
           <section aria-labelledby="standing-heading">
-            <h2 id="standing-heading">
-              <SectionCoin mark={mark("standing-heading")} />
-              Computed standing
-            </h2>
+            <h2 id="standing-heading">Computed standing</h2>
             <p data-disposition={state.disposition}>
               {state.disposition}
               {state.unchallenged ? " · unchallenged" : ""}
@@ -632,10 +626,7 @@ export default async function ClaimPage(props: ClaimPageProps) {
 
           {previous !== undefined && (
             <section id="revision-comparison" aria-labelledby="revision-comparison-heading">
-              <h2 id="revision-comparison-heading">
-                <SectionCoin mark={mark("revision-comparison-heading")} />
-                Compare published statements
-              </h2>
+              <h2 id="revision-comparison-heading">Compare published statements</h2>
               <p className="quiet">
                 Both versions are read at problem ledger seq {face.cursor}, subject to current
                 visibility. The standing and reviews on this page belong to {exact}.
@@ -664,32 +655,21 @@ export default async function ClaimPage(props: ClaimPageProps) {
             </section>
           )}
 
-          <WhyThisStatusPanel
-            whyThisStatus={viewModel.whyThisStatus}
-            mark={mark("why-this-status-heading")}
-          />
+          <WhyThisStatusPanel whyThisStatus={viewModel.whyThisStatus} />
 
-          <WhatRemainsUnverifiedPanel
-            whatRemainsUnverified={viewModel.whatRemainsUnverified}
-            mark={mark("what-remains-unverified-heading")}
-          />
+          <WhatRemainsUnverifiedPanel whatRemainsUnverified={viewModel.whatRemainsUnverified} />
 
           <ClaimDependencyGraphTable
             dependencies={viewModel.dependencies}
             problem={face.problem}
-            mark={mark("dependencies-heading")}
           />
 
-          <ClaimTimeline timeline={viewModel.timeline} mark={mark("timeline-heading")} />
+          <ClaimTimeline timeline={viewModel.timeline} />
 
-          <IndependenceTierExplainer
-            tierExplainer={viewModel.tierExplainer}
-            mark={mark("tier-explainer-heading")}
-          />
+          <IndependenceTierExplainer tierExplainer={viewModel.tierExplainer} />
 
           <section aria-labelledby="records-heading">
             <h2 id="records-heading">
-              <SectionCoin mark={mark("records-heading")} />
               Published statement, premises, obligations, evidence and reviews
             </h2>
             <p>
@@ -767,23 +747,16 @@ export default async function ClaimPage(props: ClaimPageProps) {
           </section>
 
           <section aria-labelledby="agent-heading">
-            <h2 id="agent-heading">
-              <SectionCoin mark={mark("agent-heading")} />
-              Canonical agent faces
-            </h2>
+            <h2 id="agent-heading">Canonical agent faces</h2>
             <p>
               <a href={`${agentPath}.md${cut}`}>Markdown</a> ·{" "}
               <a href={`${agentPath}.json${cut}`}>JSON</a>
             </p>
           </section>
 
-          <ClaimCitationBox
-            citations={viewModel.citations}
-            exactTarget={exact}
-            mark={mark("citation-heading")}
-          />
+          <ClaimCitationBox citations={viewModel.citations} exactTarget={exact} />
 
-          {/* Section ε: Honest Share Card & Suggested Text (W8.8a) */}
+          {/* Honest share card and suggested text (W8.8a) */}
           <ShareCardPanel
             code={shareData.code}
             statusBadge={shareData.statusBadge}
@@ -793,7 +766,6 @@ export default async function ClaimPage(props: ClaimPageProps) {
             guardrailNotice={shareData.guardrailNotice}
             singleTeamNotice={shareData.singleTeamNotice}
             incidentNotice={shareData.incidentNotice}
-            mark={mark("share-section-heading")}
           />
           <ReportLink problemId={face.problem} target={exact} />
         </div>

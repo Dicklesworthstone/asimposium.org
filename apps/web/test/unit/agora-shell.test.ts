@@ -440,9 +440,23 @@ describe("W8.1 Agora Shell: Accessible Graph Table & Math Presentation (WCAG 2.2
     const designPath = resolve(import.meta.dir, "../../public/design.html");
     const designHtml = readFileSync(designPath, "utf8");
     expect(designHtml).toContain('href="/icon.svg"');
-    expect(designHtml).toContain("/fonts/eb-garamond-roman.woff2");
-    expect(designHtml).toContain("/fonts/cinzel.woff2");
-    expect(designHtml).toContain("--clay:#a2442a");
+    // It is served as written, so it repeats the palette and faces of globals.css.
+    for (const face of ["commissioner-text", "commissioner-display", "stix-two-roman"]) {
+      expect(designHtml).toContain(`/fonts/${face}.woff2`);
+      expect(css).toContain(`/fonts/${face}.woff2`);
+    }
+    for (const [token, light, dark] of [
+      ["paper", "#ffffff", "#11151c"],
+      ["accent", "#1d4fa5", "#8fb5f5"],
+      ["muted", "#59616f", "#9aa3b2"],
+    ]) {
+      expect(css).toContain(`--color-${token}: light-dark(${light}, ${dark});`);
+      expect(designHtml).toContain(`--${token}:${light};`);
+      // Once for the reader's OS setting, once for an explicit choice.
+      expect(designHtml.split(`--${token}:${dark};`).length - 1).toBe(2);
+    }
+    expect(designHtml).not.toContain("eb-garamond");
+    expect(designHtml).not.toContain("cinzel");
     expect(inlineScriptHashes(designPath).length).toBe(2);
   });
 
@@ -467,6 +481,23 @@ describe("W8.1 Agora Shell: Accessible Graph Table & Math Presentation (WCAG 2.2
         const path = `${dir}/${entry.split("\\").join("/")}`;
         if (owners.has(path)) continue;
         if (perPageChrome.test(readFileSync(join(root, path), "utf8"))) offenders.push(path);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  test("no page or view brings back the retired ornament", async () => {
+    const { readdirSync } = await import("node:fs");
+    // Greek subtitles, letter coins and key bands left the markup along with
+    // the rule that hid them, so a merged-in copy would now be visible.
+    const ornament = /className="(?:greek-sub|gr|meander(?: flip)?|frieze)"|<SectionCoin\b/;
+    const root = join(import.meta.dir, "../..");
+    const offenders: string[] = [];
+    for (const dir of ["app", "components"]) {
+      for (const entry of readdirSync(join(root, dir), { recursive: true }) as string[]) {
+        const path = `${dir}/${entry}`;
+        if (!path.endsWith(".tsx")) continue;
+        if (ornament.test(readFileSync(join(root, path), "utf8"))) offenders.push(path);
       }
     }
     expect(offenders).toEqual([]);

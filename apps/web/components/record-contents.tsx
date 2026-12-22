@@ -9,10 +9,10 @@ export interface RecordContentsEntry {
 }
 
 /**
- * The contents of a long record page: one jump link per section. It sits under the masthead on phones and tablets and
- * becomes a sticky rail beside the page on wide screens. The links work
- * without script; with script, the entry for the section in view is marked as
- * the current location.
+ * The contents of a long record page: one jump link per section. It sits under
+ * the masthead on phones and tablets and becomes a sticky rail beside the page
+ * on wide screens. The links work without script; with script, the entry for
+ * the section in view is marked as the current location.
  */
 export function RecordContents({
   entries,

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { SectionCoin } from "./section-coin";
 
 interface ShareCardPanelProps {
   readonly code: string;
@@ -12,8 +11,6 @@ interface ShareCardPanelProps {
   readonly guardrailNotice?: string;
   readonly singleTeamNotice?: string;
   readonly incidentNotice?: string;
-  /** The section's letter in the page's sequence. */
-  readonly mark?: string;
 }
 
 /**
@@ -29,7 +26,6 @@ export function ShareCardPanel({
   guardrailNotice,
   singleTeamNotice,
   incidentNotice,
-  mark,
 }: ShareCardPanelProps) {
   const textArea = useRef<HTMLTextAreaElement>(null);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "manual">("idle");
@@ -53,10 +49,7 @@ export function ShareCardPanel({
   return (
     <section className="share-honesty-section" aria-labelledby="share-section-heading">
       <div className="share-panel-header">
-        <h2 id="share-section-heading">
-          <SectionCoin mark={mark} />
-          Share this record
-        </h2>
+        <h2 id="share-section-heading">Share this record</h2>
         <span className="share-honesty-badge">Public ledger</span>
       </div>
 

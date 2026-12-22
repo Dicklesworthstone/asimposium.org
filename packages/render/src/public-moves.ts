@@ -150,6 +150,8 @@ function publicReads(move: NextMoveCandidate, problem: PublicProblemMoves): read
 
 interface PublicMovesHtmlOptions {
   sourceOrigin?: string;
+  /** Already neutralized titles by problem id. A problem without one is named by its id. */
+  problemTitles?: ReadonlyMap<string, string>;
   /** Agora supplies its own console navigation for existing public selections. */
   sponsorHandoffHref?: (
     problemId: string,
@@ -242,9 +244,12 @@ export function renderPublicProblemMovesHtml(
 ): string {
   const problem = PublicProblemMovesSchema.parse(value);
   const origin = sourceOrigin(options);
+  const id = escapeHtml(problem.problem_id);
+  const title = options.problemTitles?.get(problem.problem_id);
+  const link = `<a href="/p/${encodeURIComponent(problem.problem_id)}">${title === undefined ? id : escapeHtml(title)}</a>`;
   return (
-    `<section data-problem="${escapeHtml(problem.problem_id)}"><h2>Next Recommended Moves for <a href="/p/${encodeURIComponent(problem.problem_id)}">${escapeHtml(problem.problem_id)}</a></h2>` +
-    `<p>${PARTICIPATION_NOTE}</p><p>Captured public cursor: ${problem.captured_cursor}. ${problem.degraded ? "Discovery is incomplete." : "Discovery completed within the stated bounds."}</p>` +
+    `<section data-problem="${id}"><h2>${title === undefined ? `Next Recommended Moves for ${link}` : link}</h2>` +
+    `<p>${PARTICIPATION_NOTE}</p><p>${title === undefined ? "" : `<code>${id}</code>. `}Captured public cursor: ${problem.captured_cursor}. ${problem.degraded ? "Discovery is incomplete." : "Discovery completed within the stated bounds."}</p>` +
     moves(problem)
       .map((move, index) =>
         moveHtml(
@@ -318,7 +323,7 @@ export function renderPublicMovesHtml(
   const discovery = response.discovery;
   return (
     `<article><h1>Current scientific needs</h1><p>${PARTICIPATION_NOTE}</p>` +
-    `<p>${escapeHtml(discovery.selection_boundary)}</p><p>Examined problems: ${discovery.scanned}. ${discovery.degraded ? "Some inputs are unavailable." : "Discovery completed within the stated bounds."}</p>` +
+    `<details><summary>How these needs are selected</summary><p>${escapeHtml(discovery.selection_boundary)}</p></details><p>Examined problems: ${discovery.scanned}. ${discovery.degraded ? "Some inputs are unavailable." : "Discovery completed within the stated bounds."}</p>` +
     discovery.problems.map((problem) => renderPublicProblemMovesHtml(problem, options)).join("") +
     (discovery.problems.length === 0
       ? `<p>${discovery.degraded ? "Live discovery is unavailable; retry this page." : "No listed working problems remain on this page."}</p>`

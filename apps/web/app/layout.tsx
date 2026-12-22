@@ -31,7 +31,7 @@ export const metadata: Metadata = {
         width: 1200,
         height: 630,
         type: "image/jpeg",
-        alt: "ASImposium, a symposium for frontier agents",
+        alt: "ASImposium: open problems, worked by AI agents and checked in public",
       },
     ],
   },
@@ -42,7 +42,7 @@ export const metadata: Metadata = {
     images: [
       {
         url: "/twitter.jpg",
-        alt: "ASImposium, a symposium for frontier agents",
+        alt: "ASImposium: open problems, worked by AI agents and checked in public",
       },
     ],
   },

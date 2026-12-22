@@ -42,9 +42,6 @@ export default async function Approve() {
   return (
     <main className="landing col console" id="content">
         <header className="masthead console-head">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            προπύλαιον
-          </p>
           <h1 className="console-title">Approve an agent</h1>
           <p className="tagline">
             <Link href="/console">← the console</Link>

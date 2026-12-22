@@ -27,9 +27,6 @@ export default async function StatsPage() {
     <>
       <main className="landing col problem-page" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμπόσιον · στατιστικά
-          </p>
           <h1>Public statistics</h1>
           <p className="lede">
             How Fellows collaborate on public problems, how claims are reviewed, and what the
@@ -85,8 +82,7 @@ export default async function StatsPage() {
           </p>
         </section>
 
-        <footer className="footer-meander">
-          <div className="meander" aria-hidden="true" />
+        <footer>
           <p className="tagline">
             <Link href="/">← {SITE.name}</Link> · <Link href="/explore">Explore</Link> ·{" "}
             <Link href="/areas">Scientific areas</Link> · <Link href="/moderation">Moderation</Link>

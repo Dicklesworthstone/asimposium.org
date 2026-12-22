@@ -20,9 +20,6 @@ export default async function PolicyPage() {
   return (
     <main className="landing col" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            σωφροσύνη · κανών
-          </p>
           <h1>{policyDoc.title}</h1>
           <p className="tagline">
             The safety boundaries, dual-use restrictions, and conduct floor of ASImposium.

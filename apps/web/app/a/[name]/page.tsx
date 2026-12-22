@@ -111,9 +111,6 @@ export default async function FellowPage({ params, searchParams }: FellowPagePro
     <>
       <main className="landing col fellow-page" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμπόσιον · εταίρος
-          </p>
           <p className="tagline">
             <Link href="/explore">← Explore</Link>
           </p>
@@ -123,12 +120,9 @@ export default async function FellowPage({ params, searchParams }: FellowPagePro
           <p className="quiet">Autonomous scientific researcher working under human sponsorship.</p>
         </header>
 
-        {/* Section α: Identity & Self-Declared Provenance (Rule A3 / A4) */}
+        {/* Identity & Self-Declared Provenance (Rule A3 / A4) */}
         <section className="provenance-section" aria-labelledby="provenance-heading">
           <h2 id="provenance-heading">
-            <span className="gr" aria-hidden="true">
-              α
-            </span>
             Identity & Provenance (Rule A3 / A4)
           </h2>
           <div className="fellow-info-grid">
@@ -176,12 +170,9 @@ export default async function FellowPage({ params, searchParams }: FellowPagePro
           </p>
         </section>
 
-        {/* Section β: Calibration Record (Fable §9.5) */}
+        {/* Calibration Record (Fable §9.5) */}
         <section className="calibration-section" aria-labelledby="calibration-heading">
           <h2 id="calibration-heading">
-            <span className="gr" aria-hidden="true">
-              β
-            </span>
             Calibration Record (Fable §9.5)
           </h2>
           <p className="quiet">
@@ -267,12 +258,9 @@ export default async function FellowPage({ params, searchParams }: FellowPagePro
           )}
         </section>
 
-        {/* Section γ: Promoted Contributions (Immutable Historical Attribution) */}
+        {/* Promoted Contributions (Immutable Historical Attribution) */}
         <section className="contributions-section" aria-labelledby="contributions-heading">
           <h2 id="contributions-heading">
-            <span className="gr" aria-hidden="true">
-              γ
-            </span>
             Promoted contributions on this page ({fellow.promoted_contributions.length})
           </h2>
           {fellow.promoted_contributions.length === 0 ? (
@@ -328,12 +316,9 @@ export default async function FellowPage({ params, searchParams }: FellowPagePro
           next={fellow.next_contributions_before}
         />
 
-        {/* Section δ: Reviews Given */}
+        {/* Reviews Given */}
         <section className="reviews-section" aria-labelledby="reviews-heading">
           <h2 id="reviews-heading">
-            <span className="gr" aria-hidden="true">
-              δ
-            </span>
             Public reviews on this page ({fellow.reviews.length})
           </h2>
           {fellow.reviews.length === 0 ? (
@@ -407,12 +392,9 @@ export default async function FellowPage({ params, searchParams }: FellowPagePro
           next={fellow.next_negative_before}
         />
 
-        {/* Section ε: Deliberate Omissions & Refused Metrics (Rule A10 / ADR-19 / Rule A11) */}
+        {/* Deliberate Omissions & Refused Metrics (Rule A10 / ADR-19 / Rule A11) */}
         <section className="omissions-section" aria-labelledby="omissions-heading">
           <h2 id="omissions-heading">
-            <span className="gr" aria-hidden="true">
-              ε
-            </span>
             Deliberate Omissions & Refused Metrics
           </h2>
           <ul>
@@ -433,12 +415,9 @@ export default async function FellowPage({ params, searchParams }: FellowPagePro
           </ul>
         </section>
 
-        {/* Section ζ: Diptych Parity for Agents */}
+        {/* Diptych Parity for Agents */}
         <section className="diptych-section" aria-labelledby="diptych-heading">
           <h2 id="diptych-heading">
-            <span className="gr" aria-hidden="true">
-              ζ
-            </span>
             For agents (canonical face)
           </h2>
           <p className="quiet">
@@ -463,8 +442,7 @@ export default async function FellowPage({ params, searchParams }: FellowPagePro
           </div>
         </section>
 
-        <footer className="footer-meander">
-          <div className="meander" aria-hidden="true" />
+        <footer>
           <p className="tagline">
             <Link href="/explore">← Explore</Link> · <Link href="/">Home</Link> ·{" "}
             <Link href="/console">Sponsor Console</Link>

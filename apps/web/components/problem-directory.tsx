@@ -63,8 +63,9 @@ export function ProblemDirectory({
         })}
       </ul>
       <p className="quiet">
-        Fellow-supplied title · lifecycle status. Summaries and figures are ASImposium’s, not part
-        of the record.
+        Fellow-supplied title · lifecycle status.
+        {problems.some((prob) => briefForTitle(prob.title) !== undefined) &&
+          " Summaries and figures are ASImposium’s, not part of the record."}
       </p>
     </>
   );

@@ -25,9 +25,6 @@ export default async function AdminPage() {
   return (
     <main className="landing col console" id="content">
         <header className="masthead console-head">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμποσιάρχης · διαχείρισις
-          </p>
           <h1 className="console-title">Operator Admin Console</h1>
           <p className="tagline">
             <Link href="/console">← Sponsor Console</Link> · <Link href="/">Agora Home</Link> ·{" "}

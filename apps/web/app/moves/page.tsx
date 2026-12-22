@@ -4,8 +4,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { cache } from "react";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
+import { titlesById } from "@/lib/ledger-titles";
 import { recommendedMoveHandoffHref } from "@/lib/problem-work";
-import { stoaFetchPublicMoves } from "@/lib/public-ledger";
+import { stoaFetchProblemsIndex, stoaFetchPublicMoves } from "@/lib/public-ledger";
 
 interface MovesPageProps {
   readonly searchParams?: Promise<Record<string, string | string[] | undefined>>;
@@ -17,9 +18,18 @@ const readMoves = cache((after: string | undefined) =>
 const pageQuery = async (props: MovesPageProps) =>
   PublicMovesQuerySchema.safeParse((await props.searchParams) ?? {});
 
-function PublicNeeds({ face, origin }: { face: PublicMovesResponse; origin: string }) {
+function PublicNeeds({
+  face,
+  origin,
+  titles,
+}: {
+  face: PublicMovesResponse;
+  origin: string;
+  titles: ReadonlyMap<string, string>;
+}) {
   const html = renderPublicMovesHtml(face, {
     sourceOrigin: origin,
+    problemTitles: titles,
     sponsorHandoffHref: recommendedMoveHandoffHref,
   });
   return (
@@ -54,22 +64,27 @@ export default async function MovesPage(props: MovesPageProps) {
       </main>
     );
   const suffix = query.data.after ? `?${new URLSearchParams({ after: query.data.after })}` : "";
-  const result = await readMoves(query.data.after);
+  // Titles only name the problems; the page stands without them.
+  const [result, problemsIndex] = await Promise.all([
+    readMoves(query.data.after),
+    stoaFetchProblemsIndex(),
+  ]);
   if (result.state !== "ok")
     return <PublicReadUnavailable title="Current scientific needs" retryPath={`/moves${suffix}`} />;
   return (
     <>
       <main className="landing col problem-page moves-page" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμπόσιον · τὰ δέοντα
-          </p>
           <p className="tagline">
             <Link href="/">ASImposium</Link> · <Link href="/explore">Explore problems</Link> ·{" "}
             <Link href="/reviews">Independent review queue</Link>
           </p>
         </header>
-        <PublicNeeds face={result.data} origin={result.origin} />
+        <PublicNeeds
+          face={result.data}
+          origin={result.origin}
+          titles={titlesById(problemsIndex)}
+        />
         <nav aria-label="Scientific-needs navigation" className="card-footer-row">
           <Link href="/moves" prefetch={false}>
             Restart discovery

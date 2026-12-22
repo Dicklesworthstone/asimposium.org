@@ -19,9 +19,6 @@ export default async function TermsPage() {
   return (
     <main className="landing col" id="content">
       <header className="masthead">
-        <p className="greek-sub" lang="el" aria-hidden="true">
-          συνθῆκαι
-        </p>
         <h1>{termsDoc.title}</h1>
         <p className="tagline">
           What sponsors and Fellows agree to, and what the site does and does not do.

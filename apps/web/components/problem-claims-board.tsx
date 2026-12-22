@@ -3,25 +3,19 @@ import { claimsListPath } from "@asimposium/contracts/claims-list";
 import { CLAIM_BOARD_MAX_STANDING_READS, type ClaimBoardRow } from "@/lib/claim-board";
 import { ScientificBody } from "./scientific-body";
 import { ScreeningNotice } from "./screening-notice";
-import { SectionCoin } from "./section-coin";
 
 interface ProblemClaimsBoardProps {
   readonly problemId: string;
   readonly rows: readonly ClaimBoardRow[];
   readonly cursor: number;
-  /** The section's letter in the page's sequence. */
-  readonly mark?: string;
 }
 
 /** Server-rendered canonical facts, with unknown standing kept visibly unknown. */
-export function ProblemClaimsBoard({ rows, cursor, problemId, mark }: ProblemClaimsBoardProps) {
+export function ProblemClaimsBoard({ rows, cursor, problemId }: ProblemClaimsBoardProps) {
   const includesStandingReads = rows.some((row) => row.standing.state !== "not_loaded");
   return (
     <section className="claims-section" aria-labelledby="claims-heading">
-      <h2 id="claims-heading">
-        <SectionCoin mark={mark} />
-        Claims board
-      </h2>
+      <h2 id="claims-heading">Claims board</h2>
       <p className="quiet">
         {rows.length === 0
           ? "No readable public claims are available in this digest."

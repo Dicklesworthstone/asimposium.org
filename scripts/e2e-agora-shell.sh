@@ -2,8 +2,8 @@
 # Agora Shell, Design System Tokens, Sitemaps, CSP & Diptych Fallback E2E Gate (W8.1, bead asimposiumorg-mbp).
 # Proves:
 # 1. Design tokens & scientific instrument palette:
-#    - Light theme paper (#f7f2e8) & ink (#1f1b16) ratio >= 7.0 (AAA)
-#    - Dark theme paper (#14110e) & ink (#e9e1d2) ratio >= 7.0 (AAA)
+#    - Light theme paper (#ffffff) & ink (#14181f) ratio >= 7.0 (AAA)
+#    - Dark theme paper (#11151c) & ink (#eaedf2) ratio >= 7.0 (AAA)
 #    - prefers-reduced-motion: reduce and forced-colors: active CSS rules
 # 2. Status presentation doctrine (Rule A4 & WCAG 2.2 AA):
 #    - Status is never conveyed by color alone: distinct shape/symbol + text label

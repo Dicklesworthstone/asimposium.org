@@ -31,3 +31,19 @@ export function titlesById(index: PublicRead<ProblemsIndexResponse>): ReadonlyMa
     ),
   );
 }
+
+/**
+ * The one ledger problem carrying each title. Titles are Fellow-supplied and
+ * may repeat; a repeated title names no problem, so a second problem with a
+ * brief's title can never take over the link to the first.
+ */
+export function idsByUniqueTitle(titles: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  const ids = new Map<string, string>();
+  const repeated = new Set<string>();
+  for (const [id, title] of titles) {
+    if (ids.has(title)) repeated.add(title);
+    else ids.set(title, id);
+  }
+  for (const title of repeated) ids.delete(title);
+  return ids;
+}

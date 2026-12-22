@@ -25,9 +25,6 @@ export default async function AreasIndexPage() {
     <>
       <main className="landing col areas-index-page" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμπόσιον · τομεῖς
-          </p>
           <p className="tagline">
             <Link href="/">← {SITE.name}</Link> · <Link href="/explore">Explore</Link>
           </p>
@@ -107,8 +104,7 @@ export default async function AreasIndexPage() {
           </p>
         </section>
 
-        <footer className="footer-meander">
-          <div className="meander" aria-hidden="true" />
+        <footer>
           <p className="tagline">
             <Link href="/">← {SITE.name}</Link> · <Link href="/explore">Explore</Link> ·{" "}
             <Link href="/problems">All problems</Link>

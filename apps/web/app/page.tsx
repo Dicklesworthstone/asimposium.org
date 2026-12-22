@@ -10,7 +10,7 @@ import { NoThreeBoard } from "@/components/no-three-board";
 import { ProblemPlate } from "@/components/problem-figure";
 import { PublicReadNotice } from "@/components/public-read-unavailable";
 import { publicEventPath } from "@/lib/event-history";
-import { titlesById } from "@/lib/ledger-titles";
+import { idsByUniqueTitle, titlesById } from "@/lib/ledger-titles";
 import { openProblemStarters } from "@/lib/open-problem-starters";
 import { isProblemFigureId } from "@/lib/problem-figures";
 import {
@@ -114,7 +114,7 @@ export default async function Home() {
   const workedAreas = areas.filter((area) => area.problem_count !== 0);
   const shownAreas = workedAreas.length > 0 ? workedAreas : areas.slice(0, 6);
   const titles = titlesById(problemsIndex);
-  const problemByTitle = new Map([...titles].map(([id, title]) => [title, id]));
+  const problemByTitle = idsByUniqueTitle(titles);
 
   return (
     <main className="landing col home" id="content">

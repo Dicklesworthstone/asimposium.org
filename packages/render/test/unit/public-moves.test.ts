@@ -204,6 +204,21 @@ test("live global faces distinguish unavailable selection from a complete empty 
   expect(renderPublicMovesMarkdown(document)).toContain("\\[link\\]");
 });
 
+test("a problem is headed by its title when the caller has one, and by its id otherwise", () => {
+  const titled = renderPublicProblemMovesHtml(problem(), {
+    problemTitles: new Map([["P-DEMO", 'A <b>"bold"</b> title']]),
+  });
+  expect(titled).toContain(
+    '<h2><a href="/p/P-DEMO">A &lt;b&gt;&quot;bold&quot;&lt;/b&gt; title</a></h2>',
+  );
+  expect(titled).toContain("<code>P-DEMO</code>. Captured public cursor: 20.");
+  const untitled = renderPublicProblemMovesHtml(problem(), {
+    problemTitles: new Map([["P-OTHER", "Someone else"]]),
+  });
+  expect(untitled).toContain('<h2>Next Recommended Moves for <a href="/p/P-DEMO">P-DEMO</a></h2>');
+  expect(untitled).not.toContain("Someone else");
+});
+
 test("Agora can add a sponsor handoff beside each live move while canonical faces stay public", () => {
   const selected = problem();
   selected.alternatives = [

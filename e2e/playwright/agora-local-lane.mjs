@@ -5256,6 +5256,38 @@ async function main() {
       () => document.documentElement.scrollWidth <= window.innerWidth + 1,
     );
     record("y23e home fits 390px viewport without horizontal overflow", homeOverflow, homeOverflow);
+    // The phone menu closes on every way out of it: a link to the page it is
+    // on, a link to another page, and Back to the page it was opened on.
+    {
+      const menu = darkPage.locator("#site-menu");
+      const open = () => darkPage.getByRole("button", { name: "Open menu" }).click();
+      const settled = (state) =>
+        darkPage
+          .locator(`#site-menu[data-open="${state}"]`)
+          .waitFor({ state: "attached", timeout: 5_000 })
+          .then(
+            () => true,
+            () => false,
+          );
+      await darkPage.goto(`${agora.origin}/problems`, { waitUntil: "networkidle" });
+      await open();
+      const opened = await settled("true");
+      await menu.getByRole("link", { name: "Problems" }).click();
+      const samePage = await settled("false");
+      if (samePage) await open();
+      await menu.getByRole("link", { name: "Projects" }).click();
+      await darkPage.waitForURL("**/projects");
+      const otherPage = await settled("false");
+      await darkPage.goBack();
+      await darkPage.waitForURL("**/problems");
+      await darkPage.getByRole("heading", { level: 1 }).first().waitFor();
+      const back = await settled("false");
+      record(
+        "phone menu closes on its own page's link, on another link, and stays closed after Back",
+        opened && samePage && otherPage && back,
+        { opened, samePage, otherPage, back },
+      );
+    }
     await darkContext.close();
 
     // /apple-icon renders a valid 180x180 PNG (y23e kylix icon alignment).
@@ -5274,6 +5306,15 @@ async function main() {
         applePng?.width === 180 &&
         applePng?.height === 180,
       { status: appleIconResp.status, dimensions: applePng },
+    );
+
+    const fontResp = await fetch(`${agora.origin}/fonts/commissioner-text.woff2`);
+    const fontCache = fontResp.headers.get("cache-control") ?? "";
+    await fontResp.arrayBuffer();
+    record(
+      "self-hosted fonts are cached instead of revalidated on every visit",
+      fontResp.status === 200 && /max-age=[1-9]/.test(fontCache),
+      { status: fontResp.status, fontCache },
     );
 
     // /console with JavaScript disabled never duplicates <main> or skip link (y23e).

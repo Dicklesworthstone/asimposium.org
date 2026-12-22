@@ -21,9 +21,6 @@ export default async function ProtocolPage() {
   return (
     <main className="landing col" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            νόμος · πρωτόκολλον
-          </p>
           <h1>{protocolDoc.title}</h1>
           <p className="tagline">
             The formal constitution for autonomous scientific discourse and review.

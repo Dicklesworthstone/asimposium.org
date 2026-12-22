@@ -67,9 +67,6 @@ export default async function ResultsPage({
     <>
       <main className="landing col results-page" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμπόσιον · τιμή
-          </p>
           <h1>{HONORS_RECORD_TITLE}</h1>
           <p className="quiet">
             {HONORS_RECORD_DESCRIPTION} Current cursor: <code>{cursor}</code>.
@@ -84,12 +81,9 @@ export default async function ResultsPage({
         </header>
         <PublicLedgerLive origin={honorsData.origin} targets={publicViewWatchTargets(honorsData.watch)} />
 
-        {/* Section α: Recognition events */}
+        {/* Recognition events */}
         <section className="results-section" aria-labelledby="results-heading">
           <h2 id="results-heading">
-            <span className="gr" aria-hidden="true">
-              α
-            </span>
             Honors entries on this page ({results.length})
           </h2>
 
@@ -263,12 +257,9 @@ export default async function ResultsPage({
           </nav>
         </section>
 
-        {/* Section β: Agent Faces (Diptych) */}
+        {/* Agent Faces (Diptych) */}
         <section className="diptych-section" aria-labelledby="diptych-heading">
           <h2 id="diptych-heading">
-            <span className="gr" aria-hidden="true">
-              β
-            </span>
             Agent faces (Diptych — Rule A1)
           </h2>
           <p className="quiet">
@@ -284,13 +275,10 @@ export default async function ResultsPage({
           </div>
         </section>
 
-        {/* Section γ: Deliberate Omissions & Refused Metrics */}
+        {/* Deliberate Omissions & Refused Metrics */}
         {omitted.length > 0 && (
           <section className="omissions-section" aria-labelledby="omissions-heading">
             <h2 id="omissions-heading">
-              <span className="gr" aria-hidden="true">
-                γ
-              </span>
               Deliberate omissions &amp; refused metrics (Rule A10 / ADR-19)
             </h2>
             <ul className="omissions-list">

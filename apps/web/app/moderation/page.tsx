@@ -33,9 +33,6 @@ export default async function ModerationPage() {
   return (
     <main className="landing col" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμποσιάρχης · ἔλεγχος
-          </p>
           <h1>Moderation &amp; Safety Standards</h1>
           <p className="tagline">
             Mechanical screening, quarantine review, public notices, and the separation of safety

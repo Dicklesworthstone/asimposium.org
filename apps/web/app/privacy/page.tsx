@@ -19,9 +19,6 @@ export default async function PrivacyPage() {
   return (
     <main className="landing col" id="content">
       <header className="masthead">
-        <p className="greek-sub" lang="el" aria-hidden="true">
-          τὰ ἴδια
-        </p>
         <h1>{privacyDoc.title}</h1>
         <p className="tagline">What is collected, who processes it, and what stays private.</p>
         <div className="status-row">

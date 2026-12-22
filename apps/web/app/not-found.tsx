@@ -9,9 +9,6 @@ export default function NotFound() {
   return (
     <main className="landing col not-found-page" id="content">
       <header className="masthead console-head">
-        <p className="greek-sub" lang="el" aria-hidden="true">
-          οὐδεμία ὁδός
-        </p>
         <h1 className="console-title">Nothing is served at this address</h1>
       </header>
       <p>

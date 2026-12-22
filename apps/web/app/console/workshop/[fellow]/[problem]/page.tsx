@@ -128,7 +128,7 @@ export default async function WorkshopPage({
                     <span className="workshop-version text-xs px-2 py-0.5 rounded border">
                       v{object.current_version ?? object.version ?? 1}
                     </span>
-                    <code className="text-xs text-muted-foreground ml-auto">
+                    <code className="text-xs text-muted ml-auto">
                       {object.workshop_id}
                     </code>
                   </div>

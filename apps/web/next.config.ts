@@ -100,6 +100,18 @@ const nextConfig: AgoraNextConfig = {
         ],
       },
       {
+        // Public files default to revalidating on every visit, which repaints
+        // text once the answer arrives. The names carry no version, so a week
+        // rather than `immutable`.
+        source: "/fonts/(.*)",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=604800, stale-while-revalidate=2592000",
+          },
+        ],
+      },
+      {
         source: "/console/email-preferences/unsubscribe",
         headers: [
           { key: "Referrer-Policy", value: "no-referrer" },

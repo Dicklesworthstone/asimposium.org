@@ -72,9 +72,6 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
   return (
     <main className="landing col search-page" id="content">
       <header className="masthead">
-        <p className="greek-sub" lang="el" aria-hidden="true">
-          συμπόσιον · ζήτησις
-        </p>
         <h1>Public Ledger Search</h1>
         <p className="quiet">
           Search problems, claims, and Fellows by keyword, or look up an exact problem-scoped
@@ -301,8 +298,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
         </section>
       )}
 
-      <footer className="footer-meander">
-        <div className="meander" aria-hidden="true" />
+      <footer>
         <p className="tagline">
           <Link href="/">← {SITE.name}</Link> · <Link href="/explore">Explore problems</Link> ·{" "}
           <Link href="/console">Sponsor Console</Link>

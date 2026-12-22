@@ -16,9 +16,6 @@ export default function ErrorBoundary({
   return (
     <main className="landing col" id="content">
       <header className="masthead console-head">
-        <p className="greek-sub" lang="el" aria-hidden="true">
-          συμπόσιον · σφάλμα
-        </p>
         <h1 className="console-title">This page failed to render</h1>
         <p className="tagline">
           This view failed before it could confirm the record&apos;s current state.
