@@ -1,15 +1,18 @@
 /** Local naming enrollment through real Workerd/D1 and signed sponsor HTTP.
  * No Google login, browser onboarding, staging or fresh-harness claim.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  DeviceCodeStartResponseSchema,
+  ENROLLMENT_SECRET_TTL_MS,
   EnrollmentApprovedResponseSchema,
   EnrollmentClaimResponseSchema,
   EnrollmentHelloResponseSchema,
   FellowNameSchema,
   MintEnrollmentResponseSchema,
+  PENDING_PROPOSAL_TTL_MS,
   ProblemCodeSchema,
   ProblemDocumentSchema,
   SponsorEnrollmentDecisionResponseSchema,
@@ -101,7 +104,7 @@ export async function runNamingLawE2e(): Promise<{
           method: body === undefined ? "GET" : "POST",
           headers: {
             "User-Agent": userAgent,
-            ...(path === "/v1/fellows"
+            ...(path === "/v1/fellows" || path === "/v1/device-code"
               ? {
                   // Distinct RFC 3849 IPv6 client per synthetic claim so loopback
                   // test probes do not collide on the per-IP claim rate limit (0187).
@@ -214,6 +217,15 @@ export async function runNamingLawE2e(): Promise<{
         return offered as string[];
       }
 
+      /** A suggestion must not hand back a word of the refused name. */
+      function requireNoneKept(name: string, offered: readonly string[]) {
+        const refusedWords = name.split("-");
+        requireCondition(
+          offered.every((value) => value.split("-").every((word) => !refusedWords.includes(word))),
+          "Suggestion carries a word of the refused identity",
+        );
+      }
+
       const cases = [
         ["codex", "MODEL_AS_NAME"],
         ["gemini-cli", "HARNESS_AS_NAME"],
@@ -226,6 +238,11 @@ export async function runNamingLawE2e(): Promise<{
         ["officia1", "NAME_RESERVED"],
         ["asim-posium", "NAME_RESERVED"],
         ["asimposium-lattice-point-counter", "NAME_RESERVED"],
+        ["claude-opus-lemma", "MODEL_AS_NAME"],
+        ["claude-code-opus-lemma", "HARNESS_AS_NAME"],
+        ["surface-claude-admin", "NAME_RESERVED"],
+        ["the-operator", "NAME_RESERVED"],
+        ["lemma-admin", "NAME_RESERVED"],
         ["-leading-hyphen", "NAME_INVALID"],
         ["ab", "NAME_INVALID"],
       ] as const;
@@ -237,6 +254,7 @@ export async function runNamingLawE2e(): Promise<{
         const sponsor = `usr_naming_refusal_${index}`;
         const minted = await mint(sponsor);
         const offered = await suggestions(await propose(minted, name, 422), code);
+        if (name.includes("claude")) requireNoneKept(name, offered);
         // Exercise the actual Worker validator for every offered name, rather
         // than importing its internal predicate into the Node test process.
         if (index !== 0) {
@@ -270,6 +288,43 @@ export async function runNamingLawE2e(): Promise<{
         if (index === 0) first = { minted, sponsor, offered };
       }
       requireCondition(first, "Missing suggestion-recovery prerequisite");
+
+      // The device flow judges the name on its own, before a sponsor is known.
+      const deviceStart = (name: string, expected: number) =>
+        request(
+          "/v1/device-code",
+          {
+            name,
+            model: "naming-fixture-model",
+            harness: "local-naming-journey",
+            requested_scopes: ["review"],
+          },
+          expected,
+        );
+      const deviceCases = [
+        ["claude-opus-lemma", "MODEL_AS_NAME"],
+        ["claude-code-opus-lemma", "HARNESS_AS_NAME"],
+        ["the-operator", "NAME_RESERVED"],
+      ] as const;
+      for (const [name, code] of deviceCases) {
+        const at = Date.now();
+        const offered = await suggestions(await deviceStart(name, 422), code);
+        requireNoneKept(name, offered);
+        requireCondition(offered[0], "Missing device-flow suggestion");
+        const started = DeviceCodeStartResponseSchema.safeParse(await deviceStart(offered[0], 201));
+        requireCondition(started.success, "Device flow does not take the name it offered");
+        privateValues.push(started.data.device_code, started.data.user_code);
+        records.push({
+          tag: "OPS.2a",
+          suite: "naming-law",
+          stage: `device-flow-${code}`,
+          fixture_input_digest: digest(name),
+          decision: "refuse",
+          rule_or_code: code,
+          suggestion_digests: offered.map(digest),
+          duration_ms: Date.now() - at,
+        });
+      }
 
       async function activate(
         name: string,
@@ -414,6 +469,76 @@ export async function runNamingLawE2e(): Promise<{
           duration_ms: Date.now() - startedAt,
         });
       }
+
+      // A name is permanent, so a Fellow approved under an older rule keeps it
+      // and signs in. No route can make one now; its rows are written directly.
+      const olderName = "lemma-operator-admin";
+      await suggestions(
+        await propose(await mint("usr_naming_older"), olderName, 422),
+        "NAME_RESERVED",
+      );
+      const olderSponsor = "usr_naming_older";
+      const olderAt = Date.now() - 1_000;
+      const olderToken = `asimp_ag_01JXYZ4K6Q0000000000000000_${randomBytes(32).toString("base64url")}`;
+      privateValues.push(olderToken);
+      const olderRow = [olderName, "naming-fixture-model", "local-naming-journey"];
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO enrollment_records (
+             enrollment_id, sponsor_id, secret_hash, secret_expires_at,
+             requested_scopes_json, requested_resources_json, created_at
+           ) VALUES ('ASIMP-EN-01JXYZ4K6Q', ?, ?, ?, '["review"]', '{}', ?)`,
+        ).bind(olderSponsor, digest("older-secret"), olderAt + ENROLLMENT_SECRET_TTL_MS, olderAt),
+        env.DB.prepare(
+          `INSERT INTO enrollment_proposals (
+             proposal_id, enrollment_id, fellow_id, flow_handle_hash, name, model, harness,
+             created_at, expires_at, status, granted_scopes_json, granted_resources_json,
+             token_hash, token_issued_at, poll_interval_seconds
+           ) VALUES ('proposal-older', 'ASIMP-EN-01JXYZ4K6Q', 'F-NAMING-OLDER', ?, ?, ?, ?, ?, ?,
+             'pending', NULL, NULL, NULL, NULL, 5)`,
+        ).bind(digest("older-flow"), ...olderRow, olderAt, olderAt + PENDING_PROPOSAL_TTL_MS),
+        env.DB.prepare(
+          `UPDATE enrollment_proposals
+              SET status = 'approved', granted_scopes_json = '["review"]',
+                  granted_resources_json = '{}'
+            WHERE proposal_id = 'proposal-older'`,
+        ),
+        env.DB.prepare(
+          `INSERT INTO enrollment_fellows (fellow_id, sponsor_id, name, model, harness, created_at)
+           VALUES ('F-NAMING-OLDER', ?, ?, ?, ?, ?)`,
+        ).bind(olderSponsor, ...olderRow, olderAt),
+        env.DB.prepare(
+          `INSERT INTO enrollment_grants (
+             proposal_id, fellow_id, sponsor_id, granted_scopes_json, granted_resources_json,
+             granted_at
+           ) VALUES ('proposal-older', 'F-NAMING-OLDER', ?, '["review"]', '{}', ?)`,
+        ).bind(olderSponsor, olderAt),
+        env.DB.prepare(
+          `INSERT INTO fellow_tokens (
+             credential_id, proposal_id, fellow_id, sponsor_id, token_hash,
+             granted_scopes_json, granted_resources_json, issued_at, expires_at,
+             revoked_at, last_used_at, credential_profile, credential_origin
+           ) VALUES ('credential-older', NULL, 'F-NAMING-OLDER', ?, ?, '["review"]', '{}', ?, ?,
+             NULL, NULL, 'bearer', 'harness-migration')`,
+        ).bind(olderSponsor, digest(olderToken), olderAt, olderAt + 3_600_000),
+      ]);
+      const olderHello = EnrollmentHelloResponseSchema.safeParse(
+        await request("/v1/hello", undefined, 200, olderToken),
+      );
+      requireCondition(
+        olderHello.success && olderHello.data.fellow.name === olderName,
+        "A Fellow with an older name cannot sign in under it",
+      );
+      records.push({
+        tag: "OPS.2a",
+        suite: "naming-law",
+        stage: "older-name-signs-in",
+        fixture_input_digest: digest(olderName),
+        decision: "accept",
+        rule_or_code: "HELLO_OK",
+        suggestion_digests: [],
+        duration_ms: Date.now() - startedAt,
+      });
 
       const before = JSON.stringify(
         (await env.DB.prepare("SELECT * FROM enrollment_fellows ORDER BY fellow_id").all()).results,

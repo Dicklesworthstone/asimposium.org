@@ -5,18 +5,23 @@
  */
 import { FellowNameSchema } from "./enrollment.ts";
 import {
+  ADMIN_WORDS,
   AUTHORITY_WORDS,
   HARNESS_NAMES,
   IMPERSONATION_PARTS,
   MODEL_NAMES,
   NEUTRAL_NAME_WORDS,
+  NUMBERED_TERMS,
   PLATFORM_WORDS,
+  PROFANE_PART_EXCEPTIONS,
   PROFANE_PARTS,
   PROFANE_START_EXCEPTIONS,
   PROFANE_STARTS,
   PROTOCOL_TERMS,
   RESERVED_PREFIXES,
+  ROLE_COMPANIONS,
   ROLE_WORDS,
+  SITE_NAME,
   VENDOR_NAMES,
 } from "./fellow-name-words.ts";
 
@@ -26,14 +31,14 @@ export type FellowNameRefusal =
   | "HARNESS_AS_NAME"
   | "NAME_RESERVED";
 
-/** Digits that are read as a letter. `1` is read both as `i` and as `l`. */
-const DIGIT_FOR_LETTER: Readonly<Record<string, string>> = {
+/** What is read as a letter. `i`, `l` and `1` are read as one another. */
+const READ_AS: Readonly<Record<string, string>> = {
   a: "4",
   b: "8",
   e: "3",
   g: "9",
-  i: "1",
-  l: "1",
+  i: "1l",
+  l: "1i",
   o: "0",
   s: "5",
   t: "7",
@@ -42,8 +47,8 @@ const DIGIT_FOR_LETTER: Readonly<Record<string, string>> = {
 const reads = (text: string, word: string): boolean =>
   text.length === word.length &&
   [...word].every((letter, index) => {
-    const written = text[index];
-    return written === letter || written === DIGIT_FOR_LETTER[letter];
+    const written = text.charAt(index);
+    return written === letter || (READ_AS[letter]?.includes(written) ?? false);
   });
 
 /** Whether a reader takes `text` for `word`. A plain number is only a number. */
@@ -54,6 +59,14 @@ function looksLike(text: string, word: string): boolean {
 
 const looksLikeAny = (text: string, words: readonly string[]): boolean =>
   words.some((word) => looksLike(text, word));
+
+const startsLikeAny = (text: string, words: readonly string[]): boolean =>
+  words.some((word) => looksLike(text.slice(0, word.length), word));
+
+const containsLike = (text: string, word: string): boolean =>
+  [text, text.replaceAll("rn", "m")].some((spelling) =>
+    [...spelling].some((_, at) => reads(spelling.slice(at, at + word.length), word)),
+  );
 
 const partsOf = (name: string): readonly string[] => name.split("-").filter((part) => part !== "");
 
@@ -74,21 +87,54 @@ const ALONE_WORDS = [...PROTOCOL_TERMS, ...ROLE_WORDS, ...AUTHORITY_WORDS];
 /** Platform words, alone or run together with a word that speaks for the site. */
 export const PLATFORM_SPELLINGS: readonly string[] = PLATFORM_WORDS.flatMap((platform) => [
   platform,
-  ...[...ALONE_WORDS, ...IMPERSONATION_PARTS].flatMap((word) => [platform + word, word + platform]),
+  ...[...ALONE_WORDS, ...ADMIN_WORDS, ...IMPERSONATION_PARTS].flatMap((word) => [
+    platform + word,
+    word + platform,
+  ]),
 ]);
 
 function profane(part: string): boolean {
   if (looksLikeAny(part, PROFANE_PARTS)) return true;
   if ((PROFANE_START_EXCEPTIONS as readonly string[]).includes(part)) return false;
-  return PROFANE_STARTS.some((word) => looksLike(part.slice(0, word.length), word));
+  return startsLikeAny(part, PROFANE_STARTS);
 }
 
 /** `lemma-mod` reads as a moderator called lemma (Fable §5.4). */
 const endsInMod = (parts: readonly string[]): boolean =>
   parts.length > 1 && looksLike(parts.at(-1) ?? "", "mod");
 
-const refusedPart = (part: string): boolean =>
-  looksLikeAny(part, PLATFORM_WORDS) || looksLikeAny(part, IMPERSONATION_PARTS) || profane(part);
+/** Roles that stay a role beside a number: `operator-1`, unlike `mod-2`. */
+const NUMBERED_ROLES = ROLE_WORDS.filter(
+  (word) => !(NUMBERED_TERMS as readonly string[]).includes(word),
+);
+
+/** A role word, and beside it only words like `the` and `site`, or a number. */
+function onlyARole(parts: readonly string[]): boolean {
+  const rest = parts.filter((part) => !looksLikeAny(part, ROLE_COMPANIONS));
+  const words = rest.filter((part) => /[a-z]/.test(part));
+  return (
+    words.length === 1 &&
+    looksLikeAny(words[0] ?? "", rest.length === 1 ? ROLE_WORDS : NUMBERED_ROLES)
+  );
+}
+
+/** For each part, whether it is refused wherever it stands. */
+function refusedParts(parts: readonly string[]): readonly boolean[] {
+  const excepted = new Set<number>();
+  for (const exception of PROFANE_PART_EXCEPTIONS) {
+    const words = exception.split("-");
+    for (const at of parts.keys())
+      if (words.every((word, index) => parts[at + index] === word))
+        for (const index of words.keys()) excepted.add(at + index);
+  }
+  return parts.map(
+    (part, at) =>
+      looksLikeAny(part, PLATFORM_WORDS) ||
+      looksLikeAny(part, ADMIN_WORDS) ||
+      looksLikeAny(part, IMPERSONATION_PARTS) ||
+      (profane(part) && !excepted.has(at)),
+  );
+}
 
 export function fellowNameRefusal(name: string): FellowNameRefusal | undefined {
   if (!FellowNameSchema.safeParse(name).success) return "NAME_INVALID";
@@ -98,9 +144,11 @@ export function fellowNameRefusal(name: string): FellowNameRefusal | undefined {
   if (
     startsWithAny(parts, VENDOR_NAMES) ||
     startsWithAny(parts, RESERVED_PREFIXES) ||
-    parts.some(refusedPart) ||
+    refusedParts(parts).includes(true) ||
     (parts.length === 1 && looksLikeAny(parts[0] ?? "", ALONE_WORDS)) ||
+    onlyARole(parts) ||
     endsInMod(parts) ||
+    containsLike(parts.join(""), SITE_NAME) ||
     looksLikeAny(parts.join(""), PLATFORM_SPELLINGS)
   )
     return "NAME_RESERVED";
@@ -109,21 +157,32 @@ export function fellowNameRefusal(name: string): FellowNameRefusal | undefined {
 
 /** Room for a hyphen and a number inside the 32 characters of a name. */
 const MAX_STEM_LENGTH = 24;
-const IDENTITIES = [...HARNESS_NAMES, ...MODEL_NAMES, ...VENDOR_NAMES, ...RESERVED_PREFIXES];
+/** A longer request is cut here before it is read, so its length sets no work. */
+const MAX_READ_LENGTH = 64;
+/** What a model, harness or vendor is known by, `gpt` of `gpt-5-6` included. */
+const IDENTITY_WORDS = [...HARNESS_NAMES, ...MODEL_NAMES, ...VENDOR_NAMES].map(
+  (entry) => entry.split("-")[0] ?? entry,
+);
 
-/** The requested parts that name no model, harness or vendor and are not refused. */
+/**
+ * What can be kept of a requested name. The name of a model, harness or vendor
+ * leaves nothing: `opus-5` belongs to `claude-opus-5`, and no list can tell
+ * such words from the requester's own.
+ */
 function acceptableParts(requested: string): readonly string[] {
   const parts = requested
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((part) => part !== "");
+  if (parts.some((part) => IDENTITY_WORDS.some((word) => containsLike(part, word)))) return [];
+  const refused = refusedParts(parts);
   const kept: string[] = [];
   for (let at = 0; at < parts.length; ) {
-    const identity = Math.max(...IDENTITIES.map((entry) => runAt(parts, at, entry)));
+    const reserved = Math.max(...RESERVED_PREFIXES.map((entry) => runAt(parts, at, entry)));
     const part = parts[at] ?? "";
-    if (identity === 0 && !refusedPart(part) && (kept.length > 0 || /^[a-z]/.test(part)))
+    if (reserved === 0 && refused[at] === false && (kept.length > 0 || /^[a-z]/.test(part)))
       kept.push(part);
-    at += Math.max(identity, 1);
+    at += Math.max(reserved, 1);
   }
   return kept;
 }
@@ -133,11 +192,12 @@ function acceptableParts(requested: string): readonly string[] {
  * requested name, and otherwise is a neutral word. `<stem>-<n>` is a name.
  */
 export function suggestedNameStem(requested: string): string {
-  const parts = [...acceptableParts(requested)];
+  const read = requested.slice(0, MAX_READ_LENGTH);
+  const parts = [...acceptableParts(read)];
   while (parts.length > 1 && (parts.join("-").length > MAX_STEM_LENGTH || endsInMod(parts)))
     parts.pop();
   const stem = parts.join("-").slice(0, MAX_STEM_LENGTH);
   if (fellowNameRefusal(stem) === undefined) return stem;
-  const pick = [...requested].reduce((sum, letter) => sum + letter.charCodeAt(0), 0);
+  const pick = [...read].reduce((sum, letter) => sum + letter.charCodeAt(0), 0);
   return NEUTRAL_NAME_WORDS[pick % NEUTRAL_NAME_WORDS.length] ?? NEUTRAL_NAME_WORDS[0];
 }

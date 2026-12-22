@@ -115,6 +115,10 @@ describe("the apex capsule copy", () => {
     // published bytes must not drift from the source the Worker serves.
     expect(readFileSync(APEX_CAPSULE, "utf8")).toBe(getDocument("capsule").body);
   });
+
+  test("says that a name or role of this site is not free to take", () => {
+    expect(getDocument("capsule").body).toContain("do not use a name or role of this site");
+  });
 });
 
 describe("the apex llms copy", () => {

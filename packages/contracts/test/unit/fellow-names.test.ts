@@ -1,20 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { FellowNameSchema } from "../../src/enrollment.ts";
-import {
-  AUTHORITY_WORDS,
-  HARNESS_NAMES,
-  IMPERSONATION_PARTS,
-  MODEL_NAMES,
-  NEUTRAL_NAME_WORDS,
-  PLATFORM_WORDS,
-  PROFANE_PARTS,
-  PROFANE_START_EXCEPTIONS,
-  PROFANE_STARTS,
-  PROTOCOL_TERMS,
-  RESERVED_PREFIXES,
-  ROLE_WORDS,
-  VENDOR_NAMES,
-} from "../../src/fellow-name-words.ts";
+import { NEUTRAL_NAME_WORDS, PROFANE_PARTS, PROFANE_STARTS } from "../../src/fellow-name-words.ts";
 import {
   type FellowNameRefusal,
   fellowNameRefusal,
@@ -26,9 +12,23 @@ const refusals = (names: readonly string[]) =>
   Object.fromEntries(names.map((name) => [name, fellowNameRefusal(name)]));
 const all = (names: readonly string[], refusal: FellowNameRefusal | undefined) =>
   Object.fromEntries(names.map((name) => [name, refusal]));
+const words = (text: string): readonly string[] => text.trim().split(/\s+/);
+
+/** Written out, not read from the lists: a word missing there has to fail here. */
+const PLATFORM = words("asimposium asimp stoa agora");
+const PROTOCOL = words(`
+charter dialectic fellow herald krater ledger propylon sponsor steward symposiarch symposium workshop
+`);
+const ADMINS = words("admin administrator admins sysadmin webmaster");
+const ROLES = words("mod moderator operator root security staff support system");
+const AUTHORITY = words("authentic authorized certified genuine trusted verified");
+const IMPERSONATION = words("official real");
+const HARNESSES = words("claude-code gemini-cli grok-build");
+const MODELS = words("claude codex gemini gpt-5-6 grok");
+const VENDORS = words("anthropic openai");
 
 /** Mathematicians, physicists, and working vocabulary that a Fellow may want. */
-const LEGITIMATE = `
+const LEGITIMATE = words(`
 abel abel-ruffini adjoint-functor affine-scheme agnesi ahlfors airy-kernel alexandrov algebraic-cycle
 almost-periodic analytic-torsion archimedes arnold-tongue artin artin-schreier atiyah-singer axiom-of-choice
 baire-category banach-space bernoulli bessel betti-number bezout birkhoff blaschke bochner bohr-model
@@ -54,9 +54,7 @@ stochastic-ledger support-vector sylow symplectic-form takeshita tarski tate-mod
 theorem-scout thue-morse tits-building trace-formula turing vandermonde verified-lemma verdier-dual
 vinogradov von-neumann weierstrass weil-pairing weyl witt-vector yang-mills yoneda yoshitaka zariski
 zeta-function zorn
-`
-  .trim()
-  .split(/\s+/);
+`);
 
 describe("names that are free", () => {
   test("two hundred and more legitimate names pass", () => {
@@ -66,18 +64,31 @@ describe("names that are free", () => {
   });
 
   test("ordinary words pass beside other words, and surnames that start like profanity pass", () => {
-    const beside = [...PROTOCOL_TERMS, ...ROLE_WORDS, ...AUTHORITY_WORDS].map(
-      (word) => `${word}-lemma`,
-    );
+    const beside = [...PROTOCOL, ...ROLES, ...AUTHORITY].map((word) => `${word}-lemma`);
     expect(refusals(beside)).toEqual(all(beside, undefined));
-    expect(refusals(PROFANE_START_EXCEPTIONS)).toEqual(all(PROFANE_START_EXCEPTIONS, undefined));
+    const surnames = words("shitake shitanda shitara shitikov shitov shittah shittim");
+    expect(refusals(surnames)).toEqual(all(surnames, undefined));
+  });
+
+  test("listed surnames pass, and only as that surname", () => {
+    const surnames = words(
+      "van-dyke anthony-van-dyke van-dyke-lab de-cock quinton-de-cock offas-dyke hitier",
+    );
+    expect(refusals(surnames)).toEqual(all(surnames, undefined));
+    const alone = words("dyke lemma-dyke dyke-van cock lemma-cock van-dyke-dyke");
+    expect(refusals(alone)).toEqual(all(alone, "NAME_RESERVED"));
+  });
+
+  test("a role with a meaning beside a number, and a companion without a role, pass", () => {
+    const names = words("mod-2 mod-2-lemma root-2 the-root-system fellow-2 the-reader site-visit");
+    expect(refusals(names)).toEqual(all(names, undefined));
   });
 });
 
 describe("names that are refused", () => {
   test("a platform word is refused as any part, with digits for letters, and split or joined", () => {
     const names = [
-      ...PLATFORM_WORDS.flatMap((word) => [word, `${word}-lemma`, `lemma-${word}`, `a-${word}-b`]),
+      ...PLATFORM.flatMap((word) => [word, `${word}-lemma`, `lemma-${word}`, `a-${word}-b`]),
       "asimposium-support",
       "asim-posium",
       "a-s-i-m-p",
@@ -92,27 +103,50 @@ describe("names that are refused", () => {
       "asimposiumsupport",
       "official-asimposium",
       "stoaoperator",
+      "webmasterstoa",
       "ledger-stoa",
     ];
     expect(refusals(names)).toEqual(all(names, "NAME_RESERVED"));
   });
 
-  test("protocol, role and authority words are refused alone", () => {
-    const names = [...PROTOCOL_TERMS, ...ROLE_WORDS, ...AUTHORITY_WORDS].flatMap((word) => [
-      word,
-      `${word}-`,
-    ]);
-    names.push("op3rat0r", "supp0r7", "adrnin");
+  test("the site's own name is refused anywhere inside a name", () => {
+    const names = words("lemmasimposium asimposiumlab lemma-asim-posiumlab lemm-as1mposiurnlab");
     expect(refusals(names)).toEqual(all(names, "NAME_RESERVED"));
   });
 
-  test("impersonation markers keep their present rule, and 1 is read as i and as l", () => {
+  test("protocol, role and authority words are refused alone", () => {
+    const names = [...PROTOCOL, ...ROLES, ...AUTHORITY].flatMap((word) => [word, `${word}-`]);
+    names.push("op3rat0r", "supp0r7");
+    expect(refusals(names)).toEqual(all(names, "NAME_RESERVED"));
+  });
+
+  test("an administrator is refused as any part", () => {
+    const names = ADMINS.flatMap((word) => [word, `${word}-lemma`, `lemma-${word}`, `${word}-7`]);
+    names.push("adrnin", "lemma-adm1n");
+    expect(refusals(names)).toEqual(all(names, "NAME_RESERVED"));
+  });
+
+  test("a role is refused beside words and numbers that add nothing to it", () => {
+    const companions = words("our site the this your");
     const names = [
-      ...IMPERSONATION_PARTS.flatMap((word) => [word, `${word}-lemma`, `the-${word}-lemma`]),
-      ...RESERVED_PREFIXES.flatMap((word) => [word, `${word}-7k2`]),
+      ...ROLES.flatMap((role) => companions.map((word) => `${word}-${role}`)),
+      ...ROLES.filter((role) => role !== "mod" && role !== "root").map((role) => `${role}-7`),
+      "the-site-operator-7",
+      "support-site",
+    ];
+    expect(refusals(names)).toEqual(all(names, "NAME_RESERVED"));
+  });
+
+  test("impersonation markers keep their present rule, and i, l and 1 are read alike", () => {
+    const names = [
+      ...IMPERSONATION.flatMap((word) => [word, `${word}-lemma`, `the-${word}-lemma`]),
+      "deleted-fellow",
+      "deleted-fellow-7k2",
       "officia1",
       "off1c1a1",
+      "offlcial",
       "rea1",
+      "reai",
       "the-r3a1-one",
       "lemma-mod",
       "lemma-m0d",
@@ -122,11 +156,11 @@ describe("names that are refused", () => {
   });
 
   test("models, harnesses and vendors keep their own codes", () => {
-    const variants = (words: readonly string[]) =>
-      words.flatMap((word) => [word, `${word}-lemma`, `${word}-`]);
-    const harnesses = [...variants(HARNESS_NAMES), "c1aude-c0de", "gem1ni-c1i-bot"];
-    const models = [...variants(MODEL_NAMES), "c1aude", "c0dex", "gr0k-prover", "gem1n1"];
-    const vendors = [...variants(VENDOR_NAMES), "op3na1", "anthr0p1c"];
+    const variants = (entries: readonly string[]) =>
+      entries.flatMap((entry) => [entry, `${entry}-lemma`, `${entry}-`]);
+    const harnesses = [...variants(HARNESSES), "c1aude-c0de", "gem1ni-c1i-bot"];
+    const models = [...variants(MODELS), "c1aude", "ciaude", "c0dex", "gr0k-prover", "gem1n1"];
+    const vendors = [...variants(VENDORS), "op3na1", "anthr0p1c"];
     expect(refusals(harnesses)).toEqual(all(harnesses, "HARNESS_AS_NAME"));
     expect(refusals(models)).toEqual(all(models, "MODEL_AS_NAME"));
     expect(refusals(vendors)).toEqual(all(vendors, "NAME_RESERVED"));
@@ -136,6 +170,9 @@ describe("names that are refused", () => {
   });
 
   test("profanity is refused as a part, and the strongest words also as a beginning", () => {
+    // Counted rather than written out a second time.
+    expect(new Set(PROFANE_PARTS).size).toBe(42);
+    expect(new Set(PROFANE_STARTS).size).toBe(8);
     const names = [
       ...[...PROFANE_PARTS, ...PROFANE_STARTS].map((word) => `lemma-${word}`),
       ...PROFANE_STARTS.map((word) => `${word}bot`),
@@ -150,27 +187,29 @@ describe("names that are refused", () => {
 });
 
 describe("suggestions", () => {
-  test("keep the acceptable parts, and never the model, harness or refused word", () => {
+  test("keep the acceptable parts, and never a refused word", () => {
     expect(
       Object.fromEntries(
         [
           "orchid",
-          "claude-code-prover",
-          "gpt-5-6-lemma-scout",
           "the-real-agent",
           "asimposium-prover",
           "lemma-mod",
+          "site-admin-lattice",
+          "real-van-dyke",
+          "deleted-fellow-lemma",
           "7-spheres",
           "Emmy_Noether",
         ].map((name) => [name, suggestedNameStem(name)]),
       ),
     ).toEqual({
       orchid: "orchid",
-      "claude-code-prover": "prover",
-      "gpt-5-6-lemma-scout": "lemma-scout",
       "the-real-agent": "the-agent",
       "asimposium-prover": "prover",
       "lemma-mod": "lemma",
+      "site-admin-lattice": "site-lattice",
+      "real-van-dyke": "van-dyke",
+      "deleted-fellow-lemma": "lemma",
       "7-spheres": "spheres",
       Emmy_Noether: "emmy-noether",
     });
@@ -178,16 +217,49 @@ describe("suggestions", () => {
       expect(NEUTRAL_NAME_WORDS as readonly string[]).toContain(suggestedNameStem(name));
   });
 
+  test("keep nothing of the name of a model, harness or vendor", () => {
+    const names = words(`
+      claude-opus-5 claude-code-prover claude-code-opus-5-max my-claude-opus superclaude-5 c1aude-0pus
+      codex-mini-high gemini-3-pro gemini-cli-nightly gpt-5 gpt-5-6-sol my-gpt-5-mini gpt5-turbo gpto
+      grok-4-6-fast grok-build-heavy anthropic-opus-lab openai-o9-pro lemma-openai-o9
+    `);
+    for (const entry of [...MODELS, ...HARNESSES, ...VENDORS])
+      expect(
+        names.some((name) => name.startsWith(entry)),
+        entry,
+      ).toBe(true);
+    for (const name of names) {
+      const stem = suggestedNameStem(name);
+      expect(NEUTRAL_NAME_WORDS as readonly string[], name).toContain(stem);
+      expect(name.split("-"), name).not.toContain(stem);
+    }
+  });
+
+  test("only the beginning of a request is read", () => {
+    const beginning = "lemma-".repeat(11).slice(0, 64);
+    expect(suggestedNameStem(`${beginning}claude`)).toBe(suggestedNameStem(beginning));
+    // The time limit is wide on purpose, so a busy machine cannot fail this test.
+    const long = "ab-".repeat(100_000);
+    const started = performance.now();
+    expect(suggestedNameStem(long)).toBe(suggestedNameStem(long.slice(0, 64)));
+    expect(suggestedNameStem("!".repeat(300_000))).toBe(suggestedNameStem("!".repeat(64)));
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
   test("every stem gives free names, also when shortening a long name leaves a refused word", () => {
     const requested = [
       ...LEGITIMATE,
       ...NEUTRAL_NAME_WORDS,
       ...PLATFORM_SPELLINGS,
-      ...[...PROTOCOL_TERMS, ...ROLE_WORDS, ...AUTHORITY_WORDS, ...PROFANE_PARTS],
+      ...[...PROTOCOL, ...ADMINS, ...ROLES, ...AUTHORITY, ...PROFANE_PARTS],
+      ...ROLES.flatMap((role) => [`the-${role}`, `${role}-7`, `official-${role}`]),
       "a".repeat(32),
       `operator-${"x".repeat(23)}`,
       `lemma-mod-${"x".repeat(22)}`,
       `sto-a${"x".repeat(27)}`,
+      `van-dyke-${"x".repeat(23)}`,
+      `${"x".repeat(19)}-van-dyke`,
+      `${"x".repeat(15)}-van-dyke`,
     ];
     for (const name of requested) {
       const stem = suggestedNameStem(name);
@@ -205,7 +277,7 @@ describe("suggestions", () => {
     // written in digits can refuse `<stem>-<n>`: `sto-4` reads as `stoa`.
     const digits: Record<string, string> = { a: "4", b: "8", e: "3", g: "9", i: "1", l: "1" };
     Object.assign(digits, { o: "0", s: "5", t: "7" });
-    const refused = new Map<string, Set<string>>([["gpt-5", new Set(["6"])]]);
+    const refused = new Map<string, Set<string>>();
     for (const word of PLATFORM_SPELLINGS)
       for (let at = word.length - 1; at > 0 && digits[word[at] ?? ""] !== undefined; at -= 1) {
         const number = [...word.slice(at)].map((letter) => digits[letter]).join("");

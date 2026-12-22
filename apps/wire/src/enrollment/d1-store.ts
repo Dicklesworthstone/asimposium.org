@@ -629,12 +629,11 @@ const SUGGESTION_COUNT = 3;
  * Sizing is a proof, not a guess. A candidate is `<stem>-<n>` where the stem
  * comes from `suggestedNameStem`, so its own words already pass the name rule
  * and only `-<n>` can make a candidate fail. `<stem>-<n>` is 3..29 characters
- * of the 32 a name may have. A plain number is never read as a word, so two
- * cases are left:
- *
- *  - a reserved run that ends in a number, of which there is one, `gpt-5-6`;
- *  - a platform word whose ending can be written in digits, since the rule also
- *    reads a name without its hyphens: `sto-4` is `stoa`.
+ * of the 32 a name may have. A plain number is never read as a word, a stem
+ * that is only a role is never offered, and neither is one with a model name in
+ * it, so `gpt-5` cannot grow into `gpt-5-6`. One case is left: a platform word
+ * whose ending can be written in digits, since the rule also reads a name
+ * without its hyphens. `sto-4` is `stoa`.
  *
  * packages/contracts/test/unit/fellow-names.test.ts counts them over the word
  * lists: at most two numbers after any one stem. Eight is a fourfold margin, and

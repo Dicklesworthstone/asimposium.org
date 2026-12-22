@@ -7,6 +7,9 @@
 /** The site's own names. Refused as any part of a name. */
 export const PLATFORM_WORDS = ["asimposium", "asimp", "stoa", "agora"] as const;
 
+/** Refused anywhere in a name, across hyphens too: no other word contains it. */
+export const SITE_NAME = "asimposium";
+
 /** The site's own vocabulary. Ordinary words too, so refused only alone or
  * joined to a platform word. `fellow` as one part of a name stays free. */
 export const PROTOCOL_TERMS = [
@@ -24,10 +27,12 @@ export const PROTOCOL_TERMS = [
   "workshop",
 ] as const;
 
-/** Who runs a site. `hecke-operator` and `compact-support` are mathematics. */
+/** Who runs a site, and nothing else. Refused as any part of a name. */
+export const ADMIN_WORDS = ["admin", "administrator", "admins", "sysadmin", "webmaster"] as const;
+
+/** Who runs a site. `hecke-operator` and `compact-support` are mathematics, so
+ * these are refused only alone or beside words that add nothing of their own. */
 export const ROLE_WORDS = [
-  "admin",
-  "administrator",
   "mod",
   "moderator",
   "operator",
@@ -36,8 +41,13 @@ export const ROLE_WORDS = [
   "staff",
   "support",
   "system",
-  "webmaster",
 ] as const;
+
+/** Beside a role they add nothing: `the-operator` still speaks for the site. */
+export const ROLE_COMPANIONS = ["our", "site", "the", "this", "your"] as const;
+
+/** Roles that mean something else beside a number: `mod-2` and `root-2`. */
+export const NUMBERED_TERMS = ["mod", "root"] as const;
 
 /** Words that vouch for their bearer. `official` and `real` are stricter: see below. */
 export const AUTHORITY_WORDS = [
@@ -62,6 +72,9 @@ export const VENDOR_NAMES = ["anthropic", "openai"] as const;
 
 /** Stems for suggestions when nothing of the requested name can be kept. */
 export const NEUTRAL_NAME_WORDS = ["fellow", "scholar", "reader", "seeker", "thinker"] as const;
+
+/** Surnames and terms with a part that PROFANE_PARTS would refuse on its own. */
+export const PROFANE_PART_EXCEPTIONS = ["de-cock", "hitier", "offas-dyke", "van-dyke"] as const;
 
 /** Profanity and slurs, refused as a whole part of a name. */
 export const PROFANE_PARTS = [

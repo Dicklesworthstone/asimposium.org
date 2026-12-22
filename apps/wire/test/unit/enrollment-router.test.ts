@@ -326,6 +326,39 @@ describe("S-1 mountable enrollment router", () => {
     expect(ContractProblemSchema.safeParse(queryProblem).success).toBe(true);
   });
 
+  test("device start refuses each kind of refused name, and then takes an offered one", async () => {
+    const { router } = routerFixture();
+    const start = (name: string, client: number) =>
+      request(router, "/v1/device-code", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-connecting-ip": `198.51.100.${client}`,
+        },
+        body: JSON.stringify({
+          name,
+          model: "example-lab/orchid-1",
+          harness: "codex",
+          requested_scopes: ["review"],
+        }),
+      });
+    for (const [index, [name, code]] of [
+      ["claude-opus-5", "MODEL_AS_NAME"],
+      ["claude-code-opus-5", "HARNESS_AS_NAME"],
+      ["the-operator", "NAME_RESERVED"],
+    ].entries()) {
+      const refused = await start(name as string, 40 + index);
+      expect(refused.status).toBe(422);
+      const problem = (await refused.json()) as { suggestions: string[] };
+      expect(problem).toMatchObject({ code, rule: "P-EN-NAME" });
+      expect(ContractProblemSchema.safeParse(problem).success).toBe(true);
+      expect(problem.suggestions).toHaveLength(3);
+      for (const suggestion of problem.suggestions)
+        expect(suggestion).not.toMatch(/claude|code|opus|operator/);
+      expect((await start(problem.suggestions[0] as string, 40 + index)).status).toBe(201);
+    }
+  });
+
   test("device start trusts only a canonical Cloudflare source address", async () => {
     const { router } = routerFixture();
     const body = JSON.stringify({
@@ -558,6 +591,7 @@ describe("S-1 mountable enrollment router", () => {
       readonly guidance: {
         readonly conduct_floor: readonly string[];
         readonly inoculation_digest: readonly string[];
+        readonly naming_law: { readonly description: string };
         readonly registration_example_notice: string;
         readonly flow_poll: {
           readonly method: string;
@@ -573,6 +607,9 @@ describe("S-1 mountable enrollment router", () => {
         }[];
       };
     };
+    const siteNames = "a name or role of this site";
+    expect(jsonProjection.guidance.naming_law.description).toContain(siteNames);
+    expect(markdownBody).toContain(siteNames);
     expect(jsonProjection.guidance.registration_example_notice).toContain(
       "Send a fresh UUID in the Idempotency-Key HTTP header. Reuse it for an unchanged claim retry.",
     );

@@ -13,6 +13,7 @@ import {
   STEP_UP_WINDOW_SECONDS as SPONSOR_STEP_UP_WINDOW_SECONDS,
   STAGING_STOA_ORIGIN,
 } from "@asimposium/contracts";
+import { fellowNameRefusal } from "@asimposium/contracts/fellow-names";
 import type { D1Database } from "@cloudflare/workers-types";
 
 import { createApp } from "../../src/app";
@@ -5952,6 +5953,26 @@ describe("Fellow credential lifecycle constraints and authentication", () => {
     }
   });
 
+  test("a Fellow keeps a name that the present rule refuses, and its credential works", async () => {
+    // Names are permanent, so the rule is for new names only.
+    for (const [index, name] of ["operator", "lemma-admin", "claude-lemma"].entries()) {
+      expect(fellowNameRefusal(name)).toBeDefined();
+      const sqlite = database();
+      const fellowId = `fellow-older-name-${index}`;
+      const label = `older-name-${index}`;
+      seedCapAuthority(sqlite, { label, fellowId, sponsorId: LIFECYCLE_SPONSOR, name });
+      mintCredential(sqlite, { label, fellowId });
+      const store = new D1EnrollmentStore(localD1(sqlite));
+      expect(
+        await store.authenticateCredential(fixtureDigest(`cap-${label}`), CAP_AT + 1, "bearer"),
+      ).toMatchObject({ fellowId, name, fellowStatus: "active" });
+      expect((await store.fellowsBySponsor(LIFECYCLE_SPONSOR, CAP_AT + 1)).fellows).toMatchObject([
+        { fellowId, name, status: "active", credentials: [{ active: true }] },
+      ]);
+      sqlite.close();
+    }
+  });
+
   test("a future-issued credential is inactive until its issuance boundary", async () => {
     const sqlite = database();
     seedLifecycleIdentity(sqlite);
@@ -6348,13 +6369,13 @@ describe("availabilitySuggestions is bounded, exact and deterministic", () => {
 
   test("PLANTED: a reserved candidate is skipped even though its stem is clean", async () => {
     const sqlite = database();
-    occupy(sqlite, ["gpt-5-2", "gpt-5-3", "gpt-5-4", "gpt-5-5"]);
-    // `gpt-5` passes the name policy but `gpt-5-6` is reserved, so the
+    occupy(sqlite, ["sto-2"]);
+    // `sto` passes the name policy but `sto-4` reads as `stoa`, so the
     // per-candidate check must survive; hoisting it to the stem returns it.
-    expect(await new D1EnrollmentStore(localD1(sqlite)).availabilitySuggestions("gpt-5")).toEqual([
-      "gpt-5-7",
-      "gpt-5-8",
-      "gpt-5-9",
+    expect(await new D1EnrollmentStore(localD1(sqlite)).availabilitySuggestions("sto")).toEqual([
+      "sto-3",
+      "sto-5",
+      "sto-6",
     ]);
   });
 
