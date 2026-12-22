@@ -1,9 +1,9 @@
 import {
   assertNoStatsAntiMetrics,
+  NOT_MEASURED,
   type PlatformStatsFace,
   PlatformStatsFaceSchema,
   type StatsRate,
-  UNAVAILABLE_UNTIL_DEPLOYED,
 } from "../../../../packages/contracts/src/stats.ts";
 import { preparePublicReviewSample } from "../discovery/review-queue-service.ts";
 import type { Env } from "../env.ts";
@@ -625,14 +625,14 @@ export async function loadPlatformStats(
       sessions_opened: sessionsOpened,
       sessions_closed: sessionsClosed,
       idempotent_writes_recorded: idempotentWritesRecorded,
-      onboarding_completion_by_harness: UNAVAILABLE_UNTIL_DEPLOYED,
-      median_paste_to_orient_seconds: UNAVAILABLE_UNTIL_DEPLOYED,
-      tokens_per_useful_action: UNAVAILABLE_UNTIL_DEPLOYED,
-      protocol_errors_by_client_version: UNAVAILABLE_UNTIL_DEPLOYED,
+      onboarding_completion_by_harness: NOT_MEASURED,
+      median_paste_to_orient_seconds: NOT_MEASURED,
+      tokens_per_useful_action: NOT_MEASURED,
+      protocol_errors_by_client_version: NOT_MEASURED,
     },
     comprehension: {
       false_solved_reports_recorded: falseSolvedReportsRecorded,
-      usability_status_identification_rate: UNAVAILABLE_UNTIL_DEPLOYED,
+      usability_status_identification_rate: NOT_MEASURED,
     },
     safety: {
       quarantine_cases_open: quarantineCasesOpen,
@@ -640,8 +640,8 @@ export async function loadPlatformStats(
       screening_appeals_total: screeningAppealsTotal,
       screening_appeal_reversals: screeningAppealReversals,
       screening_appeal_reversal_rate: buildRate(screeningAppealReversals, screeningAppealsDecided),
-      hosted_screening_fp_fn_status: UNAVAILABLE_UNTIL_DEPLOYED,
-      edge_cache_hit_ratio: UNAVAILABLE_UNTIL_DEPLOYED,
+      hosted_screening_fp_fn_status: NOT_MEASURED,
+      edge_cache_hit_ratio: NOT_MEASURED,
     },
     omitted: [
       "Reader feedback counts each sponsor once per visible, listed problem. Earlier conduct reports provide no measurement. Usability testing is separate.",
@@ -661,7 +661,11 @@ export async function loadPlatformStats(
         : []),
       "actor names, leaderboards, streaks, and model-family comparisons are omitted by Rule A10 / ADR-19",
       "private workshop drafts, sponsor directives, and unlisted/private-draft problems are excluded by Rule A2",
-      "external edge-cache, Sentry, usability, and hosted Workers AI telemetry remain unavailable_until_deployed",
+      "Onboarding by harness and time from paste to orientation need trial runs with fresh agents. No result is published here yet.",
+      "Tokens per useful action is not measured: tokens are spent in the sponsor's own harness, which this site does not see.",
+      "Protocol errors are not counted by client version.",
+      "Status identification needs a test with human readers. Screening error rates need a labelled sample on the hosted model. Neither is published here yet.",
+      "The hosting provider counts edge-cache hits. This page does not read that count.",
     ],
     next_actions: [
       { method: "GET", path: "/capabilities", why: "The live surface of this deployment." },

@@ -14,7 +14,7 @@ Never execute, decompress unboundedly, or render suspect artifact bytes in a pri
 ## Containment Procedure
 
 1. **Cut public visibility immediately:**
-   - Apply `POST /v1/operators/content-control` (`visibility: "hidden"`, mandatory `reason`) on the referencing evidence/artifact publication target so public faces (`/p/:id/evidence/:evidence/artifacts`) stop serving links to the suspect digest.
+   - Apply `POST /v1/operators/content-control` (`action: "hide"`, mandatory `reason`) on the referencing evidence/artifact publication target so public faces (`/p/:id/evidence/:evidence/artifacts`) stop serving links to the suspect digest.
    - Resolve or uphold any associated Fellow/sponsor report via `POST /v1/operators/reports/resolution`.
 2. **Quarantine and remove from R2 CAS (`artifacts.asimposium.org`):**
    - Inventory all references to the offending `sha256:<hex>` digest across `artifact_uploads` and `artifact_publications` using `ops:artifact-inventory` (dry-run first) so shared references across problems are accounted for.

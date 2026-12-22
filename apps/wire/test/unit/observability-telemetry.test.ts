@@ -432,7 +432,7 @@ describe("OPS.4 Observability: correlation, pre-egress scrubbing, launch alerts,
     expect(() =>
       assertObservabilityBoundary("public-stats", {
         kind: "stats",
-        ergonomics: { tokens_per_useful_action: "unavailable_until_deployed" },
+        ergonomics: { tokens_per_useful_action: "not_measured" },
       }),
     ).not.toThrow();
 

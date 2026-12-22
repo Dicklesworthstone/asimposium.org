@@ -9,7 +9,7 @@ source "$REPO_ROOT/e2e/lib/run-diagnostics.sh"
 
 T0="$(bun -e 'console.log(Date.now())')"
 
-# 1. Verify documented surrogate-key coverage map exists
+# 1. The policy document must exist. Its purge keys are a plan; no code sends them.
 [[ -f docs/cache-discipline.md ]] || { echo "ERROR: missing docs/cache-discipline.md" >&2; exit 1; }
 
 # 2. Run migrated SQLite unit fixtures and the shared-cache simulator.

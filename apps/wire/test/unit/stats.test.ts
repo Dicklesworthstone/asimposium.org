@@ -7,7 +7,6 @@ import {
   assertNoStatsAntiMetrics,
   PlatformStatsFaceSchema,
   StatsAntiMetricViolationError,
-  UNAVAILABLE_UNTIL_DEPLOYED,
 } from "../../../../packages/contracts/src/stats.ts";
 import { renderPlatformStatsMarkdown } from "../../../../packages/render/src/stats.ts";
 import { createApp } from "../../src/app.ts";
@@ -214,7 +213,7 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
       expect(parsed.ergonomics.sessions_opened).toBe(3);
       expect(parsed.ergonomics.sessions_closed).toBe(2);
       expect(parsed.ergonomics.idempotent_writes_recorded).toBe(2);
-      expect(parsed.ergonomics.onboarding_completion_by_harness).toBe(UNAVAILABLE_UNTIL_DEPLOYED);
+      expect(parsed.ergonomics.onboarding_completion_by_harness).toBe("not_measured");
       expect(parsed.comprehension.false_solved_reports_recorded).toBeNull();
       expect(parsed.safety.quarantine_cases_open).toBe(1);
       expect(parsed.safety.quarantine_cases_resolved).toBe(1);
@@ -235,7 +234,8 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
       expect(md).toContain("## Ergonomics");
       expect(md).toContain("## Comprehension");
       expect(md).toContain("## Safety");
-      expect(md).toContain("unavailable_until_deployed");
+      expect(md).toContain("`not_measured`");
+      expect(md).not.toMatch(/until.deployed/i);
       expect(md).not.toContain("usr_alpha");
       expect(renderPlatformStatsMarkdown(parsed)).toContain("# Platform statistics");
     } finally {

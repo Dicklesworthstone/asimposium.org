@@ -7,7 +7,7 @@
 #    set of valid verbs and actionable syntax hints.
 # 3. Focus/forbid length caps (500 characters) and writer slot caps (1..16).
 # 4. Directive delivery via inbox with delivered/acknowledged state transitions.
-# 5. Private steering with public provenance marker ("received a sponsor directive").
+# 5. A directive's text stays private. No public marker says that one was sent: bead 0i9 builds it.
 # 6. Protocol conflict recording when a directive conflicts with platform doctrine.
 # 7. Sponsor disclosure attestation gate for strongly-supported and under-result-review.
 # 8. Transfer-aware attestation: pre-transfer unresolved directives block promotion.

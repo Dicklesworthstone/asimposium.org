@@ -1,10 +1,12 @@
 /**
  * W10.3 Epistemic control-fixture corpus evaluator (`asimposiumorg-wnd`).
  *
- * Consumes the REAL ASImposium disposition, independence, review-gate,
- * conflict-normalization, authoritative-field, and dependency-cycle engines
- * directly — zero mocked engine behavior — and emits structured per-item
- * decision-path logs pinned to active policy versions.
+ * Most fixtures run the site's own code for dispositions, independence, the
+ * review gate, conflicts, authoritative fields, evidence classes and dependency
+ * cycles. Five checks do not: `epistemic-heuristics`, `citation-grounding`,
+ * `leakage-check`, `hidden-lemma-check` and the premise comparison inside
+ * `independence-p10-adjacent` are written in this file. The site has no such
+ * check, so a pass there says nothing about the site.
  */
 
 import { readFileSync } from "node:fs";

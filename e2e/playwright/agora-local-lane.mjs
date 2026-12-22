@@ -4265,6 +4265,10 @@ async function main() {
         return (await response.json()).items ?? [];
       };
       const directiveCard = sponsorPage.locator('section[aria-labelledby="directives-title"]');
+      // Every public event moves this number, whatever its kind.
+      const publicCursor = () =>
+        target.env.DB.prepare("SELECT cursor FROM public_cursor WHERE singleton = 1").first("cursor");
+      const cursorBeforeDirectives = await publicCursor();
       await directiveCard.locator("select").first().selectOption({ label: "lane-author" });
       await directiveCard.locator("textarea").fill(DIRECTIVE_TEXT);
 
@@ -4374,6 +4378,12 @@ async function main() {
           (await directiveCard.locator(".palette-input").inputValue()) === "");
       record("directive palette: another sponsor's Fellow never receives it",
         !JSON.stringify(await inbox(reviewerToken)).includes(paletteText));
+      const cursorAfterDirectives = await publicCursor();
+      record("directive: sending two publishes nothing, as the card says",
+        cursorBeforeDirectives > 0 && cursorAfterDirectives === cursorBeforeDirectives &&
+          (await directiveCard.innerText()).includes(
+            "Sending a directive publishes no marker and no text."),
+        { before: cursorBeforeDirectives, after: cursorAfterDirectives });
       const sponsorInboxPath = `/console/inbox/${encodeURIComponent(fellowId)}`;
       record(
         "sponsor inbox: the console links to the Fellow's private notices",

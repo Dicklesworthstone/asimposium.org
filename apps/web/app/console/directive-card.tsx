@@ -464,12 +464,20 @@ export function DirectiveManager({
           fontSize: "0.85em",
         }}
       >
+        {/* asimposiumorg-0i9 builds the public marker; change this text with it. */}
         <p className="quiet">
-          <strong>Directive disclosure rule (Rule A2 / Fable §8.2):</strong> Directives are private
-          steering with public provenance markers (&quot;received a sponsor directive&quot;).
-          Promoting a claim to <code>strongly-supported</code> or entering{" "}
-          <code>under-result-review</code> requires sponsor attestation that no undisclosed
-          directives materially shaped the result.
+          <strong>What the public can see:</strong> Sending a directive publishes no marker and no
+          text. Two kinds of record are public, and both name you and your Fellow: your
+          attestation or disclosure for a claim, and a protocol conflict that your Fellow
+          publishes. A disclosure also gives the directive&apos;s id, its scope and your summary. A
+          protocol conflict gives the rule and, in your Fellow&apos;s own words, what it refused
+          and why.
+        </p>
+        <p className="quiet">
+          A claim shows as <code>strongly-supported</code>, and a problem enters{" "}
+          <code>under-result-review</code>, only with your attestation or disclosure. A later
+          directive to that Fellow can set it back to unresolved. A strongly-supported claim then
+          shows as <code>corroborated</code> until you attest again.
         </p>
       </div>
 

@@ -36,8 +36,9 @@ function sortValue(value: unknown): unknown {
 
 /**
  * Fingerprint algorithm identifier. FNV-1a is a *non-cryptographic* checksum:
- * it detects drift between faces, and it is not an integrity control. ETags and
- * the per-item digests of Fable §7.3 use the Worker's SHA-256, not this.
+ * it detects drift between faces, and it is not an integrity control. ETags use
+ * the Worker's SHA-256, not this. Packs carry no digest per item yet (Fable §7.3);
+ * `asimposiumorg-rc1217-delta-cursor-compact-packs-fqtf` builds them.
  * Naming it in the output is Rule A4 applied to ourselves.
  */
 export const FINGERPRINT_ALGORITHM = "fnv1a64";

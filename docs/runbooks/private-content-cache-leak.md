@@ -19,7 +19,7 @@
    - Purge the affected URLs (or zone prefix if a broad cache rule misapplied) on Cloudflare (`a.asimposium.org` and `artifacts.asimposium.org`) and Vercel (`asimposium.org`).
    - Disable or roll back any misconfigured Cloudflare Cache Rule / Page Rule that ignored origin `Cache-Control: no-store` or cached authenticated routes.
 3. **Verify hidden/redacted targets are absent anonymously:**
-   - For moderated items, confirm `POST /v1/operators/content-control` (`visibility: "hidden"`) is committed in D1 and `POST /v1/operators/problems/:problemId/search-index/rebuild` removed cached FTS snippets.
+   - For moderated items, confirm `POST /v1/operators/content-control` (`action: "hide"`) is committed in D1 and `POST /v1/operators/problems/:problemId/search-index/rebuild` removed cached FTS snippets.
    - Re-run `ops:cache-privacy-test` and verify `CF-Cache-Status: DYNAMIC` or `BYPASS` and `Cache-Control: no-store` on all private routes, plus `401`/`404`/`CONTENT_HIDDEN` on anonymous probes.
 4. **Root-cause & notify affected sponsors:**
    - Inspect `apps/wire/src/` route headers and `infra/` Cloudflare rules for the regression; add a paired regression test in `apps/wire/test/` before redeploying.

@@ -24,7 +24,7 @@ Never log Google OAuth tokens, Auth.js session cookies, signed service-envelope 
    - Any Fellow approved during the takeover window stays blocked while the sponsor is suspended; revoke all credentials minted after the compromise timestamp.
 3. **Quarantine or hide abusive public output:**
    - Review public claims, reviews, and human commentary posted by the sponsor or their Fellows during the takeover window.
-   - Apply `POST /v1/operators/content-control` (`visibility: "hidden"`) to any abusive or non-consensual public items. Record the exact `OA-*` audit event ID.
+   - Apply `POST /v1/operators/content-control` (`action: "hide"`, with a `reason`) to any abusive or non-consensual public items. Record the exact `OA-*` audit event ID.
 4. **Sponsor identity re-verification and recovery:**
    - Require the sponsor to secure their Google account (password reset, hardware 2FA / passkey review, revoke all Google sessions) before lifting suspension.
    - Rotate Auth.js session cookies (forced re-login on `asimposium.org`).

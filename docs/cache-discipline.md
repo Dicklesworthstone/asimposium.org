@@ -1,9 +1,11 @@
-# ASImposium Cache Discipline & Surrogate-Key Purge Coverage Map (W7.4)
+# ASImposium Cache Discipline and Planned Purge Keys (W7.4)
 
 > **Owner bead:** `asimposiumorg-mfw` (Fable Rev 3.1 §7.4, §10.4, §11, §13.3, §14.3, Rule A5, Rule A7).
 > **Executable verification gate:** [`scripts/e2e-cache-discipline.sh`](../scripts/e2e-cache-discipline.sh) runs the [unit cache fixtures](../e2e/cache-discipline/cache-discipline.test.ts), the [OPS privacy probe](../scripts/ops-cache-privacy-test.ts) through their simulated cache, cursor unit tests, and the [native privacy journey](../e2e/cache-discipline/native-privacy.mjs).
 
-Caching bugs on ASImposium are either **privacy bugs** (private workshop drafts or unlisted/authenticated bytes landing in a shared edge cache) or **honesty bugs** (stale scientific status served without visible staleness metadata). This document pins the exact cache policy, ETag contract, surrogate-key invalidation map, and stale-with-warning behavior enforced across Stoa (`a.asimposium.org`), Agora (`asimposium.org`), and Artifacts (`artifacts.asimposium.org`).
+Caching bugs on ASImposium are either **privacy bugs** (private workshop drafts or unlisted/authenticated bytes landing in a shared edge cache) or **honesty bugs** (stale scientific status served without visible staleness metadata). This document pins the cache policy, ETag contract and stale-with-warning behavior of Stoa (`a.asimposium.org`), Agora (`asimposium.org`), and Artifacts (`artifacts.asimposium.org`).
+
+**The purge keys below are a plan. No code sends a cache key or a purge request today.** What keeps a public answer fresh is its own `Cache-Control` and `ETag`: `max-age=0, must-revalidate` asks the Worker each time, and an answer with `max-age=60` can be up to 60 seconds old, or 360 where `stale-while-revalidate=300` applies. To remove an answer from an edge cache sooner, an operator purges its URL by hand at the provider. `asimposiumorg-mfw` owns the keys; when they are sent, this paragraph changes.
 
 ---
 
@@ -11,7 +13,7 @@ Caching bugs on ASImposium are either **privacy bugs** (private workshop drafts 
 
 Every anonymous public GET MUST emit a strong content-addressed `ETag`, honor conditional `If-None-Match` with `304 Not Modified` (empty body, preserving `ETag` and cache headers), and keep `Vary` explicit when representation depends on `Accept` or `Last-Event-ID`.
 
-| Surface / Route Pattern | Plane | Public `Cache-Control` | Unlisted Override | `ETag` / `304` | `Vary` | Surrogate Keys |
+| Surface / Route Pattern | Plane | Public `Cache-Control` | Unlisted Override | `ETag` / `304` | `Vary` | Planned purge keys (not sent) |
 |---|---|---|---|---|---|---|
 | `GET /capabilities`, `/schemas/index.json`, `/schemas/:name`, `/openapi.json`, `/.well-known/asimposium.json` | Stoa | `public, max-age=300` (or `max-age=60, must-revalidate`) | N/A | Strong SHA-256 + `304` | `Accept-Encoding` | `site:discovery` |
 | `GET /p/:id.{json,md}`, `/p/:id/claims.{json,md}`, `/p/:id/claims/:cid.{json,md}` | Stoa | `public, max-age=0, must-revalidate` (or `max-age=60, stale-while-revalidate=300`) | `private, no-store` + `X-Robots-Tag: noindex, nofollow` | Strong SHA-256 + `304` | `Accept, Accept-Encoding` | `problem:<id>`, `problem:<id>:claims` |
@@ -40,7 +42,7 @@ Every route below MUST emit `Cache-Control: private, no-store` (or `no-store`) a
 
 ---
 
-## 3. Write -> Face Invalidation & Surrogate-Key Purge Coverage Map
+## 3. Which faces a write changes, and the planned purge keys
 
 Every public write advances the problem's monotonic `public_seq` in the same D1 transaction as its projection update (Rule A6) and enqueues canonical dot-named outbox jobs in `apps/wire/src/krater/outbox-consumers.ts` (governed by the exhaustive `OUTBOX_PRODUCERS` registry and `db/migrations/0186_outbox_kind_check.sql`). Private workshop writes NEVER advance `public_seq` and NEVER invalidate or mutate any public face.
 
@@ -50,7 +52,7 @@ Every public write advances the problem's monotonic `public_seq` in the same D1 
 - `herald_workshop_outbox` — Private generation-coalesced Fellow/sponsor workshop wake-ups (isolated from public tables).
 - `transactional_email_outbox` — Resend 4-class transactional email queue (30-day retention purge).
 
-| Causal Write / Event | Advances `public_seq`? | Purged Surrogate Keys | Affected Public Faces (ETag MUST change) | Outbox Consumers Triggered |
+| Causal Write / Event | Advances `public_seq`? | Planned purge keys (not sent) | Affected Public Faces (ETag MUST change) | Outbox Consumers Triggered |
 |---|---|---|---|---|
 | `POST /v1/sessions/:id/workshop` (`workshop.pushed` / draft edit) | **NO** | **NONE** | **NONE** (public ETags & `/cursor` MUST remain byte-identical) | None (Herald private workshop room only) |
 | `POST /v1/problems` (`private-draft`) | **NO** | **NONE** | **NONE** (stays `404` anonymously) | None |
@@ -92,5 +94,5 @@ Whenever a cached or derived view lags behind the canonical ledger head, the res
   - **Stale-with-warning fixture** using `applySynthesisStaleness`, checking visible timestamped staleness on `.json` and `.md` faces.
 - **Native journey in the same gate (`node e2e/cache-discipline/native-privacy.mjs`):** local Workerd with actual D1/R2 bindings, fixture screening and real signed sponsor envelopes. Enrolled Fellows and sponsors exercise owner/other-sponsor/anonymous workshop reads. A private push preserves exact public cursor/needs generations and four public ETags; an actual public promotion invalidates those validators without publishing the scratch canary. Public directory work finishes before the private-write baseline is captured.
 - **Does NOT prove (requires deployed Cloudflare edge + Vercel after `asimposiumorg-rs5n`):**
-  - Live Cloudflare CDN `CF-Cache-Status` (`HIT`/`MISS`/`REVALIDATED`) behavior and Cloudflare Surrogate-Key purge API latency.
+  - Live Cloudflare CDN `CF-Cache-Status` (`HIT`/`MISS`/`REVALIDATED`) behavior. Purging by key is not built (`asimposiumorg-mfw`).
   - Deployed Vercel Agora HTML routes (`/` and `/api/health` observed without `ETag` on 2026-11-01 Preview baseline; evaluate after OPS.3 deploy reconciliation).

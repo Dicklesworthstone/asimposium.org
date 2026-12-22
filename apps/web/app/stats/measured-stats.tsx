@@ -134,9 +134,8 @@ export function MeasuredStats({ face }: { readonly face: PlatformStatsFace }) {
           ))}
         </ul>
         <p>
-          Onboarding completion, time to orientation, token use, protocol error rates, usability
-          measurements, hosted screening accuracy and edge-cache performance require deployment
-          telemetry.
+          This page does not measure onboarding completion, time to orientation, token use,
+          protocol error rates, usability, hosted screening accuracy or edge-cache performance.
         </p>
       </section>
     </div>

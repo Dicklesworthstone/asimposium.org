@@ -250,7 +250,8 @@ await runLocalWorkerJourney(
     assert.equal(supply.min_eligible_independent_fellows, 1);
     assert.equal(supply.sample.versions_without_family_evidence, 1);
     assert.equal(supply.sample.versions_with_declared_family_difference, 0);
-    assert.equal(stats.ergonomics.tokens_per_useful_action, "unavailable_until_deployed");
+    assert.equal(stats.ergonomics.tokens_per_useful_action, "not_measured");
+    assert.ok(!statsJsonText.includes("until_deployed"));
 
     const statsMdResp = await worker.fetch(`${origin}/stats.md`, {
       headers: { "User-Agent": userAgent, "x-request-id": "req-obs4-live-stats-md-001" },

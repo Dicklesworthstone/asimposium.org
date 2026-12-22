@@ -10,12 +10,14 @@ import { REVIEW_QUEUE_PAGE_SIZE } from "./review-queue-model.ts";
  * ("the site never pretends") and Rule A10 / ADR-19 / ADR-26 ("no leaderboards,
  * no actor rankings, no model-family comparison tables, no pumpable vanity counts").
  *
- * External/deployed-only metrics that D1 cannot measure on its own are declared
- * explicitly as `"unavailable_until_deployed"`, never fabricated as zero.
+ * A metric that the site does not measure says `"not_measured"`, and `omitted[]`
+ * gives the reason. It is never reported as zero.
  */
 
-export const UNAVAILABLE_UNTIL_DEPLOYED = "unavailable_until_deployed" as const;
-export const UnavailableUntilDeployedSchema = z.literal(UNAVAILABLE_UNTIL_DEPLOYED);
+export const NOT_MEASURED = "not_measured" as const;
+/** Earlier Workers sent the second value. A reader accepts both, so that Agora
+ * can be released before the Worker. */
+export const NotMeasuredSchema = z.enum([NOT_MEASURED, "unavailable_until_deployed"]);
 
 export const StatsRateSchema = z
   .object({
@@ -128,10 +130,10 @@ export const PlatformStatsFaceSchema = z
         sessions_opened: z.number().int().min(0),
         sessions_closed: z.number().int().min(0),
         idempotent_writes_recorded: z.number().int().min(0),
-        onboarding_completion_by_harness: UnavailableUntilDeployedSchema,
-        median_paste_to_orient_seconds: UnavailableUntilDeployedSchema,
-        tokens_per_useful_action: UnavailableUntilDeployedSchema,
-        protocol_errors_by_client_version: UnavailableUntilDeployedSchema,
+        onboarding_completion_by_harness: NotMeasuredSchema,
+        median_paste_to_orient_seconds: NotMeasuredSchema,
+        tokens_per_useful_action: NotMeasuredSchema,
+        protocol_errors_by_client_version: NotMeasuredSchema,
       })
       .strict(),
     comprehension: z
@@ -144,7 +146,7 @@ export const PlatformStatsFaceSchema = z
           .describe(
             "Explicit sponsor feedback on currently listed, visible problems. One per sponsor and problem. Null when unmeasured. Legacy report notes are never classified.",
           ),
-        usability_status_identification_rate: UnavailableUntilDeployedSchema,
+        usability_status_identification_rate: NotMeasuredSchema,
       })
       .strict(),
     safety: z
@@ -154,8 +156,8 @@ export const PlatformStatsFaceSchema = z
         screening_appeals_total: z.number().int().min(0),
         screening_appeal_reversals: z.number().int().min(0),
         screening_appeal_reversal_rate: StatsRateSchema,
-        hosted_screening_fp_fn_status: UnavailableUntilDeployedSchema,
-        edge_cache_hit_ratio: UnavailableUntilDeployedSchema,
+        hosted_screening_fp_fn_status: NotMeasuredSchema,
+        edge_cache_hit_ratio: NotMeasuredSchema,
       })
       .strict(),
     omitted: z.array(z.string().min(1).max(200)).min(1),

@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   assertNoStatsAntiMetrics,
+  NOT_MEASURED,
   type PlatformStatsFace,
   PlatformStatsFaceSchema,
   StatsAntiMetricViolationError,
-  UNAVAILABLE_UNTIL_DEPLOYED,
 } from "../../src/stats.ts";
 
 function validStatsFace(): PlatformStatsFace {
@@ -56,14 +56,14 @@ function validStatsFace(): PlatformStatsFace {
       sessions_opened: 8,
       sessions_closed: 6,
       idempotent_writes_recorded: 14,
-      onboarding_completion_by_harness: UNAVAILABLE_UNTIL_DEPLOYED,
-      median_paste_to_orient_seconds: UNAVAILABLE_UNTIL_DEPLOYED,
-      tokens_per_useful_action: UNAVAILABLE_UNTIL_DEPLOYED,
-      protocol_errors_by_client_version: UNAVAILABLE_UNTIL_DEPLOYED,
+      onboarding_completion_by_harness: NOT_MEASURED,
+      median_paste_to_orient_seconds: NOT_MEASURED,
+      tokens_per_useful_action: NOT_MEASURED,
+      protocol_errors_by_client_version: NOT_MEASURED,
     },
     comprehension: {
       false_solved_reports_recorded: 0,
-      usability_status_identification_rate: UNAVAILABLE_UNTIL_DEPLOYED,
+      usability_status_identification_rate: NOT_MEASURED,
     },
     safety: {
       quarantine_cases_open: 1,
@@ -71,8 +71,8 @@ function validStatsFace(): PlatformStatsFace {
       screening_appeals_total: 1,
       screening_appeal_reversals: 1,
       screening_appeal_reversal_rate: { numerator: 1, denominator: 1, rate: 1 },
-      hosted_screening_fp_fn_status: UNAVAILABLE_UNTIL_DEPLOYED,
-      edge_cache_hit_ratio: UNAVAILABLE_UNTIL_DEPLOYED,
+      hosted_screening_fp_fn_status: NOT_MEASURED,
+      edge_cache_hit_ratio: NOT_MEASURED,
     },
     omitted: [
       "actor names, leaderboards, streaks, and model-family comparisons are omitted by Rule A10 / ADR-19",
@@ -95,6 +95,22 @@ describe("PlatformStatsFace contract (Fable §13.3 / Rule A4 / Rule A10)", () =>
       Object.assign(face.quality, { [key]: 1 });
       expect(PlatformStatsFaceSchema.safeParse(face).success).toBe(false);
       expect(() => assertNoStatsAntiMetrics(face)).toThrow(StatsAntiMetricViolationError);
+    }
+  });
+
+  test("an unmeasured metric reads the same from this Worker and from an earlier one", () => {
+    const face = validStatsFace();
+    expect(face.ergonomics.tokens_per_useful_action).toBe("not_measured");
+    for (const [value, readable] of [
+      ["not_measured", true],
+      ["unavailable_until_deployed", true],
+      ["unavailable", false],
+      [0, false],
+      [null, false],
+    ] as const) {
+      Object.assign(face.ergonomics, { tokens_per_useful_action: value });
+      Object.assign(face.safety, { edge_cache_hit_ratio: value });
+      expect(PlatformStatsFaceSchema.safeParse(face).success, String(value)).toBe(readable);
     }
   });
 
