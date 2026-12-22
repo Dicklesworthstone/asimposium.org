@@ -6,11 +6,12 @@ import {
   type ConflictsListResponse,
 } from "@asimposium/contracts/conflicts";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ConflictsView } from "../../components/conflicts-view";
 import { resolvePublicRecord } from "../../lib/public-record";
 import { synthesisAnchorLinks } from "../../lib/synthesis-view";
 
+// The view reaches server-only code through its report link, so it loads after the mock.
 mock.module("server-only", () => ({}));
+const { ConflictsView } = await import("../../components/conflicts-view");
 const { parseConflictViewQuery, stoaFetchConflicts } = await import("../../lib/public-conflicts");
 const { default: ConflictsPage, generateMetadata } = await import("../../app/p/[slug]/conflicts/page");
 const { default: PublicRecordPage } = await import("../../app/r/[...slug]/page");

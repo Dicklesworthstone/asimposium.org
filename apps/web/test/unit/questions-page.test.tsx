@@ -6,11 +6,12 @@ import {
   type QuestionsListResponse,
 } from "@asimposium/contracts/questions";
 import { renderToStaticMarkup } from "react-dom/server";
-import { QuestionsView } from "../../components/questions-view";
 import { questionReferenceLink } from "../../lib/question-view";
 import { resolvePublicRecord } from "../../lib/public-record";
 
+// The view reaches server-only code through its report link, so it loads after the mock.
 mock.module("server-only", () => ({}));
+const { QuestionsView } = await import("../../components/questions-view");
 const { parseQuestionViewQuery, stoaFetchQuestions } = await import("../../lib/public-questions");
 const { default: QuestionsPage, generateMetadata } = await import("../../app/p/[slug]/questions/page");
 const { default: PublicRecordPage } = await import("../../app/r/[...slug]/page");
