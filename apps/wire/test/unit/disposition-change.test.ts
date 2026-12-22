@@ -25,7 +25,6 @@ async function using(run: (fixture: Fixture) => Promise<void>) {
   const f = withdrawalFixture();
   try {
     for (const migration of [
-      "0064_inbox_and_follows.sql",
       "0083_disposition_change_deliveries.sql",
       "0127_disposition_dependency_fanout.sql",
       "0148_disposition_delivery_fairness.sql",

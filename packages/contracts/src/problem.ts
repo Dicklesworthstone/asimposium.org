@@ -182,6 +182,9 @@ const GENERAL_CONTRACT_PROBLEM_CODES = [
   "SCREENING_POSTURE_NOT_ACTIVE",
   "SCREENING_CONTEXT_STALE",
   "SCREENING_CONTEXT_UNAVAILABLE",
+  // The screening decision could not be stored, or it changed while the write
+  // committed. One answer for every verdict (asimposiumorg-rc1222-epic-ejsx.26).
+  "SCREENING_DECISION_UNAVAILABLE",
   // Fable §5.5 global admission cap (asimposiumorg-zdz.6): a Fellow holds at
   // most two open sessions across all problems; the refusal names them.
   "SESSION_CAP_REACHED",

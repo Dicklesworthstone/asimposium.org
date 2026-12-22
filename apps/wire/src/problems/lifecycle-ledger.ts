@@ -46,11 +46,11 @@ import {
   screeningDecisionGuardStatement,
   supersedeHeldCaseStatement,
 } from "../screening/ingress";
-import { screeningHoldResponse } from "../screening/public-candidate";
 import {
   isScreeningContextStaleError,
   screeningContextGuardStatement,
   screeningContextStaleProblem,
+  screeningDecisionUnavailableProblem,
 } from "../screening/publication-context";
 import {
   checkAndReserveQuota,
@@ -1715,8 +1715,7 @@ export async function applyPublicProblemGovernance(
       }
       return problemCreationQuotaUnavailableProblem();
     }
-    if (isScreeningDecisionChangedError(error))
-      return screeningHoldResponse("provider-unavailable");
+    if (isScreeningDecisionChangedError(error)) return screeningDecisionUnavailableProblem();
     if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
     if (error instanceof KraterIdempotencyConflictError) return conflict();
     if (error instanceof KraterLedgerPreconditionError)

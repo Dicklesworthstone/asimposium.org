@@ -14,7 +14,7 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import { screeningCaseReleasedSql } from "./screening-release.ts";
-import { mintModerationId } from "./store";
+import { type BoundSql, mintModerationId } from "./store";
 
 export const POSTURE_REFUSAL_THRESHOLD = 3;
 export const POSTURE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -68,6 +68,11 @@ function engagedPostureSinceSql(fellowId: string): string {
     FROM (${unclearedDistinctRefusalsSql(fellowId)}) r
   ) WHERE cluster_start > strftime('%Y-%m-%dT%H:%M:%fZ', cluster_end,
     '-${POSTURE_WINDOW_MS / 1000} seconds')`;
+}
+
+/** Not null in SQL while this Fellow's public writes wait for review first. */
+export function postureSince(fellowId: string): BoundSql {
+  return { sql: engagedPostureSinceSql("?"), bindings: [fellowId] };
 }
 
 /** Keep recent refusal counts separate from the latched publication posture. */
@@ -155,12 +160,13 @@ export interface RefusalInput {
 
 /**
  * Build the atomic D1 statements for recording one content refusal (and its
- * threshold-crossing Fellow notice). Returned as statements so callers like
- * `recordRejectedScreeningCase` can commit the refusal in the exact same D1
- * batch as the durable `screening_cases` row. Idempotent per (Fellow, bytes),
- * across outcomes. When this refusal is the one that crosses the threshold,
- * the Fellow is told privately (coarse, no detector detail) that its writes
- * now wait for review.
+ * threshold-crossing Fellow notice). Returned as statements so that
+ * `openScreeningCase` commits the refusal in the same D1 batch as the case.
+ * Idempotent per (Fellow, bytes), across outcomes. When this refusal is the
+ * one that crosses the threshold, the Fellow is told privately (coarse, no
+ * detector detail) that its writes now wait for review. An engaged posture
+ * already holds every write, so nothing more is counted then: a growing count
+ * would reveal which writes the screen refused (asimposiumorg-ij2e).
  */
 export async function recordRefusalStatements(
   db: D1Database,
@@ -168,10 +174,6 @@ export async function recordRefusalStatements(
   now = Date.now(),
 ): Promise<D1PreparedStatement[]> {
   if (input.coarseCategory === "provider-unavailable") return [];
-  // An engaged posture already holds every write; recording more refusals
-  // would only let the count or its expiry reveal which writes the screen
-  // refused (asimposiumorg-ij2e).
-  if ((await postureOf(db, input.fellowId)).quarantineFirst) return [];
   const refusalId = mintModerationId("SR");
   return [
     db

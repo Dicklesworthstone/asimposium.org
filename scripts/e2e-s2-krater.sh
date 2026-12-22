@@ -436,6 +436,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0186_outbox_kind_check.sql
   db/migrations/0187_fellow_claim_rate_limit.sql
   db/migrations/0188_session_activity.sql
+  db/migrations/0189_screening_verdict_record.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -1221,6 +1222,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0186_outbox_kind_check.sql
   0187_fellow_claim_rate_limit.sql
   0188_session_activity.sql
+  0189_screening_verdict_record.sql
 )
 
 

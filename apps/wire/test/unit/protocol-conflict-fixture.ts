@@ -38,7 +38,6 @@ export function protocolConflictFixture({ enrollmentSources = true } = {}) {
     ALTER TABLE enrollment_grants ADD COLUMN granted_at INTEGER;
     ALTER TABLE enrollment_fellows ADD COLUMN created_at INTEGER;`);
   for (const migration of [
-    "0064_inbox_and_follows.sql",
     "0073_sponsor_directives.sql",
     "0146_protocol_conflicts.sql",
     ...(enrollmentSources ? ["0150_enrollment_protocol_conflicts.sql"] : []),

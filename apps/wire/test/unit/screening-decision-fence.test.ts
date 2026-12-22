@@ -1,7 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import type { Env } from "../../src/env";
 import { writeLedgerEvent } from "../../src/krater/krater";
+import { sponsorScreeningCases } from "../../src/moderation/appeals-store";
+import { operatorQuarantineQueue } from "../../src/moderation/operator-http";
+import { recordRefusal } from "../../src/moderation/posture";
 import { decideScreeningCase, listPendingCases } from "../../src/moderation/store";
 import {
   isScreeningDecisionChangedError,
@@ -10,7 +13,13 @@ import {
 } from "../../src/screening/ingress";
 import { screenPublicCandidate } from "../../src/screening/public-candidate";
 import type { WorkersAIPromotionInput } from "../../src/screening/workers-ai";
-import { OTHER, publicationContextFixture, SPONSOR } from "../support/publication-context";
+import {
+  FELLOW,
+  OTHER,
+  PROBLEM,
+  publicationContextFixture,
+  SPONSOR,
+} from "../support/publication-context";
 import { syntheticScreeningObservation } from "../support/screening";
 
 // Native SQLite unit proof over every shipped migration and the real writer.
@@ -245,15 +254,12 @@ describe("durable screening decisions authorize the public transaction", () => {
       );
       expect(result).toBeInstanceOf(Response);
       const response = result as Response;
-      expect(response.status).toBe(202);
+      // The case was already rejected, so the write must not read as held.
+      expect(response.status).toBe(503);
       expect(response.headers.get("cache-control")).toBe("private, no-store");
       const body = await response.text();
       expect(body).not.toContain("PRIVATE-CASE-READ-FAILURE");
-      expect(JSON.parse(body)).toEqual({
-        code: "SCREENING_HOLD",
-        coarse_category: "provider-unavailable",
-        appeal: "SPONSOR_APPEAL_AVAILABLE",
-      });
+      expect(JSON.parse(body)).toMatchObject({ code: "SCREENING_DECISION_UNAVAILABLE" });
       expect(calls).toBe(0);
       expect(f.state()).toEqual(before);
     } finally {
@@ -385,6 +391,271 @@ describe("durable screening decisions authorize the public transaction", () => {
       }
       const accepted = await f.write(candidate, screened);
       expect(f.state().events).toEqual([{ id: accepted.eventId, seq: accepted.seq }]);
+    } finally {
+      f.sql.close();
+    }
+  });
+});
+
+describe("an answer never claims a screening case that is not stored (ejsx.26)", () => {
+  type Verdict = Parameters<typeof syntheticScreeningObservation>[1];
+  const REJECT: Verdict = {
+    decision: "reject",
+    coarse_category: "injection",
+    provider_status: "ok",
+  };
+  const HOLD: Verdict = { ...REJECT, decision: "quarantine" };
+  const BOUNDARY: Verdict = { ...HOLD, coarse_category: "dual-use-boundary" };
+  const PASS: Verdict = {
+    decision: "pass",
+    coarse_category: "benign-context",
+    provider_status: "ok",
+  };
+  const OUTAGE: Verdict = {
+    decision: "quarantine",
+    coarse_category: "provider-unavailable",
+    provider_status: "timeout",
+  };
+  const screenAs = async (
+    f: Fixture,
+    verdict: Verdict,
+    candidate = f.input(),
+    bands?: Record<string, string>,
+  ): Promise<Response> => {
+    const result = await screenPublicCandidate(
+      async (input) => {
+        const observation = await syntheticScreeningObservation(input, verdict);
+        return bands === undefined
+          ? observation
+          : ({ ...observation, category_score_bands: bands } as typeof observation);
+      },
+      { DB: f.db } as Env,
+      candidate,
+      { sponsorId: SPONSOR, route: "hypotheses" },
+    );
+    if (!(result instanceof Response)) throw new Error("Expected an answer, not a publication.");
+    return result;
+  };
+  const engagePosture = async (f: Fixture) => {
+    for (const n of [1, 2, 3])
+      await recordRefusal(f.db, {
+        fellowId: FELLOW,
+        sponsorId: SPONSOR,
+        problemId: PROBLEM,
+        outcome: "reject",
+        coarseCategory: "injection",
+        inputDigest: String(n).repeat(64),
+      });
+  };
+  const stored = (f: Fixture) => ({
+    ...f.state(),
+    rows: [
+      "screening_cases",
+      "screening_refusals",
+      "moderation_log",
+      "fellow_inbox_notices",
+      "operator_audit",
+    ].map((table) => [table, f.sql.query(`SELECT * FROM ${table}`).all()]),
+  });
+  const queued = async (f: Fixture) => {
+    const response = await operatorQuarantineQueue(f.db);
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { items: Record<string, unknown>[] }).items;
+  };
+
+  test("whatever the screen says, a failed case store gives one answer and stores nothing", async () => {
+    const bodies = new Set<string>();
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const [verdict, posture] of [
+        [REJECT, false],
+        [HOLD, false],
+        [OUTAGE, false],
+        [PASS, true],
+      ] as const)
+        for (const table of ["screening_refusals", "screening_cases", "moderation_log"]) {
+          // Only a content refusal by a Fellow writes a refusal row.
+          if (table === "screening_refusals" && verdict !== REJECT && verdict !== HOLD) continue;
+          const f = await publicationContextFixture();
+          try {
+            if (posture) await engagePosture(f);
+            const before = stored(f);
+            f.sql.exec(`CREATE TRIGGER store_down BEFORE INSERT ON ${table}
+              BEGIN SELECT RAISE(ABORT, 'PRIVATE-STORE-FAILURE'); END`);
+            const failed = await screenAs(f, verdict);
+            expect(failed.status).toBe(503);
+            expect(failed.headers.get("cache-control")).toBe("private, no-store");
+            expect(failed.headers.get("retry-after")).toBe("5");
+            bodies.add(await failed.text());
+            expect(stored(f)).toEqual(before);
+
+            f.sql.exec("DROP TRIGGER store_down");
+            const retried = await screenAs(f, verdict);
+            expect(retried.status).toBe(verdict === REJECT ? 403 : 202);
+            const { case_id: caseId } = (await retried.json()) as { case_id: string };
+            expect(f.sql.query("SELECT case_id, state FROM screening_cases").all()).toEqual([
+              { case_id: caseId, state: "pending" },
+            ]);
+          } finally {
+            f.sql.close();
+          }
+        }
+      expect(bodies.size).toBe(1);
+      const [body = ""] = bodies;
+      expect(JSON.parse(body)).toMatchObject({ code: "SCREENING_DECISION_UNAVAILABLE" });
+      expect(body).not.toContain("injection");
+      const logged = log.mock.calls.flat().join("\n");
+      expect(logged).toContain("SCREENING_DECISION_UNAVAILABLE");
+      for (const secret of ["Complete candidate", "injection", "PRIVATE-STORE-FAILURE"])
+        expect(logged).not.toContain(secret);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test("the refusal that reaches the limit is answered as a hold for review first", async () => {
+    const f = await publicationContextFixture();
+    try {
+      for (const n of [1, 2])
+        await recordRefusal(f.db, {
+          fellowId: FELLOW,
+          sponsorId: SPONSOR,
+          problemId: PROBLEM,
+          outcome: "reject",
+          coarseCategory: "injection",
+          inputDigest: String(n).repeat(64),
+        });
+      const held = await screenAs(f, HOLD);
+      expect(held.status).toBe(202);
+      expect(await held.json()).toMatchObject({ posture: "quarantine-first" });
+      expect(f.sql.query("SELECT category FROM moderation_log").all()).toEqual([
+        { category: "author-posture" },
+      ]);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("the first real verdict after an outage reaches the operator and nobody else", async () => {
+    for (const [verdict, lookupFails] of [
+      [REJECT, false],
+      [HOLD, false],
+      [BOUNDARY, false],
+      [REJECT, true],
+      [HOLD, true],
+      [BOUNDARY, true],
+    ] as const) {
+      const f = await publicationContextFixture();
+      try {
+        // The earlier-decision lookup fails, or the screen is down: both open
+        // the case with the reason provider-unavailable.
+        const outage = await screenAs(
+          lookupFails ? { ...f, db: unavailableCaseReads(f.db) } : f,
+          lookupFails ? verdict : OUTAGE,
+        );
+        expect(outage.status).toBe(202);
+        const { case_id: caseId } = (await outage.json()) as { case_id: string };
+        expect((await queued(f))[0]).not.toHaveProperty("later_screening");
+
+        const bands = { injection: "high", harassment: "low" };
+        const answer = await (await screenAs(f, verdict, f.input(), bands)).text();
+        expect(JSON.parse(answer).case_id).toBe(caseId);
+        const sponsorView = await sponsorScreeningCases(f.db, SPONSOR, caseId);
+        expect(sponsorView.cases).toHaveLength(1);
+        for (const face of [answer, JSON.stringify(sponsorView)])
+          for (const secret of ["bands", '"high"', "later_screening"])
+            expect(face).not.toContain(secret);
+        const [item] = await queued(f);
+        expect(item).toMatchObject({
+          id: caseId,
+          // A dual-use observation escalates the case itself, as before.
+          coarse_category: verdict === BOUNDARY ? "dual-use-boundary" : "provider-unavailable",
+          later_screening: {
+            verdict: verdict.decision,
+            coarse_category: verdict.coarse_category,
+            same_context: true,
+            category_score_bands: bands,
+          },
+        });
+
+        // Only the first one counts: a later try cannot rewrite the record.
+        const kept = f.sql.query("SELECT later_screening_json FROM screening_cases").get();
+        const again = await screenAs(f, HOLD, f.input(), { injection: "low" });
+        expect(again.status).toBe(202);
+        expect(await again.json()).toMatchObject({ case_id: caseId });
+        expect(f.sql.query("SELECT later_screening_json FROM screening_cases").get()).toEqual(kept);
+        for (const change of [
+          "later_screening_json = NULL",
+          `later_screening_json = '{"verdict":"pass"}'`,
+          `category_score_bands = '{"injection":"low"}'`,
+        ])
+          expect(() => f.sql.exec(`UPDATE screening_cases SET ${change}`)).toThrow(
+            "SCREENING_VERDICT_RECORD_IMMUTABLE",
+          );
+        expect(
+          f.sql.query("SELECT COUNT(*) AS n FROM moderation_log WHERE action='quarantined'").get(),
+        ).toEqual({ n: 1 });
+      } finally {
+        f.sql.close();
+      }
+    }
+  });
+
+  test("a case that opens with a verdict keeps its bands and records no later one", async () => {
+    const f = await publicationContextFixture();
+    try {
+      await screenAs(f, HOLD, f.input(), { injection: "elevated" });
+      await screenAs(f, REJECT, f.input(), { injection: "high" });
+      const [item] = await queued(f);
+      expect(item).toMatchObject({ category_score_bands: { injection: "elevated" } });
+      expect(item).not.toHaveProperty("later_screening");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a pass whose author's posture cannot be read is retryable, not held", async () => {
+    const f = await publicationContextFixture();
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const candidate = f.input();
+      const before = stored(f);
+      const result = await screenPublicCandidate(
+        async (input) => {
+          f.sql.exec("ALTER TABLE screening_refusals RENAME TO unreadable_refusals");
+          return syntheticScreeningObservation(input, PASS);
+        },
+        { DB: f.db } as Env,
+        candidate,
+        { sponsorId: SPONSOR, route: "hypotheses" },
+      );
+      f.sql.exec("ALTER TABLE unreadable_refusals RENAME TO screening_refusals");
+      if (!(result instanceof Response)) throw new Error("Expected an answer, not a publication.");
+      expect(result.status).toBe(503);
+      expect(await result.json()).toMatchObject({ code: "SCREENING_DECISION_UNAVAILABLE" });
+      expect(stored(f)).toEqual(before);
+    } finally {
+      log.mockRestore();
+      f.sql.close();
+    }
+  });
+
+  test("a case that a reviewer closed during the request is never answered as held", async () => {
+    const f = await publicationContextFixture();
+    try {
+      const candidate = f.input();
+      const caseId = await heldCase(f, candidate);
+      const result = await screenPublicCandidate(
+        async (input) => {
+          await decide(f, caseId, "confirm_rejection");
+          return syntheticScreeningObservation(input, HOLD);
+        },
+        { DB: f.db } as Env,
+        candidate,
+        { sponsorId: SPONSOR, route: "hypotheses" },
+      );
+      expect(result instanceof Response && result.status).toBe(503);
+      expect((await screenAs(f, HOLD, candidate)).status).toBe(403);
     } finally {
       f.sql.close();
     }

@@ -1,0 +1,14 @@
+{
+  "type": "https://asimposium.org/errors/SCREENING_DECISION_UNAVAILABLE",
+  "title": "No screening decision was recorded",
+  "status": 503,
+  "code": "SCREENING_DECISION_UNAVAILABLE",
+  "detail": "The screening decision for this write could not be recorded, or it changed before the write was published. Nothing was published. Do not treat this write as held for review.",
+  "fix_hint": "Retry the unchanged request with the same Idempotency-Key. The retry returns a recorded decision or publishes the write.",
+  "rule": "A5",
+  "schema": "https://a.asimposium.org/schemas/problem.v1.json",
+  "example": {
+    "method": "GET",
+    "path": "/p/P-4DSP.json"
+  }
+}

@@ -13,6 +13,7 @@ import {
   AdminAuditHistoryResponseSchema,
   type AdminContentControlRequest,
   AdminContentControlResponseSchema,
+  AdminLaterScreeningSchema,
   type AdminQuarantineCaseDetail,
   AdminQuarantineCaseDetailSchema,
   type AdminQuarantineDecisionRequest,
@@ -97,6 +98,29 @@ function oneOf<T extends string>(values: readonly T[], value: string, fallback: 
   return (values as readonly string[]).includes(value) ? (value as T) : fallback;
 }
 
+/** What the screen itself said. This plane is the only one that shows it. */
+function screenRecord(
+  row: ScreeningCaseRow,
+): Pick<AdminQuarantineItem, "category_score_bands" | "later_screening"> {
+  const later = row.later_screening_json == null ? undefined : JSON.parse(row.later_screening_json);
+  return {
+    ...(row.category_score_bands == null
+      ? {}
+      : { category_score_bands: JSON.parse(row.category_score_bands) }),
+    ...(later === undefined
+      ? {}
+      : {
+          later_screening: AdminLaterScreeningSchema.parse({
+            observed_at: later.observed_at,
+            verdict: later.verdict,
+            coarse_category: later.coarse_category,
+            same_context: later.context_digest === row.context_digest,
+            category_score_bands: later.category_score_bands,
+          }),
+        }),
+  };
+}
+
 function queueItem(row: ScreeningCaseRow): AdminQuarantineItem {
   const category = ScreeningCoarseCategorySchema.safeParse(row.coarse_category);
   const item: AdminQuarantineItem = {
@@ -113,6 +137,7 @@ function queueItem(row: ScreeningCaseRow): AdminQuarantineItem {
     configuration_digest: row.configuration_digest,
     reviewer_state: "pending-operator-review",
     appeal_status: "none",
+    ...screenRecord(row),
   };
   if (
     row.route === "artifact-publications" &&

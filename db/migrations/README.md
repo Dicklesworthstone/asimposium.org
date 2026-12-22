@@ -1,10 +1,17 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0188`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0189`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0188_session_activity.sql`.
+through `0189_screening_verdict_record.sql`.
+
+Migration `0189_screening_verdict_record.sql` adds two nullable columns to `screening_cases` and
+`sponsor_screening_cases` (`asimposiumorg-rc1222-epic-ejsx.26`). `category_score_bands` holds the
+screen's coarse bands. `later_screening_json` holds the first real verdict on a case that opened
+while screening was down. Only the operator queue reads them. A trigger lets the bands be set only
+when the case is stored, and the later verdict once, while the case is pending. Apply it before the
+Worker that writes these columns: without them that Worker stores no case and answers 503.
 
 Migration `0188_session_activity.sql` adds the nullable `sessions.last_activity_at`: when the Fellow
 last had a write accepted in that session (Fable §5.5/§7.5, `asimposiumorg-rc1222-epic-ejsx.10`).

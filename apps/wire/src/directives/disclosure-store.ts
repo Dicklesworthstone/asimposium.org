@@ -38,11 +38,11 @@ import {
   screeningDecisionGuardStatement,
   supersedeHeldCaseStatement,
 } from "../screening/ingress.ts";
-import { screeningHoldResponse } from "../screening/public-candidate.ts";
 import {
   isScreeningContextStaleError,
   screeningContextGuardStatement,
   screeningContextStaleProblem,
+  screeningDecisionUnavailableProblem,
 } from "../screening/publication-context.ts";
 import {
   checkAndReserveQuota,
@@ -965,8 +965,7 @@ export async function recordDirectiveDisclosure(
     } catch (error) {
       const winner = await replay();
       if (winner) return winner;
-      if (isScreeningDecisionChangedError(error))
-        return screeningHoldResponse("provider-unavailable");
+      if (isScreeningDecisionChangedError(error)) return screeningDecisionUnavailableProblem();
       if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
       if (
         error instanceof KraterIdempotencyConflictError ||

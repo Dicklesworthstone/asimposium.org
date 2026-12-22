@@ -171,6 +171,23 @@ describe("W8.8c Admin Contracts & Protections", () => {
       );
   });
 
+  test("a queue item may carry the later verdict and coarse bands, never a raw score", async () => {
+    const fixture = (path: string) =>
+      Bun.file(new URL(`../fixtures/${path}`, import.meta.url)).json();
+    const later = await fixture("valid/admin-quarantine-later-screening.json");
+    expect(AdminQuarantineItemSchema.safeParse(later).success).toBe(true);
+    const { later_screening: _later, ...plain } = later;
+    expect(AdminQuarantineItemSchema.safeParse(plain).success).toBe(true);
+    expect(
+      AdminQuarantineItemSchema.safeParse(await fixture("invalid/admin-quarantine-raw-score.json"))
+        .success,
+    ).toBe(false);
+    for (const bands of [{ "provider-unavailable": "low" }, { invented: "low" }, { injection: 1 }])
+      expect(
+        AdminQuarantineItemSchema.safeParse({ ...plain, category_score_bands: bands }).success,
+      ).toBe(false);
+  });
+
   test("AdminContentControlRequest accepts hide/restore/ban with mandatory reason", () => {
     const validHide = {
       target_id: "P-4DSP",

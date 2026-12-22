@@ -1294,7 +1294,7 @@ describe("atomic publication screening provenance", () => {
     expect(screenings).toBe(1);
   });
 
-  test("a concurrent third refusal rolls back every public companion and returns a coarse hold", async () => {
+  test("a concurrent third refusal rolls back every public companion and claims no hold", async () => {
     let screened = false;
     let checkedPostureAfterScreen = false;
     let interleave: (() => Promise<void>) | undefined;
@@ -1328,12 +1328,9 @@ describe("atomic publication screening provenance", () => {
     interleave = () => refusal(3);
     const held = await f.promote();
     expect(interleave).toBeUndefined();
-    expect(held.status).toBe(202);
-    expect(await held.json()).toEqual({
-      code: "SCREENING_HOLD",
-      posture: "quarantine-first",
-      appeal: "SPONSOR_APPEAL_AVAILABLE",
-    });
+    expect(held.status).toBe(503);
+    expect(held.headers.get("retry-after")).toBe("5");
+    expect(await held.json()).toMatchObject({ code: "SCREENING_DECISION_UNAVAILABLE" });
     await expectNoPublication(f.db);
     expect(
       await f.db.prepare("SELECT COUNT(*) AS n FROM screening_cases").first<{ n: number }>(),
@@ -1396,7 +1393,7 @@ describe("atomic publication screening provenance", () => {
     expect(calls).toBe(1);
   });
 
-  test("an operator rejection during a passing rescreen returns a hold without publication", async () => {
+  test("an operator rejection during a passing rescreen neither publishes nor claims a hold", async () => {
     let decision: "quarantine" | "pass" = "quarantine";
     let calls = 0;
     let interleave: (() => Promise<void>) | undefined;
@@ -1431,13 +1428,9 @@ describe("atomic publication screening provenance", () => {
     };
     const raced = await f.promote();
     expect(interleave).toBeUndefined();
-    expect(raced.status).toBe(202);
+    expect(raced.status).toBe(503);
     expect(raced.headers.get("cache-control")).toBe("private, no-store");
-    expect(await raced.json()).toEqual({
-      code: "SCREENING_HOLD",
-      coarse_category: "provider-unavailable",
-      appeal: "SPONSOR_APPEAL_AVAILABLE",
-    });
+    expect(await raced.json()).toMatchObject({ code: "SCREENING_DECISION_UNAVAILABLE" });
     await expectNoPublication(f.db);
     expect((await getScreeningCase(f.db, caseId))?.state).toBe("rejected");
     const retry = await f.promote();

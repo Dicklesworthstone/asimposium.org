@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { ProtocolConflictReceiptSchema } from "@asimposium/contracts/directives";
-import { recordProtocolConflict } from "../../src/directives/protocol-conflicts.ts";
+import {
+  ProtocolConflictError,
+  recordProtocolConflict,
+} from "../../src/directives/protocol-conflicts.ts";
 import { isObjectLevelEvent } from "../../src/mega-commands/materiality.ts";
 import { NOW, protocolConflictFixture, SESSION } from "./protocol-conflict-fixture.ts";
 
@@ -231,6 +234,49 @@ test("screening provider failure holds public prose without a ledger or protocol
         .get(),
     ).toEqual({ n: 0 });
   }));
+
+for (const change of ["posture", "decision"] as const) {
+  test(`a ${change} change during the commit is retryable and never answered as held`, () =>
+    using(async (f) => {
+      const input = f.directive();
+      if (change === "decision")
+        await expect(
+          recordProtocolConflict(
+            {
+              ...f.options,
+              screen: async (candidate) => ({
+                ...(await f.options.screen(candidate)),
+                decision: "quarantine",
+              }),
+            },
+            f.actor,
+            SESSION,
+            input,
+            "first-held",
+          ),
+        ).rejects.toMatchObject({ code: "HELD" });
+      const cases = count(f, "screening_cases");
+      f.before(change === "posture" ? () => f.engagePosture(f.actor) : f.rejectCases);
+      let failure: unknown;
+      await run(f, input, "raced").catch((error) => {
+        failure = error;
+      });
+      if (!(failure instanceof ProtocolConflictError)) throw new Error("Expected a refusal.");
+      expect(failure.code).toBe("UNAVAILABLE");
+      expect(failure.screeningResponse?.status).toBe(503);
+      expect(await failure.screeningResponse?.json()).toMatchObject({
+        code: "SCREENING_DECISION_UNAVAILABLE",
+      });
+      expect(count(f, "protocol_conflicts")).toBe(0);
+      expect(count(f, "screening_cases")).toBe(cases);
+      expect(
+        f.sql
+          .query("SELECT status FROM public_write_attempt_reservations ORDER BY reserved_at, rowid")
+          .all()
+          .at(-1),
+      ).toEqual({ status: "settled_failed" });
+    }));
+}
 
 test("notice failure rolls the complete public append and receipt back", () =>
   using(async (f) => {

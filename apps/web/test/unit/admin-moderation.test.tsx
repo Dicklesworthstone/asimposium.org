@@ -3,6 +3,7 @@ import type {
   AdminAreaRenameRequest,
   AdminContentControlRequest,
   AdminQuarantineDecisionRequest,
+  AdminQuarantineItem,
   AdminReportResolutionRequest,
 } from "@asimposium/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -75,6 +76,7 @@ describe("operator moderation commands and honest readback", () => {
   let result: StoaCall<unknown>;
   let throws: boolean;
   let queueState: "ok" | "unreachable" | "unconfigured";
+  let queueItems: AdminQuarantineItem[];
   let oldOperators: string | undefined;
   const calls: { kind: AdminModerationKind; operator: string; request: unknown; key: string }[] =
     [];
@@ -114,8 +116,9 @@ describe("operator moderation commands and honest readback", () => {
       ) => run("content", operator, request, key),
       stoaAdminQuarantineQueue: async () =>
         queueState === "ok"
-          ? { ok: true, data: { items: [], total_pending: 0 } }
+          ? { ok: true, data: { items: queueItems, total_pending: queueItems.length } }
           : { ok: false, reason: queueState },
+      stoaAdminQuarantineCase: async () => ({ ok: false, reason: "unreachable" }),
       stoaAdminReportsQueue: async () =>
         queueState === "ok"
           ? { ok: true, data: { reports: [], total_pending: 0 } }
@@ -136,6 +139,7 @@ describe("operator moderation commands and honest readback", () => {
     result = { ok: true, data: receipts.content };
     throws = false;
     queueState = "ok";
+    queueItems = [];
     calls.length = 0;
   });
   afterAll(() => {
@@ -390,6 +394,47 @@ describe("operator moderation commands and honest readback", () => {
     expect(html).toContain("No pending reports are available to you");
     expect(html).toContain("No audit entries are available to you");
     expect(html).toContain("The latest 100 actions you can view");
+  });
+
+  test("the queue shows the operator the verdict an outage hid, and the score bands", async () => {
+    const outage = {
+      id: CASE,
+      target_id: "P-4DSP/promote",
+      created_at: AT,
+      coarse_category: "provider-unavailable",
+      decision_path: "provider-error-fail-closed",
+      provider_status: "error",
+      input_digest: "a".repeat(64),
+      context_frontier_digest: "b".repeat(64),
+      model_version: "unavailable",
+      policy_version: "unavailable",
+      configuration_digest: "c".repeat(64),
+      reviewer_state: "pending-operator-review",
+      appeal_status: "none",
+    } as const;
+    queueItems = [outage];
+    const before = renderToStaticMarkup(await AdminPage());
+    expect(before).toContain(CASE);
+    expect(before).not.toContain("Screened again after the outage");
+    expect(before).not.toContain("Score bands");
+
+    queueItems = [
+      {
+        ...outage,
+        later_screening: {
+          observed_at: "2026-11-09T00:05:00.000Z",
+          verdict: "reject",
+          coarse_category: "injection",
+          same_context: false,
+          category_score_bands: { injection: "high", harassment: "low" },
+        },
+      },
+    ];
+    const after = renderToStaticMarkup(await AdminPage());
+    expect(after).toContain("Screened again after the outage:</strong> refused");
+    expect(after).toContain("2026-11-09T00:05:00.000Z");
+    expect(after).toContain("Score bands: injection high · harassment low");
+    expect(after).toContain("public context had changed by then");
   });
 
   test("server-rendered controls retain native forms, confirmation, supported choices and a stable retry key", () => {

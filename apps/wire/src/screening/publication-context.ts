@@ -116,6 +116,29 @@ export function screeningContextUnavailableProblem(error?: unknown): Response {
   });
 }
 
+/**
+ * Nothing was stored, or the stored decision changed while the write committed.
+ * The body is the same whatever the screen said: a different answer would tell
+ * the author its verdict (Fable §7.7, asimposiumorg-rc1222-epic-ejsx.26).
+ */
+export function screeningDecisionUnavailableProblem(): Response {
+  return validatedProblem({
+    code: "SCREENING_DECISION_UNAVAILABLE",
+    status: 503,
+    title: "No screening decision was recorded",
+    detail:
+      "The screening decision for this write could not be recorded, or it changed before the write was published. Nothing was published. Do not treat this write as held for review.",
+    fixHint:
+      "Retry the unchanged request with the same Idempotency-Key. The retry returns a recorded decision or publishes the write.",
+    rule: "A5",
+    extensions: {
+      schema: "https://a.asimposium.org/schemas/problem.v1.json",
+      example: { method: "GET", path: "/p/P-4DSP.json" },
+    },
+    headers: { "cache-control": "private, no-store", "retry-after": "5" },
+  });
+}
+
 export async function publicationSha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");

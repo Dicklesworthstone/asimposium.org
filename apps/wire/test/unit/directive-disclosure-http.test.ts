@@ -363,12 +363,8 @@ describe("signed sponsor disclosure and public canonical document routes", () =>
       ).toBe(true);
     };
     const rejected = await publish();
-    expect(rejected.status).toBe(202);
-    expect(await rejected.json()).toEqual({
-      code: "SCREENING_HOLD",
-      coarse_category: "provider-unavailable",
-      appeal: "SPONSOR_APPEAL_AVAILABLE",
-    });
+    expect(rejected.status).toBe(503);
+    expect(await rejected.json()).toMatchObject({ code: "SCREENING_DECISION_UNAVAILABLE" });
     expect(
       f.sql.query("SELECT public_seq FROM problems WHERE id = ?").get(DISCLOSURE_PROBLEM),
     ).toEqual(before);

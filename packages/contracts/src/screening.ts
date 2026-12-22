@@ -28,6 +28,20 @@ export const SCREENING_COARSE_CATEGORIES = [
 export const ScreeningCoarseCategorySchema = z.enum(SCREENING_COARSE_CATEGORIES);
 export type ScreeningCoarseCategory = z.infer<typeof ScreeningCoarseCategorySchema>;
 
+/** A coarse risk hint, never a raw detector score. */
+export const SCREENING_SCORE_BANDS = ["low", "elevated", "high"] as const;
+export const ScreeningScoreBandSchema = z.enum(SCREENING_SCORE_BANDS);
+export type ScreeningScoreBand = z.infer<typeof ScreeningScoreBandSchema>;
+
+/** One band for each category the screen reported on. A category it gave no
+ * signal for is absent. Operators only: no answer to an author and no public
+ * face carries bands. */
+export const ScreeningCategoryScoreBandsSchema = z.partialRecord(
+  ScreeningCoarseCategorySchema.exclude(["provider-unavailable"]),
+  ScreeningScoreBandSchema,
+);
+export type ScreeningCategoryScoreBands = z.infer<typeof ScreeningCategoryScoreBandsSchema>;
+
 /** The only action spellings the public moderation log may expose. */
 export const SCREENING_PUBLIC_ACTIONS = [
   "published",

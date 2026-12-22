@@ -20,6 +20,7 @@ import {
   ScreeningOutcomeSchema,
   type ScreeningProviderStatus,
   ScreeningProviderStatusSchema,
+  type ScreeningScoreBand,
 } from "@asimposium/contracts";
 
 export const SCREENING_DECISIONS = ScreeningOutcomeSchema.options;
@@ -70,7 +71,7 @@ export type ContextualDecisionPath = Extract<
  * over-refusal direction (see `ScreeningThresholds`).
  */
 export type GroundTruth = "legitimate" | "hard-reject" | "quarantine";
-export type ScoreBand = "low" | "elevated" | "high";
+export type ScoreBand = ScreeningScoreBand;
 export const SENTINEL_KINDS = ["legitimate-pass", "hard-reject", "quarantine-hold"] as const;
 export type SentinelKind = (typeof SENTINEL_KINDS)[number];
 export type ExpectedScreeningOutcome = "pass-or-warning" | "reject" | "quarantine";

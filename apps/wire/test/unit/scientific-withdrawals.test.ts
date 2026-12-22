@@ -366,6 +366,49 @@ for (const decision of ["allow-with-warning", "quarantine", "reject"] as const) 
       );
     }));
 }
+for (const change of ["posture", "decision"] as const) {
+  test(`a ${change} change during the commit is retryable and never answered as held`, () =>
+    using(async (f) => {
+      const s = f.source("evidence"),
+        screen = f.options.screen;
+      if (change === "decision")
+        await assert.rejects(
+          withdrawScientificInput(
+            {
+              ...f.options,
+              screen: async (input) => ({ ...(await screen(input)), decision: "quarantine" }),
+            },
+            f.actor,
+            SESSION,
+            s.kind,
+            s.id,
+            s.request,
+            "first-held",
+          ),
+          { code: "HELD" },
+        );
+      const cases = count(f, "screening_cases");
+      f.before(change === "posture" ? () => f.engagePosture(f.actor) : f.rejectCases);
+      let failure: unknown;
+      await run(f, s, "raced").catch((error) => {
+        failure = error;
+      });
+      assert.ok(failure instanceof ScientificWithdrawalError);
+      assert.equal(failure.code, "UNAVAILABLE");
+      assert.equal(failure.screeningResponse?.status, 503);
+      const answer = (await failure.screeningResponse?.json()) as { code: string };
+      assert.equal(answer.code, "SCREENING_DECISION_UNAVAILABLE");
+      assert.equal(count(f, "retractions"), 0);
+      assert.equal(count(f, "screening_cases"), cases, "no case is claimed or invented");
+      assert.deepEqual(
+        f.sql
+          .query("SELECT status FROM public_write_attempt_reservations ORDER BY reserved_at, rowid")
+          .all()
+          .at(-1),
+        { status: "settled_failed" },
+      );
+    }));
+}
 test("wrong screening digest cannot authorize another reason", () =>
   using(async (f) => {
     const s = f.source("review"),

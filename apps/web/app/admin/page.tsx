@@ -1,4 +1,4 @@
-import type { AdminQuarantineCaseDetail } from "@asimposium/contracts";
+import type { AdminQuarantineCaseDetail, AdminQuarantineItem } from "@asimposium/contracts";
 import Link from "next/link";
 
 import { signIn } from "@/auth";
@@ -224,6 +224,7 @@ async function AuthorizedAdminView({ operatorId }: { operatorId: string }) {
                   Input: <code>{item.input_digest.slice(0, 16)}…</code> · Context:{" "}
                   <code>{item.context_frontier_digest.slice(0, 16)}…</code>
                 </p>
+                <ScreenRecord item={item} />
                 <HeldCandidate detail={caseDetails.get(item.id)} />
               </div>
             ))}
@@ -391,6 +392,49 @@ async function AuthorizedAdminView({ operatorId }: { operatorId: string }) {
  * rendered as markdown or HTML, because held content may be the very
  * injection or forgery the screen caught (Fable §14.4).
  */
+const SCREEN_VERDICTS = {
+  pass: "passed",
+  "allow-with-warning": "passed with a warning",
+  quarantine: "held",
+  reject: "refused",
+} as const;
+
+/** What the screen itself recorded. Operators only: no answer to an author may
+ * carry a score, or a verdict that an outage hid. */
+function ScreenRecord({ item }: { item: AdminQuarantineItem }) {
+  const later = item.later_screening;
+  return (
+    <>
+      <ScoreBands bands={item.category_score_bands} />
+      {later === undefined ? null : (
+        <>
+          <p>
+            <strong>Screened again after the outage:</strong> {SCREEN_VERDICTS[later.verdict]} ·{" "}
+            {later.coarse_category} · <span className="timestamp">{later.observed_at}</span>
+          </p>
+          <ScoreBands bands={later.category_score_bands} />
+          {later.same_context ? null : (
+            <p className="quiet">
+              The problem’s public context had changed by then. A decision here still applies to the
+              context named above.
+            </p>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function ScoreBands({ bands }: { bands: AdminQuarantineItem["category_score_bands"] }) {
+  const entries = Object.entries(bands ?? {});
+  if (entries.length === 0) return null;
+  return (
+    <p className="digest-line">
+      Score bands: {entries.map(([category, band]) => `${category} ${band}`).join(" · ")}
+    </p>
+  );
+}
+
 function HeldCandidate({ detail }: { detail: AdminQuarantineCaseDetail | undefined }) {
   if (detail === undefined) {
     return <p className="quiet">Held content is unavailable right now; do not decide blind.</p>;

@@ -18,7 +18,9 @@
 import {
   AdminQuarantineItemSchema,
   MODERATION_CONTROL_KINDS,
+  type ScreeningCategoryScoreBands,
   ScreeningCoarseCategorySchema,
+  type ScreeningOutcome,
   type ScreeningPublicationContextInput,
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
@@ -76,6 +78,12 @@ export function mintModerationId(
   return `${prefix}-${out}`;
 }
 
+/** Code-owned SQL with its bindings. Never built from request text. */
+export interface BoundSql {
+  readonly sql: string;
+  readonly bindings: readonly unknown[];
+}
+
 export type ModerationAction =
   | "published-with-warning"
   | "quarantined"
@@ -98,23 +106,25 @@ function moderationLogStatement(
   db: D1Database,
   input: {
     readonly action: ModerationAction;
-    readonly category: string;
+    readonly category: string | BoundSql;
     readonly subject: ModerationSubject;
     readonly problemId: string | null;
     readonly createdAt: string;
   },
-  guardSql?: { readonly sql: string; readonly bindings: readonly unknown[] },
+  guardSql?: BoundSql,
 ): D1PreparedStatement {
   const guard = guardSql === undefined ? "" : ` WHERE ${guardSql.sql}`;
+  const category =
+    typeof input.category === "string" ? { sql: "?", bindings: [input.category] } : input.category;
   return db
     .prepare(
       `INSERT INTO moderation_log (entry_id, seq, action, category, subject, problem_id, created_at)
-       SELECT ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM moderation_log), ?, ?, ?, ${publicProblemIdSql()}, ?${guard}`,
+       SELECT ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM moderation_log), ?, ${category.sql}, ?, ${publicProblemIdSql()}, ?${guard}`,
     )
     .bind(
       mintModerationId("ML"),
       input.action,
-      input.category,
+      ...category.bindings,
       input.subject,
       input.problemId,
       input.createdAt,
@@ -193,6 +203,11 @@ export interface ScreeningCaseInput {
    * submission uses quarantine without claiming a human rejection; its
    * classifier path and model/policy provenance remain recorded separately. */
   readonly outcome: "quarantine" | "allow-with-warning" | "provider-unavailable";
+  /** The screen's own verdict when `outcome` does not say it: a refusal, or a
+   * pass that the author's posture holds. */
+  readonly verdict?: ScreeningOutcome;
+  /** Operators only. */
+  readonly scoreBands?: ScreeningCategoryScoreBands;
   readonly decisionPath: string;
   readonly providerStatus: string;
   readonly modelVersion: string;
@@ -213,6 +228,8 @@ export interface ScreeningCaseRow {
   readonly candidate_json: string;
   readonly contextual_input_json?: string | null;
   readonly boundary_review_json?: string | null;
+  readonly category_score_bands?: string | null;
+  readonly later_screening_json?: string | null;
   readonly coarse_category: string;
   readonly outcome: string;
   readonly decision_path: string;
@@ -344,28 +361,30 @@ export async function screeningCaseFor(
   return row;
 }
 
-/**
- * Open (or find) the private case for a held candidate. Idempotent on the
- * exact bytes: a retry of the same held write is the same case, never a
- * second queue entry.
- */
 const SPONSOR_CASE_COLS =
   "case_id, problem_id, sponsor_id, route, input_digest, context_digest, candidate_json, coarse_category, outcome, decision_path, provider_status, model_version, policy_version, configuration_digest, state, created_at";
 const FELLOW_CASE_COLS =
   "case_id, problem_id, fellow_id, sponsor_id, route, input_digest, context_digest, candidate_json, coarse_category, outcome, decision_path, provider_status, model_version, policy_version, configuration_digest, state, created_at";
 
-// A prior outage must not consume the unique case slot and silently drop
-// a later mandatory review. Upgrade only that pending case in the INSERT
-// transaction, including when concurrent calls saw no case at preflight.
-const RETAIN_BOUNDARY_REVIEW = `DO UPDATE SET boundary_review_json = json_object(
-    'observed_at', excluded.created_at, 'decision_path', excluded.decision_path,
-    'provider_status', excluded.provider_status, 'model_version', excluded.model_version,
-    'policy_version', excluded.policy_version, 'configuration_digest', excluded.configuration_digest
-  )
-  WHERE state = 'pending' AND boundary_review_json IS NULL
+// The bytes already have a case. Two later observations may still be added to a
+// pending one, in the INSERT transaction, including when concurrent calls saw
+// no case at preflight: a mandatory boundary review, so an earlier outage cannot
+// consume the unique case slot and drop it; and, for operators, the first real
+// verdict on a case that an outage opened. The one binding is that verdict.
+const NEEDS_BOUNDARY_REVIEW = `(boundary_review_json IS NULL
     AND context_digest = excluded.context_digest
     AND excluded.outcome = 'quarantine' AND excluded.coarse_category = 'dual-use-boundary'
-    AND NOT (outcome = 'quarantine' AND coarse_category = 'dual-use-boundary')`;
+    AND NOT (outcome = 'quarantine' AND coarse_category = 'dual-use-boundary'))`;
+const FIRST_REAL_VERDICT = `(later_screening_json IS NULL
+    AND outcome = 'provider-unavailable' AND excluded.outcome <> 'provider-unavailable')`;
+const RETAIN_LATER_SCREENING = `DO UPDATE SET
+    boundary_review_json = CASE WHEN ${NEEDS_BOUNDARY_REVIEW} THEN json_object(
+      'observed_at', excluded.created_at, 'decision_path', excluded.decision_path,
+      'provider_status', excluded.provider_status, 'model_version', excluded.model_version,
+      'policy_version', excluded.policy_version, 'configuration_digest', excluded.configuration_digest
+    ) ELSE boundary_review_json END,
+    later_screening_json = CASE WHEN ${FIRST_REAL_VERDICT} THEN ? ELSE later_screening_json END
+  WHERE state = 'pending' AND (${NEEDS_BOUNDARY_REVIEW} OR ${FIRST_REAL_VERDICT})`;
 
 function candidateCaseLog(
   db: D1Database,
@@ -374,12 +393,21 @@ function candidateCaseLog(
   action: "quarantined" | "rejected",
   input: Pick<ScreeningCaseInput, "logCategory" | "coarseCategory" | "problemId">,
   createdAt: string,
+  postureSince?: BoundSql,
 ): D1PreparedStatement {
+  const category = input.logCategory ?? input.coarseCategory;
   return moderationLogStatement(
     db,
     {
       action,
-      category: input.logCategory ?? input.coarseCategory,
+      // The public log must not reveal the screen's verdict for a posture hold.
+      category:
+        postureSince === undefined
+          ? category
+          : {
+              sql: `CASE WHEN (${postureSince.sql}) IS NULL THEN ? ELSE 'author-posture' END`,
+              bindings: [...postureSince.bindings, category],
+            },
       subject: "candidate",
       problemId: input.problemId,
       createdAt,
@@ -388,10 +416,30 @@ function candidateCaseLog(
   );
 }
 
+/** What commits together with a case, or not at all. */
+export interface ScreeningCaseCompanions {
+  /** Run before the case is stored. */
+  readonly before?: readonly D1PreparedStatement[];
+  /** SQL that is not null while the author's posture holds every write. It is
+   * read after `before`, so a refusal counted there takes part in the answer. */
+  readonly postureSince?: BoundSql;
+}
+
+/**
+ * Open (or find) the private case for a held candidate. Idempotent on the
+ * exact bytes: a retry of the same held write is the same case, never a
+ * second queue entry. The stored case is read back in the same batch, so a
+ * caller never names a case that is not there.
+ */
 export async function openScreeningCase(
   db: D1Database,
   input: ScreeningCaseInput,
-): Promise<{ readonly caseId: string; readonly state: ScreeningCaseRow["state"] }> {
+  companions: ScreeningCaseCompanions = {},
+): Promise<{
+  readonly caseId: string;
+  readonly state: ScreeningCaseRow["state"];
+  readonly postureHolds: boolean;
+}> {
   const caseId = mintModerationId("QC");
   const createdAt = new Date().toISOString();
   // The legacy column is retained byte-for-byte for old cases. New cases keep
@@ -405,87 +453,98 @@ export async function openScreeningCase(
   const contextualJson =
     input.contextualInput === undefined ? null : JSON.stringify(input.contextualInput);
   const sponsorActorId = sponsorIdFromCaseActor(input.fellowId);
-  if (sponsorActorId !== null) {
-    if (sponsorActorId !== input.sponsorId)
-      throw new Error("sponsor screening case actor does not match sponsorId");
-    const [inserted] = await runModerationBatch<{ case_id: string }>(db, [
-      db
-        .prepare(
-          `INSERT INTO sponsor_screening_cases
-             (${SPONSOR_CASE_COLS}, contextual_input_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-           ON CONFLICT (sponsor_id, problem_id, input_digest) ${RETAIN_BOUNDARY_REVIEW}
-           RETURNING case_id`,
-        )
-        .bind(
-          caseId,
-          input.problemId,
-          input.sponsorId,
-          input.route,
-          input.inputDigest,
-          input.contextDigest,
-          candidateJson,
-          input.coarseCategory,
-          input.outcome,
-          input.decisionPath,
-          input.providerStatus,
-          input.modelVersion,
-          input.policyVersion,
-          input.configurationDigest,
-          createdAt,
-          contextualJson,
-        ),
-      candidateCaseLog(db, "sponsor_screening_cases", caseId, "quarantined", input, createdAt),
-    ]);
-    const retained = inserted?.results[0];
-    if (retained) return { caseId: retained.case_id, state: "pending" };
-    const existing = await screeningCaseFor(db, input.fellowId, input.problemId, input.inputDigest);
-    if (existing === undefined) throw new Error("sponsor screening case vanished after a conflict");
-    return { caseId: existing.case_id, state: existing.state };
-  }
-  const [inserted] = await runModerationBatch<{ case_id: string }>(db, [
-    db
-      .prepare(
-        `INSERT INTO screening_cases
-           (${FELLOW_CASE_COLS}, contextual_input_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-         ON CONFLICT (fellow_id, problem_id, input_digest) ${RETAIN_BOUNDARY_REVIEW}
-         RETURNING case_id`,
-      )
-      .bind(
-        caseId,
-        input.problemId,
-        input.fellowId,
-        input.sponsorId,
-        input.route,
-        input.inputDigest,
-        input.contextDigest,
-        candidateJson,
-        input.coarseCategory,
-        input.outcome,
-        input.decisionPath,
-        input.providerStatus,
-        input.modelVersion,
-        input.policyVersion,
-        input.configurationDigest,
-        createdAt,
-        contextualJson,
-      ),
-    candidateCaseLog(db, "screening_cases", caseId, "quarantined", input, createdAt),
+  if (sponsorActorId !== null && sponsorActorId !== input.sponsorId)
+    throw new Error("sponsor screening case actor does not match sponsorId");
+  const verdict =
+    input.verdict ?? (input.outcome === "provider-unavailable" ? undefined : input.outcome);
+  const observed = [
+    input.route,
+    input.inputDigest,
+    input.contextDigest,
+    candidateJson,
+    input.coarseCategory,
+    input.outcome,
+    input.decisionPath,
+    input.providerStatus,
+    input.modelVersion,
+    input.policyVersion,
+    input.configurationDigest,
+    createdAt,
+    contextualJson,
+    input.scoreBands === undefined ? null : JSON.stringify(input.scoreBands),
+    verdict === undefined
+      ? null
+      : JSON.stringify({
+          observed_at: createdAt,
+          verdict,
+          coarse_category: input.coarseCategory,
+          context_digest: input.contextDigest,
+          category_score_bands: input.scoreBands,
+          decision_path: input.decisionPath,
+          provider_status: input.providerStatus,
+          model_version: input.modelVersion,
+          policy_version: input.policyVersion,
+          configuration_digest: input.configurationDigest,
+        }),
+  ];
+  const table = sponsorActorId === null ? "screening_cases" : "sponsor_screening_cases";
+  const author =
+    sponsorActorId === null
+      ? { column: "fellow_id", id: input.fellowId }
+      : { column: "sponsor_id", id: sponsorActorId };
+  const insert =
+    sponsorActorId === null
+      ? db
+          .prepare(
+            `INSERT INTO screening_cases
+               (${FELLOW_CASE_COLS}, contextual_input_json, category_score_bands)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+             ON CONFLICT (fellow_id, problem_id, input_digest) ${RETAIN_LATER_SCREENING}`,
+          )
+          .bind(caseId, input.problemId, input.fellowId, input.sponsorId, ...observed)
+      : db
+          .prepare(
+            `INSERT INTO sponsor_screening_cases
+               (${SPONSOR_CASE_COLS}, contextual_input_json, category_score_bands)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+             ON CONFLICT (sponsor_id, problem_id, input_digest) ${RETAIN_LATER_SCREENING}`,
+          )
+          .bind(caseId, input.problemId, input.sponsorId, ...observed);
+  const results = await runModerationBatch<{
+    case_id: string;
+    state: ScreeningCaseRow["state"];
+    posture_since: string | null;
+  }>(db, [
+    ...(companions.before ?? []),
+    insert,
+    candidateCaseLog(db, table, caseId, "quarantined", input, createdAt, companions.postureSince),
     // Only a new case carries this id, so holding the same bytes again adds nothing.
-    ...(input.session === undefined
+    ...(sponsorActorId !== null || input.session === undefined
       ? []
       : sessionActivityStatements(
           db,
           { ...input.session, fellowId: input.fellowId },
           { kind: "review-case", caseId },
         )),
+    db
+      .prepare(
+        `SELECT case_id, state, (${companions.postureSince?.sql ?? "NULL"}) AS posture_since
+           FROM ${table} WHERE ${author.column} = ? AND problem_id = ? AND input_digest = ?`,
+      )
+      .bind(
+        ...(companions.postureSince?.bindings ?? []),
+        author.id,
+        input.problemId,
+        input.inputDigest,
+      ),
   ]);
-  const retained = inserted?.results[0];
-  if (retained) return { caseId: retained.case_id, state: "pending" };
-  const existing = await screeningCaseFor(db, input.fellowId, input.problemId, input.inputDigest);
-  if (existing === undefined) throw new Error("screening case vanished after a conflict");
-  return { caseId: existing.case_id, state: existing.state };
+  const stored = results.at(-1)?.results[0];
+  if (stored === undefined) throw new Error("screening case was not stored");
+  return {
+    caseId: stored.case_id,
+    state: stored.state,
+    postureHolds: stored.posture_since !== null,
+  };
 }
 
 export const AUTOMATED_REJECTION_DECIDED_BY = "platform:symposiarch" as const;
@@ -684,7 +743,7 @@ export async function listPendingCases(
 ): Promise<{ readonly rows: ScreeningCaseRow[]; readonly totalPending: number }> {
   const boundedLimit = Math.max(1, Math.min(limit, 100));
   const tailCols =
-    "sponsor_id, route, input_digest, context_digest, candidate_json, contextual_input_json, coarse_category, outcome, decision_path, provider_status, model_version, policy_version, configuration_digest, state, created_at, decided_at, decided_by, decision_reason, boundary_review_json";
+    "sponsor_id, route, input_digest, context_digest, candidate_json, contextual_input_json, coarse_category, outcome, decision_path, provider_status, model_version, policy_version, configuration_digest, state, created_at, decided_at, decided_by, decision_reason, boundary_review_json, category_score_bands, later_screening_json";
   try {
     const page = pendingQueuePage<ScreeningCaseRow>(
       await db.batch([

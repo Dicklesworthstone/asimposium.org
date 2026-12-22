@@ -1120,6 +1120,49 @@ test("sponsor-owned commentary cases support durable hold, sealed replay, operat
     await refusal(suspendedTombstone, 403, "WRITE_REFUSED");
   }));
 
+test("a review case that opens during publication makes commentary retryable, never held without a case", () =>
+  using(async (f) => {
+    const draft = f.input({ body: "One comment, submitted twice at the same time." });
+    let submitting = false;
+    f.screen(async () => {
+      if (submitting) return classifications("quarantine", "dual-use-boundary");
+      if (f.count("sponsor_screening_cases") === 0) {
+        submitting = true;
+        const other = await f.post(draft, "other-key");
+        submitting = false;
+        assert.equal(other.ok, false);
+        if (!other.ok) assert.equal(other.response.status, 202);
+      }
+      return classifications();
+    });
+    const before = f.state();
+    await refusal(await f.post(draft, "raced-key"), 503, "SCREENING_DECISION_UNAVAILABLE");
+    assert.deepEqual(f.state(), before);
+    assert.equal(f.count("sponsor_screening_cases"), 1, "only the other submission has a case");
+    assert.deepEqual(
+      f.sql
+        .query(
+          "SELECT idempotency_key, status FROM sponsor_commentary_attempt_reservations ORDER BY idempotency_key",
+        )
+        .all(),
+      [
+        { idempotency_key: "other-key", status: "settled_held" },
+        { idempotency_key: "raced-key", status: "settled_failed" },
+      ],
+    );
+  }));
+
+test("a malformed commentary limit is an outage, not a hold", () =>
+  using(async (f) => {
+    const broken = new CommentaryService({ db: f.db, ai: f.ai, sponsorLimit: "many" });
+    const result = await f.post(f.input(), "broken-limit", SPONSOR, broken);
+    const value = await refusal(result, 503, "INTERNAL_ERROR");
+    assert.doesNotMatch(JSON.stringify(value), /many|sponsorLimit/);
+    assert.equal(f.screens(), 0);
+    assert.equal(f.count("sponsor_screening_cases"), 0);
+    assert.equal(f.count("sponsor_commentary_attempt_reservations"), 0);
+  }));
+
 test("pre-provider commentary attempt reservation caps repeated held/rejected attempts before calling Workers AI (0qrf)", () =>
   using(async (f) => {
     f.screen(async () => classifications("reject", "spam-commercial"));

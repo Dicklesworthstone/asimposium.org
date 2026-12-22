@@ -16,6 +16,8 @@
 import {
   ClaimKindSchema,
   SCREENING_APPEAL_CODE,
+  type ScreeningCategoryScoreBands,
+  ScreeningCategoryScoreBandsSchema,
   type ScreeningCoarseCategory,
   ScreeningCoarseCategorySchema,
   ScreeningOutcomeSchema,
@@ -31,7 +33,7 @@ import {
   IfcViolationError,
   ifcViolationResponse,
 } from "../ifc/lattice.ts";
-import { postureOf, recordRefusal } from "../moderation/posture";
+import { postureOf, postureSince, recordRefusalStatements } from "../moderation/posture";
 import {
   openScreeningCase,
   type ScreeningCaseRow,
@@ -50,6 +52,7 @@ import {
   type PublicationBatchContext,
   readPublicationContext,
   screeningContextUnavailableProblem,
+  screeningDecisionUnavailableProblem,
 } from "./publication-context";
 import {
   type PublicationScreeningObservation,
@@ -101,11 +104,7 @@ export function screeningHoldResponse(
   );
 }
 
-/**
- * Who is asking, for the private review case a hold opens. Without it (a
- * caller that cannot attribute the write) a hold still holds, but no case is
- * opened, exactly as before the moderation plane existed.
- */
+/** Who is asking, for the private review case that a hold or a refusal opens. */
 export interface ScreeningHoldContext {
   readonly sponsorId: string;
   readonly route: string;
@@ -124,11 +123,11 @@ const HEX64 = /^[a-f0-9]{64}$/;
  * carry the context notice. This is a producer allowlist, never caller authority. */
 function supportsPublishedWarning(
   kind: string,
-  holdContext: ScreeningHoldContext | undefined,
+  holdContext: ScreeningHoldContext,
   statement: string,
 ): boolean {
   if (kind === "synthesis") {
-    if (holdContext?.route !== "synthesize") return false;
+    if (holdContext.route !== "synthesize") return false;
     try {
       const publication = SynthesizeRequestSchema.safeParse(JSON.parse(statement));
       // Canonical faces and packs retain the exact publication notice.
@@ -147,41 +146,41 @@ function supportsPublishedWarning(
     // The common evidence executor also owns friction, implicit writes and
     // atomic batches. Its canonical claim/hypothesis, citation and formal-work
     // readers preserve the notice bound to this exact publication.
-    (kind === "evidence" && holdContext?.route === "evidence") ||
+    (kind === "evidence" && holdContext.route === "evidence") ||
     // Citation records and corrections share exact-version reading faces,
     // bibliography exports and literature packs that retain their own notice.
     (kind === "citation" &&
-      (holdContext?.route === "citations" || holdContext?.route === "citations/correct")) ||
+      (holdContext.route === "citations" || holdContext.route === "citations/correct")) ||
     // Original work and later route decisions retain distinct exact-event
     // notices across canonical faces, human cards, frontier and graveyard packs.
-    (kind === "hypotheses" && holdContext?.route === "hypotheses") ||
-    (kind === "hypothesis-kill" && holdContext?.route === "hypothesis-kill") ||
-    (kind === "hypothesis-lifecycle" && holdContext?.route === "hypothesis-lifecycle") ||
+    (kind === "hypotheses" && holdContext.route === "hypotheses") ||
+    (kind === "hypothesis-kill" && holdContext.route === "hypothesis-kill") ||
+    (kind === "hypothesis-lifecycle" && holdContext.route === "hypothesis-lifecycle") ||
     // Negative knowledge carries the same publication notice through its
     // canonical faces, resume/graveyard packs, and the Fellow's private-free history.
     (kind === "dead-end" &&
-      (holdContext?.route === "dead-ends" || holdContext?.route === "sponsor-workshop")) ||
+      (holdContext.route === "dead-ends" || holdContext.route === "sponsor-workshop")) ||
     // Filings and settlements retain separate exact-event notices through
     // canonical history and claim/review obligations; neither notice is proof.
-    (kind === "gaps" && holdContext?.route === "gaps") ||
-    (kind === "gap-close" && holdContext?.route === "gaps/close") ||
+    (kind === "gaps" && holdContext.route === "gaps") ||
+    (kind === "gap-close" && holdContext.route === "gaps/close") ||
     // Claim and statement reviews share a classifier kind. Their server-owned
     // writers preserve each publication's notice through canonical faces and packs.
     (kind === "review" &&
-      (holdContext?.route === "review" || holdContext?.route === "statement-review")) ||
+      (holdContext.route === "review" || holdContext.route === "statement-review")) ||
     // A question's exact publication notice is carried by its canonical readers.
-    (kind === "question" && holdContext?.route === "questions") ||
+    (kind === "question" && holdContext.route === "questions") ||
     // Conflict normalization and resolution render their own immutable notices.
-    (kind === "conflict" && holdContext?.route === "conflicts") ||
+    (kind === "conflict" && holdContext.route === "conflicts") ||
     // The claim graph and exact relation faces preserve each event's notice.
-    (kind === "relation" && holdContext?.route === "relations") ||
-    (kind === "relation-dispute" && holdContext?.route === "relations/dispute") ||
+    (kind === "relation" && holdContext.route === "relations") ||
+    (kind === "relation-dispute" && holdContext.route === "relations/dispute") ||
     // Self-corrections preserve their exact publication notice on canonical
     // retraction faces, event history and exports; the notice is not a verdict.
-    (kind === "retraction" && holdContext?.route === "retract") ||
+    (kind === "retraction" && holdContext.route === "retract") ||
     // Sponsor commentary preserves its exact publication notice on Stoa JSON/MD/HTML
     // and Agora public + console commentary cards while remaining excluded from science.
-    (kind === "commentary" && holdContext?.route === "post-commentary")
+    (kind === "commentary" && holdContext.route === "post-commentary")
   );
 }
 
@@ -203,49 +202,131 @@ function versionLabel(value: string | undefined): string {
     : "unavailable";
 }
 
+/** The bands the screen gave. An observation without usable bands stores none. */
+function scoreBandsOf(
+  observation: Partial<PublicationScreeningObservation> | undefined,
+): ScreeningCategoryScoreBands | undefined {
+  const given = Object.entries(observation?.category_score_bands ?? {}).filter(
+    ([, band]) => band !== undefined && band !== null,
+  );
+  const bands = ScreeningCategoryScoreBandsSchema.safeParse(Object.fromEntries(given));
+  return bands.success && given.length > 0 ? bands.data : undefined;
+}
+
+/** A sponsor's own declaration never affects its subject Fellow's posture. */
+function writtenByFellow(input: WorkersAIPromotionInput, context: ScreeningHoldContext): boolean {
+  return context.authorKind !== "sponsor" && sponsorIdFromCaseActor(input.fellowId) === null;
+}
+
+interface CaseToStore {
+  readonly category: ScreeningCoarseCategory;
+  readonly outcome: "quarantine" | "allow-with-warning" | "provider-unavailable";
+  readonly observation?: PublicationScreeningObservation;
+  /** A content refusal counts toward the author's posture (Fable §9.1). A
+   * provider fault never does. */
+  readonly refusal?: "reject" | "quarantine";
+  /** Set when the author's posture, not the screen, holds this write. */
+  readonly heldByPosture?: true;
+  /** The state of this case when the request read it, if it had one. */
+  readonly knownState: ScreeningCaseRow["state"] | undefined;
+}
+
+const PROVIDER_FAULT = {
+  category: "provider-unavailable",
+  outcome: "provider-unavailable",
+} as const;
+
 /**
- * Keep refused work: open (or find) the private case for exactly these
+ * Keep held or refused work: open (or find) the private case for exactly these
  * bytes so a trained reviewer can release or reject it (Fable §7.7: "legitimate
- * work waits rather than vanishes"). Case storage failing never changes the
- * publication refusal; it only loses the case id from the response.
+ * work waits rather than vanishes"). The refusal count, its notice and the case
+ * commit together or not at all. Undefined means that nothing was stored, so no
+ * answer may say that the write is held or can be appealed.
  */
-async function retainScreeningCase(
+async function storeCase(
   env: Env,
   input: WorkersAIPromotionInput,
-  context: ScreeningHoldContext | undefined,
-  category: ScreeningCoarseCategory,
-  outcome: "quarantine" | "allow-with-warning" | "provider-unavailable",
-  observation: Partial<PublicationScreeningObservation> | undefined,
-  posture?: "quarantine-first",
-): Promise<string | undefined> {
-  if (context === undefined || env.DB === undefined) return undefined;
+  context: ScreeningHoldContext,
+  item: CaseToStore,
+): Promise<{ readonly caseId: string; readonly postureHolds: boolean } | undefined> {
+  const { observation, refusal } = item;
+  let stage = "binding";
   try {
     const binding = await promotionScreeningBinding(input);
-    const opened = await openScreeningCase(env.DB, {
-      problemId: input.problemId,
-      fellowId: input.fellowId,
-      sponsorId: context.sponsorId,
-      route: context.route,
-      inputDigest: binding.bodyDigest.slice(7),
-      contextDigest: binding.contextDigest.slice(7),
-      candidate: { kind: input.kind, statement: input.statement, falsifier: input.falsifier },
-      contextualInput: binding.contextualInput,
-      coarseCategory: category,
-      // The public log must not reveal the screen's verdict for a posture hold.
-      ...(posture === undefined ? {} : { logCategory: "author-posture" }),
-      outcome,
-      decisionPath: versionLabel(observation?.decision_path),
-      providerStatus: versionLabel(observation?.provider_status),
-      modelVersion: versionLabel(observation?.model_version),
-      policyVersion: versionLabel(observation?.policy_version),
-      configurationDigest: await hex64(
-        observation?.configuration_digest,
-        "configuration-unavailable",
-      ),
-      ...(context.session === undefined ? {} : { session: context.session }),
-    });
-    return opened.caseId;
-  } catch {
+    const inputDigest = binding.bodyDigest.slice(7);
+    const configurationDigest = await hex64(
+      observation?.configuration_digest,
+      "configuration-unavailable",
+    );
+    const byFellow = writtenByFellow(input, context);
+    stage = "store";
+    const stored = await openScreeningCase(
+      env.DB,
+      {
+        problemId: input.problemId,
+        fellowId: input.fellowId,
+        sponsorId: context.sponsorId,
+        route: context.route,
+        inputDigest,
+        contextDigest: binding.contextDigest.slice(7),
+        candidate: { kind: input.kind, statement: input.statement, falsifier: input.falsifier },
+        contextualInput: binding.contextualInput,
+        coarseCategory: item.category,
+        ...(item.heldByPosture ? { logCategory: "author-posture" } : {}),
+        outcome: item.outcome,
+        ...(item.outcome === "provider-unavailable" || observation === undefined
+          ? {}
+          : { verdict: observation.decision }),
+        scoreBands: scoreBandsOf(observation),
+        decisionPath: versionLabel(observation?.decision_path),
+        providerStatus: versionLabel(observation?.provider_status),
+        modelVersion: versionLabel(observation?.model_version),
+        policyVersion: versionLabel(observation?.policy_version),
+        configurationDigest,
+        // A refused write is not accepted work in its session.
+        ...(context.session === undefined || refusal === "reject"
+          ? {}
+          : { session: context.session }),
+      },
+      {
+        before:
+          byFellow && refusal !== undefined
+            ? await recordRefusalStatements(env.DB, {
+                fellowId: input.fellowId,
+                sponsorId: context.sponsorId,
+                problemId: input.problemId,
+                outcome: refusal,
+                coarseCategory: item.category,
+                inputDigest,
+              })
+            : [],
+        // A refusal and an outage answer for themselves; any other hold of a
+        // Fellow's write gives way to the posture, counting this very refusal.
+        ...(byFellow && refusal !== "reject" && item.outcome !== "provider-unavailable"
+          ? { postureSince: postureSince(input.fellowId) }
+          : {}),
+      },
+    );
+    stage = "decided-meanwhile";
+    if (stored.state !== "pending" && stored.state !== item.knownState)
+      throw new Error("SCREENING_CASE_ALREADY_DECIDED");
+    return {
+      caseId: stored.caseId,
+      postureHolds: stored.postureHolds || item.heldByPosture === true,
+    };
+  } catch (error) {
+    // Never the submitted text or the verdict: only where it stopped.
+    console.error(
+      JSON.stringify({
+        facility: "OPS.2a",
+        stage: `screening-case-${stage}`,
+        route: context.route,
+        problem_id: input.problemId,
+        status: 503,
+        code: "SCREENING_DECISION_UNAVAILABLE",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
     return undefined;
   }
 }
@@ -253,52 +334,17 @@ async function retainScreeningCase(
 async function holdWithCase(
   env: Env,
   input: WorkersAIPromotionInput,
-  context: ScreeningHoldContext | undefined,
-  category: ScreeningCoarseCategory,
-  outcome: "quarantine" | "allow-with-warning" | "provider-unavailable",
-  observation: Partial<PublicationScreeningObservation> | undefined,
-  posture?: "quarantine-first",
+  context: ScreeningHoldContext,
+  item: CaseToStore,
 ): Promise<Response> {
-  return screeningHoldResponse(
-    category,
-    await retainScreeningCase(env, input, context, category, outcome, observation, posture),
-    posture,
-  );
-}
-
-/**
- * Fable §9.1 graduated posture: a content refusal (never a provider fault)
- * counts toward this Fellow's quarantine-first threshold. Recording failure
- * never changes the refusal itself.
- */
-async function noteRefusal(
-  env: Env,
-  input: WorkersAIPromotionInput,
-  context: ScreeningHoldContext | undefined,
-  outcome: "reject" | "quarantine",
-  category: ScreeningCoarseCategory,
-): Promise<void> {
-  if (
-    context === undefined ||
-    context.authorKind === "sponsor" ||
-    sponsorIdFromCaseActor(input.fellowId) !== null ||
-    env.DB === undefined ||
-    category === "provider-unavailable"
-  )
-    return;
-  try {
-    const binding = await promotionScreeningBinding(input);
-    await recordRefusal(env.DB, {
-      fellowId: input.fellowId,
-      sponsorId: context.sponsorId,
-      problemId: input.problemId,
-      outcome,
-      coarseCategory: category,
-      inputDigest: binding.bodyDigest.slice(7),
-    });
-  } catch {
-    // The refusal stands whether or not it could be counted.
-  }
+  const stored = await storeCase(env, input, context, item);
+  return stored === undefined
+    ? screeningDecisionUnavailableProblem()
+    : screeningHoldResponse(
+        item.category,
+        stored.caseId,
+        stored.postureHolds ? "quarantine-first" : undefined,
+      );
 }
 
 /** Whether this Fellow's public writes currently wait for review first.
@@ -306,11 +352,9 @@ async function noteRefusal(
 async function quarantineFirst(
   env: Env,
   input: WorkersAIPromotionInput,
-  context: ScreeningHoldContext | undefined,
+  context: ScreeningHoldContext,
 ): Promise<boolean | undefined> {
-  if (context?.authorKind === "sponsor" || sponsorIdFromCaseActor(input.fellowId) !== null)
-    return false;
-  if (env.DB === undefined) return undefined;
+  if (!writtenByFellow(input, context)) return false;
   try {
     return (await postureOf(env.DB, input.fellowId)).quarantineFirst;
   } catch {
@@ -323,7 +367,6 @@ async function decidedCase(
   env: Env,
   input: WorkersAIPromotionInput,
 ): Promise<ScreeningCaseRow | undefined | null> {
-  if (env.DB === undefined) return null;
   try {
     const binding = await promotionScreeningBinding(input);
     return await screeningCaseFor(
@@ -336,6 +379,8 @@ async function decidedCase(
     return null;
   }
 }
+
+const DENIAL_CATEGORY = ScreeningPromotionDeniedResponseSchema.shape.coarse_category;
 
 function screeningDeniedResponse(
   category: ScreeningCoarseCategory,
@@ -356,7 +401,7 @@ export async function screenPublicCandidate(
   screener: PublicCandidateScreener,
   env: Env,
   candidate: WorkersAIPromotionInput,
-  holdContext?: ScreeningHoldContext,
+  holdContext: ScreeningHoldContext,
   batchContext?: PublicationBatchContext,
 ): Promise<Response | ScreenedPublication> {
   // The adapter cannot mutate a candidate after the route has validated it.
@@ -404,16 +449,9 @@ export async function screenPublicCandidate(
   // problem, binds: a release publishes them without re-asking the model; a
   // confirmed rejection refuses them with the same starved policy face.
   const decided = await decidedCase(env, input);
-  if (decided === null) {
-    return holdWithCase(
-      env,
-      input,
-      holdContext,
-      "provider-unavailable",
-      "provider-unavailable",
-      undefined,
-    );
-  }
+  const hold = (item: Omit<CaseToStore, "knownState">): Promise<Response> =>
+    holdWithCase(env, input, holdContext, { ...item, knownState: decided?.state });
+  if (decided === null) return hold(PROVIDER_FAULT);
   if (decided?.state === "released") {
     try {
       return await releasedPublicationProvenance(input, {
@@ -454,32 +492,15 @@ export async function screenPublicCandidate(
   }
   // Do not buy a model decision while a required publication authority read
   // is unavailable. The work remains a private, retryable held candidate.
-  if ((await quarantineFirst(env, input, holdContext)) === undefined) {
-    return holdWithCase(
-      env,
-      input,
-      holdContext,
-      "provider-unavailable",
-      "provider-unavailable",
-      undefined,
-    );
-  }
+  if ((await quarantineFirst(env, input, holdContext)) === undefined) return hold(PROVIDER_FAULT);
   let screening: PublicationScreeningObservation;
   try {
     const raw = await screener(input, env);
     const decision = ScreeningOutcomeSchema.safeParse(raw.decision);
     const category = ScreeningCoarseCategorySchema.safeParse(raw.coarse_category);
     const providerStatus = ScreeningProviderStatusSchema.safeParse(raw.provider_status);
-    if (!decision.success || !category.success || !providerStatus.success) {
-      return holdWithCase(
-        env,
-        input,
-        holdContext,
-        "provider-unavailable",
-        "provider-unavailable",
-        undefined,
-      );
-    }
+    if (!decision.success || !category.success || !providerStatus.success)
+      return hold(PROVIDER_FAULT);
     screening = {
       ...raw,
       decision: decision.data,
@@ -487,98 +508,51 @@ export async function screenPublicCandidate(
       provider_status: providerStatus.data,
     };
   } catch {
-    return holdWithCase(
-      env,
-      input,
-      holdContext,
-      "provider-unavailable",
-      "provider-unavailable",
-      undefined,
-    );
+    return hold(PROVIDER_FAULT);
   }
+  const incoherent = { ...PROVIDER_FAULT, observation: screening };
   if (
     screening.provider_status !== "ok" ||
     (screening.coarse_category === "off-topic" && screening.decision !== "allow-with-warning")
-  ) {
-    return holdWithCase(
-      env,
-      input,
-      holdContext,
-      "provider-unavailable",
-      "provider-unavailable",
-      screening,
-    );
-  }
+  )
+    return hold(incoherent);
+  // From here on a verdict exists. Every storage failure gives one retryable
+  // answer, so the author cannot tell a hold from a refusal or a pass by it.
   if (screening.decision === "reject") {
-    const denied = screeningDeniedResponse(screening.coarse_category);
-    if (denied === undefined) {
-      return holdWithCase(
-        env,
-        input,
-        holdContext,
-        "provider-unavailable",
-        "provider-unavailable",
-        screening,
-      );
-    }
-    await noteRefusal(env, input, holdContext, "reject", screening.coarse_category);
+    if (!DENIAL_CATEGORY.safeParse(screening.coarse_category).success) return hold(incoherent);
     // Refusing publication is not a final human decision. Quarantine the
     // exact candidate privately for the existing operator queue, preserving
     // the classifier's model/policy/path without fabricating decided_by or
     // an operator audit. A confirmed rejection then admits the sponsor's
     // independent appeal; a release still requires explicit resubmission.
-    // The author is refused, so this case is not accepted work in a session.
-    const caseId = await retainScreeningCase(
-      env,
-      input,
-      holdContext === undefined
-        ? undefined
-        : { sponsorId: holdContext.sponsorId, route: holdContext.route },
-      screening.coarse_category,
-      "quarantine",
-      screening,
+    const stored = await storeCase(env, input, holdContext, {
+      category: screening.coarse_category,
+      outcome: "quarantine",
+      observation: screening,
+      refusal: "reject",
+      knownState: decided?.state,
+    });
+    return (
+      (stored && screeningDeniedResponse(screening.coarse_category, stored.caseId)) ??
+      screeningDecisionUnavailableProblem()
     );
-    return screeningDeniedResponse(screening.coarse_category, caseId) ?? denied;
   }
+  if (screening.decision === "quarantine")
+    return hold({
+      category: screening.coarse_category,
+      outcome: "quarantine",
+      observation: screening,
+      refusal: "quarantine",
+    });
   if (
-    screening.decision === "quarantine" ||
-    (screening.decision === "allow-with-warning" &&
-      !supportsPublishedWarning(input.kind, holdContext, input.statement))
-  ) {
-    if (screening.decision === "quarantine") {
-      await noteRefusal(env, input, holdContext, "quarantine", screening.coarse_category);
-    }
-    const posture = await quarantineFirst(env, input, holdContext);
-    if (posture === undefined) {
-      return holdWithCase(
-        env,
-        input,
-        holdContext,
-        "provider-unavailable",
-        "provider-unavailable",
-        screening,
-      );
-    }
-    if (posture) {
-      return holdWithCase(
-        env,
-        input,
-        holdContext,
-        screening.coarse_category,
-        screening.decision,
-        screening,
-        "quarantine-first",
-      );
-    }
-    return holdWithCase(
-      env,
-      input,
-      holdContext,
-      screening.coarse_category,
-      screening.decision,
-      screening,
-    );
-  }
+    screening.decision === "allow-with-warning" &&
+    !supportsPublishedWarning(input.kind, holdContext, input.statement)
+  )
+    return hold({
+      category: screening.coarse_category,
+      outcome: "allow-with-warning",
+      observation: screening,
+    });
   if (
     !ScreeningPublicActionSchema.safeParse({
       category: screening.coarse_category,
@@ -592,41 +566,21 @@ export async function screenPublicCandidate(
     }).success
   ) {
     // An incoherent provider tuple is a provider fault: the work waits.
-    return holdWithCase(
-      env,
-      input,
-      holdContext,
-      "provider-unavailable",
-      "provider-unavailable",
-      screening,
-    );
+    return hold(incoherent);
   }
   try {
     const published = await publicationProvenance(input, screening);
     // Quarantine-first: a Fellow past its refusal threshold waits for a
     // human even when the screen passes. Its pending case (if any) stays open.
     const posture = await quarantineFirst(env, input, holdContext);
-    if (posture === undefined) {
-      return holdWithCase(
-        env,
-        input,
-        holdContext,
-        "provider-unavailable",
-        "provider-unavailable",
-        screening,
-      );
-    }
-    if (posture) {
-      return holdWithCase(
-        env,
-        input,
-        holdContext,
-        screening.coarse_category,
-        "quarantine",
-        screening,
-        "quarantine-first",
-      );
-    }
+    if (posture === undefined) return screeningDecisionUnavailableProblem();
+    if (posture)
+      return hold({
+        category: screening.coarse_category,
+        outcome: "quarantine",
+        observation: screening,
+        heldByPosture: true,
+      });
     // A clean screen of the same bytes makes the earlier hold moot, but only
     // once the publication commits: the writer supersedes it in its own batch.
     return decided?.state === "pending"
@@ -634,13 +588,6 @@ export async function screenPublicCandidate(
       : published;
   } catch {
     // An attestation that does not bind these bytes is a provider fault too.
-    return holdWithCase(
-      env,
-      input,
-      holdContext,
-      "provider-unavailable",
-      "provider-unavailable",
-      screening,
-    );
+    return hold(incoherent);
   }
 }

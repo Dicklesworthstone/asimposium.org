@@ -173,22 +173,6 @@ describe("human screening appeals", () => {
       expect(f.state().events).toHaveLength(1);
     }));
 
-  test("failure to retain a directly rejected candidate never weakens the refusal or fabricates a case", () =>
-    withFixture(async (f) => {
-      f.sql.exec(`CREATE TRIGGER refuse_case_retention BEFORE INSERT ON screening_cases
-        BEGIN SELECT RAISE(ABORT, 'LOCAL_CASE_RETENTION_UNAVAILABLE'); END`);
-      const before = f.state();
-      expect(await machineDenied(f)).toEqual({
-        code: "POLICY_DENIED",
-        coarse_category: "injection",
-        appeal: "SPONSOR_APPEAL_AVAILABLE",
-      });
-      expect(f.sql.query("SELECT COUNT(*) AS n FROM screening_cases").get()).toEqual({ n: 0 });
-      expect(f.sql.query("SELECT COUNT(*) AS n FROM moderation_log").get()).toEqual({ n: 0 });
-      expect(f.sql.query("SELECT COUNT(*) AS n FROM operator_audit").get()).toEqual({ n: 0 });
-      expect(f.state()).toEqual(before);
-    }));
-
   test("strict contracts reject caller identities, scientific overrides and forged freshness", () => {
     const req = { case_id: `QC-${"0".repeat(26)}`, statement: explanation };
     expect(ScreeningAppealRequestSchema.safeParse(req).success).toBe(true);
@@ -513,32 +497,6 @@ describe("human screening appeals", () => {
       await expect(
         decideScreeningAppeal(f.db, appellate, decision(a.appeal_id), "release"),
       ).rejects.toThrow("NOT_FOUND");
-    }));
-  test("an automated rejection without attributable case ownership still refuses publication without fabricating a case", () =>
-    withFixture(async (f) => {
-      let screeningCalls = 0;
-      const result = await screenPublicCandidate(
-        (input) => {
-          screeningCalls++;
-          return syntheticScreeningObservation(input, {
-            decision: "reject",
-            coarse_category: "injection",
-            provider_status: "ok",
-          });
-        },
-        { DB: f.db } as Env,
-        f.input(),
-      );
-      expect(screeningCalls).toBe(1);
-      if (!(result instanceof Response)) throw new Error("Expected a publication refusal");
-      expect(result.status).toBe(403);
-      expect(await result.json()).toEqual({
-        code: "POLICY_DENIED",
-        coarse_category: "injection",
-        appeal: "SPONSOR_APPEAL_AVAILABLE",
-      });
-      expect(f.sql.query("SELECT COUNT(*) AS n FROM screening_cases").get()).toEqual({ n: 0 });
-      expect(f.sql.query("SELECT COUNT(*) AS n FROM screening_refusals").get()).toEqual({ n: 0 });
     }));
   test("direct automated 403 POLICY_DENIED retains a pending QC case for operator confirmation, independent appeal, and release (qot3)", () =>
     withFixture(async (f) => {

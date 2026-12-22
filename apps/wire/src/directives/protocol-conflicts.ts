@@ -16,10 +16,11 @@ import {
   isScreeningDecisionChangedError,
   screeningPublicationStatements,
 } from "../screening/ingress.ts";
-import { screeningHoldResponse, screenPublicCandidate } from "../screening/public-candidate.ts";
+import { screenPublicCandidate } from "../screening/public-candidate.ts";
 import {
   isScreeningContextStaleError,
   screeningContextStaleProblem,
+  screeningDecisionUnavailableProblem,
 } from "../screening/publication-context.ts";
 import type {
   PublicationScreeningObservation,
@@ -409,19 +410,11 @@ export async function recordProtocolConflict(
     if (winner) return winner;
     await options.settleFailure(
       reservation,
-      isScreeningPostureChangedError(error) ||
-        isScreeningDecisionChangedError(error) ||
-        (error instanceof ProtocolConflictError && error.code === "HELD"),
+      error instanceof ProtocolConflictError && error.code === "HELD",
     );
     if (isArchivedProblemWriteError(error) || isProblemMembershipAdmissionError(error)) throw error;
-    if (isScreeningPostureChangedError(error))
-      throw new ProtocolConflictError(
-        "HELD",
-        30,
-        screeningHoldResponse("provider-unavailable", undefined, "quarantine-first"),
-      );
-    if (isScreeningDecisionChangedError(error))
-      throw new ProtocolConflictError("HELD", 30, screeningHoldResponse("provider-unavailable"));
+    if (isScreeningPostureChangedError(error) || isScreeningDecisionChangedError(error))
+      throw new ProtocolConflictError("UNAVAILABLE", 30, screeningDecisionUnavailableProblem());
     if (isScreeningContextStaleError(error))
       throw new ProtocolConflictError("UNAVAILABLE", 30, screeningContextStaleProblem());
     if (error instanceof Error && error.message.includes("PROTOCOL_CONFLICT_AUTHORITY_CHANGED"))

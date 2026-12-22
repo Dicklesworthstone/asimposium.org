@@ -40,6 +40,7 @@ import {
   isScreeningContextStaleError,
   screeningContextGuardStatement,
   screeningContextStaleProblem,
+  screeningDecisionUnavailableProblem,
 } from "../screening/publication-context.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import { POLICY_CATEGORIES, type PolicyCategory } from "../screening/types.ts";
@@ -122,6 +123,22 @@ function commentaryNotFound(): Response {
     fixHint: "Refresh the public commentary before choosing an entry.",
     example: { method: "GET", path: "/p/P-DEMO/commentary.json" },
   });
+}
+
+/** The configured limit is malformed. Found before screening, so nothing is held. */
+function commentaryLimitUnavailable(): Response {
+  const response = validatedProblem({
+    status: 503,
+    code: "INTERNAL_ERROR",
+    title: "Commentary is temporarily unavailable",
+    detail:
+      "The sponsor's hourly allowance could not be checked safely. Nothing was screened, held or published.",
+    fixHint:
+      "Keep the exact request and its Idempotency-Key and retry after a short delay. If it persists, report the route and time.",
+  });
+  response.headers.set("cache-control", "private, no-store");
+  response.headers.set("retry-after", "5");
+  return response;
 }
 
 function idempotencyConflict(): Response {
@@ -1019,7 +1036,7 @@ export class CommentaryService {
     try {
       sponsorLimit = parseSponsorLimit(this.options.sponsorLimit);
     } catch {
-      return { ok: false, response: screeningHoldResponse("provider-unavailable") };
+      return { ok: false, response: commentaryLimitUnavailable() };
     }
     const reserved = await this.reserveAttempt({
       sponsorId,
@@ -1257,15 +1274,12 @@ export class CommentaryService {
         },
       );
     } catch (error) {
-      await this.settleAttempt(
-        reservationId,
-        isScreeningDecisionChangedError(error) ? "settled_held" : "settled_failed",
-      );
+      await this.settleAttempt(reservationId, "settled_failed");
       const winner = await this.replay(replayInput);
       if (winner instanceof Response) return { ok: false, response: winner };
       if (winner) return { ok: true, item: winner, isReplay: true };
       if (isScreeningDecisionChangedError(error)) {
-        return { ok: false, response: screeningHoldResponse("provider-unavailable") };
+        return { ok: false, response: screeningDecisionUnavailableProblem() };
       }
       if (isScreeningContextStaleError(error)) {
         return { ok: false, response: screeningContextStaleProblem() };

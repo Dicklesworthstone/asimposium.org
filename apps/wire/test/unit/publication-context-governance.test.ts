@@ -235,12 +235,11 @@ test("operator rejection during sponsor revision cannot publish the declined sta
         );
       }),
     );
-    assert.equal(response.status, 202, await response.clone().text());
-    assert.deepEqual(await response.json(), {
-      code: "SCREENING_HOLD",
-      coarse_category: "provider-unavailable",
-      appeal: "SPONSOR_APPEAL_AVAILABLE",
-    });
+    assert.equal(response.status, 503, await response.clone().text());
+    assert.equal(
+      ((await response.json()) as { code: string }).code,
+      "SCREENING_DECISION_UNAVAILABLE",
+    );
     assert.deepEqual(f.state(), before);
     assert.equal(snapshot(f).current_statement_version, 1);
     assert.equal(count(f, "problem_statement_versions"), 1);

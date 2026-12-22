@@ -10,6 +10,7 @@ import {
   SynthesisDraftResponseSchema,
   SynthesisItemSchema,
 } from "@asimposium/contracts";
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/service-envelope.ts";
 import { createApp } from "../../src/app.ts";
 import { toHex } from "../../src/auth/canonical.ts";
@@ -28,6 +29,7 @@ import {
 import { SCIENTIFIC_INDEPENDENCE_POLICY } from "../../src/ledger/scientific-checks.ts";
 import { readSynthesisPage } from "../../src/ledger/synthesis-read.ts";
 import { sponsorScreeningCases } from "../../src/moderation/appeals-store.ts";
+import { recordRefusal } from "../../src/moderation/posture.ts";
 import {
   findVerifiedExternalExpertReview,
   recordExternalExpertReview,
@@ -556,6 +558,63 @@ for (const decision of ["quarantine", "reject", "provider-error", "wrong-digest"
     }
   });
 }
+
+test("a posture that engages during draft publication is retryable, never held without a case", async () => {
+  const { f, synthesisId, publicState, reservations } = await privateSynthesisFixture();
+  try {
+    let screened = false;
+    const db = {
+      ...f.db,
+      async batch(statements: D1PreparedStatement[]) {
+        if (screened) {
+          screened = false;
+          for (const n of [1, 2, 3])
+            await recordRefusal(f.db, {
+              fellowId: FELLOW,
+              sponsorId: SPONSOR,
+              problemId: PROBLEM,
+              outcome: "reject",
+              coarseCategory: "injection",
+              inputDigest: String(n).repeat(64),
+            });
+        }
+        return f.db.batch(statements);
+      },
+    } as D1Database;
+    const before = publicState();
+    const publish = () =>
+      publishSynthesisDraftForSponsor(
+        db,
+        PROBLEM,
+        synthesisId,
+        SPONSOR,
+        draftScreening(db, SPONSOR, async (bound) => {
+          screened = f.sql.query("SELECT 1 FROM screening_refusals").get() === null;
+          return syntheticScreeningObservation(bound, {
+            decision: "pass",
+            coarse_category: "benign-context",
+            provider_status: "ok",
+          });
+        }),
+      );
+    const raced = await publish();
+    if (!(raced instanceof Response)) throw new Error("Expected a retryable answer.");
+    expect(raced.status).toBe(503);
+    expect(await raced.json()).toMatchObject({ code: "SCREENING_DECISION_UNAVAILABLE" });
+    expect(publicState()).toEqual(before);
+    expect(f.sql.query("SELECT COUNT(*) AS n FROM screening_cases").get()).toEqual({ n: 0 });
+    expect(reservations()).toEqual([{ status: "settled_failed" }]);
+    const held = await publish();
+    if (!(held instanceof Response)) throw new Error("Expected a posture hold.");
+    expect(held.status).toBe(202);
+    expect(await held.json()).toMatchObject({
+      posture: "quarantine-first",
+      case_id: expect.stringMatching(/^QC-/),
+    });
+  } finally {
+    f.sql.close();
+  }
+});
 
 test("a steward's held synthesis stays in the author's sponsor review queue", async () => {
   const { f, synthesisId, publicState } = await privateSynthesisFixture();

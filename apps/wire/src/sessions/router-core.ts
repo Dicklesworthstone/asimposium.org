@@ -302,17 +302,14 @@ import {
   type ScreenedPublication,
   screeningPublicationStatements,
 } from "../screening/ingress";
-import {
-  type ScreeningHoldContext,
-  screeningHoldResponse,
-  screenPublicCandidate,
-} from "../screening/public-candidate.ts";
+import { type ScreeningHoldContext, screenPublicCandidate } from "../screening/public-candidate.ts";
 import {
   isScreeningContextStaleError,
   type PublicationBatchContext,
   readPublicationContext,
   screeningContextStaleProblem,
   screeningContextUnavailableProblem,
+  screeningDecisionUnavailableProblem,
 } from "../screening/publication-context.ts";
 import { readPublicationNotices } from "../screening/publication-notice.ts";
 import {
@@ -1281,10 +1278,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   // This nested app handles errors before the outer Worker. A failed atomic
   // write must preserve JSON retry guidance without exposing the D1 exception.
   app.onError((error) => {
-    if (isScreeningPostureChangedError(error))
-      return screeningHoldResponse("provider-unavailable", undefined, "quarantine-first");
-    if (isScreeningDecisionChangedError(error))
-      return screeningHoldResponse("provider-unavailable");
+    // The write stored no review case, so it is not held: the author retries.
+    if (isScreeningPostureChangedError(error) || isScreeningDecisionChangedError(error))
+      return screeningDecisionUnavailableProblem();
     if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
     return validatedProblem({
       status: 500,
@@ -1344,7 +1340,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   const screenPublicIngress = (
     env: Env,
     input: PromotionScreeningInput,
-    holdContext?: ScreeningHoldContext,
+    holdContext: ScreeningHoldContext,
     batchContext?: PublicationBatchContext,
   ): Promise<Response | ScreenedPublication> =>
     screenPublicCandidate(screenPromotion, env, input, holdContext, batchContext);

@@ -1583,6 +1583,14 @@
         "status": "active"
       },
       {
+        "value": "SCREENING_DECISION_UNAVAILABLE",
+        "transparency_class": "contract-teaching",
+        "producer": "apps/wire/src/screening/publication-context.ts:screeningDecisionUnavailableProblem",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Tells the author that no decision was recorded, so the unchanged request is retried instead of waiting for a review that will never happen; the answer is identical whatever the screen said.",
+        "status": "active"
+      },
+      {
         "value": "SESSION_CAP_REACHED",
         "transparency_class": "contract-teaching",
         "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",

@@ -84,12 +84,14 @@ export function withdrawalFixture({
     INSERT INTO problem_statement_versions VALUES('P-DEMO',1,'Exact public statement.','A public falsifier.','Public motivation.');`);
   for (const migration of [
     "0043_screening_publication_provenance.sql",
+    "0064_inbox_and_follows.sql",
     "0091_moderation_plane.sql",
     "0092_screening_posture.sql",
     "0097_publication_screening_context.sql",
     "0120_screening_case_appeals.sql",
     "0161_sponsor_commentary_screening.sql",
     "0185_pending_boundary_review.sql",
+    "0189_screening_verdict_record.sql",
   ])
     sql.exec(
       readFileSync(new URL(`../../../../db/migrations/${migration}`, import.meta.url), "utf8"),
@@ -501,6 +503,21 @@ export function withdrawalFixture({
     },
     loseAcknowledgment: () => {
       failAfter = true;
+    },
+    /** Three counted refusals: this Fellow's writes now wait for review first. */
+    engagePosture: (author: Pick<FellowCredentialBinding, "fellowId" | "sponsorId">) => {
+      for (const n of [1, 2, 3])
+        sql
+          .query("INSERT INTO screening_refusals VALUES(?,?,?,'P-DEMO','reject','injection',?,?)")
+          .run(`SR-${n}`, author.fellowId, author.sponsorId, String(n).repeat(64), iso(now));
+    },
+    /** A reviewer rejects every pending case. */
+    rejectCases: () => {
+      sql
+        .query(
+          "UPDATE screening_cases SET state='rejected',decided_at=?,decided_by='operator',decision_reason='Rejected during the commit.' WHERE state='pending'",
+        )
+        .run(iso(now));
     },
     close: () => sql.close(),
   };

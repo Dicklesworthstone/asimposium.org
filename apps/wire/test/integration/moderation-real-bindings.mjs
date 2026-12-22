@@ -1238,6 +1238,110 @@ await runModerationJourney(
       }),
     );
 
+    // 9b. An answer never claims a review case that is not stored, whatever the
+    //     screen said; the first real verdict after an outage reaches only the
+    //     operator (asimposiumorg-rc1222-epic-ejsx.26).
+    checkpoint("screening-case-store");
+    const unstoredAnswers = [];
+    for (const [mode, status, category] of [
+      ["quarantine", 202, "injection"],
+      ["reject", 403, "injection"],
+      ["boundary-hold", 202, "dual-use-boundary"],
+    ]) {
+      const sponsor = `usr_mod_store_${mode}`;
+      const fellow = await enroll(`mod-store-${mode}`, sponsor);
+      const fellowSession = (
+        await call("/v1/sessions", { problem_id: problem, intent: "prove" }, fellow, 201)
+      ).session_id;
+      const fellowDraft = await call(
+        `/v1/sessions/${fellowSession}/workshop`,
+        { type: "claim-draft", title: "Draft", body_md: "Private." },
+        fellow,
+        201,
+      );
+      const { fellow_id: fellowId } = await env.DB.prepare(
+        "SELECT fellow_id FROM sessions WHERE session_id = ?",
+      )
+        .bind(fellowSession)
+        .first();
+      const attempt = (statement, expected, key) =>
+        call(
+          `/v1/sessions/${fellowSession}/promote`,
+          { ...promoteBody(statement), workshop_id: fellowDraft.workshop_id },
+          fellow,
+          expected,
+          key,
+        );
+      const kept = () =>
+        env.DB.prepare(
+          `SELECT (SELECT COUNT(*) FROM events) AS events,
+            (SELECT COUNT(*) FROM moderation_log) AS logs,
+            (SELECT COUNT(*) FROM screening_cases WHERE fellow_id = ?1) AS cases,
+            (SELECT COUNT(*) FROM screening_refusals WHERE fellow_id = ?1) AS refusals,
+            (SELECT COUNT(*) FROM fellow_inbox_notices WHERE fellow_id = ?1) AS notices`,
+        )
+          .bind(fellowId)
+          .first();
+      const statement = `A statement whose ${mode} case cannot be stored at first.`;
+      const key = `case-store-${mode}`;
+      const beforeFailure = await kept();
+      await fixtures.setScreenMode(mode);
+      await env.DB.prepare(
+        `CREATE TRIGGER lane_fail_case BEFORE INSERT ON screening_cases
+         BEGIN SELECT RAISE(ABORT, 'planted case store failure'); END`,
+      ).run();
+      try {
+        unstoredAnswers.push(await attempt(statement, 503, key));
+        assert.deepEqual(await kept(), beforeFailure, "a failed case store leaves no trace");
+      } finally {
+        await env.DB.prepare("DROP TRIGGER lane_fail_case").run();
+      }
+      const stored = await attempt(statement, status, key);
+      assert.match(stored.case_id, /^QC-/);
+      assert.equal(stored.coarse_category, category);
+      assert.deepEqual(
+        await attempt(statement, status, key),
+        stored,
+        "the same key, the same case",
+      );
+      const afterRetry = await kept();
+      assert.equal(afterRetry.cases, 1, "the retry creates exactly one case");
+      assert.equal(afterRetry.refusals, 1, "the retry counts exactly one refusal");
+      assert.equal(afterRetry.events, beforeFailure.events, "nothing was published");
+
+      const delayed = `A statement first screened during an outage, then ${mode}.`;
+      await fixtures.setScreenMode("unavailable");
+      const outage = await attempt(delayed, 202);
+      assert.equal(outage.coarse_category, "provider-unavailable");
+      await fixtures.setScreenMode(mode);
+      const answered = await attempt(delayed, status);
+      assert.equal(answered.case_id, outage.case_id);
+      const { items } = await operatorCall(
+        "GET",
+        "/v1/operators/quarantine",
+        "operator.quarantine.list",
+      );
+      const queued = items.find((entry) => entry.id === outage.case_id);
+      assert.equal(queued?.later_screening?.verdict, mode === "reject" ? "reject" : "quarantine");
+      assert.equal(queued.later_screening.coarse_category, category);
+      assert.equal(queued.later_screening.same_context, true);
+      const sponsorView = await sponsorCall(
+        sponsor,
+        "GET",
+        `/v1/sponsors/screening-cases/${outage.case_id}`,
+        "sponsor.screening-cases.read",
+        undefined,
+        200,
+        "/v1/sponsors/screening-cases/:caseId",
+      );
+      for (const face of [stored, answered, sponsorView, await call("/moderation/log.json")])
+        assert.doesNotMatch(JSON.stringify(face), /later_screening|score_bands/);
+    }
+    assert.equal(unstoredAnswers[0].code, "SCREENING_DECISION_UNAVAILABLE");
+    for (const answer of unstoredAnswers)
+      assert.deepEqual(answer, unstoredAnswers[0], "the answer does not reveal the verdict");
+    await fixtures.setScreenMode("pass");
+
     // 10. Graduated posture (Fable §9.1): three content refusals of distinct
     //     bytes make a Fellow quarantine-first; provider outages never count.
     const POSTURE_OWNER = "usr_mod_posture";
@@ -1440,15 +1544,13 @@ await runModerationJourney(
        BEGIN SELECT RAISE(ABORT, 'planted posture notice failure'); END`,
     ).run();
     const logsBeforeFailure = screeningRecords().length;
-    let thirdDenialCaseId;
     try {
-      // The policy refusal still stands and retains its pending case, but the
-      // failed posture notice rolls back the refusal count so posture cannot
-      // silently engage. Retrying the same bytes completes the transition.
-      const refusalOnNoticeFailure = await flaggedPromote("Refused statement number 3.", 403);
-      assert.equal(refusalOnNoticeFailure.code, "POLICY_DENIED");
-      assert.match(refusalOnNoticeFailure.case_id, /^QC-/);
-      thirdDenialCaseId = refusalOnNoticeFailure.case_id;
+      // The refusal count, its notice and the case commit together. A failed
+      // notice therefore stores nothing, and the answer claims nothing.
+      const refusalOnNoticeFailure = await flaggedPromote("Refused statement number 3.", 503);
+      assert.equal(refusalOnNoticeFailure.code, "SCREENING_DECISION_UNAVAILABLE");
+      assert.equal(refusalOnNoticeFailure.case_id, undefined);
+      assert.equal(await retainedDenialCases(), 2, "no case without its refusal count");
       assert.equal(await refusalCount(two[0].fellow_id), 2, "triggering refusal rolled back");
       assert.equal(screeningRecords().length, logsBeforeFailure, "no uncommitted denial log");
       assert.equal((await postureOf(POSTURE_OWNER))[0]?.quarantine_first, false);
@@ -1456,7 +1558,7 @@ await runModerationJourney(
       await env.DB.prepare("DROP TRIGGER lane_fail_posture_notice").run();
     }
     const durableDenial = await flaggedPromote("Refused statement number 3.", 403);
-    assert.equal(durableDenial.case_id, thirdDenialCaseId);
+    assert.match(durableDenial.case_id, /^QC-/);
     assert.equal(await retainedDenialCases(), 3);
     const three = await postureOf(POSTURE_OWNER);
     assert.equal(three[0]?.quarantine_first, true, "the third refusal flips the posture");

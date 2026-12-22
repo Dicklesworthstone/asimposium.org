@@ -31,6 +31,7 @@ function fixture() {
     "0092_screening_posture.sql",
     "0161_sponsor_commentary_screening.sql",
     "0185_pending_boundary_review.sql",
+    "0189_screening_verdict_record.sql",
   ]) {
     sql.exec(readFileSync(new URL(`../../../../db/migrations/${name}`, import.meta.url), "utf8"));
   }

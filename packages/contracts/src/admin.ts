@@ -4,9 +4,11 @@ import { SponsorIdSchema } from "./enrollment.ts";
 import { IntegrityCaseIdSchema } from "./integrity-cases.ts";
 import { ReportReasonSchema } from "./moderation.ts";
 import {
+  ScreeningCategoryScoreBandsSchema,
   ScreeningCoarseCategorySchema,
   ScreeningDecisionPathSchema,
   ScreeningDigestSchema,
+  ScreeningOutcomeSchema,
   ScreeningProviderStatusSchema,
   ScreeningPublicationContextInputSchema,
   ScreeningReviewStateSchema,
@@ -47,9 +49,26 @@ export const AdminReportStatusSchema = z.enum(ADMIN_REPORT_STATUSES);
 export type AdminReportStatus = z.infer<typeof AdminReportStatusSchema>;
 
 /**
+ * The first real verdict on a case that opened while screening was down. The
+ * author's answer never changes with it; a reviewer needs it to judge the case.
+ */
+export const AdminLaterScreeningSchema = z
+  .object({
+    observed_at: z.string().datetime({ offset: true }).max(40),
+    verdict: ScreeningOutcomeSchema,
+    coarse_category: ScreeningCoarseCategorySchema,
+    /** False when the public context differed from the one this case retains. */
+    same_context: z.boolean(),
+    category_score_bands: ScreeningCategoryScoreBandsSchema.optional(),
+  })
+  .strict();
+export type AdminLaterScreening = z.infer<typeof AdminLaterScreeningSchema>;
+
+/**
  * Quarantine item representation for the operator admin queue.
- * Provenance is included; body, detector prompt, raw regex patterns, scores,
- * and hidden reasoning are excluded (Rule A5/A11 / Fable §7.7 / ADR-18).
+ * Provenance and coarse score bands are included; body, detector prompt, raw
+ * regex patterns, raw scores, and hidden reasoning are excluded (Rule A5/A11 /
+ * Fable §7.7 / ADR-18).
  */
 const QuarantineItemFields = {
   id: z.string().min(1).max(128),
@@ -59,6 +78,8 @@ const QuarantineItemFields = {
   context_frontier_digest: ScreeningDigestSchema,
   reviewer_state: ScreeningReviewStateSchema,
   appeal_status: z.enum(["none", "pending", "adjudicated"]).default("none"),
+  category_score_bands: ScreeningCategoryScoreBandsSchema.optional(),
+  later_screening: AdminLaterScreeningSchema.optional(),
 };
 export const AdminQuarantineItemSchema = z.union([
   z

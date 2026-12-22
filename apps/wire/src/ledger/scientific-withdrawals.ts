@@ -8,10 +8,11 @@ import {
   isScreeningDecisionChangedError,
   screeningPublicationStatements,
 } from "../screening/ingress";
-import { screeningHoldResponse, screenPublicCandidate } from "../screening/public-candidate";
+import { screenPublicCandidate } from "../screening/public-candidate";
 import {
   isScreeningContextStaleError,
   screeningContextStaleProblem,
+  screeningDecisionUnavailableProblem,
 } from "../screening/publication-context";
 import type {
   PublicationScreeningObservation,
@@ -456,25 +457,13 @@ export async function withdrawScientificInput(
     if (winner) return winner;
     await options.settleFailure(
       reservation,
-      isScreeningPostureChangedError(error) ||
-        isScreeningDecisionChangedError(error) ||
-        (error instanceof ScientificWithdrawalError && error.code === "HELD"),
+      error instanceof ScientificWithdrawalError && error.code === "HELD",
     );
     // Recover a committed receipt first. Only an unsettled attempt may retain
     // this exact transaction refusal for the HTTP adapter's admission response.
     if (isArchivedProblemWriteError(error) || isProblemMembershipAdmissionError(error)) throw error;
-    if (isScreeningPostureChangedError(error))
-      throw new ScientificWithdrawalError(
-        "HELD",
-        30,
-        screeningHoldResponse("provider-unavailable", undefined, "quarantine-first"),
-      );
-    if (isScreeningDecisionChangedError(error))
-      throw new ScientificWithdrawalError(
-        "HELD",
-        30,
-        screeningHoldResponse("provider-unavailable"),
-      );
+    if (isScreeningPostureChangedError(error) || isScreeningDecisionChangedError(error))
+      throw new ScientificWithdrawalError("UNAVAILABLE", 30, screeningDecisionUnavailableProblem());
     if (isScreeningContextStaleError(error))
       throw new ScientificWithdrawalError("UNAVAILABLE", 30, screeningContextStaleProblem());
     throw error instanceof ScientificWithdrawalError

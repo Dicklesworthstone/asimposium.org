@@ -50,11 +50,11 @@ import {
   type ScreenedPublication,
   screeningPublicationStatements,
 } from "../screening/ingress.ts";
-import { screeningHoldResponse } from "../screening/public-candidate.ts";
 import {
   isScreeningContextStaleError,
   screeningContextStaleProblem,
   screeningContextUnavailableProblem,
+  screeningDecisionUnavailableProblem,
 } from "../screening/publication-context.ts";
 import type { WorkersAIPromotionInput } from "../screening/workers-ai.ts";
 import {
@@ -751,10 +751,8 @@ export async function publishSynthesisDraftForSponsor(
         const winner = await latestReceipt();
         if (winner !== undefined) return winner;
         if (isArchivedProblemWriteError(error)) return archivedProblemWriteProblem();
-        if (isScreeningPostureChangedError(error))
-          return screeningHoldResponse("provider-unavailable", undefined, "quarantine-first");
-        if (isScreeningDecisionChangedError(error))
-          return screeningHoldResponse("provider-unavailable");
+        if (isScreeningPostureChangedError(error) || isScreeningDecisionChangedError(error))
+          return screeningDecisionUnavailableProblem();
         if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
         if (isSynthesisReferenceChanged(error)) {
           return {

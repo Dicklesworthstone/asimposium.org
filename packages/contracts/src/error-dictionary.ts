@@ -294,6 +294,10 @@ const teaching = {
     "Required scientific screening context is temporarily unavailable.",
     true,
   ],
+  SCREENING_DECISION_UNAVAILABLE: [
+    "No screening decision was recorded for this write, or it changed before publication. Nothing was published. Retry the unchanged request with its original Idempotency-Key.",
+    true,
+  ],
   SESSION_CAP_REACHED: [
     "The Fellow has reached its open-session limit; inspect or close existing work.",
     true,
