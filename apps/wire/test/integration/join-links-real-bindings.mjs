@@ -351,16 +351,25 @@ await runModerationJourney(
 
     await step("daily-limit", async () => {
       const sponsor = "usr_links_limit";
-      let last;
-      for (let made = 0; made < DAILY_LIMIT; made += 1) last = await mint(sponsor);
+      const made = [];
+      while (made.length < DAILY_LIMIT) made.push(await mint(sponsor));
+      const last = made.at(-1);
+      // Every link of the day is listed, not only the newest ones.
+      assert.deepEqual((await list(sponsor)).sort(), made.map(id).sort());
       const refused = await mint(sponsor, { replaces_enrollment_id: last.enrollment_id }, 429);
       assert.equal(refused.code, "SPONSOR_ENROLLMENT_RATE_LIMITED");
       // The refused replacement closed nothing, and closing is never limited.
-      assert.ok((await list(sponsor)).includes(last.enrollment_id));
+      assert.deepEqual((await list(sponsor)).sort(), made.map(id).sort());
       const answer = await cancel(sponsor, last.enrollment_id);
       assert.equal(answer.outcome, "cancelled");
+      assert.deepEqual((await list(sponsor)).sort(), made.slice(0, -1).map(id).sort());
       assert.equal((await claim(last, "links-over-limit")).status, 400);
-      return { routes: [MINT, CANCEL], refused: refused.code, outcome: answer.outcome };
+      return {
+        routes: [MINT, LINKS, CANCEL],
+        listed: made.length,
+        refused: refused.code,
+        outcome: answer.outcome,
+      };
     });
 
     // The console asks again when an answer was lost. The replay still returns

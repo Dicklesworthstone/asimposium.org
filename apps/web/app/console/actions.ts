@@ -74,7 +74,10 @@ export type MintResult =
       readonly proposalWaiting?: true;
     };
 
-export type CancelLinkResult = { readonly ok: boolean; readonly message: string };
+export type CancelLinkResult =
+  | { readonly ok: true; readonly message: string }
+  /** `linkIsClosed`: nobody can use the link any more, although this cancel did not close it. */
+  | { readonly ok: false; readonly message: string; readonly linkIsClosed: boolean };
 
 export type DeviceLookupResult =
   | { readonly ok: true; readonly card: EnrollmentApprovalCard }
@@ -834,9 +837,10 @@ function replacementRefusal(
 /** Close an unused link. It only takes access away, so it needs no recent sign-in. */
 export async function cancelJoinLink(enrollmentId: string): Promise<CancelLinkResult> {
   const sponsor = await requireSponsorId();
-  if (!sponsor.ok) return sponsor;
+  if (!sponsor.ok) return { ...sponsor, linkIsClosed: false };
   const request = SponsorLinkCancelRequestSchema.safeParse({ enrollment_id: enrollmentId });
-  if (!request.success) return { ok: false, message: "This link id is invalid." };
+  if (!request.success)
+    return { ok: false, linkIsClosed: false, message: "This link id is invalid." };
   const result = await stoaCancelLink(sponsor.sponsorId, request.data.enrollment_id);
   if (result.ok) {
     bestEffortEnrollmentCacheInvalidation(() => revalidatePath("/console"));
@@ -851,17 +855,23 @@ export async function cancelJoinLink(enrollmentId: string): Promise<CancelLinkRe
   if (result.linkState === "claimed-waiting")
     return {
       ok: false,
+      linkIsClosed: true,
       message:
         "Someone has already used this link. Their request is under Pending proposals: deny it if you do not recognise it.",
     };
   if (result.linkState === "claimed-decided")
-    return { ok: false, message: "This link was already used, and you have decided on that request." };
+    return {
+      ok: false,
+      linkIsClosed: true,
+      message: "This link was already used, and you have decided on that request.",
+    };
   return {
     ok: false,
+    linkIsClosed: false,
     message:
       result.reason === "refused"
         ? (result.detail ?? "The agent host refused to cancel this link.")
-        : "The agent host did not confirm that the link is cancelled. Try again: cancelling twice does no harm.",
+        : "The agent host did not confirm that the link is cancelled.",
   };
 }
 

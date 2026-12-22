@@ -4,7 +4,7 @@ import type { MintEnrollmentRequest, SponsorUnusedLink } from "@asimposium/contr
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
-import { cancelJoinLink } from "./actions";
+import { type CancelLinkResult, cancelJoinLink } from "./actions";
 
 /** The list as the page read it. `readAt` is this server's clock just before the read. */
 export type UnusedLinksView =
@@ -27,16 +27,102 @@ export function replacementRequest(link: SponsorUnusedLink): MintEnrollmentReque
   };
 }
 
-/** Whether a link shown on this page has stopped working since it was checked. */
-export function shownLinkIsGone(
-  shown: { readonly enrollmentId: string; readonly checkedAt: number },
+/** What is known about the link on this page. Only the list can say that it
+ * works, and a list that was read after the last check knows better. */
+export function shownLinkState(
+  shown: { readonly enrollmentId: string; readonly checked: boolean; readonly checkedAt: number },
   view: UnusedLinksView,
-): boolean {
+): "ready" | "gone" | "unchecked" {
+  if (view.state === "live" && view.readAt > shown.checkedAt)
+    return view.links.some((link) => link.enrollment_id === shown.enrollmentId) ? "ready" : "gone";
+  return shown.checked ? "ready" : "unchecked";
+}
+
+/** What stands above the block with the link. An unchecked link is never called ready. */
+export function ShownLinkIntro({
+  state,
+  checking,
+  checkedAgain,
+  onCheckAgain,
+}: {
+  readonly state: "ready" | "unchecked";
+  readonly checking: boolean;
+  readonly checkedAgain: boolean;
+  readonly onCheckAgain: () => void;
+}) {
   return (
-    view.state === "live" &&
-    view.readAt > shown.checkedAt &&
-    !view.links.some((link) => link.enrollment_id === shown.enrollmentId)
+    <>
+      <p className="sr-only" aria-live="polite">
+        {state === "ready"
+          ? "Your one-time join URL is ready below."
+          : "Your one-time join URL could not be checked. It may no longer work."}
+      </p>
+      {state === "ready" ? null : (
+        <div className="reduce-panel">
+          <p>
+            <strong>This link could not be checked.</strong> This page could not read the list of
+            your unused links. If you made the link earlier, it may have been used, cancelled or
+            replaced since, or it may have expired.
+          </p>
+          <button className="btn-quiet" type="button" disabled={checking} onClick={onCheckAgain}>
+            {checking ? "Checking…" : "Check again"}
+          </button>
+          <p className="quiet" role="status">
+            {checkedAgain && !checking
+              ? "The list still could not be read. Try again in a moment."
+              : null}
+          </p>
+        </div>
+      )}
+    </>
   );
+}
+
+/** A replacement that has been asked for and has no answer yet. */
+export function ReplacementPanel({
+  enrollmentId,
+  running,
+  onRetry,
+}: {
+  readonly enrollmentId: string;
+  readonly running: boolean;
+  readonly onRetry: () => void;
+}) {
+  return (
+    <div className="reduce-panel" role="status">
+      <p>
+        {running ? (
+          <>
+            Replacing <code>{enrollmentId}</code>. The old link may still work until the new one
+            appears here.
+          </>
+        ) : (
+          <>
+            The replacement of <code>{enrollmentId}</code> is not confirmed. The old link may still
+            work until it is.
+          </>
+        )}
+      </p>
+      <button className="btn-quiet" type="button" disabled={running} onClick={onRetry}>
+        {running ? "Waiting for the answer…" : "Retry this replacement"}
+      </button>
+    </div>
+  );
+}
+
+/** What to say about a cancel, and whether to offer it again. No result means no answer. */
+export function cancelNotice(
+  enrollmentId: string,
+  result: CancelLinkResult | undefined,
+): { readonly text: string; readonly retry: boolean } {
+  if (result !== undefined && (result.ok || result.linkIsClosed))
+    return { text: `${enrollmentId}: ${result.message}`, retry: false };
+  return {
+    text: `${enrollmentId}: This link may still work. ${
+      result?.message ?? "This page could not reach the server."
+    } Try again: cancelling twice does no harm.`,
+    retry: true,
+  };
 }
 
 /** Every link that nobody has used yet, each with a way to replace or cancel it. */
@@ -53,29 +139,33 @@ export function UnusedLinks({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    readonly enrollmentId: string;
+    readonly text: string;
+    readonly retry: boolean;
+  } | null>(null);
 
   if (view.state === "absent") return null;
   if (view.state === "unavailable")
     return (
       <p className="quiet" role="status">
-        Your unused links could not be read. Reload this page to see or cancel them.
+        Your unused links could not be read.
+        {replacing === "waits-for-link-above" ? null : " Reload this page to see or cancel them."}
       </p>
     );
 
   const cancel = (enrollmentId: string): void => {
     setNotice(null);
     startTransition(async () => {
+      let result: CancelLinkResult | undefined;
       try {
-        const result = await cancelJoinLink(enrollmentId);
-        setNotice(`${enrollmentId}: ${result.message}`);
-        // The list and the pending requests may both have changed.
-        router.refresh();
+        result = await cancelJoinLink(enrollmentId);
       } catch {
-        setNotice(
-          `${enrollmentId}: This page could not reach the server, so the link may still work. Try again.`,
-        );
+        // No answer at all: the notice says that the link may still work.
       }
+      setNotice({ enrollmentId, ...cancelNotice(enrollmentId, result) });
+      // The list and the pending requests may both have changed.
+      if (result !== undefined) router.refresh();
     });
   };
 
@@ -148,8 +238,19 @@ export function UnusedLinks({
         </>
       )}
       <p className="quiet" role="status">
-        {notice}
+        {notice?.text}
       </p>
+      {notice?.retry ? (
+        <button
+          className="btn-quiet"
+          type="button"
+          disabled={pending}
+          aria-label={`Try again to cancel link ${notice.enrollmentId}`}
+          onClick={() => cancel(notice.enrollmentId)}
+        >
+          Try again
+        </button>
+      ) : null}
     </div>
   );
 }

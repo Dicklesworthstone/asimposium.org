@@ -270,6 +270,7 @@ export async function startLocalTarget({
     const observations = [];
     let observationOrder = 0;
     let dropModerationReply;
+    let failingPath;
     // Ephemeral in-memory response buffers keyed by hashed bearer token so
     // payload_waterfall computes gzip redundancy & prefix overlap without ever
     // storing raw response bodies or tokens on disk or in observation records.
@@ -363,6 +364,7 @@ export async function startLocalTarget({
       let response;
       let bytes;
       try {
+        if (failingPath === url.pathname) throw new Error("Planned transport failure");
         response = await worker.fetch(url.href, {
           method: req.method,
           headers,
@@ -582,6 +584,10 @@ export async function startLocalTarget({
         )
           throw new Error("Invalid or overlapping moderation reply loss");
         dropModerationReply = path;
+      },
+      /** Until it is called with undefined, no request to this path reaches the Worker. */
+      failRequestsTo(path) {
+        failingPath = path;
       },
       sponsor: signed.bind(null, "sponsor"),
       operator: signed.bind(null, "operator"),

@@ -185,16 +185,30 @@ test("cancelling names exactly the chosen link and reports what happened", async
     message: "The link had already stopped working.",
   });
 
-  for (const [outcome, text] of [
-    [refused("ENROLLMENT_LINK_NOT_ACTIVE", "claimed-waiting"), "deny it"],
-    [refused("ENROLLMENT_LINK_NOT_ACTIVE", "claimed-decided"), "you have decided"],
-    [{ ok: false, reason: "unreachable" }, "did not confirm"],
-  ] as const) {
+  const failed: [Refused, string, boolean][] = [
+    [refused("ENROLLMENT_LINK_NOT_ACTIVE", "claimed-waiting"), "deny it", true],
+    [refused("ENROLLMENT_LINK_NOT_ACTIVE", "claimed-decided"), "you have decided", true],
+    [{ ok: false, reason: "unreachable" }, "did not confirm", false],
+    [{ ...refused("INTERNAL_ERROR"), detail: "Please wait." }, "Please wait.", false],
+  ];
+  for (const [outcome, text, linkIsClosed] of failed) {
     answer.cancel = outcome;
     const result = await actions.cancelJoinLink(OLD);
-    expect(result.ok).toBe(false);
+    expect(result).toMatchObject({ ok: false, linkIsClosed });
     expect(result.message).toContain(text);
+    const notice = links.cancelNotice(OLD, result);
+    expect(notice.text).toContain(text);
+    expect(notice.retry).toBe(!linkIsClosed);
+    expect(notice.text.includes("may still work")).toBe(!linkIsClosed);
   }
+  // Not even this page's own server answered.
+  const silent = links.cancelNotice(OLD, undefined);
+  expect(silent.retry).toBe(true);
+  expect(silent.text).toContain(`${OLD}: This link may still work.`);
+  expect(links.cancelNotice(OLD, { ok: true, message: "Cancelled." })).toEqual({
+    text: `${OLD}: Cancelled.`,
+    retry: false,
+  });
 });
 
 test("a replacement asks for the same access and lifetime, and names the old link", () => {
@@ -215,16 +229,61 @@ test("a replacement asks for the same access and lifetime, and names the old lin
   });
 });
 
-test("a shown link is called dead only by a list that was read after it was checked", () => {
-  const shown = { enrollmentId: LINK, checkedAt: 1_000 };
+test("only a list says that a shown link works or is gone, and a later list knows better", () => {
   const view = (readAt: number, ids: string[]) =>
     ({ state: "live", readAt, links: ids.map((id) => link(id)) }) as const;
-  expect(links.shownLinkIsGone(shown, view(1_001, [OLD]))).toBe(true);
-  expect(links.shownLinkIsGone(shown, view(1_001, [OLD, LINK]))).toBe(false);
-  // The page was rendered before the link existed.
-  expect(links.shownLinkIsGone(shown, view(999, []))).toBe(false);
-  expect(links.shownLinkIsGone(shown, { state: "unavailable" })).toBe(false);
-  expect(links.shownLinkIsGone(shown, { state: "absent" })).toBe(false);
+  for (const [checked, before] of [
+    [true, "ready"],
+    [false, "unchecked"],
+  ] as const) {
+    const shown = { enrollmentId: LINK, checked, checkedAt: 1_000 };
+    expect(links.shownLinkState(shown, view(1_001, [OLD]))).toBe("gone");
+    expect(links.shownLinkState(shown, view(1_001, [OLD, LINK]))).toBe("ready");
+    // The page was rendered before the link existed.
+    expect(links.shownLinkState(shown, view(999, []))).toBe(before);
+    expect(links.shownLinkState(shown, { state: "unavailable" })).toBe(before);
+    expect(links.shownLinkState(shown, { state: "absent" })).toBe(before);
+  }
+});
+
+test("a link that could not be checked is never called ready", () => {
+  type Props = Parameters<typeof links.ShownLinkIntro>[0];
+  const render = (props: Partial<Props>) =>
+    renderToStaticMarkup(
+      <links.ShownLinkIntro
+        state="unchecked"
+        checking={false}
+        checkedAgain={false}
+        onCheckAgain={() => {}}
+        {...props}
+      />,
+    );
+  const unchecked = render({});
+  expect(unchecked).not.toMatch(/ready/i);
+  // Also the line for screen readers, which comes first.
+  expect(unchecked).toMatch(/^<p class="sr-only"[^>]*>[^<]*could not be checked/);
+  expect(unchecked).toContain("Check again");
+  expect(unchecked).not.toContain("still could not be read");
+  expect(render({ checking: true, checkedAgain: true })).toMatch(/disabled=""[^>]*>Checking…/);
+  expect(render({ checkedAgain: true })).toContain("The list still could not be read.");
+
+  const ready = render({ state: "ready" });
+  expect(ready).toContain("Your one-time join URL is ready below.");
+  expect(ready).not.toContain("Check again");
+});
+
+test("a running replacement is not called unconfirmed", () => {
+  const render = (running: boolean) =>
+    renderToStaticMarkup(
+      <links.ReplacementPanel enrollmentId={OLD} running={running} onRetry={() => {}} />,
+    );
+  expect(render(true)).toContain(`Replacing <code>${OLD}</code>`);
+  expect(render(true)).not.toContain("not confirmed");
+  expect(render(true)).toMatch(/<button[^>]*disabled/);
+  expect(render(false)).toContain("is not confirmed");
+  expect(render(false)).toContain("Retry this replacement");
+  expect(render(false)).not.toContain("disabled");
+  for (const running of [true, false]) expect(render(running)).toContain("may still");
 });
 
 test("every unused link has its own replace and cancel button", () => {
@@ -255,5 +314,9 @@ test("every unused link has its own replace and cancel button", () => {
 
   // An agent host without the list shows nothing; a failed read says so.
   expect(render({ state: "absent" })).toBe("");
-  expect(render({ state: "unavailable" })).toContain("could not be read");
+  expect(render({ state: "unavailable" })).toContain("Reload this page");
+  // A reload would take the link above off the page; its "Check again" reads the list too.
+  const besideALink = render({ state: "unavailable" }, "waits-for-link-above");
+  expect(besideALink).toContain("could not be read");
+  expect(besideALink).not.toContain("Reload");
 });

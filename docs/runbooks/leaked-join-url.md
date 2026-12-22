@@ -32,6 +32,6 @@ Visiting a join URL is **never** authorization. The `#v1.<secret>` fragment stay
 ## Local Workerd/D1 Rehearsal Checklist
 
 1. Mint a join URL in local Workerd/D1, simulate an unauthorized claim with the `#v1.<secret>` fragment, and confirm the claim creates ONLY a `pending` proposal (no bearer token issued).
-2. Deny the proposal as sponsor; verify polling returns a flat opaque refusal (`PAIRING_INVALID` / `PROPOSAL_NOT_PENDING`) and never issues a token.
+2. Deny the proposal as sponsor; verify that polling `POST /v1/fellows/flow` answers 200 with `{"status":"access_denied"}` and never issues a token.
 3. Verify the leaked fragment never appears in D1 rows or Worker logs.
 4. Mint, replace and cancel links, and confirm that a replaced, cancelled, used, expired and invented link all give one identical answer: `node apps/wire/test/integration/join-links-real-bindings.mjs`.

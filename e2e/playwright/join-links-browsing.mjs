@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { fellowPost } from "../gauntlet/local-product-flow.mjs";
 
 const SPONSOR = "usr_agora_join_links";
+const LIST = "/v1/enrollments/links";
 const DEAD_TEXT =
   "This link is expired, used, replaced or mistyped. Ask your sponsor for a new one.";
 
@@ -40,6 +41,9 @@ export async function joinLinksJourney({
     const cancelButtons = page.getByRole("button", { name: /^Cancel link / });
     const block = page.locator("pre.join-url");
     const alert = page.locator("main").getByRole("alert");
+    const status = page.locator("main").getByRole("status");
+    /** Everything the page says, also to a screen reader. */
+    const words = () => page.locator("main").textContent();
     const says = (locator, text) => locator.filter({ hasText: text }).waitFor({ timeout: 20_000 });
     const open = async () => {
       await page.goto(`${agora.origin}/console`, { waitUntil: "load" });
@@ -151,7 +155,7 @@ export async function joinLinksJourney({
     // The answer is lost with the page; then the link is cancelled, then recovered.
     await open();
     await button(`Cancel link ${third.id}`).click();
-    await says(page.locator("main").getByRole("status"), "Cancelled. The link no longer works.");
+    await says(status, "Cancelled. The link no longer works.");
     await lists();
     await button("Recover the exact mint").click();
     await says(alert, "no longer works");
@@ -176,6 +180,110 @@ export async function joinLinksJourney({
     );
     await button("Done").click();
     await button("Mint a join URL").waitFor();
+
+    // The list cannot be read, so nobody knows whether the link below still works.
+    const saysReady = async () => (await words()).includes("Your one-time join URL is ready below.");
+    const saysUnchecked = async () => (await words()).includes("This link could not be checked.");
+    await button("Mint a join URL").click();
+    const fifth = await shown();
+    await lists(fifth.id);
+    const checkedIsReady = (await saysReady()) && !(await saysUnchecked());
+    await open();
+    await button(`Cancel link ${fifth.id}`).click();
+    await says(status, "Cancelled. The link no longer works.");
+    target.failRequestsTo(LIST);
+    await button("Recover the exact mint").click();
+    const recovered = await shown();
+    record(
+      "join links: a recovered link that could not be checked is never called ready",
+      checkedIsReady && recovered.id === fifth.id && !(await saysReady()) && (await saysUnchecked()),
+    );
+    await button("Check again").click();
+    await says(status, "The list still could not be read.");
+    const stillWithinReach = (await block.count()) === 1 && !(await saysReady());
+    target.failRequestsTo(undefined);
+    await button("Check again").click();
+    await page.getByText(`Your join link ${fifth.id} no longer works.`).waitFor({ timeout: 20_000 });
+    record(
+      "join links: Check again takes a dead link off the page as soon as the list can be read",
+      stillWithinReach && (await block.count()) === 0 && !(await page.content()).includes(fifth.secret),
+    );
+    await button("Done").click();
+
+    target.failRequestsTo(LIST);
+    await button("Mint a join URL").click();
+    const sixth = await shown();
+    const uncheckedAtFirst = !(await saysReady()) && (await saysUnchecked());
+    target.failRequestsTo(undefined);
+    await button("Check again").click();
+    await lists(sixth.id);
+    record(
+      "join links: Check again calls a working link ready",
+      uncheckedAtFirst && (await saysReady()) && !(await saysUnchecked()) &&
+        (await shown()).id === sixth.id,
+    );
+    await button("Done").click();
+
+    target.failRequestsTo(`/v1/enrollments/${sixth.id}/cancel`);
+    await button(`Cancel link ${sixth.id}`).click();
+    await says(status, "This link may still work.");
+    const kept = (await listed()).join() === sixth.id;
+    target.failRequestsTo(undefined);
+    await button(`Try again to cancel link ${sixth.id}`).click();
+    await says(status, "Cancelled. The link no longer works.");
+    await lists();
+    record("join links: a cancel that failed says so and can be repeated", kept);
+
+    // A first task without spaces, and a replacement whose answer is lost.
+    const long = await target.sponsor(SPONSOR, "POST", "/v1/enrollments", "enrollment.mint", {
+      requested_scopes: ["review"],
+      first_directive: "https://example.org/".padEnd(600, "x"),
+    });
+    assert.equal(long.status, 201);
+    const longId = long.body.enrollment_id;
+    await open();
+    await lists(longId);
+    record(
+      "join links: a long first task without spaces does not widen the page on a phone",
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    );
+    const sent = Promise.withResolvers();
+    const lost = Promise.withResolvers();
+    const actionUrl = `${agora.origin}/console`;
+    // The first action prepares the request; the one that mints carries it encrypted.
+    const loseReplacement = async (route) => {
+      const request = route.request();
+      if (
+        request.method() !== "POST" ||
+        !(await request.headerValue("next-action")) ||
+        request.postData()?.includes("replaces_enrollment_id")
+      ) {
+        await route.continue();
+        return;
+      }
+      sent.resolve();
+      await lost.promise;
+      await route.abort("failed");
+    };
+    await page.route(actionUrl, loseReplacement);
+    await button(`Replace link ${longId}`).click();
+    await sent.promise;
+    await says(status, `Replacing ${longId}.`);
+    const whileRunning =
+      !(await words()).includes("is not confirmed") &&
+      (await button("Waiting for the answer…").isDisabled());
+    lost.resolve();
+    await says(status, `The replacement of ${longId} is not confirmed.`);
+    await page.unroute(actionUrl, loseReplacement);
+    await button("Retry this replacement").click();
+    const seventh = await shown();
+    await lists(seventh.id);
+    record(
+      "join links: a running replacement is called running, and unconfirmed only without an answer",
+      whileRunning && seventh.id !== longId && (await links()) === 8,
+      { links: await links() },
+    );
+    await button("Done").click();
 
     const reader = await context.newPage();
     const pages = [];

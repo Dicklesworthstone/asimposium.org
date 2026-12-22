@@ -87,7 +87,7 @@ async function harness(options?: {
   readonly withOperatorSeam?: false;
   readonly verifiedOperator?: EnrollmentRouterOptions["verifiedOperator"];
   readonly clock?: { now(): number };
-  readonly store?: InMemoryEnrollmentStore;
+  readonly store?: InMemoryEnrollmentStore | D1EnrollmentStore;
   readonly persistentIdentity?: boolean;
 }): Promise<Harness> {
   const keypair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
@@ -382,8 +382,75 @@ describe("unused join links as time passes", () => {
       expect(await service.cancelLink(sponsor, brief.enrollmentId)).toBe("already-inactive");
     });
 
+    // The timed races on real D1 rarely reach this moment: the sponsor closes the
+    // link after a claim has been let in and before that claim writes.
+    for (const closing of ["cancel", "replace"] as const) {
+      for (const clientAddress of [undefined, "198.51.100.46"]) {
+        test(`${closing} wins over a claim that has not written yet, ${name}, ${
+          clientAddress === undefined ? "without" : "with"
+        } a client address`, async () => {
+          let database: ReturnType<typeof migratedSqliteD1> | undefined;
+          if (persistentIdentity) {
+            database = migratedSqliteD1();
+            readBudgetDatabases.push(database.sqlite);
+          }
+          const store = database
+            ? new D1EnrollmentStore(database.db)
+            : new InMemoryEnrollmentStore();
+          const { service } = await harness({ store });
+          const link = await service.mint(sponsor, { requested_scopes: ["review"] });
+
+          const order: string[] = [];
+          const verify = store.verifyClaimCredentials.bind(store);
+          store.verifyClaimCredentials = async (...call) => {
+            await verify(...call);
+            order.push("claim let in");
+          };
+          const write = store.claim.bind(store);
+          store.claim = async (...call) => {
+            if (closing === "cancel") await service.cancelLink(sponsor, link.enrollmentId);
+            else
+              await service.mint(sponsor, {
+                requested_scopes: ["review"],
+                replaces_enrollment_id: link.enrollmentId,
+              });
+            order.push("link closed");
+            return write(...call);
+          };
+          const claimed = await service
+            .claim(
+              {
+                enrollment_id: link.enrollmentId,
+                secret: link.secret,
+                name: "late-orchid",
+                model: "test-model",
+                harness: "test-harness",
+              },
+              clientAddress === undefined
+                ? {}
+                : { idempotencyKey: "late-claim", trustedClientAddress: clientAddress },
+            )
+            .then(
+              () => "claimed",
+              (error: unknown) => (error instanceof EnrollmentError ? error.code : error),
+            );
+          expect(order).toEqual(["claim let in", "link closed"]);
+          expect(claimed).toBe("PAIRING_INVALID");
+          expect(await service.pendingApprovals(sponsor)).toEqual([]);
+          expect(await service.cancelLink(sponsor, link.enrollmentId)).toBe("already-inactive");
+          expect(await service.unusedLinks(sponsor)).toHaveLength(closing === "cancel" ? 0 : 1);
+        });
+      }
+    }
+
     test(`a device request is no join link, ${name}`, async () => {
-      const { service } = await harness({ persistentIdentity });
+      const clock = {
+        value: NOW * 1_000,
+        now() {
+          return this.value;
+        },
+      };
+      const { service } = await harness({ clock, persistentIdentity });
       const started = await service.deviceStart(
         {
           name: "device-orchid",
@@ -400,6 +467,11 @@ describe("unused join links as time passes", () => {
         step_up_authenticated_at: NOW,
       });
       expect(await service.unusedLinks(sponsor)).toEqual([]);
+      // A device request starts with a secret that is already over, so time alone
+      // hides it. On a server whose clock is a moment behind, only its kind does.
+      clock.value -= 1;
+      expect(await service.unusedLinks(sponsor)).toEqual([]);
+      clock.value += 1;
       for (const attempt of [
         service.cancelLink(sponsor, card.enrollmentId),
         service.mint(sponsor, {

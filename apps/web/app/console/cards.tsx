@@ -51,7 +51,13 @@ import {
   releaseEnrollmentRecoveryLock,
   retainedEnrollmentAttempts,
 } from "./idempotency";
-import { shownLinkIsGone, UnusedLinks, type UnusedLinksView } from "./join-links";
+import {
+  ReplacementPanel,
+  ShownLinkIntro,
+  shownLinkState,
+  UnusedLinks,
+  type UnusedLinksView,
+} from "./join-links";
 import {
   buildJoinPasteBlock,
   initialMintFirstDirective,
@@ -252,6 +258,8 @@ export function MintCard({
   const router = useRouter();
   const browserStorageReady = useBrowserStorageReady();
   const [pending, startTransition] = useTransition();
+  const [checking, startCheck] = useTransition();
+  const [checkedAgain, setCheckedAgain] = useState(false);
   const [joinUrl, setJoinUrl] = useState<string | null>(recoveredResult?.joinUrl ?? null);
   const [expiresAt, setExpiresAt] = useState<number | null>(recoveredResult?.expiresAt ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -436,6 +444,9 @@ export function MintCard({
     );
   }
 
+  const shownState =
+    recoveredResult === null ? "unchecked" : shownLinkState(recoveredResult, unusedLinks);
+
   const putShownLinkAway = (): void => {
     const fingerprint = successfulMintFingerprint.current;
     if (
@@ -462,12 +473,13 @@ export function MintCard({
     setJoinUrl(null);
     setExpiresAt(null);
     setCopied(false);
+    setCheckedAgain(false);
     setSelectedHarness("generic");
     setError(null);
     router.refresh();
   };
 
-  if (joinUrl !== null && recoveredResult !== null && shownLinkIsGone(recoveredResult, unusedLinks))
+  if (joinUrl !== null && recoveredResult !== null && shownState === "gone")
     return (
       <div>
         <p role="status">
@@ -499,9 +511,16 @@ export function MintCard({
     }
     return (
       <div>
-        <p className="sr-only" aria-live="polite">
-          Your one-time join URL is ready below.
-        </p>
+        <ShownLinkIntro
+          state={shownState === "ready" ? "ready" : "unchecked"}
+          checking={checking}
+          checkedAgain={checkedAgain}
+          onCheckAgain={() => {
+            setCheckedAgain(true);
+            // The page reads the list again. A link that is gone is taken off it.
+            startCheck(() => router.refresh());
+          }}
+        />
         <p>
           <strong>Your one-time join URL is inside this block.</strong> Choose your agent harness
           and paste the whole block into it; it tells the agent what this is, how to register, and
@@ -510,12 +529,6 @@ export function MintCard({
           24 hours so an unchanged retry can recover it. Save it before leaving or reloading this
           page.
         </p>
-        {recoveredResult?.checked === false && (
-          <p role="status">
-            This page could not check that the link still works. If you made it earlier, it may have
-            been used or cancelled since.
-          </p>
-        )}
         <div
           className="auth-row btn-row"
           role="group"
@@ -757,23 +770,14 @@ export function MintCard({
         </p>
       )}
       {recoveredDraft?.replaces_enrollment_id === undefined ? null : (
-        <div className="reduce-panel" role="status">
-          <p>
-            The replacement of <code>{recoveredDraft.replaces_enrollment_id}</code> is not
-            confirmed. The old link may still work until it is.
-          </p>
-          <button
-            className="btn-quiet"
-            type="button"
-            disabled={pending}
-            onClick={() => {
-              setError(null);
-              runMint(recoveredDraft);
-            }}
-          >
-            {pending ? "Retrying…" : "Retry this replacement"}
-          </button>
-        </div>
+        <ReplacementPanel
+          enrollmentId={recoveredDraft.replaces_enrollment_id}
+          running={pending}
+          onRetry={() => {
+            setError(null);
+            runMint(recoveredDraft);
+          }}
+        />
       )}
       <form
         hidden={recoveredDraft?.replaces_enrollment_id !== undefined}
@@ -2285,6 +2289,11 @@ export function LifecycleManager({
         <p>
           Sponsor panic revokes all current Fellow credentials. It does not expose or recover any
           credential secret in this console.
+        </p>
+        <p>
+          Join links that nobody has used yet stay open until they expire. Cancel each one under
+          &ldquo;Links nobody has used yet&rdquo;. Nobody gets access through a link before you
+          approve the request.
         </p>
         {confirming === "sponsor-panic" ? (
           <div className="btn-row">
