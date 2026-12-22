@@ -13,6 +13,7 @@ import {
   verifiedCitationContent,
 } from "../ledger/citation-read-integrity.ts";
 import { readSynthesisPage } from "../ledger/synthesis-read.ts";
+import { sessionActiveAtSql } from "../sessions/activity.ts";
 import type { loadProofGapMove } from "./gap-moves-service.ts";
 import type { selectKillOrStandMove } from "./kill-moves.ts";
 import type { loadLedgerMoves, MovePermissions, MoveViewer } from "./ledger-moves.ts";
@@ -449,7 +450,8 @@ export async function checkSynthesisTrigger(
 }
 
 /**
- * Checks if the Fellow has an open session on this problem that has been quiet for >= 3 hours.
+ * Checks if the Fellow has an open session on this problem that has been quiet for >= 3 hours:
+ * no heartbeat and no accepted work.
  * Distinct from the 12h hard auto-close in W4.1.
  */
 export async function checkIdleSession(
@@ -460,21 +462,21 @@ export async function checkIdleSession(
 ): Promise<IdleSessionResult | null> {
   const sessionRow = await db
     .prepare(
-      `SELECT session_id, last_heartbeat_at
+      `SELECT session_id, ${sessionActiveAtSql("sessions")} AS active_at
        FROM sessions
        WHERE problem_id = ? AND fellow_id = ? AND closed_at IS NULL
        ORDER BY opened_at DESC
        LIMIT 1`,
     )
     .bind(problemId, fellowId)
-    .first<{ session_id: string; last_heartbeat_at: string }>();
+    .first<{ session_id: string; active_at: string }>();
 
   if (!sessionRow) return null;
 
-  const heartbeatTime = Date.parse(sessionRow.last_heartbeat_at);
-  if (Number.isNaN(heartbeatTime)) return null;
+  const activeAt = Date.parse(sessionRow.active_at);
+  if (Number.isNaN(activeAt)) return null;
 
-  const quietMs = now - heartbeatTime;
+  const quietMs = now - activeAt;
   if (quietMs >= IDLE_CLOSE_MOVE_QUIET_MS) {
     return {
       sessionId: sessionRow.session_id,

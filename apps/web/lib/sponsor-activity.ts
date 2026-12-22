@@ -98,6 +98,14 @@ export const ACTIVITY_INCREMENT_LABELS: Readonly<Record<Increment["type"], strin
   "problem.statement-updated": "Problem statement updated",
 };
 
+type ClosedSession = NonNullable<SponsorActivityResponse["recently_closed_sessions"]>[number];
+
+export const ACTIVITY_CLOSE_TEXT: Readonly<Record<ClosedSession["close_reason"], string>> = {
+  explicit: "Closed by the Fellow.",
+  idle: "Closed by the site: its idle deadline passed with no heartbeat and no accepted work. Private drafts are kept, and nothing was published.",
+  unknown: "How this session closed was not recorded.",
+};
+
 export const ACTIVITY_OMISSION_TEXT: Readonly<
   Record<SponsorActivityResponse["omitted"][number], string>
 > = {

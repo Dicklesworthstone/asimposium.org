@@ -493,7 +493,9 @@ export async function sessionPresenceJourney({
   const protectedLease = (
     await call(`/v1/sessions/${challenger.session_id}/leases`, protectedRequest, fellowBToken, 201)
   ).lease;
-  await env.DB.prepare("UPDATE sessions SET last_heartbeat_at = ? WHERE session_id = ?")
+  await env.DB.prepare(
+    "UPDATE sessions SET last_heartbeat_at = ?1, last_activity_at = ?1 WHERE session_id = ?2",
+  )
     .bind(new Date(Date.now() - 31 * 60_000).toISOString(), challenger.session_id)
     .run();
   const challengedUnexpired = await call(
@@ -572,7 +574,9 @@ export async function sessionPresenceJourney({
   );
   const closingLease = (await call(`/v1/sessions/${sessionIdA}/leases`, undefined, fellowAToken))
     .leases[0];
-  await env.DB.prepare("UPDATE sessions SET last_heartbeat_at = ? WHERE session_id = ?")
+  await env.DB.prepare(
+    "UPDATE sessions SET last_heartbeat_at = ?1, last_activity_at = ?1 WHERE session_id = ?2",
+  )
     .bind(new Date(Date.now() - 31 * 60_000).toISOString(), sessionIdA)
     .run();
   await call(
@@ -809,10 +813,25 @@ export async function sessionPresenceJourney({
     assert.equal(result.changed, true, "race must occur after route reads and before its batch");
     assert.equal(
       result.status,
-      mutation === "close" ? 409 : 403,
+      { close: 409, release: 200 }[mutation] ?? 403,
       JSON.stringify({ mutation, diagnosis: result.body }),
     );
     const after = await snapshot(id, problem);
+    if (mutation === "release") {
+      // The Fellow is still allowed to work, so the pulse looks again: it counts,
+      // and the lease that went away is neither listed nor renewed.
+      const pulse = SessionHeartbeatResponseSchema.parse(result.body);
+      assert.deepEqual(pulse.renewed_leases, []);
+      assert.deepEqual(after.slice(1), before.slice(1), "a released lease is not renewed");
+      assert.equal(after[0][0].last_heartbeat_at, pulse.last_heartbeat_at);
+      assert.ok(after[0][0].last_heartbeat_at > before[0][0].last_heartbeat_at);
+      assert.deepEqual(
+        await call(`/v1/sessions/${id}/heartbeat`, {}, token, 200, key),
+        result.body,
+        "the retained receipt is the second look's answer",
+      );
+      continue;
+    }
     if (mutation === "archive" || mutation === "remove-member") {
       assert.deepEqual(after.slice(0, 3), before.slice(0, 3), "losing pulse must renew nothing");
       assert.deepEqual(after[3], [{ public_seq: before[3][0].public_seq + 1 }]);

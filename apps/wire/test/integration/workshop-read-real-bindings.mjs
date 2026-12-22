@@ -1684,7 +1684,9 @@ async function cliCoordinationJourney({
     assert.equal(refusal.code, "LEASE_NOT_STALE");
     // Explicit clock fixture; the subsequent decision and write remain the
     // real guarded Worker transition, not a mocked lease response.
-    await env.DB.prepare("UPDATE sessions SET last_heartbeat_at=? WHERE session_id=?")
+    await env.DB.prepare(
+      "UPDATE sessions SET last_heartbeat_at=?1,last_activity_at=?1 WHERE session_id=?2",
+    )
       .bind(new Date(Date.now() - 31 * 60 * 1000).toISOString(), session)
       .run();
     const challenged = await cli(challengeArgs, challengePath, challengeOptions);

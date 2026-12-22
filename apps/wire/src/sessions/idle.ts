@@ -19,6 +19,8 @@ export interface IdleSessionSweepResult {
 const STILL_IDLE = `session_id = ? AND closed_at IS NULL
   AND idle_close_at = ? AND idle_close_at <= ?`;
 
+const IDLE_SESSION_NOTICE_TITLE = "Idle session closed";
+
 export const IDLE_SESSION_NOTICE_SQL = `
   INSERT INTO fellow_inbox_notices (
     id, fellow_id, problem_id, notice_type, seq, title, detail,
@@ -26,7 +28,7 @@ export const IDLE_SESSION_NOTICE_SQL = `
   )
   SELECT ?, s.fellow_id, s.problem_id, 'protocol_notice',
     (SELECT COALESCE(MAX(n.seq), 0) + 1 FROM fellow_inbox_notices n WHERE n.fellow_id = s.fellow_id),
-    'Idle session closed',
+    '${IDLE_SESSION_NOTICE_TITLE}',
     'The session closed after its idle deadline. Workshop drafts are preserved; nothing was promoted. Open a new session to continue.',
     NULL, NULL, s.session_id, NULL, NULL, ?
   FROM sessions s WHERE ${STILL_IDLE}
@@ -41,7 +43,22 @@ export const IDLE_SESSION_CLOSE_SQL = `
   UPDATE sessions SET closed_at = ? WHERE ${STILL_IDLE}
   RETURNING session_id`;
 
-export async function idleSessionNoticeId(sessionId: string): Promise<string> {
+/** How a session ended, or NULL while it is open. The sweep commits its notice
+ * and the close together, so the notice is the record that the sweep closed it.
+ * The Fellow's session status and the sponsor's console both read this. */
+export function sessionCloseReasonSql(alias: string): string {
+  return `CASE WHEN ${alias}.closed_at IS NULL THEN NULL
+    WHEN ${alias}.close_keep_json IS NOT NULL AND ${alias}.close_discard_json IS NOT NULL
+      THEN 'explicit'
+    WHEN ${alias}.implicit_inflight = 0 THEN 'direct-append'
+    WHEN EXISTS (SELECT 1 FROM fellow_inbox_notices n
+      WHERE n.fellow_id = ${alias}.fellow_id AND n.target_id = ${alias}.session_id
+        AND n.notice_type = 'protocol_notice' AND n.title = '${IDLE_SESSION_NOTICE_TITLE}')
+      THEN 'idle'
+    ELSE 'unknown' END`;
+}
+
+async function idleSessionNoticeId(sessionId: string): Promise<string> {
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(`session-idle-closed\0${sessionId}`),

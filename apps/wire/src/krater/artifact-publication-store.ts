@@ -1,6 +1,7 @@
 import { ARTIFACT_PUBLICATION_MAX_RETRIES } from "@asimposium/contracts/artifact-publications";
 import type { D1Database, D1PreparedStatement, R2Bucket } from "@cloudflare/workers-types";
 import { authorizeFellowWrite, type FellowCredentialBinding } from "../enrollment/service.ts";
+import { sessionActivityStatements } from "../sessions/activity.ts";
 import { isArchivedProblemWriteError } from "../sessions/problem-archive-admission.ts";
 import { isProblemMembershipAdmissionError } from "../sessions/problem-membership-admission.ts";
 import { type ArtifactEncoding, artifactSha256 } from "./artifact-inspection.ts";
@@ -556,6 +557,15 @@ export async function requestArtifactPublication(
               .prepare(`UPDATE public_cursor SET cursor = cursor + 1 WHERE singleton = 1
             AND EXISTS (SELECT 1 FROM artifact_publications WHERE event_id = ?)`)
               .bind(settlement.eventId),
+            ...sessionActivityStatements(
+              db,
+              {
+                sessionId: input.session_id,
+                fellowId: actor.fellowId,
+                about: [evidence.target_id],
+              },
+              { kind: "event", eventId: settlement.eventId },
+            ),
           ];
           return statements;
         },

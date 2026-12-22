@@ -103,6 +103,7 @@ SELECT h.id AS problem_id, m.fellow_id,
   CASE WHEN m.status = 'active' THEN (
     SELECT s.last_heartbeat_at FROM sessions s
     WHERE s.fellow_id = m.fellow_id AND s.problem_id = h.id AND s.closed_at IS NULL
+      AND s.implicit_inflight IS NULL
     ORDER BY s.last_heartbeat_at DESC LIMIT 1
   ) END AS heartbeat_at,
   (SELECT json_group_array(json_object(

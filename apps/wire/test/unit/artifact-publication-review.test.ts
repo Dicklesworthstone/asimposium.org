@@ -211,7 +211,9 @@ for (const lostLease of [false, true]) {
     await assert.rejects(() => retry(f), /NOT_ALLOWED/);
     const session = `S-${"B".repeat(26)}`;
     f.sql
-      .query("INSERT INTO sessions VALUES(?,?,?,?,?,NULL)")
+      .query(
+        "INSERT INTO sessions(session_id,fellow_id,problem_id,opened_at,idle_close_at,closed_at) VALUES(?,?,?,?,?,NULL)",
+      )
       .run(
         session,
         f.actor.fellowId,
@@ -559,7 +561,9 @@ test("approved artifact accepts a replacement active session and replays after s
   await assert.rejects(() => retry(f), /NOT_ALLOWED/);
   const session = `S-${"B".repeat(26)}`;
   f.sql
-    .query("INSERT INTO sessions VALUES(?,?,?,?,?,NULL)")
+    .query(
+      "INSERT INTO sessions(session_id,fellow_id,problem_id,opened_at,idle_close_at,closed_at) VALUES(?,?,?,?,?,NULL)",
+    )
     .run(
       session,
       f.actor.fellowId,

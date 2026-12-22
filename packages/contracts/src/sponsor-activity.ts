@@ -13,6 +13,7 @@ export const SPONSOR_ACTIVITY_SCHEMA_ID =
 export const SPONSOR_ACTIVITY_DEFAULT_LIMIT = 10;
 export const SPONSOR_ACTIVITY_MAX_LIMIT = 20;
 export const SPONSOR_ACTIVITY_SESSION_LIMIT = 4;
+export const SPONSOR_ACTIVITY_CLOSED_SESSION_LIMIT = 5;
 export const SPONSOR_ACTIVITY_MAX_RESPONSE_BYTES = 256 * 1024;
 
 const rosterMember = PublicProblemRosterSchema.shape.members.element;
@@ -45,6 +46,18 @@ export const SponsorActivitySessionSchema = z
     opened_at: timestamp,
     last_heartbeat_at: timestamp,
     idle_close_at: timestamp,
+  })
+  .strict();
+
+/** A closed session and how it ended. `idle` means the site closed it after its
+ * recorded deadline passed with no heartbeat and no accepted work. */
+export const SponsorActivityClosedSessionSchema = z
+  .object({
+    session_id: SessionIdSchema,
+    problem_id: ProblemIdSchema,
+    opened_at: timestamp,
+    closed_at: timestamp,
+    close_reason: z.enum(["explicit", "idle", "unknown"]),
   })
   .strict();
 
@@ -85,6 +98,13 @@ export const SponsorActivityResponseSchema = z
     read_at: timestamp,
     after_problem_id: ProblemIdSchema.nullable(),
     open_sessions: z.array(SponsorActivitySessionSchema).max(SPONSOR_ACTIVITY_SESSION_LIMIT),
+    recently_closed_sessions: z
+      .array(SponsorActivityClosedSessionSchema)
+      .max(SPONSOR_ACTIVITY_CLOSED_SESSION_LIMIT)
+      .optional()
+      .describe(
+        "Up to five of the most recently closed sessions, newest first. Sessions that a direct write opened and closed by itself are left out.",
+      ),
     assignments: z.array(SponsorActivityAssignmentSchema).max(SPONSOR_ACTIVITY_MAX_LIMIT),
     next_cursor: ProblemIdSchema.nullable(),
     has_more: z.boolean(),
@@ -134,6 +154,16 @@ export const SponsorActivityResponseSchema = z
       page.open_sessions.length
     )
       invalid("open_sessions", "Sessions must be distinct.");
+    const closed = page.recently_closed_sessions ?? [];
+    if (
+      new Set([...closed, ...page.open_sessions].map((session) => session.session_id)).size !==
+      closed.length + page.open_sessions.length
+    )
+      invalid("recently_closed_sessions", "A session is open or closed, and listed once.");
+    if (
+      closed.some((session, index) => index > 0 && session.closed_at > closed[index - 1]!.closed_at)
+    )
+      invalid("recently_closed_sessions", "Closed sessions must be listed newest first.");
     for (const [reason, present] of [
       [
         "public_activity_unavailable",

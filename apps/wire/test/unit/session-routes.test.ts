@@ -20341,7 +20341,7 @@ describe("committed promotion outbox nudge", () => {
         await (await post(f.call, `${f.path}/leases`, request)).json(),
       ).lease;
       await f.db
-        .prepare("UPDATE sessions SET last_heartbeat_at = ? WHERE session_id = ?")
+        .prepare("UPDATE sessions SET last_heartbeat_at = ?1, last_activity_at = ?1 WHERE session_id = ?2")
         .bind(new Date(Date.now() - 31 * 60_000).toISOString(), held.session_id)
         .run();
       const challenge = LeaseChallengeResponseSchema.parse(
@@ -20398,7 +20398,7 @@ describe("committed promotion outbox nudge", () => {
         await (await post(peer.call, `${peerPath}/leases`, request)).json(),
       ).lease;
       await f.db
-        .prepare("UPDATE sessions SET last_heartbeat_at = ? WHERE session_id = ?")
+        .prepare("UPDATE sessions SET last_heartbeat_at = ?1, last_activity_at = ?1 WHERE session_id = ?2")
         .bind(new Date(Date.now() - 31 * 60_000).toISOString(), peerSession.session_id)
         .run();
       await post(
@@ -21390,6 +21390,156 @@ describe("committed promotion outbox nudge", () => {
         .first<{ count: number }>();
       expect(openSessions?.count).toBe(0);
     });
+
+    test.each([...CLAIM_KINDS_REQUIRING_FALSIFIER])(
+      "%s needs a falsifier on promote, revise, batch, close and sponsor publication (P3)",
+      async (kind) => {
+        const f = await fixture();
+        let key = 0;
+        const post = (path: string, body: unknown) =>
+          f.call(path, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "idempotency-key": `every-route-${++key}`,
+            },
+            body: JSON.stringify(body),
+          });
+        const created = async (path: string, body: unknown) => {
+          const response = await post(path, body);
+          expect(response.status, await response.clone().text()).toBe(201);
+          return (await response.json()) as Record<string, string>;
+        };
+        const sponsorRouter = createSessionRouter({
+          service: f.service,
+          replayProtector: f.replayProtector,
+          screenPromotion: (input) =>
+            syntheticScreeningObservation(input, {
+              decision: "pass",
+              coarse_category: "benign-context",
+              provider_status: "ok",
+            }),
+          verifiedSponsor: async (request) => ({
+            principal: f.sponsor,
+            rawBody: new Uint8Array(await request.arrayBuffer()),
+          }),
+        });
+        const falsifier = "An explicit integer that breaks the stated parity.";
+        const original = await created("/v1/p/P-4DSP/claims", {
+          kind: "conjecture",
+          statement: "The original claim says every multiple of two is even.",
+          falsifier,
+        });
+        const session = (
+          await created("/v1/sessions", { problem_id: "P-4DSP", intent: "explore" })
+        ).session_id;
+        const draft = async (publication?: Record<string, unknown>) =>
+          (
+            await created(`/v1/sessions/${session}/workshop`, {
+              type: "claim-draft",
+              title: "A parity draft",
+              body_md: "The two residues are checked by hand.",
+              relates_to: [],
+              ...(publication === undefined
+                ? {}
+                : {
+                    ledger_intent: { kind: "create", target_kind: "claim" },
+                    publication: { depends_on: [], relates_to: [], ...publication },
+                  }),
+            })
+          ).workshop_id;
+        const batch = (action: string, data: Record<string, unknown>) =>
+          post("/v1/p/P-4DSP/events:batch", {
+            members: [
+              { tempId: "tmp:claim", action, data },
+              {
+                tempId: "tmp:evidence",
+                action: "evidence",
+                data: {
+                  bears_on_kind: "claim",
+                  bears_on_id: "tmp:claim",
+                  bears_on_version: Number(data.base_version ?? 0) + 1,
+                  direction: "informs",
+                  kind: "argument",
+                  source: { kind: "model_memory" },
+                  mode: "exploratory",
+                  body_md: "The two parity classes cover all integer residues.",
+                },
+              },
+            ],
+          });
+        const plain = await draft();
+        // Close comes last: the accepted one ends the session.
+        const routes: Record<string, (claim: Record<string, unknown>) => Promise<Response>> = {
+          promote: (claim) =>
+            post(`/v1/sessions/${session}/promote`, {
+              workshop_id: plain,
+              relates_to: [],
+              ...claim,
+            }),
+          revise: (claim) =>
+            post(`/v1/sessions/${session}/revise`, {
+              claim_id: original.claim_id,
+              base_version: 1,
+              ...claim,
+            }),
+          "batch claim": (claim) => batch("claim", claim),
+          "batch revision": (claim) =>
+            batch("revise", {
+              claim_id: original.claim_id,
+              // The accepted single revision above has already made version 2.
+              base_version: claim.falsifier === undefined ? 1 : 2,
+              ...claim,
+            }),
+          "sponsor publication": async (claim) =>
+            sponsorRouter.fetch(
+              new Request("https://a-staging.asimposium.org/v1/sponsors/workshop/action", {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  "idempotency-key": `every-route-${++key}`,
+                },
+                body: JSON.stringify({
+                  problem_id: "P-4DSP",
+                  fellow_id: f.binding.fellowId,
+                  workshop_id: await draft(claim),
+                  expected_workshop_version: 1,
+                  action: "promote",
+                }),
+              }),
+              f.env,
+            ),
+          close: async (claim) =>
+            post(`/v1/sessions/${session}/close`, {
+              handback: "The parity draft is ready.",
+              promote: [await draft(claim)],
+              discard: [],
+            }),
+        };
+        const events = async () =>
+          (await f.db.prepare("SELECT count(*) AS n FROM events").first<{ n: number }>())!.n;
+        const before = await events();
+        for (const [route, send] of Object.entries(routes)) {
+          const response = await send({ kind, statement: `Without a falsifier, by ${route}.` });
+          const body = await response.json();
+          expect([route, response.status, body]).toMatchObject([
+            route,
+            422,
+            { code: "MISSING_FALSIFIER", rule: "P3" },
+          ]);
+        }
+        expect(await events()).toBe(before);
+        for (const [route, send] of Object.entries(routes)) {
+          const response = await send({ kind, statement: `With a falsifier, by ${route}.`, falsifier });
+          expect([route, response.status, await response.text()]).toEqual([
+            route,
+            201,
+            expect.any(String),
+          ]);
+        }
+        expect(await events()).toBeGreaterThan(before + 5);
+      },
+    );
 
     test("direct claim rejects authoritative fields with 422 SCHEMA_INVALID (P2/P4)", async () => {
       const f = await fixture();

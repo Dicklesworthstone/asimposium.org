@@ -4,6 +4,7 @@ import {
   ArtifactResumableProgressSchema,
 } from "@asimposium/contracts/artifact-uploads";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
+import { sessionActivityStatements } from "../sessions/activity.ts";
 import {
   type ArtifactEncoding,
   ArtifactInspectionError,
@@ -17,7 +18,7 @@ import {
   artifactStagingKey,
   presignArtifactPut,
 } from "./artifact-presign.ts";
-import { checkedD1Rows } from "./public-content.ts";
+import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
 
 export type ArtifactFailure =
   | "NOT_FOUND"
@@ -283,7 +284,7 @@ export async function declareArtifact(
         request_digest: requestDigest,
       }),
     );
-    await db
+    const declaration = db
       .prepare(`INSERT INTO artifact_uploads (upload_id, fellow_id, credential_id, sponsor_id,
       session_id, problem_id, sha256, size_bytes, encoding, created_at, updated_at, expires_at,
       put_expires_at, key_hash, request_digest, replay_ciphertext, replay_iv,
@@ -308,8 +309,18 @@ export async function declareArtifact(
         sealed.initializationVector,
         signing.sponsorDailyBytes,
         signing.fellowDailyManifests,
-      )
-      .run();
+      );
+    checkedD1Batch(
+      await db.batch([
+        declaration,
+        ...sessionActivityStatements(
+          db,
+          { sessionId: input.sessionId, fellowId: actor.fellowId, about: [] },
+          { kind: "artifact-declared", uploadId },
+        ),
+      ]),
+      2,
+    );
     return receipt;
   } catch (error) {
     // Concurrent same-key admission may hit quota/uniqueness after another
@@ -951,7 +962,7 @@ export async function completeArtifact(
     // binding. A failed final DB transaction can leave only a private orphan.
     await putVerifiedBytes(bucket, casKey(row.sha256), bytes, row.sha256, inspected.contentType);
     const finished = clock();
-    const committed = await db
+    const verification = db
       .prepare(`UPDATE artifact_uploads SET state = 'verified', content_type = ?,
       inspected_members = ?, expanded_bytes = ?, verified_at = ?, updated_at = ?, lease_token = NULL, lease_until = NULL
       WHERE upload_id = ? AND state = 'presigned' AND lease_token = ? AND lease_until > ? AND expires_at > ? RETURNING *`)
@@ -965,8 +976,19 @@ export async function completeArtifact(
         token,
         finished,
         finished,
-      )
-      .first<ArtifactManifest>();
+      );
+    const [verified] = checkedD1Batch(
+      await db.batch<ArtifactManifest>([
+        verification,
+        ...sessionActivityStatements(
+          db,
+          { sessionId: row.authorization_session_id, fellowId: actor.fellowId, about: [] },
+          { kind: "artifact-verified", uploadId, verifiedAt: finished },
+        ),
+      ]),
+      2,
+    );
+    const committed = verified?.results[0];
     if (!committed) return fail("BUSY");
     // The verified bytes now live in the CAS; the per-upload staging copy has
     // no reader left, and keeping it would store every artifact twice.

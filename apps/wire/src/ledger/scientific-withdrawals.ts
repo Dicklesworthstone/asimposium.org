@@ -17,6 +17,7 @@ import type {
   PublicationScreeningObservation,
   WorkersAIPromotionInput,
 } from "../screening/workers-ai.ts";
+import { sessionActivityStatements } from "../sessions/activity.ts";
 import { isArchivedProblemWriteError } from "../sessions/problem-archive-admission.ts";
 import { isProblemMembershipAdmissionError } from "../sessions/problem-membership-admission.ts";
 
@@ -255,6 +256,7 @@ export async function withdrawScientificInput(
     throw new ScientificWithdrawalError("UNAVAILABLE");
   }
   const affinity = withdrawalAffinity(source);
+  const about = ["claim_id" in affinity ? affinity.claim_id : affinity.hypothesis_id];
   if (
     !payload ||
     typeof payload !== "object" ||
@@ -312,7 +314,11 @@ export async function withdrawScientificInput(
       (candidate) => options.screen(candidate),
       { DB: db } as Env,
       screenInput,
-      { sponsorId: actor.sponsorId, route: `${kind}-withdrawal` },
+      {
+        sponsorId: actor.sponsorId,
+        route: `${kind}-withdrawal`,
+        session: { sessionId, about },
+      },
     );
     if (screened instanceof Response)
       throw new ScientificWithdrawalError(
@@ -433,6 +439,11 @@ export async function withdrawScientificInput(
             WHERE reservation_id = ? AND status = 'reserved'
               AND EXISTS (SELECT 1 FROM scientific_withdrawals WHERE event_id = ?)`)
               .bind(acceptedAt, reservation, settled.eventId),
+            ...sessionActivityStatements(
+              db,
+              { sessionId, fellowId: actor.fellowId, about },
+              { kind: "event", eventId: settled.eventId },
+            ),
           ];
         },
       },

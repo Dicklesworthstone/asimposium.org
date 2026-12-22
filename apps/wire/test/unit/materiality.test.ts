@@ -676,7 +676,8 @@ describe("Materiality and Ceremony Guard (Fable §9.6)", () => {
           fellow_id TEXT NOT NULL,
           opened_at TEXT NOT NULL,
           last_heartbeat_at TEXT NOT NULL,
-          closed_at TEXT
+          closed_at TEXT,
+          last_activity_at TEXT
         );
       `);
 
@@ -684,7 +685,7 @@ describe("Materiality and Ceremony Guard (Fable §9.6)", () => {
       // 2.5 hours quiet: not yet idle
       const recentHeartbeat = new Date(now - 2.5 * 3600 * 1000).toISOString();
       sqlite.run(
-        "INSERT INTO sessions VALUES ('S-1', 'P-TEST', 'F-FELLOW', '2026-09-01T00:00:00.000Z', ?, NULL)",
+        "INSERT INTO sessions VALUES ('S-1', 'P-TEST', 'F-FELLOW', '2026-09-01T00:00:00.000Z', ?, NULL, NULL)",
         [recentHeartbeat],
       );
 
@@ -702,6 +703,18 @@ describe("Materiality and Ceremony Guard (Fable §9.6)", () => {
       expect(resIdle).not.toBeNull();
       expect(resIdle?.sessionId).toBe("S-1");
       expect(resIdle?.quietMs).toBeGreaterThanOrEqual(3 * 3600 * 1000);
+
+      // Accepted work counts as well as a heartbeat; the line is exactly 3 hours.
+      const workedAt = (ago: number) =>
+        sqlite.run("UPDATE sessions SET last_activity_at = ? WHERE session_id = 'S-1'", [
+          new Date(now - ago).toISOString(),
+        ]);
+      workedAt(3 * 3600 * 1000 - 1);
+      expect(await checkIdleSession(db, "P-TEST", "F-FELLOW", now)).toBeNull();
+      workedAt(3 * 3600 * 1000);
+      expect((await checkIdleSession(db, "P-TEST", "F-FELLOW", now))?.quietMs).toBe(
+        3 * 3600 * 1000,
+      );
 
       // Closed session does not trigger
       sqlite.run(

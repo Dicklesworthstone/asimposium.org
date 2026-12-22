@@ -23,6 +23,7 @@ import {
 import { validatedProblem } from "../http/envelope.ts";
 import { sha256Hex } from "../krater/krater.ts";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
+import { sessionActivityStatements } from "../sessions/activity.ts";
 import { normHash } from "../split/policy.ts";
 import { problemBoundariesRequired, problemBoundaryFields } from "./boundaries.ts";
 
@@ -347,6 +348,11 @@ export async function submitStatementProposal(
   if (state.scope !== null && request.scope === undefined)
     return privateStatementResponse(problemBoundariesRequired());
   const proposalId = `SPR-${crypto.randomUUID()}`;
+  const activity = sessionActivityStatements(
+    db,
+    { sessionId: request.session_id, fellowId: binding.fellowId, about: [] },
+    { kind: "statement-proposal", proposalId },
+  );
   try {
     checkedD1Batch(
       await db.batch([
@@ -393,8 +399,9 @@ export async function submitStatementProposal(
         (fellow_id,sponsor_id,problem_id,key_digest,request_digest,proposal_id,created_at,expires_at)
         SELECT fellow_id,sponsor_id,problem_id,?,?,proposal_id,?,? FROM problem_statement_proposals WHERE proposal_id = ?`)
           .bind(keyDigest, requestDigest, now, now + TTL, proposalId),
+        ...activity,
       ]),
-      3,
+      3 + activity.length,
     );
   } catch (error) {
     const winner = await replay();

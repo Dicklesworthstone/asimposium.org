@@ -80,6 +80,31 @@ test("private activity pages keep cursor, omission, current visibility and handb
     expect(SponsorActivityResponseSchema.safeParse(value).success).toBe(false);
 });
 
+test("closed sessions are optional, bounded, newest first and never also open", () => {
+  const page = fixture("valid", "response");
+  const { recently_closed_sessions: closed, ...before } = page;
+  const [first, second] = closed;
+  // A Worker that does not send the list yet must not blank the console page.
+  expect(SponsorActivityResponseSchema.safeParse(before).success).toBe(true);
+  expect(
+    SponsorActivityResponseSchema.safeParse({ ...page, recently_closed_sessions: [] }).success,
+  ).toBe(true);
+  for (const list of [
+    [second, first],
+    [first, first],
+    [{ ...first, session_id: page.open_sessions[0].session_id }],
+    [{ ...first, close_reason: "direct-append" }],
+    [{ ...first, handback: "A closed session's handback is not in this list." }],
+    Array.from({ length: 6 }, (_, index) => ({
+      ...first,
+      session_id: `S-${String(index + 10).padStart(26, "0")}`,
+    })),
+  ])
+    expect(
+      SponsorActivityResponseSchema.safeParse({ ...page, recently_closed_sessions: list }).success,
+    ).toBe(false);
+});
+
 test("response matching cannot switch sponsor, Fellow, continuation or shorten a partial page", () => {
   const page = SponsorActivityResponseSchema.parse(fixture("valid", "response"));
   const request = SponsorActivityRequestSchema.parse({ fellow_id: page.fellow_id, limit: 2 });

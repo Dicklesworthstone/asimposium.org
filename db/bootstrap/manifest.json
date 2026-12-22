@@ -765,6 +765,10 @@
     {
       "sequence": 187,
       "schema_digest": "6102504ef5034b6b310726f67ee2092fc3ade71d627789b57e3f4b73e21afa17"
+    },
+    {
+      "sequence": 188,
+      "schema_digest": "7ca6cb059808348e8c2cbb842128327f93d60622daa35c9536e0de0163a91906"
     }
   ]
 }

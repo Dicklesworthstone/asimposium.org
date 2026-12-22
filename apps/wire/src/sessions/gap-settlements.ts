@@ -10,6 +10,8 @@ import {
 
 export interface OpenGapSource extends ScientificContentIdentity {
   readonly gapId: string;
+  /** The claim whose proof the gap was filed against. */
+  readonly targetClaimId: string;
   readonly problemId: string;
   readonly payloadJson: string;
 }
@@ -58,9 +60,11 @@ export async function findOpenGapSource(
     return null;
   try {
     const payload = await checkedScientificPayload(row);
-    if (!GapFileRequestSchema.safeParse(payload).success) return null;
+    const filing = GapFileRequestSchema.safeParse(payload);
+    if (!filing.success) return null;
     return {
       gapId,
+      targetClaimId: filing.data.target_claim_id,
       eventId: row.event_id,
       payloadDigest: row.payload_sha256,
       payloadJson: row.payload_json,

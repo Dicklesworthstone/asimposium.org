@@ -120,7 +120,9 @@ test("lost publication receipts recover through upload discovery and retry the s
     f.sql.query("UPDATE sessions SET closed_at=?").run(new Date(f.clock()).toISOString());
     const resumedSession = `S-${"B".repeat(26)}`;
     f.sql
-      .query("INSERT INTO sessions VALUES(?,?,?,?,?,NULL)")
+      .query(
+        "INSERT INTO sessions(session_id,fellow_id,problem_id,opened_at,idle_close_at,closed_at) VALUES(?,?,?,?,?,NULL)",
+      )
       .run(
         resumedSession,
         f.actor.fellowId,

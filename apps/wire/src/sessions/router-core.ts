@@ -326,6 +326,7 @@ import {
   rejectAuthoritativeFields,
   sha256Hex,
 } from "../split/policy";
+import { SESSION_IDLE_MS, sessionActiveAtSql, sessionActivityStatements } from "./activity.ts";
 import { readClaimGraphPack } from "./claim-graph-pack";
 import { readDigestPack } from "./digest.ts";
 import { readFormalRecordSection } from "./formal-pack";
@@ -338,7 +339,7 @@ import {
   prepareHypothesisLifecycle,
   readableHypothesisTarget,
 } from "./hypothesis-lifecycle.ts";
-import { expireIdleSessions, idleSessionNoticeId } from "./idle";
+import { expireIdleSessions, sessionCloseReasonSql } from "./idle";
 import {
   authoredHandbackSql,
   releaseDirectAppendSessions,
@@ -468,7 +469,6 @@ import { CLIENT_OCCURRED_AT_HEADER, logFellowWrite } from "./write-ops-log";
  */
 
 const ID_PREFIX_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const SESSION_IDLE_MS = 12 * 60 * 60 * 1_000;
 const REPLAY_TTL_MS = 24 * 60 * 60 * 1_000;
 const SESSIONS_V1_SCHEMA = `${SCHEMA_BASE}/sessions.v1`;
 const CITATIONS_SCHEMA_URI = `${SCHEMA_BASE}/citations.v1.json`;
@@ -1004,11 +1004,12 @@ function scheduleCommittedPromotionNudge(c: Context<{ Bindings: Env }>): void {
  * rg73: the object changed between the route's state checks and its ledger
  * commit (a concurrent write won). Nothing was written.
  */
-// Recheck holder activity with the transaction clock: screening can overlap a heartbeat.
+// Asked before screening and again in the commit, always by the database clock:
+// the holder can send a heartbeat or have work accepted while screening runs.
 const STALE_LEASE_SQL = `(l.leased_until <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   OR NOT EXISTS (SELECT 1 FROM sessions holder
     WHERE holder.session_id = l.session_id AND holder.closed_at IS NULL
-      AND COALESCE(holder.last_heartbeat_at, holder.opened_at)
+      AND ${sessionActiveAtSql("holder")}
         >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 minutes')))`;
 
 function leaseNotStaleProblem(lease: {
@@ -1020,7 +1021,7 @@ function leaseNotStaleProblem(lease: {
     status: 409,
     code: "LEASE_NOT_STALE",
     title: "Lease is not stale",
-    detail: `Lease '${lease.lease_id}' is active, unexpired, and held by an active session with recent heartbeats. Active leases cannot be challenged.`,
+    detail: `Lease '${lease.lease_id}' is active, unexpired, and held by a session that sent a heartbeat or had work accepted in the last 30 minutes. Active leases cannot be challenged.`,
     fixHint:
       "Refresh active leases. Wait until the lease expires or the holder session becomes idle for > 30 minutes, then retry the unchanged request with the same Idempotency-Key.",
     rule: "§7.5",
@@ -1033,6 +1034,13 @@ function leaseNotStaleProblem(lease: {
       },
     },
   });
+}
+
+/** What a dead end is about: the claim or gap whose change would reopen it. */
+function deadEndSubjects(data: RecordDeadEndRequest): string[] {
+  if (data.retry_when?.kind === "claim-reaches") return [data.retry_when.claim_id];
+  if (data.retry_when?.kind === "gap-closed") return [data.retry_when.gap_id];
+  return [];
 }
 
 function objectStateChangedProblem(kind: string, id: string): Response {
@@ -1472,12 +1480,17 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
   async function screenWithQuota(
     env: Env,
-    quotaParams: PublicWriteQuotaInput,
+    params: PublicWriteQuotaInput & {
+      /** The objects this write is about, or null when a sponsor is acting:
+       * only a Fellow's own held write counts as work in its session. */
+      readonly about: readonly string[] | null;
+    },
     screeningInput: PromotionScreeningInput,
   ): Promise<
     | { readonly error: Response }
     | { readonly screening: ScreenedPublication; readonly reservation: QuotaReservation }
   > {
+    const { about, ...quotaParams } = params;
     const admission = await reservePublicWriteCapacity(env, quotaParams);
     if ("error" in admission) return admission;
     const { reservation } = admission;
@@ -1487,6 +1500,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const screening = await screenPublicIngress(env, screeningInput, {
       sponsorId: quotaParams.sponsorId,
       route: quotaParams.route,
+      ...(about === null ? {} : { session: { sessionId: quotaParams.sessionId, about } }),
     });
     if (screening instanceof Response) {
       const holdStatus =
@@ -1686,7 +1700,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         throw error;
       }
       const settled = await readReplayRecord(db, scope, principal, key, requestDigest, target);
-      if (settled === undefined) throw new ReplayClaimNotCommittedError();
+      if (settled === undefined) {
+        // The batch ran but its guard matched nothing, so nothing was written.
+        const missed = new ReplayClaimNotCommittedError();
+        if (attempt < 16 && retryAfterRollback?.(missed) === true) continue;
+        throw missed;
+      }
       return {
         replayed: settled.claimToken !== claimToken,
         value: parse(settled.plaintext),
@@ -1710,6 +1729,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         readonly claimToken: string;
         readonly kraterIdempotencyKey: string;
         readonly credentialId?: never;
+        readonly about?: never;
         readonly session: SessionRow;
         readonly screening: ScreenedPublication;
         readonly reservationId: string;
@@ -1734,6 +1754,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     | {
         readonly db: Env["DB"];
         readonly scope: "reanchor" | "answer_question";
+        /** Ids of the claims, hypotheses, gaps or questions this write is about. */
+        readonly about: readonly string[];
         readonly principal: string;
         readonly target: string;
         readonly callerKey: string;
@@ -1782,6 +1804,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           | "acquire_lease"
           | "release_lease"
         >;
+        /** Ids of the claims, hypotheses, gaps or questions this write is about. */
+        readonly about: readonly string[];
         readonly principal: string;
         readonly target: string;
         readonly callerKey: string;
@@ -1958,6 +1982,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 claimToken: input.claimToken,
               })
             : []),
+          // A sponsor publishing a stalled draft is not the Fellow at work.
+          ...(input.about === undefined
+            ? []
+            : sessionActivityStatements(
+                input.db,
+                {
+                  sessionId: input.session.session_id,
+                  fellowId: input.principal,
+                  about: input.about,
+                },
+                { kind: "event", eventId: settlement.eventId },
+              )),
         ];
       },
     };
@@ -2437,24 +2473,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         .bind(problemId, fellowId)
         .first<SessionRow>();
       if (existing === null || existing === undefined) return undefined;
-      // Joining is activity: it moves the heartbeat and the idle close
-      // forward (never back), so the idle sweep cannot close a session a
-      // write is using. The join is not conditioned on the heartbeat it
-      // read: the in-flight count (0085), not the heartbeat, decides when a
+      // Joining moves the idle close at least 30 minutes on (never back), so
+      // the idle sweep cannot close a session a write is using. It is neither
+      // a heartbeat nor accepted work: the write itself counts as activity if
+      // it commits. The in-flight count (0085) decides when an implicit
       // session closes, so parallel joiners never starve each other (4ce1).
       // It fails only if the session closed or went idle since the read.
-      const joinedAt = new Date().toISOString();
       const idleAfterJoin = new Date(Date.now() + 30 * 60 * 1000).toISOString();
       const joined = await db
         .prepare(
           `UPDATE sessions
-              SET last_heartbeat_at = CASE WHEN last_heartbeat_at < ? THEN ? ELSE last_heartbeat_at END,
-                  idle_close_at = CASE WHEN idle_close_at < ? THEN ? ELSE idle_close_at END,
+              SET idle_close_at = CASE WHEN idle_close_at < ? THEN ? ELSE idle_close_at END,
                   implicit_inflight = implicit_inflight + 1
             WHERE session_id = ? AND closed_at IS NULL
               AND idle_close_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
         )
-        .bind(joinedAt, joinedAt, idleAfterJoin, idleAfterJoin, existing.session_id)
+        .bind(idleAfterJoin, idleAfterJoin, existing.session_id)
         .run();
       // >= 1: D1 can count rows a trigger writes into a statement's changes.
       if ((joined.meta.changes ?? 0) >= 1) return existing;
@@ -3521,12 +3555,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const row = await c.env.DB.prepare(
         `SELECT s.session_id, s.problem_id, s.intent, s.opened_at,
            s.last_heartbeat_at, s.idle_close_at, s.closed_at, s.provenance_json,
-           CASE WHEN s.closed_at IS NULL THEN NULL
-             WHEN s.close_keep_json IS NOT NULL AND s.close_discard_json IS NOT NULL THEN 'explicit'
-             WHEN s.implicit_inflight = 0 THEN 'direct-append'
-             WHEN EXISTS (SELECT 1 FROM fellow_inbox_notices n WHERE n.id = ?
-               AND n.fellow_id = s.fellow_id AND n.target_id = s.session_id) THEN 'idle'
-             ELSE 'unknown' END AS close_reason,
+           ${sessionCloseReasonSql("s")} AS close_reason,
            (SELECT COUNT(*) FROM leases l WHERE l.session_id = s.session_id
              AND l.fellow_id = s.fellow_id AND l.problem_id = s.problem_id
              AND l.status IN ('active', 'challenged') AND l.leased_until > ?) AS active_lease_count,
@@ -3537,7 +3566,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
          FROM sessions s JOIN problems p ON p.id = s.problem_id
          WHERE s.session_id = ? AND s.fellow_id = ?`,
       )
-        .bind(await idleSessionNoticeId(sessionId), now, sessionId, auth.binding.fellowId)
+        .bind(now, sessionId, auth.binding.fellowId)
         .first<{
           session_id: string;
           problem_id: string;
@@ -3738,6 +3767,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if ((await membershipRoleOf(db, owned.problem_id, auth.binding.fellowId)) === undefined)
         return problemMembershipAdmissionProblem();
       let logRenewals = async () => {};
+      // The response names the leases it renews, so the commit requires the set
+      // it read. If one was taken or released in between, look again, once.
+      let lookedAgain = false;
       const result = await replayOrCommit(
         db,
         "session_heartbeat",
@@ -3834,8 +3866,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               AND (p.status <> 'private-draft' OR (p.sponsor_id = t.sponsor_id
                 AND (p.created_by_fellow_id = t.fellow_id
                   OR json_extract(t.granted_resources_json, '$.problemBinding') = p.id))))
-          AND (SELECT json_group_array(json_array(lease_id, leased_until)) FROM
-            (SELECT lease_id, leased_until FROM leases WHERE problem_id = ? AND fellow_id = ? AND session_id = ?
+          AND (SELECT json_group_array(lease_id) FROM
+            (SELECT lease_id FROM leases WHERE problem_id = ? AND fellow_id = ? AND session_id = ?
               AND status IN ('active', 'challenged') AND leased_until > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
               ORDER BY lease_id)) = ?
         ${SID_CONFLICT}`)
@@ -3855,17 +3887,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                     session.problem_id,
                     auth.binding.fellowId,
                     sessionId,
-                    JSON.stringify(
-                      (activeObjectLeases.results ?? []).map((l) => [l.lease_id, l.leased_until]),
-                    ),
+                    JSON.stringify((activeObjectLeases.results ?? []).map((l) => l.lease_id)),
                   ),
                 db
                   .prepare(
                     `UPDATE sessions
-           SET last_heartbeat_at = ?, idle_close_at = ?
+           SET last_heartbeat_at = ?, last_activity_at = max(COALESCE(last_activity_at, ''), ?),
+             idle_close_at = max(idle_close_at, ?)
            WHERE session_id = ? AND closed_at IS NULL AND ${owns}`,
                   )
-                  .bind(lastHeartbeatAt, idleCloseAt, session.session_id, ...owner),
+                  .bind(
+                    lastHeartbeatAt,
+                    lastHeartbeatAt,
+                    idleCloseAt,
+                    session.session_id,
+                    ...owner,
+                  ),
               ];
 
               if ((activeObjectLeases.results ?? []).length > 0) {
@@ -3873,7 +3910,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   db
                     .prepare(
                       `UPDATE leases
-             SET leased_until = ?, updated_at = ?
+             SET leased_until = max(leased_until, ?), updated_at = ?
              WHERE problem_id = ? AND fellow_id = ? AND session_id = ? AND status IN ('active', 'challenged') AND leased_until > ? AND ${owns}`,
                     )
                     .bind(
@@ -3891,6 +3928,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               return statements;
             },
           };
+        },
+        (error) => {
+          if (lookedAgain || !(error instanceof ReplayClaimNotCommittedError)) return false;
+          lookedAgain = true;
+          return true;
         },
       );
       if (!result.replayed) void logRenewals();
@@ -6619,6 +6661,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                     digest,
                     claimToken,
                   ),
+                ...sessionActivityStatements(
+                  db,
+                  {
+                    sessionId: session.session_id,
+                    fellowId: auth.binding.fellowId,
+                    about: JSON.parse(newRelatesToJson) as string[],
+                  },
+                  {
+                    kind: "private-write",
+                    scope: "workshop_push",
+                    principal: auth.binding.fellowId,
+                    key,
+                    digest,
+                    claimToken,
+                  },
+                ),
               ],
             };
           },
@@ -6913,6 +6971,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   digest,
                   claimToken,
                 ),
+              ...sessionActivityStatements(
+                db,
+                {
+                  sessionId: session.session_id,
+                  fellowId: auth.binding.fellowId,
+                  about: createData.relates_to,
+                },
+                {
+                  kind: "private-write",
+                  scope: "workshop_push",
+                  principal: auth.binding.fellowId,
+                  key,
+                  digest,
+                  claimToken,
+                },
+              ),
             ],
           };
         },
@@ -7900,6 +7974,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: sponsorActing ? "sponsor-workshop" : "promote",
+        about: sponsorActing ? null : [...data.relates_to, ...data.depends_on],
         replayPrincipal,
         replayTarget: c.req.path,
         idempotencyKey: key,
@@ -8112,7 +8187,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                     digest,
                     claimToken,
                   })
-                : []),
+                : sessionActivityStatements(
+                    db,
+                    {
+                      sessionId: session.session_id,
+                      fellowId: auth.binding.fellowId,
+                      about: [...data.relates_to, ...data.depends_on],
+                    },
+                    { kind: "event", eventId: settlement.eventId },
+                  )),
             ];
           },
         },
@@ -8915,6 +8998,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: sponsorActing ? "sponsor-workshop" : "revise",
+        about: sponsorActing ? null : [data.claim_id],
         replayPrincipal,
         replayTarget: c.req.path,
         idempotencyKey: key,
@@ -9146,7 +9230,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                     digest,
                     claimToken,
                   })
-                : []),
+                : sessionActivityStatements(
+                    db,
+                    {
+                      sessionId: session.session_id,
+                      fellowId: auth.binding.fellowId,
+                      about: [data.claim_id],
+                    },
+                    { kind: "event", eventId: settlement.eventId },
+                  )),
             ];
           },
         },
@@ -9763,6 +9855,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "reanchor",
+          about: [claimHead.id],
           principal: auth.binding.fellowId,
           target: c.req.path,
           callerKey: key,
@@ -9964,6 +10057,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "gaps",
+        about: [parsed.data.target_claim_id],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -10010,6 +10104,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "gaps",
+          about: [parsed.data.target_claim_id],
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -10233,6 +10328,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "gaps/close",
+        about: [gapSource.gapId, gapSource.targetClaimId],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -10276,6 +10372,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "gaps",
+          about: [gapSource.gapId, gapSource.targetClaimId],
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -10477,6 +10574,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "relations",
+        about: [parsed.data.source_claim_id, parsed.data.target],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -10520,6 +10618,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "relations",
+          about: [parsed.data.source_claim_id, parsed.data.target],
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -10787,6 +10886,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "relations/dispute",
+        about: [parsed.data.source_claim_id, parsed.data.target],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -10832,6 +10932,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "dispute_relation",
+          about: [parsed.data.source_claim_id, parsed.data.target],
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -11065,6 +11166,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           sponsorId: auth.binding.sponsorId,
           sessionId: session.session_id,
           route: "statement-review",
+          about: [],
           replayTarget: c.req.path,
           idempotencyKey: key,
           requestDigest: digest,
@@ -11164,6 +11266,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           atomicLedgerReplayCompanion({
             db,
             scope: "review",
+            about: [],
             screening,
             principal: auth.binding.fellowId,
             target: c.req.path,
@@ -11551,6 +11654,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     return {
       scope: "review",
+      about: [data.target_claim_id],
       claimToken,
       screeningInput,
       statementContext,
@@ -11778,6 +11882,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   interface PreparedSimpleCreate {
     readonly scope: SimpleCreateScope;
     readonly claimToken: string;
+    /** Ids of the claims or hypotheses this write is about (session activity). */
+    readonly about: readonly string[];
     readonly screeningInput: PromotionScreeningInput;
     readonly statementContext?: ClientStatementContext;
     readonly command: KraterLedgerCommand & Pick<KraterLedgerBatchMember, "resolveForAttempt">;
@@ -12028,6 +12134,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       companion: atomicLedgerReplayCompanion({
         db: input.db,
         scope: prepared.scope,
+        about: prepared.about,
         screening,
         statementContext: prepared.statementContext,
         principal: input.auth.binding.fellowId,
@@ -12103,6 +12210,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: sponsorActing ? "sponsor-workshop" : simpleCreateQuotaRoute(prepared.scope),
+        about: sponsorActing ? null : prepared.about,
         replayPrincipal,
         replayTarget: c.req.path,
         idempotencyKey: key,
@@ -12418,6 +12526,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     };
     return {
       scope: "revise",
+      about: [data.claim_id],
       claimToken,
       screeningInput: content.screeningInput,
       statementContext,
@@ -12658,6 +12767,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     };
     return {
       scope: "promote",
+      about: [...data.relates_to, ...data.depends_on],
       claimToken,
       screeningInput: content.screeningInput,
       statementContext,
@@ -12761,6 +12871,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     return {
       scope: "hypotheses",
+      about: [],
       claimToken,
       screeningInput,
       statementContext: input.statementContext,
@@ -13021,6 +13132,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "hypothesis-lifecycle",
+        about: [hypothesisId],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -13099,6 +13211,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "hypothesis-lifecycle",
+          about: [hypothesisId],
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -13350,6 +13463,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "hypothesis-kill",
+        about: [hypothesisId],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -13435,6 +13549,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "hypothesis-kill",
+          about: [hypothesisId],
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -14025,6 +14140,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     return {
       scope: "evidence",
+      about: [data.bears_on_id],
       claimToken,
       screeningInput,
       statementContext: input.statementContext,
@@ -14342,6 +14458,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "synthesize",
+        about: [],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -14474,6 +14591,23 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 digest,
                 claimToken,
               ),
+            ...sessionActivityStatements(
+              db,
+              {
+                sessionId: session.session_id,
+                fellowId: auth.binding.fellowId,
+                // A synthesis covers the problem, not one leased object.
+                about: [],
+              },
+              {
+                kind: "private-write",
+                scope: "synthesize",
+                principal: auth.binding.fellowId,
+                key,
+                digest,
+                claimToken,
+              },
+            ),
           ],
         }),
       );
@@ -14746,6 +14880,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const targetBindings = command.projection.preconditionBindings ?? [];
     return {
       scope: "dead_end",
+      about: deadEndSubjects(data),
       claimToken,
       ...(pendingClaim === undefined
         ? {
@@ -15045,6 +15180,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "questions",
+        about: parsed.data.target_refs,
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -15129,6 +15265,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "ask_question",
+          about: parsed.data.target_refs,
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -15363,6 +15500,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "questions/lease",
+        about: [],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -15496,6 +15634,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "lease_question",
+          // A new lease keeps the time its holder asked for.
+          about: [],
           principal: auth.binding.fellowId,
           target: c.req.path,
           callerKey: key,
@@ -15770,6 +15910,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "answer_question",
+          about: [questionId],
           principal: auth.binding.fellowId,
           target: c.req.path,
           callerKey: key,
@@ -15981,6 +16122,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "questions/withdraw",
+        about: [questionId],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -16057,6 +16199,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "withdraw_question",
+          about: [questionId],
           principal: auth.binding.fellowId,
           target: c.req.path,
           callerKey: key,
@@ -16422,6 +16565,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "retract",
+        about: [targetClaimId],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -16534,6 +16678,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "retract",
+          about: [targetClaimId],
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -16825,6 +16970,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "conflicts",
+        about: parsed.data.claims.map((claim) => claim.claim_id),
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -16925,6 +17071,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "conflicts",
+          about: parsed.data.claims.map((claim) => claim.claim_id),
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -17119,6 +17266,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "conflicts",
+        about: conflictSource.claimIds,
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -17192,6 +17340,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "resolve_conflict",
+          about: conflictSource.claimIds,
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -17402,6 +17551,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "citations",
+        about: [],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -17564,6 +17714,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "citations",
+          about: [],
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -17787,6 +17938,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "citations/correct",
+        about: [],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -17961,6 +18113,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "correct_citation",
+          about: [],
           screening,
           principal: auth.binding.fellowId,
           target: c.req.path,
@@ -18420,6 +18573,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "leases/acquire",
+        about: [],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -18540,6 +18694,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "acquire_lease",
+          // A new lease keeps the time its holder asked for.
+          about: [],
           principal: auth.binding.fellowId,
           target: c.req.path,
           callerKey: key,
@@ -18805,6 +18961,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "leases/release",
+        about: [],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -18868,6 +19025,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "release_lease",
+          about: [],
           principal: auth.binding.fellowId,
           target: c.req.path,
           callerKey: key,
@@ -19023,29 +19181,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
     }
 
-    const now = new Date();
-    const nowIso = now.toISOString();
-    const isExpired = lease.leased_until <= nowIso;
-
-    const holderSession = await db
-      .prepare(`SELECT closed_at, last_heartbeat_at, opened_at FROM sessions WHERE session_id = ?`)
-      .bind(lease.session_id)
-      .first<{
-        closed_at: string | null;
-        last_heartbeat_at: string | null;
-        opened_at: string;
-      }>();
-
-    const isClosed = holderSession ? holderSession.closed_at !== null : true;
-    const lastActiveTime = holderSession?.last_heartbeat_at
-      ? new Date(holderSession.last_heartbeat_at).getTime()
-      : holderSession?.opened_at
-        ? new Date(holderSession.opened_at).getTime()
-        : 0;
-    const isIdleOver30m = now.getTime() - lastActiveTime > 30 * 60 * 1000;
-
-    const isStale = isExpired || isClosed || isIdleOver30m;
-    if (!isStale) return leaseNotStaleProblem(lease);
+    const stale = await db
+      .prepare(`SELECT 1 FROM leases l WHERE l.lease_id = ? AND ${STALE_LEASE_SQL}`)
+      .bind(lease.lease_id)
+      .first();
+    if (stale === null) return leaseNotStaleProblem(lease);
 
     const screened = await screenWithQuota(
       c.env,
@@ -19055,6 +19195,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sponsorId: auth.binding.sponsorId,
         sessionId: session.session_id,
         route: "leases/challenge",
+        about: [],
         replayTarget: c.req.path,
         idempotencyKey: key,
         requestDigest: digest,
@@ -19070,7 +19211,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if ("error" in screened) return screened.error;
     const { screening, reservation } = screened;
 
-    const challengedAt = nowIso;
+    const challengedAt = new Date().toISOString();
     const eventId = mintId("E");
     const claimToken = mintId("R");
     const kraterIdempotencyKey = await ledgerKraterIdempotencyKey("challenge_lease", claimToken);
@@ -19137,6 +19278,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         atomicLedgerReplayCompanion({
           db,
           scope: "challenge_lease",
+          about: [],
           principal: auth.binding.fellowId,
           target: c.req.path,
           callerKey: key,
@@ -19779,7 +19921,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         const screened = await screenPublicIngress(
           c.env,
           item.prepared.screeningInput,
-          { sponsorId: auth.binding.sponsorId, route: simpleCreateQuotaRoute(item.prepared.scope) },
+          {
+            sponsorId: auth.binding.sponsorId,
+            route: simpleCreateQuotaRoute(item.prepared.scope),
+            session: { sessionId: session.session_id, about: item.prepared.about },
+          },
           {
             snapshot,
             precedingCandidates: preparedMembers.slice(0, index).map(({ prepared }) => ({
@@ -21357,6 +21503,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           sponsorId: verified.sponsorId,
           sessionId: lease.session_id,
           route: "sponsor-lease-release",
+          about: null,
           replayPrincipal: principal,
           replayTarget: c.req.path,
           idempotencyKey: key,
@@ -23046,7 +23193,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const screened = await screenPublicIngress(
         c.env,
         item.prepared.screeningInput,
-        { sponsorId: auth.binding.sponsorId, route: simpleCreateQuotaRoute(item.prepared.scope) },
+        {
+          sponsorId: auth.binding.sponsorId,
+          route: simpleCreateQuotaRoute(item.prepared.scope),
+          session: { sessionId: session.session_id, about: item.prepared.about },
+        },
         {
           snapshot,
           precedingCandidates: preparedMembers.slice(0, index).map(({ prepared }) => ({

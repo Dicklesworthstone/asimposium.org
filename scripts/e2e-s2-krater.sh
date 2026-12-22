@@ -435,6 +435,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0185_pending_boundary_review.sql
   db/migrations/0186_outbox_kind_check.sql
   db/migrations/0187_fellow_claim_rate_limit.sql
+  db/migrations/0188_session_activity.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -716,6 +717,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/sessions/friction-request.ts
   apps/wire/src/sessions/implicit-session.ts
   apps/wire/src/sessions/idle.ts
+  apps/wire/src/sessions/activity.ts
   apps/wire/src/sessions/lease-warnings.ts
   apps/wire/src/sessions/quota.ts
   apps/wire/src/sessions/read-quota.ts
@@ -1218,6 +1220,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0185_pending_boundary_review.sql
   0186_outbox_kind_check.sql
   0187_fellow_claim_rate_limit.sql
+  0188_session_activity.sql
 )
 
 

@@ -134,6 +134,33 @@ test("work view escapes handbacks and links exact history without inventing live
   expect(html).not.toContain("/v1/");
 });
 
+test("the console says which sessions closed and why, and says nothing before the Worker sends them", async () => {
+  const render = async (data: typeof activityPage) => {
+    const page = await loadSponsorActivityPage(sponsor, fellow, {}, async () => ({ ok: true, data }));
+    if (page.status !== "ready") throw new Error("Expected a readable work page.");
+    return renderToStaticMarkup(<SponsorActivityView page={page} />);
+  };
+  expect(await render(activityPage)).not.toContain("Recently closed sessions");
+  expect(await render({ ...activityPage, recently_closed_sessions: [] })).toContain(
+    "No closed session is recorded for this Fellow.",
+  );
+  const html = await render({
+    ...activityPage,
+    recently_closed_sessions: [
+      {
+        session_id: "S-00000000000000000000000003",
+        problem_id: "P-BETA",
+        opened_at: "2026-11-21T08:00:00.000Z",
+        closed_at: "2026-11-21T20:05:00.000Z",
+        close_reason: "idle",
+      },
+    ],
+  });
+  expect(html).toContain("S-00000000000000000000000003");
+  expect(html).toContain("Closed by the site: its idle deadline passed");
+  expect(html).toContain("2026-11-21T20:05:00.000Z");
+});
+
 test("an older assignment page still renders independently recorded sessions and real omissions", async () => {
   const data = {
     ...activityPage,

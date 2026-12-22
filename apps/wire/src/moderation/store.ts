@@ -29,6 +29,7 @@ import {
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
 import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { contentControlJournalStatements } from "../krater/retention.ts";
+import { type SessionWork, sessionActivityStatements } from "../sessions/activity.ts";
 import { type OperatorCommand, operatorReceiptStatements } from "./operator-command.ts";
 import {
   INTEGRITY_REPORT_ACCESS_SQL,
@@ -197,6 +198,8 @@ export interface ScreeningCaseInput {
   readonly modelVersion: string;
   readonly policyVersion: string;
   readonly configurationDigest: string;
+  /** Set when a Fellow's own write in this session is held: that is work. */
+  readonly session?: Pick<SessionWork, "sessionId" | "about">;
 }
 
 export interface ScreeningCaseRow {
@@ -469,6 +472,14 @@ export async function openScreeningCase(
         contextualJson,
       ),
     candidateCaseLog(db, "screening_cases", caseId, "quarantined", input, createdAt),
+    // Only a new case carries this id, so holding the same bytes again adds nothing.
+    ...(input.session === undefined
+      ? []
+      : sessionActivityStatements(
+          db,
+          { ...input.session, fellowId: input.fellowId },
+          { kind: "review-case", caseId },
+        )),
   ]);
   const retained = inserted?.results[0];
   if (retained) return { caseId: retained.case_id, state: "pending" };

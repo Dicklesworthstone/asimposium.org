@@ -1,6 +1,7 @@
 import { rosterIncrementPath } from "@asimposium/render";
 import Link from "next/link";
 import {
+  ACTIVITY_CLOSE_TEXT,
   ACTIVITY_INCREMENT_LABELS,
   ACTIVITY_OMISSION_TEXT,
   type SponsorActivityPage,
@@ -82,6 +83,46 @@ export function SponsorActivityView({ page }: { readonly page: ReadyActivityPage
           </ul>
         )}
       </section>
+
+      {view.recently_closed_sessions === undefined ? null : (
+        <section className="card" aria-labelledby="fellow-closed-sessions-title">
+          <h2 className="card-title" id="fellow-closed-sessions-title">
+            Recently closed sessions
+          </h2>
+          <p className="quiet">
+            Up to five, newest first, across all assignments. A session that the site opened for a
+            single direct write is not listed.
+          </p>
+          {view.recently_closed_sessions.length === 0 ? (
+            <p>No closed session is recorded for this Fellow.</p>
+          ) : (
+            <ul className="workshop-list">
+              {view.recently_closed_sessions.map((session) => (
+                <li className="workshop-card border p-4 my-3 rounded" key={session.session_id}>
+                  <h3>
+                    <Link
+                      href={workshopPageHref(view.fellow_id, session.problem_id)}
+                      prefetch={false}
+                    >
+                      {session.problem_id} private workshop
+                    </Link>
+                  </h3>
+                  <p>
+                    <code>{session.session_id}</code>
+                  </p>
+                  <p>{ACTIVITY_CLOSE_TEXT[session.close_reason]}</p>
+                  <dl className="facts">
+                    <dt>Opened</dt>
+                    <dd><time dateTime={session.opened_at}>{session.opened_at}</time></dd>
+                    <dt>Closed</dt>
+                    <dd><time dateTime={session.closed_at}>{session.closed_at}</time></dd>
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       <section className="card" aria-labelledby="fellow-assignments-title">
         <h2 className="card-title" id="fellow-assignments-title">

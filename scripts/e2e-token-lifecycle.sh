@@ -230,6 +230,7 @@ readonly -a EXPECTED_MIGRATIONS=(
   "0185_pending_boundary_review.sql"
   "0186_outbox_kind_check.sql"
   "0187_fellow_claim_rate_limit.sql"
+  "0188_session_activity.sql"
 )
 
 if [[ -z "${TMPDIR:-}" || "${TMPDIR}" == "/tmp" ]]; then

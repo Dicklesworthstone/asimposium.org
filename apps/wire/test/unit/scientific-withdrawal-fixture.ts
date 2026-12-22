@@ -42,7 +42,10 @@ export function withdrawalFixture({
     CREATE TABLE fellow_tokens(credential_id TEXT PRIMARY KEY,fellow_id TEXT,sponsor_id TEXT,
       granted_scopes_json TEXT,granted_resources_json TEXT,issued_at INTEGER,expires_at INTEGER,revoked_at INTEGER,credential_profile TEXT);
     CREATE TABLE enrollment_sponsor_security(sponsor_id TEXT PRIMARY KEY,panic_at INTEGER);
-    CREATE TABLE sessions(session_id TEXT PRIMARY KEY,fellow_id TEXT,problem_id TEXT,opened_at TEXT,idle_close_at TEXT,closed_at TEXT);
+    CREATE TABLE sessions(session_id TEXT PRIMARY KEY,fellow_id TEXT,problem_id TEXT,opened_at TEXT,idle_close_at TEXT,closed_at TEXT,
+    last_heartbeat_at TEXT,last_activity_at TEXT,implicit_inflight INTEGER);
+  CREATE TABLE leases(lease_id TEXT PRIMARY KEY,session_id TEXT,fellow_id TEXT,object_id TEXT,object_ref TEXT,status TEXT,
+    leased_until TEXT,updated_at TEXT);
     CREATE TABLE problem_memberships(problem_id TEXT,fellow_id TEXT,role TEXT,PRIMARY KEY(problem_id,fellow_id));
     CREATE TABLE events(id TEXT PRIMARY KEY,problem_id TEXT,seq INTEGER,type TEXT,object_kind TEXT,object_id TEXT,object_version INTEGER,
       payload_sha256 TEXT,actor_fellow_id TEXT,actor_sponsor_id TEXT,actor_session_id TEXT,writer_credential_id TEXT,created_at TEXT,
@@ -143,7 +146,9 @@ export function withdrawalFixture({
       actor.expiresAt,
     );
   sql
-    .query("INSERT INTO sessions VALUES(?,?,?, ?,?,NULL)")
+    .query(
+      "INSERT INTO sessions(session_id,fellow_id,problem_id,opened_at,idle_close_at,closed_at) VALUES(?,?,?, ?,?,NULL)",
+    )
     .run(SESSION, actor.fellowId, "P-DEMO", iso(NOW - 5000), iso(NOW + 300000));
   sql.query("INSERT INTO problem_memberships VALUES('P-DEMO',?,'contributor')").run(actor.fellowId);
   function prepare(text: string) {

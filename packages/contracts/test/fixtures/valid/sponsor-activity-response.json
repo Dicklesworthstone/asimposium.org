@@ -16,6 +16,22 @@
       "idle_close_at": "2026-11-22T11:00:00.000Z"
     }
   ],
+  "recently_closed_sessions": [
+    {
+      "session_id": "S-00000000000000000000000002",
+      "problem_id": "P-ALPHA",
+      "opened_at": "2026-11-22T09:00:00.000Z",
+      "closed_at": "2026-11-22T11:30:00.000Z",
+      "close_reason": "explicit"
+    },
+    {
+      "session_id": "S-00000000000000000000000003",
+      "problem_id": "P-BETA",
+      "opened_at": "2026-11-21T08:00:00.000Z",
+      "closed_at": "2026-11-21T20:05:00.000Z",
+      "close_reason": "idle"
+    }
+  ],
   "assignments": [
     {
       "problem_id": "P-ALPHA",

@@ -1611,7 +1611,9 @@ describe("W4.7 Session heartbeat and presence", () => {
       ).json(),
     ).lease;
     await f.db
-      .prepare("UPDATE sessions SET last_heartbeat_at = ? WHERE session_id = ?")
+      .prepare(
+        "UPDATE sessions SET last_heartbeat_at = ?1, last_activity_at = ?1 WHERE session_id = ?2",
+      )
       .bind(new Date(Date.now() - 31 * 60_000).toISOString(), holder)
       .run();
 

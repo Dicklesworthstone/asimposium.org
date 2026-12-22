@@ -528,7 +528,9 @@ test("an owner may use a new session and replay after its closure and eventual p
     next = `S-${"B".repeat(26)}`;
   f.sql.query("UPDATE sessions SET closed_at=?").run(new Date(f.clock()).toISOString());
   f.sql
-    .query("INSERT INTO sessions VALUES(?,?,?,?,?,NULL)")
+    .query(
+      "INSERT INTO sessions(session_id,fellow_id,problem_id,opened_at,idle_close_at,closed_at) VALUES(?,?,?,?,?,NULL)",
+    )
     .run(
       next,
       f.actor.fellowId,

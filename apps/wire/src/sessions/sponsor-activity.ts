@@ -1,11 +1,13 @@
 import {
   ProblemStatusSchema,
+  SPONSOR_ACTIVITY_CLOSED_SESSION_LIMIT,
   SPONSOR_ACTIVITY_MAX_LIMIT,
   SPONSOR_ACTIVITY_MAX_RESPONSE_BYTES,
   SPONSOR_ACTIVITY_SCHEMA_ID,
   SPONSOR_ACTIVITY_SESSION_LIMIT,
   type SponsorActivityAssignment,
   SponsorActivityAssignmentSchema,
+  SponsorActivityClosedSessionSchema,
   type SponsorActivityRequest,
   SponsorActivityRequestSchema,
   type SponsorActivityResponse,
@@ -23,6 +25,7 @@ import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { isObjectLevelEvent } from "../mega-commands/materiality.ts";
+import { sessionCloseReasonSql } from "./idle.ts";
 import { authoredHandbackSql } from "./implicit-session.ts";
 
 export const SPONSOR_ACTIVITY_ROUTE = "/v1/sponsors/fellow-activity";
@@ -85,6 +88,17 @@ SELECT f.name, f.status,
       AND NOT EXISTS (SELECT 1 FROM private_draft_erasures erased WHERE erased.problem_id = s.problem_id)
     ORDER BY s.opened_at DESC, s.session_id DESC LIMIT ${SPONSOR_ACTIVITY_SESSION_LIMIT + 1}
   )) AS sessions_json,
+  (SELECT json_group_array(json_object(
+    'session_id', session_id, 'problem_id', problem_id, 'opened_at', opened_at,
+    'closed_at', closed_at, 'close_reason', close_reason
+  )) FROM (
+    SELECT s.session_id, s.problem_id, s.opened_at, s.closed_at,
+      ${sessionCloseReasonSql("s")} AS close_reason
+    FROM sessions s WHERE s.fellow_id = f.fellow_id AND s.closed_at IS NOT NULL
+      AND s.implicit_inflight IS NOT 0
+      AND NOT EXISTS (SELECT 1 FROM private_draft_erasures erased WHERE erased.problem_id = s.problem_id)
+    ORDER BY s.closed_at DESC, s.session_id DESC LIMIT ${SPONSOR_ACTIVITY_CLOSED_SESSION_LIMIT}
+  )) AS closed_sessions_json,
   (SELECT json_group_array(json(assignment_json)) FROM (
     SELECT json_object(
     'problem_id', a.problem_id, 'role', a.role,
@@ -204,6 +218,7 @@ interface Snapshot {
   name: string;
   status: string;
   sessions_json: string;
+  closed_sessions_json: string;
   assignments_json: string;
 }
 
@@ -225,8 +240,9 @@ export async function readSponsorActivity(
   const snapshot = await read();
   if (snapshot === null) return undefined;
   if (
-    new TextEncoder().encode(snapshot.sessions_json + snapshot.assignments_json).byteLength >
-    MAX_SNAPSHOT_BYTES
+    new TextEncoder().encode(
+      snapshot.sessions_json + snapshot.closed_sessions_json + snapshot.assignments_json,
+    ).byteLength > MAX_SNAPSHOT_BYTES
   )
     throw new Error("SPONSOR_ACTIVITY_SNAPSHOT_TOO_LARGE");
   const sessions = SponsorActivitySessionSchema.array()
@@ -252,6 +268,9 @@ export async function readSponsorActivity(
     read_at: new Date(now).toISOString(),
     after_problem_id: request.after_problem_id ?? null,
     open_sessions: sessions.slice(0, SPONSOR_ACTIVITY_SESSION_LIMIT),
+    recently_closed_sessions: SponsorActivityClosedSessionSchema.array().parse(
+      JSON.parse(snapshot.closed_sessions_json),
+    ),
     assignments,
     has_more: hasMore,
     next_cursor: hasMore ? (assignments.at(-1)?.problem_id ?? null) : null,
@@ -275,6 +294,7 @@ export async function readSponsorActivity(
     current.name !== snapshot.name ||
     current.status !== snapshot.status ||
     current.sessions_json !== snapshot.sessions_json ||
+    current.closed_sessions_json !== snapshot.closed_sessions_json ||
     current.assignments_json !== snapshot.assignments_json
   )
     throw new Error("SPONSOR_ACTIVITY_CHANGED");

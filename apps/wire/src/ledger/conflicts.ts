@@ -131,6 +131,8 @@ const publicProblemSql = `status <> 'private-draft'
 
 export interface ConflictResolutionSource extends ScientificContentIdentity {
   readonly conflictId: string;
+  /** The two claims that disagree. */
+  readonly claimIds: readonly [string, string];
 }
 
 /** Resolve an open normalization from its immutable publication before paid
@@ -199,6 +201,7 @@ export async function findConflictResolutionSource(
       return null;
     return {
       conflictId,
+      claimIds: [row.claim_a_id, row.claim_b_id],
       eventId: row.event_id,
       payloadDigest: row.payload_sha256,
       payloadJson: row.payload_json,

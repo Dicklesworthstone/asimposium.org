@@ -25,6 +25,7 @@ import type {
   PublicationScreeningObservation,
   WorkersAIPromotionInput,
 } from "../screening/workers-ai.ts";
+import { sessionActivityStatements } from "../sessions/activity.ts";
 import { isArchivedProblemWriteError } from "../sessions/problem-archive-admission.ts";
 import { isProblemMembershipAdmissionError } from "../sessions/problem-membership-admission.ts";
 import { ACTIVE_DIRECTIVE_AUTHORITY_SQL } from "./active-source.ts";
@@ -283,7 +284,7 @@ export async function recordProtocolConflict(
         statement: JSON.stringify(publicProse),
         falsifier: null,
       },
-      { sponsorId: actor.sponsorId, route: "protocol-conflict" },
+      { sponsorId: actor.sponsorId, route: "protocol-conflict", session: { sessionId, about: [] } },
     );
     if (screened instanceof Response)
       throw new ProtocolConflictError(
@@ -368,6 +369,11 @@ export async function recordProtocolConflict(
                   .map(() => "?")
                   .join(",")} FROM events WHERE id = ? AND seq = ?`)
               .bind(...Object.values(row), settled.eventId, settled.sequence),
+            ...sessionActivityStatements(
+              db,
+              { sessionId, fellowId: actor.fellowId, about: [] },
+              { kind: "event", eventId: settled.eventId },
+            ),
             await inboxNoticeStatement(
               db,
               {

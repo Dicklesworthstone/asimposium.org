@@ -314,7 +314,9 @@ await runLocalWorkerJourney(
     assert.ok(holderClock);
     // Only the operational inactivity clock is advanced in this disposable
     // fixture; the challenge itself uses the mounted writer and real D1.
-    await env.DB.prepare("UPDATE sessions SET last_heartbeat_at=? WHERE session_id=?")
+    await env.DB.prepare(
+      "UPDATE sessions SET last_heartbeat_at=?1,last_activity_at=?1 WHERE session_id=?2",
+    )
       .bind(new Date(Date.now() - 31 * 60 * 1000).toISOString(), peerSession)
       .run();
     try {

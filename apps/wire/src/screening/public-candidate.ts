@@ -38,6 +38,7 @@ import {
   screeningCaseFor,
   sponsorIdFromCaseActor,
 } from "../moderation/store";
+import type { SessionWork } from "../sessions/activity.ts";
 import { scanFieldsForCredentials, secretShapedContentProblem } from "./credential-scan";
 import {
   publicationProvenance,
@@ -111,6 +112,10 @@ export interface ScreeningHoldContext {
   /** Server-derived author, never request-body authority. Omitted means Fellow;
    * a sponsor declaration must not affect its subject Fellow's posture. */
   readonly authorKind?: "fellow" | "sponsor";
+  /** The session a Fellow's own write belongs to, and the objects it is about.
+   * Holding that write for review counts as work in the session. Absent when a
+   * sponsor acts, or when the write has no session. */
+  readonly session?: Pick<SessionWork, "sessionId" | "about">;
 }
 
 const HEX64 = /^[a-f0-9]{64}$/;
@@ -237,6 +242,7 @@ async function retainScreeningCase(
         observation?.configuration_digest,
         "configuration-unavailable",
       ),
+      ...(context.session === undefined ? {} : { session: context.session }),
     });
     return opened.caseId;
   } catch {
@@ -521,10 +527,13 @@ export async function screenPublicCandidate(
     // the classifier's model/policy/path without fabricating decided_by or
     // an operator audit. A confirmed rejection then admits the sponsor's
     // independent appeal; a release still requires explicit resubmission.
+    // The author is refused, so this case is not accepted work in a session.
     const caseId = await retainScreeningCase(
       env,
       input,
-      holdContext,
+      holdContext === undefined
+        ? undefined
+        : { sponsorId: holdContext.sponsorId, route: holdContext.route },
       screening.coarse_category,
       "quarantine",
       screening,

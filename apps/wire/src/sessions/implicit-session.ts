@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { sessionActiveAtSql } from "./activity.ts";
 
 /**
  * Resume from authored work, not an automatic direct-append close marker.
@@ -27,7 +28,7 @@ export function authoredHandbackSql(sessionAlias: string): string {
 export const IMPLICIT_SESSION_RELEASE_SQL = `UPDATE sessions
    SET implicit_inflight = implicit_inflight - 1,
        closed_at = CASE WHEN implicit_inflight = 1
-         THEN max(?, opened_at, last_heartbeat_at) ELSE closed_at END,
+         THEN max(?, opened_at, ${sessionActiveAtSql("sessions")}) ELSE closed_at END,
        handback = CASE WHEN implicit_inflight = 1 THEN
          CASE WHEN EXISTS (SELECT 1 FROM events e
                            WHERE e.problem_id = sessions.problem_id

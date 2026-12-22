@@ -31,6 +31,7 @@ function fixture() {
     CREATE TABLE event_content(event_id TEXT PRIMARY KEY, payload_sha256 TEXT, redacted_at TEXT, payload_json TEXT);
     CREATE TABLE scientific_withdrawals(source_event_id TEXT PRIMARY KEY);
     CREATE TABLE content_controls(problem_id TEXT, target_ref TEXT, visibility TEXT, version INTEGER);
+    CREATE TABLE fellow_inbox_notices(id TEXT PRIMARY KEY, fellow_id TEXT, notice_type TEXT, title TEXT, target_id TEXT);
     INSERT INTO sponsors VALUES('usr_owner',NULL),('usr_other',NULL);
     INSERT INTO enrollment_fellows VALUES
       ('fellow-activity','usr_owner','activity-fellow','active'),
@@ -238,6 +239,52 @@ test("current sponsorship sees actual memberships, open sessions and its Fellow'
     expect(f.reads).toBe(2);
     f.sql.exec("UPDATE enrollment_fellows SET status='paused' WHERE fellow_id='fellow-activity'");
     expect((await page(await f.request())).fellow_status).toBe("paused");
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("the sponsor sees the five most recently closed sessions and why each one closed", async () => {
+  const f = fixture();
+  const at = (hour: number) => `2026-11-21T${String(hour).padStart(2, "0")}:00:00.000Z`;
+  try {
+    f.problem("P-ALPHA");
+    f.problem("P-ERASED", "private-draft");
+    f.sql.exec("INSERT INTO private_draft_erasures VALUES('P-ERASED')");
+    expect((await page(await f.request())).recently_closed_sessions).toEqual([]);
+    for (let id = 1; id <= 6; id++) f.session(id, { closedAt: at(id) });
+    f.session(7, { closedAt: at(7) });
+    f.session(8, { problem: "P-ERASED", closedAt: at(8) });
+    f.session(9, { fellow: "fellow-other", closedAt: at(9) });
+    f.session(10);
+    f.sql
+      .query("UPDATE sessions SET close_keep_json='[]', close_discard_json='[]' WHERE session_id=?")
+      .run(sessionId(6));
+    // A direct write's own session closes with it, so it is not listed.
+    f.sql.query("UPDATE sessions SET implicit_inflight=0 WHERE session_id=?").run(sessionId(7));
+    const notice = (id: string, fellow: string, title: string, session: number) =>
+      f.sql
+        .query("INSERT INTO fellow_inbox_notices VALUES(?,?,'protocol_notice',?,?)")
+        .run(id, fellow, title, sessionId(session));
+    notice("idle", SCOPE.fellow_id, "Idle session closed", 5);
+    notice("another-fellow", "fellow-other", "Idle session closed", 4);
+    notice("another-notice", SCOPE.fellow_id, "Protocol conflict recorded", 3);
+    const result = await page(await f.request());
+    expect(
+      result.recently_closed_sessions?.map((item) => [item.session_id, item.close_reason]),
+    ).toEqual([
+      [sessionId(6), "explicit"],
+      [sessionId(5), "idle"],
+      [sessionId(4), "unknown"],
+      [sessionId(3), "unknown"],
+      [sessionId(2), "unknown"],
+    ]);
+    expect(result.open_sessions.map((item) => item.session_id)).toEqual([sessionId(10)]);
+    // A session that closes between the two snapshots is not shown half-way.
+    f.onSnapshot(() => {
+      f.sql.query("UPDATE sessions SET closed_at=? WHERE session_id=?").run(at(20), sessionId(1));
+    });
+    await privateError(await f.request(), 503);
   } finally {
     f.sql.close();
   }

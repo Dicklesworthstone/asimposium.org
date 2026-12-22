@@ -160,9 +160,53 @@ function localD1(sqlite: Database, options: LocalD1Options = {}) {
   } as unknown as Env["DB"];
 }
 
+const SQLITE_OF = new WeakMap<Env["DB"], ReturnType<typeof migratedSqlite>>();
+
 function migratedDb(options: LocalD1Options = {}): Env["DB"] {
   const sqlite = migratedSqlite({ strict: true });
-  return localD1(sqlite, options);
+  const db = localD1(sqlite, options);
+  SQLITE_OF.set(db, sqlite);
+  return db;
+}
+
+/**
+ * Accepted work is session activity, on every route (ejsx.10). Each fresh
+ * accepted write these suites send under a session's path must move that
+ * session's activity clock. A new write route that forgets it fails wherever it
+ * is tested. Reads go straight to SQLite, so D1 hooks and counters do not see
+ * them. A heartbeat and a close have their own tests.
+ */
+async function sendCounted(
+  db: Env["DB"],
+  request: Request,
+  send: (request: Request) => Response | Promise<Response>,
+): Promise<Response> {
+  const session = /^\/v1\/sessions\/(S-[0-9A-Z]{26})\/(?!heartbeat$|close$)/.exec(
+    new URL(request.url).pathname,
+  )?.[1];
+  const key = request.headers.get("idempotency-key");
+  const sqlite = SQLITE_OF.get(db);
+  if (request.method === "GET" || !session || key === null || !sqlite) return send(request);
+  const { started, replays } = sqlite
+    .query<{ started: string; replays: number }, [string]>(
+      `SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AS started,
+        (SELECT COUNT(*) FROM session_write_replays WHERE idempotency_key = ?) AS replays`,
+    )
+    .get(key)!;
+  const { method, url } = request;
+  const response = await send(request);
+  if ((response.status === 200 || response.status === 201) && replays === 0) {
+    const row = sqlite
+      .query<{ last_activity_at: string | null }, [string]>(
+        "SELECT last_activity_at FROM sessions WHERE session_id = ?",
+      )
+      .get(session);
+    expect(
+      (row?.last_activity_at ?? "") >= started,
+      `${method} ${new URL(url).pathname} was accepted and did not count as session activity`,
+    ).toBe(true);
+  }
+  return response;
 }
 
 class FixedRandom {
@@ -503,7 +547,8 @@ export async function fixture(options: LocalD1Options = {}) {
     return SynthesisDraftPublishResponseSchema.parse(await response.json());
   };
   const call = (path: string, init: RequestInit = {}) =>
-    sessionRouter.fetch(
+    sendCounted(
+      db,
       new Request(`https://a-staging.asimposium.org${path}`, {
         ...init,
         headers: {
@@ -511,7 +556,7 @@ export async function fixture(options: LocalD1Options = {}) {
           ...(init.headers ?? {}),
         },
       }),
-      env,
+      (request) => sessionRouter.fetch(request, env),
     );
   return {
     call,
@@ -582,12 +627,13 @@ export async function addApprovedFellow(
   if (binding === undefined) throw new Error(`${input.suffix}: credential binding missing`);
   await seedCredentialRow(base.db, binding);
   const call = (path: string, init: RequestInit = {}) =>
-    base.router.fetch(
+    sendCounted(
+      base.db,
       new Request(`https://a-staging.asimposium.org${path}`, {
         ...init,
         headers: { authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
       }),
-      base.env,
+      (request) => base.router.fetch(request, base.env),
     );
   return { binding, call, token };
 }

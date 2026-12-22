@@ -71,7 +71,8 @@ async function fixture(withRetention = true) {
       granted_scopes_json TEXT, granted_resources_json TEXT);
     CREATE TABLE enrollment_sponsor_security (sponsor_id TEXT PRIMARY KEY, panic_at INTEGER);
     CREATE TABLE sessions (session_id TEXT PRIMARY KEY, fellow_id TEXT, problem_id TEXT,
-      opened_at TEXT, idle_close_at TEXT, closed_at TEXT);
+      opened_at TEXT, idle_close_at TEXT, closed_at TEXT, last_heartbeat_at TEXT,
+      last_activity_at TEXT, implicit_inflight INTEGER);
     CREATE TABLE problem_memberships (problem_id TEXT, fellow_id TEXT, role TEXT);
     CREATE TABLE events (writer_credential_id TEXT);
     CREATE TABLE private_draft_erasures (problem_id TEXT PRIMARY KEY);
@@ -93,7 +94,9 @@ async function fixture(withRetention = true) {
       .query(`INSERT INTO enrollment_grants VALUES (?, 'usr_a', '["upload-artifacts"]', '{}')`)
       .run(fellow);
     sql
-      .query("INSERT INTO sessions VALUES (?, ?, 'P-DEMO', ?, ?, NULL)")
+      .query(
+        "INSERT INTO sessions(session_id,fellow_id,problem_id,opened_at,idle_close_at,closed_at) VALUES(?, ?, 'P-DEMO', ?, ?, NULL)",
+      )
       .run(session, fellow, iso(-10000), iso(43200000));
     sql.query("INSERT INTO problem_memberships VALUES ('P-DEMO', ?, 'contributor')").run(fellow);
   }
@@ -2818,7 +2821,9 @@ function replacementUploadActor(f: Awaited<ReturnType<typeof fixture>>) {
     FROM fellow_tokens WHERE credential_id = ?`)
     .run(who.credentialId, NOW, actor.credentialId);
   f.sql
-    .query("INSERT INTO sessions VALUES (?, ?, 'P-DEMO', ?, ?, NULL)")
+    .query(
+      "INSERT INTO sessions(session_id,fellow_id,problem_id,opened_at,idle_close_at,closed_at) VALUES(?, ?, 'P-DEMO', ?, ?, NULL)",
+    )
     .run(session, actor.fellowId, iso(), iso(12 * 3600000));
   return { who, session };
 }

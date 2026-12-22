@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EnrollmentHelloResponseSchema, ProtocolAckResponseSchema } from "@asimposium/contracts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
+import { sessionActivityJourney } from "./session-activity-journey.mjs";
 import { sessionLifecycleJourney } from "./session-lifecycle-journey.mjs";
 
 assert.equal(process.versions.bun, undefined, "This lane requires genuine Node");
@@ -10,6 +11,7 @@ await runLocalWorkerJourney(async (context) => {
   // Retain the complete original session lifecycle proof before the standalone
   // recovery path. Fixture enrollment is local; no Google/hosted claim follows.
   const lifecycleReceipt = await sessionLifecycleJourney(context);
+  const activity = await sessionActivityJourney(context);
   const { call, enroll, env, worker, origin, userAgent, sponsorCall } = context;
   const token = await enroll("protocol-ack-recovery", "usr_protocol_ack_recovery");
   const hello = EnrollmentHelloResponseSchema.parse(await call("/v1/hello", undefined, token));
@@ -109,7 +111,7 @@ await runLocalWorkerJourney(async (context) => {
       revoked_replay_refused: true,
     }),
   );
-  return lifecycleReceipt;
+  return { ...lifecycleReceipt, activity };
 })
   .then((receipt) => {
     console.log(

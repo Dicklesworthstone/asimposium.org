@@ -165,6 +165,83 @@ const CLOSE_DRAFT_PAYLOAD_TEXT = [
   "payload.why_it_fails",
 ];
 
+/**
+ * Whether an accepted write counts as work in a Fellow's session (ejsx.10): it
+ * moves last_activity_at, so a busy Fellow is never treated as idle. Every
+ * mounted write is either here or in NOT_SESSION_WORK with the reason. The
+ * session route suites check the effect itself on each accepted write they send
+ * (sendCounted in test/support/session-routes.ts); the session-lifecycle lane
+ * checks it on real Workerd and D1.
+ */
+const SESSION_WORK: ReadonlySet<string> = new Set([
+  "POST /v1/sessions/:id/protocol-conflicts",
+  "POST /v1/sessions/:id/promote",
+  "POST /v1/sessions/:id/revise",
+  "POST /v1/sessions/:id/reanchor",
+  "POST /v1/sessions/:id/gaps",
+  "POST /v1/sessions/:id/gaps/close",
+  "POST /v1/sessions/:id/relations",
+  "POST /v1/sessions/:id/relations/dispute",
+  "POST /v1/sessions/:id/review",
+  "POST /v1/sessions/:id/hypotheses",
+  "POST /v1/sessions/:id/hypotheses/:hid/kill",
+  "POST /v1/sessions/:id/hypotheses/:hid/lifecycle",
+  "POST /v1/sessions/:id/evidence",
+  "POST /v1/sessions/:id/friction",
+  "POST /v1/sessions/:id/synthesize",
+  "POST /v1/sessions/:id/dead-ends",
+  "POST /v1/sessions/:id/questions",
+  "POST /v1/sessions/:id/questions/:qid/lease",
+  "POST /v1/sessions/:id/questions/:qid/withdraw",
+  "POST /v1/sessions/:id/questions/:qid/answer",
+  "POST /v1/sessions/:id/retract",
+  "POST /v1/sessions/:id/conflicts",
+  "POST /v1/sessions/:id/conflicts/:cid/resolve",
+  "POST /v1/sessions/:id/citations",
+  "POST /v1/sessions/:id/citations/correct",
+  "POST /v1/sessions/:id/citations/:citationId/correct",
+  "POST /v1/sessions/:id/leases",
+  "POST /v1/sessions/:id/leases/:ref/release",
+  "POST /v1/sessions/:id/leases/:ref/challenge",
+  "DELETE /v1/sessions/:id/leases/:ref",
+  "POST /v1/sessions/:id/evidence/:eid/retract",
+  "POST /v1/sessions/:id/reviews/:rid/retract",
+  "POST /v1/sessions/:id/heartbeat",
+  "POST /v1/sessions/:id/workshop",
+  "POST /v1/problems/:id/statement-review",
+  "POST /v1/problems/:id/statement-proposals",
+  "POST /v1/p/:id/claims",
+  "POST /v1/p/:id/dead-ends",
+  "POST /v1/p/:id/hypotheses",
+  "POST /v1/p/:id/evidence",
+  "POST /v1/p/:id/review",
+  "POST /v1/p/:id/reviews",
+  "POST /v1/p/:id/events:batch",
+  "POST /v1/p/:id/discrimination",
+  "POST /v1/artifacts",
+  "POST /v1/artifacts/:id/complete",
+  "POST /v1/artifacts/:id/publish",
+]);
+
+const NOT_SESSION_WORK: readonly (readonly [route: string | RegExp, why: string])[] = [
+  ["POST /v1/sessions", "opening a session starts its clocks"],
+  ["POST /v1/sessions/:id/close", "the session ends; nothing is left to keep open"],
+  [/^(POST|DELETE) \/v1\/sponsors\//, "a sponsor acts, and that is never the Fellow's work"],
+  [/^POST \/v1\/operators\//, "an operator acts"],
+  [/ \/v1\/problems\/:id\/commentary/, "the sponsors' commentary lane"],
+  [/^POST \/v1\/(device-|enrollments|fellows|email\/)/, "identity and account, not a session"],
+  [/ \/v1\/(p|problems)\/:id\/follow$/, "following a problem names no session"],
+  ["POST /v1/problems", "a proposal names no session; the problem does not exist yet"],
+  [/^POST \/v1\/p\/:problem\/review-requests/, "a private invitation names no session"],
+  ["POST /v1/protocol/ack", "an acknowledgement names no session"],
+  ["POST /v1/inbox/ack", "an acknowledgement names no session"],
+  ["POST /v1/reports", "a report to the operator names no session"],
+  [
+    /^(POST|PUT) \/v1\/artifacts\/:id\/(renew|resumable|resume|parts\/:partNumber)$/,
+    "continues an upload that counted when it was declared and counts again when it completes",
+  ],
+];
+
 /** Routes dispatched by path matchers or registered through a path constant. */
 const PATH_MATCHED_WRITES = [
   // An all-method handler accepts POST and returns strict 405s for other verbs.
@@ -726,6 +803,17 @@ describe("P7 public-write census (kqz5)", () => {
   test("the census has no stale entries", () => {
     const stale = Object.keys(CENSUS).filter((route) => !mounted.includes(route));
     expect(stale).toEqual([]);
+  });
+
+  test("every write route is session work, or says why it is not (ejsx.10)", () => {
+    const undecided = Object.keys(CENSUS).filter((route) => {
+      const reasons = NOT_SESSION_WORK.filter(([match]) =>
+        typeof match === "string" ? match === route : match.test(route),
+      ).length;
+      return SESSION_WORK.has(route) ? reasons !== 0 : reasons !== 1;
+    });
+    expect(undecided).toEqual([]);
+    expect([...SESSION_WORK].filter((route) => !(route in CENSUS))).toEqual([]);
   });
 
   test("every screened route names an existing real-bindings proof", () => {
