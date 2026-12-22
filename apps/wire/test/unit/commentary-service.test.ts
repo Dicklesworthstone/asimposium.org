@@ -1123,7 +1123,7 @@ test("sponsor-owned commentary cases support durable hold, sealed replay, operat
     await refusal(suspendedTombstone, 403, "WRITE_REFUSED");
   }));
 
-test("a review case that opens during publication makes commentary retryable, never held without a case", () =>
+test("a review case that opens during screening holds the same comment too, and names that case", () =>
   using(async (f) => {
     const draft = f.input({ body: "One comment, submitted twice at the same time." });
     let submitting = false;
@@ -1139,9 +1139,16 @@ test("a review case that opens during publication makes commentary retryable, ne
       return classifications();
     });
     const before = f.state();
-    await refusal(await f.post(draft, "raced-key"), 503, "SCREENING_DECISION_UNAVAILABLE");
+    const raced = await f.post(draft, "raced-key");
+    assert.equal(raced.ok, false);
+    if (!raced.ok) {
+      assert.equal(raced.response.status, 202);
+      const { case_id: caseId } = (await raced.response.json()) as { case_id: string };
+      assert.deepEqual(f.sql.query("SELECT case_id, state FROM sponsor_screening_cases").all(), [
+        { case_id: caseId, state: "pending" },
+      ]);
+    }
     assert.deepEqual(f.state(), before);
-    assert.equal(f.count("sponsor_screening_cases"), 1, "only the other submission has a case");
     assert.deepEqual(
       f.sql
         .query(
@@ -1150,7 +1157,7 @@ test("a review case that opens during publication makes commentary retryable, ne
         .all(),
       [
         { idempotency_key: "other-key", status: "settled_held" },
-        { idempotency_key: "raced-key", status: "settled_failed" },
+        { idempotency_key: "raced-key", status: "settled_held" },
       ],
     );
   }));

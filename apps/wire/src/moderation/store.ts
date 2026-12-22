@@ -19,6 +19,7 @@ import {
   AdminQuarantineItemSchema,
   MODERATION_CONTROL_KINDS,
   type ScreeningCategoryScoreBands,
+  type ScreeningCoarseCategory,
   ScreeningCoarseCategorySchema,
   type ScreeningOutcome,
   type ScreeningPublicationContextInput,
@@ -32,6 +33,7 @@ import { inboxNoticeStatement } from "../inbox/notice-write.ts";
 import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { contentControlJournalStatements } from "../krater/retention.ts";
 import { type SessionWork, sessionActivityStatements } from "../sessions/activity.ts";
+import { normalizeClaimStatement } from "../split/policy.ts";
 import { type OperatorCommand, operatorReceiptStatements } from "./operator-command.ts";
 import {
   INTEGRITY_REPORT_ACCESS_SQL,
@@ -360,6 +362,53 @@ export async function screeningCaseFor(
     return { ...row, humanConfirmedRejection: true };
   }
   return row;
+}
+
+/** The category of the newest case that leaves this text, by this author on this
+ * problem, to a person: one that a person rejected, or whose boundary review is
+ * still open. The surroundings of the text may have changed since then, and
+ * other white space does not make another text. Undefined when the newest word
+ * was a release, or when there is no such case. */
+export async function categoryLeftToReviewer(
+  db: D1Database,
+  fellowId: string,
+  problemId: string,
+  statement: string,
+): Promise<ScreeningCoarseCategory | undefined> {
+  const sponsorActorId = sponsorIdFromCaseActor(fellowId);
+  const [cases, author, actor, released] =
+    sponsorActorId === null
+      ? ["screening_cases", "fellow_id", fellowId, screeningCaseReleasedSql("c")]
+      : [
+          "sponsor_screening_cases",
+          "sponsor_id",
+          sponsorActorId,
+          sponsorScreeningCaseReleasedSql("c"),
+        ];
+  const { results } = await db
+    .prepare(`SELECT COALESCE(json_extract(c.contextual_input_json, '$.current_candidate.statement'),
+          json_extract(c.candidate_json, '$.statement')) AS statement,
+        CASE WHEN c.boundary_review_json IS NULL THEN c.coarse_category
+          ELSE 'dual-use-boundary' END AS category,
+        ${released} AS released
+      FROM ${cases} c
+      LEFT JOIN ${cases.replace(/cases$/, "case_appeals")} d
+        ON d.case_id = c.case_id AND d.state <> 'pending'
+      WHERE c.${author} = ? AND c.problem_id = ? AND (
+        (c.state = 'pending' AND (c.boundary_review_json IS NOT NULL
+          OR (c.outcome = 'quarantine' AND c.coarse_category = 'dual-use-boundary')))
+        OR (c.state IN ('released', 'rejected')
+          AND (c.decided_by <> ? OR d.case_id IS NOT NULL)))
+      ORDER BY COALESCE(d.decided_at, c.decided_at, c.created_at) DESC, c.case_id DESC`)
+    .bind(actor, problemId, AUTOMATED_REJECTION_DECIDED_BY)
+    .all<{ statement: string | null; category: string; released: number }>();
+  const text = normalizeClaimStatement(statement);
+  const newest = results.find(
+    (row) => row.statement !== null && normalizeClaimStatement(row.statement) === text,
+  );
+  return newest === undefined || newest.released === 1
+    ? undefined
+    : ScreeningCoarseCategorySchema.parse(newest.category);
 }
 
 const SPONSOR_CASE_COLS =

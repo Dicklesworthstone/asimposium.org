@@ -35,6 +35,7 @@ import {
 } from "../ifc/lattice.ts";
 import { postureOf, postureSince, recordRefusalStatements } from "../moderation/posture";
 import {
+  categoryLeftToReviewer,
   openScreeningCase,
   type ScreeningCaseRow,
   screeningCaseFor,
@@ -592,12 +593,24 @@ export async function screenPublicCandidate(
     // human even when the screen passes. Its pending case (if any) stays open.
     const posture = await quarantineFirst(env, input, holdContext);
     if (posture === undefined) return screeningDecisionUnavailableProblem();
-    if (posture)
+    // What a person has to decide, a screen does not decide by passing the same
+    // text in other surroundings.
+    const reviewCategory = await categoryLeftToReviewer(
+      env.DB,
+      input.fellowId,
+      input.problemId,
+      input.statement,
+    );
+    if (posture || reviewCategory !== undefined)
       return hold({
-        category: screening.coarse_category,
+        // The case may be from an outage, which says nothing about the text.
+        category:
+          reviewCategory === undefined || reviewCategory === "provider-unavailable"
+            ? screening.coarse_category
+            : reviewCategory,
         outcome: "quarantine",
         observation: screening,
-        heldByPosture: true,
+        ...(posture ? { heldByPosture: true } : {}),
       });
     // A clean screen of the same bytes makes the earlier hold moot, but only
     // once the publication commits: the writer supersedes it in its own batch.
