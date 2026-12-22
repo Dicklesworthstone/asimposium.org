@@ -19,8 +19,13 @@ import {
   serializeDeletionJournal,
 } from "../../src/krater/retention.ts";
 import {
+  decideScreeningAppeal,
+  submitScreeningAppeal,
+} from "../../src/moderation/appeals-store.ts";
+import {
   readSponsorSuspension,
   readSponsorSuspensionStatus,
+  reinstateSponsor,
   sponsorMutationRefusal,
   suspendSponsor,
 } from "../../src/moderation/sponsor-suspension.ts";
@@ -30,18 +35,14 @@ import { decideScreeningCase } from "../../src/moderation/store.ts";
 const SPONSOR = "usr_suspension_test";
 const OTHER = "usr_suspension_other";
 const OPERATOR = "usr_operator_test";
+const SECOND = "usr_operator_second";
+const ONE_OPERATOR = new Set([OPERATOR]);
+const TWO_OPERATORS = new Set([OPERATOR, SECOND]);
 const CASE = `QC-${"1".repeat(26)}`;
+const LATER_CASE = `QC-${"2".repeat(26)}`;
 type Value = string | number | null;
 
-// A SQL unit fixture, not an integration claim: all shipped migrations and
-// legal enrollment commands execute on Bun SQLite. Workerd proof is separate.
-async function fixture() {
-  const sql = new Database(":memory:", { strict: true });
-  const directory = new URL("../../../../db/migrations/", import.meta.url);
-  for (const file of readdirSync(directory)
-    .filter((name) => name.endsWith(".sql"))
-    .sort())
-    sql.exec(readFileSync(new URL(file, directory), "utf8"));
+function d1(sql: Database): D1Database {
   function prepare(query: string) {
     let args: Value[] = [];
     const statement = {
@@ -73,12 +74,53 @@ async function fixture() {
     };
     return statement;
   }
-  const db = {
+  return {
     prepare,
     async batch(statements: ReturnType<typeof prepare>[]) {
       return sql.transaction(() => statements.map((s) => s.execute()))();
     },
   } as unknown as D1Database;
+}
+
+/** One case about a Fellow's text that an operator has rejected. */
+async function rejectedCase(
+  sql: Database,
+  input: { caseId: string; fellowId: string; sponsorId: string; digest: string },
+) {
+  sql
+    .query(`INSERT INTO screening_cases
+    (case_id, problem_id, fellow_id, sponsor_id, route, input_digest, context_digest,
+     candidate_json, coarse_category, outcome, decision_path, provider_status,
+     model_version, policy_version, configuration_digest, state, created_at)
+    VALUES (?, 'P-SUSPEND', ?, ?, 'promote', ?, ?, ?, 'injection', 'quarantine', 'model', 'ok',
+      'fixture-model', 'fixture-policy', ?, 'pending', ?)`)
+    .run(
+      input.caseId,
+      input.fellowId,
+      input.sponsorId,
+      input.digest.repeat(64),
+      "b".repeat(64),
+      JSON.stringify({ statement: "Private held fixture candidate" }),
+      "c".repeat(64),
+      new Date().toISOString(),
+    );
+  await decideScreeningCase(d1(sql), OPERATOR, {
+    caseId: input.caseId,
+    decision: "confirm_rejection",
+    reason: "The operator reviewed the held fixture candidate.",
+  });
+}
+
+// A SQL unit fixture, not an integration claim: all shipped migrations and
+// legal enrollment commands execute on Bun SQLite. Workerd proof is separate.
+async function fixture() {
+  const sql = new Database(":memory:", { strict: true });
+  const directory = new URL("../../../../db/migrations/", import.meta.url);
+  for (const file of readdirSync(directory)
+    .filter((name) => name.endsWith(".sql"))
+    .sort())
+    sql.exec(readFileSync(new URL(file, directory), "utf8"));
+  const db = d1(sql);
   const service = new EnrollmentService({
     stoaOrigin: "https://a.asimposium.org",
     agoraOrigin: "https://asimposium.org",
@@ -126,31 +168,15 @@ async function fixture() {
   sql
     .query("INSERT INTO problems(id, created_at, updated_at) VALUES ('P-SUSPEND', ?, ?)")
     .run(iso, iso);
-  sql
-    .query(`INSERT INTO screening_cases
-    (case_id, problem_id, fellow_id, sponsor_id, route, input_digest, context_digest,
-     candidate_json, coarse_category, outcome, decision_path, provider_status,
-     model_version, policy_version, configuration_digest, state, created_at)
-    VALUES (?, 'P-SUSPEND', ?, ?, 'promote', ?, ?, ?, 'injection', 'quarantine', 'model', 'ok',
-      'fixture-model', 'fixture-policy', ?, 'pending', ?)`)
-    .run(
-      CASE,
-      binding.fellowId,
-      SPONSOR,
-      "a".repeat(64),
-      "b".repeat(64),
-      JSON.stringify({ statement: "Private held fixture candidate" }),
-      "c".repeat(64),
-      iso,
-    );
-  await decideScreeningCase(db, OPERATOR, {
+  await rejectedCase(sql, {
     caseId: CASE,
-    decision: "confirm_rejection",
-    reason: "The operator reviewed the held fixture candidate.",
+    fellowId: binding.fellowId,
+    sponsorId: SPONSOR,
+    digest: "a",
   });
   const command = {
     sponsor_id: SPONSOR,
-    expected_revision: 0 as const,
+    expected_revision: 0,
     reviewed_case_id: CASE,
     basis: "egregious-reviewed-case" as const,
     reason: "Explicit trained review of an egregious case.",
@@ -159,8 +185,48 @@ async function fixture() {
   return { sql, db, service, token, binding, command, transfer, pending, principal };
 }
 
+function reinstatementOf(
+  suspension: { event_id: string; revision: number },
+  basis: "won-appeal" | "stated-error" | "account-recovered" = "stated-error",
+) {
+  return {
+    sponsor_id: SPONSOR,
+    expected_revision: suspension.revision,
+    suspension_event_id: suspension.event_id,
+    basis,
+    reason: "The suspension named the wrong sponsor.",
+    step_up_authenticated_at: Math.floor(Date.now() / 1000),
+  };
+}
+
+/** Another Fellow of the sponsor, enrolled the ordinary way with a live token. */
+async function enrolled(f: Awaited<ReturnType<typeof fixture>>, name: string): Promise<string> {
+  const link = await f.service.mint(f.principal, { requested_scopes: ["review"] });
+  const claimed = await f.service.claim({
+    enrollment_id: link.enrollmentId,
+    secret: link.secret,
+    name,
+    model: "test/model",
+    harness: "curl",
+  });
+  await f.service.decide(f.principal, link.enrollmentId, {
+    enrollment_id: link.enrollmentId,
+    decision: "approve",
+    step_up_authenticated_at: Math.floor(Date.now() / 1000),
+  });
+  const issued = await f.service.poll({ flow_handle: claimed.flowHandle });
+  if (!("token" in issued)) throw new Error("the second Fellow got no token");
+  const live = await f.service.credentialBinding(issued.token);
+  if (live === undefined) throw new Error("the second Fellow's token is not live");
+  return live.fellowId;
+}
+
 describe("reviewed sponsor suspension", () => {
-  for (const method of ["GET", "POST"] as const) {
+  for (const [method, resource, action] of [
+    ["GET", "suspension", "operator.sponsor.suspension.read"],
+    ["POST", "suspension", "operator.sponsor.suspension.suspend"],
+    ["POST", "reinstatement", "operator.sponsor.suspension.reinstate"],
+  ] as const) {
     for (const principal of [
       "missing",
       "bearer",
@@ -168,9 +234,13 @@ describe("reviewed sponsor suspension", () => {
       "operator",
       "foreign-operator",
     ] as const) {
-      test(`mounted ${method} suspension admits only the allowlisted operator (${principal})`, async () => {
+      test(`mounted ${method} ${resource} admits only the allowlisted operator (${principal})`, async () => {
         const f = await fixture();
         try {
+          const command =
+            resource === "suspension"
+              ? f.command
+              : reinstatementOf(await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "matrix"));
           const key = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
           if (!("privateKey" in key)) throw new Error("Expected signing key pair");
           const env = {
@@ -189,8 +259,8 @@ describe("reviewed sponsor suspension", () => {
             ]),
             OPERATOR_PRINCIPAL_IDS: OPERATOR,
           } as Env;
-          const path = `/v1/operators/sponsors/${SPONSOR}/suspension`;
-          const raw = method === "POST" ? JSON.stringify(f.command) : "";
+          const path = `/v1/operators/sponsors/${SPONSOR}/${resource}`;
+          const raw = method === "POST" ? JSON.stringify(command) : "";
           const headers = new Headers({
             "content-type": "application/json",
             "idempotency-key": `matrix-${method}-${principal}`,
@@ -202,8 +272,8 @@ describe("reviewed sponsor suspension", () => {
               kid: "suspension-matrix",
               now: Math.floor(Date.now() / 1000),
               method,
-              route: "/v1/operators/sponsors/:sponsorId/suspension",
-              action: `operator.sponsor.suspension.${method === "GET" ? "read" : "suspend"}`,
+              route: `/v1/operators/sponsors/:sponsorId/${resource}`,
+              action,
               principalType: principal === "sponsor" ? "sponsor" : "operator",
               principalId:
                 principal === "sponsor"
@@ -255,7 +325,9 @@ describe("reviewed sponsor suspension", () => {
           if (principal !== "operator" || method === "GET") expect(state()).toBe(before);
           else {
             expect(state()).not.toBe(before);
-            expect((await readSponsorSuspensionStatus(f.db, SPONSOR)).status).toBe("suspended");
+            expect((await readSponsorSuspensionStatus(f.db, SPONSOR)).status).toBe(
+              resource === "suspension" ? "suspended" : "active",
+            );
           }
         } finally {
           f.sql.close();
@@ -266,7 +338,7 @@ describe("reviewed sponsor suspension", () => {
   test("one durable decision pauses Fellows, revokes tokens and cancels pending authority", async () => {
     const f = await fixture();
     try {
-      expect((await readSponsorSuspension(f.db, SPONSOR)).impact).toEqual({
+      expect((await readSponsorSuspension(f.db, SPONSOR, ONE_OPERATOR)).impact).toEqual({
         active_fellows: 1,
         unrevoked_credentials: 1,
         pending_enrollments: 1,
@@ -286,7 +358,7 @@ describe("reviewed sponsor suspension", () => {
       expect(f.sql.query("SELECT status FROM sponsor_fellow_transfers").get()).toEqual({
         status: "cancelled",
       });
-      expect((await readSponsorSuspension(f.db, SPONSOR)).impact).toEqual({
+      expect((await readSponsorSuspension(f.db, SPONSOR, ONE_OPERATOR)).impact).toEqual({
         active_fellows: 0,
         unrevoked_credentials: 0,
         pending_enrollments: 0,
@@ -323,7 +395,7 @@ describe("reviewed sponsor suspension", () => {
       await expect(suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "rollback")).rejects.toThrow(
         "planted journal failure",
       );
-      expect((await readSponsorSuspension(f.db, SPONSOR)).status).toBe("active");
+      expect((await readSponsorSuspension(f.db, SPONSOR, ONE_OPERATOR)).status).toBe("active");
       expect(await f.service.credentialBinding(f.token)).toBeDefined();
       expect(
         f.sql
@@ -424,7 +496,7 @@ describe("reviewed sponsor suspension", () => {
       });
       expect(response.status).toBe(422);
       expect(response.headers.get("cache-control")).toBe("private, no-store");
-      expect((await readSponsorSuspension(f.db, SPONSOR)).status).toBe("active");
+      expect((await readSponsorSuspension(f.db, SPONSOR, ONE_OPERATOR)).status).toBe("active");
     } finally {
       f.sql.close();
     }
@@ -618,6 +690,891 @@ describe("reviewed sponsor suspension", () => {
     } finally {
       f.sql.close();
       old.sql.close();
+    }
+  });
+});
+
+describe("ending a suspension", () => {
+  const count = (sql: Database, query: string) => (sql.query(query).get() as { n: number }).n;
+  const resumeFellow = (f: Awaited<ReturnType<typeof fixture>>, sponsorId: string) =>
+    f.service.transitionFellow(
+      { type: "sponsor", sponsorId },
+      {
+        fellow_id: f.binding.fellowId,
+        status: "active",
+        confirm: "change-fellow-lifecycle",
+        step_up_authenticated_at: Math.floor(Date.now() / 1000),
+      },
+      { idempotencyKey: `resume-${sponsorId}` },
+    );
+  /** Everything a refused command must leave as it was. */
+  const standing = (sql: Database) =>
+    JSON.stringify([
+      sql.query("SELECT * FROM sponsor_suspension_events ORDER BY revision").all(),
+      sql.query("SELECT * FROM operator_audit ORDER BY seq").all(),
+      sql.query("SELECT * FROM moderation_log ORDER BY seq").all(),
+      sql.query("SELECT * FROM deletion_journal ORDER BY seq").all(),
+    ]);
+
+  test("gives back standing only, stays on the record, and a new case can suspend again", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    try {
+      const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "first", at);
+      expect(suspension.revision).toBe(1);
+      expect(await readSponsorSuspension(f.db, SPONSOR, ONE_OPERATOR)).toMatchObject({
+        status: "suspended",
+        reinstatement: { appeal_won: false, needs_other_operator: false },
+      });
+      const command = reinstatementOf(suspension);
+      const receipt = await reinstateSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        ONE_OPERATOR,
+        command,
+        "ended",
+        at + 1,
+      );
+      expect(receipt).toMatchObject({
+        revision: 2,
+        status: "active",
+        reverses_event_id: suspension.event_id,
+        reviewed_case_id: CASE,
+        basis: "stated-error",
+        same_operator: true,
+      });
+
+      // Nothing that the suspension ended comes back by itself.
+      expect(await f.service.credentialBinding(f.token)).toBeUndefined();
+      expect(f.sql.query("SELECT status FROM enrollment_fellows").get()).toEqual({
+        status: "paused",
+      });
+      expect(f.sql.query("SELECT status FROM sponsor_fellow_transfers").get()).toEqual({
+        status: "cancelled",
+      });
+      expect(
+        count(f.sql, "SELECT COUNT(*) AS n FROM enrollment_records WHERE invalidated = 0"),
+      ).toBe(0);
+
+      // The sponsor may act again, step by step.
+      expect(
+        await sponsorMutationRefusal(f.db, SPONSOR, "POST", "enrollment.mint"),
+      ).toBeUndefined();
+      await resumeFellow(f, SPONSOR);
+      await f.service.mint(f.principal, { requested_scopes: ["review"] });
+
+      // The sponsor learns that it ended. Grounds and people stay private.
+      const own = await readSponsorSuspensionStatus(f.db, SPONSOR);
+      expect(own).toEqual({
+        sponsor_id: SPONSOR,
+        status: "active",
+        suspension: null,
+        reinstated: {
+          event_id: receipt.event_id,
+          audit_event_id: receipt.audit_event_id,
+          applied_at: receipt.applied_at,
+        },
+      });
+      const publicLog = JSON.stringify(
+        f.sql.query("SELECT * FROM moderation_log WHERE action = 'sponsor-reinstated'").all(),
+      );
+      expect(JSON.parse(publicLog)).toMatchObject([
+        { subject: "sponsor", problem_id: null, category: "reviewed-account-action" },
+      ]);
+      for (const secret of [SPONSOR, OPERATOR, CASE, command.reason, "stated-error"])
+        expect(publicLog).not.toContain(secret);
+      expect(
+        f.sql.query("SELECT * FROM operator_audit WHERE action = 'sponsor.reinstated'").get(),
+      ).toMatchObject({
+        event_id: receipt.audit_event_id,
+        operator_id: OPERATOR,
+        target_id: SPONSOR,
+        reason: command.reason,
+      });
+
+      // The same case cannot suspend twice. Another one can.
+      const again = { ...f.command, expected_revision: 2 };
+      await expect(
+        suspendSponsor(f.db, SPONSOR, OPERATOR, again, "same-case", at + 2),
+      ).rejects.toThrow("CASE");
+      await rejectedCase(f.sql, {
+        caseId: LATER_CASE,
+        fellowId: f.binding.fellowId,
+        sponsorId: SPONSOR,
+        digest: "d",
+      });
+      await expect(
+        suspendSponsor(
+          f.db,
+          SPONSOR,
+          OPERATOR,
+          { ...again, reviewed_case_id: LATER_CASE, expected_revision: 0 },
+          "old-revision",
+          Date.now() + 1,
+        ),
+      ).rejects.toThrow("CONFLICT");
+      const second = await suspendSponsor(
+        f.db,
+        SPONSOR,
+        SECOND,
+        { ...again, reviewed_case_id: LATER_CASE },
+        "second",
+        Date.now() + 2,
+      );
+      expect(second).toMatchObject({ revision: 3, affected: { paused_fellows: 1 } });
+      expect((await readSponsorSuspensionStatus(f.db, SPONSOR)).status).toBe("suspended");
+      expect(
+        f.sql.query("SELECT status, suspension_event_id FROM enrollment_fellows").get(),
+      ).toEqual({ status: "paused", suspension_event_id: second.event_id });
+      expect(
+        f.sql.query("SELECT event_id FROM fellow_suspension_history ORDER BY rowid").all(),
+      ).toEqual([{ event_id: suspension.event_id }, { event_id: second.event_id }]);
+      await reinstateSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        TWO_OPERATORS,
+        reinstatementOf(second, "account-recovered"),
+        "ended-again",
+        Date.now() + 3,
+      );
+      const state = await readSponsorSuspension(f.db, SPONSOR, TWO_OPERATORS);
+      expect(state).toMatchObject({ status: "active", revision: 4, history: { total: 4 } });
+      expect(state.history?.entries.map((entry) => [entry.revision, entry.action])).toEqual([
+        [4, "reinstated"],
+        [3, "suspended"],
+        [2, "reinstated"],
+        [1, "suspended"],
+      ]);
+      expect(state.history?.entries[0]).toMatchObject({
+        operator_id: OPERATOR,
+        basis: "account-recovered",
+        reverses_event_id: second.event_id,
+        same_operator: false,
+      });
+      expect(state.history?.entries[2]).toMatchObject({ same_operator: true });
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("lets the sponsor give its own Fellow a new token, and only through its approval", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    const identity = { name: "suspension-fellow", model: "test/model", harness: "curl" };
+    const stepUp = () => Math.floor(Date.now() / 1000);
+    const mint = (
+      sponsorId = SPONSOR,
+      confirm:
+        | "rebind-reinstated-fellow"
+        | "rebind-transferred-fellow" = "rebind-reinstated-fellow",
+    ) =>
+      f.service.createSponsorFellowRebind(
+        { type: "sponsor", sponsorId },
+        { fellow_id: f.binding.fellowId, confirm, step_up_authenticated_at: stepUp() },
+      );
+    const claim = async (rebind: { rebind_id: string; secret: string }) =>
+      (
+        await f.service.claimRebind({
+          rebind_id: rebind.rebind_id,
+          secret: rebind.secret,
+          ...identity,
+        })
+      ).flowHandle;
+    const approve = (rebind_id: string) =>
+      f.service.decideSponsorFellowRebind(f.principal, {
+        rebind_id,
+        decision: "approve",
+        confirm: "decide-fellow-rebind",
+        step_up_authenticated_at: stepUp(),
+      });
+    const basis = async () => (await f.service.fellows(f.principal))[0]?.rebindBasis;
+    try {
+      // A Fellow in good standing keeps the one token it enrolled with.
+      expect(await basis()).toBeUndefined();
+      await expect(mint()).rejects.toThrow("REBIND_FELLOW_NOT_ELIGIBLE");
+      const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "first", at);
+      expect(await basis()).toBeUndefined();
+      await expect(mint()).rejects.toThrow("REBIND_FELLOW_NOT_ELIGIBLE");
+      const ended = await reinstateSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        ONE_OPERATOR,
+        reinstatementOf(suspension),
+        "ended",
+        at + 1,
+      );
+      expect(await basis()).toBe("sponsor-reinstated");
+      // The confirmation must name the true reason, and the sponsor must be the owner.
+      await expect(mint(SPONSOR, "rebind-transferred-fellow")).rejects.toThrow(
+        "REBIND_FELLOW_NOT_ELIGIBLE",
+      );
+      await expect(mint(OTHER)).rejects.toThrow("REBIND_FELLOW_NOT_ELIGIBLE");
+
+      const rebind = await mint();
+      const handle = await claim(rebind);
+      expect((await f.service.pollRebind({ flow_handle: handle })).status).toBe(
+        "authorization_pending",
+      );
+      await approve(rebind.rebind_id);
+      const issued = await f.service.pollRebind({ flow_handle: handle });
+      if (!("token" in issued)) throw new Error("the approved rebind issued no token");
+      // The Fellow is still paused; the sponsor resumes it as a separate decision.
+      expect(await f.service.credentialBinding(issued.token)).toBeUndefined();
+      await resumeFellow(f, SPONSOR);
+      expect((await f.service.credentialBinding(issued.token))?.fellowId).toBe(f.binding.fellowId);
+      expect(await f.service.credentialBinding(f.token)).toBeUndefined();
+      expect(await basis()).toBeUndefined();
+
+      // The database holds the rule by itself: one true, current reason per rebind.
+      const insert = (columns: string, values: Value[], fellowId = f.binding.fellowId) =>
+        f.sql
+          .query(`INSERT INTO fellow_rebinds
+            (rebind_id, fellow_id, sponsor_id, secret_hash, status, created_at, expires_at${columns})
+            VALUES (?, ?, ?, ?, 'awaiting-claim', 1, 2${", ?".repeat(values.length)})`)
+          .run(`ASIMP-RB-${"0".repeat(26)}`, fellowId, SPONSOR, "e".repeat(64), ...values);
+      expect(() => insert("", [])).toThrow("transferred-grant authority");
+      const joined = await enrolled(f, "joined-after-reinstatement");
+      expect(() => insert(", reinstatement_event_id", [ended.event_id], joined)).toThrow(
+        "transferred-grant authority",
+      );
+      expect(
+        (await f.service.fellows(f.principal)).find((fellow) => fellow.fellowId === joined)
+          ?.rebindBasis,
+      ).toBeUndefined();
+      expect(() => insert(", reinstatement_event_id", [suspension.event_id])).toThrow(
+        "transferred-grant authority",
+      );
+      expect(() =>
+        insert(", reinstatement_event_id, transfer_id", [ended.event_id, f.transfer.transfer_id]),
+      ).toThrow("CHECK constraint failed");
+      expect(() =>
+        f.sql
+          .query("UPDATE fellow_rebinds SET reinstatement_event_id = ?")
+          .run(suspension.event_id),
+      ).toThrow("rebind core is immutable");
+
+      // A later suspension ends an approved rebind, and the ended one is no reason.
+      const live = await mint();
+      const liveHandle = await claim(live);
+      await approve(live.rebind_id);
+      await rejectedCase(f.sql, {
+        caseId: LATER_CASE,
+        fellowId: f.binding.fellowId,
+        sponsorId: SPONSOR,
+        digest: "d",
+      });
+      const second = await suspendSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        { ...f.command, expected_revision: 2, reviewed_case_id: LATER_CASE },
+        "second",
+        Date.now() + 1,
+      );
+      expect((await f.service.pollRebind({ flow_handle: liveHandle })).status).toBe(
+        "expired_token",
+      );
+      expect(await f.service.credentialBinding(issued.token)).toBeUndefined();
+      await reinstateSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        ONE_OPERATOR,
+        reinstatementOf(second),
+        "ended-again",
+        Date.now() + 2,
+      );
+      expect(() => insert(", reinstatement_event_id", [ended.event_id])).toThrow(
+        "transferred-grant authority",
+      );
+      expect(await basis()).toBe("sponsor-reinstated");
+
+      // A panic withdraws every grant made before it, this way back included.
+      await f.service.panicSponsor(
+        f.principal,
+        { confirm: "revoke-all-fellow-credentials", step_up_authenticated_at: stepUp() },
+        { idempotencyKey: "panic-after-reinstatement" },
+      );
+      expect(await basis()).toBeUndefined();
+      await expect(mint()).rejects.toThrow("REBIND_FELLOW_NOT_ELIGIBLE");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("refuses a wrong target, ground, person, time or suspension without an effect", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    try {
+      const attempt = (
+        change: Partial<ReturnType<typeof reinstatementOf>>,
+        by: { operator?: string; operators?: Set<string>; sponsor?: string } = {},
+        command = reinstatementOf({ event_id: `SS-${"0".repeat(26)}`, revision: 1 }),
+      ) =>
+        reinstateSponsor(
+          f.db,
+          by.sponsor ?? SPONSOR,
+          by.operator ?? OPERATOR,
+          by.operators ?? ONE_OPERATOR,
+          { ...command, ...change },
+          "refused",
+          at + 1,
+        );
+      await expect(attempt({})).rejects.toThrow("CONFLICT");
+      const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "s", at);
+      const valid = reinstatementOf(suspension);
+      const before = standing(f.sql);
+      for (const [change, by, code] of [
+        [{}, { sponsor: OTHER }, "TARGET"],
+        [{ step_up_authenticated_at: Math.floor(at / 1000) - 901 }, {}, "STEP_UP"],
+        [{ step_up_authenticated_at: Math.floor(at / 1000) + 60 }, {}, "STEP_UP"],
+        // A second operator exists, so the one who suspended does not decide.
+        [{}, { operators: TWO_OPERATORS }, "REVIEWER"],
+        [{}, { operator: SPONSOR, operators: new Set([OPERATOR, SPONSOR]) }, "REVIEWER"],
+        [{ basis: "won-appeal" }, {}, "APPEAL"],
+        [{ expected_revision: 3 }, {}, "CONFLICT"],
+        [{ suspension_event_id: `SS-${"0".repeat(26)}` }, {}, "CONFLICT"],
+      ] as const)
+        await expect(attempt(change, by, valid)).rejects.toThrow(code);
+      expect(standing(f.sql)).toBe(before);
+
+      // The database refuses the same mistakes when a caller forgets to check.
+      const insert = (columns: Record<string, Value>) => {
+        const row = {
+          event_id: `SS-${"9".repeat(26)}`,
+          sponsor_id: SPONSOR,
+          revision: 2,
+          action: "reinstated",
+          operator_id: OPERATOR,
+          reviewed_case_id: CASE,
+          reverses_event_id: suspension.event_id,
+          basis: "stated-error",
+          reason: "A direct write that skips the command.",
+          created_at: at + 1,
+          step_up_authenticated_at: Math.floor(at / 1000),
+          idempotency_key_hash: "e".repeat(64),
+          request_digest: "f".repeat(64),
+          paused_fellows: 0,
+          revoked_credentials: 0,
+          cancelled_enrollments: 0,
+          cancelled_transfers: 0,
+          ...columns,
+        };
+        const names = Object.keys(row);
+        return f.sql
+          .query(`INSERT INTO sponsor_suspension_events (${names.join(", ")})
+            VALUES (${names.map(() => "?").join(", ")})`)
+          .run(...(Object.values(row) as Value[]));
+      };
+      for (const [columns, message] of [
+        [{ operator_id: SPONSOR }, "SPONSOR_REINSTATEMENT_NOT_CURRENT"],
+        [{ basis: "won-appeal" }, "SPONSOR_REINSTATEMENT_NOT_CURRENT"],
+        [{ reverses_event_id: `SS-${"8".repeat(26)}` }, "SPONSOR_REINSTATEMENT_NOT_CURRENT"],
+        [{ reviewed_case_id: LATER_CASE }, "SPONSOR_REINSTATEMENT_NOT_CURRENT"],
+        [{ revision: 4 }, "SPONSOR_SUSPENSION_NOT_CURRENT"],
+        [{ created_at: at }, "SPONSOR_SUSPENSION_NOT_CURRENT"],
+        [{ basis: "egregious-reviewed-case" }, "CHECK constraint failed"],
+        [{ revoked_credentials: 1 }, "CHECK constraint failed"],
+      ] as const)
+        expect(() => insert(columns)).toThrow(message);
+      expect(standing(f.sql)).toBe(before);
+
+      expect(
+        (await attempt({}, { operator: SECOND, operators: TWO_OPERATORS }, valid)).same_operator,
+      ).toBe(false);
+
+      // Without the command's own check, the lifted case still supports nothing. Another case does.
+      await rejectedCase(f.sql, {
+        caseId: LATER_CASE,
+        fellowId: f.binding.fellowId,
+        sponsorId: SPONSOR,
+        digest: "d",
+      });
+      const suspendAgain = (reviewed_case_id: string) =>
+        insert({
+          revision: 3,
+          action: "suspended",
+          reviewed_case_id,
+          reverses_event_id: null,
+          basis: "egregious-reviewed-case",
+          created_at: Date.now() + 5,
+        });
+      expect(() => suspendAgain(CASE)).toThrow("SPONSOR_SUSPENSION_NOT_CURRENT");
+      suspendAgain(LATER_CASE);
+      expect((await readSponsorSuspensionStatus(f.db, SPONSOR)).status).toBe("suspended");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a won appeal ends it, and that case can never support a suspension again", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    try {
+      const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "s", at);
+      const appeal = await submitScreeningAppeal(
+        f.db,
+        SPONSOR,
+        { case_id: CASE, statement: "The held text states its scope and hides nothing." },
+        "appeal",
+      );
+      const appealWon = async () =>
+        (await readSponsorSuspension(f.db, SPONSOR, TWO_OPERATORS)) as {
+          reinstatement?: { appeal_won: boolean };
+        };
+      const end = () =>
+        reinstateSponsor(
+          f.db,
+          SPONSOR,
+          SECOND,
+          TWO_OPERATORS,
+          reinstatementOf(suspension, "won-appeal"),
+          "won",
+          at + 1,
+        );
+      await expect(end()).rejects.toThrow("APPEAL");
+      expect((await appealWon()).reinstatement?.appeal_won).toBe(false);
+      await decideScreeningAppeal(
+        f.db,
+        SECOND,
+        {
+          appeal_id: appeal.appeal_id,
+          decision: "release",
+          reason: "The text is ordinary mathematics and was misread.",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
+        },
+        "decision",
+      );
+      expect((await appealWon()).reinstatement?.appeal_won).toBe(true);
+      // Winning the appeal does not lift the suspension by itself.
+      expect((await readSponsorSuspensionStatus(f.db, SPONSOR)).status).toBe("suspended");
+      expect(await end()).toMatchObject({ basis: "won-appeal", same_operator: false });
+    } finally {
+      f.sql.close();
+    }
+
+    const g = await fixture();
+    try {
+      const appeal = await submitScreeningAppeal(
+        g.db,
+        SPONSOR,
+        { case_id: CASE, statement: "The held text states its scope and hides nothing." },
+        "appeal",
+      );
+      await decideScreeningAppeal(
+        g.db,
+        SECOND,
+        {
+          appeal_id: appeal.appeal_id,
+          decision: "release",
+          reason: "The text is ordinary mathematics and was misread.",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
+        },
+        "decision",
+      );
+      await expect(
+        suspendSponsor(g.db, SPONSOR, OPERATOR, g.command, "overturned", Date.now() + 1),
+      ).rejects.toThrow("CASE");
+    } finally {
+      g.sql.close();
+    }
+  });
+
+  test("repeats and races give one receipt, and one key serves one decision", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    try {
+      const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "shared", at);
+      const command = reinstatementOf(suspension);
+      const end = (key: string, change = {}) =>
+        reinstateSponsor(
+          f.db,
+          SPONSOR,
+          OPERATOR,
+          ONE_OPERATOR,
+          { ...command, ...change },
+          key,
+          at + 1,
+        );
+      await expect(end("shared")).rejects.toThrow("REPLAY_CONFLICT");
+      const receipts = await Promise.all(Array.from({ length: 8 }, () => end("one-decision")));
+      for (const receipt of receipts) expect(receipt).toEqual(receipts[0] as never);
+      for (const table of ["operator_audit", "moderation_log"])
+        expect(
+          count(f.sql, `SELECT COUNT(*) AS n FROM ${table} WHERE action LIKE 'sponsor%reinstated'`),
+        ).toBe(1);
+      expect(
+        count(
+          f.sql,
+          "SELECT COUNT(*) AS n FROM deletion_journal WHERE action = 'reinstate-sponsor'",
+        ),
+      ).toBe(1);
+      // A repeat works after the recent sign-in has aged.
+      expect(await end("one-decision", { step_up_authenticated_at: 0 })).toEqual(
+        receipts[0] as never,
+      );
+      await expect(end("one-decision", { basis: "account-recovered" })).rejects.toThrow(
+        "REPLAY_CONFLICT",
+      );
+      await expect(end("another-key")).rejects.toThrow("CONFLICT");
+      await expect(
+        suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "one-decision"),
+      ).rejects.toThrow("REPLAY_CONFLICT");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a journal failure leaves the sponsor suspended and writes nothing", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    try {
+      const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "s", at);
+      f.sql.exec(`CREATE TRIGGER planted_journal_failure BEFORE INSERT ON deletion_journal
+        WHEN NEW.action = 'reinstate-sponsor' BEGIN SELECT RAISE(ABORT, 'planted journal failure'); END;`);
+      const before = standing(f.sql);
+      const end = () =>
+        reinstateSponsor(
+          f.db,
+          SPONSOR,
+          OPERATOR,
+          ONE_OPERATOR,
+          reinstatementOf(suspension),
+          "e",
+          at + 1,
+        );
+      await expect(end()).rejects.toThrow("planted journal failure");
+      expect(standing(f.sql)).toBe(before);
+      f.sql.exec("DROP TRIGGER planted_journal_failure");
+      expect((await end()).status).toBe("active");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a Fellow who moved after a suspension ended can be paused with the new sponsor", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    try {
+      const first = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "s", at);
+      await reinstateSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        ONE_OPERATOR,
+        reinstatementOf(first),
+        "e",
+        at + 1,
+      );
+      const stepUp = () => Math.floor(Date.now() / 1000);
+      await resumeFellow(f, SPONSOR);
+      const transfer = await f.service.initiateSponsorFellowTransfer(f.principal, {
+        fellow_id: f.binding.fellowId,
+        target_sponsor_id: OTHER,
+        confirm: "initiate-fellow-transfer",
+        step_up_authenticated_at: stepUp(),
+      });
+      const other = { type: "sponsor" as const, sponsorId: OTHER };
+      await f.service.acceptSponsorFellowTransfer(other, {
+        transfer_id: transfer.transfer_id,
+        confirm: "accept-fellow-transfer",
+        step_up_authenticated_at: stepUp(),
+      });
+      // The transfer is now the reason for a new token, not the earlier reinstatement.
+      for (const sponsorId of [SPONSOR, OTHER])
+        await expect(
+          f.service.createSponsorFellowRebind(
+            { type: "sponsor", sponsorId },
+            {
+              fellow_id: f.binding.fellowId,
+              confirm: "rebind-reinstated-fellow",
+              step_up_authenticated_at: stepUp(),
+            },
+          ),
+        ).rejects.toThrow("REBIND_FELLOW_NOT_ELIGIBLE");
+      // Its new sponsor gives it a token, which the next suspension revokes.
+      const rebindReceived = async () => {
+        const rebind = await f.service.createSponsorFellowRebind(other, {
+          fellow_id: f.binding.fellowId,
+          confirm: "rebind-transferred-fellow",
+          step_up_authenticated_at: stepUp(),
+        });
+        const claimed = await f.service.claimRebind({
+          rebind_id: rebind.rebind_id,
+          secret: rebind.secret,
+          name: "suspension-fellow",
+          model: "test/model",
+          harness: "curl",
+        });
+        await f.service.decideSponsorFellowRebind(other, {
+          rebind_id: rebind.rebind_id,
+          decision: "approve",
+          confirm: "decide-fellow-rebind",
+          step_up_authenticated_at: stepUp(),
+        });
+        expect("token" in (await f.service.pollRebind({ flow_handle: claimed.flowHandle }))).toBe(
+          true,
+        );
+      };
+      await rebindReceived();
+      await resumeFellow(f, OTHER);
+      await rejectedCase(f.sql, {
+        caseId: LATER_CASE,
+        fellowId: f.binding.fellowId,
+        sponsorId: OTHER,
+        digest: "d",
+      });
+      const second = await suspendSponsor(
+        f.db,
+        OTHER,
+        OPERATOR,
+        { ...f.command, sponsor_id: OTHER, reviewed_case_id: LATER_CASE },
+        "other",
+        Date.now() + 1,
+      );
+      expect(second).toMatchObject({
+        revision: 1,
+        affected: { paused_fellows: 1, revoked_credentials: 1 },
+      });
+      expect(
+        f.sql.query("SELECT event_id FROM fellow_suspension_history ORDER BY rowid").all(),
+      ).toEqual([{ event_id: first.event_id }, { event_id: second.event_id }]);
+      expect((await readSponsorSuspensionStatus(f.db, SPONSOR)).status).toBe("active");
+
+      // The transfer stays the one reason for a received Fellow, in the list, the command and the database.
+      const lifted = await reinstateSponsor(
+        f.db,
+        OTHER,
+        OPERATOR,
+        ONE_OPERATOR,
+        { ...reinstatementOf(second), sponsor_id: OTHER },
+        "other-ended",
+        Date.now() + 2,
+      );
+      const received = (await f.service.fellows(other)).find(
+        (fellow) => fellow.fellowId === f.binding.fellowId,
+      );
+      expect(received?.fellowId).toBe(f.binding.fellowId);
+      expect(received?.rebindBasis).toBeUndefined();
+      expect(() =>
+        f.sql
+          .query(`INSERT INTO fellow_rebinds
+            (rebind_id, fellow_id, sponsor_id, reinstatement_event_id, secret_hash, status, created_at, expires_at)
+            VALUES (?, ?, ?, ?, ?, 'awaiting-claim', 1, 2)`)
+          .run(
+            `ASIMP-RB-${"0".repeat(26)}`,
+            f.binding.fellowId,
+            OTHER,
+            lifted.event_id,
+            "e".repeat(64),
+          ),
+      ).toThrow("transferred-grant authority");
+      await rebindReceived();
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a restore keeps the newest decision from a backup before, between or after", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    const backups: Database[] = [];
+    const backup = () => {
+      const copy = Database.deserialize(f.sql.serialize());
+      copy.exec("PRAGMA foreign_keys = ON");
+      backups.push(copy);
+      return copy;
+    };
+    try {
+      const before = backup();
+      const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "s", at);
+      const between = backup();
+      const receipt = await reinstateSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        ONE_OPERATOR,
+        reinstatementOf(suspension),
+        "e",
+        at + 1,
+      );
+      const after = backup();
+      const signing = await checkpointSigningKey(
+        JSON.stringify({ kid: "suspension-journal", seedHex: "12".repeat(32) }),
+      );
+      if (!signing) throw new Error("fixture signing unavailable");
+      const verifyKeys = [{ kid: signing.kid, publicKeyHex: signing.publicKeyHex }];
+      const restore = async (target: Database, records = readDeletionJournalRecords(f.db)) => {
+        const journal = await serializeDeletionJournal(
+          await records,
+          new Date().toISOString(),
+          signing,
+        );
+        const verified = await parseAndVerifyDeletionJournal(journal, verifyKeys);
+        if (!verified.valid) throw new Error(verified.reason);
+        return applyDeletionJournal({
+          db: d1(target),
+          targetIdentifier: "scratch_reinstatement_restore",
+          deletionJournalNdjson: journal,
+          verifyKeys,
+          readCurrentJournal: async () => verified.head,
+        });
+      };
+      await expect(restore(before)).rejects.toThrow("SPONSOR_SUSPENSION_RESTORE_REQUIRED");
+      const history = (sql: Database) =>
+        sql.query("SELECT * FROM sponsor_suspension_events ORDER BY revision").all();
+      for (const target of [between, after]) {
+        await restore(target);
+        await restore(target);
+        expect(history(target)).toEqual(history(f.sql));
+        expect((await readSponsorSuspensionStatus(d1(target), SPONSOR)).status).toBe("active");
+        expect(target.query("SELECT status FROM enrollment_fellows").get()).toEqual({
+          status: "paused",
+        });
+        expect(
+          count(target, "SELECT COUNT(*) AS n FROM fellow_tokens WHERE revoked_at IS NULL"),
+        ).toBe(0);
+        expect(
+          target
+            .query("SELECT action FROM operator_audit WHERE event_id = ?")
+            .get(receipt.audit_event_id),
+        ).toEqual({ action: "sponsor.reinstated" });
+      }
+
+      // A journal that ends with the suspension leaves the sponsor suspended.
+      const suspendedOnly = Database.deserialize(between.serialize());
+      backups.push(suspendedOnly);
+      expect((await readSponsorSuspensionStatus(d1(suspendedOnly), SPONSOR)).status).toBe("active");
+
+      // A token that the suspension revoked must not live in the restored copy.
+      after.exec("DROP TRIGGER credential_suspension_evidence_update");
+      for (const { name } of after
+        .query<{ name: string }, []>(
+          "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'fellow_tokens'",
+        )
+        .all())
+        after.exec(`DROP TRIGGER "${name}"`);
+      after.exec(
+        "UPDATE fellow_tokens SET revoked_at = NULL, revocation_suspension_event_id = NULL",
+      );
+      await expect(restore(after)).rejects.toThrow("DELETION_RESURRECTION_DETECTED");
+    } finally {
+      for (const copy of backups) copy.close();
+      f.sql.close();
+    }
+  });
+
+  test("a restore refuses a reinstatement whose appeal the backup does not hold", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    let between: Database | undefined;
+    try {
+      const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "s", at);
+      between = Database.deserialize(f.sql.serialize());
+      const appeal = await submitScreeningAppeal(
+        f.db,
+        SPONSOR,
+        { case_id: CASE, statement: "The held text states its scope and hides nothing." },
+        "appeal",
+      );
+      await decideScreeningAppeal(
+        f.db,
+        SECOND,
+        {
+          appeal_id: appeal.appeal_id,
+          decision: "release",
+          reason: "The text is ordinary mathematics and was misread.",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
+        },
+        "decision",
+      );
+      await reinstateSponsor(
+        f.db,
+        SPONSOR,
+        SECOND,
+        TWO_OPERATORS,
+        reinstatementOf(suspension, "won-appeal"),
+        "e",
+        at + 1,
+      );
+      const signing = await checkpointSigningKey(
+        JSON.stringify({ kid: "suspension-journal", seedHex: "12".repeat(32) }),
+      );
+      if (!signing) throw new Error("fixture signing unavailable");
+      const journal = await serializeDeletionJournal(
+        await readDeletionJournalRecords(f.db),
+        new Date().toISOString(),
+        signing,
+      );
+      const verifyKeys = [{ kid: signing.kid, publicKeyHex: signing.publicKeyHex }];
+      const verified = await parseAndVerifyDeletionJournal(journal, verifyKeys);
+      if (!verified.valid) throw new Error(verified.reason);
+      await expect(
+        applyDeletionJournal({
+          db: d1(between),
+          targetIdentifier: "scratch_reinstatement_restore",
+          deletionJournalNdjson: journal,
+          verifyKeys,
+          readCurrentJournal: async () => verified.head,
+        }),
+      ).rejects.toThrow("SPONSOR_REINSTATEMENT_RESTORE_REQUIRED");
+      expect((await readSponsorSuspensionStatus(d1(between), SPONSOR)).status).toBe("suspended");
+    } finally {
+      between?.close();
+      f.sql.close();
+    }
+  });
+
+  test("only named evidence readers ask the history whether a sponsor may act", async () => {
+    // `suspended_sponsors` answers that question, and `reinstated_sponsors` who may
+    // give new tokens. A gate that reads the history instead would keep a reinstated
+    // sponsor out for ever.
+    const source = new URL("../../src/", import.meta.url);
+    const readers = readdirSync(source, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".ts"))
+      .flatMap((name) => {
+        const found = readFileSync(new URL(name, source), "utf8").match(
+          /\bsponsor_suspension_events\b/g,
+        );
+        return found === null ? [] : [[name, found.length] as const];
+      })
+      .sort();
+    expect(readers).toEqual([
+      ["email/transactional-email.ts", 1],
+      ["krater/retention.ts", 3],
+      ["krater/sponsor-standing-retention.ts", 2],
+      ["moderation/sponsor-suspension.ts", 12],
+    ]);
+    const f = await fixture();
+    try {
+      const naming = f.sql
+        .query<{ name: string; sql: string }, []>(
+          "SELECT name, sql FROM sqlite_master WHERE type IN ('trigger', 'view') ORDER BY name",
+        )
+        .all()
+        .filter(({ sql }) => /\bsponsor_suspension_events\b/.test(sql))
+        .map(({ name }) => name);
+      expect(naming).toEqual([
+        "credential_suspension_evidence_update",
+        "enrollment_credentials_revocation_event_update",
+        "enrollment_fellows_status_transition",
+        "export_sponsor_suspension",
+        "herald_workshop_sponsor_suspension",
+        "reinstated_sponsors",
+        "sponsor_reinstatement_apply",
+        "sponsor_reinstatement_current_guard",
+        "sponsor_suspension_apply",
+        "sponsor_suspension_current_guard",
+        "sponsor_suspension_immutable_delete",
+        "sponsor_suspension_immutable_update",
+        "sponsor_suspension_revision_guard",
+        "suspended_sponsors",
+      ]);
+    } finally {
+      f.sql.close();
     }
   });
 });

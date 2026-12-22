@@ -20,6 +20,7 @@ export async function publicationFixture(targetKind: "claim" | "hypothesis" = "c
   CREATE TABLE sponsors(sponsor_id TEXT PRIMARY KEY,tombstoned_at INTEGER);
   CREATE TABLE private_draft_erasures(problem_id TEXT PRIMARY KEY,erased_at TEXT);
   CREATE TABLE sponsor_suspension_events(sponsor_id TEXT PRIMARY KEY);
+  CREATE VIEW suspended_sponsors AS SELECT * FROM sponsor_suspension_events;
   CREATE TABLE enrollment_fellows(fellow_id TEXT PRIMARY KEY,sponsor_id TEXT,status TEXT);
   CREATE TABLE enrollment_grants(fellow_id TEXT PRIMARY KEY,sponsor_id TEXT,granted_scopes_json TEXT,granted_resources_json TEXT);
   CREATE TABLE fellow_tokens(credential_id TEXT PRIMARY KEY,fellow_id TEXT,sponsor_id TEXT,issued_at INTEGER,expires_at INTEGER,

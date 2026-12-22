@@ -467,7 +467,7 @@ export class CommentaryService {
     const row = await this.options.db
       .prepare(
         `SELECT s.tombstoned_at,
-                EXISTS (SELECT 1 FROM sponsor_suspension_events se WHERE se.sponsor_id = s.sponsor_id) AS suspended
+                EXISTS (SELECT 1 FROM suspended_sponsors se WHERE se.sponsor_id = s.sponsor_id) AS suspended
            FROM sponsors s
           WHERE s.sponsor_id = ?`,
       )
@@ -1118,7 +1118,7 @@ export class CommentaryService {
     ];
     let preconditionSql = ` AND EXISTS (SELECT 1 FROM problems p WHERE p.id = ? AND ${PUBLIC_PROBLEM_SQL})
       AND EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
-      AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)
       AND (SELECT COUNT(*) FROM problem_commentaries rate_commentary
         WHERE rate_commentary.sponsor_id = ?
           AND rate_commentary.created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-60 seconds')) < ?`;
@@ -1405,7 +1405,7 @@ export class CommentaryService {
           // A concurrent tombstone is a no-op; withdrawal of public scope,
           // sponsor suspension, or source redaction must not leak a projection.
           preconditionSql: ` AND EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
-            AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = ?)
+            AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)
             AND EXISTS (SELECT 1 ${COMMENTARY_SOURCE_SQL}
             AND pc.id = ? AND pc.problem_id = ? AND pc.sponsor_id = ? AND pc.tombstoned = 0)`,
           preconditionBindings: [

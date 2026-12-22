@@ -395,6 +395,25 @@ export function TransferManager({
       (transfer, index, all) =>
         all.findIndex((other) => other.fellow_id === transfer.fellow_id) === index,
     );
+  // Stoa names the Fellows whose tokens a suspension revoked before this
+  // sponsor was reinstated. A Fellow that moved since then is a received one.
+  const rebindable = [
+    ...received.map((transfer) => ({
+      fellow_id: transfer.fellow_id,
+      name: transfer.manifest.name,
+      confirm: "rebind-transferred-fellow" as const,
+      reason: "received by transfer",
+    })),
+    ...fellows
+      .filter((fellow) => fellow.rebind_basis === "sponsor-reinstated")
+      .filter((fellow) => !received.some((transfer) => transfer.fellow_id === fellow.fellow_id))
+      .map((fellow) => ({
+        fellow_id: fellow.fellow_id,
+        name: fellow.name,
+        confirm: "rebind-reinstated-fellow" as const,
+        reason: "its tokens were revoked while your account was suspended",
+      })),
+  ];
   const pendingIncoming = incoming.filter((transfer) => transfer.status === "pending");
   const pendingOutgoing = outgoing.filter((transfer) => transfer.status === "pending");
   const resolved = [...incoming, ...outgoing].filter((transfer) => transfer.status !== "pending");
@@ -572,18 +591,21 @@ export function TransferManager({
         </>
       )}
 
-      <h3>Rebind a received Fellow</h3>
+      <h3>Rebind a Fellow</h3>
       {!rebindsLoaded ? (
         <p className="quiet">Your rebinds could not be loaded just now. Reload the console.</p>
       ) : (
         <>
-          {received.length === 0 ? (
-            <p className="quiet">No Fellow has been transferred to you.</p>
+          {rebindable.length === 0 ? (
+            <p className="quiet">
+              No Fellow needs a rebind. A Fellow you receive by transfer appears here, and so does
+              one whose tokens were revoked while your account was suspended.
+            </p>
           ) : (
             <ul>
-              {received.map((transfer) => (
-                <li key={transfer.fellow_id} data-rebind-fellow={transfer.fellow_id}>
-                  <strong>{transfer.manifest.name}</strong> ({transfer.fellow_id}){" "}
+              {rebindable.map((fellow) => (
+                <li key={fellow.fellow_id} data-rebind-fellow={fellow.fellow_id}>
+                  <strong>{fellow.name}</strong> ({fellow.fellow_id}), {fellow.reason}.{" "}
                   <button
                     type="button"
                     disabled={controlsDisabled}
@@ -592,8 +614,8 @@ export function TransferManager({
                         {
                           kind: "rebind-create",
                           request: {
-                            fellow_id: transfer.fellow_id,
-                            confirm: "rebind-transferred-fellow",
+                            fellow_id: fellow.fellow_id,
+                            confirm: fellow.confirm,
                           },
                         },
                         true,

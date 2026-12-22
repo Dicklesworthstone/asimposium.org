@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import {
+  AdminSponsorReinstatementReceiptSchema,
+  AdminSponsorReinstatementRequestSchema,
   AdminSponsorSuspensionReceiptSchema,
   AdminSponsorSuspensionRequestSchema,
   AdminSponsorSuspensionStateSchema,
@@ -12,6 +14,15 @@ import {
 
 const command = JSON.parse(
   readFileSync(new URL("../fixtures/valid/sponsor-suspension.json", import.meta.url), "utf8"),
+);
+const reinstatement = JSON.parse(
+  readFileSync(new URL("../fixtures/valid/sponsor-reinstatement.json", import.meta.url), "utf8"),
+);
+const withoutGrounds = JSON.parse(
+  readFileSync(
+    new URL("../fixtures/invalid/sponsor-reinstatement-without-grounds.json", import.meta.url),
+    "utf8",
+  ),
 );
 const automatic = JSON.parse(
   readFileSync(
@@ -27,6 +38,11 @@ test("only an explicit reviewed-case decision may request suspension; caller aut
   const validate = ajv.compile({ $ref: "suspension#/properties/request" });
   expect(AdminSponsorSuspensionRequestSchema.safeParse(command).success).toBe(true);
   expect(validate(command)).toBe(true);
+  // A sponsor reinstated once can be suspended again, at revision 2.
+  expect(
+    AdminSponsorSuspensionRequestSchema.safeParse({ ...command, expected_revision: 2 }).success,
+  ).toBe(true);
+  expect(validate({ ...command, expected_revision: 2 })).toBe(true);
   for (const invalid of [
     automatic,
     { ...command, sponsor_id: "not-a-sponsor" },
@@ -58,6 +74,61 @@ const receipt = {
     cancelled_transfers: 1,
   },
 };
+
+test("a reinstatement names one suspension, one of three grounds and a reason", () => {
+  const validate = ajv.compile({ $ref: "suspension#/properties/reinstatement_request" });
+  for (const basis of ["won-appeal", "stated-error", "account-recovered"]) {
+    const valid = { ...reinstatement, basis };
+    expect(AdminSponsorReinstatementRequestSchema.safeParse(valid).success).toBe(true);
+    expect(validate(valid)).toBe(true);
+  }
+  const { suspension_event_id: _event, ...unnamed } = reinstatement;
+  const { step_up_authenticated_at: _time, ...unauthenticated } = reinstatement;
+  for (const invalid of [
+    withoutGrounds,
+    unnamed,
+    unauthenticated,
+    { ...reinstatement, sponsor_id: "not-a-sponsor" },
+    { ...reinstatement, expected_revision: 0 },
+    { ...reinstatement, suspension_event_id: command.reviewed_case_id },
+    { ...reinstatement, basis: "egregious-reviewed-case" },
+    { ...reinstatement, reason: "short" },
+    { ...reinstatement, operator_id: "usr_forged" },
+    { ...reinstatement, resume_fellows: true },
+  ]) {
+    expect(AdminSponsorReinstatementRequestSchema.safeParse(invalid).success).toBe(false);
+    expect(validate(invalid)).toBe(false);
+  }
+});
+
+test("a reinstatement receipt says who decided and never claims a revived Fellow", () => {
+  const validate = ajv.compile({ $ref: "suspension#/properties/reinstatement_receipt" });
+  const valid = {
+    sponsor_id: command.sponsor_id,
+    event_id: `SS-${"1".repeat(26)}`,
+    audit_event_id: `OA-${"1".repeat(26)}`,
+    revision: 2,
+    status: "active",
+    reverses_event_id: `SS-${"0".repeat(26)}`,
+    reviewed_case_id: command.reviewed_case_id,
+    basis: "stated-error",
+    same_operator: true,
+    applied_at: "2026-12-22T12:00:00.000Z",
+  };
+  expect(AdminSponsorReinstatementReceiptSchema.safeParse(valid).success).toBe(true);
+  expect(validate(valid)).toBe(true);
+  const { same_operator: _same, ...undisclosed } = valid;
+  for (const invalid of [
+    undisclosed,
+    { ...valid, revision: 1 },
+    { ...valid, status: "suspended" },
+    { ...valid, reason: "Private rationale" },
+    { ...valid, resumed_fellows: 3 },
+  ]) {
+    expect(AdminSponsorReinstatementReceiptSchema.safeParse(invalid).success).toBe(false);
+    expect(validate(invalid)).toBe(false);
+  }
+});
 
 test("receipts and current state preserve exact target, case, effects and revision", () => {
   const validate = ajv.compile({ $ref: "suspension#/properties/receipt" });
@@ -92,6 +163,78 @@ test("receipts and current state preserve exact target, case, effects and revisi
     AdminSponsorSuspensionStateSchema.safeParse({ ...state, status: "suspended" }).success,
   ).toBe(false);
   expect(check({ ...state, status: "suspended" })).toBe(false);
+
+  const entry = {
+    event_id: receipt.event_id,
+    audit_event_id: receipt.audit_event_id,
+    revision: 1,
+    action: "suspended",
+    operator_id: "usr_first_operator",
+    reviewed_case_id: command.reviewed_case_id,
+    basis: command.basis,
+    reason: command.reason,
+    applied_at: receipt.applied_at,
+  };
+  const ended = {
+    ...entry,
+    event_id: `SS-${"1".repeat(26)}`,
+    audit_event_id: `OA-${"1".repeat(26)}`,
+    revision: 2,
+    action: "reinstated",
+    basis: "stated-error",
+    reverses_event_id: entry.event_id,
+    same_operator: false,
+  };
+  const again = { ...state, revision: 2, history: { total: 2, entries: [ended, entry] } };
+  expect(AdminSponsorSuspensionStateSchema.safeParse(again).success).toBe(true);
+  expect(check(again)).toBe(true);
+  const { same_operator: _same, ...undisclosed } = ended;
+  for (const invalid of [
+    { ...again, revision: 1 },
+    { ...again, history: { total: 2, entries: [undisclosed, entry] } },
+    { ...again, history: { total: 1, entries: [{ ...entry, basis: "stated-error" }] } },
+    { ...again, reinstatement: { appeal_won: false, needs_other_operator: false } },
+  ]) {
+    expect(AdminSponsorSuspensionStateSchema.safeParse(invalid).success).toBe(false);
+    expect(check(invalid)).toBe(false);
+  }
+  const suspended = {
+    ...again,
+    revision: 3,
+    status: "suspended",
+    suspension: {
+      event_id: `SS-${"2".repeat(26)}`,
+      audit_event_id: `OA-${"2".repeat(26)}`,
+      reviewed_case_id: command.reviewed_case_id,
+      basis: command.basis,
+      reason: command.reason,
+      applied_at: receipt.applied_at,
+    },
+    reinstatement: { appeal_won: true, needs_other_operator: true },
+  };
+  expect(AdminSponsorSuspensionStateSchema.safeParse(suspended).success).toBe(true);
+  expect(check(suspended)).toBe(true);
+});
+
+test("a sponsor who is active again learns only when that happened", () => {
+  const validate = ajv.compile({ $ref: "suspension#/properties/sponsor_status" });
+  const status = {
+    sponsor_id: command.sponsor_id,
+    status: "active",
+    suspension: null,
+    reinstated: {
+      event_id: `SS-${"1".repeat(26)}`,
+      audit_event_id: `OA-${"1".repeat(26)}`,
+      applied_at: "2026-12-22T12:00:00.000Z",
+    },
+  };
+  expect(SponsorSuspensionStatusSchema.safeParse(status).success).toBe(true);
+  expect(validate(status)).toBe(true);
+  for (const field of ["reason", "basis", "operator_id", "reviewed_case_id"]) {
+    const leaked = { ...status, reinstated: { ...status.reinstated, [field]: "private" } };
+    expect(SponsorSuspensionStatusSchema.safeParse(leaked).success).toBe(false);
+    expect(validate(leaked)).toBe(false);
+  }
 });
 
 test("affected sponsors get coarse diagnosis and an appeal affordance without operator evidence", () => {

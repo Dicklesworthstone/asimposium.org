@@ -38,7 +38,7 @@ export async function readSponsorProblemGovernance(
     FROM problems p WHERE p.id = ?
       AND NOT EXISTS (SELECT 1 FROM private_draft_erasures WHERE problem_id = p.id)
       AND EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
-      AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)
       AND (p.sponsor_id = ? OR EXISTS (SELECT 1 FROM problem_stewards
         WHERE problem_id = p.id AND sponsor_id = ?))`)
     .bind(

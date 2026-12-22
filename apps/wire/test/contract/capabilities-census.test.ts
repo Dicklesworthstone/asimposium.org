@@ -293,6 +293,8 @@ describe("capabilities disclosure census over every mounted router (asimposiumor
       "signed allowlisted operator account review; never agent authority",
     "POST /v1/operators/sponsors/<sponsorId>/suspension":
       "signed allowlisted operator account decision; never agent authority",
+    "POST /v1/operators/sponsors/<sponsorId>/reinstatement":
+      "signed allowlisted operator account decision; never agent authority",
     "GET /v1/sponsors/account/suspension":
       "signed sponsor-only coarse account status; summarized by sponsor_surface",
     "GET /v1/operators/problems/<problemId>/slow-mode":

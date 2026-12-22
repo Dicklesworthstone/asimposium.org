@@ -9,7 +9,7 @@ import { stoaAdminQuarantineCase, stoaAdminSponsorSuspension, stoaOperatorFellow
 export const dynamic = "force-dynamic";
 export const metadata = {
   title: "Sponsor capacity and standing — ASImposium",
-  description: "Private operator review and sponsor suspension controls.",
+  description: "Private operator review, suspension and reinstatement of sponsors.",
   robots: { index: false, follow: false },
 };
 
@@ -63,7 +63,7 @@ export default async function SponsorSuspensionPage({
       <header className="masthead console-head">
         <h1 className="console-title">Sponsor capacity and standing</h1>
         <p><Link href="/admin">← Operator console</Link></p>
-        <p>Inspect a sponsor’s capacity and standing. A suspension also requires an already rejected screening case.</p>
+        <p>Inspect a sponsor’s capacity and standing. A suspension also requires an already rejected screening case. A suspended sponsor can be reinstated here.</p>
       </header>
       {session.state === "forbidden" ? (
         <p role="alert">This account is not authorized for operator controls.</p>
@@ -175,7 +175,7 @@ export default async function SponsorSuspensionPage({
       {session.state === "forbidden" ? null : (
         <section className="card" aria-labelledby="suspension-auth-heading">
           <h2 id="suspension-auth-heading">{session.state === "unauthenticated" ? "Sign in" : "Operator authentication"}</h2>
-          <p>Capacity changes and suspension require Google authentication within the last 15 minutes. After re-authenticating, review current capacity and standing again.</p>
+          <p>Capacity changes, suspension and reinstatement require Google authentication within the last 15 minutes. After re-authenticating, review current capacity and standing again.</p>
           <form action={async () => {
             "use server";
             await signIn("google", { redirectTo: returnPath }, { prompt: "select_account" });

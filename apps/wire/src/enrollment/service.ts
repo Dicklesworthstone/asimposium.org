@@ -415,6 +415,8 @@ export interface SponsorFellowRecord {
   readonly grantedResources: EnrollmentResourceGrants;
   readonly grantedAt: number;
   readonly credentials: readonly SponsorCredentialRecord[];
+  /** A since reversed suspension left it without a token (SponsorFellowSummary). */
+  readonly rebindBasis?: "sponsor-reinstated";
 }
 
 /** One bounded, deterministic sponsor inventory page. */
@@ -1115,6 +1117,8 @@ export interface RebindCreateAttempt {
   readonly rebindId: string;
   readonly fellowId: string;
   readonly sponsorId: string;
+  /** What entitles the sponsor: an accepted transfer, or its own reinstatement. */
+  readonly basis: "transfer" | "reinstatement";
   readonly secretHash: string;
   readonly now: number;
   readonly expiresAt: number;
@@ -1410,7 +1414,7 @@ export interface EnrollmentStore {
     attempt: TransferCancelAttempt,
     idempotency?: EnrollmentIdempotencyWrite,
   ): Promise<SponsorFellowTransferCancelResponse>;
-  /** dwml: mint a rebind for a Fellow this sponsor received by an accepted transfer. */
+  /** dwml: mint a rebind on an accepted transfer or on the sponsor's reinstatement. */
   createRebind(
     attempt: RebindCreateAttempt,
     idempotency?: EnrollmentIdempotencyWrite,
@@ -3441,7 +3445,11 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
   ): Promise<void> {
     await this.serialized(() => {
       this.assertIdempotencyVacant(idempotency);
-      const transferId = this.#rebindAuthority(attempt.fellowId, attempt.sponsorId);
+      // This store holds no suspensions, so nothing here was ever reinstated.
+      const transferId =
+        attempt.basis === "transfer"
+          ? this.#rebindAuthority(attempt.fellowId, attempt.sponsorId)
+          : undefined;
       if (transferId === undefined) throw new EnrollmentError("REBIND_FELLOW_NOT_ELIGIBLE");
       for (const rebind of this.#rebinds.values()) {
         if (
@@ -5377,7 +5385,10 @@ export class EnrollmentService {
 
   // ── Post-transfer rebind (dwml) ───────────────────────────────────────────
 
-  /** The receiving sponsor mints a one-time rebind URL for a transferred Fellow. */
+  /**
+   * A sponsor mints a one-time rebind URL for a Fellow it received by transfer, or
+   * for its own Fellow whose tokens a since reversed suspension revoked.
+   */
   async createSponsorFellowRebind(
     sponsor: EnrollmentPrincipal,
     rawRequest: unknown,
@@ -5420,6 +5431,7 @@ export class EnrollmentService {
           rebindId,
           fellowId: parsed.data.fellow_id,
           sponsorId: sponsor.sponsorId,
+          basis: parsed.data.confirm === "rebind-reinstated-fellow" ? "reinstatement" : "transfer",
           secretHash: await sha256Hex(secret),
           now,
           expiresAt,

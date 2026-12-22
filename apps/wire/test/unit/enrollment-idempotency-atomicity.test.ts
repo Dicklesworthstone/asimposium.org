@@ -307,6 +307,12 @@ function addFellowTransferTable(sqlite: Database): void {
     expect(rebinds.length).toBe(1);
     for (const statement of rebinds) sqlite.exec(statement);
   }
+  // The list also asks whether a reversed suspension left a Fellow without a token
+  // (0190). These states precede suspensions, so nobody was ever reinstated.
+  if (!has("reinstated_sponsors")) {
+    sqlite.exec("CREATE TABLE reinstated_sponsors (sponsor_id TEXT, event_id TEXT)");
+    sqlite.exec("ALTER TABLE fellow_tokens ADD COLUMN revocation_suspension_event_id TEXT");
+  }
 }
 
 function lifecycleCommandDatabase(): Database {

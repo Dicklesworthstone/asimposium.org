@@ -78,6 +78,7 @@ const LANES = [
   "sponsor-brief-commands",
   "sponsor-inbox",
   "sponsor-reports",
+  "sponsor-reinstatement",
   "sponsor-workshop",
   "stale-route",
   "statement-revision-proposals",

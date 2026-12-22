@@ -30,6 +30,7 @@ function fixture() {
     CREATE TABLE problems(id TEXT PRIMARY KEY, sponsor_id TEXT, status TEXT,
       unlisted INTEGER, public_seq INTEGER);
     CREATE TABLE sponsor_suspension_events(sponsor_id TEXT PRIMARY KEY);
+    CREATE VIEW suspended_sponsors AS SELECT * FROM sponsor_suspension_events;
     CREATE TABLE problem_stewards(problem_id TEXT, sponsor_id TEXT);
     CREATE TABLE public_cursor(singleton INTEGER PRIMARY KEY, cursor INTEGER);
     INSERT INTO sponsors VALUES('${OWNER}', NULL), ('${OTHER}', NULL);

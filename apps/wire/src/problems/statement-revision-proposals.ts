@@ -31,7 +31,7 @@ const SCHEMA = "https://a.asimposium.org/schemas/problems.v1.json";
 const TTL = 86_400_000;
 const WRITABLE = "('private-draft','sharpening','active','dormant','under-result-review')";
 const SPONSOR_LIVE = `EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
-  AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = ?)`;
+  AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)`;
 
 export function privateStatementResponse(response: Response): Response {
   const headers = new Headers(response.headers);
@@ -197,7 +197,7 @@ const FELLOW_AUTHORITY = `SELECT f.fellow_id, f.sponsor_id, f.model, f.harness,
       json_extract(t.granted_resources_json,'$.fellow_grant_expires_at'),t.expires_at) > unixepoch('subsec') * 1000
     AND t.issued_at > COALESCE((SELECT panic_at FROM enrollment_sponsor_security WHERE sponsor_id = f.sponsor_id),-1)
     AND g.granted_at > COALESCE((SELECT panic_at FROM enrollment_sponsor_security WHERE sponsor_id = f.sponsor_id),-1)
-    AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = f.sponsor_id)`;
+    AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = f.sponsor_id)`;
 const authorityValues = (binding: FellowCredentialBinding) => [
   binding.fellowId,
   binding.sponsorId,
@@ -217,7 +217,7 @@ function sourceAuthoritySql(alias: string): string {
     WHERE f.fellow_id = ${alias}.fellow_id AND f.sponsor_id = ${alias}.sponsor_id AND f.status = 'active'
       AND f.model = ${alias}.model_self_declared AND f.harness = ${alias}.harness
       AND g.granted_at > COALESCE((SELECT panic_at FROM enrollment_sponsor_security WHERE sponsor_id = f.sponsor_id),-1)
-      AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = f.sponsor_id)
+      AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = f.sponsor_id)
       AND COALESCE(json_extract(g.granted_resources_json,'$.fellowGrantExpiresAt'),
         json_extract(g.granted_resources_json,'$.fellow_grant_expires_at'),9007199254740991) > unixepoch('subsec') * 1000
       AND COALESCE(json_extract(g.granted_resources_json,'$.problemBinding'),

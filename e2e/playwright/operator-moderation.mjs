@@ -393,6 +393,7 @@ export async function operatorModerationJourney({
   )).status;
 
   await fellowCapacityJourney({ browser, agora, target, record, privateToCaches, signedInAs });
+  await sponsorStandingJourney({ browser, agora, target, problemId, record, signedInAs });
   await readerFeedbackJourney({ browser, agora, target, problemId, record, signedInAs });
   await directScreeningAppealJourney({ browser, agora, target, problemId, record, signedInAs });
 
@@ -885,4 +886,145 @@ async function fellowCapacityJourney({ browser, agora, target, record, privateTo
     record("capacity: no-JS operator inspection shows real state/history with writes explicitly disabled",
       Object.values(observed).every(Boolean), observed);
   } finally { await readOnly.close(); }
+}
+
+/** A wrong suspension and the way back, through the pages that two operators and the sponsor use. */
+async function sponsorStandingJourney({ browser, agora, target, problemId, record, signedInAs }) {
+  const [first, second] = ADMIN_OPERATORS;
+  const sponsor = "usr_operator_standing_browser";
+  const name = "operator-standing-browser";
+  const fellow = await enrollSetupFellow(target, sponsor, name, ["promote"]);
+  const fellowId = (await target.env.DB.prepare(
+    "SELECT fellow_id FROM enrollment_fellows WHERE name = ?",
+  ).bind(name).first()).fellow_id;
+  const works = async (token) => (await fetch(`${target.origin}/v1/hello`, {
+    headers: { "user-agent": USER_AGENT, authorization: `Bearer ${token}` },
+  })).status;
+  const opened = await fellowPost(target, "/v1/sessions", { problem_id: problemId, intent: "prove" }, fellow.token);
+  assert.equal(opened.status, 201, "standing browser session");
+  const session = `/v1/sessions/${opened.body.session_id}`;
+  const draft = await fellowPost(target, `${session}/workshop`, {
+    type: "claim-draft", title: "Work awaiting screening review", body_md: "A private arithmetic candidate.",
+  }, fellow.token);
+  assert.equal(draft.status, 201, "standing browser draft");
+  const fixtures = await target.worker.getExport();
+  await fixtures.setScreenMode("quarantine");
+  let held;
+  try {
+    held = await fellowPost(target, `${session}/promote`, {
+      workshop_id: draft.body.workshop_id, kind: "conjecture",
+      statement: "The product of the integers seven and eight is fifty-six.",
+      falsifier: "An integer calculation contradicting the multiplication.",
+    }, fellow.token);
+  } finally { await fixtures.setScreenMode("pass"); }
+  assert.equal(held.status, 202, "standing browser hold");
+  const caseId = held.body.case_id;
+  const rejected = await target.operator(first, "POST", "/v1/operators/quarantine/decision",
+    "operator.quarantine.decide",
+    { case_id: caseId, decision: "confirm_rejection", reason: "The operator reviewed this local candidate." });
+  assert.equal(rejected.status, 200, "standing browser rejection");
+
+  const path = `/admin/sponsors?sponsor=${encodeURIComponent(sponsor)}&case=${caseId}`;
+  const mistake = 'Suspended the wrong sponsor <img id="standing-injection" src=x> by mistake.';
+  const history = async () => (await target.env.DB.prepare(
+    "SELECT action, operator_id FROM sponsor_suspension_events WHERE sponsor_id = ? ORDER BY revision",
+  ).bind(sponsor).all()).results;
+  const a = await browser.newContext();
+  const b = await browser.newContext();
+  const owner = await browser.newContext();
+  try {
+    await signedInAs(a, first);
+    await signedInAs(b, second);
+    await signedInAs(owner, sponsor);
+    const one = await a.newPage();
+    await one.goto(`${agora.origin}${path}`, { waitUntil: "networkidle" });
+    const standing = (page) => page.locator('section[aria-labelledby="sponsor-standing-heading"]');
+    await standing(one).locator("textarea").fill("The operator reviewed the rejected case for this lane.");
+    await standing(one).locator('input[type="checkbox"]').check();
+    await standing(one).getByRole("button", { name: "Suspend sponsor and revoke credentials" }).click();
+    await one.locator("#suspension-receipt-heading").waitFor();
+    record("standing: a reviewed suspension revokes the Fellow's token at once",
+      (await works(fellow.token)) === 401 && (await history()).length === 1);
+    record("standing: the operator who suspended learns that a colleague has to decide",
+      (await standing(one).innerText()).includes("That operator has to decide") &&
+      await standing(one).getByRole("button", { name: "Reinstate sponsor" }).isDisabled());
+
+    const account = await owner.newPage();
+    await account.goto(`${agora.origin}/console/account`, { waitUntil: "networkidle" });
+    record("standing: the suspended sponsor sees a coarse status and no private ground",
+      (await account.locator("main").innerText()).includes("Your sponsorship is suspended") &&
+      !(await account.content()).includes(caseId));
+
+    const two = await b.newPage();
+    await two.goto(`${agora.origin}${path}`, { waitUntil: "networkidle" });
+    record("standing: without a won appeal that ground is not offered",
+      await standing(two).locator('input[value="won-appeal"]').isDisabled());
+    await standing(two).locator('input[value="stated-error"]').check();
+    await standing(two).locator("textarea").fill(mistake);
+    await standing(two).locator('input[type="checkbox"]').check();
+    await standing(two).getByRole("button", { name: "Reinstate sponsor" }).click();
+    await two.locator("#reinstatement-receipt-heading").waitFor();
+    const decided = await history();
+    record("standing: the second operator reinstates and both decisions stay in the history",
+      decided.map((entry) => `${entry.action}:${entry.operator_id}`).join() ===
+        `suspended:${first},reinstated:${second}` &&
+      await standing(two).locator("[data-standing-history] li").count() === 2 &&
+      (await standing(two).innerText()).includes(mistake) &&
+      await two.locator("#standing-injection").count() === 0);
+    await two.reload({ waitUntil: "networkidle" });
+    record("standing: the case of a lifted suspension cannot support another one",
+      (await standing(two).innerText()).includes("Another suspension needs another rejected case") &&
+      await standing(two).getByRole("button", { name: "Suspend sponsor and revoke credentials" }).isDisabled());
+
+    // The account page names three steps. The sponsor follows them in the console.
+    await account.reload({ waitUntil: "networkidle" });
+    const told = await account.locator("main").innerText();
+    record("standing: the reinstated sponsor reads what is left to do",
+      told.includes("Your account is active again") && told.includes("Make a rebind URL") &&
+      told.includes("Resume the Fellow") && !told.includes("wrong sponsor"));
+    await account.goto(`${agora.origin}/console`, { waitUntil: "networkidle" });
+    const row = account.locator(`li[data-rebind-fellow="${fellowId}"]`);
+    record("standing: the console offers a rebind for the Fellow whose token was revoked",
+      (await row.innerText()).includes("while your account was suspended"));
+    await row.getByRole("button", { name: "Mint rebind URL" }).click();
+    const url = (await account.locator("code[data-rebind-url]").textContent({ timeout: 20_000 })) ?? "";
+    const parsed = /\/rebind\/(ASIMP-RB-[0-9A-Z]{26})#(v1\.[A-Za-z0-9_-]{43})$/.exec(url);
+    assert.ok(parsed, "standing browser rebind URL");
+    const identity = await target.env.DB.prepare(
+      "SELECT name, model, harness FROM enrollment_fellows WHERE fellow_id = ?",
+    ).bind(fellowId).first();
+    const claimed = await fellowPost(target, "/v1/fellows/rebind", {
+      rebind_id: parsed[1], secret: parsed[2], ...identity,
+    });
+    assert.equal(claimed.status, 202, "standing browser claim");
+    await account.getByRole("button", { name: "I have handed the URL to my Fellow" }).click();
+    await account.locator("code[data-rebind-url]").waitFor({ state: "detached" });
+    await account.reload({ waitUntil: "networkidle" });
+    await account.locator(`li[data-rebind="${parsed[1]}"]`)
+      .getByRole("button", { name: "Approve rebind" }).click();
+    let token;
+    for (let i = 0; i < 20 && token === undefined; i++) {
+      const polled = await fellowPost(target, "/v1/fellows/rebind/flow", { flow_handle: claimed.body.flow_handle });
+      if (polled.body.status === "approved") token = polled.body.token;
+      else await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    assert.ok(token, "standing browser token");
+    const pausedStatus = await works(token);
+    await account.reload({ waitUntil: "networkidle" });
+    const controls = account.locator("li").filter({ hasText: name })
+      .filter({ has: account.getByRole("button", { name: "Resume active", exact: true }) }).last();
+    await controls.getByRole("button", { name: "Resume active", exact: true }).click();
+    await controls.getByRole("button", { name: "Confirm resume active", exact: true }).click();
+    let resumed = 0;
+    for (let i = 0; i < 20 && resumed !== 200; i++) {
+      resumed = await works(token);
+      if (resumed !== 200) await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    record("standing: after approval and resume the Fellow works again and its old token stays dead",
+      pausedStatus === 401 && resumed === 200 && (await works(fellow.token)) === 401,
+      { paused: pausedStatus, resumed });
+    await account.reload({ waitUntil: "networkidle" });
+    record("standing: a Fellow with a live token needs no rebind",
+      await account.locator(`li[data-rebind-fellow="${fellowId}"]`).count() === 0);
+  } finally { await a.close(); await b.close(); await owner.close(); }
 }

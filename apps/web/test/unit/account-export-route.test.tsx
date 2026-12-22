@@ -125,6 +125,22 @@ test("suspended sponsors see a coarse appeal reference and can still start an ex
   expect(renderToStaticMarkup(await page.default())).toContain("Account standing could not be verified");
 });
 
+test("a reinstated sponsor learns what the suspension left for them to do, and no grounds", async () => {
+  standing = { ok: true, data: {
+    sponsor_id: principal, status: "active", suspension: null,
+    reinstated: {
+      event_id: `SS-${"1".repeat(26)}`, audit_event_id: `OA-${"1".repeat(26)}`,
+      applied_at: "2026-10-27T01:00:00.000Z",
+    },
+  } };
+  const html = renderToStaticMarkup(await page.default());
+  for (const text of ["Your account is active again", "revoked their tokens for good",
+    "Make a rebind URL", "Approve the claim", "Resume the Fellow", `SS-${"1".repeat(26)}`])
+    expect(html).toContain(text);
+  expect(html).not.toContain("No suspension is currently recorded");
+  for (const ground of ["won-appeal", "stated-error", "account-recovered"]) expect(html).not.toContain(ground);
+});
+
 test("anonymous account page offers sign-in without private reads or export controls", async () => {
   identity = null;
   const html = renderToStaticMarkup(await page.default());

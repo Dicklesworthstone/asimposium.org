@@ -1088,20 +1088,10 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
         const stmt = {
           bind: () => stmt,
           all: async () => ({ success: true, results: [], meta: {} }),
-          first: async () => {
-            if (sql.includes("FROM sponsors "))
-              return {
-                sponsor_id: "usr_a",
-                event_id: null,
-                active_fellows: 0,
-                unrevoked_credentials: 0,
-                pending_enrollments: 0,
-                pending_transfers: 0,
-              };
-            if (sql.includes("FROM screening_cases"))
-              return { case_id: "QC-01ARZ3NDEKTSV4RRFFQ69G5FAV" };
-            return null;
-          },
+          first: async () =>
+            sql.includes("FROM screening_cases")
+              ? { case_id: "QC-01ARZ3NDEKTSV4RRFFQ69G5FAV" }
+              : null,
           run: async () => ({ success: true, meta: { changes: 0 } }),
           raw: async () => [],
         } as unknown as D1PreparedStatement;
@@ -1109,6 +1099,25 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
       },
       batch: async () => {
         truncatedSuspendCalls += 1;
+        // The first batch reads the standing and its history; the second one writes.
+        if (truncatedSuspendCalls === 1)
+          return [
+            {
+              success: true,
+              results: [
+                {
+                  sponsor_id: "usr_a",
+                  event_id: null,
+                  current_revision: 0,
+                  active_fellows: 0,
+                  unrevoked_credentials: 0,
+                  pending_enrollments: 0,
+                  pending_transfers: 0,
+                },
+              ],
+            },
+            { success: true, results: [] },
+          ];
         return [{ success: true, results: [], meta: { changes: 1 } }];
       },
     } as unknown as D1Database;
@@ -1129,6 +1138,6 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
         nowMs,
       ),
     ).rejects.toThrow("SPONSOR_SUSPENSION_STORAGE_FAILED");
-    expect(truncatedSuspendCalls).toBe(1);
+    expect(truncatedSuspendCalls).toBe(2);
   });
 });

@@ -380,7 +380,7 @@ export async function readDirectiveDisclosureSnapshot(
       .bind(problemId, claimId, version),
     db
       .prepare(`SELECT sponsor_id, tombstoned_at,
-      EXISTS (SELECT 1 FROM sponsor_suspension_events b WHERE b.sponsor_id = s.sponsor_id) AS suspended
+      EXISTS (SELECT 1 FROM suspended_sponsors b WHERE b.sponsor_id = s.sponsor_id) AS suspended
       FROM sponsors s WHERE sponsor_id = ?`)
       .bind(sponsorId),
   ]);
@@ -865,7 +865,7 @@ export async function recordDirectiveDisclosure(
         {
           preconditionSql: ` AND (${snapshot.guard.sql})
         AND EXISTS (SELECT 1 FROM sponsors ds WHERE ds.sponsor_id = ? AND ds.tombstoned_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events ban WHERE ban.sponsor_id = ds.sponsor_id))
+          AND NOT EXISTS (SELECT 1 FROM suspended_sponsors ban WHERE ban.sponsor_id = ds.sponsor_id))
         AND COALESCE((SELECT MAX(revision) FROM directive_disclosure_records WHERE scope_id = ?), 0) = ?
         AND EXISTS (SELECT 1 FROM public_cursor WHERE singleton = 1 AND cursor < 9007199254740991)`,
           preconditionBindings: [

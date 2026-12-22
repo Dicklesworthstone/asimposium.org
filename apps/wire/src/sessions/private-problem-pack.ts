@@ -43,7 +43,7 @@ JOIN problem_memberships m ON m.problem_id = p.id AND m.fellow_id = ?1
 JOIN sessions owned ON owned.session_id = ?6 AND owned.problem_id = p.id
   AND owned.fellow_id = ?1 AND owned.closed_at IS NULL
 WHERE NOT EXISTS (SELECT 1 FROM private_draft_erasures WHERE problem_id = p.id)
-  AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = f.sponsor_id)`;
+  AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = f.sponsor_id)`;
 
 interface PrivateProblemRow extends StoredProblemBoundaries {
   id: string;

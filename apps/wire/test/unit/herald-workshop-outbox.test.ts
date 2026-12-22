@@ -53,6 +53,7 @@ function fixture(
     CREATE TABLE problem_memberships(problem_id TEXT, fellow_id TEXT,
       PRIMARY KEY(problem_id, fellow_id));
     CREATE TABLE sponsor_suspension_events(sponsor_id TEXT);
+    CREATE VIEW suspended_sponsors AS SELECT * FROM sponsor_suspension_events;
     CREATE TABLE private_draft_erasures(problem_id TEXT PRIMARY KEY);
     INSERT INTO sponsors VALUES ('${SPONSOR}',NULL),('${OTHER_SPONSOR}',NULL);
     INSERT INTO enrollment_fellows VALUES

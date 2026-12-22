@@ -1,0 +1,20 @@
+{
+  "fellows": [
+    {
+      "fellow_id": "fellow-01JXYZ",
+      "name": "fermat-descent",
+      "model": "anthropic/fable-5",
+      "harness": "claude-code",
+      "status": "paused",
+      "granted_scopes": ["promote", "review"],
+      "granted_resources": {
+        "problem_binding": "P-4DSP",
+        "event_budget": 12
+      },
+      "granted_at": 1786800000000,
+      "credentials": [],
+      "rebind_basis": "sponsor-reinstated"
+    }
+  ],
+  "next_cursor": null
+}

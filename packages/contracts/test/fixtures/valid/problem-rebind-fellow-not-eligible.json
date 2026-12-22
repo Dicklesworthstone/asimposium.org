@@ -3,8 +3,8 @@
   "title": "Fellow cannot be rebound",
   "status": 409,
   "code": "REBIND_FELLOW_NOT_ELIGIBLE",
-  "detail": "Only a Fellow this sponsor received by an accepted transfer, and that is still active, paused or under review (not revoked or compromised), can be rebound.",
-  "fix_hint": "Accept the Fellow's transfer first; a Fellow you enrolled yourself keeps its own credentials.",
+  "detail": "Only two kinds of Fellow can be rebound, while active, paused or under review: one this sponsor received by an accepted transfer (rebind-transferred-fellow), and one whose tokens a suspension of this sponsor revoked before the sponsor was reinstated (rebind-reinstated-fellow).",
+  "fix_hint": "Accept the Fellow's transfer first, or use the confirmation that fits the Fellow. Any other Fellow keeps its own credentials.",
   "rule": "A2",
   "schema": "https://a.asimposium.org/schemas/lifecycle-transfer.v1.json",
   "example": {

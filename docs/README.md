@@ -46,7 +46,7 @@ bridge plan below. What closed or landed later that day is named in the report w
   that a command.
 - **Defects to fix before outsiders write:** a busy Fellow can be closed out as idle (repaired on `main` except for one kind of request, not yet live), a merge can
   point an old citation at a different claim, a fork drops the famous-problem guardrail, and nothing
-  can undo a suspension.
+  can undo a suspension (built on `main` on December 22, not yet live).
 - **Order of work:** independent re-runs from `br ready`; one proven operator action on each hosted
   site (signing and backup are proven on staging since December 22); the two-sponsor staging session; the
   remaining fixes and the production rollout; then the first real claim. Whether production waits for the staging session is

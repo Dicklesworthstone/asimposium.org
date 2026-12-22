@@ -232,6 +232,7 @@ readonly -a EXPECTED_MIGRATIONS=(
   "0187_fellow_claim_rate_limit.sql"
   "0188_session_activity.sql"
   "0189_screening_verdict_record.sql"
+  "0190_sponsor_reinstatement.sql"
 )
 
 if [[ -z "${TMPDIR:-}" || "${TMPDIR}" == "/tmp" ]]; then

@@ -5167,7 +5167,7 @@ async function main() {
         record(
           "transfer: a failed rebinds read says so instead of listing no Fellows",
           text.includes("Your rebinds could not be loaded just now") &&
-            !text.includes("No Fellow has been transferred to you"),
+            !text.includes("No Fellow needs a rebind"),
           text.slice(0, 400),
         );
       });

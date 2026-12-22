@@ -14526,7 +14526,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                      AND p.admission_mode <> 'archived-read-only'
                    WHERE EXISTS (SELECT 1 FROM json_each(t.granted_scopes_json)
                      WHERE value = 'promote')
-                     AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events
+                     AND NOT EXISTS (SELECT 1 FROM suspended_sponsors
                        WHERE sponsor_id = ?2)
                      AND NOT EXISTS (SELECT 1 FROM private_draft_erasures
                        WHERE problem_id = ?3)

@@ -841,6 +841,27 @@ test("the sponsor fellow list exposes hygiene metadata but no bearer or token ha
   ).toBe(false);
 });
 
+test("the fellow list names the one reason to rebind a Fellow that no transfer moved", async () => {
+  const parsed = SponsorFellowListResponseSchema.parse(
+    await fixture(
+      new URL("../fixtures/valid/enrollment-fellow-list-reinstated.json", import.meta.url),
+    ),
+  );
+  expect(parsed.fellows[0]).toMatchObject({
+    status: "paused",
+    credentials: [],
+    rebind_basis: "sponsor-reinstated",
+  });
+  const [fellow] = parsed.fellows;
+  for (const rebind_basis of ["transfer", "won-appeal", null, true])
+    expect(
+      SponsorFellowListResponseSchema.safeParse({
+        fellows: [{ ...fellow, rebind_basis }],
+        next_cursor: null,
+      }).success,
+    ).toBe(false);
+});
+
 test("a Fellow cursor is versioned, length-prefixed, and accepts only its canonical spelling", async () => {
   const paged = SponsorFellowListResponseSchema.parse(
     await fixture(VALID_FELLOW_LIST_PAGE_FIXTURE),

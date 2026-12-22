@@ -1440,6 +1440,10 @@
             ],
             "additionalProperties": false
           }
+        },
+        "rebind_basis": {
+          "type": "string",
+          "const": "sponsor-reinstated"
         }
       },
       "required": [
@@ -1609,6 +1613,10 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "rebind_basis": {
+                "type": "string",
+                "const": "sponsor-reinstated"
               }
             },
             "required": [

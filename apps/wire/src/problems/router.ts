@@ -652,7 +652,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
       .prepare(
         `SELECT * FROM sponsor_problem_briefs b WHERE sponsor_id = ? AND status = 'active'
          AND EXISTS (SELECT 1 FROM sponsors s WHERE s.sponsor_id = b.sponsor_id AND s.tombstoned_at IS NULL)
-         AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = b.sponsor_id)
+         AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = b.sponsor_id)
          ORDER BY updated_at DESC, id`,
       )
       .bind(sponsor.sponsorId)
@@ -713,7 +713,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
            SELECT 1 FROM problem_stewards WHERE problem_id = p.id AND sponsor_id = ?))
            AND NOT EXISTS (SELECT 1 FROM private_draft_erasures WHERE problem_id = p.id)
            AND EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
-           AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)
          ORDER BY updated_at DESC, id LIMIT 500`,
     )
       .bind(

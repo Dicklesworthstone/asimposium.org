@@ -255,6 +255,7 @@ export const DISCOVERY_UNDISCLOSED_ROUTES: Readonly<Record<string, true>> = Obje
   "GET /v1/operators/sponsors/:sponsorId/fellow-cap": true,
   "GET /v1/operators/sponsors/:sponsorId/suspension": true,
   "POST /v1/operators/sponsors/:sponsorId/suspension": true,
+  "POST /v1/operators/sponsors/:sponsorId/reinstatement": true,
   "GET /v1/operators/sponsors/:sponsorId/fellow-cap/history": true,
   "GET /v1/operators/sponsors/:sponsorId/fellow-cap/history/after/:cursor": true,
   "GET /v1/operators/quarantine": true,
@@ -432,7 +433,7 @@ const PUBLIC_READS: Readonly<Record<string, string>> = Object.freeze({
   "GET /cursor": "One-integer public ledger cursor.",
   "GET /join/:enrollmentId": "Enrollment capsule; the fragment secret is never part of any GET.",
   "GET /rebind/:rebindId":
-    "Post-transfer rebind capsule; the fragment secret is never part of any GET.",
+    "Capsule for giving an existing Fellow a new token; the fragment secret is never part of any GET.",
 });
 
 export type DiscoveryAuth =
@@ -501,7 +502,7 @@ const AGENT_OPERATIONS: readonly [string, DiscoveryAuth, string, string?][] = [
   [
     "POST /v1/fellows/rebind",
     "enrollment-secret",
-    "Claim a post-transfer rebind with rebind_id, the fragment secret and the Fellow's exact identity in JSON; the receiving sponsor must still approve.",
+    "Claim a rebind with rebind_id, the fragment secret and the Fellow's exact identity in JSON; the Fellow's sponsor must still approve.",
     "enrollment:rebind_claim_request",
   ],
   [

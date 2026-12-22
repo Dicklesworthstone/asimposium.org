@@ -204,12 +204,20 @@ const SponsorSuspensionCaseIdSchema = z.string().regex(/^QC-[0-9A-HJKMNP-TV-Z]{2
 const SuspensionBasisSchema = z.literal("egregious-reviewed-case");
 const SuspensionTimeSchema = z.string().datetime({ offset: true }).max(40);
 const SuspensionCountSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+/** The history alternates: odd revisions suspend, even revisions reinstate. */
+const ActiveRevisionSchema = z
+  .number()
+  .int()
+  .nonnegative()
+  .multipleOf(2)
+  .max(Number.MAX_SAFE_INTEGER);
+const SuspendedRevisionSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
 export const AdminSponsorSuspensionRequestSchema = z
   .object({
     /** Bound to the signed body as well as the path; a route template is not a target. */
     sponsor_id: SponsorIdSchema,
-    expected_revision: z.literal(0),
+    expected_revision: ActiveRevisionSchema,
     reviewed_case_id: SponsorSuspensionCaseIdSchema,
     basis: SuspensionBasisSchema,
     reason: z.string().trim().min(10).max(1000),
@@ -217,6 +225,30 @@ export const AdminSponsorSuspensionRequestSchema = z
   })
   .strict();
 export type AdminSponsorSuspensionRequest = z.infer<typeof AdminSponsorSuspensionRequestSchema>;
+
+/** Why a suspension ends: its own case was overturned, it was an operator's
+ * mistake, or its owner has recovered an account that somebody else had used. */
+export const SPONSOR_REINSTATEMENT_GROUNDS = [
+  "won-appeal",
+  "stated-error",
+  "account-recovered",
+] as const;
+const ReinstatementGroundSchema = z.enum(SPONSOR_REINSTATEMENT_GROUNDS);
+
+export const AdminSponsorReinstatementRequestSchema = z
+  .object({
+    sponsor_id: SponsorIdSchema,
+    expected_revision: SuspendedRevisionSchema,
+    /** The suspension this decision ends. */
+    suspension_event_id: SponsorSuspensionEventIdSchema,
+    basis: ReinstatementGroundSchema,
+    reason: z.string().trim().min(10).max(1000),
+    step_up_authenticated_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  })
+  .strict();
+export type AdminSponsorReinstatementRequest = z.infer<
+  typeof AdminSponsorReinstatementRequestSchema
+>;
 
 const SuspensionRecordSchema = z
   .object({
@@ -236,23 +268,74 @@ const SuspensionImpactSchema = z
     pending_transfers: SuspensionCountSchema,
   })
   .strict();
+const SuspensionHistoryFields = {
+  event_id: SponsorSuspensionEventIdSchema,
+  audit_event_id: SponsorSuspensionAuditIdSchema,
+  revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  operator_id: SponsorIdSchema,
+  reviewed_case_id: SponsorSuspensionCaseIdSchema,
+  reason: z.string().min(10).max(1000),
+  applied_at: SuspensionTimeSchema,
+} as const;
+export const SPONSOR_SUSPENSION_HISTORY_LIMIT = 50;
+/** Every decision about one sponsor's standing, newest first. */
+const SuspensionHistorySchema = z
+  .object({
+    total: SuspensionCountSchema,
+    entries: z
+      .array(
+        z.discriminatedUnion("action", [
+          z
+            .object({
+              ...SuspensionHistoryFields,
+              action: z.literal("suspended"),
+              basis: SuspensionBasisSchema,
+            })
+            .strict(),
+          z
+            .object({
+              ...SuspensionHistoryFields,
+              action: z.literal("reinstated"),
+              basis: ReinstatementGroundSchema,
+              reverses_event_id: SponsorSuspensionEventIdSchema,
+              /** True when the operator who suspended also reinstated. */
+              same_operator: z.boolean(),
+            })
+            .strict(),
+        ]),
+      )
+      .max(SPONSOR_SUSPENSION_HISTORY_LIMIT),
+  })
+  .strict();
 export const AdminSponsorSuspensionStateSchema = z.discriminatedUnion("status", [
   z
     .object({
       sponsor_id: SponsorIdSchema,
-      revision: z.literal(0),
+      revision: ActiveRevisionSchema,
       status: z.literal("active"),
       suspension: z.null(),
       impact: SuspensionImpactSchema,
+      history: SuspensionHistorySchema.optional(),
     })
     .strict(),
   z
     .object({
       sponsor_id: SponsorIdSchema,
-      revision: z.literal(1),
+      revision: SuspendedRevisionSchema,
       status: z.literal("suspended"),
       suspension: SuspensionRecordSchema,
       impact: SuspensionImpactSchema,
+      history: SuspensionHistorySchema.optional(),
+      /** Present when this Worker can reinstate. */
+      reinstatement: z
+        .object({
+          /** Whether an appeal of exactly the reviewed case was won. */
+          appeal_won: z.boolean(),
+          /** Another operator exists, so the one who suspended does not decide. */
+          needs_other_operator: z.boolean(),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
 ]);
@@ -263,7 +346,7 @@ export const AdminSponsorSuspensionReceiptSchema = z
     sponsor_id: SponsorIdSchema,
     event_id: SponsorSuspensionEventIdSchema,
     audit_event_id: SponsorSuspensionAuditIdSchema,
-    revision: z.literal(1),
+    revision: SuspendedRevisionSchema,
     status: z.literal("suspended"),
     reviewed_case_id: SponsorSuspensionCaseIdSchema,
     basis: SuspensionBasisSchema,
@@ -280,10 +363,42 @@ export const AdminSponsorSuspensionReceiptSchema = z
   .strict();
 export type AdminSponsorSuspensionReceipt = z.infer<typeof AdminSponsorSuspensionReceiptSchema>;
 
+/** A reinstatement changes standing only: Fellows stay paused and revoked tokens stay revoked. */
+export const AdminSponsorReinstatementReceiptSchema = z
+  .object({
+    sponsor_id: SponsorIdSchema,
+    event_id: SponsorSuspensionEventIdSchema,
+    audit_event_id: SponsorSuspensionAuditIdSchema,
+    revision: ActiveRevisionSchema,
+    status: z.literal("active"),
+    reverses_event_id: SponsorSuspensionEventIdSchema,
+    reviewed_case_id: SponsorSuspensionCaseIdSchema,
+    basis: ReinstatementGroundSchema,
+    same_operator: z.boolean(),
+    applied_at: SuspensionTimeSchema,
+  })
+  .strict();
+export type AdminSponsorReinstatementReceipt = z.infer<
+  typeof AdminSponsorReinstatementReceiptSchema
+>;
+
 /** The affected sponsor sees the outcome and appeal affordance, never detector detail. */
 export const SponsorSuspensionStatusSchema = z.discriminatedUnion("status", [
   z
-    .object({ sponsor_id: SponsorIdSchema, status: z.literal("active"), suspension: z.null() })
+    .object({
+      sponsor_id: SponsorIdSchema,
+      status: z.literal("active"),
+      suspension: z.null(),
+      /** The newest reinstatement, so its sponsor knows what is left to do. */
+      reinstated: z
+        .object({
+          event_id: SponsorSuspensionEventIdSchema,
+          audit_event_id: SponsorSuspensionAuditIdSchema,
+          applied_at: SuspensionTimeSchema,
+        })
+        .strict()
+        .optional(),
+    })
     .strict(),
   z
     .object({
@@ -313,6 +428,8 @@ export function generateSponsorSuspensionsSchema(): string {
         request: z.toJSONSchema(AdminSponsorSuspensionRequestSchema),
         state: z.toJSONSchema(AdminSponsorSuspensionStateSchema),
         receipt: z.toJSONSchema(AdminSponsorSuspensionReceiptSchema),
+        reinstatement_request: z.toJSONSchema(AdminSponsorReinstatementRequestSchema),
+        reinstatement_receipt: z.toJSONSchema(AdminSponsorReinstatementReceiptSchema),
         sponsor_status: z.toJSONSchema(SponsorSuspensionStatusSchema),
       },
       additionalProperties: false,

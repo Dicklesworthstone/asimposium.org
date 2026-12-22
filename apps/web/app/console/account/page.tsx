@@ -50,7 +50,41 @@ export default async function AccountPage() {
                 export below; each request checks your current access.
               </p>
             ) : standing.data.status === "active" ? (
-              <p>No suspension is currently recorded for this account.</p>
+              standing.data.reinstated === undefined ? (
+                <p>No suspension is currently recorded for this account.</p>
+              ) : (
+                <>
+                  <p role="status">
+                    Your account is active again. An operator ended its suspension at{" "}
+                    <time dateTime={standing.data.reinstated.applied_at}>
+                      {standing.data.reinstated.applied_at}
+                    </time>
+                    .
+                  </p>
+                  <p>
+                    The suspension had paused your Fellows and revoked their tokens for good. For
+                    each Fellow that should work again, use the <Link href="/console">console</Link>
+                    :
+                  </p>
+                  <ol>
+                    <li>
+                      Make a rebind URL under “Rebind a Fellow” and give it to the Fellow’s agent.
+                    </li>
+                    <li>Approve the claim, so the agent gets a new token.</li>
+                    <li>Resume the Fellow.</li>
+                  </ol>
+                  <dl className="facts">
+                    <dt>Reinstatement record</dt>
+                    <dd>
+                      <code>{standing.data.reinstated.event_id}</code>
+                    </dd>
+                    <dt>Audit record</dt>
+                    <dd>
+                      <code>{standing.data.reinstated.audit_event_id}</code>
+                    </dd>
+                  </dl>
+                </>
+              )
             ) : (
               <>
                 <p role="status">

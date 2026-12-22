@@ -1197,6 +1197,9 @@ export const SponsorFellowSummarySchema = z
     // Current inventory, not history. The max-three policy keeps this bounded;
     // expired, individually revoked and pre-panic rows are audit history.
     credentials: z.array(SponsorCredentialSummarySchema).max(FELLOW_ACTIVE_CREDENTIAL_LIMIT),
+    // Present while a suspension that has since been reversed left this Fellow
+    // without a token: its sponsor may rebind it although no transfer moved it.
+    rebind_basis: z.literal("sponsor-reinstated").optional(),
   })
   .strict();
 

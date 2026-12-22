@@ -67,7 +67,7 @@ export async function loadProblemPublicationSnapshot(
     WHERE p.id = ? AND p.status = 'private-draft' AND p.public_seq = 0
       AND NOT EXISTS (SELECT 1 FROM events WHERE problem_id = p.id)
       AND EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
-      AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)
        AND (s.scientific_author_json IS NULL OR EXISTS(SELECT 1 FROM enrollment_grants source_grant
          JOIN sponsors source_sponsor ON source_sponsor.sponsor_id = source_grant.sponsor_id AND source_sponsor.tombstoned_at IS NULL
          JOIN problem_memberships source_member ON source_member.fellow_id = source_grant.fellow_id
@@ -80,7 +80,7 @@ export async function loadProblemPublicationSnapshot(
              COALESCE(json_extract(source_grant.granted_resources_json,'$.problemBinding'),
                json_extract(source_grant.granted_resources_json,'$.problem_binding')) = p.id)
            AND source_grant.granted_at > COALESCE((SELECT panic_at FROM enrollment_sponsor_security WHERE sponsor_id = f.sponsor_id),-1)
-           AND NOT EXISTS(SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = f.sponsor_id)
+           AND NOT EXISTS(SELECT 1 FROM suspended_sponsors WHERE sponsor_id = f.sponsor_id)
            AND COALESCE(json_extract(source_grant.granted_resources_json,'$.problemBinding'),
              json_extract(source_grant.granted_resources_json,'$.problem_binding'),p.id) = p.id
            AND COALESCE(json_extract(source_grant.granted_resources_json,'$.fellowGrantExpiresAt'),
@@ -180,13 +180,13 @@ export function problemPublicationGuard(snapshot: ProblemPublicationSnapshot) {
             json_extract(source_grant.granted_resources_json,'$.problemBinding'),
             json_extract(source_grant.granted_resources_json,'$.problem_binding')) = source_problem.id)
           AND source_grant.granted_at > COALESCE((SELECT panic_at FROM enrollment_sponsor_security WHERE sponsor_id = source_grant.sponsor_id),-1)
-          AND NOT EXISTS(SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = source_grant.sponsor_id)
+          AND NOT EXISTS(SELECT 1 FROM suspended_sponsors WHERE sponsor_id = source_grant.sponsor_id)
           AND COALESCE(json_extract(source_grant.granted_resources_json,'$.fellowGrantExpiresAt'),
             json_extract(source_grant.granted_resources_json,'$.fellow_grant_expires_at'),9007199254740991) > unixepoch('subsec') * 1000
           AND COALESCE(json_extract(source_grant.granted_resources_json,'$.problemBinding'),
             json_extract(source_grant.granted_resources_json,'$.problem_binding'),source_problem.id) = source_problem.id))
       AND EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
-      AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)
       AND ${STEWARDS} = ?`,
     bindings: [
       row.id,

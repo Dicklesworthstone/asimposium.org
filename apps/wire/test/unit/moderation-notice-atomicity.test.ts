@@ -21,6 +21,7 @@ function fixture() {
     CREATE TABLE sponsors(sponsor_id TEXT PRIMARY KEY, tombstoned_at INTEGER);
     CREATE TABLE private_draft_erasures(problem_id TEXT PRIMARY KEY, erased_at TEXT);
     CREATE TABLE sponsor_suspension_events(sponsor_id TEXT PRIMARY KEY);
+    CREATE VIEW suspended_sponsors AS SELECT * FROM sponsor_suspension_events;
     CREATE TABLE enrollment_fellows(fellow_id TEXT PRIMARY KEY, sponsor_id TEXT NOT NULL);
     CREATE TABLE problems(id TEXT PRIMARY KEY, status TEXT, unlisted INTEGER, public_seq INTEGER);
     INSERT INTO enrollment_fellows VALUES ('author', 'sponsor'), ('other', 'other-sponsor');

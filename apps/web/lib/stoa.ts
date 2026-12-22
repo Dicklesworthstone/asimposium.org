@@ -29,6 +29,10 @@ import {
   AdminReportResolutionResponseSchema,
   type AdminReportsQueueResponse,
   AdminReportsQueueResponseSchema,
+  type AdminSponsorReinstatementReceipt,
+  AdminSponsorReinstatementReceiptSchema,
+  type AdminSponsorReinstatementRequest,
+  AdminSponsorReinstatementRequestSchema,
   type AdminSponsorSuspensionReceipt,
   AdminSponsorSuspensionReceiptSchema,
   type AdminSponsorSuspensionRequest,
@@ -2155,6 +2159,44 @@ export function stoaSuspendSponsor(
         receipt.basis !== command.data.basis
       )
         throw new Error("Sponsor suspension receipt command mismatch");
+      return receipt;
+    },
+  });
+}
+
+/** Ends the one suspension that the signed command names. */
+export function stoaReinstateSponsor(
+  operatorId: string,
+  sponsorId: string,
+  request: AdminSponsorReinstatementRequest,
+  idempotencyKey: string,
+): Promise<StoaCall<AdminSponsorReinstatementReceipt>> {
+  const command = AdminSponsorReinstatementRequestSchema.safeParse(request);
+  if (
+    !command.success ||
+    !isCanonicalSponsorId(sponsorId) ||
+    (command.success && command.data.sponsor_id !== sponsorId) ||
+    !/^[A-Za-z0-9._-]{1,160}$/.test(idempotencyKey)
+  )
+    return Promise.resolve({ ok: false, reason: "refused", status: 422 });
+  return callStoa({
+    method: "POST",
+    route: "/v1/operators/sponsors/:sponsorId/reinstatement",
+    path: `/v1/operators/sponsors/${encodeURIComponent(sponsorId)}/reinstatement`,
+    action: "operator.sponsor.suspension.reinstate",
+    principalId: operatorId,
+    principalType: "operator",
+    body: JSON.stringify(command.data),
+    idempotencyKey,
+    parse: (value) => {
+      const receipt = AdminSponsorReinstatementReceiptSchema.parse(value);
+      if (
+        receipt.sponsor_id !== sponsorId ||
+        receipt.revision !== command.data.expected_revision + 1 ||
+        receipt.reverses_event_id !== command.data.suspension_event_id ||
+        receipt.basis !== command.data.basis
+      )
+        throw new Error("Sponsor reinstatement receipt command mismatch");
       return receipt;
     },
   });

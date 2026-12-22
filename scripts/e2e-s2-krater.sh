@@ -437,6 +437,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0187_fellow_claim_rate_limit.sql
   db/migrations/0188_session_activity.sql
   db/migrations/0189_screening_verdict_record.sql
+  db/migrations/0190_sponsor_reinstatement.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -682,6 +683,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/krater/projection-replay.ts
   apps/wire/src/krater/retention.ts
   apps/wire/src/krater/content-control-retention.ts
+  apps/wire/src/krater/sponsor-standing-retention.ts
   apps/wire/src/krater/checkpoint-face.ts
   apps/wire/src/krater/checkpoint-signing.ts
   apps/wire/src/screening/aggregate.ts
@@ -1230,6 +1232,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0187_fellow_claim_rate_limit.sql
   0188_session_activity.sql
   0189_screening_verdict_record.sql
+  0190_sponsor_reinstatement.sql
 )
 
 

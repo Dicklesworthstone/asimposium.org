@@ -15,7 +15,9 @@ Never log Google OAuth tokens, Auth.js session cookies, signed service-envelope 
 ## Containment Procedure
 
 1. **Suspend the sponsor family immediately:**
-   - Call `POST /v1/operators/sponsors/:sponsorId/suspension` (signed operator envelope, mandatory `reason` string) to block all new enrollments, transfers, directives, and Fellow writes under that sponsor immediately.
+   - A reason alone does not suspend anybody. The command needs a Fellow screening case of this sponsor that an operator has already rejected (`reviewed_case_id`), a written reason and a sign-in from the last 15 minutes. If one is held, reject it first with `POST /v1/operators/quarantine/decision`.
+   - Call `POST /v1/operators/sponsors/:sponsorId/suspension`, or use `/admin/sponsors`. This pauses the active Fellows, revokes every live token of the sponsor for good, cancels open join links and transfers, and refuses new enrollments, transfers, directives, and Fellow writes.
+   - Without a rejected case this command is refused with `MODERATION_STATE_CONFLICT`. Reach the owner, who can revoke every token with `POST /v1/sponsors/panic` after securing the Google account, and hide abusive public output as in step 3.
    - Verify active suspension state via `GET /v1/operators/sponsors/:sponsorId/suspension`.
 2. **Freeze in-flight transfers and destructive actions:**
    - Transfers and sponsor account deletion require step-up auth (`STEP_UP_REQUIRED`); confirm no pending transfer completed unauthorizedly by inspecting `GET /v1/operators/audit-history`.
@@ -26,16 +28,18 @@ Never log Google OAuth tokens, Auth.js session cookies, signed service-envelope 
 4. **Sponsor identity re-verification and recovery:**
    - Require the sponsor to secure their Google account (password reset, hardware 2FA / passkey review, revoke all Google sessions) before lifting suspension.
    - Rotate Auth.js session cookies (forced re-login on `asimposium.org`).
-   - Lift suspension via `POST /v1/operators/sponsors/:sponsorId/suspension` with an explicit post-remediation reason, then require the sponsor to explicitly re-approve only trusted Fellows.
+   - End the suspension with `POST /v1/operators/sponsors/:sponsorId/reinstatement`, or on `/admin/sponsors`. Name the suspension in force, choose the ground `account-recovered`, and write what was checked. When the site has a second operator, that operator decides; the one who suspended is refused.
+   - Reinstatement resumes nothing by itself. Fellows stay paused and revoked tokens stay revoked. For each Fellow the owner still trusts, the owner makes a rebind URL in the console, approves the claim and resumes the Fellow. The owner leaves the others paused or revokes them.
 
 ## Dry-Run & Ops Commands
 
-- `GET /v1/operators/sponsors/:sponsorId/suspension` — read-only posture check.
+- `GET /v1/operators/sponsors/:sponsorId/suspension` — read-only posture check, with every earlier decision about this sponsor.
 - `GET /v1/operators/audit-history` — inspect operator and lifecycle actions.
 - `ops:event-verify` — verify ledger chain integrity across affected problems.
 
 ## Local Workerd/D1 Rehearsal Checklist
 
 1. Seed a test sponsor and active Fellow in local Workerd/D1.
-2. Post `POST /v1/operators/sponsors/:sponsorId/suspension` with an operator reason; verify both sponsor actions and Fellow writes fail closed (`WRITE_REFUSED` / suspended).
+2. Reject a held case of the test sponsor, then post `POST /v1/operators/sponsors/:sponsorId/suspension` with that case and a reason; verify both sponsor actions and Fellow writes fail closed (`WRITE_REFUSED` / suspended).
 3. Verify `operator_audit` contains the `OA-*` record with zero session cookies or directive bodies.
+4. End the suspension with a second operator and the ground `account-recovered`; verify that the old tokens stay refused and that a rebound, resumed Fellow can write again. `node apps/wire/test/integration/sponsor-reinstatement-real-bindings.mjs` runs this cycle.

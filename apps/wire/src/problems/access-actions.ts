@@ -101,7 +101,7 @@ async function replay(
     JOIN sponsors s ON s.sponsor_id = r.sponsor_id
     WHERE r.problem_id = ? AND r.sponsor_id = ? AND r.key_hash = ? AND r.expires_at > ?
       AND s.tombstoned_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = s.sponsor_id)
+      AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = s.sponsor_id)
       AND NOT EXISTS (SELECT 1 FROM private_draft_erasures WHERE problem_id = p.id)
       AND (json_extract(r.receipt_json, '$.action') = 'manage-steward'
         OR p.sponsor_id = s.sponsor_id OR EXISTS (SELECT 1 FROM problem_stewards

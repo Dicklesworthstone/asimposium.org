@@ -517,11 +517,8 @@ const teaching = {
   ],
   TRANSFER_FELLOW_NOT_OWNED: ["The transferring sponsor does not own the selected Fellow.", false],
   TRANSFER_PENDING_EXISTS: ["A pending transfer already exists for this Fellow.", true],
-  REBIND_BODY_INVALID: [
-    "The post-transfer rebind command does not satisfy its published schema.",
-    true,
-  ],
-  REBIND_NOT_FOUND: ["The requested post-transfer rebind is unavailable.", true],
+  REBIND_BODY_INVALID: ["The rebind command does not satisfy its published schema.", true],
+  REBIND_NOT_FOUND: ["The requested rebind is unavailable.", true],
   REBIND_FELLOW_NOT_ELIGIBLE: [
     "The Fellow has not met the lifecycle or transfer prerequisites for this rebind.",
     true,

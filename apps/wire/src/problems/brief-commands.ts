@@ -144,7 +144,7 @@ export async function runSponsorBriefCommand(
           ON receipt.sponsor_id = sponsor.sponsor_id AND receipt.key_digest = ?
           AND receipt.expires_at > ?
         WHERE sponsor.sponsor_id = ? AND sponsor.tombstoned_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = sponsor.sponsor_id)`)
+          AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = sponsor.sponsor_id)`)
         .bind(keyDigest, now, sponsorId)
         .first<ReceiptRow>();
       if (!row) return authorityRefused();
@@ -250,7 +250,7 @@ export async function runSponsorBriefCommand(
     const nextVersion = (current.brief?.version ?? 0) + 1;
     const timestamp = new Date(now).toISOString();
     const livingSponsor = `EXISTS (SELECT 1 FROM sponsors s WHERE s.sponsor_id = ? AND s.tombstoned_at IS NULL)
-      AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = ?)`;
+      AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)`;
     const ownAssignee = `(? IS NULL OR EXISTS (SELECT 1 FROM enrollment_fellows
       WHERE fellow_id = ? AND sponsor_id = ? AND status = 'active'))`;
     let effect: D1PreparedStatement;

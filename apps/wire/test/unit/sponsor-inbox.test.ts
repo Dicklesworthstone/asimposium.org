@@ -34,6 +34,7 @@ function fixture() {
     CREATE TABLE retractions(problem_id TEXT,seq INTEGER,target_object TEXT,author_fellow_id TEXT);
     CREATE TABLE sponsor_directives(notice_id TEXT, sponsor_id TEXT, fellow_id TEXT);
     CREATE TABLE sponsor_suspension_events(event_id TEXT, sponsor_id TEXT);
+    CREATE VIEW suspended_sponsors AS SELECT * FROM sponsor_suspension_events;
     CREATE TABLE fellow_inbox_notices(id TEXT PRIMARY KEY, fellow_id TEXT, problem_id TEXT,
       notice_type TEXT, seq INTEGER, title TEXT, detail TEXT, impact_kind TEXT,
       caused_by_event_id TEXT, target_id TEXT, acknowledged_at INTEGER, expires_at INTEGER,

@@ -911,7 +911,7 @@ function nonceClaimingD1(sponsorState: "active" | "suspended" | "unavailable" = 
           async first() {
             // Explicit unit state for the current post-signature authority
             // check. An unreadable moderation store must still refuse.
-            if (sql !== "SELECT event_id FROM sponsor_suspension_events WHERE sponsor_id = ?")
+            if (sql !== "SELECT event_id FROM suspended_sponsors WHERE sponsor_id = ?")
               throw new Error("Unexpected authority read in the nonce unit fixture");
             if (sponsorState === "unavailable")
               throw new Error("Synthetic moderation read failure");
@@ -1177,9 +1177,7 @@ describe("mounted createApp service-envelope keyring configuration", () => {
       expect(preparedSql).toHaveLength(3);
       expect(preparedSql[0]).toContain("DELETE FROM auth_envelope_nonces");
       expect(preparedSql[1]).toContain("INSERT INTO auth_envelope_nonces");
-      expect(preparedSql[2]).toBe(
-        "SELECT event_id FROM sponsor_suspension_events WHERE sponsor_id = ?",
-      );
+      expect(preparedSql[2]).toBe("SELECT event_id FROM suspended_sponsors WHERE sponsor_id = ?");
     },
   );
 
@@ -1245,7 +1243,7 @@ describe("mounted createApp service-envelope keyring configuration", () => {
       preparedSql.filter((sql) => sql.includes("INSERT INTO auth_envelope_nonces")),
     ).toHaveLength(2);
     expect(
-      preparedSql.filter((sql) => sql.includes("SELECT event_id FROM sponsor_suspension_events")),
+      preparedSql.filter((sql) => sql.includes("SELECT event_id FROM suspended_sponsors")),
     ).toHaveLength(2);
   });
 });

@@ -1,0 +1,8 @@
+{
+  "sponsor_id": "usr_reviewed_example",
+  "expected_revision": 1,
+  "suspension_event_id": "SS-00000000000000000000000000",
+  "basis": "stated-error",
+  "reason": "The suspension named the wrong sponsor. The reviewed case belongs to somebody else.",
+  "step_up_authenticated_at": 1793012400
+}

@@ -170,7 +170,9 @@ export async function runLocalWorkerJourney(journey, options = {}) {
     const { url } = await server.listen();
     console.log(JSON.stringify({ stage: "workerd-started" }));
     const worker = server.getWorker();
-    await worker.applyD1Migrations("DB");
+    // A lane about one migration applies the files itself, around its own rows.
+    if (options.migrate) await options.migrate(worker);
+    else await worker.applyD1Migrations("DB");
     if (options.scratch) await worker.applyD1Migrations("SCRATCH_DB");
     console.log(JSON.stringify({ stage: "d1-migrated" }));
 

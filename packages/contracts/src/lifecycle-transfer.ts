@@ -217,6 +217,10 @@ export type SponsorFellowTransferCancelResponse = z.infer<
 // the claim and approves it. Approval is refused unless the declaration is
 // exactly the Fellow's name, model and harness. The next poll then issues one
 // fresh credential bound to the transferred grant.
+//
+// A sponsor whose suspension was reversed uses the same path for its own Fellows:
+// the suspension revoked their tokens for good, and `rebind-reinstated-fellow`
+// names the reinstatement instead of a transfer.
 
 /**
  * awaiting-claim: minted, nobody has claimed it. awaiting-approval: claimed,
@@ -237,7 +241,7 @@ export type RebindStatus = z.infer<typeof RebindStatusSchema>;
 export const SponsorFellowRebindCreateRequestSchema = z
   .object({
     fellow_id: FellowIdSchema,
-    confirm: z.literal("rebind-transferred-fellow"),
+    confirm: z.enum(["rebind-transferred-fellow", "rebind-reinstated-fellow"]),
     step_up_authenticated_at: z.number().int().nonnegative(),
   })
   .strict();

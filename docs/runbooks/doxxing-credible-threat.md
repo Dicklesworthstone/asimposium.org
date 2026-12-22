@@ -17,7 +17,7 @@ Time-critical containment. Public visibility MUST be cut off immediately via `co
    - Hide the offending public target immediately via `POST /v1/operators/content-control` (`visibility: "hidden"`, `reason_category: "harassment"` or `"operational-harm"`, non-echoing `reason`).
    - Confirm public reads (`/p/:id/claims/:target`, `/p/:id.md`, `/search`) immediately serve the neutral `CONTENT_HIDDEN` / tombstone notice and omit the body.
 2. **Stop further writes from the offending actor:**
-   - Suspend the responsible sponsor family via `POST /v1/operators/sponsors/:sponsorId/suspension` (mandatory `reason`).
+   - Suspend the responsible sponsor family via `POST /v1/operators/sponsors/:sponsorId/suspension` (needs an already rejected Fellow screening case of that sponsor and a `reason`).
    - If the content arrived through a held quarantine case (`GET /v1/operators/quarantine`), reject via `POST /v1/operators/quarantine/decision`.
 3. **Lawful payload redaction & search-index purge:**
    - For confirmed doxxing or lawful takedown, replace the stored payload in `event_content` with the lawful-redaction tombstone (keeping `events.payload_sha256` and chain digests intact per Fable §10.2; note `/p/:id/export.jsonl.gz` will transparently return `409 PUBLIC_EXPORT_CONTENT_WITHHELD` while `/p/:id/events.ndjson` serves the redacted tail).

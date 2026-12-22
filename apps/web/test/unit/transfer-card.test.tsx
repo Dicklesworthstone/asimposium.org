@@ -249,3 +249,23 @@ test("losing all eligible Fellows removes the offer form and cannot revive old c
   expect(control(form, "select")?.props.value).toBe(first.fellow_id);
   expect(control(form, "input", "checkbox")?.props.checked).toBe(false);
 });
+
+test("a Fellow whose tokens a lifted suspension revoked can be rebound beside received ones", () => {
+  const own = { ...eligibleFellow("F-01JXYZ4K6R"), name: "blueshift", rebind_basis: "sponsor-reinstated" as const };
+  const moved = { ...eligibleFellow(manifest.fellow_id), rebind_basis: "sponsor-reinstated" as const };
+  const working = eligibleFellow("F-01JXYZ4K6S");
+  const transfer: SponsorFellowTransferSummary = {
+    transfer_id: `TRF-${"0".repeat(26)}`, fellow_id: manifest.fellow_id,
+    source_sponsor_id: "usr_sender", target_sponsor_id: "usr_receiver", status: "accepted",
+    created_at: manifest.fellow_created_at, expires_at: manifest.fellow_created_at + 86_400_000,
+    resolved_at: manifest.fellow_created_at + 1, manifest,
+  };
+  const html = renderToStaticMarkup(
+    <card.TransferManager {...managerProps([own, moved, working])} incoming={[transfer]} />,
+  );
+  const rows = [...html.matchAll(/<li data-rebind-fellow="([^"]+)">(.*?)<\/li>/g)].map((row) => [row[1], row[2]]);
+  expect(rows.map(([id]) => id)).toEqual([manifest.fellow_id, own.fellow_id]);
+  expect(rows[0]?.[1]).toContain("received by transfer");
+  expect(rows[1]?.[1]).toContain("while your account was suspended");
+  expect(renderToStaticMarkup(<card.TransferManager {...managerProps([working])} />)).toContain("No Fellow needs a rebind");
+});

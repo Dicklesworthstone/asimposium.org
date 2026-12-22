@@ -1055,6 +1055,24 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     });
   }
 
+  /** One migration file as one D1 batch: it commits as a whole or not at all. */
+  async applyMigration(statements: readonly string[]): Promise<void> {
+    await this.env.DB.batch(statements.map((statement) => this.env.DB.prepare(statement)));
+  }
+
+  /** A rebind of a transferred Fellow. Returns its id only, never the secret. */
+  async mintTransferRebind(sponsorId: string, fellowId: string): Promise<string> {
+    const rebind = await this.service().createSponsorFellowRebind(
+      { type: "sponsor", sponsorId },
+      {
+        fellow_id: fellowId,
+        confirm: "rebind-transferred-fellow",
+        step_up_authenticated_at: Math.floor(Date.now() / 1000),
+      },
+    );
+    return rebind.rebind_id;
+  }
+
   async seedProblem(id: string, sponsorId = "usr_claims_sponsor_1") {
     const at = new Date().toISOString();
     const genesis = await genesisChainDigest(id);

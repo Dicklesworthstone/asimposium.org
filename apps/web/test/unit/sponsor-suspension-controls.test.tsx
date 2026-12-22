@@ -2,13 +2,15 @@ import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import {
   AdminQuarantineCaseDetailSchema,
   type AdminQuarantineCaseDetail,
+  AdminSponsorReinstatementReceiptSchema,
+  type AdminSponsorReinstatementReceipt,
   AdminSponsorSuspensionReceiptSchema,
   AdminSponsorSuspensionStateSchema,
   type AdminSponsorSuspensionReceipt,
   type AdminSponsorSuspensionState,
 } from "@asimposium/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { SponsorSuspensionInput } from "../../app/admin/sponsors/actions";
+import type { SponsorReinstatementInput, SponsorSuspensionInput } from "../../app/admin/sponsors/actions";
 import type { StoaCall } from "../../lib/stoa";
 
 mock.module("server-only", () => ({}));
@@ -38,6 +40,34 @@ const suspended = AdminSponsorSuspensionStateSchema.parse({
   },
   impact: { active_fellows: 0, unrevoked_credentials: 0, pending_enrollments: 0, pending_transfers: 0 },
 });
+const suspendedEntry = {
+  action: "suspended", event_id: receipt.event_id, audit_event_id: receipt.audit_event_id, revision: 1,
+  operator_id: "usr_first_operator", reviewed_case_id: caseId, basis: receipt.basis,
+  reason: "<script>first private reason</script>", applied_at: receipt.applied_at,
+} as const;
+/** What a Worker that can reinstate returns while the suspension is in force. */
+const reviewable = AdminSponsorSuspensionStateSchema.parse({
+  ...suspended, history: { total: 1, entries: [suspendedEntry] },
+  reinstatement: { appeal_won: true, needs_other_operator: true },
+});
+const reinstatementReceipt = AdminSponsorReinstatementReceiptSchema.parse({
+  sponsor_id: sponsorId, event_id: `SS-${"1".repeat(26)}`, audit_event_id: `OA-${"1".repeat(26)}`,
+  revision: 2, status: "active", reverses_event_id: receipt.event_id, reviewed_case_id: caseId,
+  basis: "won-appeal", same_operator: false, applied_at: "2026-10-27T12:00:00.000Z",
+});
+const reinstated = AdminSponsorSuspensionStateSchema.parse({
+  ...active, revision: 2,
+  history: { total: 2, entries: [{
+    action: "reinstated", event_id: reinstatementReceipt.event_id, audit_event_id: reinstatementReceipt.audit_event_id,
+    revision: 2, operator_id: operatorId, reviewed_case_id: caseId, basis: "won-appeal",
+    reason: "The appeal showed an ordinary statement.", applied_at: reinstatementReceipt.applied_at,
+    reverses_event_id: receipt.event_id, same_operator: false,
+  }, suspendedEntry] },
+});
+const reinstatementInput: SponsorReinstatementInput = {
+  expected_revision: 1, suspension_event_id: receipt.event_id, basis: "won-appeal",
+  reason: "The appeal showed an ordinary statement.", confirm_reviewed_suspension: true,
+};
 const reviewedCase = AdminQuarantineCaseDetailSchema.parse({
   item: {
     id: caseId, target_id: "claim-fixture", created_at: "2026-10-26T10:00:00.000Z",
@@ -56,6 +86,8 @@ let identity: string | null;
 let issuedAt: number | undefined;
 let readResult: StoaCall<AdminSponsorSuspensionState>;
 let writeResult: StoaCall<AdminSponsorSuspensionReceipt>;
+let reinstateResult: StoaCall<AdminSponsorReinstatementReceipt>;
+const reinstatements: unknown[][] = [];
 let caseResult: StoaCall<AdminQuarantineCaseDetail>;
 let failWrite: boolean;
 let failRead: boolean;
@@ -97,6 +129,11 @@ beforeAll(async () => {
       if (failWrite) throw new Error("response lost");
       return writeResult;
     },
+    stoaReinstateSponsor: async (...args: unknown[]) => {
+      reinstatements.push(args);
+      if (failWrite) throw new Error("response lost");
+      return reinstateResult;
+    },
     stoaAdminQuarantineCase: async (...args: unknown[]) => { caseReads.push(args); return caseResult; },
     stoaOperatorFellowCapState: async (...args: unknown[]) => {
       capReads.push(args);
@@ -114,6 +151,8 @@ beforeEach(() => {
   process.env.OPERATOR_PRINCIPAL_IDS = operatorId;
   readResult = { ok: true, data: suspended };
   writeResult = { ok: true, data: receipt };
+  reinstateResult = { ok: true, data: reinstatementReceipt };
+  reinstatements.length = 0;
   caseResult = { ok: true, data: reviewedCase };
   failWrite = false;
   failRead = false;
@@ -301,4 +340,103 @@ test("unavailable standing never becomes an active account, and suspension reaso
   expect(html).toContain("&lt;script&gt;reviewed private reason&lt;/script&gt;");
   expect(html).not.toContain("<script>reviewed private reason");
   expect(html).not.toContain("Suspend sponsor and revoke credentials");
+});
+
+const inspect = async (query: Record<string, string> = { sponsor: sponsorId }) =>
+  suspensionMarkup(renderToStaticMarkup(await page.default({ searchParams: Promise.resolve(query) })));
+
+test("a confirmed reinstatement names the suspension it ends and uses the server identity and time", async () => {
+  readResult = { ok: true, data: reinstated };
+  const reply = await actions.reinstateSponsor(operatorId, sponsorId, reinstatementInput, "exact-decision-key");
+  expect(reply).toEqual({ ok: true, receipt: reinstatementReceipt, current: reinstated });
+  const { confirm_reviewed_suspension: confirmation, ...command } = reinstatementInput;
+  expect(confirmation).toBe(true);
+  expect(reinstatements).toEqual([[operatorId, sponsorId,
+    { ...command, sponsor_id: sponsorId, step_up_authenticated_at: issuedAt }, "exact-decision-key"]]);
+  // An older read never replaces the confirmed receipt.
+  readResult = { ok: true, data: reviewable };
+  expect(await actions.reinstateSponsor(operatorId, sponsorId, reinstatementInput, "exact-decision-key"))
+    .toEqual({ ok: true, receipt: reinstatementReceipt, current: null });
+  expect(writes).toHaveLength(0);
+});
+
+test("a reinstatement without authority, recent sign-in, a ground or a confirmation is never sent", async () => {
+  for (const candidate of [
+    { ...reinstatementInput, step_up_authenticated_at: 0 }, { ...reinstatementInput, sponsor_id: "usr_another" },
+    { ...reinstatementInput, confirm_reviewed_suspension: false }, { ...reinstatementInput, basis: "because" },
+    { ...reinstatementInput, reason: "tiny" }, { ...reinstatementInput, suspension_event_id: "../event" },
+  ]) {
+    const result = await actions.reinstateSponsor(
+      operatorId, sponsorId, candidate as SponsorReinstatementInput, "same-key");
+    expect(result.ok).toBe(false);
+  }
+  expect((await actions.reinstateSponsor("usr_previous_operator", sponsorId, reinstatementInput, "same-key")).ok).toBe(false);
+  issuedAt = Math.floor(Date.now() / 1000) - 901;
+  expect((await actions.reinstateSponsor(operatorId, sponsorId, reinstatementInput, "same-key")).ok).toBe(false);
+  issuedAt = Math.floor(Date.now() / 1000);
+  identity = "usr_not_allowlisted";
+  expect((await actions.reinstateSponsor(operatorId, sponsorId, reinstatementInput, "same-key")).ok).toBe(false);
+  expect(reinstatements).toHaveLength(0);
+});
+
+test("a refused reinstatement says whether to ask a colleague, sign in again or reload", async () => {
+  for (const [failure, message] of [
+    [{ status: 403, problemCode: "MODERATION_STATE_CONFLICT" }, "Another operator has to decide"],
+    [{ status: 403, problemCode: "STEP_UP_REQUIRED" }, "Re-authenticate"],
+    [{ status: 409, problemCode: "MODERATION_STATE_CONFLICT" }, "no longer in force"],
+    [{ status: 404 }, "unavailable"], [{ status: 422 }, "one of the three grounds"],
+  ] as const) {
+    reinstateResult = { ok: false, reason: "refused", ...failure };
+    const result = await actions.reinstateSponsor(operatorId, sponsorId, reinstatementInput, "same-key");
+    if (result.ok) throw new Error("A refusal became success");
+    expect(result.retryable).toBe(false);
+    expect(result.message).toContain(message);
+  }
+  failWrite = true;
+  const lost = await actions.reinstateSponsor(operatorId, sponsorId, reinstatementInput, "same-key");
+  if (lost.ok) throw new Error("An unconfirmed write became success");
+  expect(lost.retryable).toBe(true);
+  expect(lost.message).toContain("original retry key");
+});
+
+test("the reinstatement form offers only what this operator may decide", async () => {
+  readResult = { ok: true, data: reviewable };
+  let html = await inspect();
+  expect(html).toContain("Reinstate sponsor</button>");
+  expect(html).not.toContain("<fieldset disabled");
+  expect(html).toContain("does not resume a Fellow or revive a credential");
+  expect(html).toContain("&lt;script&gt;first private reason&lt;/script&gt;");
+  expect(html).not.toContain("<script>first");
+  const ground = (markup: string) => markup.match(/<input[^>]*value="won-appeal"[^>]*>/)?.[0] ?? "";
+  expect(ground(html)).not.toContain("disabled");
+
+  readResult = { ok: true, data: { ...reviewable, reinstatement: { appeal_won: false, needs_other_operator: true } } as AdminSponsorSuspensionState };
+  expect(ground(await inspect())).toContain("disabled");
+
+  // The operator who suspended decides only when nobody else can.
+  const own = { total: 1, entries: [{ ...suspendedEntry, operator_id: operatorId }] };
+  readResult = { ok: true, data: { ...reviewable, history: own } as AdminSponsorSuspensionState };
+  html = await inspect();
+  expect(html).toContain("That operator has to decide");
+  expect(html).toContain("<fieldset disabled");
+  readResult = { ok: true, data: { ...reviewable, history: own,
+    reinstatement: { appeal_won: false, needs_other_operator: false } } as AdminSponsorSuspensionState };
+  expect(await inspect()).not.toContain("<fieldset disabled");
+
+  // A Worker that cannot reinstate yet does not say so, and no form appears.
+  readResult = { ok: true, data: suspended };
+  expect(await inspect()).not.toContain("Reinstate sponsor</button>");
+});
+
+test("a lifted suspension stays in the history and its case cannot support another one", async () => {
+  readResult = { ok: true, data: reinstated };
+  const html = await inspect({ sponsor: sponsorId, case: caseId });
+  expect(html).toContain("<strong>Active</strong> · revision 2");
+  expect(html.indexOf("<strong>Reinstated</strong>")).toBeLessThan(html.indexOf("<strong>Suspended</strong>"));
+  expect(html).toContain("Ground: won appeal");
+  expect(html).toContain("Another suspension needs another rejected case");
+  expect(html).toContain("<fieldset disabled");
+  const other = `QC-${"2".repeat(26)}`;
+  caseResult = { ok: true, data: { ...reviewedCase, item: { ...reviewedCase.item, id: other } } };
+  expect(await inspect({ sponsor: sponsorId, case: other })).not.toContain("<fieldset disabled");
 });

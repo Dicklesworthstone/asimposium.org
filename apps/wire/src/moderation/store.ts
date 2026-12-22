@@ -93,7 +93,8 @@ export type ModerationAction =
   | "restored"
   | "report-dismissed"
   | "report-upheld"
-  | "sponsor-suspended";
+  | "sponsor-suspended"
+  | "sponsor-reinstated";
 
 export type ModerationSubject = "candidate" | "ledger-object" | "problem" | "report" | "sponsor";
 

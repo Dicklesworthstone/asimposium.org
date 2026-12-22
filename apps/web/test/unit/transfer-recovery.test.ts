@@ -59,6 +59,10 @@ const rebindCreate: TransferIntent = {
   kind: "rebind-create",
   request: { fellow_id: fellow, confirm: "rebind-transferred-fellow" },
 };
+const reinstatedRebindCreate: TransferIntent = {
+  kind: "rebind-create",
+  request: { fellow_id: fellow, confirm: "rebind-reinstated-fellow" },
+};
 const cases: readonly {
   readonly intent: TransferIntent;
   readonly actor: string;
@@ -108,8 +112,8 @@ const cases: readonly {
       resolved_at: createdAt,
     },
   },
-  {
-    intent: rebindCreate,
+  ...[rebindCreate, reinstatedRebindCreate].map((intent) => ({
+    intent,
     actor: target,
     response: {
       rebind_id: rebindId,
@@ -118,7 +122,7 @@ const cases: readonly {
       secret,
       expires_at: createdAt + 1_800_000,
     },
-  },
+  })),
   ...(["approve", "deny"] as const).map((decision) => ({
     intent: {
       kind: "rebind-decision" as const,

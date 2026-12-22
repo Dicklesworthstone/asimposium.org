@@ -24,7 +24,7 @@ export function sponsorScreeningCaseReleasedSql(alias: string): string {
     WHERE a.case_id = ${alias}.case_id AND a.state = 'released'
       AND a.sponsor_id = ${alias}.sponsor_id
       AND s.tombstoned_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events se WHERE se.sponsor_id = s.sponsor_id)
+      AND NOT EXISTS (SELECT 1 FROM suspended_sponsors se WHERE se.sponsor_id = s.sponsor_id)
       AND a.decided_by <> ${alias}.decided_by
       AND a.decided_by <> a.sponsor_id AND NOT EXISTS (
         SELECT 1 FROM private_draft_erasures e WHERE e.problem_id = ${alias}.problem_id)

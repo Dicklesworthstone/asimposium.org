@@ -641,7 +641,7 @@ export async function publishSynthesisDraftForSponsor(
             SELECT 1 FROM sponsors
             WHERE sponsor_id = ? AND tombstoned_at IS NULL
           ) AND NOT EXISTS (
-            SELECT 1 FROM sponsor_suspension_events
+            SELECT 1 FROM suspended_sponsors
             WHERE sponsor_id = ?
           ) AND (
             EXISTS (SELECT 1 FROM problems WHERE id = ? AND sponsor_id = ?)

@@ -36,4 +36,4 @@ export const problemIntentAuthoritySql = (
       WHERE sponsor_id = f.sponsor_id), -1)
     AND g.granted_at > COALESCE((SELECT panic_at FROM enrollment_sponsor_security
       WHERE sponsor_id = f.sponsor_id), -1)
-    AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = f.sponsor_id)`;
+    AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = f.sponsor_id)`;

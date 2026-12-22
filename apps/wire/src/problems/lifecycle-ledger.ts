@@ -348,7 +348,7 @@ export async function governanceTargetRefusal(
   if (action.action === "manage-steward") {
     const target = await db
       .prepare(`SELECT 1 FROM sponsors WHERE sponsor_id = ? AND (? = 'remove' OR (
-        tombstoned_at IS NULL AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events
+        tombstoned_at IS NULL AND NOT EXISTS (SELECT 1 FROM suspended_sponsors
           WHERE sponsor_id = sponsors.sponsor_id)))`)
       .bind(action.target_sponsor_id, action.operation)
       .first();
@@ -425,7 +425,7 @@ export async function applyPublicProblemGovernance(
       ${
         action.action === "manage-steward" || action.action === "revise-statement"
           ? `AND EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
-        AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = ?)`
+        AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)`
           : ""
       }
     `)
@@ -1272,7 +1272,7 @@ export async function applyPublicProblemGovernance(
           action.action === "resolve" ||
           action.action === "enter-result-review"
             ? `AND EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
-          AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = ?)`
+          AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)`
             : ""
         }
         ${
@@ -1289,7 +1289,7 @@ export async function applyPublicProblemGovernance(
         ${
           action.action === "manage-steward" && action.operation !== "remove"
             ? `AND EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
-             AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE sponsor_id = ?)`
+             AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)`
             : ""
         }
         ${

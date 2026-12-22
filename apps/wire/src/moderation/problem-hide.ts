@@ -33,7 +33,7 @@ const OWNER_SQL = `EXISTS (
     AND p.status <> 'private-draft' AND p.public_seq > 0
     AND sponsor.tombstoned_at IS NULL
     AND NOT EXISTS (
-      SELECT 1 FROM sponsor_suspension_events suspension
+      SELECT 1 FROM suspended_sponsors suspension
       WHERE suspension.sponsor_id = sponsor.sponsor_id
     )
 )`;

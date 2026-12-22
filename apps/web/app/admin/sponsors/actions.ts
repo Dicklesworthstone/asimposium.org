@@ -1,6 +1,9 @@
 "use server";
 
 import {
+  type AdminSponsorReinstatementReceipt,
+  type AdminSponsorReinstatementRequest,
+  AdminSponsorReinstatementRequestSchema,
   type AdminSponsorSuspensionReceipt,
   type AdminSponsorSuspensionRequest,
   AdminSponsorSuspensionRequestSchema,
@@ -8,17 +11,22 @@ import {
 } from "@asimposium/contracts";
 import { requireOperatorSession, sponsorSuspensionAuthIsRecent } from "@/lib/admin";
 import { isCanonicalSponsorId } from "@/lib/sponsor-id";
-import { stoaAdminSponsorSuspension, stoaSuspendSponsor } from "@/lib/stoa";
+import { stoaAdminSponsorSuspension, stoaReinstateSponsor, stoaSuspendSponsor } from "@/lib/stoa";
 
 export type SponsorSuspensionInput = Omit<
   AdminSponsorSuspensionRequest,
   "sponsor_id" | "step_up_authenticated_at"
 > & { readonly confirm_reviewed_egregious_case: true };
 
+export type SponsorReinstatementInput = Omit<
+  AdminSponsorReinstatementRequest,
+  "sponsor_id" | "step_up_authenticated_at"
+> & { readonly confirm_reviewed_suspension: true };
+
 export type SponsorSuspensionActionResult =
   | {
       readonly ok: true;
-      readonly receipt: AdminSponsorSuspensionReceipt;
+      readonly receipt: AdminSponsorSuspensionReceipt | AdminSponsorReinstatementReceipt;
       readonly current: AdminSponsorSuspensionState | null;
     }
   | {
@@ -126,6 +134,105 @@ export async function suspendSponsor(
       read.ok && read.data.revision >= result.data.revision &&
       read.data.suspension?.event_id === result.data.event_id
     ) current = read.data;
+  } catch {
+    // Keep the confirmed receipt even when the follow-up read is unavailable.
+  }
+  return { ok: true, receipt: result.data, current };
+}
+
+/** End the suspension in force. Fellows stay paused and revoked tokens stay revoked. */
+export async function reinstateSponsor(
+  expectedOperatorId: string,
+  sponsorId: string,
+  input: SponsorReinstatementInput,
+  idempotencyKey: string,
+): Promise<SponsorSuspensionActionResult> {
+  const session = await requireOperatorSession();
+  if (session.state !== "authorized" || !sponsorSuspensionAuthIsRecent(session.authIssuedAt)) {
+    return {
+      ok: false, retryable: false, refreshRequired: true,
+      message: session.state === "forbidden"
+        ? "This account is not authorized to reinstate sponsors."
+        : "Re-authenticate with Google, then reload the sponsor. Reinstatement requires authentication within the last 15 minutes.",
+    };
+  }
+  if (expectedOperatorId !== session.operatorId) {
+    return {
+      ok: false, retryable: false, refreshRequired: true,
+      message: "Your signed-in operator account changed. Reload and review this sponsor again.",
+    };
+  }
+  if (
+    !isCanonicalSponsorId(sponsorId) || !/^[A-Za-z0-9._-]{1,160}$/.test(idempotencyKey) ||
+    typeof input !== "object" || input === null || Array.isArray(input) ||
+    "sponsor_id" in input || "step_up_authenticated_at" in input
+  ) {
+    return { ok: false, retryable: false, message: "The sponsor or command is invalid. Reload the sponsor before trying again." };
+  }
+  const { confirm_reviewed_suspension: confirmed, ...requested } = input;
+  if (confirmed !== true) {
+    return { ok: false, retryable: false, message: "Confirm that you reviewed the suspension this decision ends." };
+  }
+  const command = AdminSponsorReinstatementRequestSchema.safeParse({
+    ...requested,
+    sponsor_id: sponsorId,
+    step_up_authenticated_at: session.authIssuedAt,
+  });
+  if (!command.success) {
+    return {
+      ok: false, retryable: false,
+      message: "Choose one ground for the suspension you reviewed and enter a reason of 10 to 1000 characters.",
+    };
+  }
+
+  const uncertain: SponsorSuspensionActionResult = {
+    ok: false, retryable: true,
+    message: "The reinstatement could not be confirmed. Retry this exact decision with its original retry key, or reload the sponsor before starting another decision.",
+  };
+  let result: Awaited<ReturnType<typeof stoaReinstateSponsor>>;
+  try {
+    result = await stoaReinstateSponsor(session.operatorId, sponsorId, command.data, idempotencyKey);
+  } catch {
+    return uncertain;
+  }
+  if (!result.ok) {
+    if (result.reason === "unconfigured") {
+      return { ok: false, retryable: false, message: "Sponsor standing controls are not configured on this deployment." };
+    }
+    if (result.reason === "refused" && result.status === 403 && result.problemCode === "MODERATION_STATE_CONFLICT") {
+      return {
+        ok: false, retryable: false, refreshRequired: true,
+        message: "Another operator has to decide this. Neither the operator who suspended this sponsor nor the sponsor can.",
+      };
+    }
+    if (result.reason === "refused" && (result.status === 401 || result.status === 403)) {
+      return {
+        ok: false, retryable: false, refreshRequired: true,
+        message: "Stoa requires current operator authority and recent authentication. Re-authenticate with Google, then reload this sponsor.",
+      };
+    }
+    if (result.reason === "refused" && result.status === 409) {
+      return {
+        ok: false, retryable: false, refreshRequired: true,
+        message: "Nothing was changed. The suspension you reviewed is no longer in force, no appeal of its case was won, or the retry key belongs to another decision. Reload and review the current state.",
+      };
+    }
+    if (result.reason === "refused" && result.status === 404) {
+      return { ok: false, retryable: false, refreshRequired: true, message: "This sponsor account is unavailable. Reload and verify the identifier." };
+    }
+    if (result.reason === "refused" && (result.status === 400 || result.status === 422)) {
+      return {
+        ok: false, retryable: false,
+        message: "Stoa refused the decision. Use one of the three grounds and a reason of 10 to 1000 characters; do not include credentials or personal data.",
+      };
+    }
+    return uncertain;
+  }
+
+  let current: AdminSponsorSuspensionState | null = null;
+  try {
+    const read = await stoaAdminSponsorSuspension(session.operatorId, sponsorId);
+    if (read.ok && read.data.revision >= result.data.revision) current = read.data;
   } catch {
     // Keep the confirmed receipt even when the follow-up read is unavailable.
   }

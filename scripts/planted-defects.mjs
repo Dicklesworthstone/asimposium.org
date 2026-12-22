@@ -1342,7 +1342,7 @@ export const PLANTS = [
     id: "steward-target-existence-unchecked",
     bead: "ux6q",
     file: "apps/wire/src/problems/lifecycle-ledger.ts",
-    find: ".prepare(`SELECT 1 FROM sponsors WHERE sponsor_id = ? AND (? = 'remove' OR (\n        tombstoned_at IS NULL AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events\n          WHERE sponsor_id = sponsors.sponsor_id)))`)",
+    find: ".prepare(`SELECT 1 FROM sponsors WHERE sponsor_id = ? AND (? = 'remove' OR (\n        tombstoned_at IS NULL AND NOT EXISTS (SELECT 1 FROM suspended_sponsors\n          WHERE sponsor_id = sponsors.sponsor_id)))`)",
     replace: ".prepare(`SELECT 1 WHERE ? IS NOT NULL AND (? = 'remove' OR 1)`)",
     command: LANE("problem-governance"),
   },

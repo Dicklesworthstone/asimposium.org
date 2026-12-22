@@ -3,14 +3,50 @@
 import type { AdminSponsorSuspensionState } from "@asimposium/contracts";
 import { useRef, useState, useTransition } from "react";
 import {
+  reinstateSponsor,
   suspendSponsor,
+  type SponsorReinstatementInput,
   type SponsorSuspensionActionResult,
   type SponsorSuspensionInput,
 } from "@/app/admin/sponsors/actions";
 
-interface SuspensionAttempt {
-  readonly input: SponsorSuspensionInput;
-  readonly key: string;
+type StandingAttempt =
+  | { readonly kind: "suspend"; readonly input: SponsorSuspensionInput; readonly key: string }
+  | { readonly kind: "reinstate"; readonly input: SponsorReinstatementInput; readonly key: string };
+
+type History = NonNullable<AdminSponsorSuspensionState["history"]>;
+type Ground = SponsorReinstatementInput["basis"];
+
+const BASIS_TEXT: Readonly<Record<History["entries"][number]["basis"], string>> = {
+  "egregious-reviewed-case": "egregious reviewed case",
+  "won-appeal": "won appeal",
+  "stated-error": "stated error",
+  "account-recovered": "account recovered",
+};
+
+/** Every decision about this sponsor, so a lifted suspension stays visible. */
+function StandingHistory({ history }: { readonly history: History }) {
+  return (
+    <>
+      <h3>Decisions about this sponsor</h3>
+      {history.entries.length === 0 ? <p>No suspension or reinstatement has been recorded.</p> : (
+        <>
+          <ol reversed start={history.entries[0]?.revision} data-standing-history>
+            {history.entries.map((entry) => (
+              <li key={entry.event_id}>
+                <strong>{entry.action === "suspended" ? "Suspended" : "Reinstated"}</strong> at{" "}
+                <time dateTime={entry.applied_at}>{entry.applied_at}</time> by <code>{entry.operator_id}</code>
+                {entry.action === "reinstated" && entry.same_operator ? ", who had also suspended this sponsor" : null}.
+                {" "}Ground: {BASIS_TEXT[entry.basis]}, case <code>{entry.reviewed_case_id}</code>. {entry.reason}
+              </li>
+            ))}
+          </ol>
+          {history.total > history.entries.length
+            ? <p>{history.total - history.entries.length} older decisions are not shown.</p> : null}
+        </>
+      )}
+    </>
+  );
 }
 
 /** A pending decision keeps its exact input and key until its outcome is known. */
@@ -29,28 +65,40 @@ export function SponsorSuspensionControl({
 }) {
   const [current, setCurrent] = useState<AdminSponsorSuspensionState | null>(initial);
   const [reason, setReason] = useState("");
+  const [ground, setGround] = useState<Ground | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [result, setResult] = useState<SponsorSuspensionActionResult | null>(null);
-  const [attempt, setAttempt] = useState<SuspensionAttempt | null>(null);
+  const [attempt, setAttempt] = useState<StandingAttempt | null>(null);
   const [pending, startTransition] = useTransition();
   const lock = useRef(false);
   const retryRequired = result?.ok === false && result.retryable;
   const refreshRequired = result?.ok === false && result.refreshRequired === true;
-  const disabled = pending || retryRequired || refreshRequired || !canChange ||
-    current === null || current.status !== "active" || current.revision !== 0 || reviewedCaseId === null;
+  const locked = pending || retryRequired || refreshRequired || !canChange;
+  // A case that supported a lifted suspension cannot support another one.
+  const caseAlreadyLifted = reviewedCaseId !== null && (current?.history?.entries.some(
+    (entry) => entry.action === "reinstated" && entry.reviewed_case_id === reviewedCaseId,
+  ) ?? false);
+  const cannotSuspend = locked || current?.status !== "active" || reviewedCaseId === null || caseAlreadyLifted;
+  const review = current?.status === "suspended" ? current.reinstatement : undefined;
+  const needsColleague = review?.needs_other_operator === true &&
+    current?.history?.entries[0]?.operator_id === operatorId;
+  const cannotReinstate = locked || review === undefined || needsColleague;
 
-  function send(next: SuspensionAttempt) {
+  function send(next: StandingAttempt) {
     if (lock.current) return;
     lock.current = true;
     setAttempt(next);
     startTransition(async () => {
       try {
-        const reply = await suspendSponsor(operatorId, initial.sponsor_id, next.input, next.key);
+        const reply = next.kind === "suspend"
+          ? await suspendSponsor(operatorId, initial.sponsor_id, next.input, next.key)
+          : await reinstateSponsor(operatorId, initial.sponsor_id, next.input, next.key);
         setResult(reply);
         if (reply.ok) {
           setCurrent(reply.current);
           setAttempt(null);
           setReason("");
+          setGround(null);
           setConfirmed(false);
         } else if (!reply.retryable) {
           setAttempt(null);
@@ -58,7 +106,7 @@ export function SponsorSuspensionControl({
       } catch {
         setResult({
           ok: false, retryable: true,
-          message: "The suspension could not be confirmed. Retry this exact decision with its original retry key, or reload the sponsor before starting another decision.",
+          message: "The decision could not be confirmed. Retry this exact decision with its original retry key, or reload the sponsor before starting another decision.",
         });
       } finally {
         lock.current = false;
@@ -66,8 +114,8 @@ export function SponsorSuspensionControl({
     });
   }
 
-  function submit() {
-    if (disabled || lock.current || reviewedCaseId === null || current?.revision !== 0) return;
+  function submitSuspension() {
+    if (cannotSuspend || lock.current || reviewedCaseId === null || current?.status !== "active") return;
     if (!confirmed || reason.trim().length < 10 || reason.length > 1000) {
       setResult({
         ok: false, retryable: false,
@@ -76,6 +124,7 @@ export function SponsorSuspensionControl({
       return;
     }
     send({
+      kind: "suspend",
       input: {
         expected_revision: current.revision,
         reviewed_case_id: reviewedCaseId,
@@ -87,12 +136,34 @@ export function SponsorSuspensionControl({
     });
   }
 
+  function submitReinstatement() {
+    if (cannotReinstate || lock.current || current?.status !== "suspended") return;
+    if (ground === null || !confirmed || reason.trim().length < 10 || reason.length > 1000) {
+      setResult({
+        ok: false, retryable: false,
+        message: "Choose a ground, confirm the reviewed suspension and enter an audit reason of 10 to 1000 characters.",
+      });
+      return;
+    }
+    send({
+      kind: "reinstate",
+      input: {
+        expected_revision: current.revision,
+        suspension_event_id: current.suspension.event_id,
+        basis: ground,
+        reason,
+        confirm_reviewed_suspension: true,
+      },
+      key: `sponsor-reinstatement-${crypto.randomUUID()}`,
+    });
+  }
+
   return (
     <section className="card" aria-labelledby="sponsor-standing-heading">
       <h2 id="sponsor-standing-heading">Sponsor standing at last read</h2>
       <p>Sponsor: <code>{initial.sponsor_id}</code></p>
       {current === null ? (
-        <p role="status">The suspension receipt is confirmed, but current standing could not be read. Reload this inspection for current state.</p>
+        <p role="status">The receipt is confirmed, but current standing could not be read. Reload this inspection for current state.</p>
       ) : (
         <>
           <p><strong>{current.status === "suspended" ? "Suspended" : "Active"}</strong> · revision {current.revision}</p>
@@ -113,32 +184,46 @@ export function SponsorSuspensionControl({
             <dt>Pending transfers involving this sponsor</dt><dd>{current.impact.pending_transfers}</dd>
           </dl>
           <p className="quiet">These counts describe the last read. The committed receipt records the actual affected counts if the account changes before suspension.</p>
+          {current.history === undefined ? null : <StandingHistory history={current.history} />}
         </>
       )}
       <p><a href={returnPath}>Reload sponsor and reviewed case</a></p>
-      {result === null ? null : result.ok ? (
-        <section aria-labelledby="suspension-receipt-heading">
-          <h3 id="suspension-receipt-heading">Confirmed suspension receipt</h3>
-          <p role="status">Stoa committed the suspension at <time dateTime={result.receipt.applied_at}>{result.receipt.applied_at}</time>.</p>
-          <dl>
-            <dt>Paused Fellows</dt><dd>{result.receipt.affected.paused_fellows}</dd>
-            <dt>Revoked credentials</dt><dd>{result.receipt.affected.revoked_credentials}</dd>
-            <dt>Cancelled enrollments</dt><dd>{result.receipt.affected.cancelled_enrollments}</dd>
-            <dt>Cancelled transfers</dt><dd>{result.receipt.affected.cancelled_transfers}</dd>
-            <dt>Reviewed case</dt><dd><code>{result.receipt.reviewed_case_id}</code></dd>
-            <dt>Audit event</dt><dd><code>{result.receipt.audit_event_id}</code></dd>
-          </dl>
-        </section>
-      ) : <p role="alert">{result.message}</p>}
+      {result === null ? null : !result.ok ? <p role="alert">{result.message}</p>
+        : result.receipt.status === "suspended" ? (
+          <section aria-labelledby="suspension-receipt-heading">
+            <h3 id="suspension-receipt-heading">Confirmed suspension receipt</h3>
+            <p role="status">Stoa committed the suspension at <time dateTime={result.receipt.applied_at}>{result.receipt.applied_at}</time>.</p>
+            <dl>
+              <dt>Paused Fellows</dt><dd>{result.receipt.affected.paused_fellows}</dd>
+              <dt>Revoked credentials</dt><dd>{result.receipt.affected.revoked_credentials}</dd>
+              <dt>Cancelled enrollments</dt><dd>{result.receipt.affected.cancelled_enrollments}</dd>
+              <dt>Cancelled transfers</dt><dd>{result.receipt.affected.cancelled_transfers}</dd>
+              <dt>Reviewed case</dt><dd><code>{result.receipt.reviewed_case_id}</code></dd>
+              <dt>Audit event</dt><dd><code>{result.receipt.audit_event_id}</code></dd>
+            </dl>
+          </section>
+        ) : (
+          <section aria-labelledby="reinstatement-receipt-heading">
+            <h3 id="reinstatement-receipt-heading">Confirmed reinstatement receipt</h3>
+            <p role="status">Stoa ended the suspension at <time dateTime={result.receipt.applied_at}>{result.receipt.applied_at}</time>.</p>
+            <p>The Fellows stay paused and the revoked credentials stay revoked. The sponsor resumes each Fellow and gives it a new credential.</p>
+            <dl>
+              <dt>Ground</dt><dd>{BASIS_TEXT[result.receipt.basis]}</dd>
+              <dt>Ended suspension</dt><dd><code>{result.receipt.reverses_event_id}</code></dd>
+              <dt>Audit event</dt><dd><code>{result.receipt.audit_event_id}</code></dd>
+            </dl>
+          </section>
+        )}
       {current?.status === "active" ? (
         <>
           <h3>Review the consequences</h3>
           <p>Suspension disables this sponsor’s write authority, pauses active Fellows, revokes their existing credentials, and cancels pending enrollment and transfer requests. Public scientific history is retained. The sponsor can read their coarse account status and seek an appeal.</p>
-          <p>Suspension has no automatic expiry. A rejected case alone is insufficient: record your separate judgment that the reviewed case is egregious enough for this account-wide action.</p>
+          <p>Suspension has no automatic expiry; an operator can end it. A rejected case alone is insufficient: record your separate judgment that the reviewed case is egregious enough for this account-wide action.</p>
           {reviewedCaseId === null ? <p>Select a rejected screening case belonging to this sponsor before making a decision.</p> : null}
+          {caseAlreadyLifted ? <p role="alert">This case supported a suspension that has been lifted. Another suspension needs another rejected case.</p> : null}
           {!canChange ? <p>Re-authenticate with Google below to submit a decision.</p> : null}
-          <form onSubmit={(event) => { event.preventDefault(); submit(); }}>
-            <fieldset disabled={disabled}>
+          <form onSubmit={(event) => { event.preventDefault(); submitSuspension(); }}>
+            <fieldset disabled={cannotSuspend}>
               <legend>Suspend this sponsor after review</legend>
               <label>
                 Audit reason (10–1000 characters)
@@ -154,12 +239,53 @@ export function SponsorSuspensionControl({
           </form>
         </>
       ) : null}
+      {current?.status === "suspended" && review !== undefined ? (
+        <>
+          <h3>End this suspension</h3>
+          <p>Reinstatement returns the account to good standing. It does not resume a Fellow or revive a credential: the sponsor does that afterwards. The suspension stays in the history.</p>
+          <p>{review.appeal_won
+            ? "An appeal of the reviewed case was won."
+            : "No appeal of the reviewed case has been won, so that ground is not available."}</p>
+          {needsColleague ? <p role="alert">You suspended this sponsor, and this site has another operator. That operator has to decide.</p> : null}
+          {!canChange ? <p>Re-authenticate with Google below to submit a decision.</p> : null}
+          <form onSubmit={(event) => { event.preventDefault(); submitReinstatement(); }}>
+            <fieldset disabled={cannotReinstate}>
+              <legend>Reinstate this sponsor after review</legend>
+              <label>
+                <input type="radio" name="reinstatement-ground" required value="won-appeal" disabled={!review.appeal_won}
+                  checked={ground === "won-appeal"} onChange={() => { setGround("won-appeal"); setConfirmed(false); }} />
+                The sponsor won an appeal of the reviewed case.
+              </label>
+              <label>
+                <input type="radio" name="reinstatement-ground" required value="stated-error"
+                  checked={ground === "stated-error"} onChange={() => { setGround("stated-error"); setConfirmed(false); }} />
+                The suspension was an operator’s error. The reason below states it.
+              </label>
+              <label>
+                <input type="radio" name="reinstatement-ground" required value="account-recovered"
+                  checked={ground === "account-recovered"} onChange={() => { setGround("account-recovered"); setConfirmed(false); }} />
+                Somebody else had used the account, and its owner has recovered it.
+              </label>
+              <label>
+                Audit reason (10–1000 characters)
+                <textarea rows={4} required minLength={10} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} />
+              </label>
+              <p className="quiet">Say what was checked. Keep credentials, private payloads and personal contact details out of the reason.</p>
+              <label>
+                <input type="checkbox" required checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
+                I reviewed suspension <code>{current.suspension.event_id}</code> and want to reinstate sponsor <code>{initial.sponsor_id}</code>.
+              </label>
+              <button type="submit" className="btn-action">Reinstate sponsor</button>
+            </fieldset>
+          </form>
+        </>
+      ) : null}
       {retryRequired && attempt !== null ? (
         <button type="button" className="btn-quiet" disabled={pending} onClick={() => send(attempt)}>
           Retry the exact pending decision
         </button>
       ) : null}
-      {pending ? <p role="status">Waiting for the suspension receipt…</p> : null}
+      {pending ? <p role="status">Waiting for the receipt…</p> : null}
       <noscript><p>Current standing is available above. Enable JavaScript to submit a decision and retain its exact retry settings.</p></noscript>
     </section>
   );

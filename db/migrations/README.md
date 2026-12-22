@@ -1,10 +1,20 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0189`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0190`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0189_screening_verdict_record.sql`.
+through `0190_sponsor_reinstatement.sql`.
+
+Migration `0190_sponsor_reinstatement.sql` turns `sponsor_suspension_events` into an append-only
+history. Odd revisions suspend and even revisions reinstate. A reinstatement names the suspension it
+ends, its ground (`won-appeal`, `stated-error` or `account-recovered`) and the operator, and it
+restores standing only: Fellows stay paused and revoked tokens stay revoked. The view
+`suspended_sponsors` answers whether a sponsor is suspended now. Every authorization check reads the
+view; the table is evidence. `fellow_suspension_history` keeps which Fellows each suspension paused.
+Both rebuilt tables are copied under their own names with foreign keys checked at the commit. The
+new Worker needs this migration; the previous Worker also runs on it, where a reinstated sponsor
+still counts as suspended.
 
 Migration `0189_screening_verdict_record.sql` adds two nullable columns to `screening_cases` and
 `sponsor_screening_cases` (`asimposiumorg-rc1222-epic-ejsx.26`). `category_score_bands` holds the

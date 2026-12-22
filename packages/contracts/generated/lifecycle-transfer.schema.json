@@ -1464,7 +1464,10 @@
         },
         "confirm": {
           "type": "string",
-          "const": "rebind-transferred-fellow"
+          "enum": [
+            "rebind-transferred-fellow",
+            "rebind-reinstated-fellow"
+          ]
         },
         "step_up_authenticated_at": {
           "type": "integer",

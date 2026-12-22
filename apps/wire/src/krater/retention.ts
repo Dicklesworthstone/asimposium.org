@@ -38,6 +38,11 @@ import {
   restoreProblemExport,
   validateScratchTarget,
 } from "./restore.ts";
+import {
+  sponsorReinstatementInsert,
+  sponsorReinstatementSnapshot,
+  sponsorReinstatementStored,
+} from "./sponsor-standing-retention.ts";
 
 export { ALLOWED_SCRATCH_PATTERNS, FORBIDDEN_RESTORE_TARGET_PATTERNS, validateScratchTarget };
 
@@ -54,6 +59,7 @@ export class RetentionError extends Error {
 export type RetentionControlAction =
   | "content-control"
   | "suspend-sponsor"
+  | "reinstate-sponsor"
   | "delete-private-draft"
   | "revoke-credential"
   | "cancel-enrollment"
@@ -236,6 +242,7 @@ export async function verifyRetentionControlRecord(
     ![
       "content-control",
       "suspend-sponsor",
+      "reinstate-sponsor",
       "delete-private-draft",
       "revoke-credential",
       "cancel-enrollment",
@@ -1048,6 +1055,7 @@ export interface DeletionJournalReplay {
 const RETENTION_CONTROL_REPLAY_SUPPORTED = {
   "content-control": true,
   "suspend-sponsor": true,
+  "reinstate-sponsor": true,
   "delete-private-draft": true,
   "revoke-credential": true,
   "cancel-enrollment": true,
@@ -1059,6 +1067,7 @@ const RETENTION_CONTROL_REPLAY_SUPPORTED = {
 const RETENTION_CONTROL_REPLAY_TARGET = {
   "content-control": "content_control",
   "suspend-sponsor": "sponsor",
+  "reinstate-sponsor": "sponsor",
   "delete-private-draft": "problem",
   "revoke-credential": "credential",
   "cancel-enrollment": "enrollment",
@@ -1085,6 +1094,15 @@ function assertReplayableControls(records: readonly RetentionControlRecord[]): v
       throw new KraterRestoreRefusedError(
         "DELETION_CONTROL_INVALID: sponsor suspension requires its reviewed event identity",
       );
+    if (control.action === "reinstate-sponsor") {
+      try {
+        sponsorReinstatementSnapshot(control);
+      } catch {
+        throw new KraterRestoreRefusedError(
+          "DELETION_CONTROL_INVALID: a sponsor reinstatement requires its complete decision",
+        );
+      }
+    }
   }
   try {
     assertContentControlReplayable(records);
@@ -1109,13 +1127,22 @@ export async function findResurrectedTargets(
         WHERE sponsor_id = ? AND event_id = ?`)
         .bind(control.targetId, control.payload.event_id)
         .first<{ event_id: string }>();
+      // A later reinstatement lets the sponsor issue new tokens. It never
+      // brings back one that the suspension revoked.
       const live = await db
-        .prepare(`SELECT COUNT(*) AS n FROM fellow_tokens
-        WHERE sponsor_id = ? AND revoked_at IS NULL`)
-        .bind(control.targetId)
+        .prepare(`SELECT COUNT(*) AS n FROM fellow_tokens t
+        WHERE t.sponsor_id = ?1 AND t.revoked_at IS NULL AND (
+          EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?1)
+          OR t.issued_at <= (SELECT created_at FROM sponsor_suspension_events WHERE event_id = ?2))`)
+        .bind(control.targetId, control.payload.event_id)
         .first<{ n: number }>();
       if (row === null || (live?.n ?? 0) > 0)
         resurrected.push(`suspended-sponsor:${control.targetId}`);
+    } else if (control.action === "reinstate-sponsor") {
+      if (
+        (await sponsorReinstatementStored(db, sponsorReinstatementSnapshot(control))) !== "stored"
+      )
+        resurrected.push(`reinstated-sponsor:${control.targetId}`);
     } else if (control.action === "delete-private-draft") {
       const row = await db
         .prepare(`SELECT id FROM problems p WHERE id = ? AND NOT EXISTS (
@@ -1290,6 +1317,22 @@ async function replayControls(
         throw new KraterRestoreRefusedError(
           "SPONSOR_SUSPENSION_RESTORE_REQUIRED: the signed journal names a reviewed suspension absent from this snapshot",
         );
+      applied += 1;
+    } else if (control.action === "reinstate-sponsor") {
+      // The suspension it ends is present, or the record above has refused. The
+      // database guards refuse a decision whose evidence this snapshot lacks,
+      // for example an appeal that was won after the snapshot was taken.
+      const decision = sponsorReinstatementSnapshot(control);
+      const stored = await sponsorReinstatementStored(db, decision);
+      try {
+        if (stored === "different") throw new Error("SPONSOR_REINSTATEMENT_RECOVERY_CONFLICT");
+        if (stored === "absent")
+          checkedD1Batch(await db.batch([sponsorReinstatementInsert(db, decision)]), 1);
+      } catch {
+        throw new KraterRestoreRefusedError(
+          "SPONSOR_REINSTATEMENT_RESTORE_REQUIRED: the signed journal names a reinstatement that this snapshot cannot carry",
+        );
+      }
       applied += 1;
     } else if (control.action === "delete-private-draft") {
       const exists = await db

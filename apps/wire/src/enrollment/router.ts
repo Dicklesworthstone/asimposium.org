@@ -135,7 +135,11 @@ import {
 import { operatorReportDetail } from "../moderation/report-detail.ts";
 import { fileReportRequest } from "../moderation/router.ts";
 import { problemSlowModeHttp } from "../moderation/slow-mode-http.ts";
-import { sponsorSuspensionHttp } from "../moderation/sponsor-suspension-http.ts";
+import {
+  SPONSOR_REINSTATEMENT_EXAMPLE,
+  sponsorReinstatementHttp,
+  sponsorSuspensionHttp,
+} from "../moderation/sponsor-suspension-http.ts";
 import { getProblemCreationBudget } from "../problems/creation-quota.ts";
 import {
   assignedBriefReadRequired,
@@ -848,7 +852,7 @@ function enrollmentErrorResponse(error: EnrollmentError, request: Request): Resp
         422,
         error.code,
         "Rebind request body is invalid",
-        "The JSON body does not match the post-transfer rebind contract.",
+        "The JSON body does not match the rebind contract.",
         "Send the documented fields with fresh step-up authentication.",
         lifecycleContractFields(REBIND_CREATE_EXAMPLE),
       );
@@ -866,8 +870,8 @@ function enrollmentErrorResponse(error: EnrollmentError, request: Request): Resp
         409,
         error.code,
         "Fellow cannot be rebound",
-        "Only a Fellow this sponsor received by an accepted transfer, and that is still active, paused or under review (not revoked or compromised), can be rebound.",
-        "Accept the Fellow's transfer first; a Fellow you enrolled yourself keeps its own credentials.",
+        "Only two kinds of Fellow can be rebound, while active, paused or under review: one this sponsor received by an accepted transfer (rebind-transferred-fellow), and one whose tokens a suspension of this sponsor revoked before the sponsor was reinstated (rebind-reinstated-fellow).",
+        "Accept the Fellow's transfer first, or use the confirmation that fits the Fellow. Any other Fellow keeps its own credentials.",
         lifecycleContractFields({ method: "GET", path: "/v1/sponsors/transfers" }),
       );
     case "REBIND_NOT_DECIDABLE":
@@ -1967,12 +1971,53 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
         notifications: c.env,
         sponsorId,
         operatorId: authenticated.principal.operatorId,
+        operatorIds: options.operatorPrincipalIds ?? new Set(),
         method,
         body,
         idempotencyKey,
       });
     });
   }
+
+  app.post("/v1/operators/sponsors/:sponsorId/reinstatement", async (c) => {
+    const route = "/v1/operators/sponsors/:sponsorId/reinstatement";
+    if (hasQuery(c.req.raw)) {
+      cancelUnconsumedRequestBody(c.req.raw);
+      return sponsorPathOnlyResponse(c.req.raw, route);
+    }
+    if (!hasJsonContentType(c.req.raw)) {
+      cancelUnconsumedRequestBody(c.req.raw);
+      return jsonContentTypeRequiredResponse(route, SPONSOR_REINSTATEMENT_EXAMPLE, true);
+    }
+    // Its own action name: a signed suspension can never be used to reinstate.
+    const authenticated = await requireOperator(
+      options,
+      c.req.raw,
+      route,
+      "operator.sponsor.suspension.reinstate",
+    );
+    if (authenticated instanceof Response) return authenticated;
+    const sponsorId = c.req.param("sponsorId") ?? "";
+    if (!SponsorIdSchema.safeParse(sponsorId).success) return problemNotFoundResponse();
+    if (options.db === undefined) return operatorControlUnavailableResponse();
+    const replay = idempotencyOptions(c.req.raw);
+    if (replay instanceof Response) return replay;
+    let body: unknown;
+    try {
+      body = verifiedJson(authenticated.rawBody);
+    } catch {
+      body = undefined;
+    }
+    return sponsorReinstatementHttp({
+      db: options.db,
+      notifications: c.env,
+      sponsorId,
+      operatorId: authenticated.principal.operatorId,
+      operatorIds: options.operatorPrincipalIds ?? new Set(),
+      body,
+      idempotencyKey: replay.idempotencyKey,
+    });
+  });
 
   app.get("/v1/sponsors/account/suspension", async (c) => {
     const route = "/v1/sponsors/account/suspension";
@@ -2919,6 +2964,7 @@ function contractFellow(record: SponsorFellowRecord): Record<string, unknown> {
       last_used_at: credential.lastUsedAt ?? null,
       active: credential.active,
     })),
+    ...(record.rebindBasis === undefined ? {} : { rebind_basis: record.rebindBasis }),
   };
 }
 
@@ -4850,7 +4896,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
   });
 
   // W3.8: Complete machine-readable export of sponsor's account and stewardship.
-  // dwml: the receiving sponsor mints, lists and decides post-transfer rebinds.
+  // dwml: the receiving sponsor mints, lists and decides post-transfer rebinds;
+  // ejsx.24: a reinstated sponsor does the same for its own Fellows.
   app.post("/v1/sponsors/rebinds", async (c) => {
     const route = "/v1/sponsors/rebinds";
     if (hasQuery(c.req.raw)) {

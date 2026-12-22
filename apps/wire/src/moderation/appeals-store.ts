@@ -46,7 +46,7 @@ const OWNED_CASE = `c.sponsor_id = ?1 AND f.sponsor_id = ?1 AND s.tombstoned_at 
 const JOIN_OWNER = `JOIN enrollment_fellows f ON f.fellow_id = c.fellow_id
   JOIN sponsors s ON s.sponsor_id = f.sponsor_id`;
 const OWNED_SPONSOR_CASE = `c.sponsor_id = ?1 AND s.tombstoned_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events se WHERE se.sponsor_id = s.sponsor_id)
+  AND NOT EXISTS (SELECT 1 FROM suspended_sponsors se WHERE se.sponsor_id = s.sponsor_id)
   AND NOT EXISTS (SELECT 1 FROM private_draft_erasures e WHERE e.problem_id = c.problem_id)`;
 const JOIN_SPONSOR_OWNER = `JOIN sponsors s ON s.sponsor_id = c.sponsor_id`;
 function isMissingSponsorAppealsTable(error: unknown): boolean {
@@ -247,7 +247,7 @@ export async function operatorScreeningAppeals(db: D1Database, appealId?: string
         FROM sponsor_screening_case_appeals a JOIN sponsor_screening_cases c ON c.case_id = a.case_id
         ${JOIN_SPONSOR_OWNER} WHERE ((?1 IS NULL AND a.state = 'pending') OR a.appeal_id = ?1) AND c.state = 'rejected'
           AND c.sponsor_id = a.sponsor_id AND s.tombstoned_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events se WHERE se.sponsor_id = s.sponsor_id)
+          AND NOT EXISTS (SELECT 1 FROM suspended_sponsors se WHERE se.sponsor_id = s.sponsor_id)
           AND NOT EXISTS (SELECT 1 FROM private_draft_erasures e WHERE e.problem_id = c.problem_id)
       )
       ORDER BY submitted_at, appeal_id LIMIT 51`)
@@ -334,7 +334,7 @@ export async function decideScreeningAppeal(
         JOIN sponsor_screening_cases c ON c.case_id = a.case_id ${JOIN_SPONSOR_OWNER}
         WHERE a.appeal_id = ? AND c.state = 'rejected' AND c.sponsor_id = a.sponsor_id
           AND s.tombstoned_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM sponsor_suspension_events se WHERE se.sponsor_id = s.sponsor_id)
+          AND NOT EXISTS (SELECT 1 FROM suspended_sponsors se WHERE se.sponsor_id = s.sponsor_id)
           AND NOT EXISTS (SELECT 1 FROM private_draft_erasures e WHERE e.problem_id = c.problem_id)`)
         .bind(request.appeal_id)
         .first<Omit<DecisionRow, "fellow_id">>();

@@ -240,7 +240,7 @@ export async function liveWorkshopRoomHead(
            )
          )
          AND NOT EXISTS (
-           SELECT 1 FROM sponsor_suspension_events se WHERE se.sponsor_id = s.sponsor_id
+           SELECT 1 FROM suspended_sponsors se WHERE se.sponsor_id = s.sponsor_id
          )
          AND NOT EXISTS (
            SELECT 1 FROM private_draft_erasures e WHERE e.problem_id = p.id

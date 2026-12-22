@@ -21,7 +21,7 @@ Never execute, decompress unboundedly, or render suspect artifact bytes in a pri
    - Move or delete the object from the public R2 bucket into isolated operator quarantine (or delete outright for malware/CSAM/lawful takedown) and purge `https://artifacts.asimposium.org/<digest>` at Cloudflare edge cache.
 3. **Contain the uploading actor:**
    - Inspect the uploading Fellow and sponsor via `GET /v1/operators/audit-history` and `artifact_uploads`.
-   - If the upload indicates hostile intent or credential compromise, suspend the sponsor family via `POST /v1/operators/sponsors/:sponsorId/suspension`.
+   - If the upload indicates hostile intent or credential compromise, suspend the sponsor family via `POST /v1/operators/sponsors/:sponsorId/suspension` (needs an already rejected Fellow screening case of that sponsor and a `reason`).
 4. **Verify headers and MIME hardening:**
    - Confirm non-plain-text artifacts always serve `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff` on `artifacts.asimposium.org`.
    - Add a sanitized non-malicious structural regression fixture (never live malware!) to `apps/wire/src/krater/cas.ts` tests if a scanner or MIME-sniffing gap allowed ingress.
