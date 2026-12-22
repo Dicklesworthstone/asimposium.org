@@ -17,6 +17,7 @@ import {
   telemetryRevision,
   unresolvedBackups,
 } from "../observability/telemetry.ts";
+import { indexClaimPublication } from "../search/index-health.ts";
 import { sha256Hex } from "./krater";
 import {
   dispatchExtendedOutboxConsumer,
@@ -24,7 +25,7 @@ import {
   OUTBOX_LAUNCH_KIND_SET,
   OutboxConsumerSourceError,
 } from "./outbox-consumers.ts";
-import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
+import { checkedD1Rows } from "./public-content.ts";
 
 export const KRATER_OUTBOX_DO_NAME = "krater-outbox-v0";
 export const OUTBOX_DRAIN_BATCH_SIZE = 8;
@@ -1123,7 +1124,8 @@ export class KraterOutboxDrainer {
    * claim event whose problem, object identity and payload digest agree with the
    * queued handoff; workshop/private tables are deliberately unreachable here.
    * Replacing the FTS row in one D1 batch makes replay after a crash between the
-   * effect and the delivered-state CAS safe and leaves exactly one document.
+   * effect and the delivered-state CAS safe and leaves exactly one document. The
+   * batch asks for the current version again, so a late one writes nothing.
    */
   private async applySearchIndexEffect(row: PendingOutboxRow): Promise<void> {
     const source = await statement(
@@ -1210,23 +1212,7 @@ export class KraterOutboxDrainer {
     )
       throw new SearchIndexSourceError();
 
-    const written = await this.env.DB.batch([
-      statement(
-        this.env.DB,
-        "DELETE FROM public_claim_fts WHERE claim_id = ? AND problem_id = ?",
-        source.claim_id,
-        source.problem_id,
-      ),
-      statement(
-        this.env.DB,
-        `INSERT INTO public_claim_fts (claim_id, problem_id, statement)
-         VALUES (?, ?, ?)`,
-        source.claim_id,
-        source.problem_id,
-        source.statement,
-      ),
-    ]);
-    checkedD1Batch(written, 2);
+    await indexClaimPublication(this.env.DB, source);
   }
 
   private async recordAttempt(row: PendingOutboxRow): Promise<void> {

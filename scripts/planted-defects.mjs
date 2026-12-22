@@ -1656,9 +1656,9 @@ export const PLANTS = [
     file: "apps/wire/src/krater/outbox-do.ts",
     // The indexer appends other text to a public claim's indexed statement
     // (verifier at 4129ccf2): the harness search invariant must refuse it.
-    find: "         VALUES (?, ?, ?)`,\n        source.claim_id,\n        source.problem_id,\n        source.statement,",
+    find: "    await indexClaimPublication(this.env.DB, source);",
     replace:
-      "         VALUES (?, ?, ?)`,\n        source.claim_id,\n        source.problem_id,\n        `${source.statement} PRIVATE_WORKSHOP_TEXT`,",
+      "    await indexClaimPublication(this.env.DB, {\n      ...source,\n      statement: `${source.statement} PRIVATE_WORKSHOP_TEXT`,\n    });",
     command: LANE("dead-ends"),
   },
   {
@@ -1988,13 +1988,23 @@ export const PLANTS = [
   {
     id: "search-index-never-inserts",
     bead: "r8w",
-    file: "apps/wire/src/krater/outbox-do.ts",
+    file: "apps/wire/src/search/index-health.ts",
     // The outbox drains search.index jobs but writes nothing: an empty index
     // holds no private claims (the old invariant passes), so only the
     // end-of-lane completeness check can see the searchable claims missing.
-    find: "        `INSERT INTO public_claim_fts (claim_id, problem_id, statement)\n         VALUES (?, ?, ?)`,",
-    replace: "        `SELECT ?, ?, ?`,",
+    find: "          `INSERT INTO public_claim_fts (claim_id, problem_id, statement)\n           SELECT ?, ?, ? WHERE",
+    replace: "          `SELECT ?, ?, ? WHERE",
     command: LANE("dispositions"),
+  },
+  {
+    id: "search-index-late-write-restores-old-text",
+    bead: "jfi.3",
+    file: "apps/wire/src/search/index-health.ts",
+    // A write that was held up until the next version was indexed puts the old
+    // statement back. Search joins on the current one, so the claim is lost.
+    find: "    AND content.payload_sha256 = head.payload_sha256 AND content.redacted_at IS NULL\n",
+    replace: "    AND content.redacted_at IS NULL\n",
+    command: LANE("claims"),
   },
   {
     id: "worker-logs-the-bearer",

@@ -8,6 +8,7 @@ import {
   claimCreationProjection,
   ensureProblem,
   type KraterWriteInput,
+  redactEventContent,
   sha256Hex,
   writeClaim,
   writeClaimRevision,
@@ -239,6 +240,33 @@ function scientificClaimInput(
   };
 }
 
+/** Session promotion supplies this exact immutable version in its atomic
+ * companion. The low-level producer tests seed that existing domain row. */
+async function seedFirstClaimVersion(
+  sqlite: ReturnType<typeof migratedSqlite>,
+  input: KraterWriteInput,
+): Promise<void> {
+  sqlite.run(
+    `INSERT INTO claim_versions
+      (problem_id, claim_id, version, kind, statement, falsifier, editor_fellow_id, created_at, content_digest)
+     VALUES (?, ?, 1, 'conjecture', ?, 'A finite counterexample.', 'F-CN2N', ?, ?)`,
+    [
+      input.problemId,
+      input.claimId,
+      input.statement,
+      input.createdAt,
+      await claimContentDigest(
+        {
+          kind: "conjecture",
+          statement: input.statement,
+          falsifier: "A finite counterexample.",
+        },
+        sha256Hex,
+      ),
+    ],
+  );
+}
+
 describe("committed scientific claims produce semantic-discovery handoffs", () => {
   test("creation and revision atomically enqueue exact-version embedding jobs; request replays add none", async () => {
     const { db, sqlite } = migratedSqliteD1();
@@ -265,26 +293,7 @@ describe("committed scientific claims produce semantic-discovery handoffs", () =
           payload_sha256: created.payloadSha256,
         },
       ]);
-      // Session promotion supplies this exact immutable version in its atomic
-      // companion. The low-level producer test seeds that existing domain row.
-      sqlite.run(
-        `INSERT INTO claim_versions
-          (problem_id, claim_id, version, kind, statement, falsifier, editor_fellow_id, created_at, content_digest)
-         VALUES (?, 'C-1', 1, 'conjecture', ?, 'A finite counterexample.', 'F-CN2N', ?, ?)`,
-        [
-          problemId,
-          input.statement,
-          input.createdAt,
-          await claimContentDigest(
-            {
-              kind: "conjecture",
-              statement: input.statement,
-              falsifier: "A finite counterexample.",
-            },
-            sha256Hex,
-          ),
-        ],
-      );
+      await seedFirstClaimVersion(sqlite, input);
       const revisedStatement = "Every finite simple path has one fewer edge than vertices.";
       const revision = {
         problemId,
@@ -326,6 +335,71 @@ describe("committed scientific claims produce semantic-discovery handoffs", () =
       sqlite.close();
     }
   });
+
+  for (const meanwhile of ["revised and indexed", "withdrawn"] as const) {
+    test(`a held-up index write changes nothing when the claim was ${meanwhile} first`, async () => {
+      const { db, sqlite } = migratedSqliteD1();
+      try {
+        const input = scientificClaimInput("P-LATEINDEX", 1);
+        await ensureProblem(db, input.problemId, input.createdAt);
+        const created = await writeClaim(db, input);
+        await seedFirstClaimVersion(sqlite, input);
+        const drain = async (database: D1Database) => {
+          // Only the index job matters here; the other jobs need more fixtures.
+          sqlite.run("DELETE FROM outbox WHERE kind <> 'search.index'");
+          const answer = await new KraterOutboxDrainer(fakeDoState(), { DB: database }).fetch(
+            new Request("https://krater-outbox.internal/drain-now", { method: "POST", body: "{}" }),
+          );
+          expect(await answer.json()).not.toHaveProperty("code");
+        };
+        const statement = "The revised statement that search must find.";
+        const revise = async () => {
+          const claim = {
+            kind: "conjecture",
+            statement,
+            falsifier: "A finite counterexample.",
+          };
+          await writeClaimRevision(db, {
+            ...claim,
+            problemId: input.problemId,
+            claimId: input.claimId,
+            eventId: "E-LATE-INDEX-REVISION",
+            idempotencyKey: "late-index-revision",
+            baseVersion: 1,
+            newVersion: 2,
+            contentDigest: await claimContentDigest(claim, sha256Hex),
+            editorFellowId: "F-CN2N",
+            normHash: await sha256Hex(statement),
+            attribution: input.attribution,
+            createdAt: new Date().toISOString(),
+          });
+          await drain(db);
+        };
+        const order: string[] = [];
+        const held = {
+          prepare: db.prepare.bind(db),
+          async batch(statements: Parameters<typeof db.batch>[0]) {
+            order.push("write of version 1 held");
+            if (meanwhile === "withdrawn")
+              await redactEventContent(db, created.eventId, "privacy", new Date().toISOString());
+            else await revise();
+            order.push(meanwhile);
+            return db.batch(statements);
+          },
+        } as unknown as D1Database;
+        await drain(held);
+        expect(order).toEqual(["write of version 1 held", meanwhile]);
+        expect(sqlite.query("SELECT claim_id, statement FROM public_claim_fts").all()).toEqual(
+          meanwhile === "withdrawn" ? [] : [{ claim_id: input.claimId, statement }],
+        );
+        expect(
+          sqlite.query("SELECT DISTINCT state FROM outbox WHERE kind = 'search.index'").all(),
+        ).toEqual([{ state: "delivered" }]);
+      } finally {
+        sqlite.close();
+      }
+    });
+  }
 
   test("atomic multi-claim publication composes one semantic handoff per committed member", async () => {
     const { db, sqlite } = migratedSqliteD1();

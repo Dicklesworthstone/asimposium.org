@@ -7,6 +7,7 @@ import {
   ClaimKindSchema,
   claimKindRequiresFalsifier,
 } from "../../../../packages/contracts/src/sessions.ts";
+import { indexClaimPublication } from "../../src/search/index-health.ts";
 import { normHash } from "../../src/split/policy.ts";
 
 /**
@@ -624,6 +625,48 @@ export async function claimsJourney({
   assert.equal(versionRows[1].version, 2);
   assert.notEqual(versionRows[0].content_digest, versionRows[1].content_digest);
   assert.notEqual(versionRows[0].statement, versionRows[1].statement);
+
+  // A write of version 1 that was held up until version 2 is in the search index
+  // (jfi.3). The real Worker indexes version 2; the same production write then
+  // arrives late for version 1. Nothing would correct the old text afterwards.
+  const indexState = async () =>
+    (
+      await env.DB.prepare(
+        `SELECT o.state FROM outbox o JOIN events e ON e.id = o.event_id
+          WHERE e.problem_id = ? AND e.object_id = ? AND e.object_version = 2
+            AND o.kind = 'search.index'`,
+      )
+        .bind(problem, targetClaim.claim_id)
+        .first()
+    )?.state;
+  for (let attempt = 0; attempt < 125 && (await indexState()) !== "delivered"; attempt++)
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(await indexState(), "delivered", "version 2 is indexed within 25 seconds");
+  const publicationOf = (version) =>
+    env.DB.prepare(
+      `SELECT e.id AS event_id, e.problem_id, e.object_id AS claim_id, v.statement
+         FROM events e JOIN claim_versions v ON v.problem_id = e.problem_id
+          AND v.claim_id = e.object_id AND v.version = e.object_version
+        WHERE e.problem_id = ? AND e.object_id = ? AND e.object_version = ?
+          AND e.object_kind = 'claim' AND e.type IN ('claim.created', 'claim.revised')`,
+    )
+      .bind(problem, targetClaim.claim_id, version)
+      .first();
+  const indexed = async () =>
+    (
+      await env.DB.prepare(
+        "SELECT statement FROM public_claim_fts WHERE problem_id = ? AND claim_id = ?",
+      )
+        .bind(problem, targetClaim.claim_id)
+        .all()
+    ).results;
+  await indexClaimPublication(env.DB, await publicationOf(1));
+  assert.deepEqual(await indexed(), [{ statement: rev1Statement }], "a late write changes nothing");
+  await env.DB.prepare("DELETE FROM public_claim_fts WHERE problem_id = ? AND claim_id = ?")
+    .bind(problem, targetClaim.claim_id)
+    .run();
+  await indexClaimPublication(env.DB, await publicationOf(2));
+  assert.deepEqual(await indexed(), [{ statement: rev1Statement }], "the current one is written");
 
   // --- Requirement 6: Author Authority & Stale Base Conflicts ---
   // 6a. Non-author revision refusal

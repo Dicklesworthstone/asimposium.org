@@ -1,6 +1,6 @@
 import type { SearchIndexHealth } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
-import { checkedD1Batch, PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL } from "../krater/public-content";
+import { checkedD1Batch, PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL } from "../krater/public-content.ts";
 
 /**
  * Rule A6 for the lexical index: public_claim_fts is derived, so an operator
@@ -38,6 +38,45 @@ export async function searchIndexHealth(
     missing: row.missing,
     stale: row.stale,
   };
+}
+
+/** This publication is still the claim's current one, and its content is not withdrawn. */
+const STILL_CURRENT_SQL = `EXISTS (
+  SELECT 1 FROM claims head
+  JOIN event_content content ON content.event_id = ?
+    AND content.payload_sha256 = head.payload_sha256 AND content.redacted_at IS NULL
+  WHERE head.problem_id = ? AND head.id = ?)`;
+
+/** Replace a claim's index row with one publication of it. The write itself asks
+ * whether that publication is still current: a write that was held up until a
+ * later version was indexed changes nothing, because no later job would correct it. */
+export async function indexClaimPublication(
+  db: D1Database,
+  publication: {
+    readonly event_id: string;
+    readonly problem_id: string;
+    readonly claim_id: string;
+    readonly statement: string;
+  },
+): Promise<void> {
+  const { event_id, problem_id, claim_id, statement } = publication;
+  const current = [event_id, problem_id, claim_id];
+  checkedD1Batch(
+    await db.batch([
+      db
+        .prepare(
+          `DELETE FROM public_claim_fts WHERE claim_id = ? AND problem_id = ? AND ${STILL_CURRENT_SQL}`,
+        )
+        .bind(claim_id, problem_id, ...current),
+      db
+        .prepare(
+          `INSERT INTO public_claim_fts (claim_id, problem_id, statement)
+           SELECT ?, ?, ? WHERE ${STILL_CURRENT_SQL}`,
+        )
+        .bind(claim_id, problem_id, statement, ...current),
+    ]),
+    2,
+  );
 }
 
 /** Replace the problem's index rows with its searchable claims, atomically,
