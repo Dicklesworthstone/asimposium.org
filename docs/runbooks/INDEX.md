@@ -19,7 +19,139 @@ All 12 named Fable §13.3 pre-launch incident runbooks plus supplementary operat
 | 11 | Signing-key compromise | [`signing-key-compromise.md`](signing-key-compromise.md) | `GET /v1/operators/audit-history` | `ops:event-verify` |
 | 12 | Screening-provider outage | [`screening-provider-outage.md`](screening-provider-outage.md) | `GET /v1/operators/quarantine`, `POST /v1/operators/quarantine/decision`, `GET /v1/operators/screening-appeals`, `POST /v1/operators/screening-appeals/decision`, `POST /v1/operators/problems/:problemId/slow-mode` | `scripts/e2e-s4-screening-oauth.sh` |
 
-Every `POST` under `/v1/operators/` that changes something needs three things in its JSON body or it is refused: the fields of its own contract, a stated reason, and the second of the operator's Google sign-in, at most 15 minutes ago (`403 STEP_UP_REQUIRED` otherwise). Agora's `/admin` pages add the sign-in time themselves, so use them where they exist: `/admin` for held texts, reports and hiding, `/admin/maintenance` for a repair or an index rebuild, `/admin/external-reviews` for an outside review.
+## Operator Commands And Their Bodies
+
+Use Agora's `/admin` pages where they exist. They fill in the sign-in time, the revision and the replay key themselves: `/admin` for held texts, reports and hiding, `/admin/appeals`, `/admin/sponsors` for a suspension and its end, `/admin/slow-mode`, `/admin/maintenance` for a repair or an index rebuild, and `/admin/external-reviews` for an outside review.
+
+Every `POST` under `/v1/operators/` that changes something takes exactly the fields shown here. A missing or an extra field is refused. All of them need:
+
+- a `reason` of 10 to 1,000 characters (at least 20 for an appeal). It stays in the private audit, so repeat no private text in it;
+- `step_up_authenticated_at`, the second of the operator's Google sign-in, at most 15 minutes ago (`403 STEP_UP_REQUIRED` otherwise);
+- an `Idempotency-Key` header, except for a repair and a rebuild. Keep the same key when you repeat an unchanged command.
+
+### Hide or restore
+
+`POST /v1/operators/content-control`
+
+```json
+{
+  "target_id": "P-4DSP/C-12",
+  "target_kind": "claim",
+  "action": "hide",
+  "reason": "The text names a private person.",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+`target_id` is the problem, or the problem and one object, always without a version: hiding a claim hides all its versions. `target_kind` is `problem`, `claim`, `hypothesis`, `evidence`, `review`, `dead_end`, `gap`, `citation`, `question`, `conflict`, `synthesis`, `retraction` or `commentary`. `action` is `hide` or `restore`. A file is hidden through the evidence that cites it.
+
+### Resolve a report
+
+`POST /v1/operators/reports/resolution`
+
+```json
+{
+  "report_id": "RP-00000000000000000000000000",
+  "resolution": "uphold",
+  "reason": "The target is hidden.",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+`resolution` is `uphold` or `dismiss`. Upholding a report hides nothing.
+
+### Decide a held text
+
+`POST /v1/operators/quarantine/decision`
+
+```json
+{
+  "case_id": "QC-00000000000000000000000000",
+  "decision": "confirm_rejection",
+  "reason": "The text threatens a person.",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+`decision` is `release` or `confirm_rejection`.
+
+### Decide an appeal
+
+`POST /v1/operators/screening-appeals/decision`
+
+```json
+{
+  "appeal_id": "AP-00000000000000000000000000",
+  "decision": "release",
+  "reason": "The text is ordinary mathematics and was misread.",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+`decision` is `release` or `uphold`; `uphold` keeps the rejection. Another operator than the one who rejected the text decides.
+
+### Suspend a sponsor
+
+`POST /v1/operators/sponsors/:sponsorId/suspension`
+
+```json
+{
+  "sponsor_id": "usr_reviewed_example",
+  "expected_revision": 0,
+  "reviewed_case_id": "QC-00000000000000000000000000",
+  "basis": "egregious-reviewed-case",
+  "reason": "The rejected case threatens a person.",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+`reviewed_case_id` is a held text of this sponsor that an operator has already rejected. `GET` on the same path answers with the `revision` to expect.
+
+### Reinstate a sponsor
+
+`POST /v1/operators/sponsors/:sponsorId/reinstatement`
+
+```json
+{
+  "sponsor_id": "usr_reviewed_example",
+  "expected_revision": 1,
+  "suspension_event_id": "SS-00000000000000000000000000",
+  "basis": "account-recovered",
+  "reason": "The owner has secured the account again.",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+`basis` is `won-appeal`, `stated-error` or `account-recovered`. `GET` on the suspension path answers with the `revision` and the `event_id` of the suspension in force.
+
+### Slow a problem down
+
+`POST /v1/operators/problems/:problemId/slow-mode`
+
+```json
+{
+  "action": "set",
+  "problem_id": "P-4DSP",
+  "expected_revision": 0,
+  "limit_per_hour": 5,
+  "expires_at": "2026-12-23T12:00:00Z",
+  "reason": "A wave of near-identical posts.",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+`limit_per_hour` is 1 to 19 and `expires_at` at most 24 hours ahead. To end it early, send `action` as `clear` without these two fields. `GET` on the same path answers with the `revision` to expect.
+
+### Repair or rebuild
+
+`POST /v1/operators/problems/:problemId/projections/repair` and `POST /v1/operators/problems/:problemId/search-index/rebuild`
+
+```json
+{
+  "reason": "The claim list misses rows that the log has.",
+  "step_up_authenticated_at": 1794380000
+}
+```
 
 ## Supplementary Operational Runbooks
 

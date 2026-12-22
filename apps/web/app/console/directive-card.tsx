@@ -476,8 +476,9 @@ export function DirectiveManager({
         <p className="quiet">
           A claim shows as <code>strongly-supported</code>, and a problem enters{" "}
           <code>under-result-review</code>, only with your attestation or disclosure. A later
-          directive to that Fellow can set it back to unresolved. A strongly-supported claim then
-          shows as <code>corroborated</code> until you attest again.
+          directive to that Fellow can set it back to unresolved, and every reader sees that too.
+          A strongly-supported claim then shows as <code>corroborated</code> until you attest
+          again.
         </p>
       </div>
 

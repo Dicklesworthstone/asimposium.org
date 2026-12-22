@@ -100,6 +100,9 @@ is one known case where it does not.
 erasures still take effect in D1, but they no longer reach the signed copy in R2
 that a restore replays.
 
+- Such a Worker also refuses every sponsor who was ever suspended. A sponsor whose
+  suspension has ended is refused again until a newer Worker is back. Nothing is
+  lost, but tell the sponsor before the rollback.
 - Before a rollback, count the reinstatements:
   `SELECT COUNT(*) FROM sponsor_suspension_events WHERE action = 'reinstated'`.
   Zero means that this case does not apply.

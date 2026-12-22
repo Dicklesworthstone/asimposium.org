@@ -68,8 +68,9 @@ a sponsor, and a red-team fixture all need to see what was attempted.
 Determinism is a product feature, not just testability: `stableStringify()` key-sorts everything the
 package hashes or emits, and every face of one projection carries the same `fingerprint`, so drift
 between faces is detectable. The fingerprint is `FINGERPRINT_ALGORITHM` (FNV-1a, named in the output
-on purpose): a **non-cryptographic** drift checksum, never an integrity control. ETags and per-item
-digests belong to the Worker's SHA-256.
+on purpose): a **non-cryptographic** drift checksum, never an integrity control. ETags use the
+Worker's SHA-256. Packs carry no digest per item yet;
+`asimposiumorg-rc1217-delta-cursor-compact-packs-fqtf` builds them.
 
 ## Faces today
 

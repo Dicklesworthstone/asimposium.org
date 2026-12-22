@@ -46,7 +46,7 @@ Missing or invalid timestamps and clock skew emit `KRATER_QUEUE_AGE_UNAVAILABLE`
    - After correcting the alarm or consumer failure, let the scheduled Worker reconcile nudge `KRATER_OUTBOX` and confirm that pending rows drain in bounded batches. The Durable Object handles replay by dedupe key.
 4. **Reconcile lexical search if FTS5 lagged:**
    - For affected problems, inspect `GET /v1/operators/problems/:problemId/search-index` (action `operator.search-index.read`).
-   - If `missing > 0` or `stale > 0` persists after outbox drain completes, run `POST /v1/operators/problems/:problemId/search-index/rebuild` (see [`projection-corruption.md`](projection-corruption.md)).
+   - If `missing > 0` or `stale > 0` persists after outbox drain completes, run [`POST /v1/operators/problems/:problemId/search-index/rebuild`](INDEX.md#repair-or-rebuild) (see [`projection-corruption.md`](projection-corruption.md)).
 5. **Verify recovery:**
    - Confirm each affected queue recovers independently. For search jobs, compare the affected public claims with `/search` results.
 
@@ -54,7 +54,7 @@ Missing or invalid timestamps and clock skew emit `KRATER_QUEUE_AGE_UNAVAILABLE`
 
 - `ops:outbox-reconcile` — read-only Krater, Herald and search index inspection on a migrated SQLite snapshot.
 - `GET /v1/operators/problems/:problemId/search-index` — dry-run FTS5 consistency check.
-- `POST /v1/operators/problems/:problemId/search-index/rebuild` — deterministic FTS5 rebuild per problem.
+- [`POST /v1/operators/problems/:problemId/search-index/rebuild`](INDEX.md#repair-or-rebuild) — deterministic FTS5 rebuild per problem.
 
 ## Local Workerd/D1 Rehearsal Checklist
 

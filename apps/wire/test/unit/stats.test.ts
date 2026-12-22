@@ -213,7 +213,26 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
       expect(parsed.ergonomics.sessions_opened).toBe(3);
       expect(parsed.ergonomics.sessions_closed).toBe(2);
       expect(parsed.ergonomics.idempotent_writes_recorded).toBe(2);
-      expect(parsed.ergonomics.onboarding_completion_by_harness).toBe("not_measured");
+      // A value that is not measured says why. A new one needs its own line here.
+      const reasons: Record<string, RegExp> = {
+        onboarding_completion_by_harness: /^Onboarding by harness\b/,
+        median_paste_to_orient_seconds: /\btime from paste to orientation need\b/,
+        tokens_per_useful_action: /^Tokens per useful action is not measured:/,
+        protocol_errors_by_client_version: /^Protocol errors are not counted by client version\./,
+        usability_status_identification_rate: /^Status identification needs\b/,
+        hosted_screening_fp_fn_status: /\bScreening error rates need\b/,
+        edge_cache_hit_ratio: /\bcounts edge-cache hits\b/,
+      };
+      const notMeasured = Object.values(parsed).flatMap((family) =>
+        typeof family === "object" && !Array.isArray(family)
+          ? Object.entries(family)
+              .filter(([, value]) => value === "not_measured")
+              .map(([name]) => name)
+          : [],
+      );
+      expect(notMeasured.sort()).toEqual(Object.keys(reasons).sort());
+      for (const [name, reason] of Object.entries(reasons))
+        expect(parsed.omitted.filter((line) => reason.test(line)).length, name).toBe(1);
       expect(parsed.comprehension.false_solved_reports_recorded).toBeNull();
       expect(parsed.safety.quarantine_cases_open).toBe(1);
       expect(parsed.safety.quarantine_cases_resolved).toBe(1);

@@ -38,7 +38,7 @@ The report (`ProjectionDoctorReportSchema` in `@asimposium/contracts`) names:
 
 ## Repair
 
-`POST /v1/operators/problems/:problemId/projections/repair` (action
+[`POST /v1/operators/problems/:problemId/projections/repair`](INDEX.md#repair-or-rebuild) (action
 `operator.projections.repair`, body as under [Audit](#audit)) inserts the
 missing rows from the replay and then re-runs the comparison. It answers `200`
 with the number of rows inserted only when the problem is then consistent.
@@ -91,7 +91,7 @@ serves it, check and rebuild that problem's index:
   `operator.search-index.read`) returns counts only: claims searchable, rows
   indexed, `missing` (a searchable claim with no row for its current
   statement) and `stale` (a row matching no searchable claim's statement).
-- `POST /v1/operators/problems/:problemId/search-index/rebuild` (action
+- [`POST /v1/operators/problems/:problemId/search-index/rebuild`](INDEX.md#repair-or-rebuild) (action
   `operator.search-index.rebuild`, body as under [Audit](#audit)) replaces the
   problem's rows with exactly its searchable claims in one batch, and answers
   with the before and after counts. It answers `200` only when the after counts

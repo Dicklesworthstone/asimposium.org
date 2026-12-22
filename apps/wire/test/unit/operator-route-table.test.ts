@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { createApp, enrollmentStack } from "../../src/app.ts";
+import { DISCLOSED_OPERATIONS } from "../../src/discovery/discovery.ts";
 import { InMemoryEnrollmentStore } from "../../src/enrollment/service.ts";
 import type { Env } from "../../src/env.ts";
 import {
@@ -17,6 +18,7 @@ import {
 // Worker by the lane operator-step-up.
 
 const LANES = resolve(import.meta.dir, "../integration");
+const RUNBOOKS = resolve(import.meta.dir, "../../../../docs/runbooks");
 const NOW = Math.floor(Date.now() / 1000);
 
 interface Routed {
@@ -76,6 +78,101 @@ function gaps(route: OperatorRoute): string[] {
   }
   return found;
 }
+
+/** `:problemId`, `<problem>` and `:id` are the same place in a path. */
+const shape = (path: string): string => path.replace(/:[A-Za-z_]+|<[^>]+>/g, ":");
+const operatorRoute = (path: string): OperatorRoute | undefined =>
+  OPERATOR_ROUTES.find((route) => route.path === path);
+/** The heading a link like INDEX.md#hide-or-restore leads to. */
+const anchor = (heading: string): string => heading.toLowerCase().replaceAll(" ", "-");
+
+/** What an operator who follows this text would find wrong. */
+function wrongInstructions(name: string, text: string, index: string): string[] {
+  const found: string[] = [];
+  // Artifact routes are matched by hand, so only the manifest lists them. The
+  // retractions of evidence and reviews are mounted for every method.
+  const mounted = new Set([
+    ...routers()
+      .flatMap((app) => app.routes)
+      .map((route) => `${route.method} ${shape(route.path)}`),
+    ...DISCLOSED_OPERATIONS.map((route) => `${route.method} ${shape(route.honoPath)}`),
+  ]);
+  for (const [, method, path] of text.matchAll(
+    /`(GET|POST|PUT|DELETE) (\/(?:v1|internal)\/[^`?]+)[^`]*`/g,
+  ))
+    if (![method, "ALL"].some((verb) => mounted.has(`${verb} ${shape(path as string)}`)))
+      found.push(`${name}: no route ${method} ${path}`);
+
+  // Each complete body belongs to the last operator command named before it.
+  for (const block of text.matchAll(/```json\n([\s\S]*?)```/g)) {
+    if (!block[1]?.includes("step_up_authenticated_at")) continue;
+    const path = [...text.slice(0, block.index).matchAll(/`POST (\/v1\/operators\/[^`]+)`/g)].at(
+      -1,
+    );
+    const route = operatorRoute(path?.[1] ?? "");
+    if (route?.schema.safeParse(JSON.parse(block[1])).success !== true)
+      found.push(`${name}: a body that ${path?.[1]} refuses`);
+  }
+
+  // INDEX.md holds the bodies. Everywhere else a command links to its own body.
+  if (text === index) return found;
+  const sections = new Map(
+    index
+      .split("\n### ")
+      .slice(1)
+      .map((section) => [anchor(section.slice(0, section.indexOf("\n"))), section]),
+  );
+  for (const [, open, path, target] of text.matchAll(
+    /(\[)?`POST (\/v1\/operators\/[^`]+)`(?:\]\(INDEX\.md#([a-z-]+)\))?/g,
+  ))
+    if (open === undefined || !sections.get(target ?? "")?.includes(`\`POST ${path}\``))
+      found.push(`${name}: no way from ${path} to its body`);
+  return found;
+}
+
+describe("operator commands in the runbooks (ejsx.30)", () => {
+  const index = readFileSync(join(RUNBOOKS, "INDEX.md"), "utf8");
+
+  test("every route exists, every body is accepted and every command leads to its body", () => {
+    const files = readdirSync(RUNBOOKS).filter((file) => file.endsWith(".md"));
+    expect(files.length).toBeGreaterThan(12);
+    expect(
+      files.flatMap((file) =>
+        wrongInstructions(file, readFileSync(join(RUNBOOKS, file), "utf8"), index),
+      ),
+    ).toEqual([]);
+  });
+
+  test("PLANTED: a missing route, a refused body and a command without its body are found", () => {
+    const command = "POST /v1/operators/content-control";
+    const linked = `[\`${command}\`](INDEX.md#hide-or-restore)`;
+    const body = (fields: object) => `${linked}\n\`\`\`json\n${JSON.stringify(fields)}\n\`\`\``;
+    const complete = {
+      target_id: "P-4DSP",
+      target_kind: "problem",
+      action: "hide",
+      reason: "The text names a private person.",
+      step_up_authenticated_at: NOW,
+    };
+    for (const [text, expected] of [
+      [body(complete), []],
+      [
+        body(without(complete, "target_kind")),
+        ["x: a body that /v1/operators/content-control refuses"],
+      ],
+      [
+        "`POST /v1/fellows/:fellowId/lifecycle`",
+        ["x: no route POST /v1/fellows/:fellowId/lifecycle"],
+      ],
+      [`\`${command}\``, ["x: no way from /v1/operators/content-control to its body"]],
+      [
+        `[\`${command}\`](INDEX.md#resolve-a-report)`,
+        ["x: no way from /v1/operators/content-control to its body"],
+      ],
+    ] as const)
+      expect(wrongInstructions("x", text, index)).toEqual([...expected]);
+  });
+});
 
 describe("operator changes (ejsx.9)", () => {
   test("the table lists exactly the mounted routes that change something", () => {

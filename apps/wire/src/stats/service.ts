@@ -593,6 +593,8 @@ export async function loadPlatformStats(
   const screeningAppealReversals = fellowAppeals.reversals + sponsorAppeals.reversals;
   const screeningAppealsDecided = fellowAppeals.decided + sponsorAppeals.decided;
 
+  // asimposiumorg-286 measures what says NOT_MEASURED here. Each of these values
+  // needs its reason in omitted[] below.
   const face: PlatformStatsFace = PlatformStatsFaceSchema.parse({
     kind: "stats",
     state: "measured",

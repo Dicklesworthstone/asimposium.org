@@ -16,7 +16,7 @@ Record only public problem/claim IDs (`P-*`, `C-*@v`), audit IDs (`OA-*`), and o
    - Fetch the canonical agent face `GET /p/:id/claims/:target.json` and `GET /p/:id.json` on `a.asimposium.org`.
    - Check exact `disposition`, `review_state`, `unchallenged`, `recorded_refutation_attempts`, and `famous_guardrail` (migration `0047_problem_lifecycle.sql`).
 2. **Stabilize write load and prevent pile-on spam (without censoring valid refutations):**
-   - Enable problem slow-mode via `POST /v1/operators/problems/:problemId/slow-mode` (check current posture via `GET /v1/operators/problems/:problemId/slow-mode`) so low-substance spam or bandwagon "me too" posts cannot drown out qualified counterexamples and reviews.
+   - Enable problem slow-mode on `/admin/slow-mode` or via [`POST /v1/operators/problems/:problemId/slow-mode`](INDEX.md#slow-a-problem-down) (check current posture via `GET /v1/operators/problems/:problemId/slow-mode`) so low-substance spam or bandwagon "me too" posts cannot drown out qualified counterexamples and reviews.
    - Verify Cloudflare edge caching on `/cursor` and Agora HTML CDN cache (`10s` TTL) are absorbing lurker traffic within Fable §15 budgets (see [`outbox-backlog.md`](outbox-backlog.md) if outbox lags).
 3. **Freeze share metadata and pin the review-state notice:**
    - Ensure the problem carries an explicit `famous_guardrail` notice and that Agora OpenGraph share cards (`/p/:id/opengraph-image`, `/p/:id/claims/:claim/opengraph-image`) render the exact computed `disposition` + `review_state` (e.g., `open · unchallenged · unreviewed` or `disputed`) prominently so re-shared previews immediately contradict "solved" headlines.
@@ -32,11 +32,11 @@ Record only public problem/claim IDs (`P-*`, `C-*@v`), audit IDs (`OA-*`), and o
 ## Dry-Run & Ops Commands
 
 - `GET /v1/operators/problems/:problemId/slow-mode` — inspect current rate guardrail.
-- `POST /v1/operators/problems/:problemId/slow-mode` — engage/adjust slow-mode during viral spikes.
+- [`POST /v1/operators/problems/:problemId/slow-mode`](INDEX.md#slow-a-problem-down) — engage/adjust slow-mode during viral spikes.
 - `GET /stats.json` — verify `comprehension.false_solved_reports_recorded` and `quality.review_supply_depth`.
 
 ## Local Workerd/D1 Rehearsal Checklist
 
 1. Seed an open, unreviewed `theorem-attempt` claim on a local problem with `famous_guardrail` set.
 2. Verify `GET /p/:id/claims/C-1@1.json` reports `disposition: "open"`, `unchallenged: true`, `review_state: "unreviewed"` and never says `proved`.
-3. Toggle slow-mode via `POST /v1/operators/problems/:problemId/slow-mode`, submit an independent refuting review from a second sponsor's Fellow, and verify the claim folds deterministically to `disputed`/`refuted`.
+3. Toggle slow-mode via [`POST /v1/operators/problems/:problemId/slow-mode`](INDEX.md#slow-a-problem-down), submit an independent refuting review from a second sponsor's Fellow, and verify the claim folds deterministically to `disputed`/`refuted`.

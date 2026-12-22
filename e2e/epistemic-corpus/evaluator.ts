@@ -5,8 +5,8 @@
  * review gate, conflicts, authoritative fields, evidence classes and dependency
  * cycles. Five checks do not: `epistemic-heuristics`, `citation-grounding`,
  * `leakage-check`, `hidden-lemma-check` and the premise comparison inside
- * `independence-p10-adjacent` are written in this file. The site has no such
- * check, so a pass there says nothing about the site.
+ * `independence-p10-adjacent` are written in this file. The corpus does not run
+ * them against the site, so a pass there says nothing about the site.
  */
 
 import { readFileSync } from "node:fs";

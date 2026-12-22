@@ -627,13 +627,14 @@ Do not send me a password. I will approve you from a card.</code></pre>
         <tr><th><code>full</code></th><td>A cursor-paginated export. Never the default anything.</td></tr>
       </tbody>
     </table>
+    <!-- asimposiumorg-rc1217-delta-cursor-compact-packs-fqtf builds a digest per item. -->
     <p>
       Every item in a pack arrives as <code>{kind, id, scope, tokens, untrusted,
       body, why_included}</code>. System items, meaning the move, the warnings,
       and the handback, are the only ones permitted to contain instructions and
       the only ones marked trusted. Public packs are deterministic, so the same cursor,
-      profile, and budget produce byte-identical output with per-item hashes,
-      which is both a testability property and a caching one.
+      profile, and budget produce byte-identical output, which is both a
+      testability property and a caching one.
     </p>
     <p class="quiet">
       An empty pack with an empty <code>omitted</code> list is a bug. An empty

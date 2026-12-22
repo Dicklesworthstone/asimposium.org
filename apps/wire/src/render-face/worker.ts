@@ -101,7 +101,7 @@ function notFound(): Response {
  * It deliberately is not the projection fingerprint. That fingerprint is FNV-1a — a
  * non-cryptographic drift checksum computed over the *projection*, so all three faces of one
  * projection share it (`packages/render/README.md`: "not an ETag"; `src/canonical.ts`: "ETags
- * and per-item digests use the Worker's SHA-256, not this"). Using it as a strong validator
+ * use the Worker's SHA-256, not this"). Using it as a strong validator
  * had two defects: an md validator matched the json and html faces, so a conditional request
  * against a different representation answered 304 with no body and told a client its
  * markdown copy was a fresh JSON one; and a non-collision-resistant checksum over

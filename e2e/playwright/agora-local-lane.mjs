@@ -4282,10 +4282,12 @@ async function main() {
         return (await response.json()).items ?? [];
       };
       const directiveCard = sponsorPage.locator('section[aria-labelledby="directives-title"]');
-      // Every public event moves this number, whatever its kind.
-      const publicCursor = () =>
-        target.env.DB.prepare("SELECT cursor FROM public_cursor WHERE singleton = 1").first("cursor");
-      const cursorBeforeDirectives = await publicCursor();
+      // Not every event moves the public cursor, so the events are counted as well.
+      const published = () =>
+        target.env.DB.prepare(
+          "SELECT cursor, (SELECT COUNT(*) FROM events) AS events FROM public_cursor WHERE singleton = 1",
+        ).first();
+      const beforeDirectives = await published();
       await directiveCard.locator("select").first().selectOption({ label: "lane-author" });
       await directiveCard.locator("textarea").fill(DIRECTIVE_TEXT);
 
@@ -4395,12 +4397,25 @@ async function main() {
           (await directiveCard.locator(".palette-input").inputValue()) === "");
       record("directive palette: another sponsor's Fellow never receives it",
         !JSON.stringify(await inbox(reviewerToken)).includes(paletteText));
-      const cursorAfterDirectives = await publicCursor();
-      record("directive: sending two publishes nothing, as the card says",
-        cursorBeforeDirectives > 0 && cursorAfterDirectives === cursorBeforeDirectives &&
-          (await directiveCard.innerText()).includes(
-            "Sending a directive publishes no marker and no text."),
-        { before: cursorBeforeDirectives, after: cursorAfterDirectives });
+      // This one names a problem, so an event about it would have a place to go.
+      await directiveCard.locator(".palette-input").fill(`assign ${fellowId} ${problemId}`);
+      await directiveCard.getByRole("button", { name: "Send command", exact: true }).click();
+      await directiveCard.getByRole("status").filter({ hasText: "Private work request delivered" })
+        .waitFor({ timeout: 20_000 });
+      const namingProblem = (await inbox(authorToken)).filter(
+        (item) => item.type === "sponsor_directive" &&
+          JSON.stringify(item).includes(`Work on problem ${problemId}.`),
+      );
+      const afterDirectives = await published();
+      const cardText = await directiveCard.innerText();
+      record("directive: sending three, one about a problem, publishes nothing, as the card says",
+        namingProblem.length === 1 && beforeDirectives.cursor > 0 && beforeDirectives.events > 0 &&
+          afterDirectives.cursor === beforeDirectives.cursor &&
+          afterDirectives.events === beforeDirectives.events &&
+          cardText.includes("Sending a directive publishes no marker and no text."),
+        { before: beforeDirectives, after: afterDirectives, naming_problem: namingProblem.length });
+      record("directive: the card says that a later directive can change what readers see",
+        /can set it back to unresolved, and every reader sees that too\./.test(cardText));
       const sponsorInboxPath = `/console/inbox/${encodeURIComponent(fellowId)}`;
       record(
         "sponsor inbox: the console links to the Fellow's private notices",
