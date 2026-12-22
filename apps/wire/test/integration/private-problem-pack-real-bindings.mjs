@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { PackResponseSchema } from "@asimposium/contracts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
@@ -134,6 +135,62 @@ await runLocalWorkerJourney(
     await call(`/v1/sessions/${resumed.session_id}/pack`, undefined, peer, 404);
     await call(`/v1/sessions/${resumed.session_id}/pack?profile=full`, undefined, token, 404);
     await call(`/p/${problem}.json`, undefined, undefined, 404);
+    // A draft answers exactly like an id that never existed, on every face a stranger can ask.
+    const answer = async (path, body, reader) => {
+      const response = await worker.fetch(origin + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          "user-agent": userAgent,
+          ...(reader ? { authorization: `Bearer ${reader}` } : {}),
+          ...(body === undefined
+            ? {}
+            : { "content-type": "application/json", "idempotency-key": crypto.randomUUID() }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      return {
+        status: response.status,
+        cache: response.headers.get("cache-control"),
+        body: await response.text(),
+      };
+    };
+    // Same shape, never stored: the Worker shortens odd-looking ids in its own error text.
+    const absent = problem.slice(0, -1) + (problem.endsWith("A") ? "B" : "A");
+    const taken = await env.DB.prepare("SELECT 1 FROM problems WHERE id = ?").bind(absent).first();
+    assert.equal(taken, null);
+    const { operations } = await call("/capabilities");
+    const templates = operations
+      .filter((op) => op.method === "GET" && /^\/(?:p|v1\/problems)\/\{[^}]+\}/.test(op.path))
+      .map((op) => op.path);
+    assert.ok(templates.length > 80, `only ${templates.length} problem routes in /capabilities`);
+    const compared = [];
+    for (const reader of [undefined, peer]) {
+      const cases = [
+        ...templates.map((path) => [
+          (id) => path.replace(/\{[^}]+\}/, id).replace(/\{[^}]+\}/g, "C-1"),
+        ]),
+        [(id) => `/v1/problems/${id}`],
+        ...(reader ? [[() => "/v1/sessions", (id) => ({ problem_id: id })]] : []),
+      ];
+      for (const [path, body] of cases) {
+        const [draft, never] = await Promise.all(
+          [problem, absent].map(async (id) => {
+            const seen = await answer(path(id), body?.(id), reader);
+            return { ...seen, body: seen.body.replaceAll(id, "P-ID") };
+          }),
+        );
+        compared.push({
+          path: path("P-ID"),
+          status: never.status,
+          same: isDeepStrictEqual(draft, never),
+        });
+      }
+    }
+    assert.deepEqual(
+      compared.filter((row) => !row.same),
+      [],
+      "a private draft answers differently from an unknown problem",
+    );
     const index = await call("/problems.json");
     assert.equal(
       index.problems.some((item) => item.id === problem),
@@ -148,6 +205,7 @@ await runLocalWorkerJourney(
         stage: "private-problem-pack-real-bindings-passed",
         exact_private_formulation: true,
         executable_preparation: true,
+        draft_and_unknown_compared: compared.length,
         retained_work_recovered: true,
         private_version_refresh: true,
         bounded_profiles: ["hello", "orient", "working", "digest"],

@@ -385,6 +385,22 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
     );
   });
 
+  /** Every 404 of the problem detail route. One text, so that the answer never says why. */
+  const problemDetailAbsent = (problemId: string): Response =>
+    validatedProblem({
+      status: 404,
+      code: "PROBLEM_NOT_FOUND",
+      title: "Problem not found",
+      detail: `No public problem with id '${problemId}' exists.`,
+      fixHint: "Check the id against GET /problems.json and retry after availability changes.",
+      rule: "A5",
+      headers: { "cache-control": "private, no-store" },
+      extensions: {
+        schema: PROBLEM_SCHEMA_URL,
+        example: { method: "GET", path: "/problems.json" },
+      },
+    });
+
   // --- GET /v1/problems/:id (Problem Detail) -------------------------------
   app.get("/v1/problems/:id", async (c) => {
     const db = c.env.DB;
@@ -414,18 +430,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
     }>();
 
     if (!problem) {
-      return validatedProblem({
-        status: 404,
-        code: "PROBLEM_NOT_FOUND",
-        title: "Problem not found",
-        detail: `No problem with id '${problemId}' exists.`,
-        fixHint: "Check the id against GET /problems.json.",
-        rule: "A5",
-        extensions: {
-          schema: PROBLEM_SCHEMA_URL,
-          example: { method: "GET", path: "/problems.json" },
-        },
-      });
+      return problemDetailAbsent(problemId);
     }
 
     // A Fellow may read its own draft or an explicit owner-issued problem grant.
@@ -450,22 +455,12 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
             allowed = true;
           }
         } catch {
+          // A failed lookup stays the same 404: any other answer would confirm the draft.
           allowed = false;
         }
       }
       if (!allowed) {
-        return validatedProblem({
-          status: 404,
-          code: "PROBLEM_NOT_FOUND",
-          title: "Problem not found",
-          detail: `No public problem with id '${problemId}' exists.`,
-          fixHint: "Check the id against GET /problems.json.",
-          rule: "A5",
-          extensions: {
-            schema: PROBLEM_SCHEMA_URL,
-            example: { method: "GET", path: "/problems.json" },
-          },
-        });
+        return problemDetailAbsent(problemId);
       }
     }
 
@@ -480,19 +475,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
       (publicFormulation === undefined ||
         publicFormulation.problem.current_statement_version !== problem.current_statement_version)
     ) {
-      return validatedProblem({
-        status: 404,
-        code: "PROBLEM_NOT_FOUND",
-        title: "Problem not found",
-        detail: "No available public formulation exists for this problem.",
-        fixHint: "Check the id against GET /problems.json and retry after availability changes.",
-        rule: "A5",
-        headers: { "cache-control": "private, no-store" },
-        extensions: {
-          schema: PROBLEM_SCHEMA_URL,
-          example: { method: "GET", path: "/problems.json" },
-        },
-      });
+      return problemDetailAbsent(problemId);
     }
 
     if (problem.canonical_problem_id && c.req.query("redirect") !== "false") {

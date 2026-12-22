@@ -284,6 +284,11 @@ The production checkpoint verification pin provisioned on November 24, 2026 is
 Use the pin from this operator record when checking a backup signed under that
 key ID.
 
+Staging signs with its own key, provisioned on December 22, 2026:
+`staging-checkpoint-2026-12=a7e833814aa3d6972002713382e22d0ea55bd81522b228671f935d5cba539762`.
+A production key never signs for staging, and neither pin checks the other site's
+backups or exports.
+
 `CHECKPOINT_SIGNING_KEY` and `CHECKPOINT_VERIFY_KEYS` must be configured, with
 the signing key's public key explicitly pinned in the verification keyring.
 The checkpoint signer runs before the backup task. Missing keys return an

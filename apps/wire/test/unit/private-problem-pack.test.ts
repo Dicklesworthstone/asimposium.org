@@ -331,7 +331,21 @@ test("private working packs recover prior-session work without disclosing anothe
   expect(JSON.stringify(peerPack)).toContain(FORMULATION.statement);
   expect(JSON.stringify(peerPack)).not.toContain("AUTHOR_PRIVATE_");
   const unbound = await f.enroll("private-pack-unbound-peer");
-  expect((await f.call(`/v1/problems/${f.problemId}`, undefined, unbound.token)).status).toBe(404);
+  // A draft that the reader may not see answers exactly like an id that never existed.
+  for (const token of [null, unbound.token]) {
+    const answers = await Promise.all(
+      [f.problemId, "P-NEVER"].map(async (id) => {
+        const response = await f.call(`/v1/problems/${id}`, undefined, token);
+        return {
+          status: response.status,
+          cache: response.headers.get("cache-control"),
+          body: (await response.text()).replaceAll(id, "P-ID"),
+        };
+      }),
+    );
+    expect(answers[0]).toEqual(answers[1]);
+    expect(answers[0]).toMatchObject({ status: 404, cache: "private, no-store" });
+  }
   expect((await f.call("/v1/sessions", { problem_id: f.problemId }, unbound.token)).status).toBe(
     404,
   );

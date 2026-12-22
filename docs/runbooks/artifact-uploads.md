@@ -59,7 +59,9 @@ objects for at least 24 hours: **do not delete or overwrite a staging key while
 any of its original or renewed PUT capabilities remain valid**. Its signed `If-None-Match: *` condition
 makes upload create-only only while that key remains occupied. Completion cleans
 its staging copies; abandoned or expired staging requires lifecycle cleanup. Never apply staging expiration to
-`cas/sha256/`, immutable manifests, or the audit log. Provider configuration,
+`cas/sha256/`, immutable manifests, or the audit log. The staging bucket has carried
+the rule `expire-incoming-artifacts` (prefix `incoming/artifacts/`, one day) since
+December 22, 2026. Provider configuration,
 migrations, lifecycle policies, and deployment are not performed by committing
 these files.
 
