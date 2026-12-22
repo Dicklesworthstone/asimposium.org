@@ -85,6 +85,14 @@ const HardPolicyCategorySchema = z.enum([
 export const SCREENING_APPEAL_CODE = "SPONSOR_APPEAL_AVAILABLE" as const;
 
 /**
+ * The private review case that keeps exactly these bytes. Required: an answer
+ * that names no case would promise a review that nobody can give. A reviewer's
+ * decision reaches the author's inbox as a moderation_outcome notice naming
+ * this case; a release publishes only the identical bytes.
+ */
+const RetainedCaseIdSchema = z.string().regex(/^QC-[0-9A-HJKMNP-TV-Z]{26}$/);
+
+/**
  * A quarantine is an accepted private hold, not a public ledger write. Its
  * response deliberately omits detector detail, submitted bytes, prompt data,
  * scores, and model identity (Fable §7.7 / ADR-18).
@@ -94,15 +102,7 @@ const ScreeningScreenHoldResponseSchema = z
     code: z.literal("SCREENING_HOLD"),
     coarse_category: ScreeningCoarseCategorySchema,
     appeal: z.literal(SCREENING_APPEAL_CODE),
-    /**
-     * The private review case holding exactly these bytes. A reviewer's
-     * decision reaches the author's inbox as a moderation_outcome notice
-     * naming this case; a release publishes only the identical bytes.
-     */
-    case_id: z
-      .string()
-      .regex(/^QC-[0-9A-HJKMNP-TV-Z]{26}$/)
-      .optional(),
+    case_id: RetainedCaseIdSchema,
   })
   .strict();
 
@@ -118,10 +118,7 @@ const ScreeningPostureHoldResponseSchema = z
   .object({
     code: z.literal("SCREENING_HOLD"),
     appeal: z.literal(SCREENING_APPEAL_CODE),
-    case_id: z
-      .string()
-      .regex(/^QC-[0-9A-HJKMNP-TV-Z]{26}$/)
-      .optional(),
+    case_id: RetainedCaseIdSchema,
     posture: z.literal("quarantine-first"),
   })
   .strict();
@@ -132,23 +129,39 @@ export const ScreeningPromotionHoldResponseSchema = z.union([
 ]);
 export type ScreeningPromotionHoldResponse = z.infer<typeof ScreeningPromotionHoldResponseSchema>;
 
-/** A hard-policy refusal has the same intentionally starved public shape, plus
- * an optional opaque case_id (QC-...) so the accountable sponsor can appeal
- * automated rejections without learning any detector or pattern detail (ADR-18). */
-export const ScreeningPromotionDeniedResponseSchema = z
+/** A hard-policy refusal has the same intentionally starved public shape. Its
+ * opaque case_id lets the accountable sponsor appeal an automated rejection
+ * without learning any detector or pattern detail (ADR-18). A machine refusal
+ * is not a human rejection; the sponsor may appeal a subsequent rejection by
+ * the first operator through the existing independent-review workflow. */
+const ScreeningScreenDenialResponseSchema = z
   .object({
     code: z.literal("POLICY_DENIED"),
     coarse_category: HardPolicyCategorySchema,
     appeal: z.literal(SCREENING_APPEAL_CODE),
-    /** Exact private candidate retained for operator review. A machine refusal
-     * is not a human rejection; the sponsor may appeal a subsequent rejection
-     * by the first operator through the existing independent-review workflow. */
-    case_id: z
-      .string()
-      .regex(/^QC-[0-9A-HJKMNP-TV-Z]{26}$/)
-      .optional(),
+    case_id: RetainedCaseIdSchema,
   })
   .strict();
+
+/**
+ * A person rejected exactly these bytes, and the sponsor may appeal. It is not
+ * the screen's verdict, so it carries no category: the case may have opened
+ * because screening was down or because the author's posture held the write, and
+ * then the screen refused nothing (asimposiumorg-rc1222-epic-ejsx.75).
+ */
+const ScreeningReviewerRejectionResponseSchema = z
+  .object({
+    code: z.literal("POLICY_DENIED"),
+    review: z.literal("rejected"),
+    appeal: z.literal(SCREENING_APPEAL_CODE),
+    case_id: RetainedCaseIdSchema,
+  })
+  .strict();
+
+export const ScreeningPromotionDeniedResponseSchema = z.union([
+  ScreeningScreenDenialResponseSchema,
+  ScreeningReviewerRejectionResponseSchema,
+]);
 export type ScreeningPromotionDeniedResponse = z.infer<
   typeof ScreeningPromotionDeniedResponseSchema
 >;

@@ -296,9 +296,9 @@ test("body and reference labels share the complete policy boundary and coarse de
     assert.equal(denied.ok, false);
     if (denied.ok) return;
     assert.equal(denied.response.status, 403);
-    assert.equal(
-      ScreeningPromotionDeniedResponseSchema.parse(await denied.response.json()).coarse_category,
-      "injection",
+    assert.partialDeepStrictEqual(
+      ScreeningPromotionDeniedResponseSchema.parse(await denied.response.json()),
+      { coarse_category: "injection" },
     );
     assert.equal(f.screens(), 0, "the deterministic screen runs before paid inference");
     assert.deepEqual(f.state(), before);

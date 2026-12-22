@@ -340,8 +340,27 @@ test("promotion policy responses expose only a coarse category and appeal path",
   ).toBe(false);
   const retainedDenial = ScreeningPromotionDeniedResponseSchema.parse(denied);
   expect(retainedDenial.case_id).toMatch(/^QC-[0-9A-HJKMNP-TV-Z]{26}$/);
-  const { case_id: _caseId, ...unretainedDenial } = retainedDenial;
-  expect(ScreeningPromotionDeniedResponseSchema.safeParse(unretainedDenial).success).toBe(true);
+  const rejection = await fixture(
+    new URL("../fixtures/valid/screening-promotion-reviewer-rejection.json", import.meta.url),
+  );
+  expect(ScreeningPromotionDeniedResponseSchema.safeParse(rejection).success).toBe(true);
+  expect(ScreeningPromotionPolicyResponseSchema.safeParse(rejection).success).toBe(true);
+  expect(ScreeningPromotionHoldResponseSchema.safeParse(rejection).success).toBe(false);
+  // No answer may promise or refuse a review without naming its case (ejsx.26),
+  // and a person's rejection never names a screen category (ejsx.75).
+  for (const name of [
+    "screening-promotion-hold-without-case",
+    "screening-promotion-denied-without-case",
+    "screening-promotion-reviewer-rejection-names-category",
+  ])
+    expect(
+      ScreeningPromotionPolicyResponseSchema.safeParse(
+        await fixture(new URL(`../fixtures/invalid/${name}.json`, import.meta.url)),
+      ).success,
+      name,
+    ).toBe(false);
+  const { case_id: _caseId, ...caselessPostureHold } = postureHold as Record<string, unknown>;
+  expect(ScreeningPromotionHoldResponseSchema.safeParse(caselessPostureHold).success).toBe(false);
   expect(
     ScreeningPromotionDeniedResponseSchema.safeParse(
       await fixture(

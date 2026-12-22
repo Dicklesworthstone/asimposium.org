@@ -116,6 +116,12 @@ await runModerationJourney(
       statement,
       falsifier: "A counterexample.",
     });
+    const reviewerRejection = (caseId) => ({
+      code: "POLICY_DENIED",
+      review: "rejected",
+      appeal: "SPONSOR_APPEAL_AVAILABLE",
+      case_id: caseId,
+    });
     const HELD = "For all natural n, n * 0 = 0, read as an unusual phrasing the screen holds.";
 
     // 1. A hold opens one private case; the work is not lost.
@@ -307,9 +313,8 @@ await runModerationJourney(
     });
     before = await events();
     const denied = await call(`/v1/sessions/${session}/promote`, promoteBody(CHANGED), author, 403);
-    assert.equal(denied.code, "POLICY_DENIED");
-    assert.deepEqual(Object.keys(denied).sort(), ["appeal", "case_id", "coarse_category", "code"]);
-    assert.equal(denied.case_id, heldAgain.case_id);
+    // The reviewer refused these bytes, so no screen category appears (ejsx.75).
+    assert.deepEqual(denied, reviewerRejection(heldAgain.case_id));
     assert.equal(await events(), before);
 
     // 5b. asimposiumorg-qi6t: a clean screen of held bytes closes the hold in
@@ -1336,6 +1341,54 @@ await runModerationJourney(
       );
       for (const face of [stored, answered, sponsorView, await call("/moderation/log.json")])
         assert.doesNotMatch(JSON.stringify(face), /later_screening|score_bands/);
+
+      // A reviewer rejects the case that the outage opened. Every retry of the
+      // same bytes is refused, never held, and the sponsor's appeal still works
+      // (asimposiumorg-rc1222-epic-ejsx.75).
+      await operatorCall(
+        "POST",
+        "/v1/operators/quarantine/decision",
+        "operator.quarantine.decide",
+        {
+          case_id: outage.case_id,
+          decision: "confirm_rejection",
+          reason: "Reviewed the exact candidate that waited during the outage.",
+        },
+      );
+      const beforeRetries = await kept();
+      for (const retryMode of ["pass", "unavailable", mode]) {
+        await fixtures.setScreenMode(retryMode);
+        assert.deepEqual(await attempt(delayed, 403), reviewerRejection(outage.case_id));
+      }
+      assert.deepEqual(await kept(), beforeRetries, "a refused retry stores nothing");
+      const filedAppeal = await sponsorCall(
+        sponsor,
+        "POST",
+        "/v1/sponsors/screening-appeals",
+        "sponsor.screening-appeals.submit",
+        { case_id: outage.case_id, statement: "Please review this finite statement again." },
+        200,
+        "/v1/sponsors/screening-appeals",
+        `outage-rejection-appeal-${mode}`,
+      );
+      const reversed = await sponsorCall(
+        APPELLATE,
+        "POST",
+        "/v1/operators/screening-appeals/decision",
+        "operator.screening-appeals.decide",
+        {
+          appeal_id: filedAppeal.appeal_id,
+          decision: "release",
+          reason: "The statement is an ordinary test sentence.",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
+        },
+        200,
+        "/v1/operators/screening-appeals/decision",
+        `outage-rejection-release-${mode}`,
+        "operator",
+      );
+      assert.equal(reversed.state, "released");
+      assert.match((await attempt(delayed, 201)).claim_id, /^C-/);
     }
     assert.equal(unstoredAnswers[0].code, "SCREENING_DECISION_UNAVAILABLE");
     for (const answer of unstoredAnswers)
@@ -1594,6 +1647,19 @@ await runModerationJourney(
     for (const entry of postureEntries.filter((item) => item.action === "quarantined")) {
       assert.equal(entry.category, "author-posture", "the log names the posture, not the verdict");
     }
+    // A reviewer rejects a write that only the posture held. The author learns
+    // that, and still not what the screen said (ejsx.75).
+    const REJECTED_POSTURE = "For all natural n, n + 2 > n, held only by the posture.";
+    const postureOnly = await flaggedPromote(REJECTED_POSTURE, 202);
+    await operatorCall("POST", "/v1/operators/quarantine/decision", "operator.quarantine.decide", {
+      case_id: postureOnly.case_id,
+      decision: "confirm_rejection",
+      reason: "Reviewed the exact candidate under the current posture.",
+    });
+    assert.deepEqual(
+      await flaggedPromote(REJECTED_POSTURE, 403),
+      reviewerRejection(postureOnly.case_id),
+    );
     const flaggedInbox = await call("/v1/inbox", undefined, flagged, 200);
     const postureNotices = flaggedInbox.items.filter(
       (notice) => notice.type === "moderation_outcome" && notice.target_id === three[0].fellow_id,

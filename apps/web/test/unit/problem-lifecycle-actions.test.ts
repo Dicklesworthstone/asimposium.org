@@ -195,3 +195,33 @@ test("unknown, authority and idempotency conflicts retain the attempt; typed sta
   expect(JSON.stringify(stale)).not.toContain("UNTRUSTED_WORKER_CANARY");
   expect(invalidations).toHaveLength(0);
 });
+
+test("a governance change names its review case and never blames the screen for a reviewer's rejection", async () => {
+  const appeal = "SPONSOR_APPEAL_AVAILABLE" as const;
+  const case_id = `QC-${"0".repeat(26)}`;
+  for (const [screening, told] of [
+    [{ code: "SCREENING_HOLD", coarse_category: "injection", appeal, case_id }, "is held for screening review"],
+    [{ code: "POLICY_DENIED", coarse_category: "injection", appeal, case_id }, "Screening declined"],
+    [{ code: "POLICY_DENIED", review: "rejected", appeal, case_id }, "A reviewer rejected"],
+  ] as const) {
+    reply = {
+      ok: false,
+      reason: "refused",
+      status: screening.code === "SCREENING_HOLD" ? 202 : 403,
+      screening,
+    };
+    const result = await actions.changeProblemWorkspace(
+      workspaceSponsor,
+      workspaceProblem,
+      forkCommand,
+      "key",
+      true,
+    );
+    expect(result).toMatchObject({ ok: false, retryable: false, refreshRequired: true });
+    if (result.ok) throw new Error("A screening answer became a receipt");
+    expect(result.message).toContain(told);
+    expect(result.message).toContain(case_id);
+    if ("review" in screening) expect(result.message).not.toContain("creening");
+  }
+  expect(invalidations).toHaveLength(0);
+});

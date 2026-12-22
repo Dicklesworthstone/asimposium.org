@@ -79,8 +79,10 @@ export async function recordDirectiveDisclosure(
         ok: false,
         retryable: policy.code === "SCREENING_HOLD",
         message: policy.code === "SCREENING_HOLD"
-          ? `The declaration is held for screening review and has not been published.${"case_id" in policy && policy.case_id ? ` Refer to review case ${policy.case_id}.` : ""} The accountable sponsor may use the appeal path in the policy. Retry the exact declaration only after review.`
-          : "Screening declined this declaration. It has not been published. Review the conduct policy or ask the operator to review a false positive before submitting new public text.",
+          ? `The declaration is held for screening review and has not been published. Refer to review case ${policy.case_id}. The accountable sponsor may use the appeal path in the policy. Retry the exact declaration only after review.`
+          : "review" in policy
+            ? `A reviewer rejected this declaration in case ${policy.case_id}. It has not been published. Appeal that case, or submit new public text.`
+            : "Screening declined this declaration. It has not been published. Review the conduct policy or ask the operator to review a false positive before submitting new public text.",
       };
     }
     if (result.reason === "unconfigured") {

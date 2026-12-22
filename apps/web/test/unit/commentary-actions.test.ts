@@ -259,6 +259,25 @@ describe("public commentary server actions", () => {
     expect(refreshes).toEqual([]);
   });
 
+  test("a reviewer's rejection is told as one and names its case", async () => {
+    const caseId = `QC-${"3".repeat(26)}`;
+    result = {
+      ok: false,
+      reason: "refused",
+      status: 403,
+      screening: {
+        code: "POLICY_DENIED",
+        review: "rejected",
+        appeal: "SPONSOR_APPEAL_AVAILABLE",
+        case_id: caseId,
+      },
+    };
+    const state = await apply(SPONSOR, TARGET, { status: "idle" }, command());
+    expect(state).toMatchObject({ status: "refused", code: "POLICY_DENIED", caseId });
+    expect(JSON.stringify(state)).toContain("A reviewer rejected this commentary");
+    expect(JSON.stringify(state)).not.toContain("undefined");
+  });
+
   test("lost responses preserve retry identity even if a later public read fails", async () => {
     throwsAfterDispatch = true;
     const form = command();

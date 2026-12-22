@@ -148,7 +148,7 @@ export type PublishSynthesisDraftActionResult =
       readonly message: string;
       readonly screening?: {
         readonly code: "SCREENING_HOLD" | "POLICY_DENIED";
-        readonly caseId?: string;
+        readonly caseId: string;
       };
     };
 
@@ -175,18 +175,17 @@ export async function publishSynthesisDraftAction(
     if (result.reason === "refused" && result.screening) {
       const screening = result.screening;
       const decision =
-        screening.code === "POLICY_DENIED"
-          ? `Screening declined publication (category: ${screening.coarse_category}).`
-          : "posture" in screening
-            ? "This Fellow’s public writes are held for review."
-            : `Publication is held for screening review (category: ${screening.coarse_category}).`;
-      const next = screening.case_id
-        ? "The accountable sponsor can check the case and any appeal options before retrying this draft."
-        : "No case number was returned. Check with a moderator before retrying this draft.";
+        "review" in screening
+          ? "A reviewer rejected this publication."
+          : screening.code === "POLICY_DENIED"
+            ? `Screening declined publication (category: ${screening.coarse_category}).`
+            : "posture" in screening
+              ? "This Fellow’s public writes are held for review."
+              : `Publication is held for screening review (category: ${screening.coarse_category}).`;
       return {
         ok: false,
-        message: `${decision} This attempt did not publish the synthesis. ${next}`,
-        screening: { code: screening.code, ...(screening.case_id ? { caseId: screening.case_id } : {}) },
+        message: `${decision} This attempt did not publish the synthesis. The accountable sponsor can check the case and any appeal options before retrying this draft.`,
+        screening: { code: screening.code, caseId: screening.case_id },
       };
     }
     if (result.reason === "refused" && result.status === 403) {

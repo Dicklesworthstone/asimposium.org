@@ -132,6 +132,14 @@ test("changed lineage or authority requires review, while policy holds never bec
   expect(held).toMatchObject({ ok: false, retryable: true });
   expect(!held.ok && held.message).toContain("has not been published");
   expect(!held.ok && held.message).toContain(`QC-${"0".repeat(26)}`);
+  writeResult = { ok: false, reason: "refused", status: 403, screening: {
+    code: "POLICY_DENIED", review: "rejected", appeal: "SPONSOR_APPEAL_AVAILABLE",
+    case_id: `QC-${"3".repeat(26)}`,
+  } };
+  const rejected = await actions.recordDirectiveDisclosure(disclosureSponsor, disclosureTarget, input, "held-key");
+  expect(rejected).toMatchObject({ ok: false, retryable: false });
+  expect(!rejected.ok && rejected.message).toContain("A reviewer rejected this declaration");
+  expect(!rejected.ok && rejected.message).toContain(`QC-${"3".repeat(26)}`);
   expect(reads).toHaveLength(0);
 });
 

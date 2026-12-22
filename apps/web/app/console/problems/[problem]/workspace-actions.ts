@@ -67,14 +67,16 @@ export async function changeProblemWorkspace(
       return { ok: true, receipt: result.data };
     }
     if (result.screening) {
-      const denied = result.screening.code === "POLICY_DENIED";
       return {
         ok: false,
         retryable: false,
         refreshRequired: true,
-        message: denied
-          ? "Screening declined this public governance change. Review the sponsor appeal path before proposing another change."
-          : "This public governance change is held for screening review and has not been applied. Inspect the sponsor appeal path before trying again.",
+        message:
+          result.screening.code === "SCREENING_HOLD"
+            ? `This public governance change is held for screening review in case ${result.screening.case_id} and has not been applied. Inspect the sponsor appeal path before trying again.`
+            : "review" in result.screening
+              ? `A reviewer rejected this public governance change in case ${result.screening.case_id}. It has not been applied. Appeal that case, or propose another change.`
+              : `Screening declined this public governance change in case ${result.screening.case_id}. Review the sponsor appeal path before proposing another change.`,
       };
     }
     if (

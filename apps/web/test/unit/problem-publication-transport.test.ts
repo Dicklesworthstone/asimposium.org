@@ -148,8 +148,9 @@ test("synthesis publication recognizes private screening decisions and only acce
   const publish = () => stoaPublishSynthesisDraft(publicationSponsor, publicationProblem, id);
   for (const [status, screening] of [
     [202, { code: "SCREENING_HOLD", appeal, coarse_category: "off-topic", case_id: caseId }],
-    [202, { code: "SCREENING_HOLD", appeal, posture: "quarantine-first" }],
+    [202, { code: "SCREENING_HOLD", appeal, posture: "quarantine-first", case_id: caseId }],
     [403, { code: "POLICY_DENIED", appeal, coarse_category: "spam-commercial", case_id: caseId }],
+    [403, { code: "POLICY_DENIED", appeal, review: "rejected", case_id: caseId }],
   ] as const) {
     globalThis.fetch = mock(async () => Response.json(screening, { status })) as unknown as typeof fetch;
     expect(await publish()).toMatchObject({ ok: false, reason: "refused", status, screening });

@@ -6,9 +6,7 @@ import {
   type CommentaryListResponse,
   CommentaryListResponseSchema,
   type ProblemCode,
-  SCREENING_APPEAL_CODE,
   ScreeningCoarseCategorySchema,
-  ScreeningPromotionDeniedResponseSchema,
   type SponsorCommentaryPostRequest,
   type SponsorCommentaryTombstoneRequest,
 } from "@asimposium/contracts";
@@ -33,6 +31,7 @@ import {
 import { screenWithProvider } from "../screening/provider.ts";
 import {
   type PublicCandidateScreener,
+  rejectedCaseResponse,
   screeningHoldResponse,
   screenPublicCandidate,
 } from "../screening/public-candidate.ts";
@@ -599,29 +598,14 @@ export class CommentaryService {
           stored.input_digest,
         )) ?? stored;
       if (resolved.state === "released") return undefined;
-      const category = ScreeningCoarseCategorySchema.safeParse(resolved.coarse_category);
-      const safeCategory = category.success ? category.data : "provider-unavailable";
       if (resolved.state === "pending") {
-        return screeningHoldResponse(safeCategory, resolved.case_id);
+        const category = ScreeningCoarseCategorySchema.safeParse(resolved.coarse_category);
+        return screeningHoldResponse(
+          category.success ? category.data : "provider-unavailable",
+          resolved.case_id,
+        );
       }
-      if (resolved.state === "rejected") {
-        const denied = ScreeningPromotionDeniedResponseSchema.safeParse({
-          code: "POLICY_DENIED",
-          coarse_category: safeCategory,
-          appeal: SCREENING_APPEAL_CODE,
-          case_id: resolved.case_id,
-        });
-        if (denied.success) {
-          return new Response(JSON.stringify(denied.data), {
-            status: 403,
-            headers: {
-              "content-type": "application/json; charset=utf-8",
-              "cache-control": "private, no-store",
-            },
-          });
-        }
-        return screeningHoldResponse("provider-unavailable", resolved.case_id);
-      }
+      if (resolved.state === "rejected") return rejectedCaseResponse(resolved);
     }
     return undefined;
   }

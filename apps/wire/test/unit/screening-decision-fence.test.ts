@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import type { Env } from "../../src/env";
 import { writeLedgerEvent } from "../../src/krater/krater";
-import { sponsorScreeningCases } from "../../src/moderation/appeals-store";
+import { sponsorScreeningCases, submitScreeningAppeal } from "../../src/moderation/appeals-store";
 import { operatorQuarantineQueue } from "../../src/moderation/operator-http";
 import { recordRefusal } from "../../src/moderation/posture";
 import { decideScreeningCase, listPendingCases } from "../../src/moderation/store";
@@ -636,6 +636,93 @@ describe("an answer never claims a screening case that is not stored (ejsx.26)",
       expect(stored(f)).toEqual(before);
     } finally {
       log.mockRestore();
+      f.sql.close();
+    }
+  });
+
+  test("bytes that a reviewer rejected are refused on every retry, whatever opened the case (ejsx.75)", async () => {
+    for (const [opened, posture] of [
+      [OUTAGE, false],
+      [PASS, true],
+      [HOLD, false],
+      [BOUNDARY, false],
+      [REJECT, false],
+    ] as const) {
+      const f = await publicationContextFixture();
+      try {
+        if (posture) await engagePosture(f);
+        const first = await screenAs(f, opened);
+        const { case_id: caseId } = (await first.json()) as { case_id: string };
+        await decide(f, caseId, "confirm_rejection");
+        const before = stored(f);
+        for (const retry of [PASS, HOLD, REJECT, BOUNDARY, OUTAGE]) {
+          const answer = await screenAs(f, retry);
+          expect(answer.status).toBe(403);
+          expect(answer.headers.get("cache-control")).toBe("private, no-store");
+          expect(await answer.json()).toEqual({
+            code: "POLICY_DENIED",
+            review: "rejected",
+            appeal: "SPONSOR_APPEAL_AVAILABLE",
+            case_id: caseId,
+          });
+        }
+        expect(stored(f)).toEqual(before);
+        const appeal = await submitScreeningAppeal(
+          f.db,
+          SPONSOR,
+          { case_id: caseId, statement: "Please review this exact candidate again." },
+          "appeal-after-rejection",
+        );
+        expect(appeal).toMatchObject({ case_id: caseId, state: "pending" });
+      } finally {
+        f.sql.close();
+      }
+    }
+  });
+
+  test("an old machine rejection stands until a new screen passes, and is never answered as held", async () => {
+    for (const category of ["injection", "provider-unavailable"]) {
+      const f = await publicationContextFixture();
+      try {
+        const caseId = await heldCase(f);
+        // The Worker no longer writes such rows; earlier versions did.
+        f.sql.exec(`UPDATE screening_cases SET state = 'rejected', coarse_category = '${category}',
+          decided_by = 'platform:symposiarch', decided_at = created_at,
+          decision_reason = 'Automated rejection.'`);
+        const before = stored(f);
+        for (const retry of [HOLD, REJECT, BOUNDARY, OUTAGE]) {
+          const answer = await screenAs(f, retry);
+          if (category === "injection") {
+            expect(answer.status).toBe(403);
+            expect(await answer.json()).toEqual({
+              code: "POLICY_DENIED",
+              coarse_category: "injection",
+              appeal: "SPONSOR_APPEAL_AVAILABLE",
+              case_id: caseId,
+            });
+          } else expect(answer.status).toBe(503);
+        }
+        expect(stored(f)).toEqual(before);
+        const passed = publication(await f.screen(f.input()));
+        await f.write(f.input(), passed);
+        expect(f.state().events).toHaveLength(1);
+      } finally {
+        f.sql.close();
+      }
+    }
+  });
+
+  test("a release that does not bind the write is retryable, not held", async () => {
+    const f = await publicationContextFixture();
+    try {
+      const caseId = await heldCase(f);
+      f.sql.exec("DROP TRIGGER screening_cases_binding_immutable");
+      f.sql.exec(`UPDATE screening_cases SET context_digest = '${"0".repeat(64)}'`);
+      await decide(f, caseId, "release");
+      const answer = await screenAs(f, PASS);
+      expect(answer.status).toBe(503);
+      expect(await answer.json()).toMatchObject({ code: "SCREENING_DECISION_UNAVAILABLE" });
+    } finally {
       f.sql.close();
     }
   });

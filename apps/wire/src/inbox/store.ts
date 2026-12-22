@@ -13,7 +13,7 @@ import {
   type InboxResponse,
   type ProblemFollowResponse,
   ProblemIdSchema,
-  ScreeningPromotionHoldResponseSchema,
+  ScreeningCaseIdSchema,
   SessionIdSchema,
 } from "@asimposium/contracts";
 import { ArtifactPublicationReceiptSchema } from "@asimposium/contracts/artifact-publications";
@@ -311,8 +311,6 @@ interface NoticeRow {
   source_statement_pin?: string | null;
 }
 
-const reviewCaseIdSchema = ScreeningPromotionHoldResponseSchema.options[0].shape.case_id.unwrap();
-
 /** Enrich only this returned page, without reading artifact bytes or granting
  * publication consent. A notice's exact case, problem and recipient must all
  * agree with the existing immutable publication binding. */
@@ -325,7 +323,7 @@ async function artifactPublicationNoticePaths(
     .filter(
       (row) =>
         row.notice_type === "moderation_outcome" &&
-        reviewCaseIdSchema.safeParse(row.target_id).success &&
+        ScreeningCaseIdSchema.safeParse(row.target_id).success &&
         ProblemIdSchema.safeParse(row.problem_id).success,
     )
     .map((row) => ({ id: row.id, case_id: row.target_id, problem_id: row.problem_id }));

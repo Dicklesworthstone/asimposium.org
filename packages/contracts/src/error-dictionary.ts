@@ -29,7 +29,7 @@ export const OPAQUE_ERROR_HELP = {
 } as const;
 export const OPAQUE_ERROR_CODES = [
   ...OPAQUE_PROBLEM_CODES,
-  ScreeningPromotionDeniedResponseSchema.shape.code.value,
+  ScreeningPromotionDeniedResponseSchema.options[0].shape.code.value,
 ] as const;
 
 // Each entry is authored against the existing teaching code's producer. A new

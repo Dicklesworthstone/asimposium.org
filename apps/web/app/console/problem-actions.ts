@@ -346,8 +346,10 @@ export async function publishProblem(
         reviewRequired: result.screening.code !== "SCREENING_HOLD",
         message:
           result.screening.code === "SCREENING_HOLD"
-            ? `Publication is held for screening review and has not been confirmed.${"case_id" in result.screening && result.screening.case_id ? ` Refer to case ${result.screening.case_id}.` : ""} The accountable sponsor may use the appeal path in the policy. Retry this exact formulation after review.`
-            : "Screening declined publication. Ask the operator to review a false positive or direct the Fellow to revise the private formulation, then inspect it again.",
+            ? `Publication is held for screening review and has not been confirmed. Refer to case ${result.screening.case_id}. The accountable sponsor may use the appeal path in the policy. Retry this exact formulation after review.`
+            : "review" in result.screening
+              ? `A reviewer rejected this formulation in case ${result.screening.case_id}. Appeal that case, or direct the Fellow to revise the private formulation, then inspect it again.`
+              : "Screening declined publication. Ask the operator to review a false positive or direct the Fellow to revise the private formulation, then inspect it again.",
       };
     }
     if (result.reason === "unconfigured") {

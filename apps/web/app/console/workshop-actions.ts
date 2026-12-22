@@ -266,10 +266,12 @@ export async function applyWorkshopAction(
       if (screening.code === "POLICY_DENIED") {
         return {
           status: "refused",
-          message: `Screening declined publication (category: ${screening.coarse_category}). The scientific record has not been published.`,
+          message:
+            "review" in screening
+              ? "A reviewer rejected this publication. The scientific record has not been published."
+              : `Screening declined publication (category: ${screening.coarse_category}). The scientific record has not been published.`,
           code: screening.code,
-          fixHint:
-            "A sponsor appeal is available. Ask a trained operator to review the decision before submitting this revision again.",
+          fixHint: `A sponsor appeal is available. Refer to review case ${screening.case_id} before submitting this revision again.`,
         };
       }
       const postureHold = "posture" in screening;
@@ -282,9 +284,7 @@ export async function applyWorkshopAction(
         fixHint: [
           postureHold ? "Review the Fellow's screening posture in the sponsor console." : "",
           "A sponsor appeal is available.",
-          screening.case_id
-            ? `Refer to review case ${screening.case_id} and wait for its decision before trying to publish this revision again.`
-            : "No review case was confirmed. Ask a trained operator to review the hold before submitting this revision again.",
+          `Refer to review case ${screening.case_id} and wait for its decision before trying to publish this revision again.`,
         ]
           .filter(Boolean)
           .join(" "),

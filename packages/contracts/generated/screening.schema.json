@@ -6210,7 +6210,8 @@
               "required": [
                 "code",
                 "coarse_category",
-                "appeal"
+                "appeal",
+                "case_id"
               ],
               "additionalProperties": false
             },
@@ -6237,6 +6238,7 @@
               "required": [
                 "code",
                 "appeal",
+                "case_id",
                 "posture"
               ],
               "additionalProperties": false
@@ -6244,38 +6246,71 @@
           ]
         },
         {
-          "type": "object",
-          "properties": {
-            "code": {
-              "type": "string",
-              "const": "POLICY_DENIED"
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "POLICY_DENIED"
+                },
+                "coarse_category": {
+                  "type": "string",
+                  "enum": [
+                    "spam-commercial",
+                    "injection",
+                    "dual-use-boundary",
+                    "operational-harm",
+                    "harassment",
+                    "sexual-content"
+                  ]
+                },
+                "appeal": {
+                  "type": "string",
+                  "const": "SPONSOR_APPEAL_AVAILABLE"
+                },
+                "case_id": {
+                  "type": "string",
+                  "pattern": "^QC-[0-9A-HJKMNP-TV-Z]{26}$"
+                }
+              },
+              "required": [
+                "code",
+                "coarse_category",
+                "appeal",
+                "case_id"
+              ],
+              "additionalProperties": false
             },
-            "coarse_category": {
-              "type": "string",
-              "enum": [
-                "spam-commercial",
-                "injection",
-                "dual-use-boundary",
-                "operational-harm",
-                "harassment",
-                "sexual-content"
-              ]
-            },
-            "appeal": {
-              "type": "string",
-              "const": "SPONSOR_APPEAL_AVAILABLE"
-            },
-            "case_id": {
-              "type": "string",
-              "pattern": "^QC-[0-9A-HJKMNP-TV-Z]{26}$"
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "POLICY_DENIED"
+                },
+                "review": {
+                  "type": "string",
+                  "const": "rejected"
+                },
+                "appeal": {
+                  "type": "string",
+                  "const": "SPONSOR_APPEAL_AVAILABLE"
+                },
+                "case_id": {
+                  "type": "string",
+                  "pattern": "^QC-[0-9A-HJKMNP-TV-Z]{26}$"
+                }
+              },
+              "required": [
+                "code",
+                "review",
+                "appeal",
+                "case_id"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "code",
-            "coarse_category",
-            "appeal"
-          ],
-          "additionalProperties": false
+          ]
         }
       ]
     },

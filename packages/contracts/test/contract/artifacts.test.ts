@@ -836,6 +836,10 @@ test("generated Draft 2020-12 schema accepts only the screening tuple closure", 
     ["invalid", "screening-initial-publication-provenance-public-head.json", false],
     ["invalid", "screening-publication-context-provenance-prefix-overflow.json", false],
     ["invalid", "screening-promotion-denied-case.json", false],
+    ["valid", "screening-promotion-reviewer-rejection.json", true],
+    ["invalid", "screening-promotion-reviewer-rejection-names-category.json", false],
+    ["invalid", "screening-promotion-hold-without-case.json", false],
+    ["invalid", "screening-promotion-denied-without-case.json", false],
   ] as const) {
     const candidate = await jsonFixture(
       new URL(`../fixtures/${directory}/${name}`, import.meta.url),

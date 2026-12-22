@@ -89,7 +89,7 @@ function privateNoStore(body: unknown, status: number): Response {
 
 export function screeningHoldResponse(
   category: ScreeningCoarseCategory,
-  caseId?: string,
+  caseId: string,
   posture?: "quarantine-first",
 ): Response {
   return privateNoStore(
@@ -98,7 +98,7 @@ export function screeningHoldResponse(
       // A posture hold never reveals what the screen said (2i3s).
       ...(posture === undefined ? { coarse_category: category } : { posture }),
       appeal: SCREENING_APPEAL_CODE,
-      ...(caseId === undefined ? {} : { case_id: caseId }),
+      case_id: caseId,
     }),
     202,
   );
@@ -227,8 +227,6 @@ interface CaseToStore {
   readonly refusal?: "reject" | "quarantine";
   /** Set when the author's posture, not the screen, holds this write. */
   readonly heldByPosture?: true;
-  /** The state of this case when the request read it, if it had one. */
-  readonly knownState: ScreeningCaseRow["state"] | undefined;
 }
 
 const PROVIDER_FAULT = {
@@ -307,9 +305,9 @@ async function storeCase(
           : {}),
       },
     );
+    // Only an open case can wait for a reviewer.
     stage = "decided-meanwhile";
-    if (stored.state !== "pending" && stored.state !== item.knownState)
-      throw new Error("SCREENING_CASE_ALREADY_DECIDED");
+    if (stored.state !== "pending") throw new Error("SCREENING_CASE_ALREADY_DECIDED");
     return {
       caseId: stored.caseId,
       postureHolds: stored.postureHolds || item.heldByPosture === true,
@@ -380,19 +378,38 @@ async function decidedCase(
   }
 }
 
-const DENIAL_CATEGORY = ScreeningPromotionDeniedResponseSchema.shape.coarse_category;
+const DENIAL_CATEGORY = ScreeningPromotionDeniedResponseSchema.options[0].shape.coarse_category;
 
-function screeningDeniedResponse(
-  category: ScreeningCoarseCategory,
-  caseId?: string,
-): Response | undefined {
+/** The screen's own refusal. Only a hard-policy category can refuse. */
+function screeningDeniedResponse(category: string, caseId: string): Response | undefined {
   const parsed = ScreeningPromotionDeniedResponseSchema.safeParse({
     code: "POLICY_DENIED",
     coarse_category: category,
     appeal: SCREENING_APPEAL_CODE,
-    ...(caseId === undefined ? {} : { case_id: caseId }),
+    case_id: caseId,
   });
   return parsed.success ? privateNoStore(parsed.data, 403) : undefined;
+}
+
+/** The answer for exactly these bytes once their case is rejected. Never a
+ * hold: nobody will look at a closed case, but its sponsor can appeal. */
+export function rejectedCaseResponse(
+  rejected: Pick<ScreeningCaseRow, "case_id" | "coarse_category" | "humanConfirmedRejection">,
+): Response {
+  if (rejected.humanConfirmedRejection !== false)
+    return privateNoStore(
+      ScreeningPromotionDeniedResponseSchema.parse({
+        code: "POLICY_DENIED",
+        review: "rejected",
+        appeal: SCREENING_APPEAL_CODE,
+        case_id: rejected.case_id,
+      }),
+      403,
+    );
+  return (
+    screeningDeniedResponse(rejected.coarse_category, rejected.case_id) ??
+    screeningDecisionUnavailableProblem()
+  );
 }
 
 /** Screen one exact public candidate. Returns private provenance to retain,
@@ -449,9 +466,7 @@ export async function screenPublicCandidate(
   // problem, binds: a release publishes them without re-asking the model; a
   // confirmed rejection refuses them with the same starved policy face.
   const decided = await decidedCase(env, input);
-  const hold = (item: Omit<CaseToStore, "knownState">): Promise<Response> =>
-    holdWithCase(env, input, holdContext, { ...item, knownState: decided?.state });
-  if (decided === null) return hold(PROVIDER_FAULT);
+  if (decided === null) return holdWithCase(env, input, holdContext, PROVIDER_FAULT);
   if (decided?.state === "released") {
     try {
       return await releasedPublicationProvenance(input, {
@@ -463,16 +478,19 @@ export async function screenPublicCandidate(
         configurationDigest: decided.configuration_digest,
       });
     } catch {
-      return screeningHoldResponse("provider-unavailable", decided.case_id);
+      // The release does not bind this write, and its case is closed.
+      return screeningDecisionUnavailableProblem();
     }
   }
-  if (decided?.state === "rejected" && decided.humanConfirmedRejection !== false) {
-    const category = ScreeningCoarseCategorySchema.safeParse(decided.coarse_category);
-    return (
-      (category.success ? screeningDeniedResponse(category.data, decided.case_id) : undefined) ??
-      screeningHoldResponse("provider-unavailable", decided.case_id)
-    );
-  }
+  // A person's rejection binds. An automated one is screened again, and stands
+  // unless that screen passes: its case is closed, so nothing can wait in it.
+  const rejected = decided?.state === "rejected" ? decided : undefined;
+  if (rejected !== undefined && rejected.humanConfirmedRejection !== false)
+    return rejectedCaseResponse(rejected);
+  const hold = async (item: CaseToStore): Promise<Response> =>
+    rejected === undefined
+      ? holdWithCase(env, input, holdContext, item)
+      : rejectedCaseResponse(rejected);
   // §9.1 assigns borderline cases to a trained reviewer. A fresh model
   // verdict cannot clear that hold. Outage recovery and ordinary rescreening
   // still run below. Keep the category private under quarantine-first.
@@ -519,6 +537,7 @@ export async function screenPublicCandidate(
   // From here on a verdict exists. Every storage failure gives one retryable
   // answer, so the author cannot tell a hold from a refusal or a pass by it.
   if (screening.decision === "reject") {
+    if (rejected !== undefined) return rejectedCaseResponse(rejected);
     if (!DENIAL_CATEGORY.safeParse(screening.coarse_category).success) return hold(incoherent);
     // Refusing publication is not a final human decision. Quarantine the
     // exact candidate privately for the existing operator queue, preserving
@@ -530,7 +549,6 @@ export async function screenPublicCandidate(
       outcome: "quarantine",
       observation: screening,
       refusal: "reject",
-      knownState: decided?.state,
     });
     return (
       (stored && screeningDeniedResponse(screening.coarse_category, stored.caseId)) ??

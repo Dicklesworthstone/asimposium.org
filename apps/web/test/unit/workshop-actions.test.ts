@@ -217,6 +217,7 @@ describe("workshop server actions", () => {
         code: "POLICY_DENIED",
         coarse_category: "harassment",
         appeal: "SPONSOR_APPEAL_AVAILABLE",
+        case_id: `QC-${"2".repeat(26)}`,
       },
       detail: "PRIVATE_SCREENING_DETAIL",
     };
@@ -226,11 +227,34 @@ describe("workshop server actions", () => {
       code: "POLICY_DENIED",
       message:
         "Screening declined publication (category: harassment). The scientific record has not been published.",
-      fixHint:
-        "A sponsor appeal is available. Ask a trained operator to review the decision before submitting this revision again.",
+      fixHint: `A sponsor appeal is available. Refer to review case QC-${"2".repeat(26)} before submitting this revision again.`,
     });
     expect(JSON.stringify(state)).not.toContain("PRIVATE_SCREENING_DETAIL");
     expect(JSON.stringify(state)).not.toContain("could not be confirmed");
+    expect(refreshes).toEqual([]);
+  });
+
+  test("a reviewer's rejection is told as one, without a screen category", async () => {
+    const caseId = `QC-${"3".repeat(26)}`;
+    result = {
+      ok: false,
+      reason: "refused",
+      status: 403,
+      screening: {
+        code: "POLICY_DENIED",
+        review: "rejected",
+        appeal: "SPONSOR_APPEAL_AVAILABLE",
+        case_id: caseId,
+      },
+    };
+    const state = await apply(SPONSOR, TARGET, { status: "idle" }, command("promote", true));
+    expect(state).toEqual({
+      status: "refused",
+      code: "POLICY_DENIED",
+      message:
+        "A reviewer rejected this publication. The scientific record has not been published.",
+      fixHint: `A sponsor appeal is available. Refer to review case ${caseId} before submitting this revision again.`,
+    });
     expect(refreshes).toEqual([]);
   });
 
@@ -258,7 +282,8 @@ describe("workshop server actions", () => {
     expect(refreshes).toEqual([]);
   });
 
-  test("a posture hold does not invent a category or an unconfirmed review case", async () => {
+  test("a posture hold names its case and does not invent a category", async () => {
+    const caseId = `QC-${"1".repeat(26)}`;
     result = {
       ok: false,
       reason: "refused",
@@ -267,6 +292,7 @@ describe("workshop server actions", () => {
         code: "SCREENING_HOLD",
         posture: "quarantine-first",
         appeal: "SPONSOR_APPEAL_AVAILABLE",
+        case_id: caseId,
       },
     };
     const state = await apply(SPONSOR, TARGET, { status: "idle" }, command("promote", true));
@@ -275,8 +301,7 @@ describe("workshop server actions", () => {
       code: "SCREENING_HOLD",
       message:
         "This Fellow's public writes are held for review. The scientific record has not been published.",
-      fixHint:
-        "Review the Fellow's screening posture in the sponsor console. A sponsor appeal is available. No review case was confirmed. Ask a trained operator to review the hold before submitting this revision again.",
+      fixHint: `Review the Fellow's screening posture in the sponsor console. A sponsor appeal is available. Refer to review case ${caseId} and wait for its decision before trying to publish this revision again.`,
     });
     expect(JSON.stringify(state)).not.toContain("category");
     expect(refreshes).toEqual([]);

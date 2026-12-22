@@ -616,10 +616,11 @@ test("a synthesis screening decision gives the accountable sponsor coarse case g
   const { publishSynthesisDraftAction } = await import("../../app/console/problems/[problem]/actions");
   identity = "usr_steward";
   const caseId = "QC-" + "0".repeat(26);
-  for (const screening of [
-    { code: "SCREENING_HOLD", appeal: "SPONSOR_APPEAL_AVAILABLE", posture: "quarantine-first" },
-    { code: "SCREENING_HOLD", appeal: "SPONSOR_APPEAL_AVAILABLE", coarse_category: "off-topic", case_id: caseId },
-    { code: "POLICY_DENIED", appeal: "SPONSOR_APPEAL_AVAILABLE", coarse_category: "spam-commercial", case_id: caseId },
+  for (const [screening, told] of [
+    [{ code: "SCREENING_HOLD", appeal: "SPONSOR_APPEAL_AVAILABLE", posture: "quarantine-first", case_id: caseId }, "held for review"],
+    [{ code: "SCREENING_HOLD", appeal: "SPONSOR_APPEAL_AVAILABLE", coarse_category: "off-topic", case_id: caseId }, "off-topic"],
+    [{ code: "POLICY_DENIED", appeal: "SPONSOR_APPEAL_AVAILABLE", coarse_category: "spam-commercial", case_id: caseId }, "spam-commercial"],
+    [{ code: "POLICY_DENIED", appeal: "SPONSOR_APPEAL_AVAILABLE", review: "rejected", case_id: caseId }, "A reviewer rejected"],
   ] as const) {
     publishResult = {
       ok: false, reason: "refused", status: screening.code === "POLICY_DENIED" ? 403 : 202, screening,
@@ -629,14 +630,9 @@ test("a synthesis screening decision gives the accountable sponsor coarse case g
     if (result.ok) throw new Error("Screening decision became a publication receipt");
     expect(result.screening?.code).toBe(screening.code);
     expect(result.message).toContain("did not publish");
-    if (screening.coarse_category !== undefined) {
-      expect(result.screening?.caseId).toBe(caseId);
-      expect(result.message).toContain("accountable sponsor");
-      expect(result.message).toContain(screening.coarse_category);
-    } else {
-      expect(result.screening?.caseId).toBeUndefined();
-      expect(result.message).toContain("Check with a moderator");
-    }
+    expect(result.screening?.caseId).toBe(caseId);
+    expect(result.message).toContain("accountable sponsor");
+    expect(result.message).toContain(told);
   }
 });
 

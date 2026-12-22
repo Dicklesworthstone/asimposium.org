@@ -93,7 +93,6 @@ describe("human screening appeals", () => {
       const before = f.state();
       const denied = await machineDenied(f, candidate);
       expect(denied.case_id).toMatch(/^QC-[0-9A-HJKMNP-TV-Z]{26}$/);
-      if (denied.case_id === undefined) throw new Error("The rejected candidate was not retained");
       expect(Object.keys(denied).sort()).toEqual(["appeal", "case_id", "coarse_category", "code"]);
       expect(await machineDenied(f, candidate)).toEqual(denied);
       expect(f.sql.query("SELECT COUNT(*) AS n FROM screening_cases").get()).toEqual({ n: 1 });
@@ -134,7 +133,6 @@ describe("human screening appeals", () => {
       const candidate = f.input();
       const denied = await machineDenied(f, candidate);
       const caseId = denied.case_id;
-      if (caseId === undefined) throw new Error("The rejected candidate was not retained");
       const before = f.state();
       await expect(
         submitScreeningAppeal(f.db, SPONSOR, { case_id: caseId, statement: explanation }, "early"),
@@ -144,7 +142,13 @@ describe("human screening appeals", () => {
         decision: "confirm_rejection",
         reason,
       });
-      expect(await machineDenied(f, candidate)).toEqual(denied);
+      // From here on the answer is the reviewer's, not the screen's (ejsx.75).
+      expect(await machineDenied(f, candidate)).toEqual({
+        code: "POLICY_DENIED",
+        review: "rejected",
+        appeal: "SPONSOR_APPEAL_AVAILABLE",
+        case_id: caseId,
+      });
       const appeal = await submitScreeningAppeal(
         f.db,
         SPONSOR,

@@ -562,4 +562,31 @@ describe("sponsor problem actions", () => {
       expect(held.message).toContain("Retry this exact formulation after review");
     }
   });
+
+  test("a formulation that a reviewer rejected needs a new review, and names the case", async () => {
+    const caseId = `QC-${"3".repeat(26)}`;
+    publishResult = {
+      ok: false,
+      reason: "refused",
+      status: 403,
+      screening: {
+        code: "POLICY_DENIED",
+        review: "rejected",
+        appeal: "SPONSOR_APPEAL_AVAILABLE",
+        case_id: caseId,
+      },
+    };
+    const rejected = await actions.publishProblem(
+      SPONSOR,
+      PROBLEM,
+      REVIEWED,
+      { status: "idle" },
+      confirmation(),
+    );
+    expect(rejected).toMatchObject({ status: "refused", reviewRequired: true });
+    if (rejected.status === "refused") {
+      expect(rejected.message).toContain("A reviewer rejected this formulation");
+      expect(rejected.message).toContain(caseId);
+    }
+  });
 });

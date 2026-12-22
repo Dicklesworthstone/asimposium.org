@@ -76,15 +76,14 @@ function refused(
       attemptId,
       action,
       code: result.screening.code,
-      ...(result.screening.case_id === undefined ? {} : { caseId: result.screening.case_id }),
+      caseId: result.screening.case_id,
       message:
-        result.screening.code === "POLICY_DENIED"
-          ? `Screening declined this commentary (category: ${result.screening.coarse_category}). It has not been published.`
-          : "This commentary has not been published and is awaiting review.",
-      fixHint:
-        result.screening.case_id !== undefined
-          ? `Track or appeal case ${result.screening.case_id} in your sponsor console before resubmitting the exact draft.`
-          : "Ask a trained operator to review the screening decision before submitting the same text again.",
+        result.screening.code === "SCREENING_HOLD"
+          ? "This commentary has not been published and is awaiting review."
+          : "review" in result.screening
+            ? "A reviewer rejected this commentary. It has not been published."
+            : `Screening declined this commentary (category: ${result.screening.coarse_category}). It has not been published.`,
+      fixHint: `Track or appeal case ${result.screening.case_id} in your sponsor console before resubmitting the exact draft.`,
     };
   }
   const uncertain =

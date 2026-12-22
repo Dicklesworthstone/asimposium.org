@@ -15,7 +15,7 @@ describe("public refusal references", () => {
     const codes = [
       ...CONTRACT_PROBLEM_CODES,
       ...OPAQUE_PROBLEM_CODES,
-      ScreeningPromotionDeniedResponseSchema.shape.code.value,
+      ScreeningPromotionDeniedResponseSchema.options[0].shape.code.value,
     ].sort();
     const dictionary = errorDictionary();
     expect(dictionary.errors.map((entry) => entry.code)).toEqual(codes);

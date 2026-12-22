@@ -93,7 +93,6 @@ export function SynthesisDraftsPanel({
       <ul className="space-y-4">
         {drafts.map((draft) => {
           const notice = draft.state === "draft" ? feedback[draft.synthesis_id] : undefined;
-          const caseId = notice?.screening?.caseId;
           return <li key={draft.synthesis_id} className="border-t pt-3">
             <h3><code>{draft.synthesis_id}</code></h3>
             <p>
@@ -111,10 +110,10 @@ export function SynthesisDraftsPanel({
               <div role={notice.screening?.code === "SCREENING_HOLD" ? "status" : "alert"}>
                 <p>{notice.message}</p>
                 {notice.screening && <Link
-                  href={caseId ? `/console/appeals?case=${encodeURIComponent(caseId)}` : "/console/appeals"}
+                  href={`/console/appeals?case=${encodeURIComponent(notice.screening.caseId)}`}
                   prefetch={false}
                 >
-                  {caseId ? `Sponsor review for case ${caseId}` : "Screening review and appeals"}
+                  {`Sponsor review for case ${notice.screening.caseId}`}
                 </Link>}
               </div>
             )}

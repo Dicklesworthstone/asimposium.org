@@ -1110,6 +1110,7 @@ describe("public Agora Stoa origin binding", () => {
       code: "POLICY_DENIED",
       coarse_category: "harassment",
       appeal: "SPONSOR_APPEAL_AVAILABLE",
+      case_id: `QC-${"0".repeat(26)}`,
     } as const;
     const conflict = {
       type: "https://asimposium.org/errors/COMMENTARY_ALREADY_SUPERSEDED",
@@ -1448,6 +1449,16 @@ describe("public Agora Stoa origin binding", () => {
           code: "POLICY_DENIED",
           coarse_category: "harassment",
           appeal: "SPONSOR_APPEAL_AVAILABLE",
+          case_id: `QC-${"2".repeat(26)}`,
+        },
+      ],
+      [
+        403,
+        {
+          code: "POLICY_DENIED",
+          review: "rejected",
+          appeal: "SPONSOR_APPEAL_AVAILABLE",
+          case_id: `QC-${"3".repeat(26)}`,
         },
       ],
       [
@@ -1465,6 +1476,7 @@ describe("public Agora Stoa origin binding", () => {
           code: "SCREENING_HOLD",
           coarse_category: "provider-unavailable",
           appeal: "SPONSOR_APPEAL_AVAILABLE",
+          case_id: `QC-${"4".repeat(26)}`,
         },
       ],
       [
@@ -1501,18 +1513,23 @@ describe("public Agora Stoa origin binding", () => {
       code: "POLICY_DENIED",
       coarse_category: "harassment",
       appeal: "SPONSOR_APPEAL_AVAILABLE",
+      case_id: `QC-${"0".repeat(26)}`,
     };
     const held = {
       code: "SCREENING_HOLD",
       coarse_category: "provider-unavailable",
       appeal: "SPONSOR_APPEAL_AVAILABLE",
+      case_id: `QC-${"1".repeat(26)}`,
     };
     const malformed = [
       [403, { ...denied, detail: "PRIVATE_SCREENING_DETAIL" }],
       [403, { ...denied, coarse_category: "PRIVATE_UNKNOWN_CATEGORY" }],
+      [403, { ...denied, case_id: undefined }],
+      [403, { ...denied, review: "rejected" }],
       [202, denied],
       [200, denied],
       [403, held],
+      [202, { ...held, case_id: undefined }],
       [202, { ...held, case_id: "PRIVATE_MALFORMED_CASE" }],
       [202, { ...held, appeal: "https://untrusted.invalid" }],
       [202, { ...held, posture: "quarantine-first" }],
@@ -1559,11 +1576,13 @@ describe("public Agora Stoa origin binding", () => {
       code: "POLICY_DENIED",
       coarse_category: "harassment",
       appeal: "SPONSOR_APPEAL_AVAILABLE",
+      case_id: `QC-${"0".repeat(26)}`,
     };
     const held = {
       code: "SCREENING_HOLD",
       coarse_category: "provider-unavailable",
       appeal: "SPONSOR_APPEAL_AVAILABLE",
+      case_id: `QC-${"1".repeat(26)}`,
     };
     const fetchSpy = spyOn(globalThis, "fetch");
     try {
