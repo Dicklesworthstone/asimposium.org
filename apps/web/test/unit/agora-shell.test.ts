@@ -291,7 +291,7 @@ describe("W8.1 Agora Shell: Scholarly Metadata & Rule A4 Honesty", () => {
 
 describe("W8.1 Agora Shell: Content Security Policy & Security Hardening", () => {
   test("the served CSP is strict: nonce scripts, no inline script (Fable §14)", async () => {
-    const csp = noncePolicy("AAAAAAAAAAAAAAAAAAAAAA==");
+    const csp = noncePolicy("AAAAAAAAAAAAAAAAAAAAAA==", "https://a.asimposium.org");
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("script-src 'self' 'nonce-AAAAAAAAAAAAAAAAAAAAAA==' 'strict-dynamic'");
     expect(/script-src[^;]*'unsafe-inline'/.test(csp)).toBe(false);
@@ -299,7 +299,7 @@ describe("W8.1 Agora Shell: Content Security Policy & Security Hardening", () =>
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("base-uri 'self'");
     expect(csp).toContain("form-action 'self'");
-    expect(csp).toContain("https://a.asimposium.org");
+    expect(csp).toContain("connect-src 'self' https://a.asimposium.org wss://a.asimposium.org;");
 
     // next.config.ts adds no second, weaker page policy; only the static
     // design.html gets one, pinned by hash.
@@ -311,6 +311,56 @@ describe("W8.1 Agora Shell: Content Security Policy & Security Hardening", () =>
       ?.headers.find((h) => h.key === "Content-Security-Policy")?.value;
     expect(design).toMatch(/script-src 'self'( 'sha256-[A-Za-z0-9+/=]{44}')+;/);
     expect(/script-src[^;]*'unsafe-inline'/.test(design ?? "")).toBe(false);
+    // That page makes no request, so its policy names no other host.
+    expect(design).toContain("connect-src 'self';");
+    expect(design).toContain("img-src 'self' data:;");
+  });
+
+  test("a page may reach the configured Worker and no other host", async () => {
+    const { proxy } = await import("../../proxy");
+    const { NextRequest } = await import("next/server");
+    const previous = process.env.STOA_ORIGIN;
+    const served = (origin: string | undefined) => {
+      if (origin === undefined) delete process.env.STOA_ORIGIN;
+      else process.env.STOA_ORIGIN = origin;
+      const policy = proxy(new NextRequest("https://asimposium.org/problems")).headers.get(
+        "content-security-policy",
+      );
+      const nonce = /'nonce-([A-Za-z0-9+/=]{24})'/.exec(policy ?? "")?.[1];
+      expect(nonce).toBeDefined();
+      return policy?.replace(nonce!, "NONCE");
+    };
+    const policy = (connect: string) =>
+      [
+        "default-src 'self'",
+        "script-src 'self' 'nonce-NONCE' 'strict-dynamic'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data:",
+        "font-src 'self' data:",
+        `connect-src ${connect}`,
+        "frame-ancestors 'none'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+      ].join("; ");
+    try {
+      for (const [origin, connect] of [
+        ["https://a.asimposium.org", "'self' https://a.asimposium.org wss://a.asimposium.org"],
+        [
+          "https://a-staging.asimposium.org",
+          "'self' https://a-staging.asimposium.org wss://a-staging.asimposium.org",
+        ],
+        ["http://127.0.0.1:8787", "'self' http://127.0.0.1:8787 ws://127.0.0.1:8787"],
+        // A missing or unknown setting opens nothing.
+        [undefined, "'self'"],
+        ["https://elsewhere.example", "'self'"],
+        ["https://a.asimposium.org; script-src *", "'self'"],
+      ] as const)
+        expect(served(origin), String(origin)).toBe(policy(connect));
+    } finally {
+      if (previous === undefined) delete process.env.STOA_ORIGIN;
+      else process.env.STOA_ORIGIN = previous;
+    }
   });
 
   test("next.config.ts defines nosniff, strict referrer, and X-Frame-Options DENY", async () => {

@@ -118,7 +118,9 @@ const { SITE } = (await import(sitePath)) as {
   SITE: { agora: string; stoa: string; artifacts: string; name: string };
 };
 
-const { noncePolicy } = (await import(cspPath)) as { noncePolicy: (nonce: string) => string };
+const { noncePolicy } = (await import(cspPath)) as {
+  noncePolicy: (nonce: string, stoaOrigin?: string) => string;
+};
 const { default: nextConfig } = (await import(nextConfigPath)) as {
   default: {
     headers?: () => Promise<
@@ -464,7 +466,7 @@ async function runAgoraShellSuite() {
   // global config block must not add a second, weaker one.
   if (getHeader("Content-Security-Policy") !== undefined)
     throw new Error("next.config.ts must not serve a second page CSP");
-  const csp = noncePolicy("AAAAAAAAAAAAAAAAAAAAAA==");
+  const csp = noncePolicy("AAAAAAAAAAAAAAAAAAAAAA==", "https://a.asimposium.org");
   if (/script-src[^;]*'unsafe-inline'/.test(csp))
     throw new Error("CSP script-src must not allow inline script");
   if (!csp.includes("default-src 'self'")) throw new Error("CSP missing default-src 'self'");
@@ -473,8 +475,8 @@ async function runAgoraShellSuite() {
   if (!csp.includes("object-src 'none'")) throw new Error("CSP missing object-src 'none'");
   if (!csp.includes("base-uri 'self'")) throw new Error("CSP missing base-uri 'self'");
   if (!csp.includes("form-action 'self'")) throw new Error("CSP missing form-action 'self'");
-  if (!csp.includes("https://a.asimposium.org"))
-    throw new Error("CSP missing Stoa origin in connect-src");
+  if (!csp.includes("connect-src 'self' https://a.asimposium.org wss://a.asimposium.org;"))
+    throw new Error("CSP connect-src must name the Stoa origin and nothing else");
 
   if (getHeader("X-Content-Type-Options") !== "nosniff")
     throw new Error("Missing X-Content-Type-Options: nosniff");

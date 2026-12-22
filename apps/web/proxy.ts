@@ -1,3 +1,4 @@
+import { isTrustedStoaOrigin } from "@asimposium/contracts";
 import { type NextRequest, NextResponse } from "next/server";
 
 import { noncePolicy } from "./lib/csp";
@@ -78,7 +79,9 @@ export function isDigestUnsubscribeFormPost(
  */
 export function proxy(request: NextRequest) {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
-  const policy = noncePolicy(nonce);
+  // The same rule as `configuredStoaOrigin`: no fallback for a missing setting.
+  const stoaOrigin = process.env.STOA_ORIGIN;
+  const policy = noncePolicy(nonce, isTrustedStoaOrigin(stoaOrigin) ? stoaOrigin : undefined);
   if (isFellowBearerAuthorization(request.headers.get("authorization"))) {
     return wrongPrincipalResponse(policy);
   }

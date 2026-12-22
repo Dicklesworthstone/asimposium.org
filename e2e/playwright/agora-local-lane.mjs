@@ -103,6 +103,7 @@ import {
 } from "./hypotheses-lifecycle.mjs";
 import { ADMIN_OPERATORS, operatorModerationJourney } from "./operator-moderation.mjs";
 import { joinLinksJourney } from "./join-links-browsing.mjs";
+import { liveUpdatesJourney } from "./live-updates-browsing.mjs";
 import { problemMergesJourney } from "./problem-merges-browsing.mjs";
 import { beginReadiness, rehearsalMarker } from "./readiness-journey.ts";
 import { researchProjectsBrowsing } from "./research-projects-browsing.ts";
@@ -5298,6 +5299,8 @@ async function main() {
       encode: (await import(createRequire(`${root}apps/web/package.json`).resolve("next-auth/jwt")))
         .encode,
     });
+
+    await liveUpdatesJourney({ browser, agora, target, record });
 
     const merges = await problemMergesJourney({
       browser,

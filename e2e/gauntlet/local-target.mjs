@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { connect } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import {
@@ -216,9 +217,15 @@ export async function startLocalTarget({
             { binding: "PUBLIC_ARTIFACTS", bucket_name: "gauntlet-public" },
           ],
           durable_objects: {
-            bindings: [{ name: "KRATER_OUTBOX", class_name: "KraterOutboxDrainer" }],
+            bindings: [
+              { name: "KRATER_OUTBOX", class_name: "KraterOutboxDrainer" },
+              { name: "HERALD_ROOMS", class_name: "HeraldRoom" },
+            ],
           },
-          exports: { KraterOutboxDrainer: { type: "durable-object", storage: "sqlite" } },
+          exports: {
+            KraterOutboxDrainer: { type: "durable-object", storage: "sqlite" },
+            HeraldRoom: { type: "durable-object", storage: "sqlite" },
+          },
           rules: [{ type: "Text", globs: ["**/*.md", "**/*.txt"], fallthrough: true }],
           vars: {
             STOA_ORIGIN: origin,
@@ -235,10 +242,13 @@ export async function startLocalTarget({
   });
   const releaseWranglerBuilder = retainWranglerBuilder();
   let proxy;
+  const liveSockets = new Set();
   let closing;
   function close() {
     closing ??= (async () => {
       try {
+        // An open room would keep the proxy from ever closing.
+        for (const socket of liveSockets) socket.destroy();
         if (proxy?.listening) await new Promise((resolve) => proxy.close(resolve));
       } finally {
         try {
@@ -251,7 +261,7 @@ export async function startLocalTarget({
     return closing;
   }
   try {
-    await harness.listen();
+    const { url: workerUrl } = await harness.listen();
     const worker = harness.getWorker();
     await worker.applyD1Migrations("DB");
     const env = await worker.getEnv();
@@ -479,6 +489,28 @@ export async function startLocalTarget({
       if (!res.destroyed) {
         res.writeHead(response.status, outHeaders);
         res.end(bytes);
+      }
+    });
+    // A live room is a WebSocket: hand the connection itself to Workerd.
+    proxy.on("upgrade", (req, client, head) => {
+      const upstream = connect(Number(workerUrl.port), workerUrl.hostname, () => {
+        const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
+        for (let i = 0; i < req.rawHeaders.length; i += 2)
+          lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+        upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+        upstream.write(head);
+        client.pipe(upstream).pipe(client);
+      });
+      for (const [socket, other] of [
+        [client, upstream],
+        [upstream, client],
+      ]) {
+        liveSockets.add(socket);
+        socket.on("error", () => other.destroy());
+        socket.on("close", () => {
+          liveSockets.delete(socket);
+          other.destroy();
+        });
       }
     });
     const listening = once(proxy, "listening");

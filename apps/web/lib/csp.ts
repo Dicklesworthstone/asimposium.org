@@ -9,25 +9,30 @@
  *
  * Import-safe from the proxy and the build config: no Node-only APIs.
  */
-const CONNECT_SOURCES = [
-  "'self'",
-  "https://a.asimposium.org",
-  "https://a-staging.asimposium.org",
-  "http://127.0.0.1:*",
-  "ws:",
-  "wss:",
-];
 
-export function contentSecurityPolicy(scriptSources: readonly string[]): string {
+/** What a page may connect to: this site, and the Worker it reads from. Live
+ * pages open a socket there too (`public-watch.ts`, `workshop-watch.ts`). */
+function connectSources(stoaOrigin: string | undefined): string {
+  if (stoaOrigin === undefined) return "'self'";
+  return `'self' ${stoaOrigin} ${stoaOrigin.replace(/^http/, "ws")}`;
+}
+
+/** `stoaOrigin` is the configured Worker, already checked against the trusted
+ * list. A page that makes no request to it leaves it out. */
+export function contentSecurityPolicy(
+  scriptSources: readonly string[],
+  stoaOrigin?: string,
+): string {
   const development = process.env.NODE_ENV === "development";
   return [
     "default-src 'self'",
     // React uses eval only in development, for readable server error stacks.
     `script-src 'self' ${scriptSources.join(" ")}${development ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: https:",
+    // Images in submitted text become links, so no page shows a remote one.
+    "img-src 'self' data:",
     "font-src 'self' data:",
-    `connect-src ${CONNECT_SOURCES.join(" ")}`,
+    `connect-src ${connectSources(stoaOrigin)}`,
     "frame-ancestors 'none'",
     "object-src 'none'",
     "base-uri 'self'",
@@ -36,6 +41,6 @@ export function contentSecurityPolicy(scriptSources: readonly string[]): string 
 }
 
 /** The policy for one dynamically rendered response. */
-export function noncePolicy(nonce: string): string {
-  return contentSecurityPolicy([`'nonce-${nonce}'`, "'strict-dynamic'"]);
+export function noncePolicy(nonce: string, stoaOrigin?: string): string {
+  return contentSecurityPolicy([`'nonce-${nonce}'`, "'strict-dynamic'"], stoaOrigin);
 }
