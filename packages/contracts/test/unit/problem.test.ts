@@ -222,6 +222,7 @@ const VALID_ADDITIONAL_PROBLEMS = [
   ],
   ["problem-promotion-rate-limited.json", "PROMOTION_RATE_LIMITED", 429, "contract"],
   ["problem-reviewer-already-reviewed.json", "REVIEWER_ALREADY_REVIEWED", 409, "contract"],
+  ["problem-statement-author-unknown.json", "STATEMENT_AUTHOR_UNKNOWN", 409, "contract"],
   ["problem-workshop-version-conflict.json", "WORKSHOP_VERSION_CONFLICT", 409, "contract"],
   ["problem-workshop-cap-exceeded.json", "WORKSHOP_CAP_EXCEEDED", 422, "contract"],
 ] as const;

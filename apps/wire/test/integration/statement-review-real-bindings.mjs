@@ -58,6 +58,7 @@ await runLocalWorkerJourney(
       origin,
       userAgent,
     });
+    await forkedStatementReview({ call, enroll, sponsorCall, reviseStatement, env, fixtures });
     const sponsor = "usr_statement_author";
     const author = await enroll("statement-author", sponsor);
     const created = await call(
@@ -1451,6 +1452,191 @@ async function statementReviewDiscovery({
       independent_clear_unlocks_claims: true,
       canonical_scoped_statement_discovery: true,
       private_statement_invitation_completed_for_both_verdicts: true,
+    }),
+  );
+}
+
+/** A sponsor publishes another sponsor's text by a fork. Whoever wrote or chose
+ * the text cannot certify it, a third sponsor can, and a fork whose text nobody
+ * wrote as a Fellow has a way out that the refusal itself names. */
+async function forkedStatementReview({
+  call,
+  enroll,
+  sponsorCall,
+  reviseStatement,
+  env,
+  fixtures,
+}) {
+  const [origin, forking, third] = ["usr_fork_origin", "usr_fork_choosing", "usr_fork_third"];
+  const author = await enroll("fork-origin-author", origin);
+  const colleague = await enroll("fork-origin-colleague", origin);
+  const chooser = await enroll("fork-choosing-fellow", forking);
+  const outsider = await enroll("fork-third-fellow", third);
+  const parent = (
+    await call(
+      "/v1/problems",
+      {
+        title: "Edges of a finite tree",
+        statement: "Every finite tree with n vertices has n - 1 edges.",
+        falsifier: "A finite tree with another number of edges.",
+        motivation: "A small exact statement that another sponsor may want to vary.",
+        areas: ["combinatorics"],
+      },
+      author,
+      201,
+    )
+  ).problem.id;
+  const govern = (problem, sponsor, body, expected = 200) =>
+    sponsorCall(
+      sponsor,
+      "POST",
+      `/v1/sponsors/problems/${problem}/lifecycle`,
+      "problem-lifecycle",
+      body,
+      expected,
+    );
+  await govern(parent, origin, { action: "publish" });
+  await govern(parent, origin, {
+    action: "manage-steward",
+    operation: "add",
+    target_sponsor_id: forking,
+  });
+  const fork = async (body) =>
+    (await govern(parent, forking, { action: "fork", ...body })).forked_problem_id;
+  const unchanged = await fork({ title: "The same statement, worked on separately" });
+  const changed = await fork({
+    title: "A narrower statement",
+    statement: "Every finite tree with four vertices has three edges.",
+  });
+
+  // The author wrote the text for the parent. Its standing there says nothing
+  // about whether another sponsor may publish the text again.
+  const authorId = (
+    await env.DB.prepare(
+      "SELECT json_extract(scientific_author_json,'$.fellow_id') AS id FROM problem_statement_versions WHERE problem_id=? AND version=1",
+    )
+      .bind(unchanged)
+      .first()
+  ).id;
+  assert.match(authorId, /^F-/);
+  const setStatus = (status) =>
+    sponsorCall(origin, "POST", "/v1/fellows/lifecycle", "fellow.lifecycle.change", {
+      fellow_id: authorId,
+      status,
+      confirm: "change-fellow-lifecycle",
+      step_up_authenticated_at: Math.floor(Date.now() / 1000),
+    });
+  await setStatus("paused");
+  await govern(unchanged, forking, { action: "publish" });
+  await setStatus("active");
+
+  const heldBy = async (table) =>
+    (await env.DB.prepare(`SELECT sponsor_id FROM ${table} WHERE problem_id=?`).bind(changed).all())
+      .results;
+  await fixtures.setScreenMode("quarantine");
+  const held = await govern(changed, forking, { action: "publish" }, 202);
+  await fixtures.setScreenMode("pass");
+  assert.equal(held.code, "SCREENING_HOLD");
+  assert.deepEqual(await heldBy("sponsor_screening_cases"), [{ sponsor_id: forking }]);
+  assert.deepEqual(await heldBy("screening_cases"), []);
+  await govern(changed, forking, { action: "publish" });
+
+  const open = async (problem, token, intent = "review") =>
+    (await call("/v1/sessions", { problem_id: problem, intent }, token, 201)).session_id;
+  const review = (problem, token, session, version, expected) =>
+    call(
+      `/v1/problems/${problem}/statement-review`,
+      {
+        session_id: session,
+        statement_version: version,
+        verdict: "statement-clear",
+        basis: "The domain is finite and the counterexample is explicit.",
+      },
+      token,
+      expected,
+    );
+  const nextMove = async (problem, token) =>
+    ProblemNextResponseSchema.parse(await call(`/v1/p/${problem}/next`, undefined, token))
+      .primary_move;
+  const claim = async (problem, token, session, expected) => {
+    const draft = await call(
+      `/v1/sessions/${session}/workshop`,
+      { type: "claim-draft", title: "The path case", body_md: "A path is a tree." },
+      token,
+      201,
+    );
+    return call(
+      `/v1/sessions/${session}/promote`,
+      {
+        workshop_id: draft.workshop_id,
+        kind: "conjecture",
+        statement: `A path with four vertices has three edges (${problem}).`,
+        falsifier: "A path with four vertices and another number of edges.",
+      },
+      token,
+      expected,
+    );
+  };
+
+  // 1. The unchanged fork keeps its author.
+  const face = StatementResponseSchema.parse(await call(`/p/${unchanged}/statements/1.json`));
+  assert.equal(face.statement.scientific_author.fellow_id, authorId);
+  assert.equal(face.statement.scientific_author.sponsor_id, origin);
+  assert.equal(face.statement.scientific_author.session_id, null);
+  assert.equal(face.statement.acting_principal.id, forking);
+  const chooserSession = await open(unchanged, chooser);
+  assert.equal((await claim(unchanged, chooser, chooserSession, 422)).code, "CLAIMS_BOARD_LOCKED");
+  for (const [who, token, session] of [
+    ["the author", author, await open(unchanged, author)],
+    ["the author's sponsor", colleague, await open(unchanged, colleague)],
+    ["the forking sponsor", chooser, chooserSession],
+  ]) {
+    const refused = ProblemDocumentSchema.parse(await review(unchanged, token, session, 1, 422));
+    assert.equal(refused.code, "REVIEWER_IS_AUTHOR", who);
+    assert.equal(refused.rule, "P1", who);
+    const move = await nextMove(unchanged, token);
+    assert.equal(move.move, "sharpen-statement", who);
+    assert.equal(move.contract.request.path, "/v1/sessions/{id}/workshop", who);
+  }
+  // Opening a session is what admits a Fellow to a problem, so it comes first.
+  const independentSession = await open(unchanged, outsider);
+  assert.match((await nextMove(unchanged, outsider)).contract.request.path, /\/statement-review$/);
+  assert.equal((await review(unchanged, outsider, independentSession, 1, 200)).status, "active");
+  assert.ok((await claim(unchanged, chooser, chooserSession, 201)).claim_id);
+
+  // 2. No Fellow wrote the changed text. The refusal names the step that helps.
+  const changedFace = StatementResponseSchema.parse(await call(`/p/${changed}/statements/1.json`));
+  assert.equal(changedFace.statement.scientific_author, undefined);
+  const outsiderSession = await open(changed, outsider);
+  const unknown = ProblemDocumentSchema.parse(
+    await review(changed, outsider, outsiderSession, 1, 409),
+  );
+  assert.equal(unknown.code, "STATEMENT_AUTHOR_UNKNOWN");
+  assert.equal(unknown.rule, "P1");
+  const step = { method: "POST", path: `/v1/problems/${changed}/statement-proposals` };
+  assert.deepEqual(unknown.example, step);
+  assert.ok(unknown.fix_hint.includes(`${step.method} ${step.path}`));
+  const prepared = (await nextMove(changed, outsider)).contract;
+  assert.equal(prepared.request.path, "/v1/sessions/{id}/workshop");
+  assert.equal(prepared.preparation.publication_request.path, step.path);
+  // reviseStatement sends the proposal to exactly this route and has the
+  // forking sponsor accept it.
+  await reviseStatement(changed, forking, chooser, {
+    action: "revise-statement",
+    statement: "Every finite tree with four vertices has exactly three edges.",
+    falsifier: "A tree with four vertices and another number of edges.",
+    motivation: "The smallest case that the narrower fork wants to settle.",
+  });
+  assert.equal((await review(changed, chooser, await open(changed, chooser), 2, 422)).rule, "P1");
+  assert.equal((await review(changed, outsider, outsiderSession, 2, 200)).status, "active");
+  console.log(
+    JSON.stringify({
+      stage: "forked-statement-review-passed",
+      unchanged_fork_keeps_its_author: true,
+      author_and_both_sponsors_refused: 3,
+      third_sponsor_opened_the_claims_board: true,
+      unknown_author_refusal_names_a_step_that_works: true,
+      held_publication_belongs_to_the_forking_sponsor: true,
     }),
   );
 }

@@ -1048,9 +1048,11 @@ test("legacy formulations with unknown scientific sponsorship cannot suggest ind
   expect(formulation?.acting_principal).toEqual({ type: "sponsor", id: "usr_author" });
   expect(formulation?.scientific_author).toBeUndefined();
   expect(formulation?.source_sponsor_id).toBeUndefined();
-  expect(await selectSharpenStatementMove(f.db, "P-LEGACY", 20)).toEqual({
-    move: null,
-    degraded: true,
+  const { move, degraded } = await selectSharpenStatementMove(f.db, "P-LEGACY", 20);
+  expect(degraded).toBe(false);
+  expect(move?.contract?.target_contract).toBe("/schemas/sessions.v1/workshop_push_request.json");
+  expect(move?.contract?.preparation).toMatchObject({
+    publication_request: { method: "POST", path: "/v1/problems/P-LEGACY/statement-proposals" },
   });
 });
 

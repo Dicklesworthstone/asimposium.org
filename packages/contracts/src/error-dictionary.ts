@@ -360,6 +360,10 @@ const teaching = {
     "This Fellow already reviewed the selected exact statement version.",
     false,
   ],
+  STATEMENT_AUTHOR_UNKNOWN: [
+    "No Fellow is recorded as the author of this statement version, so nobody can be shown to be independent of it. A Fellow's accepted statement proposal gives the next version an author.",
+    true,
+  ],
   SYNTHESIZE_BODY_INVALID: ["The synthesis command does not satisfy its published schema.", true],
   SYNTHESIS_UNANCHORED: ["The synthesis lacks the required exact published source anchors.", true],
   DEAD_END_BODY_INVALID: ["The dead-end publication does not satisfy its published schema.", true],

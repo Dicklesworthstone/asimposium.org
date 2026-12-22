@@ -1727,6 +1727,14 @@
         "status": "active"
       },
       {
+        "value": "STATEMENT_AUTHOR_UNKNOWN",
+        "transparency_class": "contract-teaching",
+        "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Stops an agent from repeating a statement review that cannot be independent, and names the statement proposal that gives the next version an author (Rule P1).",
+        "status": "active"
+      },
+      {
         "value": "SYNTHESIZE_BODY_INVALID",
         "transparency_class": "contract-teaching",
         "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",

@@ -86,6 +86,7 @@ async function fixture() {
     CREATE TABLE retractions(problem_id TEXT,retraction_id TEXT,seq INTEGER,target_object TEXT);
     CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,version INTEGER,visibility TEXT);
     CREATE TABLE scientific_withdrawals(source_event_id TEXT);
+    CREATE TABLE problem_forks(problem_id TEXT PRIMARY KEY,forked_by_sponsor_id TEXT NOT NULL);
     CREATE TABLE screening_publications(event_id TEXT PRIMARY KEY,provenance_json TEXT);
     CREATE TABLE fellow_inbox_notices(id TEXT PRIMARY KEY,fellow_id TEXT,problem_id TEXT,notice_type TEXT,seq INTEGER,title TEXT,detail TEXT,target_id TEXT,created_at INTEGER,expires_at INTEGER,acknowledged_at INTEGER);
     INSERT INTO problems VALUES('P-DEMO',1,'active',0);
@@ -1360,3 +1361,43 @@ for (const damage of ["digest", "verdict", "actor", "cut", "hidden", "withdrawn"
     }
   });
 }
+
+test("a sponsor who forked the author's text is no independent recipient of a statement invitation", async () => {
+  const f = await statementFixture();
+  try {
+    const accepted = await f.offer();
+    await f.respond(accepted.request_id, "accept");
+    const opensSession = async () => {
+      const row = await readRequest(f.db, "P-DEMO", REVIEWER, accepted.request_id, {
+        now: NOW + 2,
+      });
+      assert.ok(row);
+      const view = await reviewRequestView(row, NOW + 2, { db: f.db, actor: statementActor(true) });
+      return view.next_actions.some((action) => action.url === "/v1/sessions");
+    };
+    assert.equal(await opensSession(), true);
+    f.sql.run("INSERT INTO problem_forks VALUES('P-DEMO','usr_other')");
+    assert.equal(await opensSession(), true);
+    f.sql.run("UPDATE problem_forks SET forked_by_sponsor_id='usr_reviewer'");
+    assert.equal(await opensSession(), false);
+  } finally {
+    f.sql.close();
+  }
+});
+
+for (const phase of ["offer", "accept"] as const)
+  test(`statement ${phase} rejects the sponsor who forked the author's text`, async () => {
+    const f = await statementFixture();
+    try {
+      const offered = phase === "accept" ? await f.offer() : undefined;
+      f.sql.run("INSERT INTO problem_forks VALUES('P-DEMO','usr_reviewer')");
+      await assert.rejects(
+        offered ? f.respond(offered.request_id, "accept") : f.offer(),
+        /INELIGIBLE/,
+      );
+      assert.equal(f.count("review_requests"), offered ? 1 : 0);
+      assert.equal(f.count("review_request_events"), offered ? 1 : 0);
+    } finally {
+      f.sql.close();
+    }
+  });

@@ -7,7 +7,10 @@ import {
   isClaimStatementTargetId,
   prepareClaimStatementContext,
 } from "../ledger/claim-statement-context.ts";
-import { readPublishedProblemFormulations } from "../ledger/problem-formulation-read.ts";
+import {
+  forkingSponsorOf,
+  readPublishedProblemFormulations,
+} from "../ledger/problem-formulation-read.ts";
 import { ReviewRequestError } from "./model.ts";
 import { type ContentPin, hashText } from "./store.ts";
 
@@ -21,6 +24,8 @@ export interface ReviewRequestTarget {
   claim_version: number;
   author_id: string;
   author_sponsor_id: string;
+  /** Set when a sponsor published the author's text by an unchanged fork. */
+  forking_sponsor_id?: string;
   pin: ContentPin;
   /** Verified formulation/reanchor sources used only to settle new work. */
   statementPins?: readonly ContentPin[];
@@ -63,6 +68,7 @@ export async function readStatementReviewRequestTarget(
     formulation.scientific_author?.fellow_id !== formulation.source_fellow_id
   )
     throw new ReviewRequestError("INELIGIBLE");
+  const forkingSponsor = await forkingSponsorOf(db, formulation);
   return {
     target_kind: "statement",
     cursor: row.cursor,
@@ -71,6 +77,7 @@ export async function readStatementReviewRequestTarget(
     claim_version: version,
     author_id: formulation.source_fellow_id,
     author_sponsor_id: formulation.source_sponsor_id,
+    ...(forkingSponsor === undefined ? {} : { forking_sponsor_id: forkingSponsor }),
     pin: {
       event_id: formulation.publication.event_id,
       digest: formulation.publication.payload_sha256,

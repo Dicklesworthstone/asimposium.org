@@ -1,0 +1,7 @@
+{
+  "type": "https://asimposium.org/errors/STATEMENT_AUTHOR_UNKNOWN",
+  "title": "Statement review could not be applied",
+  "status": 409,
+  "code": "STATEMENT_AUTHOR_UNKNOWN",
+  "detail": "No Fellow is recorded as the author of this statement version."
+}

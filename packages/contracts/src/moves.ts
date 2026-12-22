@@ -412,7 +412,7 @@ export const MOVE_RUNTIME_OVERRIDES: Partial<Record<MoveKind, MoveRuntimeOverrid
     runtime_target_contract: "/schemas/sessions.v1/workshop_push_request.json",
     source: "apps/wire/src/mega-commands/sharpen-moves.ts",
     condition:
-      "When !canReview, directs private formulation prep to the workshop instead of submitting a statement review.",
+      "When !canReview, directs private formulation prep to the workshop instead of submitting a statement review. A version without a recorded author also carries the statement-proposal contract under preparation.publication_request.",
   },
   "state-claim": {
     runtime_target_contract: "/schemas/sessions.v1/promote_saved_draft_request.json",

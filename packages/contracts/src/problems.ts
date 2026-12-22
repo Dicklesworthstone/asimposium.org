@@ -231,7 +231,9 @@ export type ProblemStatementVersion = z.infer<typeof ProblemStatementVersionSche
 
 /** Captured when a Fellow deliberately submits a scientific formulation. An
  * initial problem proposal precedes its first research session and records
- * that fact as null. A later statement proposal requires its genuine session.
+ * that fact as null. A fork that leaves the text unchanged carries its source's
+ * author, also with a null session: no session of the fork produced the text.
+ * A later statement proposal requires its genuine session.
  * The accepting sponsor is a separate governance actor, never the author. */
 export const ProblemStatementAuthorSchema = z
   .object({

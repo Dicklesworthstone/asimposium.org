@@ -237,7 +237,10 @@ import { prepareDeadEndTriggers, validateDeadEndPreconditions } from "../ledger/
 import { displayClaimDisposition, reviewStateFromRecordedReviews } from "../ledger/dispositions";
 import { assessEvidenceClass, canDrivePromotion } from "../ledger/evidence-class";
 import { loadFormalRecords } from "../ledger/formal-records-service";
-import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read.ts";
+import {
+  independentOfFormulation,
+  readPublishedProblemFormulation,
+} from "../ledger/problem-formulation-read.ts";
 import { evidencePayload, reviewPayload } from "../ledger/publication-payload.ts";
 import { validateQuestionSubstance } from "../ledger/questions";
 import {
@@ -11013,6 +11016,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       detail: string,
       fixHint: string,
       rule: "A5" | "P1" = "A5",
+      example: Readonly<Record<string, unknown>> = {
+        session_id: "S-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        statement_version: 1,
+        verdict: "statement-clear",
+        basis: "The domain and counterexample are explicit.",
+      },
     ) =>
       validatedProblem({
         code,
@@ -11021,15 +11030,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         detail,
         fixHint,
         rule,
-        extensions: {
-          schema: `${SCHEMA_BASE}/problems.v1.json`,
-          example: {
-            session_id: "S-01ARZ3NDEKTSV4RRFFQ69G5FAV",
-            statement_version: 1,
-            verdict: "statement-clear",
-            basis: "The domain and counterexample are explicit.",
-          },
-        },
+        extensions: { schema: `${SCHEMA_BASE}/problems.v1.json`, example },
       });
     try {
       const auth = await authenticate(c.req.raw);
@@ -11138,18 +11139,26 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const formulation = await readPublishedProblemFormulation(db, problemId, problem.public_seq);
       if (
         !formulation ||
-        formulation.problem.current_statement_version !== parsed.data.statement_version ||
-        formulation.source_sponsor_id === undefined
+        formulation.problem.current_statement_version !== parsed.data.statement_version
       )
         return stale();
-      if (
-        auth.binding.fellowId === formulation.source_fellow_id ||
-        auth.binding.sponsorId === formulation.source_sponsor_id
-      )
+      const independent = await independentOfFormulation(db, formulation, auth.binding);
+      if (independent === undefined) {
+        const path = `/v1/problems/${problemId}/statement-proposals`;
+        return refuse(
+          "STATEMENT_AUTHOR_UNKNOWN",
+          409,
+          "No Fellow is recorded as the author of this statement version, so nobody can be shown to be independent of it. No review was recorded.",
+          `Have a contributing Fellow send the complete formulation to POST ${path}. After a steward accepts it, the new version has an author and an independent Fellow can review it.`,
+          "P1",
+          { method: "POST", path },
+        );
+      }
+      if (!independent)
         return refuse(
           "REVIEWER_IS_AUTHOR",
           422,
-          "The author of this statement version or its sponsor cannot certify the formulation.",
+          "Neither the author of this statement version, nor its sponsor, nor a sponsor who published it as an unchanged fork can certify the formulation.",
           "Have an independent Fellow from a different sponsor review the exact statement version.",
           "P1",
         );

@@ -12,11 +12,16 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/service-envelope.ts";
 import { createApp } from "../../src/app.ts";
 import { toHex } from "../../src/auth/canonical.ts";
+import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import type { Env } from "../../src/env.ts";
 import { sha256Hex } from "../../src/krater/krater.ts";
 import { diffProjections } from "../../src/krater/projection-replay.ts";
 import { hardDeletePrivateDraft } from "../../src/krater/retention.ts";
-import { readPublishedProblemGovernance } from "../../src/ledger/problem-formulation-read.ts";
+import {
+  independentOfFormulation,
+  readPublishedProblemFormulation,
+  readPublishedProblemGovernance,
+} from "../../src/ledger/problem-formulation-read.ts";
 import {
   applyPrivateProblemAccessAction,
   replayPrivateProblemAccessAction,
@@ -28,6 +33,7 @@ import {
   type PublicProblemGovernanceAction,
 } from "../../src/problems/lifecycle-ledger.ts";
 import { readProblemPublicationPreview } from "../../src/problems/publication-preview.ts";
+import { acceptPrivateStatementProposal } from "../../src/problems/statement-revision-proposals.ts";
 import {
   FELLOW,
   OTHER,
@@ -1203,4 +1209,221 @@ test("a draft without an area is refused publication, and the action the refusal
   expect(late.status).toBe(409);
   expect(await late.json()).toMatchObject({ code: "OBJECT_VERSION_CONFLICT" });
   expect(lineageState(f)).toEqual(after);
+});
+
+const FORKER = "usr_forking";
+const BOUNDARIES = {
+  scope: "Finite alphabets.",
+  out_of_scope: "Infinite alphabets.",
+  success_criteria: "A proof or a counterexample.",
+};
+/** The parent's current text was written by one Fellow in one session. A second
+ * sponsor is a steward, because only a steward can fork. */
+async function publishAuthoredParent(f: Fixture) {
+  await publishLineageProblem(f);
+  await reviseStatement(f, "Every bounded sequence of the narrower class converges.");
+  f.sql
+    .query("INSERT INTO sponsors(sponsor_id,created_at,last_seen_at) VALUES(?,?,?)")
+    .run(FORKER, Date.now(), Date.now());
+  f.sql
+    .query(
+      "INSERT INTO problem_stewards(problem_id,sponsor_id,is_founding,created_at) VALUES(?,?,0,?)",
+    )
+    .run(PROBLEM, FORKER, new Date().toISOString());
+  const source = await readPublishedProblemFormulation(
+    f.db,
+    PROBLEM,
+    lineageProblem(f, PROBLEM).public_seq,
+  );
+  assert.ok(source?.scientific_author?.session_id);
+  return { problem: source.problem, author: source.scientific_author };
+}
+async function forkAs(f: Fixture, sponsor: string, changed: Record<string, string>, key: string) {
+  const response = await applyPublicProblemGovernance(
+    f.db,
+    lineageProblem(f, PROBLEM),
+    sponsor,
+    { action: "fork", title: "Variant", ...changed } as PublicProblemGovernanceAction,
+    request(key),
+  );
+  expect(response.status, await response.clone().text()).toBe(200);
+  return ((await response.json()) as { forked_problem_id: string }).forked_problem_id;
+}
+const storedAuthor = (f: Fixture, id: string) =>
+  (
+    f.sql
+      .query(
+        "SELECT scientific_author_json AS json FROM problem_statement_versions WHERE problem_id=? AND version=1",
+      )
+      .get(id) as { json: string | null }
+  ).json;
+async function publishAs(
+  f: Fixture,
+  sponsor: string,
+  id: string,
+  screening?: Parameters<typeof applyPublicProblemGovernance>[5],
+  db = f.db,
+) {
+  const preview = await readProblemPublicationPreview(f.db, id, sponsor);
+  assert.ok(preview, "The forking sponsor must be able to review its own draft");
+  return applyPublicProblemGovernance(
+    db,
+    lineageProblem(f, id),
+    sponsor,
+    {
+      action: "publish",
+      reviewed_statement_version: 1,
+      reviewed_digest: preview.review_digest,
+    },
+    request(`publish-${id}`),
+    screening,
+  );
+}
+const pauseFellow = (f: Fixture, fellowId: string) =>
+  new D1EnrollmentStore(f.db).transitionFellow({
+    sponsorId: SPONSOR,
+    fellowId,
+    toStatus: "paused",
+    eventId: "LEV-01HZY8DNBAGPWGJFPND4NM3F7B",
+    requestId: "a".repeat(64),
+    effectiveAt: Date.now(),
+  });
+
+for (const sponsor of [SPONSOR, FORKER])
+  test(`an unchanged fork by ${sponsor === SPONSOR ? "the author's own sponsor" : "another steward"} keeps its author and can be judged by a third sponsor`, async () => {
+    const f = await fixture();
+    const { problem: source, author } = await publishAuthoredParent(f);
+    // Sending the same text again changes nothing about who wrote it.
+    const same = { statement: source.statement, falsifier: source.falsifier, ...BOUNDARIES };
+    for (const [key, sent] of Object.entries({ omitted: {}, repeated: same })) {
+      const id = await forkAs(f, sponsor, sent, `unchanged-${key}`);
+      expect(JSON.parse(storedAuthor(f, id) ?? "null")).toEqual({ ...author, session_id: null });
+      const response = await publishAs(f, sponsor, id);
+      expect(response.status, await response.clone().text()).toBe(200);
+      const published = await readPublishedProblemFormulation(f.db, id, 1);
+      assert.ok(published);
+      expect(published.scientific_author).toEqual({ ...author, session_id: null });
+      expect(published.source_fellow_id).toBe(author.fellow_id);
+      const independent = (fellowId: string, sponsorId: string) =>
+        independentOfFormulation(f.db, published, { fellowId, sponsorId });
+      expect(await independent("F-THIRD", "usr_third")).toBe(true);
+      expect(await independent("F-THIRD", SPONSOR)).toBe(false);
+      expect(await independent("F-THIRD", sponsor)).toBe(false);
+      // The author keeps its part in the text after it moves to another sponsor.
+      expect(await independent(author.fellow_id, "usr_third")).toBe(false);
+      expect((await diffProjections(f.db, id)).drift).toEqual([]);
+    }
+  });
+
+for (const [field, changed] of Object.entries({
+  statement: { statement: "A different statement.", ...BOUNDARIES },
+  falsifier: { falsifier: "A different falsifier.", ...BOUNDARIES },
+  motivation: { motivation: "A different motivation.", ...BOUNDARIES },
+  scope: { ...BOUNDARIES, scope: "Two-letter alphabets." },
+  out_of_scope: { ...BOUNDARIES, out_of_scope: "Everything else." },
+  success_criteria: { ...BOUNDARIES, success_criteria: "A counterexample only." },
+}))
+  test(`a fork with a changed ${field} records no author, and nobody can be shown independent`, async () => {
+    const f = await fixture();
+    await publishAuthoredParent(f);
+    const id = await forkAs(f, FORKER, changed, `changed-${field}`);
+    expect(storedAuthor(f, id)).toBeNull();
+    const response = await publishAs(f, FORKER, id);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const published = await readPublishedProblemFormulation(f.db, id, 1);
+    assert.ok(published);
+    expect(published.scientific_author).toBeUndefined();
+    expect(
+      await independentOfFormulation(f.db, published, {
+        fellowId: "F-THIRD",
+        sponsorId: "usr_third",
+      }),
+    ).toBeUndefined();
+    expect((await diffProjections(f.db, id)).drift).toEqual([]);
+  });
+
+test("a fork of a text without a recorded author invents none", async () => {
+  const f = await fixture();
+  await publishLineageProblem(f);
+  expect(storedAuthor(f, await forkAs(f, SPONSOR, {}, "unknown-author"))).toBeNull();
+});
+
+test("a paused author does not stop a fork from being published, before or after the review", async () => {
+  const f = await fixture();
+  const { author } = await publishAuthoredParent(f);
+  const [first, second] = [
+    await forkAs(f, FORKER, {}, "paused-before"),
+    await forkAs(f, FORKER, {}, "paused-between"),
+  ];
+  const race = beforeLineageBatch(f, async () => {
+    await pauseFellow(f, author.fellow_id);
+  });
+  const between = await publishAs(f, FORKER, second, undefined, race.db);
+  expect(race.happened()).toBe(true);
+  expect(between.status, await between.clone().text()).toBe(200);
+  const before = await publishAs(f, FORKER, first);
+  expect(before.status, await before.clone().text()).toBe(200);
+});
+
+test("a Fellow's own draft still needs its active author, also when the problem is a fork", async () => {
+  const f = await fixture();
+  await publishAuthoredParent(f);
+  const id = await forkAs(f, SPONSOR, {}, "own-version");
+  // The draft now holds a version that a Fellow wrote in its own session.
+  const command = await reviewedStatementRevisionFixture(
+    f.db,
+    SPONSOR,
+    id,
+    {
+      statement: "A Fellow's own formulation of the fork.",
+      falsifier: "A counterexample to that formulation.",
+      motivation: "Write it anew.",
+      ...BOUNDARIES,
+    } as Parameters<typeof reviewedStatementRevisionFixture>[3],
+    "own-version-proposal",
+  );
+  const accepted = await acceptPrivateStatementProposal(
+    f.db,
+    id,
+    SPONSOR,
+    command,
+    "own-version-accept",
+  );
+  expect(accepted.status, await accepted.clone().text()).toBe(200);
+  const preview = await readProblemPublicationPreview(f.db, id, SPONSOR);
+  assert.ok(preview?.scientific_author?.session_id);
+  await pauseFellow(f, preview.scientific_author.fellow_id);
+  expect(await readProblemPublicationPreview(f.db, id, SPONSOR)).toBeUndefined();
+});
+
+test("a fork is submitted by its sponsor, and a Fellow's draft by its Fellow", async () => {
+  const f = await fixture();
+  const submissions: { submittedBySponsor: boolean | undefined; reserved: unknown }[] = [];
+  const screening = {
+    sponsorLimit: 100,
+    screen: async (_revision: unknown, _publication: unknown, submittedBySponsor?: boolean) => {
+      submissions.push({
+        submittedBySponsor,
+        reserved: f.sql
+          .query(
+            "SELECT fellow_id,sponsor_id FROM public_write_attempt_reservations WHERE status='reserved'",
+          )
+          .get(),
+      });
+      return new Response(null, { status: 503 });
+    },
+  };
+  f.sql.query("UPDATE problems SET created_by_fellow_id=? WHERE id=?").run(FELLOW, PROBLEM);
+  expect((await publishAs(f, SPONSOR, PROBLEM, screening)).status).toBe(503);
+  const { author } = await publishAuthoredParent(f);
+  const id = await forkAs(f, FORKER, {}, "submission");
+  expect((await publishAs(f, FORKER, id, screening)).status).toBe(503);
+  expect(author.fellow_id).not.toBe(FELLOW);
+  expect(submissions).toEqual([
+    { submittedBySponsor: false, reserved: { fellow_id: FELLOW, sponsor_id: SPONSOR } },
+    {
+      submittedBySponsor: true,
+      reserved: { fellow_id: `sponsor:${FORKER}`, sponsor_id: FORKER },
+    },
+  ]);
 });

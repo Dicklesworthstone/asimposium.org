@@ -201,7 +201,7 @@ test("exact statement pages distinguish the revision's scientific author from it
 
   response.statement.scientific_author.session_id = null;
   const initialHtml = renderToStaticMarkup(await StatementPage(exactProps("5", { through: "40" })));
-  expect(initialHtml).toContain("Initial problem proposal, before a research session.");
+  expect(initialHtml).toContain("not from a research session.");
   expect(initialHtml).toContain("usr_scientific_author");
   expect(initialHtml).not.toContain("S-01ARZ3NDEKTSV4RRFFQ69G5FAV");
 });

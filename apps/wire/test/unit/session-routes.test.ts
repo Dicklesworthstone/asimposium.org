@@ -8041,6 +8041,43 @@ describe("session protocol routes", () => {
         body: JSON.stringify({ ...srBody, basis: "A changed review basis." }),
       });
       expect(srChanged.status).toBe(409);
+
+      // Neither a Fellow of the author's sponsor nor one of a sponsor who
+      // published the text by a fork is screened or recorded.
+      const chooser = await addApprovedFellow(f, {
+        suffix: "census-fork-chooser",
+        scopes: ["review"],
+        sponsor: { type: "sponsor", sponsorId: "usr_forkingsponsor" },
+      });
+      const openChooser = await chooser.call("/v1/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "census-open-chooser" },
+        body: JSON.stringify({ problem_id: "P-4DSP", intent: "review" }),
+      });
+      const chooserSession = SessionOpenResponseSchema.parse(await openChooser.json());
+      await f.db
+        .prepare(`INSERT INTO problem_forks
+          (problem_id, parent_problem_id, parent_cursor, forked_by_sponsor_id, event_id, created_at)
+          VALUES ('P-4DSP', 'P-4DSP', 0, 'usr_forkingsponsor', 'E-census-fork', ?)`)
+        .bind(createdAt)
+        .run();
+      const beforeRefusals = { events: await rowCount("events"), screens };
+      for (const [reviewer, session] of [
+        [fellowC, sessionC],
+        [chooser, chooserSession],
+      ] as const) {
+        const refused = await reviewer.call("/v1/problems/P-4DSP/statement-review", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "idempotency-key": `census-sr-p1-${session.session_id}`,
+          },
+          body: JSON.stringify({ ...srBody, session_id: session.session_id }),
+        });
+        expect(refused.status).toBe(422);
+        expect(await refused.json()).toMatchObject({ code: "REVIEWER_IS_AUTHOR", rule: "P1" });
+      }
+      expect({ events: await rowCount("events"), screens }).toEqual(beforeRefusals);
     }
 
     // --- 10. POST /v1/sessions/:id/retract (kind: "retraction", sink: retractions, events) ---

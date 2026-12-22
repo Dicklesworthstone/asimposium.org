@@ -1,6 +1,7 @@
 import type { ProblemPublicationPreview, ProblemStatementProposal } from "@asimposium/contracts";
 import {
   type ClaimDependencyPin,
+  canonicalJson,
   OPAQUE_PROBLEM_CODES,
   type ProblemCode,
   ProblemGovernanceEventSchema,
@@ -40,6 +41,7 @@ import {
   type ScientificClaim,
   ScientificInputError,
 } from "../ledger/scientific-checks";
+import { sponsorCaseActorId } from "../moderation/store.ts";
 import {
   isScreeningDecisionChangedError,
   type ScreenedPublication,
@@ -390,6 +392,7 @@ export async function applyPublicProblemGovernance(
     readonly screen: (
       revision?: ProblemStatementProposal,
       publication?: ProblemPublicationPreview,
+      submittedBySponsor?: boolean,
     ) => Promise<Response | ScreenedPublication>;
   },
 ): Promise<Response> {
@@ -647,11 +650,13 @@ export async function applyPublicProblemGovernance(
 
   if (publishing) {
     if (!reviewedPublication?.preview.author.fellow_id) return problemGovernanceRefused();
-    const fellow = await db
-      .prepare("SELECT status FROM enrollment_fellows WHERE fellow_id = ?")
-      .bind(reviewedPublication.preview.author.fellow_id)
-      .first<{ status: string }>();
-    if (fellow?.status !== "active") return problemGovernanceRefused();
+    if (!reviewedPublication.submittedBySponsor) {
+      const fellow = await db
+        .prepare("SELECT status FROM enrollment_fellows WHERE fellow_id = ?")
+        .bind(reviewedPublication.preview.author.fellow_id)
+        .first<{ status: string }>();
+      if (fellow?.status !== "active") return problemGovernanceRefused();
+    }
     // Refused here and not in the event contract: publications recorded before
     // this rule may have no area, and they must still replay.
     if (reviewedPublication.preview.problem.areas.length === 0) {
@@ -1167,11 +1172,12 @@ export async function applyPublicProblemGovernance(
     // Replay and all cheap governance validation above precede paid effects.
     // This accounting namespace is explicit; it is not a borrowed Fellow session.
     const admission = await checkAndReserveQuota(db, {
-      fellowId:
-        reviewedRevision?.preview.proposal.author.fellow_id ??
-        reviewedPublication?.preview.author.fellow_id ??
-        problem.created_by_fellow_id ??
-        `sponsor:${sponsorId}`,
+      fellowId: reviewedPublication?.submittedBySponsor
+        ? sponsorCaseActorId(sponsorId)
+        : (reviewedRevision?.preview.proposal.author.fellow_id ??
+          reviewedPublication?.preview.author.fellow_id ??
+          problem.created_by_fellow_id ??
+          sponsorCaseActorId(sponsorId)),
       problemId: problem.id,
       sponsorId,
       sessionId: `problem-governance:${problem.id}`,
@@ -1199,6 +1205,7 @@ export async function applyPublicProblemGovernance(
       const outcome = await screening.screen(
         reviewedRevision?.preview.proposal,
         reviewedPublication?.preview,
+        reviewedPublication?.submittedBySponsor,
       );
       if (outcome instanceof Response) {
         await settleQuotaReservation(
@@ -1264,7 +1271,7 @@ export async function applyPublicProblemGovernance(
         ${lineageGuard?.sql ?? ""}
         ${inheritedGuard?.sql ?? ""}
         ${currentFormulationGuard?.sql ?? ""}
-        ${publishing ? "AND created_by_fellow_id = ? AND EXISTS (SELECT 1 FROM enrollment_fellows WHERE fellow_id = ? AND status = 'active')" : ""}
+        ${publishing ? "AND created_by_fellow_id IS ? AND (? = 1 OR EXISTS (SELECT 1 FROM enrollment_fellows WHERE fellow_id = ? AND status = 'active'))" : ""}
         ${publicationGuard?.sql ?? ""}
         ${revisionGuard?.sql ?? ""}
         ${
@@ -1332,9 +1339,10 @@ export async function applyPublicProblemGovernance(
           ...(lineageGuard?.bindings ?? []),
           ...(inheritedGuard?.bindings ?? []),
           ...(currentFormulationGuard?.bindings ?? []),
-          ...(publishing && problem.created_by_fellow_id
+          ...(publishing
             ? [
                 problem.created_by_fellow_id,
+                reviewedPublication?.submittedBySponsor ? 1 : 0,
                 reviewedPublication?.preview.author.fellow_id ?? problem.created_by_fellow_id,
               ]
             : []),
@@ -1586,6 +1594,21 @@ export async function applyPublicProblemGovernance(
             const forkBoundaries = problemBoundaryFields(
               action.scope === undefined ? formulation : action,
             );
+            // An unchanged text keeps its author. A text that the sponsor changed
+            // in this command was written by no Fellow, so it records none.
+            const source = forkSource?.problem;
+            const unchanged =
+              source !== undefined &&
+              forkStatement === source.statement &&
+              forkFalsifier === source.falsifier &&
+              forkMotivation === source.motivation &&
+              forkBoundaries.scope === source.scope &&
+              forkBoundaries.out_of_scope === source.out_of_scope &&
+              forkBoundaries.success_criteria === source.success_criteria;
+            const forkAuthor =
+              unchanged && forkSource?.scientific_author
+                ? { ...forkSource.scientific_author, session_id: null }
+                : undefined;
             const forkHash = `sha256:${await normHash(forkStatement)}`;
             const genesis = await genesisChainDigest(forkedProblemId);
 
@@ -1626,8 +1649,9 @@ export async function applyPublicProblemGovernance(
                 .prepare(`
                   INSERT INTO problem_statement_versions (
                     problem_id, version, statement, norm_hash, falsifier, motivation,
-                    scope, out_of_scope, success_criteria, steward_accepted_by, created_at
-                  ) SELECT ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)
+                    scope, out_of_scope, success_criteria, steward_accepted_by, created_at,
+                    scientific_author_json
+                  ) SELECT ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)
                 `)
                 .bind(
                   forkedProblemId,
@@ -1640,6 +1664,7 @@ export async function applyPublicProblemGovernance(
                   forkBoundaries.success_criteria ?? null,
                   sponsorId,
                   now,
+                  forkAuthor ? canonicalJson(forkAuthor) : null,
                   eventId,
                 ),
               db

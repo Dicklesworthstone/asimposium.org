@@ -1147,6 +1147,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
             screen: async (
               revision?: import("@asimposium/contracts").ProblemStatementProposal,
               publication?: import("@asimposium/contracts").ProblemPublicationPreview,
+              submittedBySponsor?: boolean,
             ) => {
               if (
                 action.action === "resolve" ||
@@ -1189,11 +1190,12 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
                 if (!publication) return problemGovernanceRefused();
                 candidate = publication.problem;
               }
-              const resolvedFellowId =
-                revision?.author.fellow_id ??
-                publication?.author.fellow_id ??
-                problem.created_by_fellow_id ??
-                sponsorCaseActorId(sponsor.sponsorId);
+              const resolvedFellowId = submittedBySponsor
+                ? sponsorCaseActorId(sponsor.sponsorId)
+                : (revision?.author.fellow_id ??
+                  publication?.author.fellow_id ??
+                  problem.created_by_fellow_id ??
+                  sponsorCaseActorId(sponsor.sponsorId));
               const isSponsorScopedActor = resolvedFellowId.startsWith("sponsor:");
               const screened = await screenPublicCandidate(
                 screenPromotion,
@@ -1222,8 +1224,9 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
                   falsifier: candidate.falsifier,
                 },
                 // The stored formulation belongs to the submitting Fellow;
-                // the sponsor only accepts those exact reviewed bytes. When no
-                // Fellow creator exists, bind holds/appeals to sponsor_screening_cases.
+                // the sponsor only accepts those exact reviewed bytes. A fork is
+                // submitted by its sponsor. For that, and when no Fellow creator
+                // exists, bind holds/appeals to sponsor_screening_cases.
                 action.action === "publish"
                   ? isSponsorScopedActor
                     ? {

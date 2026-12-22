@@ -50,6 +50,7 @@ function fixture() {
       editor_fellow_id TEXT, content_digest TEXT, statement TEXT);
     CREATE TABLE problem_statement_versions(problem_id TEXT, version INTEGER,
       statement TEXT, falsifier TEXT);
+    CREATE TABLE problem_forks(problem_id TEXT PRIMARY KEY, forked_by_sponsor_id TEXT NOT NULL);
     CREATE TABLE problem_statement_reviews(problem_id TEXT, version INTEGER,
       reviewer_fellow_id TEXT, PRIMARY KEY(problem_id, version, reviewer_fellow_id));
     CREATE TABLE retractions(problem_id TEXT, retraction_id TEXT, seq INTEGER,
@@ -551,6 +552,51 @@ test("initial publication preserves scientific independence when another steward
   }
 });
 
+/** Without a recorded author no viewer may be offered a review. What helps is a
+ * proposal, so the move prepares one and names the route that takes it. */
+function assertProposalMove(result: Awaited<ReturnType<typeof selectSharpenStatementMove>>) {
+  assert.equal(result.degraded, false);
+  const move = NextMoveCandidateSchema.parse(result.move);
+  assert.equal(isStatementReviewMove(move), false);
+  assert.match(move.why, /^No Fellow is recorded as the author of S@[12],/);
+  assert.equal((move.contract.request as { path: string }).path, "/v1/sessions/{id}/workshop");
+  const preparation = move.contract.preparation as Record<string, unknown>;
+  assert.equal(
+    preparation.publication_contract,
+    "/schemas/problems.v1/statement_proposal_request.json",
+  );
+  assert.deepEqual(preparation.publication_request, {
+    method: "POST",
+    path: `/v1/problems/${PROBLEM}/statement-proposals`,
+    auth: "fellow-bearer",
+    idempotency_key_required: true,
+  });
+}
+
+test("a text carried over by a fork is not offered for review to the forking sponsor", async () => {
+  const f = fixture();
+  try {
+    f.formulation(1, 1, "sharpening");
+    f.sql.query("INSERT INTO problem_forks VALUES (?,'usr_forking')").run(PROBLEM);
+    const offered = async (sponsorId: string) => {
+      const result = await f.sharpen(f.cursor(), { ...independentReviewer, sponsorId });
+      assert.equal(result.degraded, false);
+      return isStatementReviewMove(NextMoveCandidateSchema.parse(result.move));
+    };
+    assert.equal(await offered("usr_forking"), false);
+    assert.equal(await offered("usr_author"), false);
+    assert.equal(await offered("usr_third"), true);
+    // A Fellow wrote the next version in its own session. The sponsor who forked
+    // the first one has no part in it.
+    f.formulation(2, 2);
+    f.sql.query("UPDATE problems SET status='sharpening' WHERE id=?").run(PROBLEM);
+    assert.equal(await offered("usr_forking"), true);
+    assert.equal(await offered("usr_author"), false);
+  } finally {
+    f.close();
+  }
+});
+
 test("legacy initial publication cannot infer scientific sponsorship from its accepting or current steward", async () => {
   const f = fixture();
   try {
@@ -561,10 +607,12 @@ test("legacy initial publication cannot infer scientific sponsorship from its ac
     f.replace("EV-1", { ...legacy, acting_principal: { type: "sponsor", id: "usr_accepting" } });
     f.sql.query("UPDATE problems SET sponsor_id='usr_new_steward' WHERE id=?").run(PROBLEM);
     for (const sponsorId of ["usr_author", "usr_accepting", "usr_new_steward", "usr_reviewer"])
-      assert.deepEqual(await f.sharpen(f.cursor(), { ...independentReviewer, sponsorId }), {
-        move: null,
-        degraded: true,
-      });
+      assertProposalMove(await f.sharpen(f.cursor(), { ...independentReviewer, sponsorId }));
+    assertProposalMove(await f.sharpen());
+    assert.deepEqual(await f.sharpen(f.cursor(), { ...independentReviewer, workshopPush: false }), {
+      move: null,
+      degraded: false,
+    });
   } finally {
     f.close();
   }
@@ -580,10 +628,7 @@ test("legacy revision cannot borrow its Fellow's earlier admission sponsorship",
     // S@1 has a verified author tuple, but it cannot prove the Fellow kept
     // that sponsor when authoring the separately recorded S@2 formulation.
     assert.ok(f.payloads.get("EV-1")?.scientific_author);
-    assert.deepEqual(await f.sharpen(f.cursor(), independentReviewer), {
-      move: null,
-      degraded: true,
-    });
+    assertProposalMove(await f.sharpen(f.cursor(), independentReviewer));
   }));
 
 test("the current version's own author tuple remains sufficient when the earlier admission is withheld", () =>

@@ -83,7 +83,7 @@ export function StatementProvenance({ problemId, statement }: {
           <dt>Authoring session</dt>
           <dd>
             {statement.scientific_author.session_id === null ? (
-              "Initial problem proposal, before a research session."
+              "None. This text came with the problem's proposal or fork, not from a research session."
             ) : (
               <code>{statement.scientific_author.session_id}</code>
             )}

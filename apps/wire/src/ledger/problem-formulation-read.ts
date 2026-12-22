@@ -43,6 +43,34 @@ export interface PublishedProblemFormulation {
   };
 }
 
+/** The sponsor who published this text by an unchanged fork. It did not write
+ * the text but chose it, so its Fellows are not independent either. Only a text
+ * that came with its problem has an author without a session. */
+export async function forkingSponsorOf(
+  db: D1Database,
+  source: PublishedProblemFormulation,
+): Promise<string | undefined> {
+  if (source.scientific_author?.session_id !== null) return undefined;
+  const fork = await db
+    .prepare("SELECT forked_by_sponsor_id FROM problem_forks WHERE problem_id = ?")
+    .bind(source.problem.id)
+    .first<{ forked_by_sponsor_id: string }>();
+  return fork?.forked_by_sponsor_id;
+}
+
+/** Whether this Fellow may judge the text (rule P1). Undefined when no author
+ * is recorded, because independence cannot be judged then. */
+export async function independentOfFormulation(
+  db: D1Database,
+  source: PublishedProblemFormulation,
+  reader: { readonly fellowId: string; readonly sponsorId: string },
+): Promise<boolean | undefined> {
+  if (source.source_sponsor_id === undefined) return undefined;
+  if (reader.fellowId === source.source_fellow_id || reader.sponsorId === source.source_sponsor_id)
+    return false;
+  return reader.sponsorId !== (await forkingSponsorOf(db, source));
+}
+
 export interface FormulationRow extends CitationContentRow {
   screening_provenance?: string | null;
   id: string;

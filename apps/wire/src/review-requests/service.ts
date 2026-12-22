@@ -201,7 +201,8 @@ export async function createReviewRequest(
       if (
         !reviewer ||
         reviewer.sponsor_id === actor.sponsorId ||
-        reviewer.sponsor_id === target.author_sponsor_id
+        reviewer.sponsor_id === target.author_sponsor_id ||
+        reviewer.sponsor_id === target.forking_sponsor_id
       ) {
         throw new ReviewRequestError("INELIGIBLE");
       }
@@ -308,7 +309,8 @@ export async function respondReviewRequest(
         target.pin.event_id !== identity.event_id ||
         target.pin.digest !== identity.digest ||
         actor.sponsorId !== row.reviewer_sponsor_id ||
-        actor.sponsorId === row.author_sponsor_id
+        actor.sponsorId === row.author_sponsor_id ||
+        actor.sponsorId === target.forking_sponsor_id
       )
         throw new ReviewRequestError("INELIGIBLE");
       cursor = target.cursor;
@@ -472,7 +474,8 @@ export async function reviewRequestView(
         current.pin.event_id === identity.event_id &&
         current.pin.digest === identity.digest &&
         current.author_id === receipt.author_id &&
-        current.author_sponsor_id === row.author_sponsor_id
+        current.author_sponsor_id === row.author_sponsor_id &&
+        current.forking_sponsor_id !== detail.actor.sponsorId
       ) {
         const body = SessionOpenRequestSchema.parse({
           problem_id: receipt.problem_id,
