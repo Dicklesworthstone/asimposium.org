@@ -394,6 +394,7 @@ export async function operatorModerationJourney({
 
   await fellowCapacityJourney({ browser, agora, target, record, privateToCaches, signedInAs });
   await sponsorStandingJourney({ browser, agora, target, problemId, record, signedInAs });
+  await ownAccountJourney({ browser, agora, target, problemId, record, signedInAs });
   await readerFeedbackJourney({ browser, agora, target, problemId, record, signedInAs });
   await directScreeningAppealJourney({ browser, agora, target, problemId, record, signedInAs });
 
@@ -888,18 +889,9 @@ async function fellowCapacityJourney({ browser, agora, target, record, privateTo
   } finally { await readOnly.close(); }
 }
 
-/** A wrong suspension and the way back, through the pages that two operators and the sponsor use. */
-async function sponsorStandingJourney({ browser, agora, target, problemId, record, signedInAs }) {
-  const [first, second] = ADMIN_OPERATORS;
-  const sponsor = "usr_operator_standing_browser";
-  const name = "operator-standing-browser";
+/** A Fellow of this sponsor with one held text that an operator has rejected: the ground of a suspension. */
+async function rejectedCaseOf({ target, problemId, sponsor, name, operator, statement }) {
   const fellow = await enrollSetupFellow(target, sponsor, name, ["promote"]);
-  const fellowId = (await target.env.DB.prepare(
-    "SELECT fellow_id FROM enrollment_fellows WHERE name = ?",
-  ).bind(name).first()).fellow_id;
-  const works = async (token) => (await fetch(`${target.origin}/v1/hello`, {
-    headers: { "user-agent": USER_AGENT, authorization: `Bearer ${token}` },
-  })).status;
   const opened = await fellowPost(target, "/v1/sessions", { problem_id: problemId, intent: "prove" }, fellow.token);
   assert.equal(opened.status, 201, "standing browser session");
   const session = `/v1/sessions/${opened.body.session_id}`;
@@ -912,17 +904,74 @@ async function sponsorStandingJourney({ browser, agora, target, problemId, recor
   let held;
   try {
     held = await fellowPost(target, `${session}/promote`, {
-      workshop_id: draft.body.workshop_id, kind: "conjecture",
-      statement: "The product of the integers seven and eight is fifty-six.",
-      falsifier: "An integer calculation contradicting the multiplication.",
+      workshop_id: draft.body.workshop_id, kind: "conjecture", statement,
+      falsifier: "An integer calculation contradicting the statement.",
     }, fellow.token);
   } finally { await fixtures.setScreenMode("pass"); }
   assert.equal(held.status, 202, "standing browser hold");
   const caseId = held.body.case_id;
-  const rejected = await target.operator(first, "POST", "/v1/operators/quarantine/decision",
+  const rejected = await target.operator(operator, "POST", "/v1/operators/quarantine/decision",
     "operator.quarantine.decide",
     { case_id: caseId, decision: "confirm_rejection", reason: "The operator reviewed this local candidate." });
   assert.equal(rejected.status, 200, "standing browser rejection");
+  return { token: fellow.token, caseId };
+}
+
+/** An operator is also a sponsor. Another operator decides about that account, whoever suspended it. */
+async function ownAccountJourney({ browser, agora, target, problemId, record, signedInAs }) {
+  const [first, second, own] = ADMIN_OPERATORS;
+  const { caseId } = await rejectedCaseOf({
+    target, problemId, sponsor: own, name: "operator-own-browser", operator: first,
+    statement: "The product of the integers six and nine is fifty-four.",
+  });
+  const decide = async (operator, kind, body) => {
+    const leaf = kind === "suspend" ? "suspension" : "reinstatement";
+    const reply = await target.operator(operator, "POST", `/v1/operators/sponsors/${own}/${leaf}`,
+      `operator.sponsor.suspension.${kind}`,
+      { sponsor_id: own, reason: "The operator reviewed this account for the lane.",
+        step_up_authenticated_at: Math.floor(Date.now() / 1000), ...body },
+      `/v1/operators/sponsors/:sponsorId/${leaf}`);
+    assert.equal(reply.status, 200, `own account ${kind}`);
+    return reply.body;
+  };
+  const context = await browser.newContext();
+  try {
+    await signedInAs(context, own);
+    const page = await context.newPage();
+    const standing = page.locator('section[aria-labelledby="sponsor-standing-heading"]');
+    const inspect = async () => {
+      await page.goto(`${agora.origin}/admin/sponsors?sponsor=${own}&case=${caseId}`, { waitUntil: "networkidle" });
+      return standing.innerText();
+    };
+    record("standing: an operator is not offered the suspension of their own account",
+      (await inspect()).includes("No operator suspends their own account") &&
+      await standing.getByRole("button", { name: "Suspend sponsor and revoke credentials" }).isDisabled());
+    const suspension = await decide(first, "suspend",
+      { expected_revision: 0, reviewed_case_id: caseId, basis: "egregious-reviewed-case" });
+    const text = await inspect();
+    record("standing: an operator whose own account is suspended reads that another operator has to decide",
+      text.includes("No operator reinstates their own account") && !text.includes("You suspended this sponsor") &&
+      await standing.getByRole("button", { name: "Reinstate sponsor" }).isDisabled());
+    await decide(second, "reinstate",
+      { expected_revision: suspension.revision, suspension_event_id: suspension.event_id, basis: "stated-error" });
+  } finally { await context.close(); }
+}
+
+/** A wrong suspension and the way back, through the pages that two operators and the sponsor use. */
+async function sponsorStandingJourney({ browser, agora, target, problemId, record, signedInAs }) {
+  const [first, second] = ADMIN_OPERATORS;
+  const sponsor = "usr_operator_standing_browser";
+  const name = "operator-standing-browser";
+  const { token: firstToken, caseId } = await rejectedCaseOf({
+    target, problemId, sponsor, name, operator: first,
+    statement: "The product of the integers seven and eight is fifty-six.",
+  });
+  const fellowId = (await target.env.DB.prepare(
+    "SELECT fellow_id FROM enrollment_fellows WHERE name = ?",
+  ).bind(name).first()).fellow_id;
+  const works = async (token) => (await fetch(`${target.origin}/v1/hello`, {
+    headers: { "user-agent": USER_AGENT, authorization: `Bearer ${token}` },
+  })).status;
 
   const path = `/admin/sponsors?sponsor=${encodeURIComponent(sponsor)}&case=${caseId}`;
   const mistake = 'Suspended the wrong sponsor <img id="standing-injection" src=x> by mistake.';
@@ -944,7 +993,7 @@ async function sponsorStandingJourney({ browser, agora, target, problemId, recor
     await standing(one).getByRole("button", { name: "Suspend sponsor and revoke credentials" }).click();
     await one.locator("#suspension-receipt-heading").waitFor();
     record("standing: a reviewed suspension revokes the Fellow's token at once",
-      (await works(fellow.token)) === 401 && (await history()).length === 1);
+      (await works(firstToken)) === 401 && (await history()).length === 1);
     record("standing: the operator who suspended learns that a colleague has to decide",
       (await standing(one).innerText()).includes("That operator has to decide") &&
       await standing(one).getByRole("button", { name: "Reinstate sponsor" }).isDisabled());
@@ -1021,7 +1070,7 @@ async function sponsorStandingJourney({ browser, agora, target, problemId, recor
       if (resumed !== 200) await new Promise((resolve) => setTimeout(resolve, 500));
     }
     record("standing: after approval and resume the Fellow works again and its old token stays dead",
-      pausedStatus === 401 && resumed === 200 && (await works(fellow.token)) === 401,
+      pausedStatus === 401 && resumed === 200 && (await works(firstToken)) === 401,
       { paused: pausedStatus, resumed });
     await account.reload({ waitUntil: "networkidle" });
     record("standing: a Fellow with a live token needs no rebind",

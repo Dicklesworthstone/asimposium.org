@@ -172,6 +172,21 @@ const stepsOf = (checkpoint) => async (name, run) => {
   );
 };
 
+/** Everything that a refused decision about a sponsor must leave as it was. */
+const decisionsOf = async (db) => {
+  const written = {};
+  for (const table of [
+    "sponsor_suspension_events",
+    "operator_audit",
+    "moderation_log",
+    "deletion_journal",
+    "enrollment_fellows",
+    "fellow_tokens",
+  ])
+    written[table] = (await db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()).results;
+  return written;
+};
+
 const fellowIdOf = async (db, name) =>
   (await db.prepare("SELECT fellow_id FROM enrollment_fellows WHERE name = ?").bind(name).first())
     .fellow_id;
@@ -199,7 +214,7 @@ const KEPT_TABLES = [
 ];
 
 /** The previous Worker's write, word for word: it names no revision and no action. */
-const suspendAsPreviousWorker = (db, eventDigit, sponsor, caseId) =>
+const suspendAsPreviousWorker = (db, eventDigit, sponsor, caseId, operatorId = LOCAL_OPERATOR_ID) =>
   db
     .prepare(`INSERT INTO sponsor_suspension_events (
         event_id, sponsor_id, operator_id, reviewed_case_id, basis, reason, created_at,
@@ -216,7 +231,7 @@ const suspendAsPreviousWorker = (db, eventDigit, sponsor, caseId) =>
     .bind(
       `SS-${ulid(eventDigit)}`,
       sponsor,
-      LOCAL_OPERATOR_ID,
+      operatorId,
       caseId,
       "egregious-reviewed-case",
       "The previous Worker recorded this decision.",
@@ -264,6 +279,29 @@ async function migrationPart() {
       let before;
       let schemaBefore;
       const caseOf = (digit) => `QC-${ulid(digit)}`;
+      const rejectedCaseRow = (caseId, fellowId, sponsor) => {
+        const iso = new Date().toISOString();
+        return db
+          .prepare(`INSERT INTO screening_cases
+            (case_id, problem_id, fellow_id, sponsor_id, route, input_digest, context_digest,
+             candidate_json, coarse_category, outcome, decision_path, provider_status,
+             model_version, policy_version, configuration_digest, state, created_at,
+             decided_at, decided_by, decision_reason)
+            VALUES (?, ?, ?, ?, 'promote', ?, ?, '{}', 'injection', 'quarantine', 'model', 'ok',
+              'lane-model', 'lane-policy', ?, 'rejected', ?, ?, ?, 'Reviewed for the lane.')`)
+          .bind(
+            caseId,
+            SEEDED,
+            fellowId,
+            sponsor,
+            sha256(caseId),
+            sha256("context"),
+            sha256("configuration"),
+            iso,
+            iso,
+            LOCAL_OPERATOR_ID,
+          );
+      };
 
       await step("fill-the-previous-schema", async () => {
         ownToken = await enroll("reinstate-own", SPONSOR);
@@ -311,34 +349,11 @@ async function migrationPart() {
         ]);
         await fixtures.mintTransferRebind(RECEIVER, moved);
         await fixtures.seedProblem(SEEDED, SPONSOR);
-        const iso = new Date().toISOString();
-        const cases = [
-          [caseOf("1"), own, SPONSOR],
-          [caseOf("2"), own, SPONSOR],
-          [caseOf("3"), moved, RECEIVER],
-        ].map(([caseId, fellowId, sponsor]) =>
-          db
-            .prepare(`INSERT INTO screening_cases
-              (case_id, problem_id, fellow_id, sponsor_id, route, input_digest, context_digest,
-               candidate_json, coarse_category, outcome, decision_path, provider_status,
-               model_version, policy_version, configuration_digest, state, created_at,
-               decided_at, decided_by, decision_reason)
-              VALUES (?, ?, ?, ?, 'promote', ?, ?, '{}', 'injection', 'quarantine', 'model', 'ok',
-                'lane-model', 'lane-policy', ?, 'rejected', ?, ?, ?, 'Reviewed for the lane.')`)
-            .bind(
-              caseId,
-              SEEDED,
-              fellowId,
-              sponsor,
-              sha256(caseId),
-              sha256("context"),
-              sha256("configuration"),
-              iso,
-              iso,
-              LOCAL_OPERATOR_ID,
-            ),
-        );
-        await db.batch(cases);
+        await db.batch([
+          rejectedCaseRow(caseOf("1"), own, SPONSOR),
+          rejectedCaseRow(caseOf("2"), own, SPONSOR),
+          rejectedCaseRow(caseOf("3"), moved, RECEIVER),
+        ]);
         await suspendAsPreviousWorker(db, "1", SPONSOR, caseOf("1"));
         before = await kept();
         schemaBefore = await schemaNames();
@@ -474,6 +489,51 @@ async function migrationPart() {
         };
       });
 
+      await step("the-only-operator-decides-nothing-about-their-own-account", async () => {
+        // Nobody else could undo it, so the only operator cannot lock their own account.
+        const token = await enroll("reinstate-operator", LOCAL_OPERATOR_ID);
+        const fellow = await fellowIdOf(db, "reinstate-operator");
+        await rejectedCaseRow(caseOf("4"), fellow, LOCAL_OPERATOR_ID).run();
+        const unlocked = await decisionsOf(db);
+        const suspension = await commands.suspend(
+          LOCAL_OPERATOR_ID,
+          LOCAL_OPERATOR_ID,
+          0,
+          caseOf("4"),
+          403,
+        );
+        assert.equal(suspension.code, "MODERATION_STATE_CONFLICT");
+        assert.match(suspension.detail, /your own account/);
+        assert.deepEqual(await decisionsOf(db), unlocked);
+        assert.equal((await call("/v1/hello", undefined, token)).fellow.fellow_id, fellow);
+
+        // A colleague suspended this account and has left the site since.
+        await suspendAsPreviousWorker(
+          db,
+          "4",
+          LOCAL_OPERATOR_ID,
+          caseOf("4"),
+          "usr_reinstate_departed",
+        );
+        const state = await commands.standing(LOCAL_OPERATOR_ID, LOCAL_OPERATOR_ID);
+        assert.equal(state.status, "suspended");
+        assert.deepEqual(state.reinstatement, { appeal_won: false, needs_other_operator: true });
+        const locked = await decisionsOf(db);
+        const reinstatement = await commands.reinstate(
+          LOCAL_OPERATOR_ID,
+          LOCAL_OPERATOR_ID,
+          { ...state.suspension, revision: state.revision },
+          "stated-error",
+          403,
+        );
+        assert.equal(reinstatement.code, "MODERATION_STATE_CONFLICT");
+        assert.deepEqual(await decisionsOf(db), locked);
+        return {
+          routes: [SUSPENSION, REINSTATEMENT],
+          refused: [suspension.code, reinstatement.code],
+        };
+      });
+
       // The other sponsor of this part stays suspended.
       const refused = await sponsorCall(
         RECEIVER,
@@ -506,7 +566,7 @@ async function cyclePart() {
   await runModerationJourney(
     "sponsor-reinstatement",
     async (context, checkpoint) => {
-      const { call, enroll, sponsorCall, operatorCall, fixtures, env } = context;
+      const { call, enroll, sponsorCall, fixtures, env } = context;
       const step = stepsOf(checkpoint);
       const commands = commandsOf(context);
       const db = env.DB;
@@ -556,12 +616,13 @@ async function cyclePart() {
         assert.match(claim.claim_id, /^C-/);
         return claim.claim_id;
       };
-      /** A held text that the first operator rejects: the ground of a suspension. */
-      const rejectedCase = async (token, statement) => {
+      /** A held text that an operator rejects: the ground of a suspension. */
+      const rejectedCase = async (token, statement, operatorId = LOCAL_OPERATOR_ID) => {
         await fixtures.setScreenMode("quarantine");
         const held = await promote(token, statement, 202);
         await fixtures.setScreenMode("pass");
-        await operatorCall(
+        await sponsorCall(
+          operatorId,
           "POST",
           "/v1/operators/quarantine/decision",
           "operator.quarantine.decide",
@@ -570,6 +631,10 @@ async function cyclePart() {
             decision: "confirm_rejection",
             reason: "The operator reviewed this text for the lane.",
           },
+          200,
+          "/v1/operators/quarantine/decision",
+          undefined,
+          "operator",
         );
         return held.case_id;
       };
@@ -996,6 +1061,40 @@ async function cyclePart() {
           routes: ["/v1/sponsors/account/delete-preview", "/v1/sponsors/account/delete"],
           revision: last.revision,
           refused: refused.code,
+        };
+      });
+
+      await step("two-operators-and-the-account-of-one-of-them", async () => {
+        const token = await enroll("reinstate-operator", LOCAL_OPERATOR_ID);
+        const caseId = await rejectedCase(
+          token,
+          "For all natural n, n + n = 2n, held once.",
+          SECOND_OPERATOR,
+        );
+        const own = await commands.suspend(LOCAL_OPERATOR_ID, LOCAL_OPERATOR_ID, 0, caseId, 403);
+        const suspension = await commands.suspend(SECOND_OPERATOR, LOCAL_OPERATOR_ID, 0, caseId);
+        const read = async (reader) =>
+          (await commands.standing(reader, LOCAL_OPERATOR_ID)).reinstatement.needs_other_operator;
+        assert.equal(await read(LOCAL_OPERATOR_ID), true, "nobody decides about their own account");
+        assert.equal(await read(SECOND_OPERATOR), false, "no third operator could decide instead");
+        const back = await commands.reinstate(
+          LOCAL_OPERATOR_ID,
+          LOCAL_OPERATOR_ID,
+          suspension,
+          "stated-error",
+          403,
+        );
+        const receipt = await commands.reinstate(
+          SECOND_OPERATOR,
+          LOCAL_OPERATOR_ID,
+          suspension,
+          "stated-error",
+        );
+        assert.equal(receipt.same_operator, true);
+        return {
+          routes: [SUSPENSION, REINSTATEMENT],
+          refused: [own.code, back.code],
+          events: [suspension.event_id, receipt.event_id],
         };
       });
     },

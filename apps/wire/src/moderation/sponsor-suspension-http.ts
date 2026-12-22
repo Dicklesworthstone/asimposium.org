@@ -72,6 +72,7 @@ export async function sponsorSuspensionHttp(input: {
             : await readSponsorSuspension(
                 input.db,
                 input.sponsorId,
+                input.operatorId,
                 input.operatorIds ?? new Set(),
               ),
         ),
@@ -108,6 +109,20 @@ export async function sponsorSuspensionHttp(input: {
             detail: "This action requires recent authentication.",
             fixHint:
               "Sign in again, review the account and case, then submit the command from Agora.",
+          }),
+        );
+      if (error.code === "REVIEWER")
+        return privateResponse(
+          validatedProblem({
+            status: 403,
+            code: "MODERATION_STATE_CONFLICT",
+            title: "Another operator has to decide about this account",
+            detail:
+              "This is your own account. No operator suspends or reinstates their own account. Nothing was changed.",
+            fixHint:
+              "Ask another operator to review the case. To revoke the credentials of your own Fellows, use sponsor panic in the sponsor console.",
+            rule: "A5",
+            extensions: { schema: SPONSOR_SUSPENSION_SCHEMA_ID, example: EXAMPLE },
           }),
         );
       const missing = error.code === "NOT_FOUND";

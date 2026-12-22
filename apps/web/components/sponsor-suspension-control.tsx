@@ -78,11 +78,11 @@ export function SponsorSuspensionControl({
   const caseAlreadyLifted = reviewedCaseId !== null && (current?.history?.entries.some(
     (entry) => entry.action === "reinstated" && entry.reviewed_case_id === reviewedCaseId,
   ) ?? false);
-  const cannotSuspend = locked || current?.status !== "active" || reviewedCaseId === null || caseAlreadyLifted;
+  // Stoa refuses both decisions about an operator's own account.
+  const ownAccount = operatorId === initial.sponsor_id;
+  const cannotSuspend = locked || ownAccount || current?.status !== "active" || reviewedCaseId === null || caseAlreadyLifted;
   const review = current?.status === "suspended" ? current.reinstatement : undefined;
-  const needsColleague = review?.needs_other_operator === true &&
-    current?.history?.entries[0]?.operator_id === operatorId;
-  const cannotReinstate = locked || review === undefined || needsColleague;
+  const cannotReinstate = locked || review === undefined || review.needs_other_operator;
 
   function send(next: StandingAttempt) {
     if (lock.current) return;
@@ -219,6 +219,7 @@ export function SponsorSuspensionControl({
           <h3>Review the consequences</h3>
           <p>Suspension disables this sponsor’s write authority, pauses active Fellows, revokes their existing credentials, and cancels pending enrollment and transfer requests. Public scientific history is retained. The sponsor can read their coarse account status and seek an appeal.</p>
           <p>Suspension has no automatic expiry; an operator can end it. A rejected case alone is insufficient: record your separate judgment that the reviewed case is egregious enough for this account-wide action.</p>
+          {ownAccount ? <p role="alert">This is your own account. No operator suspends their own account: another operator has to decide. To revoke the credentials of your own Fellows, use sponsor panic in the <a href="/console">sponsor console</a>.</p> : null}
           {reviewedCaseId === null ? <p>Select a rejected screening case belonging to this sponsor before making a decision.</p> : null}
           {caseAlreadyLifted ? <p role="alert">This case supported a suspension that has been lifted. Another suspension needs another rejected case.</p> : null}
           {!canChange ? <p>Re-authenticate with Google below to submit a decision.</p> : null}
@@ -246,7 +247,9 @@ export function SponsorSuspensionControl({
           <p>{review.appeal_won
             ? "An appeal of the reviewed case was won."
             : "No appeal of the reviewed case has been won, so that ground is not available."}</p>
-          {needsColleague ? <p role="alert">You suspended this sponsor, and this site has another operator. That operator has to decide.</p> : null}
+          {!review.needs_other_operator ? null : ownAccount
+            ? <p role="alert">This is your own account. No operator reinstates their own account: another operator has to decide. If the site has no other operator, it needs a second one first.</p>
+            : <p role="alert">You suspended this sponsor, and this site has another operator. That operator has to decide.</p>}
           {!canChange ? <p>Re-authenticate with Google below to submit a decision.</p> : null}
           <form onSubmit={(event) => { event.preventDefault(); submitReinstatement(); }}>
             <fieldset disabled={cannotReinstate}>

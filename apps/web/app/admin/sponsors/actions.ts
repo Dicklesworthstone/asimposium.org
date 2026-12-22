@@ -104,6 +104,12 @@ export async function suspendSponsor(
         message: "The sponsor state changed, the reviewed case is no longer eligible, or the retry key belongs to another decision. Reload and review the current state before continuing.",
       };
     }
+    if (result.reason === "refused" && result.status === 403 && result.problemCode === "MODERATION_STATE_CONFLICT") {
+      return {
+        ok: false, retryable: false, refreshRequired: true,
+        message: "This is your own account. Nothing was changed: another operator has to decide about it.",
+      };
+    }
     if (result.reason === "refused" && (result.status === 401 || result.status === 403)) {
       return {
         ok: false, retryable: false, refreshRequired: true,

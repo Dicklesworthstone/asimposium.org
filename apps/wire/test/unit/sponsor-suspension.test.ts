@@ -338,7 +338,7 @@ describe("reviewed sponsor suspension", () => {
   test("one durable decision pauses Fellows, revokes tokens and cancels pending authority", async () => {
     const f = await fixture();
     try {
-      expect((await readSponsorSuspension(f.db, SPONSOR, ONE_OPERATOR)).impact).toEqual({
+      expect((await readSponsorSuspension(f.db, SPONSOR, OPERATOR, ONE_OPERATOR)).impact).toEqual({
         active_fellows: 1,
         unrevoked_credentials: 1,
         pending_enrollments: 1,
@@ -358,7 +358,7 @@ describe("reviewed sponsor suspension", () => {
       expect(f.sql.query("SELECT status FROM sponsor_fellow_transfers").get()).toEqual({
         status: "cancelled",
       });
-      expect((await readSponsorSuspension(f.db, SPONSOR, ONE_OPERATOR)).impact).toEqual({
+      expect((await readSponsorSuspension(f.db, SPONSOR, OPERATOR, ONE_OPERATOR)).impact).toEqual({
         active_fellows: 0,
         unrevoked_credentials: 0,
         pending_enrollments: 0,
@@ -395,7 +395,9 @@ describe("reviewed sponsor suspension", () => {
       await expect(suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "rollback")).rejects.toThrow(
         "planted journal failure",
       );
-      expect((await readSponsorSuspension(f.db, SPONSOR, ONE_OPERATOR)).status).toBe("active");
+      expect((await readSponsorSuspension(f.db, SPONSOR, OPERATOR, ONE_OPERATOR)).status).toBe(
+        "active",
+      );
       expect(await f.service.credentialBinding(f.token)).toBeDefined();
       expect(
         f.sql
@@ -496,7 +498,50 @@ describe("reviewed sponsor suspension", () => {
       });
       expect(response.status).toBe(422);
       expect(response.headers.get("cache-control")).toBe("private, no-store");
-      expect((await readSponsorSuspension(f.db, SPONSOR, ONE_OPERATOR)).status).toBe("active");
+      expect((await readSponsorSuspension(f.db, SPONSOR, OPERATOR, ONE_OPERATOR)).status).toBe(
+        "active",
+      );
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("an operator cannot suspend their own account, and the refusal says who can", async () => {
+    const f = await fixture();
+    const everything = () =>
+      JSON.stringify(
+        [
+          "sponsor_suspension_events",
+          "operator_audit",
+          "moderation_log",
+          "deletion_journal",
+          "enrollment_fellows",
+          "fellow_tokens",
+          "sponsor_fellow_transfers",
+        ].map((table) => f.sql.query(`SELECT * FROM ${table} ORDER BY 1`).all()),
+      );
+    try {
+      const before = everything();
+      const response = await sponsorSuspensionHttp({
+        db: f.db,
+        sponsorId: SPONSOR,
+        operatorId: SPONSOR,
+        method: "POST",
+        body: f.command,
+        idempotencyKey: "own-account",
+      });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({
+        code: "MODERATION_STATE_CONFLICT",
+        detail: expect.stringContaining("your own account"),
+        fix_hint: expect.stringContaining("another operator"),
+      });
+      expect(everything()).toBe(before);
+      expect(await f.service.credentialBinding(f.token)).toBeDefined();
+      // The case itself is good: a colleague may use it.
+      expect((await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "colleague")).status).toBe(
+        "suspended",
+      );
     } finally {
       f.sql.close();
     }
@@ -722,7 +767,7 @@ describe("ending a suspension", () => {
     try {
       const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "first", at);
       expect(suspension.revision).toBe(1);
-      expect(await readSponsorSuspension(f.db, SPONSOR, ONE_OPERATOR)).toMatchObject({
+      expect(await readSponsorSuspension(f.db, SPONSOR, OPERATOR, ONE_OPERATOR)).toMatchObject({
         status: "suspended",
         reinstatement: { appeal_won: false, needs_other_operator: false },
       });
@@ -839,7 +884,7 @@ describe("ending a suspension", () => {
         "ended-again",
         Date.now() + 3,
       );
-      const state = await readSponsorSuspension(f.db, SPONSOR, TWO_OPERATORS);
+      const state = await readSponsorSuspension(f.db, SPONSOR, OPERATOR, TWO_OPERATORS);
       expect(state).toMatchObject({ status: "active", revision: 4, history: { total: 4 } });
       expect(state.history?.entries.map((entry) => [entry.revision, entry.action])).toEqual([
         [4, "reinstated"],
@@ -1034,12 +1079,28 @@ describe("ending a suspension", () => {
         // A second operator exists, so the one who suspended does not decide.
         [{}, { operators: TWO_OPERATORS }, "REVIEWER"],
         [{}, { operator: SPONSOR, operators: new Set([OPERATOR, SPONSOR]) }, "REVIEWER"],
+        // The colleague who suspended has left, and this operator is the only one.
+        [{}, { operator: SPONSOR, operators: new Set([SPONSOR]) }, "REVIEWER"],
         [{ basis: "won-appeal" }, {}, "APPEAL"],
         [{ expected_revision: 3 }, {}, "CONFLICT"],
         [{ suspension_event_id: `SS-${"0".repeat(26)}` }, {}, "CONFLICT"],
       ] as const)
         await expect(attempt(change, by, valid)).rejects.toThrow(code);
       expect(standing(f.sql)).toBe(before);
+
+      // Each operator reads whether the decision is theirs, by the same rule.
+      for (const [reader, operators, needsOther] of [
+        [OPERATOR, [OPERATOR], false],
+        [OPERATOR, [OPERATOR, SECOND], true],
+        [SECOND, [OPERATOR, SECOND], false],
+        // The account under review does not count as a colleague who could decide.
+        [OPERATOR, [OPERATOR, SPONSOR], false],
+        [SPONSOR, [OPERATOR, SPONSOR], true],
+        [SPONSOR, [SPONSOR], true],
+      ] as const)
+        expect(
+          await readSponsorSuspension(f.db, SPONSOR, reader, new Set<string>(operators)),
+        ).toMatchObject({ reinstatement: { needs_other_operator: needsOther } });
 
       // The database refuses the same mistakes when a caller forgets to check.
       const insert = (columns: Record<string, Value>) => {
@@ -1122,7 +1183,7 @@ describe("ending a suspension", () => {
         "appeal",
       );
       const appealWon = async () =>
-        (await readSponsorSuspension(f.db, SPONSOR, TWO_OPERATORS)) as {
+        (await readSponsorSuspension(f.db, SPONSOR, OPERATOR, TWO_OPERATORS)) as {
           reinstatement?: { appeal_won: boolean };
         };
       const end = () =>

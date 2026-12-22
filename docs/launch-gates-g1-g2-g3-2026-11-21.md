@@ -127,6 +127,9 @@ Roll back with:
   `dpl_3AmjeJjnKe8X7U9PkLG8dVB9cBvv`).
 
 The migrations are additive, so an older Worker runs on the migrated schema.
+Migration `0190` added one exception, which holds after the first sponsor
+reinstatement: read [going back to an earlier Worker](../infra/README.md#going-back-to-an-earlier-worker)
+before any rollback.
 
 Still open for public launch:
 - the operator decides when to publish the Google OAuth consent screen for

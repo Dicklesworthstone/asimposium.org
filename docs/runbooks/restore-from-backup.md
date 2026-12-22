@@ -24,6 +24,7 @@ Never dump raw D1 SQLite exports, `enrollment_credentials` hashes, `screening_ca
    - Run `ops:backup-restore-smoke` into a **scratch D1/SQLite target first** (never directly into production!).
    - Run `ops:event-verify` over the restored scratch database to prove every problem's Krater hash chain (`events.chain_digest`, `payload_sha256`, checkpoints) verifies cleanly.
 3. **Re-apply deletion journal, lawful redactions, and revocations:**
+   - Before you restore, make sure that the signed journal in R2 is current. A Worker built before `0d7d4fca` publishes no journal once a sponsor has been reinstated. If one has served since then, deploy a newer Worker and let its scheduled run publish the journal first (see [going back to an earlier Worker](../../infra/README.md#going-back-to-an-earlier-worker)).
    - Re-apply any `deletion_journal` entries, `content_controls` (this is what keeps hidden content hidden; no route redacts a stored payload yet, see `asimposiumorg-r8l`), and sponsor/Fellow revocations that landed after the backup cutoff so deleted accounts or revoked tokens never resurrect.
 4. **Rebuild projections and FTS5 deterministically from the verified log:**
    - Run `GET /v1/operators/problems/:problemId/projections` (dry-run) and `POST /v1/operators/problems/:problemId/projections/repair` (see [`projection-corruption.md`](projection-corruption.md)) plus `POST /v1/operators/problems/:problemId/search-index/rebuild`.

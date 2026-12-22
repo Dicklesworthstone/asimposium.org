@@ -87,6 +87,26 @@ skip one that never ran. An application reads the target's own ledger or it does
 not apply. State files and the migrations directory are both contained to the
 repository, lexically and after symlink resolution.
 
+### Going back to an earlier Worker
+
+Migrations only go forward, so after a rollback an older Worker runs on the newer
+schema. That works while it understands every row the newer Worker wrote. There
+is one known case where it does not.
+
+**After the first sponsor reinstatement, do not go back to a Worker built before
+`0d7d4fca` (migration `0190`).** Such a Worker does not know the journal entry
+`reinstate-sponsor`. It refuses the whole deletion journal with
+`DELETION_JOURNAL_CORRUPT` at every scheduled run. Suspensions, revocations and
+erasures still take effect in D1, but they no longer reach the signed copy in R2
+that a restore replays.
+
+- Before a rollback, count the reinstatements:
+  `SELECT COUNT(*) FROM sponsor_suspension_events WHERE action = 'reinstated'`.
+  Zero means that this case does not apply.
+- If it happened anyway, restore no backup until a newer Worker has published the
+  journal again. The entries stay in D1, and the next scheduled run of a newer
+  Worker publishes all of them.
+
 ## Generated per-environment Wrangler configuration
 
 `infra/environments/<env>.wrangler.toml` is generated from the topology and is

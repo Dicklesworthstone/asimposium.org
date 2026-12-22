@@ -45,10 +45,10 @@ const suspendedEntry = {
   operator_id: "usr_first_operator", reviewed_case_id: caseId, basis: receipt.basis,
   reason: "<script>first private reason</script>", applied_at: receipt.applied_at,
 } as const;
-/** What a Worker that can reinstate returns while the suspension is in force. */
+/** What a Worker that can reinstate tells an operator who may decide. */
 const reviewable = AdminSponsorSuspensionStateSchema.parse({
   ...suspended, history: { total: 1, entries: [suspendedEntry] },
-  reinstatement: { appeal_won: true, needs_other_operator: true },
+  reinstatement: { appeal_won: true, needs_other_operator: false },
 });
 const reinstatementReceipt = AdminSponsorReinstatementReceiptSchema.parse({
   sponsor_id: sponsorId, event_id: `SS-${"1".repeat(26)}`, audit_event_id: `OA-${"1".repeat(26)}`,
@@ -237,9 +237,11 @@ test("only the current allowlisted operator with strict recent authentication ma
 });
 
 test("refusals distinguish changed state, authority, missing case and invalid decisions from uncertain writes", async () => {
-  for (const [status, message] of [[409, "sponsor state changed"], [403, "Re-authenticate"],
-    [404, "screening case is unavailable"], [422, "documented egregious-case reason"]] as const) {
-    writeResult = { ok: false, reason: "refused", status };
+  for (const [failure, message] of [[{ status: 409 }, "sponsor state changed"],
+    [{ status: 403, problemCode: "STEP_UP_REQUIRED" }, "Re-authenticate"],
+    [{ status: 403, problemCode: "MODERATION_STATE_CONFLICT" }, "your own account"],
+    [{ status: 404 }, "screening case is unavailable"], [{ status: 422 }, "documented egregious-case reason"]] as const) {
+    writeResult = { ok: false, reason: "refused", ...failure };
     const result = await actions.suspendSponsor(operatorId, sponsorId, input, "same-key");
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -410,12 +412,13 @@ test("the reinstatement form offers only what this operator may decide", async (
   const ground = (markup: string) => markup.match(/<input[^>]*value="won-appeal"[^>]*>/)?.[0] ?? "";
   expect(ground(html)).not.toContain("disabled");
 
-  readResult = { ok: true, data: { ...reviewable, reinstatement: { appeal_won: false, needs_other_operator: true } } as AdminSponsorSuspensionState };
+  readResult = { ok: true, data: { ...reviewable, reinstatement: { appeal_won: false, needs_other_operator: false } } as AdminSponsorSuspensionState };
   expect(ground(await inspect())).toContain("disabled");
 
   // The operator who suspended decides only when nobody else can.
   const own = { total: 1, entries: [{ ...suspendedEntry, operator_id: operatorId }] };
-  readResult = { ok: true, data: { ...reviewable, history: own } as AdminSponsorSuspensionState };
+  readResult = { ok: true, data: { ...reviewable, history: own,
+    reinstatement: { appeal_won: true, needs_other_operator: true } } as AdminSponsorSuspensionState };
   html = await inspect();
   expect(html).toContain("That operator has to decide");
   expect(html).toContain("<fieldset disabled");
@@ -426,6 +429,24 @@ test("the reinstatement form offers only what this operator may decide", async (
   // A Worker that cannot reinstate yet does not say so, and no form appears.
   readResult = { ok: true, data: suspended };
   expect(await inspect()).not.toContain("Reinstate sponsor</button>");
+});
+
+test("an operator's own account offers neither decision, and says that another operator has to decide", async () => {
+  identity = sponsorId;
+  process.env.OPERATOR_PRINCIPAL_IDS = sponsorId;
+  readResult = { ok: true, data: active };
+  let html = await inspect({ sponsor: sponsorId, case: caseId });
+  expect(html).toContain("No operator suspends their own account");
+  expect(html).toContain("<fieldset disabled");
+
+  // A colleague suspended this account, and may have left the site since.
+  readResult = { ok: true, data: { ...reviewable,
+    reinstatement: { appeal_won: true, needs_other_operator: true } } as AdminSponsorSuspensionState };
+  html = await inspect();
+  expect(html).toContain("No operator reinstates their own account");
+  expect(html).toContain("needs a second one first");
+  expect(html).not.toContain("You suspended this sponsor");
+  expect(html).toContain("<fieldset disabled");
 });
 
 test("a lifted suspension stays in the history and its case cannot support another one", async () => {

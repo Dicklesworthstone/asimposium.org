@@ -331,7 +331,8 @@ export const AdminSponsorSuspensionStateSchema = z.discriminatedUnion("status", 
         .object({
           /** Whether an appeal of exactly the reviewed case was won. */
           appeal_won: z.boolean(),
-          /** Another operator exists, so the one who suspended does not decide. */
+          /** The operator who reads this may not decide: the account is their own,
+           * or they suspended it and the site has another operator who can. */
           needs_other_operator: z.boolean(),
         })
         .strict()

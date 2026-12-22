@@ -80,14 +80,20 @@ function receipt(row: SuspensionRow): AdminSponsorSuspensionReceipt {
   });
 }
 
-/** The operator who suspended does not also lift the suspension while the site
- * has another operator who could. The sponsor never decides their own case. */
-function anotherOperatorCanDecide(
+/** Whether this operator has to leave the end of a suspension to another one.
+ * Nobody decides about their own account, whoever suspended it. The operator who
+ * suspended also stands back while the site has a colleague who could decide. */
+function needsOtherOperator(
+  operatorId: string,
   operatorIds: ReadonlySet<string>,
   suspendedBy: string,
   sponsorId: string,
 ): boolean {
-  return [...operatorIds].some((id) => id !== suspendedBy && id !== sponsorId);
+  if (operatorId === sponsorId) return true;
+  return (
+    operatorId === suspendedBy &&
+    [...operatorIds].some((id) => id !== suspendedBy && id !== sponsorId)
+  );
 }
 
 interface HistoryRow {
@@ -120,9 +126,11 @@ function historyEntry(row: HistoryRow) {
   };
 }
 
+/** The state, with what this operator may decide about it. */
 export async function readSponsorSuspension(
   db: D1Database,
   sponsorId: string,
+  operatorId: string,
   operatorIds: ReadonlySet<string>,
   now = Date.now(),
 ): Promise<AdminSponsorSuspensionState> {
@@ -181,7 +189,12 @@ export async function readSponsorSuspension(
       : {
           reinstatement: {
             appeal_won: row.appeal_won === 1,
-            needs_other_operator: anotherOperatorCanDecide(operatorIds, row.operator_id, sponsorId),
+            needs_other_operator: needsOtherOperator(
+              operatorId,
+              operatorIds,
+              row.operator_id,
+              sponsorId,
+            ),
           },
         }),
     suspension:
@@ -324,7 +337,10 @@ export async function suspendSponsor(
   const age = Math.floor(now / 1000) - command.step_up_authenticated_at;
   if (age < 0 || age > SPONSOR_SUSPENSION_STEP_UP_SECONDS)
     throw new SponsorSuspensionError("STEP_UP");
-  const state = await readSponsorSuspension(db, sponsorId, new Set(), now);
+  // The same rule ends a suspension: nobody decides about their own account. On a
+  // site with one operator nobody could undo this one.
+  if (operatorId === sponsorId) throw new SponsorSuspensionError("REVIEWER");
+  const state = await readSponsorSuspension(db, sponsorId, operatorId, new Set(), now);
   if (state.status !== "active" || state.revision !== command.expected_revision)
     throw new SponsorSuspensionError("CONFLICT");
   // An overturned rejection supports no suspension, and neither does a case that
@@ -464,16 +480,14 @@ export async function reinstateSponsor(
   const age = Math.floor(now / 1000) - command.step_up_authenticated_at;
   if (age < 0 || age > SPONSOR_SUSPENSION_STEP_UP_SECONDS)
     throw new SponsorSuspensionError("STEP_UP");
-  if (operatorId === sponsorId) throw new SponsorSuspensionError("REVIEWER");
-  const state = await readSponsorSuspension(db, sponsorId, operatorIds, now);
+  const state = await readSponsorSuspension(db, sponsorId, operatorId, operatorIds, now);
   if (
     state.status !== "suspended" ||
     state.revision !== command.expected_revision ||
     state.suspension.event_id !== command.suspension_event_id
   )
     throw new SponsorSuspensionError("CONFLICT");
-  const suspendedBy = state.history?.entries[0]?.operator_id;
-  if (operatorId === suspendedBy && state.reinstatement?.needs_other_operator !== false)
+  if (state.reinstatement?.needs_other_operator !== false)
     throw new SponsorSuspensionError("REVIEWER");
   if (command.basis === "won-appeal" && state.reinstatement?.appeal_won !== true)
     throw new SponsorSuspensionError("APPEAL");
