@@ -8,6 +8,7 @@ import { createTestHarness } from "wrangler";
 import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/service-envelope.ts";
 import { eventTypeIsKnown } from "../../src/krater/projection-replay.ts";
 import { asAgoraSends } from "../support/operator-sign-in.ts";
+import { withLiveConnections } from "./local-worker-connections.mjs";
 import { problemLifecycleJourney } from "./problem-lifecycle-journey.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import {
@@ -170,7 +171,7 @@ export async function runLocalWorkerJourney(journey, options = {}) {
   try {
     const { url } = await server.listen();
     console.log(JSON.stringify({ stage: "workerd-started" }));
-    const worker = server.getWorker();
+    const worker = withLiveConnections(server.getWorker(), () => server.getLogs());
     // A lane about one migration applies the files itself, around its own rows.
     if (options.migrate) await options.migrate(worker);
     else await worker.applyD1Migrations("DB");

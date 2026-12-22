@@ -9,9 +9,11 @@ assert.equal(process.versions.bun, undefined, "This lane requires genuine Node")
 // Independently observe real builder ChildProcesses; do not consult the
 // journey's internal tracking or replace its builder/runtime implementation.
 const builders = [];
+const runtimes = [];
 const processes = channel("child_process");
 const observe = ({ process: child }) => {
   child.once("spawn", () => {
+    if (/^workerd(?:\.exe)?$/.test(basename(child.spawnfile ?? ""))) runtimes.push(child);
     if (!/^esbuild(?:\.exe)?$/.test(basename(child.spawnfile ?? ""))) return;
     if (!child.spawnargs.some((argument) => argument.startsWith("--service="))) return;
     const record = { child, pid: child.pid, closed: false };
@@ -144,6 +146,54 @@ try {
         );
       }
     }
+    // The runtime closes a connection after fifteen idle seconds. Fixture calls
+    // that take longer than that must not leave a closed one to the next direct
+    // D1 call, and a lane's own long work must not leave one to the next request.
+    const longerThanIdle = 17_000;
+    const sent = [];
+    const requests = channel("undici:client:sendHeaders");
+    const countRequest = ({ request }) => sent.push(`${request.method} ${request.path}`);
+    await runLocalWorkerJourney(async ({ call, env, fixtures }) => {
+      assert.deepEqual((await call("/problems.json")).problems, []);
+      const until = performance.now() + longerThanIdle;
+      while (performance.now() < until) await fixtures.screeningCalls();
+      assert.equal((await env.DB.prepare("SELECT 1 AS n").first()).n, 1);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, longerThanIdle);
+      requests.subscribe(countRequest);
+      try {
+        assert.deepEqual((await call("/problems.json")).problems, []);
+      } finally {
+        requests.unsubscribe(countRequest);
+      }
+    });
+    assert.deepEqual(
+      sent.filter((request) => request.endsWith("/problems.json")),
+      ["GET /problems.json"],
+      "the request is sent once, on a live connection",
+    );
+    // A Worker that really stops still fails its lane. Wrangler starts a stopped
+    // one again, so it is stopped at the moment the request goes out.
+    const runtimeStart = runtimes.length;
+    let stopped = 0;
+    const stopRuntime = () => {
+      for (const runtime of runtimes.slice(runtimeStart)) {
+        if (runtime.kill("SIGKILL")) stopped++;
+      }
+    };
+    try {
+      await assert.rejects(
+        runLocalWorkerJourney(async ({ call }) => {
+          assert.deepEqual((await call("/problems.json")).problems, []);
+          requests.subscribe(stopRuntime);
+          await call("/problems.json");
+        }),
+        (error) => !(error instanceof assert.AssertionError),
+        "a request to a stopped Worker is not repeated",
+      );
+    } finally {
+      requests.unsubscribe(stopRuntime);
+    }
+    assert.ok(stopped > 0, "the real Workerd was stopped");
     const overlapStart = builders.length;
     let markReady;
     let release;
@@ -226,6 +276,8 @@ try {
           "target-close",
           "success",
           "assertion",
+          "blocked-thread",
+          "stopped-worker",
           "overlap",
           "mixed-overlap",
         ],

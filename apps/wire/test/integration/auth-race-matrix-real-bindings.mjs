@@ -287,7 +287,7 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, worker, ori
     const ackCount = [approveRes, denyRes].filter((r) => r?.acknowledged === true).length;
     assert.equal(ackCount, 1, "Exactly ONE of competing approve vs deny may succeed");
     // Actually query real D1 fellow_tokens (zero credentials minted at decision time;
-    // and if denied, polling /v1/fellows/flow MUST return status=denied with zero token).
+    // and if denied, polling /v1/fellows/flow MUST return access_denied with zero token).
     const racedCreds = await env.DB.prepare(
       `SELECT COUNT(*) AS cnt
          FROM fellow_tokens c
@@ -303,7 +303,8 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, worker, ori
         headers: { "content-type": "application/json", "idempotency-key": "race2c-denied-poll" },
         body: JSON.stringify({ flow_handle: claimed2c.json.flow_handle }),
       });
-      assert.equal(deniedPoll.json?.status, "denied");
+      assert.equal(deniedPoll.status, 200);
+      assert.equal(deniedPoll.json?.status, "access_denied");
       assert.equal(deniedPoll.json?.token, undefined);
     }
 
@@ -456,7 +457,9 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, worker, ori
     const losingDec = [dec1, dec2].find((d) => d?.acknowledged !== true);
     assert.equal(losingDec?.code, "PROPOSAL_NOT_PENDING");
 
-    // Same-key idempotent double-POST approval replay returns clean 200 acknowledged
+    // Same-key idempotent double-POST approval replay returns clean 200 acknowledged.
+    // Either approval can win the race, so replay the one that did.
+    const winningKey = dec1?.acknowledged === true ? "race4-approve-key-1" : "race4-approve-key-2";
     const replayDec = await sponsorCall(
       SPONSOR_A,
       "POST",
@@ -469,7 +472,7 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, worker, ori
       },
       200,
       "/v1/enrollments/:enrollmentId/decision",
-      "race4-approve-key-1",
+      winningKey,
     );
     assert.equal(replayDec.acknowledged, true);
 
@@ -522,6 +525,7 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, worker, ori
     traces.push({
       race: "RACE-4-AND-6-DOUBLE-APPROVE-AND-ONE-TIME-ISSUANCE",
       wrong_sponsor_code: wrongSponsorDecision.code,
+      winning_key: winningKey,
       poll_statuses: [poll1.status, poll2.status],
       tokens_issued: issuedTokens.length,
       post_poll_has_token: postPoll.json?.token !== undefined,
