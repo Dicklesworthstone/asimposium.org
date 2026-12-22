@@ -84,6 +84,9 @@ interface TransientMintResult {
   /** False when nobody could check whether the link still works. */
   readonly checked: boolean;
   readonly checkedAt: number;
+  /** The server's clock minus this browser's, as measured when the answer came. */
+  readonly clockOffset: number;
+  readonly closed: boolean;
   readonly joinUrl: string;
   readonly expiresAt: number;
   readonly fingerprint: string;
@@ -269,13 +272,14 @@ export function MintCard({
   // states the absolute instant, and this tick fills in "minutes left" after
   // hydration so server and client clocks can never disagree in markup.
   const [measuredNow, setMeasuredNow] = useState<number | null>(null);
+  const clockOffset = recoveredResult?.clockOffset ?? 0;
   useEffect(() => {
     if (joinUrl === null || expiresAt === null) return;
-    const update = (): void => setMeasuredNow(Date.now());
+    const update = (): void => setMeasuredNow(Date.now() + clockOffset);
     update();
     const timer = setInterval(update, 30_000);
     return () => clearInterval(timer);
-  }, [joinUrl, expiresAt]);
+  }, [joinUrl, expiresAt, clockOffset]);
   const [requestedScopes, setRequestedScopes] = useState<readonly RequestedScope[]>(
     recoveredDraft?.requested_scopes ?? (sourceBrief === undefined
       ? ["promote", "review"] : ["promote", "review", "propose-problems"]),
@@ -386,6 +390,8 @@ export function MintCard({
             enrollmentId: result.enrollmentId,
             checked: result.checked,
             checkedAt: result.checkedAt,
+            clockOffset: result.checkedAt - Date.now(),
+            closed: false,
             joinUrl: result.joinUrl,
             expiresAt: result.expiresAt,
             fingerprint: fingerprintResult.fingerprint,
@@ -445,7 +451,17 @@ export function MintCard({
   }
 
   const shownState =
-    recoveredResult === null ? "unchecked" : shownLinkState(recoveredResult, unusedLinks);
+    recoveredResult === null
+      ? "unchecked"
+      : shownLinkState(recoveredResult, unusedLinks, measuredNow);
+
+  const markLinkClosed = (enrollmentId: string): void => {
+    if (recoveryOwner === undefined) return;
+    const shown = transientMintResults.get(recoveryOwner);
+    if (shown?.enrollmentId !== enrollmentId) return;
+    transientMintResults.set(recoveryOwner, { ...shown, closed: true });
+    setRecoveryRevision((revision) => revision + 1);
+  };
 
   const putShownLinkAway = (): void => {
     const fingerprint = successfulMintFingerprint.current;
@@ -495,7 +511,13 @@ export function MintCard({
             {error}
           </p>
         )}
-        <UnusedLinks view={unusedLinks} replacing="waits-for-link-above" onReplace={runMint} />
+        <UnusedLinks
+          key="unused-links"
+          view={unusedLinks}
+          replacing="waits-for-link-above"
+          onReplace={runMint}
+          onClosed={markLinkClosed}
+        />
       </div>
     );
 
@@ -580,11 +602,9 @@ export function MintCard({
             The URL expires {new Date(expiresAt).toLocaleString()}
             {measuredNow === null
               ? "."
-              : expiresAt <= measuredNow
-                ? " — this URL has expired; mint a fresh one."
-                : ` — about ${Math.max(1, Math.round((expiresAt - measuredNow) / 60_000))} minute${
-                    Math.round((expiresAt - measuredNow) / 60_000) === 1 ? "" : "s"
-                  } left.`}
+              : ` — about ${Math.max(1, Math.round((expiresAt - measuredNow) / 60_000))} minute${
+                  Math.round((expiresAt - measuredNow) / 60_000) === 1 ? "" : "s"
+                } left.`}
           </p>
         )}
         {error !== null && (
@@ -592,7 +612,13 @@ export function MintCard({
             {error}
           </p>
         )}
-        <UnusedLinks view={unusedLinks} replacing="waits-for-link-above" onReplace={runMint} />
+        <UnusedLinks
+          key="unused-links"
+          view={unusedLinks}
+          replacing="waits-for-link-above"
+          onReplace={runMint}
+          onClosed={markLinkClosed}
+        />
       </div>
     );
   }
@@ -722,6 +748,8 @@ export function MintCard({
                       enrollmentId: result.enrollmentId,
                       checked: result.checked,
                       checkedAt: result.checkedAt,
+                      clockOffset: result.checkedAt - Date.now(),
+                      closed: false,
                       joinUrl: result.joinUrl,
                       expiresAt: result.expiresAt,
                       fingerprint: retainedMintAttempt.fingerprint,

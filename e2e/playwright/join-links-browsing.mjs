@@ -2,28 +2,21 @@ import assert from "node:assert/strict";
 import { fellowPost } from "../gauntlet/local-product-flow.mjs";
 
 const SPONSOR = "usr_agora_join_links";
+const OUTAGE_SPONSOR = "usr_agora_join_links_outage";
 const LIST = "/v1/enrollments/links";
+const CANCEL = "/v1/enrollments/:enrollmentId/cancel";
 const DEAD_TEXT =
   "This link is expired, used, replaced or mistyped. Ask your sponsor for a new one.";
 
-/** A sponsor makes, loses, replaces and cancels join links in a real browser.
- * No check prints a link: its last part is the secret. */
-export async function joinLinksJourney({
-  browser,
-  agora,
-  target,
-  record,
-  authSecret,
-  sessionCookie,
-  encode,
-}) {
+/** One sponsor's console on a phone, and the ways to read its links. */
+async function linkConsole({ browser, agora, authSecret, sessionCookie, encode }, sponsor) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   await context.addCookies([
     {
       name: sessionCookie,
       value: await encode({
         token: {
-          sub: SPONSOR,
+          sub: sponsor,
           name: "Local join link sponsor",
           authTime: Math.floor(Date.now() / 1000),
         },
@@ -35,34 +28,40 @@ export async function joinLinksJourney({
       sameSite: "Lax",
     },
   ]);
-  try {
-    const page = await context.newPage();
-    const button = (name) => page.getByRole("button", { name, exact: true });
-    const cancelButtons = page.getByRole("button", { name: /^Cancel link / });
-    const block = page.locator("pre.join-url");
-    const alert = page.locator("main").getByRole("alert");
-    const status = page.locator("main").getByRole("status");
-    /** Everything the page says, also to a screen reader. */
-    const words = () => page.locator("main").textContent();
-    const says = (locator, text) => locator.filter({ hasText: text }).waitFor({ timeout: 20_000 });
-    const open = async () => {
+  const page = await context.newPage();
+  const cancelButtons = page.getByRole("button", { name: /^Cancel link / });
+  const block = page.locator("pre.join-url");
+  /** Everything the page says, also to a screen reader. */
+  const words = () => page.locator("main").textContent();
+  return {
+    context,
+    page,
+    block,
+    words,
+    alert: page.locator("main").getByRole("alert"),
+    status: page.locator("main").getByRole("status"),
+    button: (name) => page.getByRole("button", { name, exact: true }),
+    says: (locator, text) => locator.filter({ hasText: text }).waitFor({ timeout: 20_000 }),
+    saysReady: async () => (await words()).includes("Your one-time join URL is ready below."),
+    saysUnchecked: async () => (await words()).includes("This link could not be checked."),
+    async open() {
       await page.goto(`${agora.origin}/console`, { waitUntil: "load" });
       // The console streams in after its reads have answered.
       await page.locator("main[data-sponsor-id] #proposals-title").waitFor();
-    };
+    },
     /** The link on the page. Its secret is used here and never recorded. */
-    const shown = async () => {
+    async shown() {
       await block.waitFor({ timeout: 20_000 });
       const [, id, secret] =
         /\/join\/(ASIMP-EN-[0-9A-Z]+)#(v1\.[\w-]+)/.exec(await block.innerText()) ?? [];
       assert.ok(id && secret, "the block holds one join link");
       return { id, secret };
-    };
-    const listed = async () =>
+    },
+    listed: async () =>
       (await cancelButtons.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label"))))
         .map((label) => label.replace("Cancel link ", ""))
-        .sort();
-    const lists = (...ids) =>
+        .sort(),
+    lists: (...ids) =>
       page.waitForFunction(
         (expected) =>
           [...document.querySelectorAll('button[aria-label^="Cancel link "]')]
@@ -71,7 +70,102 @@ export async function joinLinksJourney({
             .join() === expected,
         [...ids].sort().join(),
         { timeout: 20_000 },
-      );
+      ),
+  };
+}
+
+/** A link was ready, and then it dies while the list cannot be read. */
+async function linkOutageJourney(lane) {
+  const { target, record } = lane;
+  const { context, page, block, button, status, says, saysReady, open, shown, lists } =
+    await linkConsole(lane, OUTAGE_SPONSOR);
+  const gone = (id) =>
+    page.getByText(`Your join link ${id} no longer works.`).waitFor({ timeout: 20_000 });
+  try {
+    // This browser's clock is two hours fast, and a link lives for thirty minutes.
+    await page.clock.install({ time: Date.now() + 2 * 60 * 60_000 });
+    await open();
+    await button("Mint a join URL").click();
+    const kept = await shown();
+    await lists(kept.id);
+    await page.getByText(/about (29|30) minutes left/).waitFor({ timeout: 20_000 });
+    const fresh = await saysReady();
+    target.failRequestsTo(LIST);
+    await page.clock.fastForward(31 * 60_000);
+    await gone(kept.id);
+    record(
+      "join links: a link leaves the page when its time is over, whatever this browser's clock says",
+      fresh && (await block.count()) === 0 && !(await page.content()).includes(kept.secret),
+    );
+    target.failRequestsTo(undefined);
+    await button("Done").click();
+
+    // Cancelled in another tab: this page cannot know it, so it must not promise anything.
+    await button("Mint a join URL").click();
+    const elsewhere = await shown();
+    await lists(kept.id, elsewhere.id);
+    const wasReady = await saysReady();
+    const cancelled = await target.sponsor(
+      OUTAGE_SPONSOR,
+      "POST",
+      CANCEL.replace(":enrollmentId", elsewhere.id),
+      "enrollment.cancel",
+      { enrollment_id: elsewhere.id },
+      CANCEL,
+    );
+    target.failRequestsTo(LIST);
+    await button(`Cancel link ${kept.id}`).click();
+    await says(status, `${kept.id}: Cancelled. The link no longer works.`);
+    await page.getByText("This link could not be checked.").waitFor({ timeout: 20_000 });
+    record(
+      "join links: a link that was ready is not called ready once the list has failed",
+      wasReady && cancelled.status === 200 && (await block.count()) === 1 && !(await saysReady()),
+      { cancel: cancelled.status },
+    );
+    target.failRequestsTo(undefined);
+    await button("Check again").click();
+    await gone(elsewhere.id);
+    await button("Done").click();
+
+    await button("Mint a join URL").click();
+    const own = await shown();
+    await lists(own.id);
+    target.failRequestsTo(LIST);
+    await button(`Cancel link ${own.id}`).click();
+    await gone(own.id);
+    await says(status, `${own.id}: Cancelled. The link no longer works.`);
+    record(
+      "join links: cancelling the link on the screen takes it off, also when the list fails",
+      (await block.count()) === 0 && !(await page.content()).includes(own.secret),
+    );
+  } finally {
+    target.failRequestsTo(undefined);
+    await context.close();
+  }
+}
+
+/** A sponsor makes, loses, replaces and cancels join links in a real browser.
+ * No check prints a link: its last part is the secret. */
+export async function joinLinksJourney(lane) {
+  const { agora, target, record } = lane;
+  await linkOutageJourney(lane);
+  const {
+    context,
+    page,
+    block,
+    words,
+    alert,
+    status,
+    button,
+    says,
+    saysReady,
+    saysUnchecked,
+    open,
+    shown,
+    listed,
+    lists,
+  } = await linkConsole(lane, SPONSOR);
+  try {
     const claim = ({ id, secret }, name) =>
       fellowPost(target, "/v1/fellows", {
         enrollment_id: id,
@@ -174,6 +268,8 @@ export async function joinLinksJourney({
     await lists(fourth.id);
     await button(`Cancel link ${fourth.id}`).click();
     await page.getByText(`Your join link ${fourth.id} no longer works.`).waitFor({ timeout: 20_000 });
+    // The page knows it from the answer. The list follows with its next read.
+    await lists();
     record(
       "join links: cancelling the link on the screen takes it off the screen",
       (await block.count()) === 0 && (await listed()).length === 0,
@@ -182,8 +278,6 @@ export async function joinLinksJourney({
     await button("Mint a join URL").waitFor();
 
     // The list cannot be read, so nobody knows whether the link below still works.
-    const saysReady = async () => (await words()).includes("Your one-time join URL is ready below.");
-    const saysUnchecked = async () => (await words()).includes("This link could not be checked.");
     await button("Mint a join URL").click();
     const fifth = await shown();
     await lists(fifth.id);

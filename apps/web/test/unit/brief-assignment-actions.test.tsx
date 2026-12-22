@@ -160,7 +160,7 @@ test("a sponsor without Fellows can open a saved brief's capable enrollment with
   expect(html).not.toContain("statement=");
   const mint = renderToStaticMarkup(
     <cards.MintCard configured recoveryOwner={OWNER} sourceBrief={pin}
-      unusedLinks={{ state: "absent" }} />,
+      unusedLinks={{ readAt: 0, state: "absent" }} />,
   );
   expect(mint).toMatch(/checked=""[^>]*\/>Propose private-draft problems/);
   expect(mint).toContain("Approval creates the Fellow; a separate confirmation");
@@ -169,7 +169,7 @@ test("a sponsor without Fellows can open a saved brief's capable enrollment with
   expect(mint).not.toContain(privateBrief.statement);
   expect(mint).not.toMatch(/checked=""[^>]*\/>Upload artifacts/);
   const ordinaryMint = renderToStaticMarkup(
-    <cards.MintCard configured recoveryOwner={OWNER} unusedLinks={{ state: "absent" }} />,
+    <cards.MintCard configured recoveryOwner={OWNER} unusedLinks={{ readAt: 0, state: "absent" }} />,
   );
   expect(ordinaryMint).toMatch(/checked=""[^>]*\/>Promote finished workshop objects/);
   expect(ordinaryMint).toMatch(/checked=""[^>]*\/>Submit reviews/);

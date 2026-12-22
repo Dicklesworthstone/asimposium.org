@@ -115,10 +115,10 @@ function stampFellowInventory<T>(result: T): { readonly result: T; readonly read
 async function readUnusedLinks(sponsorId: string): Promise<UnusedLinksView> {
   const readAt = Date.now();
   const result = await stoaUnusedLinks(sponsorId);
-  if (result.ok) return { state: "live", links: result.data.links, readAt };
+  if (result.ok) return { readAt, state: "live", links: result.data.links };
   // An agent host from before the list existed has no such route.
   const absent = result.reason === "refused" && result.status === 404;
-  return { state: absent ? "absent" : "unavailable" };
+  return { readAt, state: absent ? "absent" : "unavailable" };
 }
 
 /**
@@ -275,7 +275,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   let nextFellowCursor: SponsorFellowCursor | null = null;
   let fellowInventoryTime: number | undefined;
   let workshopIndex: SponsorWorkshopIndexResponse | null = null;
-  let unusedLinks: UnusedLinksView = { state: "absent" };
+  let unusedLinks: UnusedLinksView = { readAt: 0, state: "absent" };
 
   if (configured && sponsorId !== undefined) {
     // Each card reports its own outcome: a failed Fellows call must not hide a

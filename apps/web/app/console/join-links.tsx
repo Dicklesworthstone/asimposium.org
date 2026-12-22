@@ -7,11 +7,12 @@ import { useState, useTransition } from "react";
 import { type CancelLinkResult, cancelJoinLink } from "./actions";
 
 /** The list as the page read it. `readAt` is this server's clock just before the read. */
-export type UnusedLinksView =
-  | { readonly state: "live"; readonly links: readonly SponsorUnusedLink[]; readonly readAt: number }
+export type UnusedLinksView = { readonly readAt: number } & (
+  | { readonly state: "live"; readonly links: readonly SponsorUnusedLink[] }
   | { readonly state: "unavailable" }
   /** This agent host does not list links yet. */
-  | { readonly state: "absent" };
+  | { readonly state: "absent" }
+);
 
 /** Ask for the same access again, and close the old link in the same step. */
 export function replacementRequest(link: SponsorUnusedLink): MintEnrollmentRequest {
@@ -27,15 +28,25 @@ export function replacementRequest(link: SponsorUnusedLink): MintEnrollmentReque
   };
 }
 
-/** What is known about the link on this page. Only the list can say that it
- * works, and a list that was read after the last check knows better. */
+/** What is known about the link on this page. A dead link never comes back. Only
+ * the list can say that a link works, and only as long as no later read failed.
+ * `now` is the server's clock, or null before this page has measured it. */
 export function shownLinkState(
-  shown: { readonly enrollmentId: string; readonly checked: boolean; readonly checkedAt: number },
+  shown: {
+    readonly enrollmentId: string;
+    readonly checked: boolean;
+    readonly checkedAt: number;
+    readonly expiresAt: number;
+    /** This page was told that nobody can use the link any more. */
+    readonly closed: boolean;
+  },
   view: UnusedLinksView,
+  now: number | null,
 ): "ready" | "gone" | "unchecked" {
-  if (view.state === "live" && view.readAt > shown.checkedAt)
-    return view.links.some((link) => link.enrollment_id === shown.enrollmentId) ? "ready" : "gone";
-  return shown.checked ? "ready" : "unchecked";
+  if (shown.closed || (now !== null && shown.expiresAt <= now)) return "gone";
+  if (view.readAt <= shown.checkedAt) return shown.checked ? "ready" : "unchecked";
+  if (view.state !== "live") return "unchecked";
+  return view.links.some((link) => link.enrollment_id === shown.enrollmentId) ? "ready" : "gone";
 }
 
 /** What stands above the block with the link. An unchecked link is never called ready. */
@@ -125,34 +136,51 @@ export function cancelNotice(
   };
 }
 
+export interface CancelNotice {
+  readonly enrollmentId: string;
+  readonly text: string;
+  readonly retry: boolean;
+}
+
+/** A list without the link settles a cancel that nobody confirmed. */
+export function settledNotice(
+  notice: CancelNotice | null,
+  view: UnusedLinksView,
+): CancelNotice | null {
+  if (
+    !notice?.retry ||
+    view.state !== "live" ||
+    view.links.some((link) => link.enrollment_id === notice.enrollmentId)
+  )
+    return notice;
+  return {
+    enrollmentId: notice.enrollmentId,
+    text: `${notice.enrollmentId}: This link no longer works. If someone used it first, their request is under Pending proposals.`,
+    retry: false,
+  };
+}
+
 /** Every link that nobody has used yet, each with a way to replace or cancel it. */
 export function UnusedLinks({
   view,
   replacing = "ready",
   onReplace,
+  onClosed,
 }: {
   readonly view: UnusedLinksView;
   /** An unfinished link above comes first. Cancelling never waits for it. */
   readonly replacing?: "ready" | "busy" | "waits-for-link-above";
   /** Absent when this deployment cannot mint. */
   readonly onReplace?: (request: MintEnrollmentRequest) => void;
+  /** The agent host said that nobody can use this link any more. */
+  readonly onClosed?: (enrollmentId: string) => void;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [notice, setNotice] = useState<{
-    readonly enrollmentId: string;
-    readonly text: string;
-    readonly retry: boolean;
-  } | null>(null);
+  const [lastNotice, setNotice] = useState<CancelNotice | null>(null);
+  const notice = settledNotice(lastNotice, view);
 
   if (view.state === "absent") return null;
-  if (view.state === "unavailable")
-    return (
-      <p className="quiet" role="status">
-        Your unused links could not be read.
-        {replacing === "waits-for-link-above" ? null : " Reload this page to see or cancel them."}
-      </p>
-    );
 
   const cancel = (enrollmentId: string): void => {
     setNotice(null);
@@ -163,7 +191,9 @@ export function UnusedLinks({
       } catch {
         // No answer at all: the notice says that the link may still work.
       }
-      setNotice({ enrollmentId, ...cancelNotice(enrollmentId, result) });
+      const next = cancelNotice(enrollmentId, result);
+      setNotice({ enrollmentId, ...next });
+      if (!next.retry) onClosed?.(enrollmentId);
       // The list and the pending requests may both have changed.
       if (result !== undefined) router.refresh();
     });
@@ -171,7 +201,12 @@ export function UnusedLinks({
 
   return (
     <div>
-      {view.links.length === 0 ? null : (
+      {view.state === "unavailable" ? (
+        <p className="quiet" role="status">
+          Your unused links could not be read.
+          {replacing === "waits-for-link-above" ? null : " Reload this page to see or cancel them."}
+        </p>
+      ) : view.links.length === 0 ? null : (
         <>
           <h3 id="unused-links-title">Links nobody has used yet</h3>
           <p>

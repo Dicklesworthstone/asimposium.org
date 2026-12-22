@@ -229,21 +229,58 @@ test("a replacement asks for the same access and lifetime, and names the old lin
   });
 });
 
-test("only a list says that a shown link works or is gone, and a later list knows better", () => {
-  const view = (readAt: number, ids: string[]) =>
-    ({ state: "live", readAt, links: ids.map((id) => link(id)) }) as const;
+const listOf = (readAt: number, ids: string[]) =>
+  ({ readAt, state: "live", links: ids.map((id) => link(id)) }) as const;
+
+test("a shown link is ready only while the last read of the list says so", () => {
   for (const [checked, before] of [
     [true, "ready"],
     [false, "unchecked"],
   ] as const) {
-    const shown = { enrollmentId: LINK, checked, checkedAt: 1_000 };
-    expect(links.shownLinkState(shown, view(1_001, [OLD]))).toBe("gone");
-    expect(links.shownLinkState(shown, view(1_001, [OLD, LINK]))).toBe("ready");
+    const shown = {
+      enrollmentId: LINK,
+      checked,
+      checkedAt: 1_000,
+      expiresAt: 5_000,
+      closed: false,
+    };
+    const state = (...rest: [Parameters<typeof links.shownLinkState>[1], number | null]) =>
+      links.shownLinkState(shown, ...rest);
+    expect(state(listOf(1_001, [OLD]), null)).toBe("gone");
+    expect(state(listOf(1_001, [OLD, LINK]), null)).toBe("ready");
     // The page was rendered before the link existed.
-    expect(links.shownLinkState(shown, view(999, []))).toBe(before);
-    expect(links.shownLinkState(shown, { state: "unavailable" })).toBe(before);
-    expect(links.shownLinkState(shown, { state: "absent" })).toBe(before);
+    expect(state(listOf(999, []), null)).toBe(before);
+    for (const failed of ["unavailable", "absent"] as const) {
+      expect(state({ readAt: 999, state: failed }, null)).toBe(before);
+      // The link was ready first. Since this read failed, nobody knows any more.
+      expect(state({ readAt: 1_001, state: failed }, null)).toBe("unchecked");
+    }
+    // Its time is over, or this page was told that it is closed: no list is needed,
+    // and one that was read just before knows less.
+    for (const view of [
+      listOf(1_001, [LINK]),
+      listOf(999, []),
+      { readAt: 1_001, state: "unavailable" },
+    ] as const) {
+      expect(state(view, 4_999)).not.toBe("gone");
+      expect(state(view, 5_000)).toBe("gone");
+      expect(links.shownLinkState({ ...shown, closed: true }, view, null)).toBe("gone");
+    }
   }
+});
+
+test("a list without the link settles a cancel that nobody confirmed", () => {
+  const open = { enrollmentId: OLD, ...links.cancelNotice(OLD, undefined) };
+  expect(links.settledNotice(open, listOf(1, [LINK, OLD]))).toBe(open);
+  expect(links.settledNotice(open, { readAt: 1, state: "unavailable" })).toBe(open);
+  const settled = links.settledNotice(open, listOf(1, [LINK]));
+  expect(settled?.retry).toBe(false);
+  expect(settled?.text).toContain(`${OLD}: This link no longer works.`);
+  expect(settled?.text).toContain("Pending proposals");
+  // A confirmed cancel keeps its own words.
+  const done = { enrollmentId: OLD, text: `${OLD}: Cancelled.`, retry: false };
+  expect(links.settledNotice(done, listOf(1, []))).toBe(done);
+  expect(links.settledNotice(null, listOf(1, []))).toBeNull();
 });
 
 test("a link that could not be checked is never called ready", () => {
@@ -292,7 +329,7 @@ test("every unused link has its own replace and cancel button", () => {
     renderToStaticMarkup(
       <links.UnusedLinks view={view} replacing={replacing} onReplace={() => {}} />,
     );
-  const html = render({ state: "live", readAt: 1, links: [link(LINK), link(OLD)] });
+  const html = render(listOf(1, [LINK, OLD]));
   for (const id of [LINK, OLD]) {
     expect(html).toContain(`aria-label="Replace link ${id}"`);
     expect(html).toContain(`aria-label="Cancel link ${id}"`);
@@ -300,7 +337,7 @@ test("every unused link has its own replace and cancel button", () => {
   expect(html).not.toContain("disabled");
 
   // An unfinished mint blocks another one, but never the way to close a leaked link.
-  const one = { state: "live", readAt: 1, links: [link(OLD)] } as const;
+  const one = listOf(1, [OLD]);
   const locked = render(one, "waits-for-link-above");
   expect(locked.match(/<button[^>]*disabled[^>]*>/g)).toHaveLength(1);
   expect(locked).toMatch(/<button[^>]*disabled[^>]*aria-label="Replace link/);
@@ -313,10 +350,10 @@ test("every unused link has its own replace and cancel button", () => {
   expect(cancelOnly).toContain(`aria-label="Cancel link ${OLD}"`);
 
   // An agent host without the list shows nothing; a failed read says so.
-  expect(render({ state: "absent" })).toBe("");
-  expect(render({ state: "unavailable" })).toContain("Reload this page");
+  expect(render({ readAt: 1, state: "absent" })).toBe("");
+  expect(render({ readAt: 1, state: "unavailable" })).toContain("Reload this page");
   // A reload would take the link above off the page; its "Check again" reads the list too.
-  const besideALink = render({ state: "unavailable" }, "waits-for-link-above");
+  const besideALink = render({ readAt: 1, state: "unavailable" }, "waits-for-link-above");
   expect(besideALink).toContain("could not be read");
   expect(besideALink).not.toContain("Reload");
 });

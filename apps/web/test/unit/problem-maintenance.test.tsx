@@ -226,7 +226,8 @@ test("a refusal says what happened to the rows, and a lost answer claims nothing
 
 test("the page names every difference and offers a repair only when it can help", async () => {
   const drifted = await show();
-  expect(calls.map((call) => [call.method, call.path])).toEqual([["GET", REPORT], ["GET", INDEX]]);
+  // The page sends both reads at once, so either may arrive first.
+  expect(calls.map((call) => `${call.method} ${call.path}`).sort()).toEqual([`GET ${REPORT}`, `GET ${INDEX}`]);
   for (const text of [
     "Stored rows differ from the log.", "P-4DSP@C-1@1", "Missing", "No event behind it", "status</code> differs",
     "it cannot fix this", "The index differs from the searchable claims.",
