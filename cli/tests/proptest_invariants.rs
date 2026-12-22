@@ -112,6 +112,8 @@ fn arb_conjecture_kind() -> impl Strategy<Value = &'static str> {
         "theorem-attempt",
         "counterexample-claim",
         "bound",
+        "theorem",
+        "counterexample",
     ])
 }
 

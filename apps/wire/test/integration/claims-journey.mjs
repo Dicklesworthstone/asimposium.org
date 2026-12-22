@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { claimsListPath } from "../../../../packages/contracts/src/claims-list.ts";
 import { ClaimFaceResponseSchema } from "../../../../packages/contracts/src/ledger.ts";
 import { ProblemDetailSchema } from "../../../../packages/contracts/src/problems.ts";
-import { ClaimKindSchema } from "../../../../packages/contracts/src/sessions.ts";
+import {
+  CLAIM_KINDS_REQUIRING_FALSIFIER,
+  ClaimKindSchema,
+  claimKindRequiresFalsifier,
+} from "../../../../packages/contracts/src/sessions.ts";
 import { normHash } from "../../src/split/policy.ts";
 
 /**
@@ -426,20 +430,22 @@ export async function claimsJourney({
 
   // --- Requirement 1: P3 Missing Falsifier on Conjecture Class ---
   const initialEvents = await countEvents();
-  const p3Refusal = await call(
-    `${kindsFellow.path}/promote`,
-    {
-      workshop_id: kindsFellow.draft.workshop_id,
-      kind: "conjecture",
-      statement: "Every even integer greater than 2 is the sum of two prime numbers.",
-      // deliberately omitting falsifier
-    },
-    kindsFellow.token,
-    422,
-  );
-  assert.equal(p3Refusal.code, "MISSING_FALSIFIER");
-  assert.equal(p3Refusal.rule, "P3");
-  assert.ok(p3Refusal.fix_hint);
+  // The same open statement stays refused under every label that asserts it.
+  assert.equal(CLAIM_KINDS_REQUIRING_FALSIFIER.length, 6);
+  const p3Teaching = new Set();
+  for (const kind of CLAIM_KINDS_REQUIRING_FALSIFIER) {
+    const statement = "Every even integer greater than 2 is the sum of two prime numbers.";
+    for (const [path, body] of [
+      [`${kindsFellow.path}/promote`, { workshop_id: kindsFellow.draft.workshop_id }],
+      [`/v1/p/${problem}/claims`, {}],
+    ]) {
+      const refusal = await call(path, { ...body, kind, statement }, kindsFellow.token, 422);
+      assert.equal(refusal.code, "MISSING_FALSIFIER", `${kind} on ${path}`);
+      assert.equal(refusal.rule, "P3");
+      p3Teaching.add(`${refusal.title}|${refusal.fix_hint}`);
+    }
+  }
+  assert.equal(p3Teaching.size, 1, "Every route teaches the same fix");
   assert.equal(await countEvents(), initialEvents, "Refused promotion must not append events");
 
   // --- Requirement 2: All 16 Claim Kinds Valid Promotion ---
@@ -451,8 +457,7 @@ export async function claimsJourney({
     const kind = allKinds[i];
     const statement = `Formal statement of ${kind} for integer index ${i + 1}: property P holds.`;
     const needsFalsifier =
-      ["conjecture", "theorem-attempt", "counterexample-claim", "bound"].includes(kind) ||
-      (kind !== "definition" && i % 2 === 0);
+      claimKindRequiresFalsifier(kind) || (kind !== "definition" && i % 2 === 0);
     const falsifier = needsFalsifier
       ? `A counterexample showing integer index ${i + 1} violates property P.`
       : undefined;
@@ -1275,7 +1280,8 @@ export async function claimsJourney({
     assert.equal(stored.rule, direct.rule);
     assert.deepEqual(await publicState(), before, `${code} cannot mint public state`);
   };
-  await assertParity({ ...replacement, kind: "conjecture" }, 422, "MISSING_FALSIFIER");
+  for (const kind of CLAIM_KINDS_REQUIRING_FALSIFIER)
+    await assertParity({ ...replacement, kind }, 422, "MISSING_FALSIFIER");
   await assertParity(
     { ...replacement, depends_on: [workshopClaim.claim_id] },
     422,

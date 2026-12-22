@@ -6,6 +6,7 @@ import {
   type BatchMemberResult,
   type BatchWriteMember,
   type ClaimDependencyPin,
+  type ClaimKind,
   ClaimPublicationDraftSchema,
   ClaimReanchorRequestSchema,
   ClaimReanchorResponseSchema,
@@ -14,6 +15,7 @@ import {
   type CorrectCitationRequest,
   CorrectCitationRequestSchema,
   CorrectCitationResponseSchema,
+  claimKindRequiresFalsifier,
   type DirectClaimRequest,
   DirectClaimRequestSchema,
   EventBatchRequestSchema,
@@ -757,15 +759,24 @@ const SavedPublicationPinsSchema = WorkshopPublicationRequestSchema.omit({
 const PACK_CLAIM_CANDIDATE_LIMIT = 128;
 const PACK_LEASE_CANDIDATE_LIMIT = 20;
 
-/**
- * §6.1 / §8: Conjecture-class kinds require a falsifier under rule P3.
- */
-const CONJECTURE_CLASS_KINDS = new Set([
-  "conjecture",
-  "theorem-attempt",
-  "counterexample-claim",
-  "bound",
-]);
+/** P3 for every route that publishes a claim. Only the example differs, because
+ * a revision must also name the version it replaces. */
+function missingFalsifierProblem(
+  data: { readonly kind: ClaimKind; readonly falsifier?: string | undefined },
+  example: Readonly<Record<string, unknown>>,
+): Response | undefined {
+  if (data.falsifier !== undefined || !claimKindRequiresFalsifier(data.kind)) return undefined;
+  return validatedProblem({
+    status: 422,
+    code: "MISSING_FALSIFIER",
+    title: "Conjecture-class claims require a falsifier",
+    detail: `claim kind '${data.kind}' requires payload.falsifier: what observation or construction would refute this statement?`,
+    fixHint:
+      "Keep the rest of the request, including any workshop_id, add 'falsifier', and send it with a new Idempotency-Key. For a saved draft, the Fellow must add it to the typed publication and promote the new workshop version. If nothing could refute the statement, it may be a definition (kind: 'definition').",
+    rule: "P3",
+    extensions: { schema: SESSIONS_SCHEMA_URI, example },
+  });
+}
 
 export interface SessionRouterOptions {
   readonly service: EnrollmentService;
@@ -7591,25 +7602,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     readonly publishedDependencyIdentities?: readonly ScientificContentIdentity[];
   }) {
     const { db, problemId, fellowId, data } = input;
-    if (CONJECTURE_CLASS_KINDS.has(data.kind) && data.falsifier === undefined) {
-      return validatedProblem({
-        status: 422,
-        code: "MISSING_FALSIFIER",
-        title: "Conjecture-class claims require a falsifier",
-        detail: `claim kind '${data.kind}' requires payload.falsifier: what observation or construction would refute this statement?`,
-        fixHint:
-          "For an inline claim, keep the workshop_id and statement and add a falsifier describing what would refute it. For a saved draft, the Fellow must add it to the typed publication and promote the new workshop version. Use a new Idempotency-Key for a changed request.",
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            kind: data.kind,
-            statement: "<claim statement>",
-            falsifier: "<what would refute it>",
-          },
-        },
-      });
-    }
+    const missingFalsifier = missingFalsifierProblem(data, {
+      kind: data.kind,
+      statement: "<claim statement>",
+      falsifier: "<what would refute it>",
+    });
+    if (missingFalsifier !== undefined) return missingFalsifier;
     const candidateHash = await normHash(data.statement);
     const normWithdrawals = await prepareClaimNorm(db, problemId, candidateHash);
     if (normWithdrawals instanceof Response) return normWithdrawals;
@@ -8561,28 +8559,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   async function prepareClaimRevisionContent(input: ClaimRevisionExecutionInput) {
     const { auth, db, session, data } = input;
 
-    if (CONJECTURE_CLASS_KINDS.has(data.kind) && data.falsifier === undefined) {
-      return validatedProblem({
-        status: 422,
-        code: "MISSING_FALSIFIER",
-        title: "Conjecture-class claims require a falsifier",
-        detail: `claim kind '${data.kind}' requires payload.falsifier: what observation or construction would refute this revised statement?`,
-        fixHint:
-          "Add 'falsifier' to a new replacement (push a new workshop revision if using a draft). If nothing could refute the statement, it may be a definition (kind: 'definition').",
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            claim_id: data.claim_id,
-            base_version: data.base_version,
-            kind: data.kind,
-            statement: data.statement,
-            falsifier: "<what would refute this>",
-            depends_on: data.depends_on,
-          },
-        },
-      });
-    }
+    const missingFalsifier = missingFalsifierProblem(data, {
+      claim_id: data.claim_id,
+      base_version: data.base_version,
+      kind: data.kind,
+      statement: data.statement,
+      falsifier: "<what would refute it>",
+      depends_on: data.depends_on,
+    });
+    if (missingFalsifier !== undefined) return missingFalsifier;
     const claimHead = await db
       .prepare(
         `SELECT
@@ -21630,26 +21615,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    if (CONJECTURE_CLASS_KINDS.has(parsed.data.kind) && parsed.data.falsifier === undefined) {
-      return validatedProblem({
-        status: 422,
-        code: "PROMOTE_BODY_INVALID",
-        title: "Conjecture-class claims require a falsifier",
-        detail: `claim kind '${parsed.data.kind}' requires payload.falsifier: what observation or construction would refute this statement?`,
-        fixHint:
-          "Add 'falsifier'. If nothing could refute the statement, it may be a definition (kind: 'definition').",
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            kind: parsed.data.kind,
-            statement: parsed.data.statement,
-            falsifier: "<what would refute this>",
-            relates_to: parsed.data.relates_to,
-          },
-        },
-      });
-    }
+    const missingFalsifier = missingFalsifierProblem(parsed.data, {
+      kind: parsed.data.kind,
+      statement: parsed.data.statement,
+      falsifier: "<what would refute it>",
+      relates_to: parsed.data.relates_to,
+    });
+    if (missingFalsifier !== undefined) return missingFalsifier;
 
     const digest = await writeRequestDigest(`POST ${c.req.path}`, parsed.data);
     try {

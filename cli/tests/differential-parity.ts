@@ -21,6 +21,8 @@ import type { z } from "zod";
 import {
   AdminAreaRenameRequestSchema,
   BatchContractsSchema,
+  CLAIM_KINDS_REQUIRING_FALSIFIER,
+  ClaimKindSchema,
   canonicalJson,
   DeadEndsListQuerySchema,
   EnrollmentContractsSchema,
@@ -86,16 +88,7 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-const CONJECTURE_CLASS_KINDS = new Set([
-  "conjecture",
-  "lemma",
-  "theorem",
-  "corollary",
-  "reduction",
-  "algorithm",
-  "heuristic",
-  "empirical",
-]);
+const CONJECTURE_CLASS_KINDS: ReadonlySet<string> = new Set(CLAIM_KINDS_REQUIRING_FALSIFIER);
 
 interface ValidateCase {
   readonly id: string;
@@ -168,7 +161,36 @@ function workerValidate(c: ValidateCase): {
 }
 
 async function runValidateParity(): Promise<number> {
+  const promoteFixture = JSON.parse(readFixture("valid/promote-request.json"));
+  const reviseFixture = JSON.parse(readFixture("valid/revise-request.json"));
   const cases: ValidateCase[] = [
+    // P3 for every claim kind, with and without a falsifier.
+    ...ClaimKindSchema.options.flatMap((kind) =>
+      [
+        { kind: "promote", schema: SessionsContractsSchema.shape.promote_request, base: promoteFixture },
+        { kind: "revise", schema: SessionsContractsSchema.shape.revise_request, base: reviseFixture },
+      ].flatMap(({ kind: command, schema, base }) => {
+        const { falsifier: _, ...bare } = { ...base, kind };
+        return [
+          {
+            id: `${command}/${kind}/without-falsifier`,
+            kind: command,
+            schema,
+            raw: JSON.stringify(bare),
+            claimPublication: true,
+            expectedValid: !CONJECTURE_CLASS_KINDS.has(kind),
+          },
+          {
+            id: `${command}/${kind}/with-falsifier`,
+            kind: command,
+            schema,
+            raw: JSON.stringify({ ...bare, falsifier: "A concrete failing case." }),
+            claimPublication: true,
+            expectedValid: true,
+          },
+        ];
+      }),
+    ),
     // Valid golden fixtures
     {
       id: "valid/promote-request.json",

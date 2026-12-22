@@ -3469,6 +3469,7 @@ const promoted = PromoteResponseSchema.parse(
       workshop_id: workshopPush.workshop_id,
       kind: "theorem",
       statement: "The planted same-key real-D1 session mutation commits exactly once.",
+      falsifier: "Two committed events for one idempotency key.",
       relates_to: [],
     },
     key("promote-race"),

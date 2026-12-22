@@ -36,6 +36,7 @@ import {
 } from "../../packages/contracts/src/ledger.ts";
 import { ClaimIdSchema } from "../../packages/contracts/src/scientific-provenance.ts";
 import {
+  CLAIM_KINDS_REQUIRING_FALSIFIER,
   PromoteRequestSchema,
   PromoteResponseSchema,
   SessionCloseRequestSchema,
@@ -83,12 +84,7 @@ const FORBIDDEN_PRODUCTION_HOSTS = new Set([
   "artifacts.asimposium.org",
 ]);
 
-const CONJECTURE_CLASS = new Set([
-  "conjecture",
-  "counterexample-claim",
-  "bound",
-  "theorem-attempt",
-]);
+const CONJECTURE_CLASS = new Set(CLAIM_KINDS_REQUIRING_FALSIFIER);
 
 const PROMOTE_PATH = /^\/v1\/sessions\/([^/]+)\/promote$/;
 const WORKSHOP_PATH = /^\/v1\/sessions\/([^/]+)\/workshop$/;

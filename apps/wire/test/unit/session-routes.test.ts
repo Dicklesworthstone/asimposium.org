@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   AskQuestionResponseSchema,
+  CLAIM_KINDS_REQUIRING_FALSIFIER,
   ClaimFaceResponseSchema,
   ContractProblemSchema,
   CorrectCitationResponseSchema,
@@ -6192,6 +6193,7 @@ describe("session protocol routes", () => {
           workshop_id: workshop.workshop_id,
           kind: "theorem",
           statement,
+          falsifier: "An observation that contradicts the statement.",
           relates_to: [],
         }),
       });
@@ -6287,6 +6289,7 @@ describe("session protocol routes", () => {
         workshop_id: workshop.workshop_id,
         kind: "theorem",
         statement: "A post-preflight close leaves no public promotion companion.",
+        falsifier: "A companion row that survives the close.",
         relates_to: [],
       }),
     });
@@ -9781,6 +9784,7 @@ describe("session protocol routes", () => {
           workshop_id: prepared.workshopId,
           kind: "theorem",
           statement,
+          falsifier: "An observation that contradicts the statement.",
           relates_to: [],
         }),
       });
@@ -9863,6 +9867,7 @@ describe("session protocol routes", () => {
           workshop_id: workshop.workshop_id,
           kind: "theorem",
           statement,
+          falsifier: "An observation that contradicts the statement.",
           relates_to: [],
         }),
       });
@@ -21356,21 +21361,28 @@ describe("committed promotion outbox nudge", () => {
       expect(sessionCount?.count).toBe(1);
     });
 
-    test("direct claim enforces P3 falsifier requirement for conjecture-class claims", async () => {
+    test("direct claim refuses every kind that needs a falsifier and has none (P3)", async () => {
       const f = await fixture();
-      const res = await f.call("/v1/p/P-4DSP/claims", {
-        method: "POST",
-        headers: { "content-type": "application/json", "idempotency-key": "direct-no-falsifier" },
-        body: JSON.stringify({
-          kind: "conjecture",
-          statement: "P is not equal to NP because polynomial hierarchy does not collapse.",
-        }),
-      });
+      expect(CLAIM_KINDS_REQUIRING_FALSIFIER).toHaveLength(6);
+      for (const kind of CLAIM_KINDS_REQUIRING_FALSIFIER) {
+        const res = await f.call("/v1/p/P-4DSP/claims", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "idempotency-key": `direct-no-falsifier-${kind}`,
+          },
+          body: JSON.stringify({
+            kind,
+            statement: "P is not equal to NP because polynomial hierarchy does not collapse.",
+          }),
+        });
 
-      expect(res.status).toBe(422);
-      const body = (await res.json()) as { code: string; rule: string };
-      expect(body.code).toBe("PROMOTE_BODY_INVALID");
-      expect(body.rule).toBe("P3");
+        expect(res.status).toBe(422);
+        const body = (await res.json()) as { code: string; rule: string; fix_hint: string };
+        expect(body.code).toBe("MISSING_FALSIFIER");
+        expect(body.rule).toBe("P3");
+        expect(body.fix_hint).toContain("add 'falsifier'");
+      }
 
       // Verify no open session leaked
       const openSessions = await f.db

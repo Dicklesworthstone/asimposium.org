@@ -246,11 +246,15 @@ const KIND_ALIASES: &[(&str, &str, &str)] = &[
     ("batch", "batch", "event_batch_request"),
 ];
 
+/// `CLAIM_KINDS_REQUIRING_FALSIFIER` in `packages/contracts/src/sessions.ts`;
+/// `cli/tests/differential-parity.ts` compares the two over every claim kind.
 const CONJECTURE_CLASS_KINDS: &[&str] = &[
     "conjecture",
     "theorem-attempt",
     "counterexample-claim",
     "bound",
+    "theorem",
+    "counterexample",
 ];
 
 const AUTHORITATIVE_FIELDS: &[&str] = &[

@@ -390,6 +390,8 @@ async function evaluateReviewQueue(
       if (
         !need ||
         fold.currentVersion !== admission.version ||
+        // The kinds P3 covered before theorem and counterexample joined it: a
+        // published version keeps the rule it was judged under.
         (["conjecture", "theorem-attempt", "counterexample-claim", "bound"].includes(row.kind) &&
           !row.falsifier?.trim())
       ) {

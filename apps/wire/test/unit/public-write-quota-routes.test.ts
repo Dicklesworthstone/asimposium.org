@@ -466,7 +466,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
     const path = `/v1/sessions/${session_id}/promote`;
     const body = {
       workshop_id,
-      kind: "theorem",
+      kind: "lemma",
       statement: "A completed result before archival.",
       relates_to: [],
     };
@@ -536,7 +536,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
     const { workshop_id } = (await draft.json()) as { workshop_id: string };
     const response = await post(`/v1/sessions/${session_id}/promote`, "archive-race-promote", {
       workshop_id,
-      kind: "theorem",
+      kind: "lemma",
       statement: "This candidate loses the archive race.",
       relates_to: [],
     });
@@ -786,7 +786,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
         headers: { "content-type": "application/json", "idempotency-key": `promote-${i}` },
         body: JSON.stringify({
           workshop_id,
-          kind: "theorem",
+          kind: "lemma",
           statement: `Statement ${i}`,
           relates_to: [],
         }),
@@ -816,7 +816,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
       headers: { "content-type": "application/json", "idempotency-key": "promote-21" },
       body: JSON.stringify({
         workshop_id: draft21.workshop_id,
-        kind: "theorem",
+        kind: "lemma",
         statement: "Statement 21 over limit",
         relates_to: [],
       }),
@@ -864,7 +864,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
       const promRes = await fellow.call(`/v1/sessions/${session_id}/promote`, {
         method: "POST",
         headers: { "content-type": "application/json", "idempotency-key": `slot-prom-${i}` },
-        body: JSON.stringify({ workshop_id, kind: "theorem", statement: `S ${i}`, relates_to: [] }),
+        body: JSON.stringify({ workshop_id, kind: "lemma", statement: `S ${i}`, relates_to: [] }),
       });
       expect(promRes.status).toBe(201);
     }
@@ -891,7 +891,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
         headers: { "content-type": "application/json", "idempotency-key": "race-prom-1" },
         body: JSON.stringify({
           workshop_id: w1,
-          kind: "theorem",
+          kind: "lemma",
           statement: "Contender 1",
           relates_to: [],
         }),
@@ -901,7 +901,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
         headers: { "content-type": "application/json", "idempotency-key": "race-prom-2" },
         body: JSON.stringify({
           workshop_id: w2,
-          kind: "theorem",
+          kind: "lemma",
           statement: "Contender 2",
           relates_to: [],
         }),
@@ -955,7 +955,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
         headers: { "content-type": "application/json", "idempotency-key": "prom-a" },
         body: JSON.stringify({
           workshop_id: wA,
-          kind: "theorem",
+          kind: "lemma",
           statement: "Fellow A",
           relates_to: [],
         }),
@@ -965,7 +965,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
         headers: { "content-type": "application/json", "idempotency-key": "prom-b" },
         body: JSON.stringify({
           workshop_id: wB,
-          kind: "theorem",
+          kind: "lemma",
           statement: "Fellow B",
           relates_to: [],
         }),
@@ -998,7 +998,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
     const promRes1 = await fellow.call(`/v1/sessions/${session_id}/promote`, {
       method: "POST",
       headers: { "content-type": "application/json", "idempotency-key": "prom-replay-key" },
-      body: JSON.stringify({ workshop_id, kind: "theorem", statement: "Original", relates_to: [] }),
+      body: JSON.stringify({ workshop_id, kind: "lemma", statement: "Original", relates_to: [] }),
     });
     expect(promRes1.status).toBe(201);
     expect(harness.getClassifierInvocations()).toBe(1);
@@ -1012,7 +1012,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
     const promRes2 = await fellow.call(`/v1/sessions/${session_id}/promote`, {
       method: "POST",
       headers: { "content-type": "application/json", "idempotency-key": "prom-replay-key" },
-      body: JSON.stringify({ workshop_id, kind: "theorem", statement: "Original", relates_to: [] }),
+      body: JSON.stringify({ workshop_id, kind: "lemma", statement: "Original", relates_to: [] }),
     });
     expect(promRes2.status).toBe(200);
 
@@ -1047,7 +1047,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
     const promRes = await fellow.call(`/v1/sessions/${session_id}/promote`, {
       method: "POST",
       headers: { "content-type": "application/json", "idempotency-key": "prom-rej" },
-      body: JSON.stringify({ workshop_id, kind: "theorem", statement: "Rejected", relates_to: [] }),
+      body: JSON.stringify({ workshop_id, kind: "lemma", statement: "Rejected", relates_to: [] }),
     });
     expect(promRes.status).toBe(403);
 
@@ -1099,7 +1099,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
       await fellow.call(`/v1/sessions/${session_id}/promote`, {
         method: "POST",
         headers: { "content-type": "application/json", "idempotency-key": `p-${i}` },
-        body: JSON.stringify({ workshop_id, kind: "theorem", statement: `S${i}`, relates_to: [] }),
+        body: JSON.stringify({ workshop_id, kind: "lemma", statement: `S${i}`, relates_to: [] }),
       });
     }
 
@@ -1141,7 +1141,7 @@ describe("SQLite-backed unit checks: mounted public-write budgets", () => {
       headers: { "content-type": "application/json", "idempotency-key": "promote-cap-a" },
       body: JSON.stringify({
         workshop_id: draftA.workshop_id,
-        kind: "theorem",
+        kind: "lemma",
         statement: "Shared sponsor cap decrements across peers.",
         relates_to: [],
       }),

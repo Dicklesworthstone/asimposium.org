@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  CLAIM_KINDS_REQUIRING_FALSIFIER,
   canonicalJson,
   PromoteRequestSchema,
   RecordDeadEndRequestSchema,
@@ -255,12 +256,7 @@ const ULID_26_ARB = fc.string({
   maxLength: 26,
 });
 
-const CONJECTURE_CLASS_KINDS = new Set([
-  "conjecture",
-  "theorem-attempt",
-  "counterexample-claim",
-  "bound",
-]);
+const CONJECTURE_CLASS_KINDS: ReadonlySet<string> = new Set(CLAIM_KINDS_REQUIRING_FALSIFIER);
 
 describe(`M-02 Shrinking PBT & differential oracle suites (y98i, lane=${PBT_LANE}, seed=${PBT_SEED})`, () => {
   test("(a) pack-composer invariants + M-04 delta-cursor pack equivalence", async () => {

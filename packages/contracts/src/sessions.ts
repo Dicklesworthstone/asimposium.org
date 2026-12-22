@@ -727,6 +727,48 @@ export const ClaimKindSchema = z.enum([
 ]);
 export type ClaimKind = z.infer<typeof ClaimKindSchema>;
 
+/**
+ * P3, decided once for every claim kind. A kind that asserts something still
+ * open must say what would refute it; the others record why they need not.
+ * The type makes a new kind without a decision fail to compile. No table can
+ * catch an open assertion labelled `lemma`: reviewers do that.
+ */
+const CLAIM_KIND_FALSIFIER_RULES = {
+  conjecture: { required: true },
+  "theorem-attempt": { required: true },
+  "counterexample-claim": { required: true },
+  bound: { required: true },
+  theorem: { required: true },
+  counterexample: { required: true },
+  definition: { required: false, reason: "It fixes meaning and asserts nothing." },
+  assumption: { required: false, reason: "It is taken as given, and what depends on it says so." },
+  lemma: { required: false, reason: "It is a proof step, checked through the proof it serves." },
+  reduction: { required: false, reason: "It relates two statements that carry their own tests." },
+  obstruction: { required: false, reason: "It records why a named route fails." },
+  method: { required: false, reason: "It is a procedure, judged by the results it produces." },
+  "literature-claim": { required: false, reason: "Its citation can be checked at the source." },
+  "novelty-claim": { required: false, reason: "The recorded prior-art search is its test." },
+  computation: { required: false, reason: "Its stated domain and reproduction are its test." },
+  observation: { required: false, reason: "It reports what was seen, not what must hold." },
+} as const satisfies Record<
+  ClaimKind,
+  { readonly required: true } | { readonly required: false; readonly reason: string }
+>;
+
+export const CLAIM_KINDS_REQUIRING_FALSIFIER: readonly ClaimKind[] = ClaimKindSchema.options.filter(
+  (kind) => CLAIM_KIND_FALSIFIER_RULES[kind].required,
+);
+
+export function claimKindRequiresFalsifier(kind: ClaimKind): boolean {
+  return CLAIM_KIND_FALSIFIER_RULES[kind].required;
+}
+
+/** Why a kind may be published without a falsifier; null when it may not. */
+export function claimKindFalsifierExemption(kind: ClaimKind): string | null {
+  const rule = CLAIM_KIND_FALSIFIER_RULES[kind];
+  return rule.required ? null : rule.reason;
+}
+
 /** Exact author-written replacement, shared by direct revisions and private drafts.
  * P3 remains a publication-time validator refusal, so falsifier is optional here.
  */
@@ -1191,10 +1233,10 @@ export const SponsorWorkshopViewSchema = z
 export type SponsorWorkshopView = z.infer<typeof SponsorWorkshopViewSchema>;
 
 /**
- * The promote payload. P3: conjecture-class claims require a falsifier — the
- * validator refuses MISSING_FALSIFIER with the rule citation; the schema
- * carries the field as optional so the validator, not the parser, owns the
- * teaching refusal.
+ * The promote payload. P3: `claimKindRequiresFalsifier` decides which kinds need
+ * one — the validator refuses MISSING_FALSIFIER with the rule citation; the
+ * schema carries the field as optional so the validator, not the parser, owns
+ * the teaching refusal.
  */
 const ContentPromoteRequestSchema = z
   .object({

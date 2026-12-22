@@ -1304,6 +1304,7 @@ export {
   scientificSearchPath,
 } from "./search.ts";
 export {
+  CLAIM_KINDS_REQUIRING_FALSIFIER,
   type ClaimId,
   ClaimIdSchema,
   type ClaimKind,
@@ -1316,6 +1317,8 @@ export {
   ClaimRevisionSchema,
   type CursorResponse,
   CursorResponseSchema,
+  claimKindFalsifierExemption,
+  claimKindRequiresFalsifier,
   compareSponsorWorkshopIndexCursors,
   type DirectClaimRequest,
   DirectClaimRequestSchema,

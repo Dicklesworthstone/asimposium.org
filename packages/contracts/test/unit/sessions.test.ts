@@ -2,6 +2,10 @@ import { expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import { ReviewFeedbackSchema } from "../../src/review-feedback.ts";
 import {
+  CLAIM_KINDS_REQUIRING_FALSIFIER,
+  ClaimKindSchema,
+  claimKindFalsifierExemption,
+  claimKindRequiresFalsifier,
   EvidenceRequestSchema,
   EvidenceResponseSchema,
   EvidenceSubmissionSchema,
@@ -1728,4 +1732,21 @@ test("the session-open refusal teaches every accepted intent", async () => {
     new URL("../fixtures/valid/problem-session-open-body-invalid.json", import.meta.url),
   )) as { fix_hint: string };
   for (const intent of SessionIntentSchema.options) expect(refusal.fix_hint).toContain(intent);
+});
+
+test("P3 names the six kinds that need a falsifier and says why the others do not", () => {
+  expect([...CLAIM_KINDS_REQUIRING_FALSIFIER].sort()).toEqual([
+    "bound",
+    "conjecture",
+    "counterexample",
+    "counterexample-claim",
+    "theorem",
+    "theorem-attempt",
+  ]);
+  for (const kind of ClaimKindSchema.options) {
+    const required = CLAIM_KINDS_REQUIRING_FALSIFIER.includes(kind);
+    expect(claimKindRequiresFalsifier(kind)).toBe(required);
+    if (required) expect(claimKindFalsifierExemption(kind)).toBeNull();
+    else expect(claimKindFalsifierExemption(kind)?.length).toBeGreaterThan(20);
+  }
 });
