@@ -28,6 +28,7 @@ import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import { createEnrollmentRouter, type EnrollmentRouterOptions } from "../../src/enrollment/router";
 import {
   EnrollmentError,
+  EnrollmentLinkNotActiveError,
   EnrollmentPersistenceError,
   EnrollmentService,
   enrollmentReplayProtectorFromBase64Url,
@@ -296,6 +297,120 @@ async function issuedLifecycleFixture(
   }
   return { principal, token: outcome.token, fellow, credential };
 }
+
+// The whole flow, its races and the identical answers run on real D1 in
+// test/integration/join-links-real-bindings.mjs. Here a movable clock asks both
+// stores what a sponsor is told once a request can no longer be approved.
+describe("unused join links as time passes", () => {
+  const MINUTE = 60_000;
+  const sponsor = { type: "sponsor", sponsorId: SPONSOR } as const;
+
+  const refusalState = async (attempt: Promise<unknown>) => {
+    const error = await attempt.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    return error instanceof EnrollmentLinkNotActiveError ? error.linkState : error;
+  };
+
+  for (const [name, persistentIdentity] of [
+    ["in memory", false],
+    ["on migrated SQLite", true],
+  ] as const) {
+    test(`states follow the clock, ${name}`, async () => {
+      const clock = {
+        value: NOW * 1_000,
+        now() {
+          return this.value;
+        },
+      };
+      const { service } = await harness({ clock, persistentIdentity });
+      const listed = async () => (await service.unusedLinks(sponsor)).map((l) => l.enrollmentId);
+      const claim = (link: { enrollmentId: string; secret: string }, fellow: string) =>
+        service.claim({
+          enrollment_id: link.enrollmentId,
+          secret: link.secret,
+          name: fellow,
+          model: "test-model",
+          harness: "test-harness",
+        });
+
+      const older = await service.mint(sponsor, { requested_scopes: ["review"] });
+      clock.value += MINUTE;
+      const newer = await service.mint(sponsor, { requested_scopes: ["review"] });
+      expect(await listed()).toEqual([newer.enrollmentId, older.enrollmentId]);
+
+      // A link lives for 30 minutes. After that it is not listed, cancelling it
+      // changes nothing, and it can still be replaced by a new one.
+      clock.value += 29 * MINUTE;
+      expect(await listed()).toEqual([newer.enrollmentId]);
+      expect(await service.cancelLink(sponsor, older.enrollmentId)).toBe("already-inactive");
+      const successor = await service.mint(sponsor, {
+        requested_scopes: ["review"],
+        replaces_enrollment_id: older.enrollmentId,
+      });
+      expect(await listed()).toEqual([successor.enrollmentId, newer.enrollmentId]);
+
+      // A request waits for one day. Nobody can approve it after that, so the
+      // link is not said to have a waiting request.
+      await claim(successor, "clock-orchid");
+      expect(await listed()).toEqual([newer.enrollmentId]);
+      expect(await refusalState(service.cancelLink(sponsor, successor.enrollmentId))).toBe(
+        "claimed-waiting",
+      );
+      clock.value += 24 * 60 * MINUTE;
+      expect(await service.cancelLink(sponsor, successor.enrollmentId)).toBe("already-inactive");
+      expect(
+        await refusalState(
+          service.mint(sponsor, {
+            requested_scopes: ["review"],
+            replaces_enrollment_id: successor.enrollmentId,
+          }),
+        ),
+      ).toBe("inactive");
+
+      // The same holds as soon as the access that was asked for would have ended.
+      const brief = await service.mint(sponsor, {
+        requested_scopes: ["review"],
+        fellow_grant_expires_in_ms: 5 * MINUTE,
+      });
+      await claim(brief, "brief-orchid");
+      expect(await refusalState(service.cancelLink(sponsor, brief.enrollmentId))).toBe(
+        "claimed-waiting",
+      );
+      clock.value += 5 * MINUTE;
+      expect(await service.cancelLink(sponsor, brief.enrollmentId)).toBe("already-inactive");
+    });
+
+    test(`a device request is no join link, ${name}`, async () => {
+      const { service } = await harness({ persistentIdentity });
+      const started = await service.deviceStart(
+        {
+          name: "device-orchid",
+          model: "test-model",
+          harness: "test-harness",
+          requested_scopes: ["review"],
+        },
+        { idempotencyKey: "device-link-start", trustedClientAddress: "198.51.100.45" },
+      );
+      const card = await service.deviceLookup(sponsor, { user_code: started.user_code });
+      await service.decide(sponsor, card.enrollmentId, {
+        enrollment_id: card.enrollmentId,
+        decision: "approve",
+        step_up_authenticated_at: NOW,
+      });
+      expect(await service.unusedLinks(sponsor)).toEqual([]);
+      for (const attempt of [
+        service.cancelLink(sponsor, card.enrollmentId),
+        service.mint(sponsor, {
+          requested_scopes: ["review"],
+          replaces_enrollment_id: card.enrollmentId,
+        }),
+      ])
+        expect(await refusalState(attempt)).toMatchObject({ code: "PAIRING_INVALID" });
+    });
+  }
+});
 
 describe("sponsor enrollment routes", () => {
   test("allowlisted operator route requires an operator envelope, exact CAS body, and returns the audit receipt", async () => {
@@ -638,6 +753,12 @@ describe("sponsor enrollment routes", () => {
     const cases = [
       { method: "POST", path: "/v1/enrollments", body: "{}" },
       { method: "GET", path: "/v1/enrollments/proposals" },
+      { method: "GET", path: "/v1/enrollments/links" },
+      {
+        method: "POST",
+        path: "/v1/enrollments/ASIMP-EN-0000000000/cancel",
+        body: "{}",
+      },
       {
         method: "POST",
         path: "/v1/enrollments/ASIMP-EN-0000000000/decision",
@@ -716,6 +837,7 @@ describe("sponsor enrollment routes", () => {
     });
     const routes = [
       "/v1/enrollments",
+      "/v1/enrollments/ASIMP-EN-01JXYZ4K6Q/cancel",
       "/v1/enrollments/ASIMP-EN-01JXYZ4K6Q/decision",
       "/v1/sponsors/bootstrap",
       "/v1/device-lookup",
@@ -761,6 +883,17 @@ describe("sponsor enrollment routes", () => {
         method: "GET",
         path: "/v1/enrollments/proposals",
         examplePath: "/v1/enrollments/proposals",
+      },
+      {
+        method: "GET",
+        path: "/v1/enrollments/links",
+        examplePath: "/v1/enrollments/links",
+      },
+      {
+        method: "POST",
+        path: "/v1/enrollments/ASIMP-EN-0000000000/cancel",
+        examplePath: "/v1/enrollments/ASIMP-EN-01JXYZ4K6Q/cancel",
+        body: "{}",
       },
       {
         method: "POST",

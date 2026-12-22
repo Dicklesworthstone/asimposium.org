@@ -208,6 +208,8 @@ export const DISCOVERY_UNDISCLOSED_ROUTES: Readonly<Record<string, true>> = Obje
   "POST /v1/p/:id/discrimination": true,
   "POST /v1/enrollments": true,
   "GET /v1/enrollments/proposals": true,
+  "GET /v1/enrollments/links": true,
+  "POST /v1/enrollments/:enrollmentId/cancel": true,
   "POST /v1/enrollments/:enrollmentId/decision": true,
   "POST /v1/fellows/credentials/revoke": true,
   "POST /v1/fellows/lifecycle": true,

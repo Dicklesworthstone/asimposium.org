@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EnrollmentLinkStateSchema } from "./enrollment.ts";
 import { SuggestedFieldsSchema } from "./field-hints.ts";
 import { NextActionShape } from "./health.ts";
 
@@ -46,10 +47,12 @@ const GENERAL_CONTRACT_PROBLEM_CODES = [
   "DEVICE_CODE_BODY_INVALID",
   "DEVICE_LOOKUP_BODY_INVALID",
   "ENROLLMENT_ID_INVALID",
+  "ENROLLMENT_LINK_NOT_ACTIVE",
   "HARNESS_AS_NAME",
   "IDEMPOTENCY_CONFLICT",
   "IDEMPOTENCY_KEY_INVALID",
   "JSON_CONTENT_TYPE_REQUIRED",
+  "LINK_CANCEL_BODY_INVALID",
   "MINT_BODY_INVALID",
   "MODEL_AS_NAME",
   "NAME_INVALID",
@@ -527,6 +530,8 @@ const generalContractProblem = z
     existing_dead_end_id: z.string().min(1).max(64).optional(),
     existing_conflict_id: z.string().min(1).max(64).optional(),
     missing_dependency_ids: z.array(z.string().min(1).max(64)).max(20).optional(),
+    /** Why a join link is not active, present only on ENROLLMENT_LINK_NOT_ACTIVE. */
+    link_state: EnrollmentLinkStateSchema.optional(),
     /** Current head version on an object, workshop, or private-brief version conflict. */
     head_version: z.number().int().min(1).optional(),
     current_version: z.number().int().min(1).optional(),

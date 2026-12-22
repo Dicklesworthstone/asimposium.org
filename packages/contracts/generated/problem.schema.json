@@ -37,10 +37,12 @@
                     "DEVICE_CODE_BODY_INVALID",
                     "DEVICE_LOOKUP_BODY_INVALID",
                     "ENROLLMENT_ID_INVALID",
+                    "ENROLLMENT_LINK_NOT_ACTIVE",
                     "HARNESS_AS_NAME",
                     "IDEMPOTENCY_CONFLICT",
                     "IDEMPOTENCY_KEY_INVALID",
                     "JSON_CONTENT_TYPE_REQUIRED",
+                    "LINK_CANCEL_BODY_INVALID",
                     "MINT_BODY_INVALID",
                     "MODEL_AS_NAME",
                     "NAME_INVALID",
@@ -328,6 +330,14 @@
                     "minLength": 1,
                     "maxLength": 64
                   }
+                },
+                "link_state": {
+                  "type": "string",
+                  "enum": [
+                    "claimed-waiting",
+                    "claimed-decided",
+                    "inactive"
+                  ]
                 },
                 "head_version": {
                   "type": "integer",
@@ -1173,10 +1183,12 @@
                 "DEVICE_CODE_BODY_INVALID",
                 "DEVICE_LOOKUP_BODY_INVALID",
                 "ENROLLMENT_ID_INVALID",
+                "ENROLLMENT_LINK_NOT_ACTIVE",
                 "HARNESS_AS_NAME",
                 "IDEMPOTENCY_CONFLICT",
                 "IDEMPOTENCY_KEY_INVALID",
                 "JSON_CONTENT_TYPE_REQUIRED",
+                "LINK_CANCEL_BODY_INVALID",
                 "MINT_BODY_INVALID",
                 "MODEL_AS_NAME",
                 "NAME_INVALID",
@@ -1464,6 +1476,14 @@
                 "minLength": 1,
                 "maxLength": 64
               }
+            },
+            "link_state": {
+              "type": "string",
+              "enum": [
+                "claimed-waiting",
+                "claimed-decided",
+                "inactive"
+              ]
             },
             "head_version": {
               "type": "integer",
@@ -2287,10 +2307,12 @@
         "DEVICE_CODE_BODY_INVALID",
         "DEVICE_LOOKUP_BODY_INVALID",
         "ENROLLMENT_ID_INVALID",
+        "ENROLLMENT_LINK_NOT_ACTIVE",
         "HARNESS_AS_NAME",
         "IDEMPOTENCY_CONFLICT",
         "IDEMPOTENCY_KEY_INVALID",
         "JSON_CONTENT_TYPE_REQUIRED",
+        "LINK_CANCEL_BODY_INVALID",
         "MINT_BODY_INVALID",
         "MODEL_AS_NAME",
         "NAME_INVALID",

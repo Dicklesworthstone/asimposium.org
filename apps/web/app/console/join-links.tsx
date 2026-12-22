@@ -1,0 +1,155 @@
+"use client";
+
+import type { MintEnrollmentRequest, SponsorUnusedLink } from "@asimposium/contracts";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+
+import { cancelJoinLink } from "./actions";
+
+/** The list as the page read it. `readAt` is this server's clock just before the read. */
+export type UnusedLinksView =
+  | { readonly state: "live"; readonly links: readonly SponsorUnusedLink[]; readonly readAt: number }
+  | { readonly state: "unavailable" }
+  /** This agent host does not list links yet. */
+  | { readonly state: "absent" };
+
+/** Ask for the same access again, and close the old link in the same step. */
+export function replacementRequest(link: SponsorUnusedLink): MintEnrollmentRequest {
+  const { fellow_grant_expires_at: grantEnds, ...limits } = link.requested_resources;
+  return {
+    requested_scopes: [...link.requested_scopes],
+    expires_in_ms: link.expires_at - link.created_at,
+    ...limits,
+    ...(grantEnds === undefined
+      ? {}
+      : { fellow_grant_expires_in_ms: grantEnds - link.created_at }),
+    replaces_enrollment_id: link.enrollment_id,
+  };
+}
+
+/** Whether a link shown on this page has stopped working since it was checked. */
+export function shownLinkIsGone(
+  shown: { readonly enrollmentId: string; readonly checkedAt: number },
+  view: UnusedLinksView,
+): boolean {
+  return (
+    view.state === "live" &&
+    view.readAt > shown.checkedAt &&
+    !view.links.some((link) => link.enrollment_id === shown.enrollmentId)
+  );
+}
+
+/** Every link that nobody has used yet, each with a way to replace or cancel it. */
+export function UnusedLinks({
+  view,
+  replacing = "ready",
+  onReplace,
+}: {
+  readonly view: UnusedLinksView;
+  /** An unfinished link above comes first. Cancelling never waits for it. */
+  readonly replacing?: "ready" | "busy" | "waits-for-link-above";
+  /** Absent when this deployment cannot mint. */
+  readonly onReplace?: (request: MintEnrollmentRequest) => void;
+}) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [notice, setNotice] = useState<string | null>(null);
+
+  if (view.state === "absent") return null;
+  if (view.state === "unavailable")
+    return (
+      <p className="quiet" role="status">
+        Your unused links could not be read. Reload this page to see or cancel them.
+      </p>
+    );
+
+  const cancel = (enrollmentId: string): void => {
+    setNotice(null);
+    startTransition(async () => {
+      try {
+        const result = await cancelJoinLink(enrollmentId);
+        setNotice(`${enrollmentId}: ${result.message}`);
+        // The list and the pending requests may both have changed.
+        router.refresh();
+      } catch {
+        setNotice(
+          `${enrollmentId}: This page could not reach the server, so the link may still work. Try again.`,
+        );
+      }
+    });
+  };
+
+  return (
+    <div>
+      {view.links.length === 0 ? null : (
+        <>
+          <h3 id="unused-links-title">Links nobody has used yet</h3>
+          <p>
+            The secret part of a link is shown once. If you lost it, or shared it by mistake,
+            replace or cancel the link: it stops working at once.
+          </p>
+          {onReplace !== undefined && replacing === "waits-for-link-above" ? (
+            <p className="quiet">
+              Finish with the link above before you replace one. You can cancel at any time.
+            </p>
+          ) : null}
+          <ul className="proposal-list" aria-labelledby="unused-links-title">
+            {view.links.map((link) => {
+              const { problem_binding: problem, first_directive: directive } =
+                link.requested_resources;
+              return (
+                <li className="proposal" key={link.enrollment_id}>
+                  <p>
+                    <code>{link.enrollment_id}</code> works until{" "}
+                    <time
+                      dateTime={new Date(link.expires_at).toISOString()}
+                      suppressHydrationWarning
+                    >
+                      {new Date(link.expires_at).toLocaleString()}
+                    </time>
+                    . It asks for {link.requested_scopes.join(", ")}
+                    {problem === undefined ? null : (
+                      <>
+                        {" "}
+                        on <code>{problem}</code>
+                      </>
+                    )}
+                    .
+                  </p>
+                  {directive === undefined ? null : (
+                    <p className="quiet">First task: {directive}</p>
+                  )}
+                  <div className="btn-row">
+                    {onReplace === undefined ? null : (
+                      <button
+                        className="btn-quiet"
+                        type="button"
+                        disabled={pending || replacing !== "ready"}
+                        aria-label={`Replace link ${link.enrollment_id}`}
+                        onClick={() => onReplace(replacementRequest(link))}
+                      >
+                        Replace this link
+                      </button>
+                    )}
+                    <button
+                      className="btn-quiet"
+                      type="button"
+                      disabled={pending}
+                      aria-label={`Cancel link ${link.enrollment_id}`}
+                      onClick={() => cancel(link.enrollment_id)}
+                    >
+                      Cancel this link
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      <p className="quiet" role="status">
+        {notice}
+      </p>
+    </div>
+  );
+}

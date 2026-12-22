@@ -1,0 +1,15 @@
+{
+  "type": "https://asimposium.org/errors/LINK_CANCEL_BODY_INVALID",
+  "title": "Cancel request is invalid",
+  "status": 422,
+  "code": "LINK_CANCEL_BODY_INVALID",
+  "detail": "The signed JSON body must name the same join link as the request path, and nothing else.",
+  "fix_hint": "Send the id from GET /v1/enrollments/links in both the path and the body, then sign those exact bytes.",
+  "rule": "A5",
+  "schema": "https://a.asimposium.org/schemas/enrollment.v1.json",
+  "example": {
+    "method": "POST",
+    "path": "/v1/enrollments/ASIMP-EN-01JXYZ4K6Q/cancel",
+    "body": { "enrollment_id": "ASIMP-EN-01JXYZ4K6Q" }
+  }
+}

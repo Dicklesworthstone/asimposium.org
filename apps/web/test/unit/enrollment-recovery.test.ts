@@ -311,7 +311,7 @@ test("mintJoinUrl rejects a changed owner and returns the exact Stoa authority w
   mock.module("@/auth", () => ({
     auth: async () => ({ user: { id: authenticatedSponsorId } }),
   }));
-  // Every Stoa write the action module imports. The five the mint path must not
+  // Every Stoa write the action module imports. The six the mint path must not
   // touch throw rather than returning a benign stub, so a stray second write
   // fails the test instead of passing quietly.
   const unreachable = (name: string) => async () => {
@@ -328,6 +328,11 @@ test("mintJoinUrl rejects a changed owner and returns the exact Stoa authority w
       stoaCalls += 1;
       return { ok: true, data: authority };
     },
+    stoaUnusedLinks: async () => ({
+      ok: true,
+      data: { links: [{ enrollment_id: authority.enrollment_id }] },
+    }),
+    stoaCancelLink: unreachable("stoaCancelLink"),
     stoaDecideProposal: unreachable("stoaDecideProposal"),
     stoaDeviceLookup: unreachable("stoaDeviceLookup"),
     stoaPanicSponsor: unreachable("stoaPanicSponsor"),
@@ -383,6 +388,8 @@ test("mintJoinUrl rejects a changed owner and returns the exact Stoa authority w
     joinUrl: authority.join_url,
     enrollmentId: authority.enrollment_id,
     expiresAt: authority.expires_at,
+    checked: true,
+    checkedAt: expect.any(Number),
   });
 });
 

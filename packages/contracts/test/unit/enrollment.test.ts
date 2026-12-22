@@ -50,9 +50,12 @@ import {
   SponsorFellowLifecycleRequestSchema,
   SponsorFellowLifecycleResponseSchema,
   SponsorFellowListResponseSchema,
+  SponsorLinkCancelRequestSchema,
+  SponsorLinkCancelResponseSchema,
   SponsorPanicRequestSchema,
   SponsorPanicResponseSchema,
   SponsorProposalListResponseSchema,
+  SponsorUnusedLinksResponseSchema,
 } from "../../src/enrollment.ts";
 
 const VALID_FIXTURE = new URL("../fixtures/valid/enrollment.json", import.meta.url);
@@ -756,6 +759,43 @@ test("the sponsor proposal list reuses the approval card contract exactly", asyn
     // Sponsor-facing: no grant is mistaken for a live authorization while pending.
     expect(parsed.data.proposals[0]?.effective_granted_scopes).toBeNull();
   }
+});
+
+test("the list of unused links says what each asks for and never carries a secret or a URL", async () => {
+  const valid = await fixture(
+    new URL("../fixtures/valid/enrollment-unused-links.json", import.meta.url),
+  );
+  const parsed = SponsorUnusedLinksResponseSchema.parse(valid);
+  expect(parsed.links[0]?.requested_resources.problem_binding).toBe("P-4DSP");
+  expect(
+    SponsorUnusedLinksResponseSchema.safeParse(
+      await fixture(
+        new URL("../fixtures/invalid/enrollment-unused-links-with-secret.json", import.meta.url),
+      ),
+    ).success,
+  ).toBe(false);
+  const [link] = parsed.links;
+  expect(
+    SponsorUnusedLinksResponseSchema.safeParse({
+      links: [{ ...link, join_url: "https://a.asimposium.org/join/ASIMP-EN-01JXYZ4K6Q" }],
+    }).success,
+  ).toBe(false);
+});
+
+test("a cancel names one link, and its answer says whether it changed anything", () => {
+  const enrollment_id = "ASIMP-EN-01JXYZ4K6Q";
+  expect(SponsorLinkCancelRequestSchema.safeParse({ enrollment_id }).success).toBe(true);
+  expect(SponsorLinkCancelRequestSchema.safeParse({}).success).toBe(false);
+  expect(
+    SponsorLinkCancelRequestSchema.safeParse({ enrollment_id, secret: "v1.not-a-secret" }).success,
+  ).toBe(false);
+  for (const outcome of ["cancelled", "already-inactive"])
+    expect(SponsorLinkCancelResponseSchema.safeParse({ enrollment_id, outcome }).success).toBe(
+      true,
+    );
+  expect(
+    SponsorLinkCancelResponseSchema.safeParse({ enrollment_id, outcome: "claimed" }).success,
+  ).toBe(false);
 });
 
 test("the sponsor fellow list exposes hygiene metadata but no bearer or token hash", async () => {

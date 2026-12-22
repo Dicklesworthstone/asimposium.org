@@ -51,6 +51,7 @@ import {
   releaseEnrollmentRecoveryLock,
   retainedEnrollmentAttempts,
 } from "./idempotency";
+import { shownLinkIsGone, UnusedLinks, type UnusedLinksView } from "./join-links";
 import {
   buildJoinPasteBlock,
   initialMintFirstDirective,
@@ -73,6 +74,10 @@ const MINT_SCOPES: readonly {
 
 interface TransientMintResult {
   readonly owner: string;
+  readonly enrollmentId: string;
+  /** False when nobody could check whether the link still works. */
+  readonly checked: boolean;
+  readonly checkedAt: number;
   readonly joinUrl: string;
   readonly expiresAt: number;
   readonly fingerprint: string;
@@ -226,6 +231,7 @@ export function MintCard({
   sourceReview,
   sourceMove,
   sourceBrief,
+  unusedLinks,
 }: {
   readonly configured: boolean;
   readonly recoveryOwner?: string;
@@ -233,6 +239,7 @@ export function MintCard({
   readonly sourceReview?: ReviewHandoff;
   readonly sourceMove?: ProblemWorkMove;
   readonly sourceBrief?: BriefEnrollmentPin;
+  readonly unusedLinks: UnusedLinksView;
 }) {
   const reviewContext = parseReviewHandoff(sourceReview);
   const onboardingProblem = reviewContext?.problemId ?? onboardingProblemFromQuery(sourceProblem);
@@ -309,13 +316,176 @@ export function MintCard({
     recoveredResult !== null ||
     recoveredDraft !== undefined;
 
+  /** The one path that mints. A replacement takes it too, with its own request. */
+  const runMint = (request: MintEnrollmentRequest): void => {
+    if (mintInFlight.current) {
+      setError(
+        "A mint is already in progress. Wait for its outcome before submitting again.",
+      );
+      return;
+    }
+    mintInFlight.current = true;
+    startTransition(async () => {
+      try {
+        if (recoveryOwner === undefined) {
+          throw new Error("This deployment cannot bind recoverable writes to this sponsor.");
+        }
+        const proposedIdempotencyKey = `console-${crypto.randomUUID()}`;
+        const fingerprintResult = await fingerprintEnrollmentAttempt(
+          "mint",
+          request,
+          recoveryOwner,
+          proposedIdempotencyKey,
+        );
+        if (!fingerprintResult.ok) {
+          setError(fingerprintResult.message);
+          return;
+        }
+        const storage = availableSessionStorage();
+        const unresolvedDraft = latestMintDraft(recoveryOwner);
+        if (
+          unresolvedDraft !== undefined &&
+          unresolvedDraft.fingerprint !== fingerprintResult.fingerprint
+        ) {
+          throw new Error(
+            "Retry the unresolved mint with its exact locked settings before starting another.",
+          );
+        }
+        const attempt = enrollmentAttemptKey(
+          "mint",
+          fingerprintResult.fingerprint,
+          fingerprintResult.recoveryPayload,
+          fingerprintResult.serverNow,
+          storage,
+          mintAttemptFallback,
+          () => proposedIdempotencyKey,
+          recoveryOwner,
+        );
+        transientMintDrafts.set(
+          transientMintDraftKey(recoveryOwner, fingerprintResult.fingerprint),
+          {
+            owner: recoveryOwner,
+            fingerprint: fingerprintResult.fingerprint,
+            request,
+          },
+        );
+        setRecoveryRevision((revision) => revision + 1);
+        const result = await mintJoinUrl(attempt.recoveryPayload, attempt.key, recoveryOwner);
+        if (result.ok) {
+          successfulMintFingerprint.current = fingerprintResult.fingerprint;
+          transientMintResults.set(recoveryOwner, {
+            owner: recoveryOwner,
+            enrollmentId: result.enrollmentId,
+            checked: result.checked,
+            checkedAt: result.checkedAt,
+            joinUrl: result.joinUrl,
+            expiresAt: result.expiresAt,
+            fingerprint: fingerprintResult.fingerprint,
+          });
+          setJoinUrl(result.joinUrl);
+          setExpiresAt(result.expiresAt);
+        } else {
+          if (result.proposalWaiting) router.refresh();
+          if (result.recovery === "clear") {
+            const cleared = clearEnrollmentAttempt(
+              "mint",
+              fingerprintResult.fingerprint,
+              storage,
+              mintAttemptFallback,
+              recoveryOwner,
+            );
+            setError(
+              cleared
+                ? result.message
+                : `${result.message} This tab could not discard its confirmed attempt marker. Close the tab only after you have verified the outcome and intentionally want to reset it.`,
+            );
+            if (cleared) {
+              transientMintDrafts.delete(
+                transientMintDraftKey(recoveryOwner, fingerprintResult.fingerprint),
+              );
+              setRecoveryRevision((revision) => revision + 1);
+            }
+          } else {
+            setError(
+              attempt.keyReloadSafe
+                ? `${result.message} This tab retained the exact request as authenticated ciphertext; after a reload, use Recover the exact mint.`
+                : `${result.message} Keep this browser document open: the exact fields and key live only in its memory. Same-site navigation can restore them; reload cannot.`,
+            );
+          }
+        }
+      } catch (cause) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "The browser could not prepare a recoverable mint attempt. Try again.",
+        );
+      } finally {
+        mintInFlight.current = false;
+      }
+    });
+  };
+
   if (!configured) {
     return (
-      <p className="quiet">
-        Join-URL minting is disabled because this deployment cannot prepare recoverable writes.
-      </p>
+      <div>
+        <p className="quiet">
+          Join-URL minting is disabled because this deployment cannot prepare recoverable writes.
+        </p>
+        <UnusedLinks view={unusedLinks} />
+      </div>
     );
   }
+
+  const putShownLinkAway = (): void => {
+    const fingerprint = successfulMintFingerprint.current;
+    if (
+      fingerprint === null ||
+      !clearEnrollmentAttempt(
+        "mint",
+        fingerprint,
+        availableSessionStorage(),
+        mintAttemptFallback,
+        recoveryOwner,
+      )
+    ) {
+      setError(
+        "This tab could not acknowledge the recovery marker. Keep this one-time URL visible, save it, and close the tab before minting the same settings again.",
+      );
+      return;
+    }
+    successfulMintFingerprint.current = null;
+    if (recoveryOwner !== undefined) transientMintResults.delete(recoveryOwner);
+    if (recoveryOwner !== undefined) {
+      transientMintDrafts.delete(transientMintDraftKey(recoveryOwner, fingerprint));
+    }
+    setRecoveryRevision((revision) => revision + 1);
+    setJoinUrl(null);
+    setExpiresAt(null);
+    setCopied(false);
+    setSelectedHarness("generic");
+    setError(null);
+    router.refresh();
+  };
+
+  if (joinUrl !== null && recoveredResult !== null && shownLinkIsGone(recoveredResult, unusedLinks))
+    return (
+      <div>
+        <p role="status">
+          <strong>Your join link {recoveredResult.enrollmentId} no longer works.</strong> It was
+          used, cancelled or replaced, or it has expired. If your agent used it, its request is
+          under Pending proposals.
+        </p>
+        <button className="btn-quiet" type="button" onClick={putShownLinkAway}>
+          Done
+        </button>
+        {error !== null && (
+          <p className="quiet" role="alert">
+            {error}
+          </p>
+        )}
+        <UnusedLinks view={unusedLinks} replacing="waits-for-link-above" onReplace={runMint} />
+      </div>
+    );
 
   if (joinUrl !== null) {
     const pasteBlock = buildJoinPasteBlock(joinUrl, selectedHarness);
@@ -340,6 +510,12 @@ export function MintCard({
           24 hours so an unchanged retry can recover it. Save it before leaving or reloading this
           page.
         </p>
+        {recoveredResult?.checked === false && (
+          <p role="status">
+            This page could not check that the link still works. If you made it earlier, it may have
+            been used or cancelled since.
+          </p>
+        )}
         <div
           className="auth-row btn-row"
           role="group"
@@ -381,36 +557,7 @@ export function MintCard({
           <button
             className="btn-quiet"
             type="button"
-            onClick={() => {
-              const fingerprint = successfulMintFingerprint.current;
-              if (
-                fingerprint === null ||
-                !clearEnrollmentAttempt(
-                  "mint",
-                  fingerprint,
-                  availableSessionStorage(),
-                  mintAttemptFallback,
-                  recoveryOwner,
-                )
-              ) {
-                setError(
-                  "This tab could not acknowledge the recovery marker. Keep this one-time URL visible, save it, and close the tab before minting the same settings again.",
-                );
-                return;
-              }
-              successfulMintFingerprint.current = null;
-              if (recoveryOwner !== undefined) transientMintResults.delete(recoveryOwner);
-              if (recoveryOwner !== undefined) {
-                transientMintDrafts.delete(transientMintDraftKey(recoveryOwner, fingerprint));
-              }
-              setRecoveryRevision((revision) => revision + 1);
-              setJoinUrl(null);
-              setExpiresAt(null);
-              setCopied(false);
-              setSelectedHarness("generic");
-              setError(null);
-              router.refresh();
-            }}
+            onClick={putShownLinkAway}
           >
             Done
           </button>
@@ -432,6 +579,7 @@ export function MintCard({
             {error}
           </p>
         )}
+        <UnusedLinks view={unusedLinks} replacing="waits-for-link-above" onReplace={runMint} />
       </div>
     );
   }
@@ -558,6 +706,9 @@ export function MintCard({
                     successfulMintFingerprint.current = retainedMintAttempt.fingerprint;
                     transientMintResults.set(recoveryOwner, {
                       owner: recoveryOwner,
+                      enrollmentId: result.enrollmentId,
+                      checked: result.checked,
+                      checkedAt: result.checkedAt,
                       joinUrl: result.joinUrl,
                       expiresAt: result.expiresAt,
                       fingerprint: retainedMintAttempt.fingerprint,
@@ -566,6 +717,7 @@ export function MintCard({
                     setExpiresAt(result.expiresAt);
                     return;
                   }
+                  if (result.proposalWaiting) router.refresh();
                   if (result.recovery === "clear") {
                     const cleared = clearEnrollmentAttempt(
                       "mint",
@@ -604,7 +756,27 @@ export function MintCard({
           only if you intentionally want to discard its recovery safeguard.
         </p>
       )}
+      {recoveredDraft?.replaces_enrollment_id === undefined ? null : (
+        <div className="reduce-panel" role="status">
+          <p>
+            The replacement of <code>{recoveredDraft.replaces_enrollment_id}</code> is not
+            confirmed. The old link may still work until it is.
+          </p>
+          <button
+            className="btn-quiet"
+            type="button"
+            disabled={pending}
+            onClick={() => {
+              setError(null);
+              runMint(recoveredDraft);
+            }}
+          >
+            {pending ? "Retrying…" : "Retry this replacement"}
+          </button>
+        </div>
+      )}
       <form
+        hidden={recoveredDraft?.replaces_enrollment_id !== undefined}
         action={() => {
           setError(null);
           let request: MintEnrollmentRequest;
@@ -665,107 +837,7 @@ export function MintCard({
             setError(cause instanceof Error ? cause.message : "Check the enrollment settings.");
             return;
           }
-          if (mintInFlight.current) {
-            setError(
-              "A mint is already in progress. Wait for its outcome before submitting again.",
-            );
-            return;
-          }
-          mintInFlight.current = true;
-          startTransition(async () => {
-            try {
-              if (recoveryOwner === undefined) {
-                throw new Error("This deployment cannot bind recoverable writes to this sponsor.");
-              }
-              const proposedIdempotencyKey = `console-${crypto.randomUUID()}`;
-              const fingerprintResult = await fingerprintEnrollmentAttempt(
-                "mint",
-                request,
-                recoveryOwner,
-                proposedIdempotencyKey,
-              );
-              if (!fingerprintResult.ok) {
-                setError(fingerprintResult.message);
-                return;
-              }
-              const storage = availableSessionStorage();
-              const unresolvedDraft = latestMintDraft(recoveryOwner);
-              if (
-                unresolvedDraft !== undefined &&
-                unresolvedDraft.fingerprint !== fingerprintResult.fingerprint
-              ) {
-                throw new Error(
-                  "Retry the unresolved mint with its exact locked settings before starting another.",
-                );
-              }
-              const attempt = enrollmentAttemptKey(
-                "mint",
-                fingerprintResult.fingerprint,
-                fingerprintResult.recoveryPayload,
-                fingerprintResult.serverNow,
-                storage,
-                mintAttemptFallback,
-                () => proposedIdempotencyKey,
-                recoveryOwner,
-              );
-              transientMintDrafts.set(
-                transientMintDraftKey(recoveryOwner, fingerprintResult.fingerprint),
-                {
-                  owner: recoveryOwner,
-                  fingerprint: fingerprintResult.fingerprint,
-                  request,
-                },
-              );
-              setRecoveryRevision((revision) => revision + 1);
-              const result = await mintJoinUrl(attempt.recoveryPayload, attempt.key, recoveryOwner);
-              if (result.ok) {
-                successfulMintFingerprint.current = fingerprintResult.fingerprint;
-                transientMintResults.set(recoveryOwner, {
-                  owner: recoveryOwner,
-                  joinUrl: result.joinUrl,
-                  expiresAt: result.expiresAt,
-                  fingerprint: fingerprintResult.fingerprint,
-                });
-                setJoinUrl(result.joinUrl);
-                setExpiresAt(result.expiresAt);
-              } else {
-                if (result.recovery === "clear") {
-                  const cleared = clearEnrollmentAttempt(
-                    "mint",
-                    fingerprintResult.fingerprint,
-                    storage,
-                    mintAttemptFallback,
-                    recoveryOwner,
-                  );
-                  setError(
-                    cleared
-                      ? result.message
-                      : `${result.message} This tab could not discard its confirmed attempt marker. Close the tab only after you have verified the outcome and intentionally want to reset it.`,
-                  );
-                  if (cleared) {
-                    transientMintDrafts.delete(
-                      transientMintDraftKey(recoveryOwner, fingerprintResult.fingerprint),
-                    );
-                    setRecoveryRevision((revision) => revision + 1);
-                  }
-                } else {
-                  setError(
-                    attempt.keyReloadSafe
-                      ? `${result.message} This tab retained the exact request as authenticated ciphertext; after a reload, use Recover the exact mint.`
-                      : `${result.message} Keep this browser document open: the exact fields and key live only in its memory. Same-site navigation can restore them; reload cannot.`,
-                  );
-                }
-              }
-            } catch (cause) {
-              setError(
-                cause instanceof Error
-                  ? cause.message
-                  : "The browser could not prepare a recoverable mint attempt. Try again.",
-              );
-            } finally {
-              mintInFlight.current = false;
-            }
-          });
+          runMint(request);
         }}
       >
         <div className="mint-config">
@@ -883,6 +955,20 @@ export function MintCard({
           {error}
         </p>
       )}
+      <UnusedLinks
+        view={unusedLinks}
+        replacing={
+          pending
+            ? "busy"
+            : mintDraftLocked || mintBodyUnavailable
+              ? "waits-for-link-above"
+              : "ready"
+        }
+        onReplace={(request) => {
+          setError(null);
+          runMint(request);
+        }}
+      />
     </div>
   );
 }

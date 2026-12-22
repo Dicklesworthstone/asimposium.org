@@ -190,7 +190,7 @@
       "id": "enrollment",
       "url": "https://a.asimposium.org/schemas/enrollment.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 92768,
+      "body_bytes": 96296,
       "slice_url_template": "https://a.asimposium.org/schemas/enrollment.v1/{property}.json",
       "slices": [
         "mint_request",
@@ -205,6 +205,9 @@
         "sponsor_enrollment_decision_command",
         "mint_response",
         "sponsor_proposal_list_response",
+        "sponsor_unused_links_response",
+        "sponsor_link_cancel_request",
+        "sponsor_link_cancel_response",
         "sponsor_credential_summary",
         "sponsor_fellow_summary",
         "sponsor_fellow_cursor",
@@ -258,7 +261,7 @@
       "id": "error-dictionary",
       "url": "https://a.asimposium.org/schemas/error-dictionary.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 99516,
+      "body_bytes": 100282,
       "slice_url_template": "https://a.asimposium.org/schemas/error-dictionary.v1/{property}.json",
       "slices": [
         "entry",
@@ -449,7 +452,7 @@
       "id": "problem",
       "url": "https://a.asimposium.org/schemas/problem.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 84314,
+      "body_bytes": 85032,
       "slice_url_template": "https://a.asimposium.org/schemas/problem.v1/{property}.json",
       "slices": [
         "problem_document",

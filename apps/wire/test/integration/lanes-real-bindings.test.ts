@@ -40,6 +40,7 @@ const LANES = [
   "hypotheses-evidence",
   "hypothesis-lifecycle",
   "integrity-cases",
+  "join-links",
   "journey-cleanup",
   "ledger-objects-integration",
   "load-degradation",

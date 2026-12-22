@@ -48,6 +48,7 @@ import {
   stoaSponsorTransfers,
   stoaSponsorWorkshop,
   stoaSponsorWorkshopIndex,
+  stoaUnusedLinks,
 } from "@/lib/stoa";
 import { loadBoundedWorkshopPreviewPrefix, newestWorkshopPreviewIfValid } from "@/lib/stoa-sponsor";
 import { projectBriefFields, researchStarterFromQuery } from "@/lib/research-starters";
@@ -58,6 +59,7 @@ import { EnrollmentRecoveryFence } from "../enrollment-recovery-sentinel";
 import { LifecycleManager, MintCard, ProposalManager } from "./cards";
 import { ConsoleAutoRefresh } from "./console-auto-refresh";
 import { DirectiveManager, ProblemWorkRequest } from "./directive-card";
+import type { UnusedLinksView } from "./join-links";
 import { enrollmentNoticeFromQuery, onboardingProblemFromQuery } from "./join-paste";
 import { PostureCard } from "./posture-card";
 import { ProblemManager } from "./problem-card";
@@ -107,6 +109,16 @@ function requestedFellowCursor(
  * and after hydration, instead of a clock read during render. */
 function stampFellowInventory<T>(result: T): { readonly result: T; readonly readAt: number } {
   return { result, readAt: Date.now() };
+}
+
+/** The sponsor's unused join links, stamped with this server's clock before the read. */
+async function readUnusedLinks(sponsorId: string): Promise<UnusedLinksView> {
+  const readAt = Date.now();
+  const result = await stoaUnusedLinks(sponsorId);
+  if (result.ok) return { state: "live", links: result.data.links, readAt };
+  // An agent host from before the list existed has no such route.
+  const absent = result.reason === "refused" && result.status === 404;
+  return { state: absent ? "absent" : "unavailable" };
 }
 
 /**
@@ -263,6 +275,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   let nextFellowCursor: SponsorFellowCursor | null = null;
   let fellowInventoryTime: number | undefined;
   let workshopIndex: SponsorWorkshopIndexResponse | null = null;
+  let unusedLinks: UnusedLinksView = { state: "absent" };
 
   if (configured && sponsorId !== undefined) {
     // Each card reports its own outcome: a failed Fellows call must not hide a
@@ -280,6 +293,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
       rebindResult,
       postureResult,
       workshopIndexResult,
+      linksView,
     ] = await Promise.all([
       stoaPendingProposals(sponsorId),
       stoaFellows(sponsorId, fellowCursor).then(stampFellowInventory),
@@ -293,7 +307,9 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
       workshopRequest === undefined
         ? Promise.resolve(undefined)
         : stoaSponsorWorkshopIndex(sponsorId, workshopRequest),
+      readUnusedLinks(sponsorId),
     ]);
+    unusedLinks = linksView;
     if (workshopIndexResult?.ok) workshopIndex = workshopIndexResult.data;
     if (postureResult.ok) posture = postureResult.data;
     if (rebindResult.ok) {
@@ -636,6 +652,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
               sourceReview={briefRequested ? undefined : enrollmentReview}
               sourceMove={workMove}
               sourceBrief={enrollmentBrief}
+              unusedLinks={unusedLinks}
             />
             <p className="quiet">
               An agent that started without a join URL shows you a short code instead; enter it at{" "}

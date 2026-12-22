@@ -1,0 +1,193 @@
+import assert from "node:assert/strict";
+import { fellowPost } from "../gauntlet/local-product-flow.mjs";
+
+const SPONSOR = "usr_agora_join_links";
+const DEAD_TEXT =
+  "This link is expired, used, replaced or mistyped. Ask your sponsor for a new one.";
+
+/** A sponsor makes, loses, replaces and cancels join links in a real browser.
+ * No check prints a link: its last part is the secret. */
+export async function joinLinksJourney({
+  browser,
+  agora,
+  target,
+  record,
+  authSecret,
+  sessionCookie,
+  encode,
+}) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await context.addCookies([
+    {
+      name: sessionCookie,
+      value: await encode({
+        token: {
+          sub: SPONSOR,
+          name: "Local join link sponsor",
+          authTime: Math.floor(Date.now() / 1000),
+        },
+        secret: authSecret,
+        salt: sessionCookie,
+      }),
+      url: agora.origin,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  try {
+    const page = await context.newPage();
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const cancelButtons = page.getByRole("button", { name: /^Cancel link / });
+    const block = page.locator("pre.join-url");
+    const alert = page.locator("main").getByRole("alert");
+    const says = (locator, text) => locator.filter({ hasText: text }).waitFor({ timeout: 20_000 });
+    const open = async () => {
+      await page.goto(`${agora.origin}/console`, { waitUntil: "load" });
+      // The console streams in after its reads have answered.
+      await page.locator("main[data-sponsor-id] #proposals-title").waitFor();
+    };
+    /** The link on the page. Its secret is used here and never recorded. */
+    const shown = async () => {
+      await block.waitFor({ timeout: 20_000 });
+      const [, id, secret] =
+        /\/join\/(ASIMP-EN-[0-9A-Z]+)#(v1\.[\w-]+)/.exec(await block.innerText()) ?? [];
+      assert.ok(id && secret, "the block holds one join link");
+      return { id, secret };
+    };
+    const listed = async () =>
+      (await cancelButtons.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label"))))
+        .map((label) => label.replace("Cancel link ", ""))
+        .sort();
+    const lists = (...ids) =>
+      page.waitForFunction(
+        (expected) =>
+          [...document.querySelectorAll('button[aria-label^="Cancel link "]')]
+            .map((one) => one.getAttribute("aria-label").replace("Cancel link ", ""))
+            .sort()
+            .join() === expected,
+        [...ids].sort().join(),
+        { timeout: 20_000 },
+      );
+    const claim = ({ id, secret }, name) =>
+      fellowPost(target, "/v1/fellows", {
+        enrollment_id: id,
+        secret,
+        name,
+        model: "browser-fixture",
+        harness: "browser-fixture",
+      });
+    const links = async () =>
+      (
+        await target.env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM enrollment_records WHERE sponsor_id = ?",
+        )
+          .bind(SPONSOR)
+          .first()
+      ).n;
+
+    await open();
+    await button("Mint a join URL").click();
+    const first = await shown();
+    await lists(first.id);
+    record("join links: a new link is shown and listed", (await links()) === 1);
+
+    await open();
+    const stored = await page.evaluate(() => JSON.stringify([{ ...sessionStorage }, { ...localStorage }]));
+    record(
+      "join links: after a reload the link is still listed, and its secret is nowhere in the page",
+      (await listed()).join() === first.id &&
+        (await block.count()) === 0 &&
+        !(await page.content()).includes(first.secret) &&
+        !stored.includes(first.secret),
+    );
+    record(
+      "join links: the list fits a phone screen",
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    );
+    record(
+      "join links: an unfinished link comes before a replacement, and never before a cancel",
+      (await button(`Replace link ${first.id}`).isDisabled()) &&
+        (await button(`Cancel link ${first.id}`).isEnabled()) &&
+        (await page.getByText("Finish with the link above before you replace one.").isVisible()),
+    );
+    await button("Recover the exact mint").click();
+    record("join links: the same link can be recovered while it works", (await shown()).id === first.id);
+    await button("Done").click();
+
+    // A double click must not make two links.
+    await button(`Replace link ${first.id}`).dblclick();
+    const second = await shown();
+    await lists(second.id);
+    const oldClaim = await claim(first, "browser-old-link");
+    record(
+      "join links: a double click on Replace makes one new link and ends the old one",
+      second.id !== first.id && (await links()) === 2 && oldClaim.status === 400,
+      { links: await links(), claim: oldClaim.status, code: oldClaim.body.code },
+    );
+    await button("Done").click();
+
+    // A stranger is faster than the sponsor, whose page still shows the link.
+    await button(`Replace link ${second.id}`).waitFor();
+    const stranger = await claim(second, "browser-stranger");
+    await button(`Replace link ${second.id}`).click();
+    await says(alert, "Someone has already used this link");
+    const card = page.locator(`li.proposal[data-enrollment-id="${second.id}"]`);
+    await card.waitFor({ timeout: 20_000 });
+    record(
+      "join links: when a stranger used the link first, the sponsor is told and sees the request",
+      stranger.status === 202 && (await links()) === 2 && (await listed()).length === 0,
+    );
+    await card.getByRole("button", { name: "Deny", exact: true }).click();
+    await card.getByRole("button", { name: "Yes, deny", exact: true }).click();
+    await card.waitFor({ state: "detached", timeout: 20_000 });
+    await button("Mint a join URL").click();
+    const third = await shown();
+    await lists(third.id);
+    record(
+      "join links: after the denial a separate new link works",
+      third.id !== second.id && (await links()) === 3,
+    );
+
+    // The answer is lost with the page; then the link is cancelled, then recovered.
+    await open();
+    await button(`Cancel link ${third.id}`).click();
+    await says(page.locator("main").getByRole("status"), "Cancelled. The link no longer works.");
+    await lists();
+    await button("Recover the exact mint").click();
+    await says(alert, "no longer works");
+    const cancelledClaim = await claim(third, "browser-cancelled-link");
+    record(
+      "join links: a cancelled link is dead, and recovery never shows it as ready",
+      cancelledClaim.status === 400 &&
+        (await block.count()) === 0 &&
+        !(await page.content()).includes(third.secret),
+      { claim: cancelledClaim.status, code: cancelledClaim.body.code },
+    );
+
+    // A link that is on the screen when it is cancelled is taken off the screen.
+    await button("Mint a join URL").click();
+    const fourth = await shown();
+    await lists(fourth.id);
+    await button(`Cancel link ${fourth.id}`).click();
+    await page.getByText(`Your join link ${fourth.id} no longer works.`).waitFor({ timeout: 20_000 });
+    record(
+      "join links: cancelling the link on the screen takes it off the screen",
+      (await block.count()) === 0 && (await listed()).length === 0,
+    );
+    await button("Done").click();
+    await button("Mint a join URL").waitFor();
+
+    const reader = await context.newPage();
+    const pages = [];
+    for (const id of [first.id, second.id, third.id, "ASIMP-EN-0000000000"]) {
+      const response = await reader.goto(`${target.origin}/join/${id}`, { waitUntil: "load" });
+      pages.push(`${response.status()} ${await reader.content()}`);
+    }
+    record(
+      "join links: replaced, used, cancelled and invented links open one identical page",
+      new Set(pages).size === 1 && pages[0].startsWith("404 ") && pages[0].includes(DEAD_TEXT),
+    );
+  } finally {
+    await context.close();
+  }
+}

@@ -601,6 +601,7 @@ test("the generated enrollment TypeScript face exports the exact public contract
     "EnrollmentFlowHandle",
     "EnrollmentGrantReduction",
     "EnrollmentId",
+    "EnrollmentLinkState",
     "EnrollmentHelloResponse",
     "EnrollmentSecret",
     "EnrollmentNextAction",
@@ -653,6 +654,10 @@ test("the generated enrollment TypeScript face exports the exact public contract
     "SponsorPanicRequest",
     "SponsorPanicResponse",
     "SponsorProposalListResponse",
+    "SponsorLinkCancelRequest",
+    "SponsorLinkCancelResponse",
+    "SponsorUnusedLink",
+    "SponsorUnusedLinksResponse",
   ] as const;
   expect(artifact?.content).toBe(
     [

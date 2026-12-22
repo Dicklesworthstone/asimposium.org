@@ -19,6 +19,7 @@ import {
   SponsorEnrollmentDecisionCommandSchema,
   SponsorEnrollmentDecisionSchema,
   SponsorFellowLifecycleRequestSchema,
+  SponsorLinkCancelRequestSchema,
   SponsorPanicRequestSchema,
 } from "@asimposium/contracts";
 import { revalidatePath } from "next/cache";
@@ -39,6 +40,7 @@ import { isCanonicalSponsorId } from "@/lib/sponsor-id";
 import {
   deviceLookupRefusalMessage,
   operatorPrincipalIsAllowed,
+  stoaCancelLink,
   stoaDecideProposal,
   stoaDeviceLookup,
   stoaEnrollmentRecoveryOwner,
@@ -48,6 +50,7 @@ import {
   stoaPanicSponsor,
   stoaRevokeCredential,
   stoaTransitionFellow,
+  stoaUnusedLinks,
 } from "@/lib/stoa";
 
 export type MintResult =
@@ -56,13 +59,22 @@ export type MintResult =
       readonly joinUrl: string;
       readonly enrollmentId: string;
       readonly expiresAt: number;
+      /** False when the list of unused links could not be read, so nobody knows
+       * whether this link still works. */
+      readonly checked: boolean;
+      /** This server's clock when the check ended. */
+      readonly checkedAt: number;
     }
   | {
       readonly ok: false;
       readonly message: string;
       /** Retain only when transport loss leaves the Worker's commit unknown. */
       readonly recovery: "retain" | "clear";
+      /** Someone used the old link first: their request waits for a decision. */
+      readonly proposalWaiting?: true;
     };
+
+export type CancelLinkResult = { readonly ok: boolean; readonly message: string };
 
 export type DeviceLookupResult =
   | { readonly ok: true; readonly card: EnrollmentApprovalCard }
@@ -767,15 +779,89 @@ async function dispatchMint(
           ? "This deployment is not wired to the agent host."
           : result.reason === "unreachable"
             ? "The agent host did not confirm the mint. Retry without changing these settings to recover the same one-time URL."
-            : (result.detail ?? "The agent host refused the mint."),
+            : (replacementRefusal(request, result) ??
+              result.detail ??
+              "The agent host refused the mint."),
+      ...(result.reason === "refused" && result.linkState === "claimed-waiting"
+        ? { proposalWaiting: true as const }
+        : {}),
     };
   }
   bestEffortEnrollmentCacheInvalidation(() => revalidatePath("/console"));
+  // The same answer comes back for 24 hours, also when the link has been used,
+  // cancelled or replaced since. Only the list says whether it still works.
+  const unused = await stoaUnusedLinks(sponsorId);
+  if (
+    unused.ok &&
+    !unused.data.links.some((link) => link.enrollment_id === result.data.enrollment_id)
+  ) {
+    return {
+      ok: false,
+      recovery: "clear",
+      message:
+        "This link was made earlier and no longer works: it was used, cancelled or replaced, or it has expired. If your agent used it, its request is under Pending proposals. Otherwise make a new link.",
+    };
+  }
   return {
     ok: true,
     joinUrl: result.data.join_url,
     enrollmentId: result.data.enrollment_id,
     expiresAt: result.data.expires_at,
+    checked: unused.ok,
+    checkedAt: Date.now(),
+  };
+}
+
+/** What a sponsor who asked for a replacement needs to know, or undefined. */
+function replacementRefusal(
+  request: MintEnrollmentRequest,
+  result: Extract<Awaited<ReturnType<typeof stoaMintEnrollment>>, { readonly ok: false }>,
+): string | undefined {
+  if (request.replaces_enrollment_id === undefined) return undefined;
+  if (result.problemCode === "SPONSOR_ENROLLMENT_RATE_LIMITED")
+    return "You have reached the limit for new links in one day, so nothing was replaced. If the old link may have leaked, cancel it: cancelling is never limited.";
+  if (result.problemCode !== "ENROLLMENT_LINK_NOT_ACTIVE") return undefined;
+  switch (result.linkState) {
+    case "claimed-waiting":
+      return "Someone has already used this link, so it cannot be replaced. Their request is under Pending proposals. Deny it if you do not recognise it, then make a new link.";
+    case "claimed-decided":
+      return "This link was already used, and you have decided on that request. Make a new link instead.";
+    default:
+      return "This link had already stopped working, so there is nothing to replace. Make a new link instead.";
+  }
+}
+
+/** Close an unused link. It only takes access away, so it needs no recent sign-in. */
+export async function cancelJoinLink(enrollmentId: string): Promise<CancelLinkResult> {
+  const sponsor = await requireSponsorId();
+  if (!sponsor.ok) return sponsor;
+  const request = SponsorLinkCancelRequestSchema.safeParse({ enrollment_id: enrollmentId });
+  if (!request.success) return { ok: false, message: "This link id is invalid." };
+  const result = await stoaCancelLink(sponsor.sponsorId, request.data.enrollment_id);
+  if (result.ok) {
+    bestEffortEnrollmentCacheInvalidation(() => revalidatePath("/console"));
+    return {
+      ok: true,
+      message:
+        result.data.outcome === "cancelled"
+          ? "Cancelled. The link no longer works."
+          : "The link had already stopped working.",
+    };
+  }
+  if (result.linkState === "claimed-waiting")
+    return {
+      ok: false,
+      message:
+        "Someone has already used this link. Their request is under Pending proposals: deny it if you do not recognise it.",
+    };
+  if (result.linkState === "claimed-decided")
+    return { ok: false, message: "This link was already used, and you have decided on that request." };
+  return {
+    ok: false,
+    message:
+      result.reason === "refused"
+        ? (result.detail ?? "The agent host refused to cancel this link.")
+        : "The agent host did not confirm that the link is cancelled. Try again: cancelling twice does no harm.",
   };
 }
 

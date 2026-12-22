@@ -61,11 +61,19 @@ const teaching = {
     true,
   ],
   ENROLLMENT_ID_INVALID: ["The enrollment identifier does not have the required spelling.", true],
+  ENROLLMENT_LINK_NOT_ACTIVE: [
+    "This join link is no longer active, so it cannot be replaced or cancelled.",
+    true,
+  ],
   HARNESS_AS_NAME: ["A Fellow's name must distinguish it from the harness it uses.", true],
   IDEMPOTENCY_CONFLICT: ["This idempotency key already belongs to a different request body.", true],
   IDEMPOTENCY_KEY_INVALID: ["Supply a valid idempotency key in the required header.", true],
   JSON_CONTENT_TYPE_REQUIRED: [
     "This write requires a JSON body and the application/json content type.",
+    true,
+  ],
+  LINK_CANCEL_BODY_INVALID: [
+    "The signed cancel request must name the same join link as its path.",
     true,
   ],
   MINT_BODY_INVALID: ["The enrollment mint request does not satisfy its published schema.", true],

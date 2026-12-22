@@ -67,12 +67,15 @@ import {
   SponsorFellowTransferSummarySchema,
   SponsorIdentityContinuityResponseSchema,
   SponsorIdSchema,
+  SponsorLinkCancelRequestSchema,
+  SponsorLinkCancelResponseSchema,
   SponsorPanicRequestSchema,
   SponsorPanicResponseSchema,
   SponsorPostureClearRequestSchema,
   SponsorPostureClearResponseSchema,
   SponsorProposalListResponseSchema,
   SponsorScreeningPostureResponseSchema,
+  SponsorUnusedLinksResponseSchema,
   stoaJoinUrl,
   TransferIdSchema,
 } from "@asimposium/contracts";
@@ -145,6 +148,7 @@ import { getWorkshopBudget } from "../sessions/workshop-quota.ts";
 import { AccountExportError, readSponsorDataExportPage } from "./account-export.ts";
 import {
   capsuleUnavailableHtml,
+  DEAD_JOIN_LINK_TEXT,
   enrollmentCapsuleHtml,
   enrollmentCapsuleMarkdown,
   enrollmentCapsuleProjection,
@@ -156,6 +160,7 @@ import { ProtocolAckAuthorityChangedError, recordProtocolAcknowledgment } from "
 import {
   EnrollmentError,
   type EnrollmentErrorCode,
+  EnrollmentLinkNotActiveError,
   EnrollmentPersistenceError,
   type EnrollmentPrincipal,
   EnrollmentReplayConfigurationError,
@@ -625,6 +630,8 @@ function enrollmentErrorResponse(error: EnrollmentError, request: Request): Resp
         "The requested Fellow-cap transition was not accepted.",
         "Refresh the operator record and submit a new signed command with its current precondition and a new Idempotency-Key.",
       );
+    case "ENROLLMENT_LINK_NOT_ACTIVE":
+      return linkNotActiveResponse(error);
     case "SPONSOR_ENROLLMENT_RATE_LIMITED": {
       const response = problem(
         429,
@@ -1095,6 +1102,50 @@ async function problemExists(db: D1Database, problemId: string): Promise<boolean
   return row !== null;
 }
 
+/**
+ * Only the sponsor who made the link reaches this: it says what became of it.
+ * Everyone else gets the one answer that every dead link gives.
+ */
+function linkNotActiveResponse(error: EnrollmentError): Response {
+  const state = error instanceof EnrollmentLinkNotActiveError ? error.linkState : "inactive";
+  const text = {
+    "claimed-waiting": {
+      title: "This link was already used",
+      detail: "Someone used this link, and their request to join waits for your decision.",
+      hint: "Approve or deny the waiting request. A new link does not need to replace this one: mint it without replaces_enrollment_id.",
+      next: { method: "GET", path: "/v1/enrollments/proposals" },
+    },
+    "claimed-decided": {
+      title: "This link was already used",
+      detail: "Someone used this link, and you have already decided on their request to join.",
+      hint: "A new link does not need to replace this one: mint it without replaces_enrollment_id.",
+      next: { method: "POST", path: "/v1/enrollments", body: { requested_scopes: ["promote"] } },
+    },
+    inactive: {
+      title: "This link is no longer active",
+      detail: "This link has expired, or it was cancelled or replaced before.",
+      hint: "List your unused links, or mint a new link without replaces_enrollment_id.",
+      next: { method: "GET", path: "/v1/enrollments/links" },
+    },
+  }[state];
+  return problem(409, "ENROLLMENT_LINK_NOT_ACTIVE", text.title, text.detail, text.hint, {
+    ...enrollmentContractFields(text.next),
+    link_state: state,
+  });
+}
+
+/** The reader is the sponsor, so this never mentions a secret. A link that never
+ * existed and a link of another sponsor get this same answer. */
+function linkUnknownResponse(): Response {
+  return problem(
+    400,
+    "PAIRING_INVALID",
+    "No such link",
+    "You have no join link with this id.",
+    "Read your unused links at GET /v1/enrollments/links and use an id from that list.",
+  );
+}
+
 function capsuleUnavailableResponse(request?: Request): Response {
   // A browser following a dead join link gets the styled human face; every
   // other client keeps the taught problem document. The absence stays one
@@ -1112,9 +1163,9 @@ function capsuleUnavailableResponse(request?: Request): Response {
   return problem(
     404,
     "CAPSULE_UNAVAILABLE",
-    "Enrollment capsule is unavailable",
-    "This enrollment capsule is unavailable.",
-    "Check the public enrollment id and obtain a fresh sponsor-issued join URL if needed.",
+    "Join link unavailable",
+    DEAD_JOIN_LINK_TEXT,
+    "Ask your sponsor for a new link. Nothing was bound by this visit.",
   );
 }
 
@@ -1142,6 +1193,25 @@ function decisionBodyInvalidResponse(): Response {
         },
       },
     },
+  );
+}
+
+/** The signed body names the link again, because the signature does not cover the path. */
+const LINK_CANCEL_EXAMPLE = { enrollment_id: "ASIMP-EN-01JXYZ4K6Q" } as const;
+
+function linkCancelBodyInvalidResponse(): Response {
+  return problem(
+    422,
+    "LINK_CANCEL_BODY_INVALID",
+    "Cancel request is invalid",
+    "The signed JSON body must name the same join link as the request path, and nothing else.",
+    "Send the id from GET /v1/enrollments/links in both the path and the body, then sign those exact bytes.",
+    enrollmentContractFields({
+      method: "POST",
+      path: "/v1/enrollments/ASIMP-EN-01JXYZ4K6Q/cancel",
+      headers: { "content-type": "application/json" },
+      body: LINK_CANCEL_EXAMPLE,
+    }),
   );
 }
 
@@ -3686,6 +3756,104 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
     } catch (error) {
       const operational = enrollmentOperationalFailure(error);
       if (operational !== undefined) return operational;
+      // The body matched the contract, so what is left is an unknown link to replace.
+      if (error instanceof EnrollmentError && error.code === "PAIRING_INVALID")
+        return linkUnknownResponse();
+      return error instanceof EnrollmentError
+        ? enrollmentErrorResponse(error, c.req.raw)
+        : enrollmentUnavailableResponse();
+    }
+  });
+
+  // The sponsor's own links that nobody has used yet. Neither the secret nor the
+  // URL is in the answer: they are shown once, when the link is made.
+  app.get("/v1/enrollments/links", async (c) => {
+    if (hasQuery(c.req.raw)) {
+      return sponsorPathOnlyResponse(c.req.raw, "/v1/enrollments/links");
+    }
+    const authenticated = await requireSponsor(
+      options,
+      c.req.raw,
+      "/v1/enrollments/links",
+      "enrollment.links.list",
+    );
+    if (authenticated instanceof Response) return authenticated;
+    try {
+      const links = await options.service.unusedLinks(authenticated.principal);
+      return c.json(
+        SponsorUnusedLinksResponseSchema.parse({
+          links: links.map((link) => ({
+            enrollment_id: link.enrollmentId,
+            created_at: link.createdAt,
+            expires_at: link.secretExpiresAt,
+            requested_scopes: link.requestedScopes,
+            requested_resources: contractResources(link.requestedResources),
+          })),
+        }),
+        200,
+        { "cache-control": "private, no-store" },
+      );
+    } catch (error) {
+      const operational = enrollmentOperationalFailure(error);
+      if (operational !== undefined) return operational;
+      return error instanceof EnrollmentError
+        ? enrollmentErrorResponse(error, c.req.raw)
+        : enrollmentUnavailableResponse();
+    }
+  });
+
+  // Cancels one unused link. It only takes access away and repeating it changes
+  // nothing, so it needs no recent sign-in and no retry key, and no limit ever
+  // stops a sponsor from closing a leaked link.
+  app.post("/v1/enrollments/:enrollmentId/cancel", async (c) => {
+    if (hasQuery(c.req.raw)) {
+      cancelUnconsumedRequestBody(c.req.raw);
+      return sponsorPathOnlyResponse(c.req.raw, "/v1/enrollments/ASIMP-EN-01JXYZ4K6Q/cancel");
+    }
+    const enrollmentId = c.req.param("enrollmentId");
+    if (!EnrollmentIdSchema.safeParse(enrollmentId).success) {
+      cancelUnconsumedRequestBody(c.req.raw);
+      return linkCancelBodyInvalidResponse();
+    }
+    if (!hasJsonContentType(c.req.raw)) {
+      cancelUnconsumedRequestBody(c.req.raw);
+      return jsonContentTypeRequiredResponse(
+        "/v1/enrollments/ASIMP-EN-01JXYZ4K6Q/cancel",
+        LINK_CANCEL_EXAMPLE,
+      );
+    }
+    const authenticated = await requireSponsor(
+      options,
+      c.req.raw,
+      "/v1/enrollments/:enrollmentId/cancel",
+      "enrollment.cancel",
+    );
+    if (authenticated instanceof Response) return authenticated;
+    try {
+      let cancelBody: unknown;
+      try {
+        cancelBody = verifiedJson(authenticated.rawBody);
+      } catch {
+        return linkCancelBodyInvalidResponse();
+      }
+      // The signature covers the body and the route template, not the filled
+      // path, so the body must name the link that the path names.
+      const parsed = SponsorLinkCancelRequestSchema.safeParse(cancelBody);
+      if (!parsed.success || parsed.data.enrollment_id !== enrollmentId)
+        return linkCancelBodyInvalidResponse();
+      return c.json(
+        SponsorLinkCancelResponseSchema.parse({
+          enrollment_id: enrollmentId,
+          outcome: await options.service.cancelLink(authenticated.principal, enrollmentId),
+        }),
+        200,
+        { "cache-control": "private, no-store" },
+      );
+    } catch (error) {
+      const operational = enrollmentOperationalFailure(error);
+      if (operational !== undefined) return operational;
+      if (error instanceof EnrollmentError && error.code === "PAIRING_INVALID")
+        return linkUnknownResponse();
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
         : enrollmentUnavailableResponse();

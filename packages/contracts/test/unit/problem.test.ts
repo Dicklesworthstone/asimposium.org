@@ -190,6 +190,8 @@ const VALID_ADDITIONAL_PROBLEMS = [
   ["problem-artifact-parts-missing.json", "ARTIFACT_PARTS_MISSING", 503, "contract"],
   ["problem-format-unavailable.json", "FORMAT_UNAVAILABLE", 500, "contract"],
   ["problem-enrollment-id-invalid.json", "ENROLLMENT_ID_INVALID", 422, "contract"],
+  ["problem-enrollment-link-not-active.json", "ENROLLMENT_LINK_NOT_ACTIVE", 409, "contract"],
+  ["problem-link-cancel-body-invalid.json", "LINK_CANCEL_BODY_INVALID", 422, "contract"],
   ["problem-device-code-body-invalid.json", "DEVICE_CODE_BODY_INVALID", 422, "contract"],
   ["problem-json-content-type-required.json", "JSON_CONTENT_TYPE_REQUIRED", 415, "contract"],
   ["problem-registration-body-invalid.json", "REGISTRATION_BODY_INVALID", 422, "contract"],

@@ -1119,6 +1119,48 @@ export const SponsorProposalListResponseSchema = z
   .strict();
 
 /**
+ * A join link that nobody has used and that still works. It never carries the
+ * secret or the URL: those are shown once, so a sponsor who lost them replaces
+ * the link. The requested grant is here so that a replacement can ask for the same.
+ */
+export const SponsorUnusedLinkSchema = z
+  .object({
+    enrollment_id: EnrollmentIdSchema,
+    created_at: z.number().int().positive(),
+    expires_at: z.number().int().positive(),
+    requested_scopes: z.array(RequestedScopeSchema).min(1).max(4),
+    requested_resources: EnrollmentResourceGrantsSchema,
+  })
+  .strict();
+
+/** The sponsor's own unused links, newest first. */
+export const SponsorUnusedLinksResponseSchema = z
+  .object({ links: z.array(SponsorUnusedLinkSchema).max(100) })
+  .strict();
+
+/**
+ * Cancels one unused link. The signature covers the body and the route template,
+ * not the filled path, so the body names the link, as a decision does.
+ */
+export const SponsorLinkCancelRequestSchema = z
+  .object({ enrollment_id: EnrollmentIdSchema })
+  .strict();
+
+/** `already-inactive`: the link had expired, or was cancelled or replaced before. */
+export const SponsorLinkCancelResponseSchema = z
+  .object({
+    enrollment_id: EnrollmentIdSchema,
+    outcome: z.enum(["cancelled", "already-inactive"]),
+  })
+  .strict();
+
+/**
+ * Why a link cannot be replaced or cancelled. Only the sponsor who made the link
+ * is told. Everyone else gets the one answer that every dead link gives.
+ */
+export const EnrollmentLinkStateSchema = z.enum(["claimed-waiting", "claimed-decided", "inactive"]);
+
+/**
  * The most active bearer credentials one Fellow may hold (W3.7, asimposiumorg-9p4).
  *
  * Storage is the authority, not this constant: the `enrollment_credentials_active_cap`
@@ -1543,6 +1585,9 @@ export const EnrollmentContractsSchema = z
     sponsor_enrollment_decision_command: SponsorEnrollmentDecisionCommandSchema,
     mint_response: MintEnrollmentResponseSchema,
     sponsor_proposal_list_response: SponsorProposalListResponseSchema,
+    sponsor_unused_links_response: SponsorUnusedLinksResponseSchema,
+    sponsor_link_cancel_request: SponsorLinkCancelRequestSchema,
+    sponsor_link_cancel_response: SponsorLinkCancelResponseSchema,
     sponsor_credential_summary: SponsorCredentialSummarySchema,
     sponsor_fellow_summary: SponsorFellowSummarySchema,
     sponsor_fellow_cursor: SponsorFellowCursorSchema,
@@ -1604,6 +1649,11 @@ export type SponsorEnrollmentDecisionCommand = z.infer<
 >;
 export type MintEnrollmentResponse = z.infer<typeof MintEnrollmentResponseSchema>;
 export type SponsorProposalListResponse = z.infer<typeof SponsorProposalListResponseSchema>;
+export type SponsorUnusedLink = z.infer<typeof SponsorUnusedLinkSchema>;
+export type SponsorUnusedLinksResponse = z.infer<typeof SponsorUnusedLinksResponseSchema>;
+export type SponsorLinkCancelRequest = z.infer<typeof SponsorLinkCancelRequestSchema>;
+export type SponsorLinkCancelResponse = z.infer<typeof SponsorLinkCancelResponseSchema>;
+export type EnrollmentLinkState = z.infer<typeof EnrollmentLinkStateSchema>;
 export type SponsorCredentialSummary = z.infer<typeof SponsorCredentialSummarySchema>;
 export type SponsorFellowSummary = z.infer<typeof SponsorFellowSummarySchema>;
 export type SponsorFellowListResponse = z.infer<typeof SponsorFellowListResponseSchema>;

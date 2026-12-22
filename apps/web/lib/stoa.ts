@@ -42,6 +42,7 @@ import {
   DeviceLookupResponseSchema,
   DirectorCapCommandSchema,
   isTrustedStoaOrigin,
+  type EnrollmentLinkState,
   type MintEnrollmentRequest,
   type MintEnrollmentResponse,
   MintEnrollmentResponseSchema,
@@ -167,8 +168,12 @@ import {
   SponsorProblemHideRequestSchema,
   type SponsorProblemListResponse,
   SponsorProblemListResponseSchema,
+  type SponsorLinkCancelResponse,
+  SponsorLinkCancelResponseSchema,
   type SponsorProposalListResponse,
   SponsorProposalListResponseSchema,
+  type SponsorUnusedLinksResponse,
+  SponsorUnusedLinksResponseSchema,
   type SponsorReportReceipt,
   SponsorReportReceiptSchema,
   type SponsorReportSubmission,
@@ -246,6 +251,8 @@ import {
 const ROUTE_MINT = "/v1/enrollments";
 const ROUTE_PROPOSALS = "/v1/enrollments/proposals";
 const ROUTE_DECISION = "/v1/enrollments/:enrollmentId/decision";
+const ROUTE_UNUSED_LINKS = "/v1/enrollments/links";
+const ROUTE_LINK_CANCEL = "/v1/enrollments/:enrollmentId/cancel";
 const ROUTE_FELLOWS = "/v1/fellows";
 const ROUTE_FELLOWS_AFTER = "/v1/fellows/after/:cursor";
 const ROUTE_CREDENTIAL_REVOKE = "/v1/fellows/credentials/revoke";
@@ -279,6 +286,8 @@ const ROUTE_SPONSOR_EMAIL_PREFERENCES = "/v1/sponsors/email-preferences";
 const ACTION_MINT = "enrollment.mint";
 const ACTION_PROPOSALS = "enrollment.proposals.list";
 const ACTION_DECIDE = "enrollment.decide";
+const ACTION_UNUSED_LINKS = "enrollment.links.list";
+const ACTION_LINK_CANCEL = "enrollment.cancel";
 const ACTION_FELLOWS = "fellows.list";
 const ACTION_CREDENTIAL_REVOKE = "fellow.credential.revoke";
 const ACTION_FELLOW_LIFECYCLE = "fellow.lifecycle.change";
@@ -326,6 +335,8 @@ export type StoaCall<T> =
         readonly fixHint: string;
         readonly currentVersion?: number;
       };
+      /** What became of the sponsor's own join link, on ENROLLMENT_LINK_NOT_ACTIVE. */
+      readonly linkState?: EnrollmentLinkState;
     };
 
 /**
@@ -534,7 +545,10 @@ async function refusalInfo(
   commentaryMutation?: "post" | "tombstone",
   screenedPublication?: boolean,
 ): Promise<
-  Pick<Extract<StoaCall<never>, { ok: false }>, "detail" | "problemCode" | "repair" | "screening">
+  Pick<
+    Extract<StoaCall<never>, { ok: false }>,
+    "detail" | "linkState" | "problemCode" | "repair" | "screening"
+  >
 > {
   try {
     const value = await readBoundedStoaJson(response, MAX_STOA_REFUSAL_RESPONSE_BYTES, timeoutMs);
@@ -553,6 +567,9 @@ async function refusalInfo(
     return {
       detail: problem.data.title.slice(0, 200),
       problemCode: problem.data.code,
+      ...("link_state" in problem.data && problem.data.link_state !== undefined
+        ? { linkState: problem.data.link_state }
+        : {}),
       ...((workshopMutation !== undefined || commentaryMutation !== undefined) &&
       "rule" in problem.data
         ? {
@@ -832,6 +849,43 @@ export function stoaPendingProposals(
     body: "",
     responseMaxBytes: MAX_STOA_PROPOSAL_LIST_RESPONSE_BYTES,
     parse: (value) => SponsorProposalListResponseSchema.parse(value),
+  });
+}
+
+/** The sponsor's join links that nobody has used yet. Secrets are never listed. */
+export function stoaUnusedLinks(
+  principalId: string,
+): Promise<StoaCall<SponsorUnusedLinksResponse>> {
+  return callStoa({
+    method: "GET",
+    route: ROUTE_UNUSED_LINKS,
+    path: ROUTE_UNUSED_LINKS,
+    action: ACTION_UNUSED_LINKS,
+    principalId,
+    body: "",
+    responseMaxBytes: MAX_STOA_PROPOSAL_LIST_RESPONSE_BYTES,
+    parse: (value) => SponsorUnusedLinksResponseSchema.parse(value),
+  });
+}
+
+/** Cancelling twice changes nothing, so this needs no retry key. */
+export function stoaCancelLink(
+  principalId: string,
+  enrollmentId: string,
+): Promise<StoaCall<SponsorLinkCancelResponse>> {
+  return callStoa({
+    method: "POST",
+    route: ROUTE_LINK_CANCEL,
+    path: ROUTE_LINK_CANCEL.replace(":enrollmentId", encodeURIComponent(enrollmentId)),
+    action: ACTION_LINK_CANCEL,
+    principalId,
+    body: JSON.stringify({ enrollment_id: enrollmentId }),
+    parse: (value) => {
+      const response = SponsorLinkCancelResponseSchema.parse(value);
+      if (response.enrollment_id !== enrollmentId)
+        throw new TypeError("cancel response must name the cancelled link");
+      return response;
+    },
   });
 }
 

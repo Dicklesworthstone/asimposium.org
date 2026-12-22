@@ -102,6 +102,7 @@ import {
   seedHypothesisLifecycle,
 } from "./hypotheses-lifecycle.mjs";
 import { ADMIN_OPERATORS, operatorModerationJourney } from "./operator-moderation.mjs";
+import { joinLinksJourney } from "./join-links-browsing.mjs";
 import { problemMergesJourney } from "./problem-merges-browsing.mjs";
 import { beginReadiness, rehearsalMarker } from "./readiness-journey.ts";
 import { researchProjectsBrowsing } from "./research-projects-browsing.ts";
@@ -5281,6 +5282,17 @@ async function main() {
       problemId: moderationProblemId,
       record,
       privateToCaches,
+      authSecret: AUTH_SECRET,
+      sessionCookie: SESSION_COOKIE,
+      encode: (await import(createRequire(`${root}apps/web/package.json`).resolve("next-auth/jwt")))
+        .encode,
+    });
+
+    await joinLinksJourney({
+      browser,
+      agora,
+      target,
+      record,
       authSecret: AUTH_SECRET,
       sessionCookie: SESSION_COOKIE,
       encode: (await import(createRequire(`${root}apps/web/package.json`).resolve("next-auth/jwt")))

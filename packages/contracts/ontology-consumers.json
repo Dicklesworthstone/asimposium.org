@@ -821,6 +821,14 @@
         "status": "active"
       },
       {
+        "value": "ENROLLMENT_LINK_NOT_ACTIVE",
+        "transparency_class": "contract-teaching",
+        "producer": "apps/wire/src/enrollment/router.ts:linkNotActiveResponse",
+        "consumer": "apps/web/app/console/actions.ts:replacementRefusal",
+        "decision_changed": "Tells the sponsor that a link was already used, so they decide on the waiting request instead of replacing the link.",
+        "status": "active"
+      },
+      {
         "value": "HARNESS_AS_NAME",
         "transparency_class": "contract-teaching",
         "producer": "packages/contracts/src/fellow-names.ts:fellowNameRefusal",
@@ -850,6 +858,14 @@
         "producer": "apps/wire/src/enrollment/router.ts:jsonContentTypeRequiredResponse",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
         "decision_changed": "Teaches exact Zod schema path, rule, and minimal example so the agent repairs its JSON payload on the next turn without fetching full schemas (Rule A5).",
+        "status": "active"
+      },
+      {
+        "value": "LINK_CANCEL_BODY_INVALID",
+        "transparency_class": "contract-teaching",
+        "producer": "apps/wire/src/enrollment/router.ts:linkCancelBodyInvalidResponse",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Teaches a signing client that the body must name the link in the path, so a signed cancel can never be sent against another link.",
         "status": "active"
       },
       {

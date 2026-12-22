@@ -10,6 +10,7 @@ import {
   EnrollmentExpiredResponseSchema,
   EnrollmentFlowPollRequestSchema,
   type EnrollmentGrantReduction,
+  type EnrollmentLinkState,
   EnrollmentPendingResponseSchema,
   EnrollmentSlowDownResponseSchema,
   type FellowCredentialProfile,
@@ -92,6 +93,7 @@ import {
   SponsorFellowTransferRejectResponseSchema,
   type SponsorFellowTransferSummary,
   SponsorFellowTransferSummarySchema,
+  type SponsorLinkCancelResponse,
   type SponsorPanicRequest,
   SponsorPanicRequestSchema,
   type SponsorPanicResponse,
@@ -250,6 +252,7 @@ export type EnrollmentErrorCode =
   | "DEVICE_LOOKUP_BODY_INVALID"
   | "DEVICE_LOOKUP_LOCKED"
   | "DEVICE_START_RATE_LIMITED"
+  | "ENROLLMENT_LINK_NOT_ACTIVE"
   | "FELLOW_CAP_REACHED"
   | "FELLOW_CLAIM_RATE_LIMITED"
   | "FELLOW_CREDENTIAL_CAP_REACHED"
@@ -302,6 +305,17 @@ export class EnrollmentError extends Error {
     this.name = "EnrollmentError";
     this.code = code;
     this.suggestions = suggestions;
+  }
+}
+
+/** What became of a sponsor's own link that can no longer be replaced or cancelled. */
+export class EnrollmentLinkNotActiveError extends EnrollmentError {
+  readonly linkState: EnrollmentLinkState;
+
+  constructor(linkState: EnrollmentLinkState) {
+    super("ENROLLMENT_LINK_NOT_ACTIVE");
+    this.name = "EnrollmentLinkNotActiveError";
+    this.linkState = linkState;
   }
 }
 
@@ -1294,12 +1308,26 @@ export interface LifecycleCommandResult {
  * A D1 adapter can implement it without teaching a route about secret hashes,
  * pending-expiry races, or one-token-winner semantics.
  */
+/** A link nobody has used yet. The secret is not here: only its hash is stored. */
+export type UnusedEnrollmentLink = Pick<
+  EnrollmentRecord,
+  "enrollmentId" | "createdAt" | "secretExpiresAt" | "requestedScopes" | "requestedResources"
+>;
+
 export interface EnrollmentStore {
   create(
     record: EnrollmentRecord,
     replacesEnrollmentId?: string,
     idempotency?: EnrollmentIdempotencyWrite,
   ): Promise<boolean>;
+  /** The sponsor's links that nobody has used and that still work, newest first. */
+  unusedLinksBySponsor(sponsorId: string, now: number): Promise<readonly UnusedEnrollmentLink[]>;
+  /**
+   * Closes one unused link; false when it had expired or was closed before.
+   * A used link is an EnrollmentLinkNotActiveError, a link of nobody or of
+   * another sponsor PAIRING_INVALID.
+   */
+  cancelLink(sponsorId: string, enrollmentId: string, now: number): Promise<boolean>;
   claim(attempt: ClaimAttempt, idempotency?: EnrollmentIdempotencyWrite): Promise<void>;
   /**
    * Credential-only preflight for teachable name feedback. The final claim
@@ -1920,6 +1948,25 @@ interface MemoryRebind {
   redeemedAt?: number;
 }
 
+/**
+ * What a sponsor is told about an own link that no longer works. A request that
+ * nobody decided in time, or whose grant would have ended, can no longer be
+ * approved, so it does not wait for a decision.
+ */
+export function inactiveLinkState(
+  proposal: { readonly status: string; readonly expiresAt: number } | undefined,
+  grantExpiresAt: number | undefined,
+  now: number,
+): EnrollmentLinkState {
+  if (proposal === undefined || proposal.status === "expired") return "inactive";
+  if (proposal.status !== "pending") return "claimed-decided";
+  const open = proposal.expiresAt > now && (grantExpiresAt === undefined || grantExpiresAt > now);
+  return open ? "claimed-waiting" : "inactive";
+}
+
+const recordLinkState = (record: EnrollmentRecord, now: number): EnrollmentLinkState =>
+  inactiveLinkState(record.proposal, record.requestedResources.fellowGrantExpiresAt, now);
+
 export class InMemoryEnrollmentStore implements EnrollmentStore {
   readonly #records = new Map<string, EnrollmentRecord>();
   readonly #rebinds = new Map<string, MemoryRebind>();
@@ -1993,11 +2040,12 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
         if (
           predecessor === undefined ||
           predecessor.sponsorId !== record.sponsorId ||
-          predecessor.secretConsumedAt !== undefined ||
-          predecessor.invalidated
+          predecessor.kind === "device"
         ) {
           throw new EnrollmentError("PAIRING_INVALID");
         }
+        if (predecessor.secretConsumedAt !== undefined || predecessor.invalidated)
+          throw new EnrollmentLinkNotActiveError(recordLinkState(predecessor, record.createdAt));
       }
       const enrollmentBudget = this.sponsorEnrollmentBudget(record.sponsorId, record.createdAt);
       if (enrollmentBudget.count >= SPONSOR_ENROLLMENT_RATE_LIMIT_ATTEMPTS) {
@@ -2010,6 +2058,43 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       }
       this.#records.set(record.enrollmentId, record);
       this.commitIdempotency(idempotency);
+      return true;
+    });
+  }
+
+  async unusedLinksBySponsor(
+    sponsorId: string,
+    now: number,
+  ): Promise<readonly UnusedEnrollmentLink[]> {
+    return this.serialized(() =>
+      [...this.#records.values()]
+        .filter(
+          (record) =>
+            record.sponsorId === sponsorId &&
+            record.kind !== "device" &&
+            !record.invalidated &&
+            record.secretConsumedAt === undefined &&
+            record.secretExpiresAt > now,
+        )
+        .sort((left, right) => right.createdAt - left.createdAt)
+        .slice(0, 100),
+    );
+  }
+
+  async cancelLink(sponsorId: string, enrollmentId: string, now: number): Promise<boolean> {
+    return this.serialized(() => {
+      const record = this.#records.get(enrollmentId);
+      if (record === undefined || record.sponsorId !== sponsorId || record.kind === "device")
+        throw new EnrollmentError("PAIRING_INVALID");
+      const state = recordLinkState(record, now);
+      if (state !== "inactive") throw new EnrollmentLinkNotActiveError(state);
+      if (
+        record.invalidated ||
+        record.secretConsumedAt !== undefined ||
+        record.secretExpiresAt <= now
+      )
+        return false;
+      record.invalidated = true;
       return true;
     });
   }
@@ -4278,6 +4363,23 @@ export class EnrollmentService {
   async pendingApprovals(sponsor: EnrollmentPrincipal): Promise<EnrollmentApprovalCard[]> {
     assertSponsor(sponsor);
     return this.#store.pendingApprovalCardsBySponsor(sponsor.sponsorId, this.#clock.now());
+  }
+
+  /** The sponsor's own links that nobody has used yet, for replacing or cancelling. */
+  async unusedLinks(sponsor: EnrollmentPrincipal): Promise<readonly UnusedEnrollmentLink[]> {
+    assertSponsor(sponsor);
+    return this.#store.unusedLinksBySponsor(sponsor.sponsorId, this.#clock.now());
+  }
+
+  /** Closes one unused link. Repeating it changes nothing. */
+  async cancelLink(
+    sponsor: EnrollmentPrincipal,
+    enrollmentId: string,
+  ): Promise<SponsorLinkCancelResponse["outcome"]> {
+    assertSponsor(sponsor);
+    return (await this.#store.cancelLink(sponsor.sponsorId, enrollmentId, this.#clock.now()))
+      ? "cancelled"
+      : "already-inactive";
   }
 
   /** The sponsor's first Fellow page, retained for existing in-process callers. */

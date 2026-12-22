@@ -615,6 +615,10 @@ const CENSUS: Readonly<Record<string, Class>> = {
   "POST /v1/device-lookup": { kind: "identity-admin", why: "enrollment device flow" },
   "POST /v1/device-token": { kind: "identity-admin", why: "enrollment device flow" },
   "POST /v1/enrollments": { kind: "identity-admin", why: "mint enrollment" },
+  "POST /v1/enrollments/:enrollmentId/cancel": {
+    kind: "identity-admin",
+    why: "closes the sponsor's own unused join link",
+  },
   "POST /v1/enrollments/:enrollmentId/decision": {
     kind: "identity-admin",
     why: "sponsor decision",

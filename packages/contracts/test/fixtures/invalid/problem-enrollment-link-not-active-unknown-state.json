@@ -1,0 +1,15 @@
+{
+  "type": "https://asimposium.org/errors/ENROLLMENT_LINK_NOT_ACTIVE",
+  "title": "This link was already used",
+  "status": 409,
+  "code": "ENROLLMENT_LINK_NOT_ACTIVE",
+  "detail": "Someone used this link, and their request to join waits for your decision.",
+  "fix_hint": "Approve or deny the waiting request. A new link does not need to replace this one: mint it without replaces_enrollment_id.",
+  "rule": "A5",
+  "schema": "https://a.asimposium.org/schemas/enrollment.v1.json",
+  "link_state": "stolen",
+  "example": {
+    "method": "GET",
+    "path": "/v1/enrollments/proposals"
+  }
+}

@@ -2214,6 +2214,23 @@ export const PLANTS = [
     replace: '      direction: "supports",',
     command: LANE("direct-append-screening"),
   },
+  {
+    id: "join-link-cancel-by-other-sponsor",
+    bead: "ejsx.45",
+    file: "apps/wire/src/enrollment/d1-store.ts",
+    find: "        WHERE enrollment_id = ? AND sponsor_id = ? AND kind = 'join-url' AND invalidated = 0",
+    replace:
+      "        WHERE enrollment_id = ? AND sponsor_id <> ? AND kind = 'join-url' AND invalidated = 0",
+    command: LANE("join-links"),
+  },
+  {
+    id: "join-link-cancel-drops-a-waiting-request",
+    bead: "ejsx.45",
+    file: "apps/wire/src/enrollment/d1-store.ts",
+    find: "          AND secret_consumed_at IS NULL AND secret_expires_at > ?\n        RETURNING",
+    replace: "          AND secret_expires_at > ?\n        RETURNING",
+    command: LANE("join-links"),
+  },
 ];
 
 function occurrences(text, snippet) {

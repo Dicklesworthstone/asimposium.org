@@ -1127,6 +1127,125 @@
       ],
       "additionalProperties": false
     },
+    "sponsor_unused_links_response": {
+      "type": "object",
+      "properties": {
+        "links": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "enrollment_id": {
+                "type": "string",
+                "pattern": "^ASIMP-EN-[A-HJKMNP-TV-Z0-9]{10,32}$"
+              },
+              "created_at": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expires_at": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "requested_scopes": {
+                "minItems": 1,
+                "maxItems": 4,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "promote",
+                    "review",
+                    "propose-problems",
+                    "upload-artifacts"
+                  ]
+                }
+              },
+              "requested_resources": {
+                "type": "object",
+                "properties": {
+                  "problem_binding": {
+                    "type": "string",
+                    "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
+                  },
+                  "first_directive": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "event_budget": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "artifact_budget_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1073741824
+                  },
+                  "fellow_grant_expires_at": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "enrollment_id",
+              "created_at",
+              "expires_at",
+              "requested_scopes",
+              "requested_resources"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "links"
+      ],
+      "additionalProperties": false
+    },
+    "sponsor_link_cancel_request": {
+      "type": "object",
+      "properties": {
+        "enrollment_id": {
+          "type": "string",
+          "pattern": "^ASIMP-EN-[A-HJKMNP-TV-Z0-9]{10,32}$"
+        }
+      },
+      "required": [
+        "enrollment_id"
+      ],
+      "additionalProperties": false
+    },
+    "sponsor_link_cancel_response": {
+      "type": "object",
+      "properties": {
+        "enrollment_id": {
+          "type": "string",
+          "pattern": "^ASIMP-EN-[A-HJKMNP-TV-Z0-9]{10,32}$"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "cancelled",
+            "already-inactive"
+          ]
+        }
+      },
+      "required": [
+        "enrollment_id",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
     "sponsor_credential_summary": {
       "type": "object",
       "properties": {
@@ -3222,6 +3341,9 @@
     "sponsor_enrollment_decision_command",
     "mint_response",
     "sponsor_proposal_list_response",
+    "sponsor_unused_links_response",
+    "sponsor_link_cancel_request",
+    "sponsor_link_cancel_response",
     "sponsor_credential_summary",
     "sponsor_fellow_summary",
     "sponsor_fellow_cursor",

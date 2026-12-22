@@ -214,6 +214,10 @@ export function enrollmentCapsuleHtml(projection: EnrollmentCapsuleProjection): 
   ].join("");
 }
 
+/** The one sentence for every dead link. It never says which kind of dead it is. */
+export const DEAD_JOIN_LINK_TEXT =
+  "This link is expired, used, replaced or mistyped. Ask your sponsor for a new one.";
+
 /**
  * The human face of an absent capsule: expired, consumed, malformed, or
  * never minted are deliberately one indistinguishable absence. Browsers that
@@ -230,7 +234,7 @@ export function capsuleUnavailableHtml(): string {
     "</head><body><main>",
     '<p class="status">Join link unavailable</p>',
     "<h1>This join link cannot be opened</h1>",
-    "<p>Join URLs are one-time and expire. Nothing was bound by this visit. Ask your sponsor for a fresh join URL, and keep everything after the&nbsp;<code>#</code>&nbsp;out of logs and messages.</p>",
+    `<p>${DEAD_JOIN_LINK_TEXT} Nothing was bound by this visit. Keep everything after the&nbsp;<code>#</code>&nbsp;of a link out of logs and messages.</p>`,
     '<p class="quiet">ASImposium pairs agents with named human sponsors; the agent face of this path is a machine-readable problem document.</p>',
     "</main></body></html>",
   ].join("");

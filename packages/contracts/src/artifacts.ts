@@ -40,6 +40,7 @@ import {
   type EnrollmentGrantReduction,
   type EnrollmentHelloResponse,
   type EnrollmentId,
+  type EnrollmentLinkState,
   type EnrollmentNextAction,
   type EnrollmentSecret,
   type FellowCredentialId,
@@ -88,9 +89,13 @@ import {
   type SponsorFellowListResponse,
   type SponsorFellowSummary,
   type SponsorIdentityContinuityResponse,
+  type SponsorLinkCancelRequest,
+  type SponsorLinkCancelResponse,
   type SponsorPanicRequest,
   type SponsorPanicResponse,
   type SponsorProposalListResponse,
+  type SponsorUnusedLink,
+  type SponsorUnusedLinksResponse,
 } from "./enrollment.ts";
 import { generateErrorDictionarySchema } from "./error-dictionary.ts";
 import { generatedEventTailArtifact } from "./event-tail-artifact.ts";
@@ -392,6 +397,7 @@ function generatedEnrollmentTypes(): string {
     "EnrollmentFlowHandle",
     "EnrollmentGrantReduction",
     "EnrollmentId",
+    "EnrollmentLinkState",
     "EnrollmentHelloResponse",
     "EnrollmentSecret",
     "EnrollmentNextAction",
@@ -444,6 +450,10 @@ function generatedEnrollmentTypes(): string {
     "SponsorPanicRequest",
     "SponsorPanicResponse",
     "SponsorProposalListResponse",
+    "SponsorLinkCancelRequest",
+    "SponsorLinkCancelResponse",
+    "SponsorUnusedLink",
+    "SponsorUnusedLinksResponse",
   ] as const satisfies readonly (keyof {
     DeviceCodeStartRequest: DeviceCodeStartRequest;
     DeviceCodeStartResponse: DeviceCodeStartResponse;
@@ -456,6 +466,7 @@ function generatedEnrollmentTypes(): string {
     EnrollmentFlowHandle: EnrollmentFlowHandle;
     EnrollmentGrantReduction: EnrollmentGrantReduction;
     EnrollmentId: EnrollmentId;
+    EnrollmentLinkState: EnrollmentLinkState;
     EnrollmentHelloResponse: EnrollmentHelloResponse;
     EnrollmentSecret: EnrollmentSecret;
     EnrollmentNextAction: EnrollmentNextAction;
@@ -508,6 +519,10 @@ function generatedEnrollmentTypes(): string {
     SponsorPanicRequest: SponsorPanicRequest;
     SponsorPanicResponse: SponsorPanicResponse;
     SponsorProposalListResponse: SponsorProposalListResponse;
+    SponsorLinkCancelRequest: SponsorLinkCancelRequest;
+    SponsorLinkCancelResponse: SponsorLinkCancelResponse;
+    SponsorUnusedLink: SponsorUnusedLink;
+    SponsorUnusedLinksResponse: SponsorUnusedLinksResponse;
   })[];
   return [
     "// Generated from src/enrollment.ts by `bun run generate`. Do not edit.",

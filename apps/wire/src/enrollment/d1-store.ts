@@ -68,6 +68,7 @@ import {
   type EnrollmentIdempotencyReplay,
   type EnrollmentIdempotencyWrite,
   EnrollmentIdentifierCollisionError,
+  EnrollmentLinkNotActiveError,
   EnrollmentPersistenceError,
   type EnrollmentRecord,
   type EnrollmentResourceGrants,
@@ -79,6 +80,7 @@ import {
   fellowLifecycleTransitionAllowed,
   generateTransferId,
   type IdempotencyAttempt,
+  inactiveLinkState,
   isStrictEnrollmentScopeReduction,
   type LifecycleCommandResult,
   nextEnrollmentPollPacing,
@@ -108,6 +110,7 @@ import {
   type TransferCancelAttempt,
   type TransferInitiateAttempt,
   type TransferRejectAttempt,
+  type UnusedEnrollmentLink,
   uniqueEnrollmentScopes,
 } from "./service.ts";
 
@@ -700,7 +703,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
             this.#db,
             `UPDATE enrollment_records
                SET invalidated = 1
-             WHERE enrollment_id = ? AND sponsor_id = ?
+             WHERE enrollment_id = ? AND sponsor_id = ? AND kind = 'join-url'
                AND secret_consumed_at IS NULL AND invalidated = 0`,
             replacesEnrollmentId,
             record.sponsorId,
@@ -729,6 +732,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
       const results = await this.#batch(statements);
       if (results.every((result) => result.meta.changes >= 1)) return true;
       await this.raceIfPresent(idempotency);
+      if (replacesEnrollmentId !== undefined)
+        throw await this.linkNotActive(record.sponsorId, replacesEnrollmentId, record.createdAt);
       throw new EnrollmentError("PAIRING_INVALID");
     } catch (error) {
       if (error instanceof EnrollmentError) throw error;
@@ -745,6 +750,86 @@ export class D1EnrollmentStore implements EnrollmentStore {
       }
       throw new EnrollmentPersistenceError();
     }
+  }
+
+  /** Why an own link could not be replaced or cancelled, read after the write that found it closed. */
+  private async linkNotActive(
+    sponsorId: string,
+    enrollmentId: string,
+    now: number,
+  ): Promise<EnrollmentError> {
+    const row = await sql(
+      this.#db,
+      `SELECT p.status, p.expires_at,
+              json_extract(e.requested_resources_json, '$.fellowGrantExpiresAt') AS grant_expires_at
+         FROM enrollment_records e
+         LEFT JOIN enrollment_proposals p ON p.enrollment_id = e.enrollment_id
+        WHERE e.enrollment_id = ? AND e.sponsor_id = ? AND e.kind = 'join-url'`,
+      enrollmentId,
+      sponsorId,
+    ).first<{
+      status: string | null;
+      expires_at: number | null;
+      grant_expires_at: number | null;
+    }>();
+    if (row === null) return new EnrollmentError("PAIRING_INVALID");
+    const proposal =
+      row.status === null || row.expires_at === null
+        ? undefined
+        : { status: proposalStatus(row.status), expiresAt: row.expires_at };
+    return new EnrollmentLinkNotActiveError(
+      inactiveLinkState(proposal, row.grant_expires_at ?? undefined, now),
+    );
+  }
+
+  async unusedLinksBySponsor(
+    sponsorId: string,
+    now: number,
+  ): Promise<readonly UnusedEnrollmentLink[]> {
+    const rows = await sql(
+      this.#db,
+      `SELECT e.enrollment_id, e.sponsor_id, e.kind, e.secret_hash, e.secret_expires_at,
+              e.requested_scopes_json, e.requested_resources_json, e.invalidated,
+              e.secret_consumed_at, e.created_at AS record_created_at,
+              (SELECT COUNT(*) FROM json_each(e.requested_resources_json))
+                AS requested_resource_key_count,
+              (SELECT COUNT(DISTINCT key) FROM json_each(e.requested_resources_json))
+                AS requested_resource_distinct_key_count
+         FROM enrollment_records e
+        WHERE e.sponsor_id = ? AND e.kind = 'join-url' AND e.invalidated = 0
+          AND e.secret_consumed_at IS NULL AND e.secret_expires_at > ?
+        ORDER BY e.created_at DESC, e.enrollment_id
+        LIMIT 100`,
+      sponsorId,
+      now,
+    ).all<RecordAuthorityEvidenceRow>();
+    return checkedEnrollmentRows(rows).map((row) => ({
+      enrollmentId: row.enrollment_id,
+      createdAt: row.record_created_at,
+      secretExpiresAt: row.secret_expires_at,
+      ...requestedRecordWithEvidence(row),
+    }));
+  }
+
+  async cancelLink(sponsorId: string, enrollmentId: string, now: number): Promise<boolean> {
+    // The same guard as a claim: whichever commits first wins, and the other
+    // finds the link used or closed.
+    const cancelled = await sql(
+      this.#db,
+      `UPDATE enrollment_records
+          SET invalidated = 1
+        WHERE enrollment_id = ? AND sponsor_id = ? AND kind = 'join-url' AND invalidated = 0
+          AND secret_consumed_at IS NULL AND secret_expires_at > ?
+        RETURNING enrollment_id`,
+      enrollmentId,
+      sponsorId,
+      now,
+    ).first<{ enrollment_id: string }>();
+    if (cancelled !== null) return true;
+    const refusal = await this.linkNotActive(sponsorId, enrollmentId, now);
+    if (refusal instanceof EnrollmentLinkNotActiveError && refusal.linkState === "inactive")
+      return false;
+    throw refusal;
   }
 
   async claim(attempt: ClaimAttempt, idempotency?: EnrollmentIdempotencyWrite): Promise<void> {
