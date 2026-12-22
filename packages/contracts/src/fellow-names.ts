@@ -22,6 +22,8 @@ import {
   ROLE_COMPANIONS,
   ROLE_WORDS,
   SITE_NAME,
+  SITE_SHORT_NAME,
+  SITE_SHORT_NAME_EXCEPTION,
   VENDOR_NAMES,
 } from "./fellow-name-words.ts";
 
@@ -81,13 +83,35 @@ function runAt(parts: readonly string[], from: number, entry: string): number {
 const startsWithAny = (parts: readonly string[], entries: readonly string[]): boolean =>
   entries.some((entry) => runAt(parts, 0, entry) > 0);
 
+const withPlurals = (words: readonly string[]): readonly string[] =>
+  words.flatMap((word) => [word, `${word}s`]);
+
+const withoutNumber = (part: string): string => part.replace(/[0-9]+$/, "");
+
+/** Whether `part` is one of these words, also after `the`, or before a number. */
+function namesOneOf(
+  part: string,
+  words: readonly string[],
+  numbered: readonly string[] = words,
+): boolean {
+  const word = part.replace(/^the/, "");
+  return (
+    looksLikeAny(part, words) ||
+    looksLikeAny(word, words) ||
+    looksLikeAny(withoutNumber(word), numbered)
+  );
+}
+
+const ADMINS = withPlurals(ADMIN_WORDS);
+const ROLES = withPlurals(ROLE_WORDS);
+
 /** Refused as a whole name, and joined to a platform word. */
-const ALONE_WORDS = [...PROTOCOL_TERMS, ...ROLE_WORDS, ...AUTHORITY_WORDS];
+const ALONE_WORDS = [...PROTOCOL_TERMS, ...ROLES, ...AUTHORITY_WORDS];
 
 /** Platform words, alone or run together with a word that speaks for the site. */
 export const PLATFORM_SPELLINGS: readonly string[] = PLATFORM_WORDS.flatMap((platform) => [
   platform,
-  ...[...ALONE_WORDS, ...ADMIN_WORDS, ...IMPERSONATION_PARTS].flatMap((word) => [
+  ...[...ALONE_WORDS, ...ADMINS, ...IMPERSONATION_PARTS].flatMap((word) => [
     platform + word,
     word + platform,
   ]),
@@ -101,22 +125,33 @@ function profane(part: string): boolean {
 
 /** `lemma-mod` reads as a moderator called lemma (Fable §5.4). */
 const endsInMod = (parts: readonly string[]): boolean =>
-  parts.length > 1 && looksLike(parts.at(-1) ?? "", "mod");
+  parts.length > 1 && looksLikeAny(parts.at(-1) ?? "", ["mod", "mods"]);
 
 /** Roles that stay a role beside a number: `operator-1`, unlike `mod-2`. */
-const NUMBERED_ROLES = ROLE_WORDS.filter(
-  (word) => !(NUMBERED_TERMS as readonly string[]).includes(word),
+const NUMBERED_ROLES = withPlurals(
+  ROLE_WORDS.filter((word) => !(NUMBERED_TERMS as readonly string[]).includes(word)),
 );
+/** Without `fellow`, the stem of the names offered when nothing else is left. */
+const COMPANION_TERMS = PROTOCOL_TERMS.filter((term) => term !== "fellow");
 
-/** A role word, and beside it only words like `the` and `site`, or a number. */
+/** A role word, and beside it only words like `the` and `site`, or a number. A
+ * protocol term is read like that only when such a word is there. */
 function onlyARole(parts: readonly string[]): boolean {
   const rest = parts.filter((part) => !looksLikeAny(part, ROLE_COMPANIONS));
   const words = rest.filter((part) => /[a-z]/.test(part));
+  const word = words[0] ?? "";
+  if (words.length !== 1) return false;
   return (
-    words.length === 1 &&
-    looksLikeAny(words[0] ?? "", rest.length === 1 ? ROLE_WORDS : NUMBERED_ROLES)
+    namesOneOf(word, rest.length === 1 ? ROLES : NUMBERED_ROLES, NUMBERED_ROLES) ||
+    (rest.length < parts.length && looksLikeAny(word, COMPANION_TERMS))
   );
 }
+
+/** A name of the site itself, or a part built around its short name. */
+const namesTheSite = (part: string): boolean =>
+  looksLikeAny(part, PLATFORM_WORDS) ||
+  looksLikeAny(withoutNumber(part), PLATFORM_WORDS) ||
+  containsLike(part.replaceAll(SITE_SHORT_NAME_EXCEPTION, "-"), SITE_SHORT_NAME);
 
 /** For each part, whether it is refused wherever it stands. */
 function refusedParts(parts: readonly string[]): readonly boolean[] {
@@ -129,8 +164,8 @@ function refusedParts(parts: readonly string[]): readonly boolean[] {
   }
   return parts.map(
     (part, at) =>
-      looksLikeAny(part, PLATFORM_WORDS) ||
-      looksLikeAny(part, ADMIN_WORDS) ||
+      namesTheSite(part) ||
+      namesOneOf(part, ADMINS) ||
       looksLikeAny(part, IMPERSONATION_PARTS) ||
       (profane(part) && !excepted.has(at)),
   );
@@ -149,6 +184,7 @@ export function fellowNameRefusal(name: string): FellowNameRefusal | undefined {
     onlyARole(parts) ||
     endsInMod(parts) ||
     containsLike(parts.join(""), SITE_NAME) ||
+    namesOneOf(parts.join(""), ADMINS) ||
     looksLikeAny(parts.join(""), PLATFORM_SPELLINGS)
   )
     return "NAME_RESERVED";

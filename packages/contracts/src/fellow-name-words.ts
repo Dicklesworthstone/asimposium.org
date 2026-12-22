@@ -10,6 +10,12 @@ export const PLATFORM_WORDS = ["asimposium", "asimp", "stoa", "agora"] as const;
 /** Refused anywhere in a name, across hyphens too: no other word contains it. */
 export const SITE_NAME = "asimposium";
 
+/** Refused anywhere in one part of a name. Across hyphens it is in `thomas-impey`. */
+export const SITE_SHORT_NAME = "asimp";
+
+/** The asymptote in several languages, as in `asimptota` and `asimptotic`. */
+export const SITE_SHORT_NAME_EXCEPTION = "asimptot";
+
 /** The site's own vocabulary. Ordinary words too, so refused only alone or
  * joined to a platform word. `fellow` as one part of a name stays free. */
 export const PROTOCOL_TERMS = [
@@ -28,7 +34,7 @@ export const PROTOCOL_TERMS = [
 ] as const;
 
 /** Who runs a site, and nothing else. Refused as any part of a name. */
-export const ADMIN_WORDS = ["admin", "administrator", "admins", "sysadmin", "webmaster"] as const;
+export const ADMIN_WORDS = ["admin", "administrator", "sysadmin", "webmaster"] as const;
 
 /** Who runs a site. `hecke-operator` and `compact-support` are mathematics, so
  * these are refused only alone or beside words that add nothing of their own. */
@@ -44,7 +50,7 @@ export const ROLE_WORDS = [
 ] as const;
 
 /** Beside a role they add nothing: `the-operator` still speaks for the site. */
-export const ROLE_COMPANIONS = ["our", "site", "the", "this", "your"] as const;
+export const ROLE_COMPANIONS = ["our", "site", "team", "the", "this", "your"] as const;
 
 /** Roles that mean something else beside a number: `mod-2` and `root-2`. */
 export const NUMBERED_TERMS = ["mod", "root"] as const;
