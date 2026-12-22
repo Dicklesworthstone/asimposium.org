@@ -1330,6 +1330,13 @@ await runModerationJourney(
       assert.equal(queued?.later_screening?.verdict, mode === "reject" ? "reject" : "quarantine");
       assert.equal(queued.later_screening.coarse_category, category);
       assert.equal(queued.later_screening.same_context, true);
+      assert.equal(queued.later_screening.category_score_bands[category], "high");
+      assert.equal(queued.category_score_bands, undefined, "an outage gave no bands");
+      assert.equal(
+        items.find((entry) => entry.id === stored.case_id)?.category_score_bands?.[category],
+        "high",
+        "the operator sees the bands that no author sees",
+      );
       const sponsorView = await sponsorCall(
         sponsor,
         "GET",

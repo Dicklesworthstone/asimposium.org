@@ -81,7 +81,6 @@ import { SCIENTIFIC_INDEPENDENCE_POLICY } from "../../src/ledger/scientific-chec
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
 import { markDormantProblems } from "../../src/problems/dormancy.ts";
 import { applyPublicProblemGovernance } from "../../src/problems/lifecycle-ledger.ts";
-import { POLICY_CATEGORIES } from "../../src/screening/types.ts";
 import {
   promotionScreeningBinding,
   WORKERS_AI_MODEL_VERSION,
@@ -98,7 +97,7 @@ import {
 import { checkAndReserveQuota, parseSponsorLimit } from "../../src/sessions/quota.ts";
 import { createSessionRouter } from "../../src/sessions/router.ts";
 import { normHash } from "../../src/split/policy.ts";
-import { syntheticScreeningObservation } from "../support/screening.ts";
+import { syntheticScoreBands, syntheticScreeningObservation } from "../support/screening.ts";
 
 export { HeraldRoom } from "../../src/herald/room.ts";
 
@@ -291,17 +290,22 @@ const commentaryFixtureAI: WorkersAiBinding = {
           : submission.includes("LOCAL_POLICY_CANARY")
             ? "reject"
             : "pass";
+    const category =
+      mode === "boundary-hold"
+        ? "dual-use-boundary"
+        : decision === "pass"
+          ? "benign-context"
+          : "injection";
     return {
-      response: JSON.stringify({
-        decision,
-        coarse_category:
-          mode === "boundary-hold"
-            ? "dual-use-boundary"
-            : decision === "pass"
-              ? "benign-context"
-              : "injection",
-        bands: Object.fromEntries(POLICY_CATEGORIES.map((category) => [category, null])),
-      }),
+      response: JSON.stringify(
+        {
+          decision,
+          coarse_category: category,
+          bands: syntheticScoreBands({ decision, coarse_category: category }),
+        },
+        // A model spells "no signal" as null and leaves no category out.
+        (_key, value: unknown) => (value === undefined ? null : value),
+      ),
     };
   },
 };

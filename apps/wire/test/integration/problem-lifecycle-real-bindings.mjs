@@ -737,6 +737,7 @@ export async function runModerationJourney(lane, journey, options) {
   let phase = "setup";
   let retries = 0;
   let difference = null;
+  let errorClass = null;
   try {
     await runLocalWorkerJourney(async (context) => {
       await journey(context, (name, attempts = 0) => {
@@ -748,6 +749,9 @@ export async function runModerationJourney(lane, journey, options) {
     }, options);
     phase = "complete";
   } catch (error) {
+    // The class tells an assertion failure from a broken harness; the values
+    // that differed stay out of the log.
+    errorClass = error instanceof Error ? error.name : typeof error;
     difference =
       (error instanceof Error ? (error.stack ?? "") : "")
         .split("\n")
@@ -765,6 +769,7 @@ export async function runModerationJourney(lane, journey, options) {
       elapsed_ms: Math.round(performance.now() - started),
       retries,
       first_difference: difference,
+      error_class: errorClass,
     }),
   );
   if (difference !== null) throw new Error(`${lane} failed during ${phase} at ${difference}`);

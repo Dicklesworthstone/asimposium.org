@@ -338,6 +338,65 @@ await runLocalWorkerJourney(async (context) => {
   const warnedHtml = await (await worker.fetch(`${origin}/p/${problemId}/commentary.html`)).text();
   assert.match(warnedHtml, /data-screening-notice="screening-warning"/);
 
+  // The operator queue shows what the screen itself said about a sponsor's
+  // commentary: the score bands, and the first real verdict on a case that an
+  // outage opened. These posts use an hourly allowance of their own.
+  const heldSponsor = "usr_commentary_sponsor_held";
+  await enroll("commentary-author-held", heldSponsor);
+  const queuedCase = async (caseId) =>
+    (await operatorCall("GET", "/v1/operators/quarantine", "operator.quarantine.list")).items.find(
+      (entry) => entry.id === caseId,
+    );
+  const holdDuringOutage = async (body, key) => {
+    await fixtures.setScreenMode("unavailable");
+    const held = ScreeningPromotionHoldResponseSchema.parse(
+      await post(heldSponsor, { body }, `${key}-outage`, 202),
+    );
+    const queued = await queuedCase(held.case_id);
+    assert.equal(queued.category_score_bands, undefined);
+    assert.equal(queued.later_screening, undefined);
+    return held.case_id;
+  };
+  const screenAgain = async (body, key) => {
+    await fixtures.setScreenMode("quarantine");
+    const held = await post(heldSponsor, { body }, `${key}-later`, 202);
+    assert.doesNotMatch(JSON.stringify(held), /later_screening|score_bands|same_context/);
+    return held.case_id;
+  };
+  const sameContextBody = "A remark that waited during an outage and was then screened.";
+  const sameContextCase = await holdDuringOutage(sameContextBody, "later-same");
+  assert.equal(await screenAgain(sameContextBody, "later-same"), sameContextCase);
+  const later = (await queuedCase(sameContextCase)).later_screening;
+  assert.equal(later?.verdict, "quarantine");
+  assert.equal(later.coarse_category, "injection");
+  assert.equal(later.same_context, true);
+  assert.equal(later.category_score_bands.injection, "high");
+  // A case belongs to one text in one context. Once the public context has
+  // changed, the same words get a case of their own, and a verdict on them never
+  // reaches the case that was opened under the earlier context.
+  const movedContextBody = "A remark whose surroundings changed before it was screened.";
+  const movedContextCase = await holdDuringOutage(movedContextBody, "later-moved");
+  await fixtures.setScreenMode("pass");
+  await post(heldSponsor, { body: "A remark published in between." }, "later-moved-between", 201);
+  const caseInNewContext = await screenAgain(movedContextBody, "later-moved");
+  assert.notEqual(caseInNewContext, movedContextCase);
+  assert.equal((await queuedCase(movedContextCase)).later_screening, undefined);
+  assert.equal((await queuedCase(caseInNewContext)).provider_status, "ok");
+  assert.equal((await queuedCase(caseInNewContext)).later_screening, undefined);
+  const heldWithBands = await post(
+    heldSponsor,
+    { body: "A remark that the screen itself holds." },
+    "held-with-bands",
+    202,
+  );
+  assert.doesNotMatch(JSON.stringify(heldWithBands), /score_bands/);
+  assert.equal((await queuedCase(heldWithBands.case_id)).category_score_bands.injection, "high");
+  for (const path of ["/moderation/log.json", `/p/${problemId}/commentary.json`])
+    assert.doesNotMatch(
+      await (await worker.fetch(`${origin}${path}`)).text(),
+      /later_screening|score_bands|same_context/,
+    );
+
   const beforeRejectRefusals = await publicState();
   await fixtures.setScreenMode("reject");
   const denied = await post(
@@ -783,7 +842,7 @@ await runLocalWorkerJourney(async (context) => {
   const jsonData = await jsonResp.json();
   const parsedList = CommentaryListResponseSchema.safeParse(jsonData);
   assert.ok(parsedList.success);
-  assert.equal(parsedList.data.commentaries.length, 4);
+  assert.equal(parsedList.data.commentaries.length, 5);
   const jsonEtag = jsonResp.headers.get("etag");
   assert.ok(jsonEtag);
 
