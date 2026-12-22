@@ -91,12 +91,7 @@ import { createIntegrityNoticeRoutes } from "./moderation/integrity-notices-http
 import { createModerationLogRoutes, createModerationRouter } from "./moderation/router";
 import { createSponsorReportsRouter } from "./moderation/sponsor-reports";
 import { sponsorMutationRefusal } from "./moderation/sponsor-suspension";
-import {
-  createProblemMergesRoutes,
-  mergedTextResponse,
-  mergeLinks,
-  mergeNoticeFormat,
-} from "./problems/merges-http.ts";
+import { createProblemMergesRoutes, mergeLinks, withMergeNotice } from "./problems/merges-http.ts";
 import { readMergeNotice } from "./problems/merges-read.ts";
 import { createSynthesisDraftsAndExternalReviewsApp } from "./problems/nkz2-router";
 import { createProblemRouter } from "./problems/router";
@@ -1327,24 +1322,11 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
           } else {
             // Every other redirect here stays inside the merged problem.
             if (c.res.status === 308) return;
-            let original = c.res;
-            const type = original.headers.get("content-type");
-            // A 304 may name no media type, and neither it nor a HEAD answer
-            // has the text that the notice belongs in front of.
-            if (
-              (original.status === 304 || c.req.method === "HEAD") &&
-              (type === null || mergeNoticeFormat(type) !== undefined)
-            ) {
-              const headers = new Headers(c.req.raw.headers);
-              headers.delete("if-none-match");
-              const read = new Request(c.req.url, { headers });
+            const noticed = await withMergeNotice(c.req.raw, c.res, notice, (read) => {
               originalReads.add(read);
-              original = await app.fetch(read, c.env, optionalExecutionContext(c));
-              if (original.status !== 200) throw new Error("MERGED_ORIGINAL_UNAVAILABLE");
-            }
-            const format = mergeNoticeFormat(original.headers.get("content-type"));
-            if (format !== undefined) {
-              const noticed = await mergedTextResponse(c.req.raw, original, format, notice);
+              return app.fetch(read, c.env, optionalExecutionContext(c));
+            });
+            if (noticed !== c.res) {
               // Hono's res setter would copy the old validator onto the new one.
               c.res = undefined;
               c.res = noticed;

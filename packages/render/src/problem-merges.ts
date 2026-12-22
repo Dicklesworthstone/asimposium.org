@@ -66,14 +66,14 @@ export function mergeNoticeSentences(notice: MergeNotice): MergeSentences {
     next === null
       ? [
           {
-            text: `Problem ${old} was merged into another problem, which cannot be named here. You are reading the original record of ${old}. It accepts no new work.`,
+            text: `Problem ${old} was merged into another problem, which cannot be named here. You are reading the original record of ${old}.`,
           },
         ]
       : [
           { text: `Problem ${old} was merged into ` },
           problemPart(next),
           {
-            text: `. You are reading the original record of ${old}. It accepts no new work; new work belongs in ${next}.`,
+            text: `. You are reading the original record of ${old}. New claims and reviews belong in ${next}.`,
           },
         ],
   ];

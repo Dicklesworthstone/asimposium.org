@@ -719,8 +719,15 @@ function freeTextFields(schema: ZodType, path = "", out = new Set<string>()): Se
     case "nonoptional":
     case "catch":
       return freeTextFields(def.innerType as ZodType, path, out);
-    case "pipe":
-      return freeTextFields(def.in as ZodType, path, out);
+    case "pipe": {
+      // A preprocess step is a bare transform in front of the schema that names the fields.
+      const step = def.in as { _zod: { def: { type: string } } };
+      return freeTextFields(
+        (step._zod.def.type === "transform" ? def.out : def.in) as ZodType,
+        path,
+        out,
+      );
+    }
     case "lazy":
       return freeTextFields((def.getter as () => ZodType)(), path, out);
     case "object":

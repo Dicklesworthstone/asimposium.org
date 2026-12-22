@@ -28,7 +28,11 @@ test("the served schema and Zod agree on every merge fixture", async () => {
   const accepted = await fixture("valid/claim-mapping");
   expect(ClaimMappingSchema.safeParse(accepted).success).toBe(true);
   expect(mapping(accepted)).toBe(true);
-  for (const name of ["claim-mapping-unversioned-target", "claim-mapping-versioned-source"]) {
+  for (const name of [
+    "claim-mapping-unversioned-target",
+    "claim-mapping-versioned-source",
+    "claim-mapping-prototype-key",
+  ]) {
     const rejected = await fixture(`invalid/${name}`);
     expect(ClaimMappingSchema.safeParse(rejected).success, name).toBe(false);
     expect(mapping(rejected), name).toBe(false);

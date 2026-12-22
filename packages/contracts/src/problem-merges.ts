@@ -26,12 +26,24 @@ export const MergeTargetClaimSchema = PublicClaimTargetSchema.regex(
 
 /** The merge command's mapping. The stored event keeps a looser schema, so
  * that merges recorded before this rule stay readable. */
-export const ClaimMappingSchema = z
-  .record(MergeSourceClaimSchema, MergeTargetClaimSchema)
-  .refine((mapping) => Object.keys(mapping).length <= CLAIM_MAPPING_MAX_ENTRIES, {
-    message: `Map at most ${CLAIM_MAPPING_MAX_ENTRIES} claims.`,
-  })
-  .meta({ maxProperties: CLAIM_MAPPING_MAX_ENTRIES });
+export const ClaimMappingSchema = z.preprocess(
+  (value, context) => {
+    // A record skips this one key without a word. No entry may be dropped unsaid.
+    if (typeof value === "object" && value !== null && Object.hasOwn(value, "__proto__"))
+      context.addIssue({
+        code: "custom",
+        path: ["__proto__"],
+        message: "Name a claim of the merged problem, such as C-3.",
+      });
+    return value;
+  },
+  z
+    .record(MergeSourceClaimSchema, MergeTargetClaimSchema)
+    .refine((mapping) => Object.keys(mapping).length <= CLAIM_MAPPING_MAX_ENTRIES, {
+      message: `Map at most ${CLAIM_MAPPING_MAX_ENTRIES} claims.`,
+    })
+    .meta({ maxProperties: CLAIM_MAPPING_MAX_ENTRIES }),
+);
 export type ClaimMapping = z.infer<typeof ClaimMappingSchema>;
 
 const CountSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);

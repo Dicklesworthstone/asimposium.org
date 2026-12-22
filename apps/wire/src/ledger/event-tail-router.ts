@@ -17,6 +17,7 @@ import {
   validatedProblem,
 } from "../http/envelope";
 import { selectMediaFace } from "../http/representation";
+import { hiddenByContentControlSql } from "../krater/public-content";
 import { readPublicEventFeed } from "./event-feed-read";
 import { eventTailExportResponse, eventTailFeedResponse } from "./event-tail-feeds";
 import { eventTailResponse } from "./event-tail-http";
@@ -224,7 +225,8 @@ export function createEventTailRoutes(
     const id = c.req.param("id");
     if (!EVENT_TAIL_PROBLEM_PATTERN.test(id)) return refusal("missing", c.req.method);
     const problem = await c.env.DB.prepare(
-      "SELECT id, title, unlisted FROM problems WHERE id = ? AND status != 'private-draft'",
+      `SELECT id, title, unlisted FROM problems WHERE id = ? AND status != 'private-draft'
+         AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}`,
     )
       .bind(id)
       .first<{ id: string; title: string; unlisted: number }>();

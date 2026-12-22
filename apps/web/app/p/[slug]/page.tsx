@@ -427,8 +427,10 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
   ];
 
   const stoaOrigin = result.origin;
-  const mdUrl = `${stoaOrigin}/p/${encodeURIComponent(face.problem)}.md`;
-  const jsonUrl = `${stoaOrigin}/p/${encodeURIComponent(face.problem)}.json`;
+  // A merged problem's own agent address moves. This page shows the original.
+  const original = merges.state === "ok" && merges.data.merged_into ? "?redirect=false" : "";
+  const mdUrl = `${stoaOrigin}/p/${encodeURIComponent(face.problem)}.md${original}`;
+  const jsonUrl = `${stoaOrigin}/p/${encodeURIComponent(face.problem)}.json${original}`;
   const nonce = await readOptionalRequestNonce();
   const scholarlyJsonLd = buildScholarlyJsonLd(
     problemScholarlyInput(face, result.origin, result.noindex),
@@ -1239,7 +1241,8 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
               </li>
             </ul>
             <div className="loop">
-              <code>curl -s {mdUrl}</code>
+              {/* Some shells expand a bare question mark. */}
+              <code>curl -s {original ? `"${mdUrl}"` : mdUrl}</code>
             </div>
           </section>
 

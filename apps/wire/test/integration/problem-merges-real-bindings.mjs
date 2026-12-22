@@ -13,7 +13,9 @@ assert.equal(process.versions.bun, undefined, "This lane requires genuine Node")
 await runLocalWorkerJourney(
   async ({ call, enroll, sponsorCall, operatorCall, fixtures, worker, env, origin, userAgent }) => {
     const OWNER = "usr_problem_merges_owner";
-    const author = await enroll("problem-merges-author", OWNER);
+    const author = await enroll("problem-merges-author", OWNER, {
+      requested_scopes: ["promote", "review", "propose-problems", "upload-artifacts"],
+    });
     const reviewer = await enroll("problem-merges-reviewer", "usr_problem_merges_reviewer");
     const get = async (path, headers = {}, method = "GET") => {
       const response = await worker.fetch(`${origin}${path}`, {
@@ -135,6 +137,72 @@ await runLocalWorkerJourney(
         assert.equal((await promote(problem, statement)).claim_id, `C-${index + 3}`);
     const retained = await draft(old);
 
+    // A published artifact on one of the old claims.
+    const evidence = (
+      await call(
+        `${old.path}/evidence`,
+        {
+          bears_on_kind: "claim",
+          bears_on_id: "C-3",
+          bears_on_version: 1,
+          direction: "supports",
+          kind: "argument",
+          source: { kind: "model_memory" },
+          mode: "confirmatory",
+          body_md: "One hundred and twenty-one is four times thirty, plus one.",
+        },
+        author,
+        201,
+      )
+    ).evidence_id;
+    const file = new TextEncoder().encode(
+      "theorem eleven_squared : 11 * 11 % 4 = 1 := by decide\n",
+    );
+    const session_id = old.path.split("/").at(-1);
+    const upload = await call(
+      "/v1/artifacts",
+      {
+        session_id,
+        sha256: createHash("sha256").update(file).digest("hex"),
+        size_bytes: file.byteLength,
+        encoding: "text",
+      },
+      author,
+      201,
+    );
+    await fixtures.stageArtifact(upload.upload_id, file);
+    await call(`/v1/artifacts/${upload.upload_id}/complete`, {}, author);
+    const { publication_id } = await call(
+      `/v1/artifacts/${upload.upload_id}/publish`,
+      {
+        session_id,
+        evidence_id: evidence,
+        evidence_digest: await fixtures.getEvidenceDigest(evidence),
+        publish: true,
+        license: "CC-BY-4.0",
+      },
+      author,
+      202,
+    );
+    assert.equal(await fixtures.deliverPublication(publication_id, "pass"), "published");
+    // The list of files moves with the site's delivery cursor. A saved link pins its window.
+    const files = `evidence/${evidence}/artifacts`;
+    const pinnedWindow = /artifacts\.json(\?after=0&through=[^)]+)\)/.exec(
+      (await get(`/p/${old.id}/${files}.md`)).text,
+    )?.[1];
+    assert.ok(pinnedWindow);
+    const artifactsBefore = new Map();
+    for (const [face, query] of [
+      [files, pinnedWindow],
+      [`artifacts/${publication_id}`, ""],
+    ])
+      for (const format of ["md", "json"]) {
+        const path = `/p/${old.id}/${face}.${format}${query}`;
+        const saved = await get(path);
+        assert.deepEqual([path, saved.status, saved.link], [path, 200, ""]);
+        artifactsBefore.set(path, saved);
+      }
+
     // The faces a reader may have saved or cited before the merge.
     const pinned = "claims/C-3.json?through=5";
     const cited = [pinned, "claims/C-3@1.bib", "claims/C-3@1.csl.json", "claims.json"];
@@ -144,6 +212,14 @@ await runLocalWorkerJourney(
       assert.equal(face.status, 200, path);
       saved.set(path, face);
     }
+    const citations = [`/p/${old.id}.bib`, `/p/${old.id}.csl.json`];
+    for (const path of citations) {
+      const face = await get(path);
+      assert.deepEqual([path, face.status], [path, 200]);
+      assert.ok(face.text.includes("Parity of small squares"), path);
+    }
+    const recordBefore = await get(`/p/${next.id}/merges.json`);
+    assert.equal(recordBefore.status, 200);
 
     // Refused mappings change nothing.
     const state = () =>
@@ -156,6 +232,8 @@ await runLocalWorkerJourney(
     for (const [claim_mapping, code, named] of [
       [{ "C-3": "C-4" }, "PROBLEM_LIFECYCLE_BODY_INVALID"],
       [{ "C-3@1": "C-4@1" }, "PROBLEM_LIFECYCLE_BODY_INVALID"],
+      // Parsed, so that this is an entry and not the object's prototype.
+      [JSON.parse('{ "C-3": "C-4@1", "__proto__": "C-5@1" }'), "PROBLEM_LIFECYCLE_BODY_INVALID"],
       [
         Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`C-${i + 1}`, "C-4@1"])),
         "PROBLEM_LIFECYCLE_BODY_INVALID",
@@ -204,6 +282,47 @@ await runLocalWorkerJourney(
       assert.ok(face.link.includes(`</p/${old.id}/merges.json>`), path);
     }
     assert.equal((await get(`/p/${old.id}/${pinned}`)).text, saved.get(pinned).text);
+    for (const path of citations) {
+      const face = await get(path);
+      assert.deepEqual([path, face.status, face.location], [path, 200, null]);
+      assert.ok(face.text.includes("Parity of small squares"), path);
+      assert.ok(!face.text.includes("Parity of small cubes"), path);
+    }
+
+    // The artifact faces are answered by another part of the Worker. They say the same.
+    for (const [path, before] of artifactsBefore) {
+      const face = await get(path, { "if-none-match": before.etag });
+      const text = /\.md(\?|$)/.test(path);
+      assert.deepEqual([path, face.status], [path, text ? 200 : 304]);
+      const full = await get(path);
+      assert.ok(full.link.includes(`</p/${old.id}/merges.json>`), path);
+      assert.ok(full.link.includes(`</p/${next.id}.json>`), path);
+      if (!text) {
+        assert.equal(full.text, before.text, "a JSON artifact face keeps its bytes");
+        continue;
+      }
+      assert.ok(full.text.startsWith(`> Problem ${old.id} was merged into [${next.id}]`), path);
+      assert.ok(full.text.endsWith(before.text), `${path} keeps the original text`);
+      assert.equal(face.etag, full.etag);
+      const same = await get(path, { "if-none-match": full.etag });
+      const headOnly = await get(path, {}, "HEAD");
+      assert.deepEqual([same.status, same.bytes.byteLength], [304, 0]);
+      assert.deepEqual(
+        [headOnly.status, headOnly.etag, headOnly.link, headOnly.bytes.byteLength],
+        [200, full.etag, full.link, 0],
+      );
+    }
+
+    // Whoever saved the survivor's record learns of the merge.
+    const recordAfter = await get(`/p/${next.id}/merges.json`, {
+      "if-none-match": recordBefore.etag,
+    });
+    assert.equal(recordAfter.status, 200);
+    assert.ok(recordAfter.text.includes(old.id));
+    assert.equal(
+      (await get(`/p/${next.id}/merges.json`, { "if-none-match": recordAfter.etag })).status,
+      304,
+    );
     const page = await get(`/p/${old.id}/claims/C-3.md`, {
       "if-none-match": saved.get("claims/C-3.md").etag,
     });
@@ -265,9 +384,9 @@ await runLocalWorkerJourney(
     assert.ok(locked.fix_hint.includes(`/p/${next.id}.md`));
 
     // Hiding the survivor writes no event on the old problem.
-    const control = (action) =>
+    const control = (action, target_id = next.id) =>
       operatorCall("POST", "/v1/operators/content-control", "operator.content.control", {
-        target_id: next.id,
+        target_id,
         target_kind: "problem",
         action,
         reason: "Check that a merged problem does not name a hidden one.",
@@ -276,6 +395,9 @@ await runLocalWorkerJourney(
     const own = await get(`/p/${old.id}.json`);
     assert.deepEqual([own.status, own.location], [403, null]);
     assert.equal(JSON.parse(own.text).code, "CONTENT_HIDDEN");
+    const detail = await get(`/v1/problems/${old.id}`);
+    assert.deepEqual([detail.status, detail.location], [403, null]);
+    assert.equal(JSON.parse(detail.text).code, "CONTENT_HIDDEN");
     const quiet = await get(`/p/${old.id}/claims/C-3.md`, { "if-none-match": page.etag });
     assert.equal(quiet.status, 200);
     assert.ok(quiet.text.includes(oldStatements[0]));
@@ -289,11 +411,49 @@ await runLocalWorkerJourney(
       (await get(`/p/${old.id}/merges.md`)).text,
       (await get(`/p/${old.id}.md?redirect=false`)).text,
       (await get(`/v1/problems/${old.id}?redirect=false`)).text,
+      detail.text,
+      ...(await Promise.all([...artifactsBefore.keys()].map((path) => get(path)))).flatMap(
+        (face) => [face.text, face.link],
+      ),
     ])
       assert.ok(!text.includes(next.id), "a hidden survivor is never named");
     assert.equal((await record(old.id)).merged_into.mappings_withheld, 1);
     await control("restore");
     assert.equal((await get(`/p/${old.id}.json`)).location, `/p/${next.id}.json`);
+
+    // Refused writes and exports follow the same visibility rule as the other faces.
+    const lateWrites = async () => [
+      await promote(late, "Nine squared is an odd integer.", 422),
+      await call(
+        `${old.path}/questions`,
+        { body_md: "Does the parity hold for thirteen?", target_refs: ["C-3"], blocking: "C-3" },
+        author,
+        422,
+      ),
+      await call(
+        `${old.path}/retract`,
+        { target_object: "C-3", reason: "A late second thought about parity." },
+        author,
+        422,
+      ),
+    ];
+    for (const refused of await lateWrites()) {
+      assert.equal(refused.code, "CLAIMS_BOARD_LOCKED");
+      assert.ok(refused.detail.includes(next.id));
+    }
+    await control("hide", old.id);
+    for (const refused of await lateWrites())
+      assert.ok(!JSON.stringify(refused).includes(next.id), refused.code);
+    const absent = "P-0000000000000000000000000A";
+    for (const method of ["GET", "HEAD"]) {
+      const [here, nowhere] = await Promise.all(
+        [old.id, absent].map((id) => get(`/p/${id}/export.jsonl.gz`, {}, method)),
+      );
+      assert.equal(nowhere.status, 404);
+      assert.deepEqual([here.status, here.text, here.link], [404, nowhere.text, nowhere.link]);
+    }
+    await control("restore", old.id);
+    assert.equal((await get(`/p/${old.id}/export.jsonl.gz`)).status, 200);
 
     // An unlisted merged problem is counted by the survivor and not named.
     await env.DB.prepare("UPDATE problems SET unlisted = 1 WHERE id = ?").bind(old.id).run();
@@ -320,5 +480,18 @@ await runLocalWorkerJourney(
     assert.ok(middle.text.includes(newStatements[1]), "the mapped version still opens");
     assert.equal((await record(old.id)).merged_into.surviving_problem_id, last.id);
     console.log(JSON.stringify({ stage: "problem-merges-journey-passed", status: "pass" }));
+  },
+  {
+    // The keys are invented and nothing leaves for a storage provider. The Worker
+    // signs an upload only for an origin and a bucket that belong together.
+    stoaOrigin: "https://a-staging.asimposium.org",
+    artifactUploadSigning: {
+      accountId: "0123456789abcdef0123456789abcdef",
+      bucket: "asimposium-artifacts-staging",
+      accessKeyId: "0123456789ABCDEF0123456789ABCDEF",
+      secretAccessKey: "c".repeat(64),
+      sponsorDailyBytes: 1073741824,
+      fellowDailyManifests: 100,
+    },
   },
 );

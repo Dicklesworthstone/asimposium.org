@@ -47,7 +47,7 @@ async function seedBoard(target, author, variant, statements) {
     assert.equal(claim.status, 201, `merge claim ${claim.body.code ?? ""}`);
     claimIds.push(claim.body.claim_id);
   }
-  return { problemId, claimIds };
+  return { problemId, claimIds, path };
 }
 
 /** Fable §5.5 in a real browser: a sponsor merges a problem in the console,
@@ -68,6 +68,51 @@ export async function problemMergesJourney({
   const survivor = await seedBoard(target, author, NEW_BOARD, [SAME_NUMBER, MAPPED]);
   const next = survivor.problemId;
   const [claimId] = old.claimIds;
+  const evidence = await fellowPost(
+    target,
+    `${old.path}/evidence`,
+    {
+      bears_on_kind: "claim",
+      bears_on_id: claimId,
+      bears_on_version: 1,
+      direction: "supports",
+      kind: "argument",
+      source: { kind: "model_memory" },
+      mode: "confirmatory",
+      body_md: "One cubed is one and two cubed is eight.",
+    },
+    author.token,
+  );
+  assert.equal(evidence.status, 201, `merge evidence ${evidence.body.code ?? ""}`);
+  const reviewer = await enrollSetupFellow(
+    target,
+    "usr_agora_merge_review",
+    "merge-pages-reviewer",
+    ["review"],
+  );
+  const reviewing = await fellowPost(
+    target,
+    "/v1/sessions",
+    { problem_id: old.problemId, intent: "review" },
+    reviewer.token,
+  );
+  assert.equal(reviewing.status, 201, `merge review session ${reviewing.body.code ?? ""}`);
+  const review = await fellowPost(
+    target,
+    `/v1/p/${old.problemId}/reviews`,
+    {
+      target_claim_id: claimId,
+      target_version: 1,
+      verdict: "inform",
+      basis: "Added one and eight by hand.",
+      capable_of_failure: "A sum other than nine.",
+      rubric: [],
+      body_md: "The sum is nine.",
+    },
+    reviewer.token,
+  );
+  assert.equal(review.status, 201, `merge review ${review.body.code ?? ""}`);
+  const records = [`evidence/${evidence.body.evidence_id}`, `reviews/${review.body.review_id}`];
   const [sameNumber, mappedClaim] = survivor.claimIds;
   assert.equal(claimId, sameNumber, "both problems have a claim with this number");
   const mapped = `${mappedClaim}@1`;
@@ -172,6 +217,25 @@ export async function problemMergesJourney({
         (await page.getByRole("heading", { level: 1 }).innerText()).includes("Sums of cubes") &&
           (await notice.innerText()).includes(`was merged into ${next}`),
       );
+      const agentLinks = await page
+        .locator('section[aria-labelledby="diptych-heading"] a')
+        .evaluateAll((links) => links.slice(0, 2).map((link) => link.href));
+      const command = await page
+        .locator('section[aria-labelledby="diptych-heading"] .loop code')
+        .innerText();
+      const agentFaces = await Promise.all(
+        agentLinks.map((href) =>
+          fetch(href, { headers: { "user-agent": USER_AGENT }, redirect: "manual" }),
+        ),
+      );
+      record(
+        `merges ${mode}: the original record's agent links open the original record`,
+        agentLinks.length === 2 &&
+          agentLinks.every((href) => new URL(href).pathname.includes(old.problemId)) &&
+          command === 'curl -s "' + agentLinks[0] + '"' &&
+          agentFaces.every((face) => face.status === 200),
+        { command, links: agentLinks, statuses: agentFaces.map((face) => face.status) },
+      );
       await open(`/p/${next}?from=${encodeURIComponent("P-NOT-MERGED-HERE")}`);
       record(
         `merges ${mode}: an address cannot claim an arrival that no merge confirms`,
@@ -198,10 +262,14 @@ export async function problemMergesJourney({
         `merges ${mode}: the mapped link opens the exact claim version`,
         (await main.innerText()).includes(MAPPED) && (await notice.count()) === 0,
       );
-      for (const path of [`/p/${old.problemId}/claims`, `/r/p/${old.problemId}/checkpoint`]) {
+      for (const path of [
+        `/p/${old.problemId}/claims`,
+        `/r/p/${old.problemId}/checkpoint`,
+        ...records.map((item) => `/r/p/${old.problemId}/${item}`),
+      ]) {
         await open(path);
         record(
-          `merges ${mode}: ${path.replace(old.problemId, "OLD")} carries one notice`,
+          `merges ${mode}: ${path.replace(old.problemId, "OLD").replace(/\/(?:E|R)-[^/]+$/, "/ID")} carries one notice`,
           (await notice.count()) === 1 && (await notice.innerText()).includes(next),
         );
       }

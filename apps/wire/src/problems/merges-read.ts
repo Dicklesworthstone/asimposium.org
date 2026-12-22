@@ -35,6 +35,7 @@ const nameableSql = (problem: string) =>
 const DESTINATION_SQL = `WITH RECURSIVE chain(id, next, hop) AS (
   SELECT id, canonical_problem_id, 0 FROM problems
   WHERE id = ? AND status <> 'private-draft' AND canonical_problem_id IS NOT NULL
+    AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}
   UNION ALL
   SELECT step.id, step.canonical_problem_id, chain.hop + 1
   FROM chain JOIN problems step ON step.id = chain.next
@@ -71,7 +72,8 @@ function destinationOf(rows: readonly DestinationRow[]): MergeDestination | null
   };
 }
 
-/** Where a merged problem's work went, or null when it was never merged. */
+/** Where a merged problem's work went, or null when it was never merged. It
+ * follows the same visibility rule as the other faces of both problems. */
 export async function readMergeDestination(
   db: D1Database,
   problemId: string,

@@ -160,7 +160,7 @@ export function mergeLinks(notice: MergeNotice): string[] {
 }
 
 /** Whether this representation is text that can say that it was merged. */
-export function mergeNoticeFormat(contentType: string | null): "md" | "html" | undefined {
+function mergeNoticeFormat(contentType: string | null): "md" | "html" | undefined {
   const media = contentType?.split(";", 1)[0]?.trim().toLowerCase();
   return media === "text/markdown" ? "md" : media === "text/html" ? "html" : undefined;
 }
@@ -177,7 +177,7 @@ function insertMergeNotice(body: string, format: "md" | "html", notice: MergeNot
 
 /** The original representation with its notice, for the reader's own method
  * and validator. `original` must be the full, unconditional GET response. */
-export async function mergedTextResponse(
+async function mergedTextResponse(
   request: Request,
   original: Response,
   format: "md" | "html",
@@ -192,4 +192,29 @@ export async function mergedTextResponse(
     return new Response(null, { status: 304, headers });
   headers.set("content-length", String(bytes.byteLength));
   return new Response(request.method === "HEAD" ? null : bytes, { status: 200, headers });
+}
+
+/** One answer from below a merged problem, with the notice in front of its
+ * text. Other formats come back as they are: they carry `mergeLinks`. */
+export async function withMergeNotice(
+  request: Request,
+  response: Response,
+  notice: MergeNotice,
+  readOriginal: (request: Request) => Response | Promise<Response>,
+): Promise<Response> {
+  let original = response;
+  const type = response.headers.get("content-type");
+  // A 304 may name no media type, and neither it nor a HEAD answer has the
+  // text that the notice belongs in front of.
+  if (
+    (response.status === 304 || request.method === "HEAD") &&
+    (type === null || mergeNoticeFormat(type) !== undefined)
+  ) {
+    const headers = new Headers(request.headers);
+    headers.delete("if-none-match");
+    original = await readOriginal(new Request(request.url, { headers }));
+    if (original.status !== 200) throw new Error("MERGED_ORIGINAL_UNAVAILABLE");
+  }
+  const format = mergeNoticeFormat(original.headers.get("content-type"));
+  return format === undefined ? response : mergedTextResponse(request, original, format, notice);
 }

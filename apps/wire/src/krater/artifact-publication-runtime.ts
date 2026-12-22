@@ -11,6 +11,8 @@ import {
 } from "@asimposium/contracts/artifact-publications";
 import { cancelUnconsumedRequestBody } from "../auth/http.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { mergeLinks, withMergeNotice } from "../problems/merges-http.ts";
+import { readMergeNotice } from "../problems/merges-read.ts";
 import {
   WORKERS_AI_MODEL_VERSION,
   WORKERS_AI_POLICY_VERSION,
@@ -183,17 +185,41 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
   };
 }
 
+/** The public artifact faces are answered before the application sees them, so
+ * they say here that their problem was merged. No cache stores these answers. */
+async function withArtifactMergeNotice(
+  request: Request,
+  response: Response,
+  problemId: string,
+  env: ArtifactRuntimeEnv,
+): Promise<Response> {
+  if (response.status !== 200 && response.status !== 304) return response;
+  const merge = await readMergeNotice(env.DB, problemId);
+  if (merge === null) return response;
+  const noticed = await withMergeNotice(request, response, merge.notice, async (read) => {
+    const original = await handleArtifactPublicationHttp(read, artifactPublicationOperations(env));
+    if (original === undefined) throw new Error("MERGED_ORIGINAL_UNAVAILABLE");
+    return original;
+  });
+  const headers = new Headers(noticed.headers);
+  for (const link of mergeLinks(merge.notice)) headers.append("link", link);
+  return new Response(noticed.body, { status: noticed.status, headers });
+}
+
 export async function artifactPublicationFetch(
   request: Request,
   env: ArtifactRuntimeEnv,
   next: () => Response | Promise<Response>,
 ): Promise<Response> {
-  if (artifactPublicationRoute(new URL(request.url).pathname) === undefined) return next();
+  const route = artifactPublicationRoute(new URL(request.url).pathname);
+  if (route === undefined) return next();
   try {
     const response = await handleArtifactPublicationHttp(
       request,
       artifactPublicationOperations(env),
     );
+    if (response && (route.kind === "manifest" || route.kind === "evidence"))
+      return await withArtifactMergeNotice(request, response, route.problem, env);
     if (response) return response;
   } catch {
     /* Dependency failures never expose a private exception or binding. */
